@@ -27,6 +27,7 @@ import { m } from "../../i18n/messages";
 const PrimaryEnvironmentRequestOperation = Schema.Literals([
   "fetch-session-state",
   "exchange-bootstrap-credential",
+  "exchange-clerk-session",
   "fetch-environment-descriptor",
   "create-pairing-credential",
   "list-pairing-links",
@@ -355,6 +356,26 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   bootstrapPromise = null;
   explicitPairingRequested = false;
   stripPairingTokenFromUrl();
+}
+
+/** Signs in to a server that admits a Clerk app's users, with that app's session token. */
+export async function submitClerkSessionToken(token: string): Promise<void> {
+  resolvedAuthenticatedGateState = null;
+  try {
+    await runPrimaryHttp(
+      PrimaryEnvironmentHttpClient.pipe(
+        Effect.flatMap((client) => client.auth.clerkSession({ payload: { token } })),
+      ),
+    );
+  } catch (error) {
+    throw PrimaryEnvironmentRequestError.fromCause({
+      operation: "exchange-clerk-session",
+      cause: error,
+    });
+  }
+  await waitForAuthenticatedSessionAfterBootstrap();
+  resolvedAuthenticatedGateState = { status: "authenticated" };
+  bootstrapPromise = null;
 }
 
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {

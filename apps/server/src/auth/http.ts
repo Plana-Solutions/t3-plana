@@ -35,6 +35,7 @@ import * as HttpEffect from "effect/http/HttpEffect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import * as ClerkLogin from "./ClerkLogin.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
@@ -283,12 +284,56 @@ export const layerAuthenticatedAuth = Layer.effect(
   }),
 );
 
+type BrowserSessionResult = Effect.Success<
+  ReturnType<EnvironmentAuth.EnvironmentAuth["Service"]["createBrowserSession"]>
+>;
+
+const previousBrowserSessionToken = (
+  request: HttpServerRequest.HttpServerRequest,
+  sessions: SessionStore.SessionStore["Service"],
+) => {
+  const previous = EnvironmentAuth.selectRequestCredential(
+    request,
+    sessions.cookieName,
+    sessions.legacyCookieName,
+  );
+  return previous && EnvironmentAuth.isBrowserCookieCredential(previous.source)
+    ? previous.token
+    : undefined;
+};
+
+const setBrowserSessionCookies = Effect.fnUntraced(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  sessions: SessionStore.SessionStore["Service"],
+  result: BrowserSessionResult,
+) {
+  const cookieName = result.cookieName ?? sessions.cookieName;
+  const selectedCookie = yield* Effect.fromResult(
+    Cookies.set(Cookies.empty, cookieName, result.sessionToken, {
+      ...sessionCookieOptions(request),
+      expires: DateTime.toDate(result.response.expiresAt),
+    }),
+  ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")));
+  const sessionCookies = result.expireNormalCookie
+    ? yield* Effect.fromResult(
+        Cookies.expireCookie(selectedCookie, sessions.cookieName, sessionCookieOptions(request)),
+      ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")))
+    : selectedCookie;
+
+  yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+    Effect.succeed(HttpServerResponse.mergeCookies(response, sessionCookies)),
+  );
+  yield* appendCredentialResponseHeaders;
+  return result.response;
+});
+
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "auth",
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    const clerkLogin = yield* ClerkLogin.ClerkLogin;
 
     return handlers
       .handle(
@@ -330,47 +375,50 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
-            const previousCredential = EnvironmentAuth.selectRequestCredential(
-              request,
-              sessions.cookieName,
-              sessions.legacyCookieName,
-            );
             const result = yield* serverAuth.createBrowserSession(
               args.payload.credential,
               deriveAuthClientMetadata({ request }),
-              previousCredential &&
-                EnvironmentAuth.isBrowserCookieCredential(previousCredential.source)
-                ? previousCredential.token
-                : undefined,
+              previousBrowserSessionToken(request, sessions),
             );
-            const cookieName = result.cookieName ?? sessions.cookieName;
-            const selectedCookie = yield* Effect.fromResult(
-              Cookies.set(Cookies.empty, cookieName, result.sessionToken, {
-                ...sessionCookieOptions(request),
-                expires: DateTime.toDate(result.response.expiresAt),
-              }),
-            ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")));
-            const sessionCookies = result.expireNormalCookie
-              ? yield* Effect.fromResult(
-                  Cookies.expireCookie(
-                    selectedCookie,
-                    sessions.cookieName,
-                    sessionCookieOptions(request),
-                  ),
-                ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")))
-              : selectedCookie;
-
-            yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-              Effect.succeed(HttpServerResponse.mergeCookies(response, sessionCookies)),
-            );
-            yield* appendCredentialResponseHeaders;
-            return result.response;
+            return yield* setBrowserSessionCookies(request, sessions, result);
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(
               EnvironmentAuth.serverAuthCredentialReason(error),
               EnvironmentAuth.serverAuthDpopFailureReason(error),
             ),
+          ),
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("browser_session_issuance_failed", error),
+          ),
+        ),
+      )
+      .handle(
+        "clerkSession",
+        Effect.fn("environment.auth.clerkSession")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const result = yield* clerkLogin.signIn({
+              token: args.payload.token,
+              origin: request.headers.origin,
+              client: deriveAuthClientMetadata({ request }),
+              previousSessionToken: previousBrowserSessionToken(request, sessions),
+            });
+            return yield* setBrowserSessionCookies(request, sessions, result);
+          },
+          Effect.catchTags({
+            ClerkLoginRejectedError: (error) =>
+              Effect.logInfo("Clerk sign-in rejected", {
+                reason: error.reason,
+                detail: error.detail,
+              }).pipe(Effect.andThen(failEnvironmentAuthInvalid("invalid_credential"))),
+            ManagedPolicyRefusedError: () => failEnvironmentAuthInvalid("invalid_credential"),
+            ClerkLoginKeysUnavailableError: (error) =>
+              failEnvironmentInternal("clerk_keys_unavailable", error),
+          }),
+          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+            failEnvironmentAuthInvalid(EnvironmentAuth.serverAuthCredentialReason(error)),
           ),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("browser_session_issuance_failed", error),

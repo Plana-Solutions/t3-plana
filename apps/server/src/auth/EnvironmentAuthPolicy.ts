@@ -52,6 +52,9 @@ export const make = Effect.gen(function* () {
       environmentId: yield* serverEnvironment.getEnvironmentId,
       development: config.devUrl !== undefined,
     }),
+    ...(config.clerkLoginPublishableKey === undefined
+      ? {}
+      : { clerkLogin: { publishableKey: config.clerkLoginPublishableKey } }),
   };
 
   return EnvironmentAuthPolicy.of({

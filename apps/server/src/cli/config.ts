@@ -150,6 +150,12 @@ const EnvServerConfig = Config.all({
         .filter((entry) => entry.length > 0),
     ),
   ),
+  clerkLoginPublishableKey: Config.String("T3CODE_CLERK_LOGIN_PUBLISHABLE_KEY").pipe(
+    Config.map((value) => value.trim()),
+    Config.option,
+    Config.map(Option.filter((value) => value.length > 0)),
+    Config.map(Option.getOrUndefined),
+  ),
   noBrowser: Config.Boolean("T3CODE_NO_BROWSER").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
@@ -538,6 +544,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     devUrl,
     ...(devAuthToken === undefined ? {} : { devAuthToken }),
     devAllowedOrigins: env.devAllowedOrigins,
+    ...(env.clerkLoginPublishableKey === undefined
+      ? {}
+      : { clerkLoginPublishableKey: env.clerkLoginPublishableKey }),
     noBrowser,
     startupPresentation,
     desktopBootstrapToken,

@@ -126,6 +126,15 @@ model.
   there is and is taken as the person's answer.
   What those files go on to run, such as a package script or a file they source, is not part of
   the digest, so an approval is for the named files and not for everything the push executes.
+- **Clerk login on hosted servers.** A server started with `T3CODE_CLERK_LOGIN_PUBLISHABLE_KEY`
+  shows that Clerk app's sign-in on `/pair` instead of the pairing form, and
+  [ClerkLogin](../../apps/server/src/auth/ClerkLogin.ts) trades the app's session token for a
+  browser session. It is the one place cloud identity becomes an environment login, so it is off
+  unless configured, and it accepts only that app's session tokens (never a relay token), minted
+  for the page posting them (`azp` must equal the request origin). The session comes from a
+  one-minute pairing link, so it lists and revokes like any paired browser and carries the
+  standard grant: everyone the Clerk app lets sign in can run commands as the server's OS user.
+  Who may sign in is the Clerk app's job (invitations or allowlist); a pairing link still pairs.
 - **Peer-link client pairing.** Only a full-access peer link may mint a one-time client pairing on
   the linked environment (since full-access agents can already run `t3 auth pairing create`). The
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather

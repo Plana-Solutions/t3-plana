@@ -4,6 +4,7 @@ export {
   PrimaryEnvironmentRequestError,
   resolveInitialServerAuthGateState,
   stripPairingTokenFromUrl,
+  submitClerkSessionToken,
   submitServerAuthCredential,
   takePairingTokenFromUrl,
   type ServerClientSessionRecord,

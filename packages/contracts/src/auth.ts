@@ -190,6 +190,8 @@ export const ServerAuthDescriptor = Schema.Struct({
   sessionCookieName: TrimmedNonEmptyString,
   /** Older servers omit this and authorize self-updates with orchestration:operate. */
   serverUpdateScope: Schema.optionalKey(Schema.Literal(AuthEnvironmentMaintainScope)),
+  /** Set when a hosted server admits browsers signed in to this Clerk app instead of pairing. */
+  clerkLogin: Schema.optionalKey(Schema.Struct({ publishableKey: TrimmedNonEmptyString })),
 });
 export type ServerAuthDescriptor = typeof ServerAuthDescriptor.Type;
 
@@ -197,6 +199,11 @@ export const AuthBrowserSessionRequest = Schema.Struct({
   credential: TrimmedNonEmptyString,
 });
 export type AuthBrowserSessionRequest = typeof AuthBrowserSessionRequest.Type;
+
+export const AuthClerkSessionRequest = Schema.Struct({
+  token: TrimmedNonEmptyString,
+});
+export type AuthClerkSessionRequest = typeof AuthClerkSessionRequest.Type;
 
 export const AuthBrowserSessionResult = Schema.Struct({
   authenticated: Schema.Literal(true),

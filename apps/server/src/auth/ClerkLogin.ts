@@ -1,6 +1,5 @@
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Signature from "effect/crypto/Signature";
 import * as JoseError from "effect/jose/JoseError";
@@ -46,8 +45,8 @@ export class ClerkLogin extends Context.Service<
   {
     /**
      * Trades a Clerk session token, minted for a page on `origin`, for a browser session here.
-     * The session is issued through a one-minute pairing link so it lists and revokes like any
-     * paired browser.
+     * The session is issued directly as a standard browser-session cookie so it lists, replaces,
+     * and revokes like any paired browser without minting a pairing link.
      */
     readonly signIn: (input: {
       readonly token: string;
@@ -127,16 +126,14 @@ export const make = Effect.gen(function* () {
   return ClerkLogin.of({
     signIn: Effect.fn("ClerkLogin.signIn")(function* (input) {
       const userId = yield* verify(input.token, input.origin);
-      const link = yield* environmentAuth.createPairingLink({
-        ttl: Duration.minutes(1),
+      return yield* environmentAuth.issueBrowserSession({
         subject: `clerk:${userId}`,
         label: "Clerk sign-in",
+        client: input.client,
+        ...(input.previousSessionToken !== undefined
+          ? { previousSessionToken: input.previousSessionToken }
+          : {}),
       });
-      return yield* environmentAuth.createBrowserSession(
-        link.credential,
-        input.client,
-        input.previousSessionToken,
-      );
     }),
   });
 });

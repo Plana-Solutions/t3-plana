@@ -96,11 +96,15 @@ const layerClerkLogin = (clerkLoginPublishableKey: string | undefined) =>
 
 const client = { deviceType: "desktop" as const, browser: "Chrome" };
 
-const signIn = (token: string, origin: string | undefined = ORIGIN) =>
+const signIn = (
+  token: string,
+  origin: string | undefined = ORIGIN,
+  previousSessionToken?: string,
+) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW_SECONDS * 1000);
     const clerkLogin = yield* ClerkLogin.ClerkLogin;
-    return yield* clerkLogin.signIn({ token, origin, client, previousSessionToken: undefined });
+    return yield* clerkLogin.signIn({ token, origin, client, previousSessionToken });
   });
 
 const rejectionReason = (token: string, origin?: string) =>
@@ -112,18 +116,34 @@ const rejectionReason = (token: string, origin?: string) =>
   );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))("ClerkLogin", (it) => {
-  it.effect("admits a Clerk app session as a browser session that authenticates here", () =>
-    Effect.gen(function* () {
-      const result = yield* signIn(yield* mintToken({}));
-      const auth = yield* EnvironmentAuth.EnvironmentAuth;
-      const session = yield* auth.authenticateHttpRequest({
-        cookies: { [(yield* auth.getDescriptor()).sessionCookieName]: result.sessionToken },
-        headers: {},
-      } as unknown as Parameters<typeof auth.authenticateHttpRequest>[0]);
+  it.effect(
+    "admits a Clerk app session directly as a browser session without minting pairing links",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* signIn(yield* mintToken({}));
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const session = yield* auth.authenticateHttpRequest({
+          cookies: { [(yield* auth.getDescriptor()).sessionCookieName]: result.sessionToken },
+          headers: {},
+        } as unknown as Parameters<typeof auth.authenticateHttpRequest>[0]);
 
-      expect(result.response.sessionMethod).toBe("browser-session-cookie");
-      expect(session.subject).toBe("clerk:user_genova");
-    }).pipe(Effect.provide(layerClerkLogin(PUBLISHABLE_KEY))),
+        expect(result.response.sessionMethod).toBe("browser-session-cookie");
+        expect(session.subject).toBe("clerk:user_genova");
+        expect(yield* auth.listPairingLinks()).toEqual([]);
+        expect((yield* auth.listSessions()).map((entry) => entry.subject)).toEqual([
+          "clerk:user_genova",
+        ]);
+
+        const replacement = yield* signIn(
+          yield* mintToken({ sub: "user_next" }),
+          ORIGIN,
+          result.sessionToken,
+        );
+        expect((yield* auth.listSessions()).map((entry) => entry.subject)).toEqual([
+          "clerk:user_next",
+        ]);
+        expect(replacement.sessionToken).not.toBe(result.sessionToken);
+      }).pipe(Effect.provide(layerClerkLogin(PUBLISHABLE_KEY))),
   );
 
   it.effect("rejects tokens from another app, another page, or past their expiry", () =>

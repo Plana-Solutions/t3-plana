@@ -341,6 +341,17 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
   }
 }
 
+async function establishBrowserSession(
+  exchange: () => Promise<AuthBrowserSessionResult>,
+): Promise<void> {
+  resolvedAuthenticatedGateState = null;
+  await exchange();
+  await waitForAuthenticatedSessionAfterBootstrap();
+  resolvedAuthenticatedGateState = { status: "authenticated" };
+  bootstrapPromise = null;
+  explicitPairingRequested = false;
+}
+
 export async function submitServerAuthCredential(credential: string): Promise<void> {
   const trimmedCredential = credential.trim();
   if (!trimmedCredential) {
@@ -349,33 +360,28 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
     });
   }
 
-  resolvedAuthenticatedGateState = null;
-  await exchangeBootstrapCredential(trimmedCredential);
-  await waitForAuthenticatedSessionAfterBootstrap();
-  resolvedAuthenticatedGateState = { status: "authenticated" };
-  bootstrapPromise = null;
-  explicitPairingRequested = false;
+  await establishBrowserSession(() => exchangeBootstrapCredential(trimmedCredential));
   stripPairingTokenFromUrl();
 }
 
 /** Signs in to a server that admits a Clerk app's users, with that app's session token. */
 export async function submitClerkSessionToken(token: string): Promise<void> {
-  resolvedAuthenticatedGateState = null;
-  try {
-    await runPrimaryHttp(
-      PrimaryEnvironmentHttpClient.pipe(
-        Effect.flatMap((client) => client.auth.clerkSession({ payload: { token } })),
-      ),
-    );
-  } catch (error) {
-    throw PrimaryEnvironmentRequestError.fromCause({
-      operation: "exchange-clerk-session",
-      cause: error,
-    });
-  }
-  await waitForAuthenticatedSessionAfterBootstrap();
-  resolvedAuthenticatedGateState = { status: "authenticated" };
-  bootstrapPromise = null;
+  await establishBrowserSession(() =>
+    retryTransientBootstrap(async () => {
+      try {
+        return await runPrimaryHttp(
+          PrimaryEnvironmentHttpClient.pipe(
+            Effect.flatMap((client) => client.auth.clerkSession({ payload: { token } })),
+          ),
+        );
+      } catch (error) {
+        throw PrimaryEnvironmentRequestError.fromCause({
+          operation: "exchange-clerk-session",
+          cause: error,
+        });
+      }
+    }),
+  );
 }
 
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {

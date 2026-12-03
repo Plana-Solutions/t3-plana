@@ -414,12 +414,11 @@ export const layer = HttpApiBuilder.group(
                 detail: error.detail,
               }).pipe(Effect.andThen(failEnvironmentAuthInvalid("invalid_credential"))),
             ManagedPolicyRefusedError: () => failEnvironmentAuthInvalid("invalid_credential"),
+            ServerAuthInvalidCredentialError: () =>
+              failEnvironmentAuthInvalid("invalid_credential"),
             ClerkLoginKeysUnavailableError: (error) =>
               failEnvironmentInternal("clerk_keys_unavailable", error),
           }),
-          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(EnvironmentAuth.serverAuthCredentialReason(error)),
-          ),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("browser_session_issuance_failed", error),
           ),

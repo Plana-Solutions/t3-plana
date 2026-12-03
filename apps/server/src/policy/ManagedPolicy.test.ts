@@ -92,6 +92,21 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("passes UI preferences to clients apart from enforced limits", () =>
+    Effect.gen(function* () {
+      const ui = {
+        shell: "plana",
+        hidden: ["git", "dev"],
+        settingsSections: ["/settings/appearance"],
+      };
+      const policy = yield* loadFrom(
+        JSON.stringify({ schemaVersion: 1, organization: "Example Corp", ui }),
+      );
+      assert.deepEqual<unknown>(policy.summary?.ui, ui);
+      assert.isUndefined(policy.summary?.limits);
+    }),
+  );
+
   it.effect("refuses files it cannot fully enforce", () =>
     Effect.gen(function* () {
       const base = { schemaVersion: 1, organization: "Example Corp" };
@@ -490,5 +505,35 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           );
         }
       }),
+  );
+
+  it.effect("exposes validated Braintrust policy config and rejects invalid values", () =>
+    Effect.gen(function* () {
+      const base = { schemaVersion: 1, organization: "Plana" };
+      const braintrust = {
+        apiUrl: "https://api-eu.braintrust.dev",
+        project: "plana-development",
+        environment: "development",
+        prompts: {
+          defaultSlug: "t3-plana-system",
+          portfolioSlug: "t3-plana-portfolio",
+          propertySlug: "t3-plana-property",
+        },
+        tracing: {
+          enabled: true,
+          agents: ["claude", "codex"] as const,
+        },
+      };
+      const policy = yield* loadFrom(JSON.stringify({ ...base, braintrust }));
+      assert.deepEqual(policy.summary?.braintrust, braintrust);
+      for (const invalid of [
+        { apiUrl: "http://api-eu.braintrust.dev" },
+        { environment: "Not Valid" },
+        { tracing: { agents: ["antigravity"] } },
+        { apiKey: "never-allowed" },
+      ]) {
+        yield* loadFrom(JSON.stringify({ ...base, braintrust: invalid })).pipe(Effect.flip);
+      }
+    }),
   );
 });

@@ -167,26 +167,29 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
     title: "Keep tabs visible",
   };
   const grouped = threadWithHistory("issue-grouped", 1);
-  using _environment = installFakeEnvironment([
-    first,
-    {
-      ...linked,
-      issues: [issue],
-      pullRequests: [
-        {
-          host: "github.com",
-          repository: "pingdotgg/t3code",
-          number: 124,
-          url: "https://github.com/pingdotgg/t3code/pull/124",
-          source: "manual",
-          linkedAt: "2026-01-01T00:00:00.000Z",
-          snapshot: null,
-          stack: null,
-        },
-      ],
-    },
-    { ...grouped, issues: [completed, issue] },
-  ]);
+  using _environment = installFakeEnvironment(
+    [
+      first,
+      {
+        ...linked,
+        issues: [issue],
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 124,
+            url: "https://github.com/pingdotgg/t3code/pull/124",
+            source: "manual",
+            linkedAt: "2026-01-01T00:00:00.000Z",
+            snapshot: null,
+            stack: null,
+          },
+        ],
+      },
+      { ...grouped, issues: [completed, issue] },
+    ],
+    { shell: "default" },
+  );
   const liveTitle = "Add keyboard shortcuts to the sidebar";
   using _detail = answerRpc(WS_METHODS.issuesDetail, (input: IssueRef) => {
     const isCompleted = input.key === completed.key;
@@ -271,7 +274,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
     name: `Issue ${issue.displayKey}: ${issue.title}, Open`,
   });
   await expect.element(badge).toBeVisible();
-  expect(badge.element().querySelector("span")).toHaveClass(/text-emerald-600/);
+  expect(badge.element().querySelector("span")).toHaveClass(/text-success-foreground/);
   expect(badge.element()).toHaveTextContent("123");
   expect(badge.element()).not.toHaveTextContent("#");
   const prBadge = page.getByRole("link", { name: "PR #124, status pending" });
@@ -287,7 +290,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   // A bare count would read as the issue number of a single linked issue.
   await expect.element(groupedBadge).toHaveTextContent("+2");
   await vi.waitFor(() =>
-    expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-emerald-600/),
+    expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-success-foreground/),
   );
   await userEvent.hover(badge);
   const issueName = `Issue ${issue.displayKey}: ${liveTitle}`;
@@ -1176,7 +1179,7 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   const side = sideChat("focus-side");
   const otherSide = sideChat("focus-other-side");
   await page.viewport(1400, 900);
-  using _environment = installFakeEnvironment([parent, side, otherSide]);
+  using _environment = installFakeEnvironment([parent, side, otherSide], { shell: "default" });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",

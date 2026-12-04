@@ -7,8 +7,9 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 1. Author a JSON policy (see [Write a policy](#write-a-policy)). Do **not** include secrets—all local users can read the policy.
 2. Validate it: `t3 policy check policy.json`.
 3. Deploy via MDM/GPO or a file to [one supported location](#where-the-policy-goes).
-4. Restart T3 Code on the machine (policies load at startup only).
-5. Verify with `t3 policy show`.
+4. Policy `settings`, `clientSettings`, and `ui` changes reload live on running servers and broadcast to connected clients. Restart T3 Code when changing startup-only `limits` (such as `clients`, `connect`, `providers`, or `telemetry`) or OS-native MDM profiles.
+5. On unmanaged hosts with no OS policy installed, set `T3CODE_POLICY_URL` (`https://` required) and optional `T3CODE_POLICY_TOKEN` to poll a remote policy endpoint with ETag caching. An installed OS policy always takes precedence over `T3CODE_POLICY_URL`.
+6. Verify with `t3 policy show`.
 
 ## Write a policy
 
@@ -64,6 +65,7 @@ Key constraints:
 - `observability` (OTLP endpoints) cannot be managed by policy.
 - Manage `idleCompaction` (not legacy `compactIdleThreads`).
 - Lock `providerInstances.<id>` as a whole, or pin per-driver fields under [`limits.providers.instances`](#providers).
+- `workspaceMcp.token` takes a secret reference, never the token itself. To pass a token without a secret provider, leave it out and set `T3CODE_WORKSPACE_MCP_TOKEN` in the server's environment.
 
 ## Limits
 
@@ -125,6 +127,74 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 - `mode`: `"auto"` or `"off"` (when updates are managed externally).
 - `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t3-*` archives and `SHA256SUMS` under `v<version>/`).
 - `allowNightly: false`: Disables the nightly channel.
+
+## Simplify the interface
+
+A top-level `ui` block hides parts of the web and desktop interface that your users do not need. It is not a restriction: agents, MCP tools, and scheduled tasks keep every capability, and a user can still ask an agent to do a hidden task. Use `limits` for anything that must be enforced.
+
+```json
+{
+  "ui": {
+    "hidden": ["git", "dev"],
+    "settingsSections": ["/settings/general", "/settings/appearance"]
+  }
+}
+```
+
+- `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries. In the default `plana` shell, all five surfaces are hidden unless `ui.hidden` overrides the list (pass `[]` to show all).
+- `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
+- `shell`: `"plana"` (the default) shows Plana's property navigation; `"default"` shows the T3 Code thread sidebar.
+- `theme`: A color theme every web and desktop client can use, in the same format as an exported theme file plus an `id`. With `"locked": false` it is applied once as a default; with `"locked": true` users cannot pick another theme until the lock is removed.
+
+```json
+{
+  "ui": {
+    "theme": {
+      "value": {
+        "id": "plana",
+        "name": "Plana",
+        "appearance": "light",
+        "canvas": "#faf8f5",
+        "accent": "#2f5d4a"
+      },
+      "locked": true
+    }
+  }
+}
+```
+
+The easiest way to make one is to build or import the theme in **Settings → Appearance**, then pick it on the Plana policy admin page, which copies its colors into the policy.
+
+## Client settings
+
+A top-level `clientSettings` map sets defaults or locks browser/client preferences (such as `language`, `toolCallVisibility`, or `sidebarThreadSortOrder`) using the same `{ "value": ..., "locked": true | false }` shape as `settings`. Locked values override local user preferences while the policy is active; removing the policy restores the user's saved preferences.
+
+In the `plana` shell, preferences a user has not set default to Swedish, compact tool calls, and Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`). Set any of them here to choose a different default.
+
+## Braintrust prompts and tracing
+
+An optional top-level `braintrust` block configures non-secret Braintrust settings for server-injected system prompts and `bt trace` agent tracing. Keep `BRAINTRUST_API_KEY` in the server environment—never put API keys in `policy.json`.
+
+```json
+{
+  "braintrust": {
+    "apiUrl": "https://api-eu.braintrust.dev",
+    "project": "plana-development",
+    "environment": "development",
+    "prompts": {
+      "defaultSlug": "t3-plana-system",
+      "portfolioSlug": "t3-plana-portfolio",
+      "propertySlug": "t3-plana-property"
+    },
+    "tracing": {
+      "enabled": true,
+      "agents": ["claude", "codex"]
+    }
+  }
+}
+```
+
+See [Braintrust](braintrust.md) for environment variables and `t3 braintrust` commands.
 
 ## What a policy does not cover
 

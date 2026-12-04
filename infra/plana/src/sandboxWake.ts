@@ -1,0 +1,100 @@
+// @effect-diagnostics anyUnknownInErrorContext:off - Cloudflare.RpcWorker exposes framework-owned requirements.
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import * as DaytonaV2SandboxBootstrap from "@t3tools/sandbox-core/daytona/DaytonaV2SandboxBootstrap";
+import * as DaytonaV2EnvironmentRegistry from "@t3tools/sandbox-core/daytona/DaytonaV2EnvironmentRegistry";
+import * as DaytonaV2SandboxPool from "@t3tools/sandbox-core/daytona/DaytonaV2SandboxPool";
+import * as DaytonaV2SandboxProvider from "@t3tools/sandbox-core/daytona/DaytonaV2SandboxProvider";
+import {
+  SandboxWakeWorker,
+  layerEnvironmentWakeRpcHandlers,
+  makeSandboxWakeHttpEffect,
+} from "@t3tools/sandbox-core/wake/SandboxWakeWorker";
+import type * as Alchemy from "alchemy";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+
+/** Every sandbox this worker wakes lives in the Daytona project its API key belongs to. */
+const PROVIDER_INSTANCE_ID = "plana-daytona";
+
+/** Passed to the `t3` process in a new sandbox when set here. Values are never logged. */
+const SANDBOX_PROCESS_ENV_NAMES = [
+  "T3CODE_CLERK_PUBLISHABLE_KEY",
+  "T3CODE_CLERK_JWT_TEMPLATE",
+  "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
+  "T3CODE_HOSTED_APP_URL",
+  "T3CODE_WORKSPACE_MCP_TOKEN",
+  // Demo defaults: one shared Claude key, and a tailnet key so the sandbox reaches Executor.
+  "ANTHROPIC_API_KEY",
+  "PLANA_TAILSCALE_AUTHKEY",
+] as const;
+
+/**
+ * Creates an account's sandbox on sign-in when `PLANA_SANDBOX_PROVISIONING` is `on` and
+ * `T3CODE_RELAY_URL` names the relay the sandbox links to. Otherwise the worker only wakes.
+ */
+const makeProvisionerLayer = Effect.gen(function* () {
+  const provisioning = yield* Config.option(Config.String("PLANA_SANDBOX_PROVISIONING"));
+  const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
+  if (Option.getOrUndefined(provisioning) !== "on") {
+    return Layer.empty;
+  }
+  if (Option.isNone(relayUrl)) {
+    yield* Effect.logWarning("PLANA_SANDBOX_PROVISIONING is on but T3CODE_RELAY_URL is not set");
+    return Layer.empty;
+  }
+  const image = yield* Config.option(Config.NonEmptyString("PLANA_SANDBOX_IMAGE"));
+  const orgId = yield* Config.NonEmptyString("PLANA_SANDBOX_ORG_ID").pipe(
+    Config.withDefault("plana"),
+  );
+  const processEnv: Record<string, string> = {};
+  for (const name of SANDBOX_PROCESS_ENV_NAMES) {
+    const value = yield* Config.option(Config.Redacted(name));
+    if (Option.isSome(value)) {
+      processEnv[name] = Redacted.value(value.value);
+    }
+  }
+  return DaytonaV2SandboxBootstrap.layerProvisioner({
+    providerInstanceId: PROVIDER_INSTANCE_ID,
+    orgId,
+    relayUrl: relayUrl.value,
+    processEnv,
+    ...(Option.isSome(image) ? { image: image.value } : {}),
+  }).pipe(Layer.provide(DaytonaV2SandboxBootstrap.layer));
+});
+
+/**
+ * Wakes paused Daytona sandboxes for the relay. The relay binds this Worker with
+ * `RELAY_SANDBOX_WAKE_STACK=PlanaSandboxWake` and calls it on every environment connect.
+ */
+export const layer = SandboxWakeWorker.make(
+  {
+    main: import.meta.filename,
+    compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
+    // Only the relay's service binding may call this; it resumes sandboxes by environment id.
+    workersDev: false,
+  },
+  Effect.gen(function* () {
+    // A key held as a secret rather than one Alchemy mints, so deploys need no Daytona user session.
+    const apiKey = yield* Config.Redacted("DAYTONA_SANDBOX_WAKE_API_KEY");
+    const sandboxes = yield* DaytonaV2.CreateSandbox({ apiKey });
+    const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
+    const provisioner = yield* makeProvisionerLayer;
+    const handlers = layerEnvironmentWakeRpcHandlers.pipe(
+      Layer.provide(provisioner),
+      Layer.provide(DaytonaV2EnvironmentRegistry.layer(PROVIDER_INSTANCE_ID)),
+      Layer.provide(DaytonaV2SandboxProvider.layer),
+      // Lookup (2 s) plus this wake fit the relay's 14 s wake deadline, which with its 10 s
+      // credential mint stays inside the client's 25 s connect deadline. A slow resume then
+      // reaches the client as a wake timeout.
+      Layer.provide(DaytonaV2SandboxProvider.layerConfig({ defaultWakeTimeoutMs: 11_000 })),
+      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(sandboxes, runtimeContext)),
+    );
+    return makeSandboxWakeHttpEffect.pipe(Effect.provide(handlers));
+  }).pipe(Effect.provide(DaytonaV2.CreateSandboxHttp)),
+);
+
+export default layer;

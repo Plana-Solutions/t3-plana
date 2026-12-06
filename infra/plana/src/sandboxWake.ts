@@ -32,12 +32,11 @@ const SANDBOX_PROCESS_ENV_NAMES = [
 ] as const;
 
 /**
- * The Daytona secret holding the shared Claude key. Infisical's Daytona secret sync writes it, and
- * its allowed hosts are set in Daytona to `api.anthropic.com`. Daytona v2 exposes a secret only
- * under an env var of its own name, so this is also the env var Claude Code reads. The sandbox
- * holds a placeholder; Daytona swaps in the real key on requests to the allowed hosts only.
+ * The Daytona secret that holds the shared Claude key, declared in `sandboxWake.run.ts`. Daytona
+ * v2 exposes a secret only under an env var of its own name, so this is also the env var Claude
+ * Code reads. The sandbox holds a placeholder; Daytona sends the real key to api.anthropic.com only.
  */
-const ANTHROPIC_SECRET_NAME = "ANTHROPIC_API_KEY";
+export const ANTHROPIC_SECRET_NAME = "ANTHROPIC_API_KEY";
 
 /**
  * Creates an account's sandbox on sign-in when `PLANA_SANDBOX_PROVISIONING` is `on` and

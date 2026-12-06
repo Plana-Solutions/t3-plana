@@ -29,6 +29,8 @@ const SANDBOX_PROCESS_ENV_NAMES = [
   "T3CODE_WORKSPACE_MCP_TOKEN",
   // Demo default: a tailnet key so the sandbox reaches Executor.
   "PLANA_TAILSCALE_AUTHKEY",
+  // The sandbox runs as root; Claude Code allows full-access mode there only with this set.
+  "IS_SANDBOX",
 ] as const;
 
 /**

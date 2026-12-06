@@ -91,6 +91,11 @@ export class SandboxWakeWorker extends Cloudflare.RpcWorker<SandboxWakeWorker>()
 }) {}
 
 const SANDBOX_LOOKUP_TIMEOUT = Duration.seconds(2);
+/**
+ * How long ensure waits for a new sandbox to run. A slower create answers `starting`, and a later
+ * call finds the sandbox by its labels and starts the link once it runs.
+ */
+const SANDBOX_CREATE_WAIT = Duration.seconds(5);
 
 /**
  * Implements `EnvironmentWakeRpcs` handlers on top of `SandboxProvider` and
@@ -118,13 +123,14 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
           .findByEnvironment({ userId: request.userId, environmentId })
           .pipe(Effect.mapError(failed("lookup_failed")));
 
+        const starting = { status: "starting" as const, environmentId };
         const existing = yield* find;
-        const ref = Option.isSome(existing)
-          ? existing.value
+        const created = Option.isSome(existing)
+          ? existing
           : yield* provider
               .create(provisioner.value.createRequest({ userId: request.userId, environmentId }))
               .pipe(
-                Effect.map((created) => created.ref),
+                Effect.map((result) => result.ref),
                 // The sandbox is named after the environment id, so a second create for the
                 // account fails. The first one's sandbox is then used; a label search can lag a
                 // create by a few seconds.
@@ -136,9 +142,20 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
                     Effect.mapError(() => failed("create_failed")(createError)),
                   ),
                 ),
+                Effect.timeoutOption(SANDBOX_CREATE_WAIT),
               );
+        if (Option.isNone(created)) {
+          return starting;
+        }
+        const ref = created.value;
 
         if (Option.isSome(existing)) {
+          const { state } = yield* provider
+            .status({ environmentId, ref })
+            .pipe(Effect.mapError(failed("wake_failed")));
+          if (state === "creating") {
+            return starting;
+          }
           yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
         }
         // Also for a linked sandbox: its server does not survive a stop and start, so it is
@@ -148,10 +165,7 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
           .pipe(Effect.mapError(failed("link_failed")));
         if (prompt.status === "authorized") {
           // Without the relay's link the server is still registering; the caller asks again.
-          return {
-            status: request.linked ? ("ready" as const) : ("starting" as const),
-            environmentId,
-          };
+          return request.linked ? { status: "ready" as const, environmentId } : starting;
         }
         return {
           status: "needs_approval" as const,
@@ -184,24 +198,41 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         if (Option.isNone(refOption)) {
           return { outcome: "noop" as const };
         }
-        const woken = yield* provider
-          .wake({
-            environmentId: EnvironmentId.make(target.environmentId),
-            ref: refOption.value,
-          })
-          .pipe(
-            Effect.mapError((error) => {
-              const reason =
-                SandboxProvider.isSandboxWakeError(error) && error.reason === "timeout"
-                  ? ("wake_timed_out" as const)
-                  : ("wake_failed" as const);
-              return new EnvironmentWakeRpcError({
-                environmentId: target.environmentId,
-                reason,
-                detail: error.message,
-              });
-            }),
-          );
+        const environmentId = EnvironmentId.make(target.environmentId);
+        const ref = refOption.value;
+        const woken = yield* provider.wake({ environmentId, ref }).pipe(
+          Effect.mapError((error) => {
+            const reason =
+              SandboxProvider.isSandboxWakeError(error) && error.reason === "timeout"
+                ? ("wake_timed_out" as const)
+                : ("wake_failed" as const);
+            return new EnvironmentWakeRpcError({
+              environmentId: target.environmentId,
+              reason,
+              detail: error.message,
+            });
+          }),
+        );
+        // A paused sandbox resumes with its server. After a stop, or if the server died, it is
+        // started again; the server then registers its own tunnel and the relay's mint retries
+        // or the client's next connect reach it. Only the sandbox this worker provisioned for the
+        // account runs the link-then-serve process.
+        if (
+          woken.previousState !== "paused" &&
+          Option.isSome(provisioner) &&
+          target.environmentId === sandboxEnvironmentIdForUser(target.userId)
+        ) {
+          yield* provisioner.value
+            .startLink({ userId: target.userId, environmentId, ref, linked: true })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Sandbox server restart failed; connecting without it", {
+                  environmentId: target.environmentId,
+                  error: error.message,
+                }),
+              ),
+            );
+        }
         return { outcome: woken.outcome };
       }),
       retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (

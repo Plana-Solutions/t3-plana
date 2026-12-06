@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import type * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -344,6 +345,49 @@ describe("DaytonaV2SandboxBootstrap", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("leaves the process running when its caller gives up waiting", () => {
+    const killed: Array<string> = [];
+    const fakeSandbox = {
+      sandboxId: "sbx_acme_1",
+      files: {
+        makeDir: () => Effect.undefined,
+        readText: () => Effect.fail({ _tag: "FileNotFound" }),
+        write: () => Effect.undefined,
+      },
+      start: () =>
+        Effect.succeed({
+          id: "proc-link-1",
+          output: Stream.never,
+          kill: () =>
+            Effect.sync(() => {
+              killed.push("proc-link-1");
+            }),
+        }),
+    } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
+    const fakeClient = {
+      get: () => Effect.succeed(fakeSandbox),
+    } as unknown as DaytonaV2.CreateSandboxClient;
+    const layer = DaytonaV2SandboxBootstrap.layer.pipe(
+      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
+    );
+
+    return Effect.gen(function* () {
+      const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
+      const fiber = yield* Effect.forkChild(
+        bootstrapper.bootstrapAndStartLink({
+          target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
+          environmentId: EnvironmentId.make("env-acme-1"),
+          orgId: "org_acme",
+          relayUrl: "https://relay.planasolutions.ai",
+        }),
+      );
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.interrupt(fiber);
+      // A wake that timed out may have started the server; the next connect finds it.
+      expect(killed).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect(
     "with thenServe keeps one link-then-serve process and its code across calls, and replaces a dead or expired one",
     () => {
@@ -354,6 +398,7 @@ describe("DaytonaV2SandboxBootstrap", () => {
       // What the next started process prints: a device code, or an authorization without one.
       let cachedCredential = false;
       let locked = false;
+      let lockTakes = 0;
       const fakeSandbox = {
         sandboxId: "sbx_acme_1",
         files: {
@@ -376,10 +421,12 @@ describe("DaytonaV2SandboxBootstrap", () => {
               // The lock is held from before the check until the process is recorded.
               expect(locked).toBe(release);
               locked = !release;
+              if (!release) lockTakes += 1;
               return { exitCode: 0, stdout: "", stderr: "", result: "" };
             }
-            expect(locked).toBe(true);
             const stop = command[2]!.includes("kill");
+            // A check may run without the lock; a stop never does.
+            expect(locked || !stop).toBe(true);
             execs.push(stop ? "stop" : "check");
             if (stop) {
               alive = false;
@@ -468,9 +515,12 @@ describe("DaytonaV2SandboxBootstrap", () => {
         expect(starts).toHaveLength(4);
 
         // Linked: a live server is left alone however old it is, a dead one is started again.
+        // A live one costs one check and no lock, since every connect asks.
         yield* TestClock.adjust("2 hours");
+        const takesBefore = lockTakes;
         expect(yield* linkWith(true)).toBe("authorized");
         expect(starts).toHaveLength(4);
+        expect(lockTakes).toBe(takesBefore);
         alive = false;
         expect(yield* linkWith(true)).toBe("authorized");
         expect(starts).toHaveLength(5);

@@ -213,6 +213,9 @@ export const makeAdapter: Effect.Effect<
           ...request.labels,
           [DAYTONA_V2_ENVIRONMENT_LABEL]: request.environmentId,
         },
+        // Daytona answers the create at once instead of holding it; the binding then polls until
+        // `running`, so a caller can stop waiting on that poll without losing the create.
+        wait_seconds: 0,
       })
       .pipe(
         Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
@@ -302,6 +305,7 @@ export const makeAdapter: Effect.Effect<
         ref: request.ref,
         state: "running",
         outcome: "already_running",
+        previousState: "running",
         wokeAt: DateTime.formatIso(yield* DateTime.now),
       };
     }
@@ -321,6 +325,7 @@ export const makeAdapter: Effect.Effect<
               ref: request.ref,
               state: "running" as const,
               outcome: "woken" as const,
+              previousState: mapDaytonaV2State(initialStatus),
               wokeAt: DateTime.formatIso(yield* DateTime.now),
             };
           case "failed":

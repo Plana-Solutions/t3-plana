@@ -99,6 +99,11 @@ export const SandboxWakeResponse = Schema.Struct({
   ref: SandboxProviderRef,
   state: SandboxState,
   outcome: SandboxWakeOutcome,
+  /**
+   * The state the wake found. Processes survive a pause; after `stopped` or `creating` nothing
+   * that ran before is running.
+   */
+  previousState: SandboxState,
   wokeAt: IsoDateTime,
 });
 export type SandboxWakeResponse = typeof SandboxWakeResponse.Type;

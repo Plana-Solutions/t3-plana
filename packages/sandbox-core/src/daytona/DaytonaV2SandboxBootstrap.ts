@@ -297,23 +297,6 @@ const makeBootstrap = Effect.gen(function* () {
       function* (input) {
         const { providerInstanceId, externalId } = input.target;
         const { sandbox, runtimeContext } = yield* resolveSandboxHandle(input.target);
-        const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({
-          target: input.target,
-          sandbox,
-          runtimeContext,
-          environmentId: input.environmentId,
-          ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
-          ...(input.sharedMountPath === undefined
-            ? {}
-            : { sharedMountPath: input.sharedMountPath }),
-          ...(input.archil === undefined ? {} : { archil: input.archil }),
-          ...(input.archilMountTimeoutMs === undefined
-            ? {}
-            : { archilMountTimeoutMs: input.archilMountTimeoutMs }),
-        });
-
-        const promptTimeoutMs = input.linkPromptTimeoutMs ?? 15_000;
-        const decoder = new TextDecoder();
         const processInput = {
           environmentId: input.environmentId,
           ...(input.port === undefined ? {} : { port: input.port }),
@@ -332,6 +315,40 @@ const makeBootstrap = Effect.gen(function* () {
                 }),
             ),
           );
+
+        // Every connect to a running sandbox asks, so a live linked server costs one check.
+        if (input.thenServe?.linked) {
+          const alive = yield* runLinkStep(
+            sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)),
+          );
+          if (alive.exitCode === 0) {
+            return {
+              environmentId: input.environmentId,
+              externalId,
+              // The server was started after the mount, so it is mounted when one is configured.
+              archilMounted: input.archil !== undefined,
+              status: "authorized" as const,
+            };
+          }
+        }
+
+        const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({
+          target: input.target,
+          sandbox,
+          runtimeContext,
+          environmentId: input.environmentId,
+          ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
+          ...(input.sharedMountPath === undefined
+            ? {}
+            : { sharedMountPath: input.sharedMountPath }),
+          ...(input.archil === undefined ? {} : { archil: input.archil }),
+          ...(input.archilMountTimeoutMs === undefined
+            ? {}
+            : { archilMountTimeoutMs: input.archilMountTimeoutMs }),
+        });
+
+        const promptTimeoutMs = input.linkPromptTimeoutMs ?? 15_000;
+        const decoder = new TextDecoder();
 
         const base = { environmentId: input.environmentId, externalId, archilMounted };
         const thenServe = input.thenServe;
@@ -376,7 +393,9 @@ const makeBootstrap = Effect.gen(function* () {
           }
 
           // On success, closing the scope detaches from the stream while the process keeps
-          // running. On failure the process is killed so a retry does not race it.
+          // running. On failure the process is killed so a retry does not race it. An interrupted
+          // call (its caller timed out) leaves it running: it may be the server coming back, and
+          // the next call finds it through its pid file.
           const { linkProcessId, prompt } = yield* Effect.scoped(
             Effect.gen(function* () {
               const proc = yield* sandbox.start(
@@ -396,7 +415,9 @@ const makeBootstrap = Effect.gen(function* () {
                 },
               );
               yield* Effect.addFinalizer((exit) =>
-                Exit.isFailure(exit) ? Effect.ignore(proc.kill()) : Effect.void,
+                Exit.isFailure(exit) && !Exit.hasInterrupts(exit)
+                  ? Effect.ignore(proc.kill())
+                  : Effect.void,
               );
 
               let accumulated = "";

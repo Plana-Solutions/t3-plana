@@ -127,6 +127,7 @@ describe("DaytonaV2SandboxProvider", () => {
             org: "acme",
             "t3.environment_id": "env-daytona-1",
           },
+          wait_seconds: 0,
         });
         expect(result).toMatchObject({
           environmentId: ENV_ID,
@@ -171,6 +172,7 @@ describe("DaytonaV2SandboxProvider", () => {
         ref: REF,
         state: "running",
         outcome: "already_running",
+        previousState: "running",
       });
       expect(resumeCalls).toBe(0);
       expect(startCalls).toBe(0);
@@ -221,6 +223,7 @@ describe("DaytonaV2SandboxProvider", () => {
         ref: REF,
         state: "running",
         outcome: "woken",
+        previousState: "paused",
       });
     }).pipe(Effect.provide(layerProviderTest(client, { wakePollIntervalMs: 200 })));
   });
@@ -274,6 +277,8 @@ describe("DaytonaV2SandboxProvider", () => {
       }).pipe(Effect.provide(layerProviderTest(stoppedClient)));
       expect(startCalls).toBe(1);
       expect(started.outcome).toBe("woken");
+      // The server does not survive a stop, so the caller must start it again.
+      expect(started.previousState).toBe("stopped");
 
       const resumedFiber = yield* Effect.forkChild(
         Effect.gen(function* () {
@@ -285,6 +290,7 @@ describe("DaytonaV2SandboxProvider", () => {
       const resumed = yield* Fiber.join(resumedFiber);
       expect(pausingResumeCalls).toBe(1);
       expect(resumed.outcome).toBe("woken");
+      expect(resumed.previousState).toBe("paused");
     });
   });
 

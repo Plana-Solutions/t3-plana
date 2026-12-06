@@ -91,11 +91,6 @@ export class SandboxWakeWorker extends Cloudflare.RpcWorker<SandboxWakeWorker>()
 }) {}
 
 const SANDBOX_LOOKUP_TIMEOUT = Duration.seconds(2);
-/**
- * How long ensure waits for a new sandbox to run. A slower create answers `starting`, and a later
- * call finds the sandbox by its labels and starts the link once it runs.
- */
-const SANDBOX_CREATE_WAIT = Duration.seconds(5);
 
 /**
  * Implements `EnvironmentWakeRpcs` handlers on top of `SandboxProvider` and
@@ -125,39 +120,35 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
 
         const starting = { status: "starting" as const, environmentId };
         const existing = yield* find;
-        const created = Option.isSome(existing)
-          ? existing
-          : yield* provider
-              .create(provisioner.value.createRequest({ userId: request.userId, environmentId }))
-              .pipe(
-                Effect.map((result) => result.ref),
-                // The sandbox is named after the environment id, so a second create for the
-                // account fails. The first one's sandbox is then used; a label search can lag a
-                // create by a few seconds.
-                Effect.catch((createError) =>
-                  find.pipe(
-                    Effect.filterOrFail(Option.isSome, () => createError),
-                    Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
-                    Effect.map((found) => found.value),
-                    Effect.mapError(() => failed("create_failed")(createError)),
-                  ),
+        if (Option.isNone(existing)) {
+          // The create returns once Daytona accepts it; a later call finds the sandbox by its
+          // labels and starts the link once it runs.
+          return yield* provider
+            .create(provisioner.value.createRequest({ userId: request.userId, environmentId }))
+            .pipe(
+              Effect.as(starting),
+              // The sandbox is named after the environment id, so a second create for the
+              // account fails. The first one's sandbox is then used; a label search can lag a
+              // create by a few seconds.
+              Effect.catch((createError) =>
+                find.pipe(
+                  Effect.filterOrFail(Option.isSome, () => createError),
+                  Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
+                  Effect.as(starting),
+                  Effect.mapError(() => failed("create_failed")(createError)),
                 ),
-                Effect.timeoutOption(SANDBOX_CREATE_WAIT),
-              );
-        if (Option.isNone(created)) {
+              ),
+            );
+        }
+        const ref = existing.value;
+
+        const { state } = yield* provider
+          .status({ environmentId, ref })
+          .pipe(Effect.mapError(failed("wake_failed")));
+        if (state === "creating") {
           return starting;
         }
-        const ref = created.value;
-
-        if (Option.isSome(existing)) {
-          const { state } = yield* provider
-            .status({ environmentId, ref })
-            .pipe(Effect.mapError(failed("wake_failed")));
-          if (state === "creating") {
-            return starting;
-          }
-          yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
-        }
+        yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
         // Also for a linked sandbox: its server does not survive a stop and start, so it is
         // started again here before the answer says `ready`.
         const prompt = yield* provisioner.value

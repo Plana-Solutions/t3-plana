@@ -11,7 +11,6 @@ import {
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import type * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -22,7 +21,6 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as DaytonaV2SandboxPool from "../daytona/DaytonaV2SandboxPool.ts";
 import * as DaytonaV2SandboxProvider from "../daytona/DaytonaV2SandboxProvider.ts";
@@ -194,8 +192,6 @@ const makeEnsureHarness = (options: {
     readonly paused?: boolean;
     readonly state?: FakeSandboxState;
   }>;
-  /** Daytona accepts the create at once, but the sandbox takes minutes to run. */
-  readonly slowCreate?: boolean;
   readonly provisioning?: boolean;
   /** The create loses to another call, whose sandbox the search then shows. */
   readonly createConflict?: boolean;
@@ -217,13 +213,11 @@ const makeEnsureHarness = (options: {
     create: (request) => {
       const userId = request.labels?.["t3.user_id"] ?? "";
       calls.push(`create:${userId}:${request.environmentId}`);
+      // Daytona accepts the create at once; the sandbox runs minutes later.
       sandboxes.set(userId, {
         ref: { ...SANDBOX_REF, externalId: `sbx-${userId}` },
-        state: options.slowCreate ? "creating" : "running",
+        state: "creating",
       });
-      if (options.slowCreate) {
-        return Effect.sleep("6 minutes").pipe(Effect.andThen(Effect.die("create still waited")));
-      }
       return options.createConflict
         ? Effect.fail(
             new SandboxProvider.SandboxProvisionError({
@@ -236,7 +230,7 @@ const makeEnsureHarness = (options: {
         : Effect.succeed({
             environmentId: request.environmentId,
             ref: sandboxes.get(userId)!.ref,
-            state: "running",
+            state: "creating",
             capabilities: SandboxProvider.UNSUPPORTED_SANDBOX_CAPABILITIES,
             createdAt: "2026-12-04T00:00:00.000Z",
           });
@@ -335,14 +329,22 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
     environmentId: USER_ENVIRONMENT_ID,
     ...PROMPT,
   };
+  const starting = { status: "starting", environmentId: USER_ENVIRONMENT_ID };
 
-  it.effect("creates the account's sandbox when it has none and starts the link", () =>
+  it.effect("creates the account's sandbox and starts the link once it runs", () =>
     Effect.gen(function* () {
       // Another account's sandbox is in the same project and stays untouched.
-      const { calls, ensure } = makeEnsureHarness({ sandboxes: [{ userId: "user_2" }] });
+      const { calls, ensure, setState } = makeEnsureHarness({
+        sandboxes: [{ userId: "user_2" }],
+      });
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
+      expect(calls).toEqual([`create:${USER_ID}:${USER_ENVIRONMENT_ID}`]);
+
+      setState(USER_ID, "running");
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
       expect(calls).toEqual([
         `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
+        `wake:sbx-${USER_ID}`,
         `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
       ]);
     }),
@@ -393,42 +395,31 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
     }),
   );
 
-  it.effect("uses the sandbox another call created when its own create conflicts", () =>
+  it.effect("answers starting when another call already created the sandbox", () =>
     Effect.gen(function* () {
       const { calls, ensure } = makeEnsureHarness({ createConflict: true });
-      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
-      expect(calls).toEqual([
-        `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
-        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
-      ]);
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
+      expect(calls).toEqual([`create:${USER_ID}:${USER_ENVIRONMENT_ID}`]);
     }),
   );
 
-  it.effect("answers starting at once while Daytona is still creating the sandbox", () =>
+  it.effect("answers starting while Daytona is still creating the sandbox", () =>
     Effect.gen(function* () {
-      const { calls, ensure, setState } = makeEnsureHarness({ slowCreate: true, authorized: true });
-      const first = yield* Effect.forkChild(ensure({ userId: USER_ID, linked: false }));
-      yield* TestClock.adjust("5 seconds");
-      expect(yield* Fiber.join(first)).toEqual({
-        status: "starting",
-        environmentId: USER_ENVIRONMENT_ID,
-      });
+      const { calls, ensure, setState } = makeEnsureHarness({ authorized: true });
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
       // The web app asks again every few seconds; nothing is linked until the sandbox runs.
-      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual({
-        status: "starting",
-        environmentId: USER_ENVIRONMENT_ID,
-      });
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
       expect(calls).toEqual([`create:${USER_ID}:${USER_ENVIRONMENT_ID}`]);
 
       setState(USER_ID, "running");
-      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual({
-        status: "starting",
+      expect(yield* ensure({ userId: USER_ID, linked: true })).toEqual({
+        status: "ready",
         environmentId: USER_ENVIRONMENT_ID,
       });
       expect(calls).toEqual([
         `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
         `wake:sbx-${USER_ID}`,
-        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:linked`,
       ]);
     }),
   );

@@ -193,7 +193,7 @@ export const makeAdapter: Effect.Effect<
           }),
       ),
     );
-    const sandbox = yield* client
+    const accepted = yield* client
       .create({
         name: request.environmentId,
         region_id: regionId,
@@ -213,9 +213,8 @@ export const makeAdapter: Effect.Effect<
           ...request.labels,
           [DAYTONA_V2_ENVIRONMENT_LABEL]: request.environmentId,
         },
-        // Daytona answers the create at once instead of holding it; the binding then polls until
-        // `running`, so a caller can stop waiting on that poll without losing the create.
-        wait_seconds: 0,
+        // Creates take 10 s to 6 min; the caller asks again until the sandbox runs.
+        wait: false,
       })
       .pipe(
         Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
@@ -232,19 +231,18 @@ export const makeAdapter: Effect.Effect<
       );
 
     const createdAt = DateTime.formatIso(yield* DateTime.now);
-    const resolvedRegion = sandbox.regionId || regionId;
     return {
       environmentId: request.environmentId,
       ref: {
         providerKind: DAYTONA_V2_PROVIDER_KIND,
         providerInstanceId: request.providerInstanceId,
-        externalId: sandbox.sandboxId,
+        externalId: accepted.sandboxId,
       },
-      // `CreateSandboxClient.create` waits until the sandbox reaches `running`.
-      state: "running",
+      // A new sandbox is accepted as `pending`; an idempotent replay reports its current status.
+      state: accepted.status === "running" ? "running" : "creating",
       capabilities: DAYTONA_V2_CAPABILITIES,
       createdAt,
-      ...(resolvedRegion ? { region: resolvedRegion } : {}),
+      ...(regionId ? { region: regionId } : {}),
     };
   });
 

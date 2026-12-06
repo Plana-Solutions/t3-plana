@@ -57,13 +57,15 @@ function makeSandboxHandle(
 
 function makeFakeCreateSandboxClient(overrides: {
   readonly create?: (
-    input?: DaytonaV2.CreateSandboxInput,
-  ) => Effect.Effect<DaytonaV2.ScopedDaytonaV2Sandbox>;
+    input: DaytonaV2.CreateSandboxInput,
+  ) => Effect.Effect<DaytonaV2.AcceptedSandbox>;
   readonly get?: (sandboxId: string) => Effect.Effect<DaytonaV2.ScopedDaytonaV2Sandbox | undefined>;
   readonly delete?: (sandboxId: string) => Effect.Effect<void, unknown>;
 }): DaytonaV2.CreateSandboxClient {
   return {
-    create: overrides.create ?? (() => Effect.die("unused create")),
+    // The provider only creates with `wait: false`, which returns an `AcceptedSandbox`.
+    create: (overrides.create ??
+      (() => Effect.die("unused create"))) as unknown as DaytonaV2.CreateSandboxClient["create"],
     createMacos: () => Effect.die("unused createMacos"),
     createFromSnapshot: () => Effect.die("unused createFromSnapshot"),
     get: overrides.get ?? (() => Effect.die("unused get")),
@@ -94,9 +96,13 @@ describe("DaytonaV2SandboxProvider", () => {
         create: (input) =>
           Effect.sync(() => {
             received.push(input);
-            return makeSandboxHandle("daytona-sbx-new", {
-              regionId: input?.region_id ?? "us-east-ash-1",
-            });
+            return {
+              sandboxId: "daytona-sbx-new",
+              name: "env-daytona-1",
+              status: "pending",
+              toolboxProxyUrl: "https://proxy.example",
+              createTimeoutAt: undefined,
+            };
           }),
       });
 
@@ -127,7 +133,7 @@ describe("DaytonaV2SandboxProvider", () => {
             org: "acme",
             "t3.environment_id": "env-daytona-1",
           },
-          wait_seconds: 0,
+          wait: false,
         });
         expect(result).toMatchObject({
           environmentId: ENV_ID,
@@ -136,7 +142,8 @@ describe("DaytonaV2SandboxProvider", () => {
             providerInstanceId: "plana-prod-acme",
             externalId: "daytona-sbx-new",
           },
-          state: "running",
+          // Daytona accepted the create; the sandbox is not running yet.
+          state: "creating",
           capabilities: DaytonaV2SandboxProvider.DAYTONA_V2_CAPABILITIES,
           region: "us-east-ash-1",
         });

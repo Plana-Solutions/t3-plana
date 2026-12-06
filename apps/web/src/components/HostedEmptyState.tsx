@@ -13,11 +13,12 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useRelayEnvironmentDiscovery } from "../state/environments";
+import { relayEnvironmentDiscovery } from "../state/relay";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
   INITIAL_SANDBOX_SETUP_STATE,
   nextSandboxSetupStep,
-  type SandboxSetupCard,
+  type SandboxSetupCard as SetupCard,
 } from "./HostedEmptyState.logic";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
@@ -84,17 +85,26 @@ export function HostedEmptyState() {
  * code to approve while the workspace waits for it, the card alone while it starts without one,
  * and nothing otherwise.
  */
-function SandboxSetupCard() {
+export function SandboxSetupCard() {
   const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
   const ensureSandbox = useAtomCommand(ensureManagedRelaySandboxCommand, {
     reportFailure: false,
     reportDefect: false,
   });
   const ensure = useEffectEvent((id: string) => ensureSandbox({ accountId: id }));
+  const listedEnvironments = useRelayEnvironmentDiscovery().environments;
+  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+    reportFailure: false,
+  });
+  // The list below asks again on its own only while it is empty, so a workspace that turns ready
+  // next to another listed machine would never appear in it.
+  const listReadyWorkspace = useEffectEvent((environmentId: EnvironmentId) => {
+    if (!listedEnvironments.has(environmentId)) void refreshDiscovery();
+  });
   // Kept with the account it was fetched for, so one account's code is never shown to another.
   const [shown, setShown] = useState<{
     readonly accountId: string;
-    readonly card: SandboxSetupCard;
+    readonly card: SetupCard;
   } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs a relay command on a timer while this screen is mounted. The call creates the workspace, so it is not a query an atom can refetch.
@@ -106,7 +116,9 @@ function SandboxSetupCard() {
     const run = async () => {
       const result = await ensure(accountId);
       if (!active) return;
-      const step = nextSandboxSetupStep(state, result._tag === "Success" ? result.value : null);
+      const answer = result._tag === "Success" ? result.value : null;
+      if (answer?.status === "ready") listReadyWorkspace(answer.environmentId);
+      const step = nextSandboxSetupStep(state, answer);
       if (step.state.card !== state.card) {
         const card = step.state.card;
         setShown(card === null ? null : { accountId, card });

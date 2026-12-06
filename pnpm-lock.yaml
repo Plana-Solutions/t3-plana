@@ -189,16 +189,10 @@ settings:
 
 catalogs:
   default:
-    '@alchemy.run/archil':
-      specifier: 2.0.0-beta.88
-      version: 2.0.0-beta.88
     '@alchemy.run/axiom':
       specifier: 2.0.0-beta.88
       version: 2.0.0-beta.88
     '@alchemy.run/cloudflare':
-      specifier: 2.0.0-beta.88
-      version: 2.0.0-beta.88
-    '@alchemy.run/docker':
       specifier: 2.0.0-beta.88
       version: 2.0.0-beta.88
     '@alchemy.run/drizzle':
@@ -1461,6 +1455,9 @@ importers:
       '@t3tools/sandbox-core':
         specifier: workspace:*
         version: link:../../packages/sandbox-core
+      '@t3tools/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       alchemy:
         specifier: 2.0.0-beta.88
         version: 2.0.0-beta.88(@effect/platform-bun@4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(utf-8-validate@6.0.6))(@effect/platform-node@4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0))(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
@@ -1477,9 +1474,15 @@ importers:
       '@effect/vitest':
         specifier: 4.1.6
         version: 4.1.6(patch_hash=f87ba071dd4f5cfa3b1ba14d5d59363e64372cd49af4d8282c322939e6bf3af2)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
+      '@electric-sql/pglite':
+        specifier: 0.3.15
+        version: 0.3.15
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
+      drizzle-kit:
+        specifier: 1.0.0-rc.5
+        version: 1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(629713184504e2cacdf860165aa33f26))
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.3.8001
         version: '@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)'
@@ -2171,18 +2174,12 @@ importers:
 
   packages/sandbox-core:
     dependencies:
-      '@alchemy.run/archil':
-        specifier: 'catalog:'
-        version: 2.0.0-beta.88(cf330c76ac309f6d95117827e1607087)
       '@alchemy.run/cloudflare':
         specifier: 'catalog:'
         version: 2.0.0-beta.88(82c3f0f5a72d0cb2b5464fc43989dab8)
       '@alchemy.run/daytona-v2':
         specifier: file:deps/alchemy-daytona-v2-pr3982.tgz
         version: file:packages/sandbox-core/deps/alchemy-daytona-v2-pr3982.tgz(9367b8bc3a2535a3cdeb9c6a708ccb88)
-      '@alchemy.run/docker':
-        specifier: 'catalog:'
-        version: 2.0.0-beta.88(d7eca5125ce9b765d6be1217d143185a)
       '@distilled.cloud/daytona-v2':
         specifier: file:deps/distilled-daytona-v2-pr2047.tgz
         version: file:packages/sandbox-core/deps/distilled-daytona-v2-pr2047.tgz(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))
@@ -2854,19 +2851,6 @@ packages:
     peerDependencies:
       alchemy: 2.0.0-beta.88
       effect: 4.1.6
-
-  '@alchemy.run/archil@2.0.0-beta.88':
-    resolution: {integrity: sha512-K4OCGPQC8ctfxbQG16DUHpBqpzaRDYTyjwrR2uwmrxQzRpieNJYsvoDNZdC5m1tkYHkF5PJnBaKFg0q6CPBz/g==}
-    peerDependencies:
-      '@alchemy.run/aws': 2.0.0-beta.88
-      '@effect/platform-node': 4.1.6
-      alchemy: 2.0.0-beta.88
-      effect: 4.1.6
-    peerDependenciesMeta:
-      '@alchemy.run/aws':
-        optional: true
-      '@effect/platform-node':
-        optional: true
 
   '@alchemy.run/axiom@2.0.0-beta.88':
     resolution: {integrity: sha512-6U7FJdr869eqbaL59KbKgUidENHKVGGvdatLCcoPDCjsVu7fraERt+7JMCHW65RA38gIMuNhZG9UGswwPZYz5Q==}
@@ -3996,11 +3980,6 @@ packages:
 
   '@distilled.cloud/acme@1.0.0-rc.23':
     resolution: {integrity: sha512-RF3fiPyhl+jZIV3R6AEP94chdd5G0JHJap8E4ammY3/GXzQaH8Jmvl5RU8qMSKjOeU8yYjx/pVr+xwSS8ZRGvw==}
-    peerDependencies:
-      effect: 4.1.6
-
-  '@distilled.cloud/archil@1.0.0-rc.23':
-    resolution: {integrity: sha512-1E/U70Or41abqAbDknVUNIB+rByToGyDRtFom66epo5vV4+00jxw0fvEspcIeL6nJ/YiwRG548DqKYV4EE5pQQ==}
     peerDependencies:
       effect: 4.1.6
 
@@ -13617,19 +13596,6 @@ snapshots:
       alchemy: 2.0.0-beta.88(@effect/platform-bun@4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(utf-8-validate@6.0.6))(@effect/platform-node@4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0))(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1)
 
-  '@alchemy.run/archil@2.0.0-beta.88(cf330c76ac309f6d95117827e1607087)':
-    dependencies:
-      '@alchemy.run/docker': 2.0.0-beta.88(d7eca5125ce9b765d6be1217d143185a)
-      '@distilled.cloud/archil': 1.0.0-rc.23(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))
-      '@distilled.cloud/core': 1.0.0-rc.23(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))
-      alchemy: 2.0.0-beta.88(@effect/platform-bun@4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(utf-8-validate@6.0.6))(@effect/platform-node@4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0))(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
-      effect: 4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1)
-      rolldown: 1.2.16
-    optionalDependencies:
-      '@effect/platform-node': 4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(redis@6.2.1)(utf-8-validate@6.0.6)
-    transitivePeerDependencies:
-      - '@effect/platform-bun'
-
   '@alchemy.run/axiom@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-bun@4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(utf-8-validate@6.0.6))(@effect/platform-node@4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0))(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))':
     dependencies:
       '@distilled.cloud/axiom': 1.0.0-rc.23(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))
@@ -14799,12 +14765,6 @@ snapshots:
 
   '@distilled.cloud/acme@1.0.0-rc.23(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))':
     dependencies:
-      '@distilled.cloud/core': 1.0.0-rc.23(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))
-      effect: 4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1)
-
-  '@distilled.cloud/archil@1.0.0-rc.23(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))':
-    dependencies:
-      '@distilled.cloud/aws4signer': 1.0.0-rc.23(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))
       '@distilled.cloud/core': 1.0.0-rc.23(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))
       effect: 4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1)
 

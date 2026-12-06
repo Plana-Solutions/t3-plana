@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BraintrustPrompts from "../braintrust/BraintrustPrompts.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -137,6 +138,8 @@ const layerWithPolicy = (
       }),
     ),
     Layer.provide(layerProjects),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-runtime-policy-test-" })),
+    Layer.provide(NodeServices.layer),
   );
 
 const layerTest = layerWithPolicy();
@@ -372,6 +375,69 @@ it.layer(
         policy.resolve({ thread: makeThread({ now, worktreePath: null }), modelSelection }),
       );
       assert.equal(error._tag, "RuntimePolicyResolveError");
+    }),
+  );
+});
+
+let dynamicConfigured = false;
+it.layer(
+  layerWithPolicy(undefined).pipe(
+    Layer.provide(
+      Layer.succeed(
+        BraintrustPrompts.BraintrustPrompts,
+        BraintrustPrompts.BraintrustPrompts.of({
+          resolveForThread: ({ scope, propertyName }) =>
+            Effect.succeed(
+              dynamicConfigured
+                ? {
+                    id: "bt-prompt-dynamic",
+                    slug: `t3-plana-${scope}`,
+                    version: "1002",
+                    scope,
+                    systemPrompt: `Dynamic prompt for ${scope}:${propertyName ?? "none"}`,
+                  }
+                : undefined,
+            ),
+          fetchPrompt: () => Effect.die("unused"),
+          warm: () => Effect.void,
+          status: () =>
+            Effect.succeed({
+              configured: dynamicConfigured,
+              apiKeyConfigured: dynamicConfigured,
+              apiUrl: "https://api-eu.braintrust.dev",
+              project: dynamicConfigured ? "plana-live" : undefined,
+              environment: undefined,
+              cacheTtlMs: 300_000,
+              slugs: {
+                defaultSlug: "t3-plana",
+                portfolioSlug: undefined,
+                propertySlug: undefined,
+                usingPlaceholderDefault: true,
+              },
+              cached: [],
+            }),
+        }),
+      ),
+    ),
+  ),
+)("RuntimePolicyV2 dynamic BraintrustPrompts", (it) => {
+  it.effect("picks up BraintrustPrompts configuration changes across turns", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      dynamicConfigured = false;
+      const before = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: "/work" }),
+        modelSelection,
+      });
+      assert.isUndefined(before.extraSystemPrompt);
+
+      dynamicConfigured = true;
+      const after = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: "/work" }),
+        modelSelection,
+      });
+      assert.equal(after.extraSystemPrompt, "Dynamic prompt for property:Project");
     }),
   );
 });

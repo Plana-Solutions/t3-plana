@@ -1,26 +1,25 @@
-import * as Cause from "effect/Cause";
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
   type BraintrustPromptScope,
   type ResolvedBraintrustConfig,
-  resolveBraintrustConfig,
+  makeBraintrustConfigResolver,
   selectPromptSlugForScope,
 } from "./BraintrustConfig.ts";
 
 const FETCH_TIMEOUT = Duration.seconds(10);
+const PROMPT_CACHE_CAPACITY = 64;
 
 export class BraintrustPromptNotConfiguredError extends Schema.TaggedError<BraintrustPromptNotConfiguredError>()(
   "BraintrustPromptNotConfiguredError",
@@ -52,7 +51,7 @@ export class BraintrustPromptRequestError extends Schema.TaggedError<BraintrustP
   {
     slug: Schema.String,
     status: Schema.optional(Schema.Number),
-    cause: Schema.Defect(),
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
@@ -151,10 +150,30 @@ const BraintrustPromptListResponseSchema = Schema.Struct({
   objects: Schema.Array(BraintrustPromptObjectSchema),
 });
 
+const BraintrustPromptResponseSchema = Schema.Union([
+  BraintrustPromptListResponseSchema,
+  BraintrustPromptObjectSchema,
+]);
+
 type BraintrustPromptObject = typeof BraintrustPromptObjectSchema.Type;
 
-const decodePromptListResponse = Schema.decodeUnknownEffect(BraintrustPromptListResponseSchema);
-const decodeSinglePromptResponse = Schema.decodeUnknownEffect(BraintrustPromptObjectSchema);
+type CacheEntry =
+  | {
+      readonly configKey: string;
+      readonly slug: string;
+      readonly status: "loaded";
+      readonly prompt: LoadedBraintrustPrompt;
+      readonly fetchedAtMs: number;
+      readonly ttlMs: number;
+    }
+  | {
+      readonly configKey: string;
+      readonly slug: string;
+      readonly status: "missing" | "error";
+      readonly lastKnown?: LoadedBraintrustPrompt | undefined;
+      readonly fetchedAtMs: number;
+      readonly ttlMs: number;
+    };
 
 function messageContentText(content: (typeof BraintrustMessageSchema.Type)["content"]): string {
   if (typeof content === "string") return content;
@@ -205,20 +224,24 @@ function renderBraintrustPromptTemplate(
   return template.replaceAll(/\{\{\s*property_name\s*\}\}/g, variables.propertyName);
 }
 
-function buildBraintrustPromptUrl(input: {
-  readonly apiUrl: string;
-  readonly project: string;
-  readonly slug: string;
-  readonly environment?: string | undefined;
-}): string {
-  const url = new URL("/v1/prompt", `${input.apiUrl}/`);
-  url.searchParams.set("project_name", input.project);
-  url.searchParams.set("slug", input.slug);
-  url.searchParams.set("limit", "1");
-  if (input.environment !== undefined) {
-    url.searchParams.set("environment", input.environment);
-  }
-  return url.toString();
+function missingConfiguration(config: ResolvedBraintrustConfig): ReadonlyArray<string> {
+  return [
+    ...(config.apiKey === undefined ? ["BRAINTRUST_API_KEY"] : []),
+    ...(config.project === undefined ? ["BRAINTRUST_PROJECT"] : []),
+  ];
+}
+
+function configSignature(config: ResolvedBraintrustConfig): string {
+  return JSON.stringify([config.apiUrl, config.project ?? null, config.environment ?? null]);
+}
+
+function promptCacheKey(config: ResolvedBraintrustConfig, slug: string): string {
+  return JSON.stringify([config.apiUrl, config.project ?? null, config.environment ?? null, slug]);
+}
+
+function slugFromCacheKey(key: string): string {
+  const parsed = JSON.parse(key) as [string, string | null, string | null, string];
+  return parsed[3];
 }
 
 export class BraintrustPrompts extends Context.Service<
@@ -236,47 +259,29 @@ export class BraintrustPrompts extends Context.Service<
   }
 >()("t3/braintrust/BraintrustPrompts") {}
 
-type CacheEntry =
-  | {
-      readonly status: "loaded";
-      readonly prompt: LoadedBraintrustPrompt;
-      readonly fetchedAtMs: number;
-    }
-  | {
-      readonly status: "missing" | "error";
-      readonly lastKnown?: LoadedBraintrustPrompt | undefined;
-      readonly fetchedAtMs: number;
-    };
-
-export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(function* (
-  config: ResolvedBraintrustConfig,
+const makeWithResolver = Effect.fn("BraintrustPrompts.make")(function* (
+  resolveConfig: Effect.Effect<ResolvedBraintrustConfig>,
 ) {
   const httpClient = yield* HttpClient.HttpClient;
-  const cache = yield* Ref.make(new Map<string, CacheEntry>());
-  const inflight = yield* Ref.make(
-    new Map<string, Deferred.Deferred<LoadedBraintrustPrompt, BraintrustPromptError>>(),
-  );
-
-  const missingConfiguration = (): ReadonlyArray<string> => [
-    ...(config.apiKey === undefined ? ["BRAINTRUST_API_KEY"] : []),
-    ...(config.project === undefined ? ["BRAINTRUST_PROJECT"] : []),
-  ];
+  const lastKnownRef = yield* Ref.make(new Map<string, LoadedBraintrustPrompt>());
 
   const fetchPromptUnbounded = Effect.fn("BraintrustPrompts.fetchPrompt")(function* (
+    config: ResolvedBraintrustConfig,
     slug: string,
   ): Effect.fn.Return<LoadedBraintrustPrompt, BraintrustPromptError> {
-    const missing = missingConfiguration();
+    const missing = missingConfiguration(config);
     if (missing.length > 0 || config.apiKey === undefined || config.project === undefined) {
       return yield* new BraintrustPromptNotConfiguredError({ missing: [...missing] });
     }
+    const project = config.project;
 
-    const requestUrl = buildBraintrustPromptUrl({
-      apiUrl: config.apiUrl,
-      project: config.project,
-      slug,
-      environment: config.environment,
-    });
-    const request = HttpClientRequest.get(requestUrl).pipe(
+    const request = HttpClientRequest.get(`${config.apiUrl}/v1/prompt`).pipe(
+      HttpClientRequest.setUrlParams({
+        project_name: project,
+        slug,
+        limit: "1",
+        ...(config.environment === undefined ? {} : { environment: config.environment }),
+      }),
       HttpClientRequest.bearerToken(config.apiKey),
       HttpClientRequest.setHeader("accept", "application/json"),
     );
@@ -285,48 +290,40 @@ export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(functio
       .execute(request)
       .pipe(Effect.mapError((cause) => new BraintrustPromptRequestError({ slug, cause })));
 
-    if (response.status === 404) {
-      return yield* new BraintrustPromptNotFoundError({
-        project: config.project,
-        slug,
-        ...(config.environment === undefined ? {} : { environment: config.environment }),
-      });
-    }
-    if (response.status < 200 || response.status >= 300) {
-      return yield* new BraintrustPromptRequestError({
-        slug,
-        status: response.status,
-        cause: new Error(`HTTP ${response.status}`),
-      });
-    }
-
-    const body = yield* response.json.pipe(
-      Effect.mapError(
-        (cause) =>
-          new BraintrustPromptInvalidError({
+    const payload = yield* HttpClientResponse.matchStatus(response, {
+      404: () =>
+        Effect.fail(
+          new BraintrustPromptNotFoundError({
+            project,
             slug,
-            reason: "response body is not valid JSON",
-            cause,
+            ...(config.environment === undefined ? {} : { environment: config.environment }),
           }),
-      ),
-    );
+        ),
+      "2xx": (res) =>
+        HttpClientResponse.schemaBodyJson(BraintrustPromptResponseSchema)(res).pipe(
+          Effect.mapError(
+            (cause) =>
+              new BraintrustPromptInvalidError({
+                slug,
+                reason:
+                  cause._tag === "SchemaError"
+                    ? "response payload does not match Braintrust prompt schema"
+                    : "response body is not valid JSON",
+                cause,
+              }),
+          ),
+        ),
+      orElse: (res) => Effect.fail(new BraintrustPromptRequestError({ slug, status: res.status })),
+    });
 
-    const candidate = yield* decodePromptListResponse(body).pipe(
-      Effect.map((list) => list.objects.find((entry) => entry.slug === slug) ?? list.objects[0]),
-      Effect.catch(() => decodeSinglePromptResponse(body)),
-      Effect.mapError(
-        (cause) =>
-          new BraintrustPromptInvalidError({
-            slug,
-            reason: "response payload does not match Braintrust prompt schema",
-            cause,
-          }),
-      ),
-    );
+    const candidate =
+      "objects" in payload
+        ? (payload.objects.find((entry) => entry.slug === slug) ?? payload.objects[0])
+        : payload;
 
     if (candidate === undefined) {
       return yield* new BraintrustPromptNotFoundError({
-        project: config.project,
+        project,
         slug,
         ...(config.environment === undefined ? {} : { environment: config.environment }),
       });
@@ -336,119 +333,101 @@ export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(functio
   });
 
   // One deadline for the request and its body: headers can arrive and the body still stall.
-  const fetchPromptUncached = (slug: string) =>
-    fetchPromptUnbounded(slug).pipe(
+  const fetchPromptWithConfig = (config: ResolvedBraintrustConfig, slug: string) =>
+    fetchPromptUnbounded(config, slug).pipe(
       Effect.timeoutOrElse({
         duration: FETCH_TIMEOUT,
-        orElse: () =>
-          Effect.fail(
-            new BraintrustPromptRequestError({ slug, cause: new Error("request timed out") }),
-          ),
+        orElse: () => Effect.fail(new BraintrustPromptRequestError({ slug })),
       }),
     );
 
-  const loadSlugCached = Effect.fn("BraintrustPrompts.loadSlugCached")(function* (
+  const fetchPrompt = Effect.fn("BraintrustPrompts.fetchPromptNow")(function* (slug: string) {
+    const config = yield* resolveConfig;
+    return yield* fetchPromptWithConfig(config, slug);
+  });
+
+  const fallbackEntry = Effect.fnUntraced(function* (
+    key: string,
+    config: ResolvedBraintrustConfig,
     slug: string,
-  ): Effect.fn.Return<LoadedBraintrustPrompt | undefined> {
-    if (missingConfiguration().length > 0) return undefined;
-
-    const nowMs = yield* Clock.currentTimeMillis;
-    const cached = (yield* Ref.get(cache)).get(slug);
-    if (cached !== undefined && nowMs - cached.fetchedAtMs < config.cacheTtlMs) {
-      return cached.status === "loaded" ? cached.prompt : cached.lastKnown;
-    }
-
-    const deferred = yield* Deferred.make<LoadedBraintrustPrompt, BraintrustPromptError>();
-    const flight = yield* Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function* () {
-        const existing = yield* Ref.modify(inflight, (current) => {
-          const prior = current.get(slug);
-          if (prior !== undefined) return [prior, current] as const;
-          const next = new Map(current);
-          next.set(slug, deferred);
-          return [undefined, next] as const;
-        });
-
-        if (existing !== undefined) {
-          return { joined: true as const, deferred: existing };
-        }
-
-        const fetchedExit = yield* Effect.exit(restore(fetchPromptUncached(slug))).pipe(
-          Effect.ensuring(
-            Ref.update(inflight, (current) => {
-              const next = new Map(current);
-              next.delete(slug);
-              return next;
-            }),
-          ),
-        );
-
-        if (Exit.isFailure(fetchedExit) && Cause.hasInterruptsOnly(fetchedExit.cause)) {
-          // Fail concurrent waiters cleanly instead of propagating this fiber's interruption.
-          yield* Deferred.fail(
-            deferred,
-            new BraintrustPromptRequestError({
-              slug,
-              cause: new Error("Prompt fetch interrupted"),
-            }),
-          );
-          return yield* Effect.interrupt;
-        }
-
-        yield* Deferred.done(deferred, fetchedExit);
-        return { joined: false as const, exit: fetchedExit };
-      }),
-    );
-
-    if (flight.joined) {
-      return yield* Deferred.await(flight.deferred).pipe(
-        Effect.orElseSucceed(() =>
-          cached?.status === "loaded" ? cached.prompt : cached?.lastKnown,
-        ),
-      );
-    }
-
-    const { exit } = flight;
+    status: "missing" | "error",
+  ): Effect.fn.Return<CacheEntry> {
     const fetchedAtMs = yield* Clock.currentTimeMillis;
-    if (Exit.isSuccess(exit)) {
-      yield* Ref.update(cache, (current) => {
-        const next = new Map(current);
-        next.set(slug, { status: "loaded", prompt: exit.value, fetchedAtMs });
-        return next;
-      });
-      return exit.value;
-    }
+    const previousPrompt = (yield* Ref.get(lastKnownRef)).get(key);
 
-    const previousPrompt = cached?.status === "loaded" ? cached.prompt : cached?.lastKnown;
-    const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-    const isMissing = error?._tag === "BraintrustPromptNotFoundError";
-
-    yield* Ref.update(cache, (current) => {
-      const next = new Map(current);
-      next.set(slug, {
-        status: isMissing ? "missing" : "error",
-        ...(previousPrompt === undefined ? {} : { lastKnown: previousPrompt }),
-        fetchedAtMs,
-      });
-      return next;
-    });
-
-    // Only log once per backoff window so missing placeholder slugs stay quiet on hot turns.
+    // Only log once per TTL window so missing placeholder slugs stay quiet on hot turns.
     yield* Effect.logWarning("Braintrust system prompt unavailable; continuing without it.", {
       slug,
       project: config.project,
-      status: isMissing ? "missing" : "error",
+      status,
       usingPlaceholderDefault: config.prompts.usingPlaceholderDefault,
     });
-    return previousPrompt;
+
+    return {
+      configKey: configSignature(config),
+      slug,
+      status,
+      ...(previousPrompt === undefined ? {} : { lastKnown: previousPrompt }),
+      fetchedAtMs,
+      ttlMs: config.cacheTtlMs,
+    };
+  });
+
+  const cache = yield* Cache.makeWith<string, CacheEntry>(
+    (key) =>
+      Effect.gen(function* () {
+        const config = yield* resolveConfig;
+        const slug = slugFromCacheKey(key);
+        return yield* fetchPromptWithConfig(config, slug).pipe(
+          Effect.flatMap((prompt) =>
+            Effect.gen(function* () {
+              const fetchedAtMs = yield* Clock.currentTimeMillis;
+              yield* Ref.update(lastKnownRef, (current) => {
+                const next = new Map(current);
+                next.set(key, prompt);
+                return next;
+              });
+              return {
+                configKey: configSignature(config),
+                slug,
+                status: "loaded" as const,
+                prompt,
+                fetchedAtMs,
+                ttlMs: config.cacheTtlMs,
+              } satisfies CacheEntry;
+            }),
+          ),
+          Effect.catchTags({
+            BraintrustPromptNotFoundError: () => fallbackEntry(key, config, slug, "missing"),
+            BraintrustPromptNotConfiguredError: () => fallbackEntry(key, config, slug, "error"),
+            BraintrustPromptRequestError: () => fallbackEntry(key, config, slug, "error"),
+            BraintrustPromptInvalidError: () => fallbackEntry(key, config, slug, "error"),
+          }),
+        );
+      }),
+    {
+      capacity: PROMPT_CACHE_CAPACITY,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) ? Duration.millis(exit.value.ttlMs) : Duration.zero,
+    },
+  );
+
+  const loadSlugCached = Effect.fn("BraintrustPrompts.loadSlugCached")(function* (
+    config: ResolvedBraintrustConfig,
+    slug: string,
+  ): Effect.fn.Return<LoadedBraintrustPrompt | undefined> {
+    if (missingConfiguration(config).length > 0) return undefined;
+    const entry = yield* Cache.get(cache, promptCacheKey(config, slug));
+    return entry.status === "loaded" ? entry.prompt : entry.lastKnown;
   });
 
   const resolveForThread = Effect.fn("BraintrustPrompts.resolveForThread")(function* (input: {
     readonly scope: BraintrustPromptScope;
     readonly propertyName?: string | undefined;
   }): Effect.fn.Return<ResolvedBraintrustThreadPrompt | undefined> {
+    const config = yield* resolveConfig;
     const slug = selectPromptSlugForScope(config.prompts, input.scope);
-    const loaded = yield* loadSlugCached(slug);
+    const loaded = yield* loadSlugCached(config, slug);
     if (loaded === undefined) return undefined;
     return {
       id: loaded.id,
@@ -462,7 +441,8 @@ export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(functio
   });
 
   const warm = Effect.fn("BraintrustPrompts.warm")(function* () {
-    if (missingConfiguration().length > 0) return;
+    const config = yield* resolveConfig;
+    if (missingConfiguration(config).length > 0) return;
     const uniqueSlugs = Array.from(
       new Set(
         [
@@ -472,18 +452,21 @@ export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(functio
         ].filter((slug): slug is string => slug !== undefined),
       ),
     );
-    yield* Effect.forEach(uniqueSlugs, (slug) => loadSlugCached(slug), {
+    yield* Effect.forEach(uniqueSlugs, (slug) => loadSlugCached(config, slug), {
       concurrency: "unbounded",
       discard: true,
     });
   });
 
   const status = Effect.fn("BraintrustPrompts.status")(function* () {
-    const entries = yield* Ref.get(cache);
+    const config = yield* resolveConfig;
+    const activeConfigKey = configSignature(config);
+    const entries = yield* Cache.values(cache);
     const cached: Array<BraintrustPromptCacheEntrySummary> = [];
-    for (const [slug, entry] of entries) {
+    for (const entry of entries) {
+      if (entry.configKey !== activeConfigKey) continue;
       cached.push({
-        slug,
+        slug: entry.slug,
         status: entry.status,
         ...(entry.status === "loaded"
           ? { id: entry.prompt.id, version: entry.prompt.version }
@@ -494,7 +477,7 @@ export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(functio
       });
     }
     return {
-      configured: missingConfiguration().length === 0,
+      configured: missingConfiguration(config).length === 0,
       apiKeyConfigured: config.apiKey !== undefined,
       apiUrl: config.apiUrl,
       project: config.project,
@@ -507,21 +490,18 @@ export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(functio
 
   return BraintrustPrompts.of({
     resolveForThread,
-    fetchPrompt: fetchPromptUncached,
+    fetchPrompt,
     warm,
     status,
   });
 });
 
-export const layer = Layer.effect(
-  BraintrustPrompts,
-  Effect.gen(function* () {
-    const env = yield* HostProcess.Environment;
-    const policyOption = yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy);
-    const policy = Option.isSome(policyOption)
-      ? policyOption.value.document?.braintrust
-      : undefined;
-    const config = resolveBraintrustConfig({ env, policy });
-    return yield* makeBraintrustPrompts(config);
-  }),
-);
+export const makeBraintrustPrompts = (config: ResolvedBraintrustConfig) =>
+  makeWithResolver(Effect.succeed(config));
+
+const make = Effect.gen(function* () {
+  const resolver = yield* makeBraintrustConfigResolver;
+  return yield* makeWithResolver(resolver.current);
+});
+
+export const layer = Layer.effect(BraintrustPrompts, make);

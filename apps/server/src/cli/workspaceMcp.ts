@@ -21,7 +21,7 @@ import {
   type WorkspaceMcpSmokeReport,
 } from "../mcpApps/WorkspaceMcpSmoke.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { BUILT_IN_SECRET_PROVIDER_DRIVER_LIST } from "../secrets/secretProviderDefinitions.ts";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { jsonFlag, printJson } from "./thread.ts";
@@ -54,12 +54,23 @@ const inputFromSettings = Effect.fn("cli.workspaceMcp.inputFromSettings")(functi
       message: `${what} The check cannot tell which endpoint or token the server uses. Fix: fix the workspaceMcp setting, or pass --url and set T3CODE_WORKSPACE_MCP_TOKEN. Run again: ${rerun}`,
     });
   const endpoint = yield* Effect.gen(function* () {
-    const { workspaceMcp, secretProviders } = yield* ServerSettings.readServerSettingsFromDisk;
-    const resolver = yield* SecretResolver.make({
-      drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
-      secretProviders: Effect.succeed(secretProviders),
-    });
-    return yield* WorkspaceMcpClient.resolveEndpointConfig(resolver, yield* envToken, workspaceMcp);
+    const settings = yield* ServerSettings.readServerSettingsFromDisk;
+    const resolver = yield* SecretResolver.SecretResolver.pipe(
+      Effect.provide(
+        SecretResolverLayer.layer.pipe(
+          Layer.provide(
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed(settings),
+            }),
+          ),
+        ),
+      ),
+    );
+    return yield* WorkspaceMcpClient.resolveEndpointConfig(
+      resolver,
+      yield* envToken,
+      settings.workspaceMcp,
+    );
   }).pipe(
     Effect.mapError((error) => configurationFailed(`${error.message}.`)),
     Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
@@ -117,7 +128,7 @@ const checkCommand = Command.make("check", {
           : yield* inputFromSettings(flags, rerun);
         return yield* smokeWorkspaceMcp({ ...input, expect: flags.expect });
       }).pipe(
-        Effect.provide(FetchHttpClient.layer),
+        Effect.provide(WorkspaceMcpClient.layer.pipe(Layer.provide(FetchHttpClient.layer))),
         Effect.catchTags({
           WorkspaceMcpSmokeFailed: ({ phase, message }) =>
             (flags.json

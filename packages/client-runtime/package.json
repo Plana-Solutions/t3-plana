@@ -686,6 +686,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./policy": {
+      "types": "./src/policy/managedPolicy.ts",
+      "default": "./src/policy/managedPolicy.ts"
     }
   },
   "scripts": {

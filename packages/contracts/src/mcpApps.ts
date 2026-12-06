@@ -92,3 +92,105 @@ export class McpAppRequestError extends Schema.TaggedError<McpAppRequestError>()
     }
   }
 }
+
+export const WorkspaceMcpAppPermissions = Schema.Struct({
+  camera: Schema.optionalKey(Schema.Record(Schema.String, Schema.Never)),
+  microphone: Schema.optionalKey(Schema.Record(Schema.String, Schema.Never)),
+  geolocation: Schema.optionalKey(Schema.Record(Schema.String, Schema.Never)),
+  clipboardWrite: Schema.optionalKey(Schema.Record(Schema.String, Schema.Never)),
+});
+
+export const WorkspaceMcpAppPage = Schema.Struct({
+  slug: Schema.String,
+  label: Schema.String,
+  section: Schema.String,
+  icon: Schema.String,
+  badge: Schema.optional(Schema.String),
+  hasSidebarItems: Schema.optional(Schema.Boolean),
+  uri: Schema.String,
+  mimeType: Schema.Literal("text/html;profile=mcp-app"),
+  version: Schema.optional(Schema.String),
+  permissions: Schema.optional(WorkspaceMcpAppPermissions),
+  uiUrl: Schema.String,
+});
+export type WorkspaceMcpAppPage = typeof WorkspaceMcpAppPage.Type;
+
+export const WorkspaceMcpAppSidebarItem = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  subtitle: Schema.optional(Schema.String),
+  badge: Schema.optional(Schema.String),
+  uri: Schema.String,
+});
+export type WorkspaceMcpAppSidebarItem = typeof WorkspaceMcpAppSidebarItem.Type;
+
+export const WorkspaceMcpAppsStatus = Schema.Struct({
+  configured: Schema.Boolean,
+  connected: Schema.Boolean,
+  host: Schema.String,
+  discoveredSlugs: Schema.Array(Schema.String),
+  lastFetchedAt: Schema.Number,
+  error: Schema.optional(Schema.String),
+});
+export type WorkspaceMcpAppsStatus = typeof WorkspaceMcpAppsStatus.Type;
+
+export const WorkspaceMcpAppsPayload = Schema.Struct({
+  pages: Schema.Array(WorkspaceMcpAppPage),
+  sidebarItemsBySlug: Schema.Record(Schema.String, Schema.Array(WorkspaceMcpAppSidebarItem)),
+  status: WorkspaceMcpAppsStatus,
+});
+export type WorkspaceMcpAppsPayload = typeof WorkspaceMcpAppsPayload.Type;
+
+export const WorkspaceMcpEvent = Schema.Struct({
+  type: Schema.Literals(["connected", "resources_changed"]),
+  ts: Schema.Number,
+});
+export type WorkspaceMcpEvent = typeof WorkspaceMcpEvent.Type;
+
+export const WorkspaceMcpListPagesInput = Schema.Struct({
+  refresh: Schema.optional(Schema.Boolean),
+});
+export type WorkspaceMcpListPagesInput = typeof WorkspaceMcpListPagesInput.Type;
+
+export const WorkspaceMcpCallToolInput = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  arguments: Schema.Record(Schema.String, Schema.Unknown),
+  workspace: Schema.String,
+});
+export type WorkspaceMcpCallToolInput = typeof WorkspaceMcpCallToolInput.Type;
+
+export const WorkspaceMcpErrorReason = Schema.Literals([
+  "not-configured",
+  "unknown-app",
+  "workspace-mismatch",
+  "invalid-input",
+  "request-failed",
+]);
+export type WorkspaceMcpErrorReason = typeof WorkspaceMcpErrorReason.Type;
+
+export class WorkspaceMcpError extends Schema.TaggedError<WorkspaceMcpError>()(
+  "WorkspaceMcpError",
+  {
+    reason: WorkspaceMcpErrorReason,
+    slug: Schema.optional(Schema.String),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not-configured":
+        return "Workspace MCP Apps server is not configured.";
+      case "unknown-app":
+        return this.slug
+          ? `Unknown workspace MCP app "${this.slug}".`
+          : "Unknown workspace MCP app.";
+      case "workspace-mismatch":
+        return "The workspace changed. Reload the app.";
+      case "invalid-input":
+        return "Invalid slug or tool name.";
+      case "request-failed":
+        return "Workspace MCP request failed.";
+    }
+  }
+}

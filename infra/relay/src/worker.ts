@@ -12,10 +12,17 @@ import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as RpcClientError from "effect/rpc/RpcClientError";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as Etag from "effect/http/Etag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -72,6 +79,7 @@ import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
 import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublishSignatures.ts";
 import * as EnvironmentWakeClient from "./environments/EnvironmentWakeClient.ts";
+import * as SandboxEnsureClient from "./environments/SandboxEnsureClient.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
@@ -123,18 +131,47 @@ const ApnsDeliveryJobSigningSecret = Alchemy.makeRandom("ApnsDeliveryJobSigningS
 
 export class Api extends Cloudflare.Worker<Api, {}>()("Api") {}
 
-const RPC_WORKER_SCHEMA = Symbol.for("alchemy.RpcWorker.schema");
-
-/**
- * The `SandboxWake` RPC Worker another stack deploys (see `infra/plana/sandboxWake.run.ts`).
- * `RpcWorker.bind` reads the RPC schema off the declaration, which a cross-stack ref lacks.
- */
-const sandboxWakeWorkerRef = (stack: string) =>
-  Object.assign(Cloudflare.Worker.ref("SandboxWake", { stack }), {
-    [RPC_WORKER_SCHEMA]: EnvironmentWakeRpcs,
-  }) as unknown as Parameters<
-    typeof Cloudflare.RpcWorker.bind<unknown, RpcGroup.Rpcs<typeof EnvironmentWakeRpcs>>
-  >[0];
+const makeEnvironmentWakeInvoker = (
+  fetchWakeWorker: (
+    request: HttpClientRequest.HttpClientRequest,
+  ) => Effect.Effect<
+    HttpClientResponse.HttpClientResponse,
+    HttpClientError.RequestError,
+    Alchemy.RuntimeContext
+  >,
+  runtimeContext: Alchemy.BaseRuntimeContext,
+): EnvironmentWakeClient.EnvironmentWakeRpcInvoker &
+  SandboxEnsureClient.SandboxEnsureRpcInvoker => {
+  const httpClient = HttpClient.make((request) =>
+    fetchWakeWorker(request).pipe(
+      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+      Effect.mapError((reason) => new HttpClientError.HttpClientError({ reason })),
+    ),
+  );
+  const protocol = RpcClient.layerProtocolHttp({ url: "http://alchemy-rpc-worker/" }).pipe(
+    Layer.provide(RpcSerialization.layerNdjson),
+    Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient)),
+  );
+  // Build a fresh RpcClient per call so Cloudflare never reuses request-scoped I/O objects.
+  const withClient = <A, E>(
+    use: (
+      client: RpcClient.RpcClient<
+        RpcGroup.Rpcs<typeof EnvironmentWakeRpcs>,
+        RpcClientError.RpcClientError
+      >,
+    ) => Effect.Effect<A, E>,
+  ) =>
+    RpcClient.make(EnvironmentWakeRpcs).pipe(
+      Effect.flatMap(use),
+      Effect.provide(protocol),
+      Effect.scoped,
+    );
+  return {
+    wake: (target) => withClient((client) => client.wake(target)),
+    retainIdleTunnel: (target) => withClient((client) => client.retainIdleTunnel(target)),
+    ensureSandbox: (request) => withClient((client) => client.ensureSandbox(request)),
+  };
+};
 
 export const layer = Api.make(
   RelayDeploymentConfig.pipe(
@@ -203,14 +240,24 @@ export const layer = Api.make(
     const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
       Config.withDefault("https://t3.chat"),
     );
+    const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const sandboxWakeStack = yield* Config.option(
       Config.NonEmptyString("RELAY_SANDBOX_WAKE_STACK"),
     );
-    const environmentWakeClient = Option.isSome(sandboxWakeStack)
-      ? EnvironmentWakeClient.layerRpc(
-          yield* Cloudflare.RpcWorker.bind(sandboxWakeWorkerRef(sandboxWakeStack.value)),
+    const wakeInvoker = Option.isSome(sandboxWakeStack)
+      ? makeEnvironmentWakeInvoker(
+          yield* Cloudflare.Workers.Fetch(
+            yield* Cloudflare.Worker.ref("SandboxWake", { stack: sandboxWakeStack.value }),
+          ),
+          alchemyRuntimeContext,
         )
-      : EnvironmentWakeClient.layerNoop;
+      : undefined;
+    const environmentWakeClient = wakeInvoker
+      ? Layer.merge(
+          EnvironmentWakeClient.layerRpc(wakeInvoker),
+          SandboxEnsureClient.layerRpc(wakeInvoker),
+        )
+      : Layer.merge(EnvironmentWakeClient.layerNoop, SandboxEnsureClient.layerNoop);
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
@@ -262,8 +309,6 @@ export const layer = Api.make(
     const mobileLogsDataset = yield* observability.mobileLogs.name;
     const mobileMetricsUrl = yield* observability.mobileMetrics.otelMetricsEndpoint;
     const mobileMetricsDataset = yield* observability.mobileMetrics.name;
-
-    const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
 
     // Every stage sends from the production subdomain; only production owns it.
     const accountEmailSender = AccountEmails.accountEmailSender(relayApiZoneName);
@@ -638,6 +683,7 @@ export const layer = Api.make(
         Layer.provideMerge(ManagedTunnelBinding.ManagedTunnelBinding),
         Layer.provideMerge(Cloudflare.DNS.ReadWriteDnsHttp),
         Layer.provideMerge(Cloudflare.Workers.RateLimitBinding),
+        Layer.provideMerge(Cloudflare.Workers.FetchBinding),
         Layer.provideMerge(Cloudflare.R2.ReadBucketBinding),
         Layer.provideMerge(Cloudflare.Email.SendBinding),
         Layer.provideMerge(HookInboxObject.layer),

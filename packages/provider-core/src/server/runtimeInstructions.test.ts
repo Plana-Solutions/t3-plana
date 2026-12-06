@@ -154,4 +154,34 @@ describe("buildRuntimeInstructions", () => {
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("appends trimmed runtimePolicy.extraSystemPrompt unless opted out", () => {
+    const base = {
+      cwd: "/work/app",
+      extraSystemPrompt: "  You are Plana's property advisor.  ",
+    };
+    const withExtra = buildRuntimeInstructions({
+      harness: "OpenCode",
+      runtimePolicy: base,
+    });
+    const plain = buildRuntimeInstructions({ harness: "OpenCode" });
+    assert.equal(withExtra, `${plain}\n\nYou are Plana's property advisor.`);
+
+    assert.equal(
+      buildRuntimeInstructions({
+        harness: "OpenCode",
+        runtimePolicy: { cwd: "/work/app", extraSystemPrompt: "   \n  " },
+      }),
+      plain,
+    );
+
+    assert.equal(
+      buildRuntimeInstructions({
+        harness: "Claude Code",
+        extraSystemPrompt: false,
+        runtimePolicy: base,
+      }),
+      plain.replace("OpenCode", "Claude Code"),
+    );
+  });
 });

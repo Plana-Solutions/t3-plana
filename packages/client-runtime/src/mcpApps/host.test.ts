@@ -459,25 +459,50 @@ describe("makeMcpAppHost", () => {
     }
   });
 
-  it("forwards http(s) and ui:// links to openLink", async () => {
-    const opened: Array<string> = [];
-    const { host, sent } = setup({ openLink: async (url) => void opened.push(url) });
-    host.receive({
+  it("allows http(s) links by default and opts into ui:// links via allowedLinkSchemes", async () => {
+    const defaultOpened: Array<string> = [];
+    const defaultHost = setup({ openLink: async (url) => void defaultOpened.push(url) });
+    defaultHost.host.receive({
       jsonrpc: "2.0",
       id: 1,
       method: "ui/open-link",
       params: { url: "https://example.test/doc" },
     });
-    host.receive({
+    defaultHost.host.receive({
       jsonrpc: "2.0",
       id: 2,
       method: "ui/open-link",
       params: { url: "ui://executor/plana-mallar/index.html" },
     });
     await flush();
-    expect(opened).toEqual(["https://example.test/doc", "ui://executor/plana-mallar/index.html"]);
-    expect(sent.find((m) => m.id === 1)?.result).toEqual({});
-    expect(sent.find((m) => m.id === 2)?.result).toEqual({});
+    expect(defaultOpened).toEqual(["https://example.test/doc"]);
+    expect(defaultHost.sent.find((m) => m.id === 1)?.result).toEqual({});
+    expect(defaultHost.sent.find((m) => m.id === 2)?.error).toMatchObject({ code: -32602 });
+
+    const workspaceOpened: Array<string> = [];
+    const workspaceHost = setup({
+      allowedLinkSchemes: ["http", "https", "ui"],
+      openLink: async (url) => void workspaceOpened.push(url),
+    });
+    workspaceHost.host.receive({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/open-link",
+      params: { url: "https://example.test/doc" },
+    });
+    workspaceHost.host.receive({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "ui/open-link",
+      params: { url: "ui://executor/plana-mallar/index.html" },
+    });
+    await flush();
+    expect(workspaceOpened).toEqual([
+      "https://example.test/doc",
+      "ui://executor/plana-mallar/index.html",
+    ]);
+    expect(workspaceHost.sent.find((m) => m.id === 1)?.result).toEqual({});
+    expect(workspaceHost.sent.find((m) => m.id === 2)?.result).toEqual({});
   });
 
   it("emits SEP-1865 theme variables and host control CSS", () => {

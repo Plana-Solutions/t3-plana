@@ -522,7 +522,8 @@ export function SettingsRow({
           : {})}
       />
     ) : null;
-  const renderedStatus = status;
+  const renderedStatus =
+    status ?? (managedBy !== undefined ? gt`Managed by ${{ organization: managedBy }}.` : null);
 
   return (
     <div

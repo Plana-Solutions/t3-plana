@@ -1,12 +1,20 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -575,8 +583,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
 
         const changeQueue = yield* policy.changes.pipe(Stream.toQueue({ capacity: 16 }));
-        yield* policy.watch;
-        // Let the forked PubSub subscription and watcher fiber settle before triggering.
+        // Let the forked SubscriptionRef stream and watcher fiber settle before triggering.
         yield* Effect.yieldNow;
         yield* Effect.yieldNow;
 
@@ -677,6 +684,217 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       ]) {
         yield* loadFrom(JSON.stringify({ ...base, braintrust: invalid })).pipe(Effect.flip);
       }
+    }),
+  );
+
+  it.effect("serializes concurrent reload calls through the reload semaphore", () =>
+    Effect.gen(function* () {
+      const readsStarted = yield* Ref.make(0);
+      const concurrentReads = yield* Ref.make(0);
+      const maxConcurrentReads = yield* Ref.make(0);
+      const firstReadEntered = yield* Deferred.make<void>();
+      const releaseFirstRead = yield* Deferred.make<void>();
+      const versionRef = yield* Ref.make(0);
+
+      const sourceLayer = Layer.succeed(
+        ManagedPolicy.PolicySource,
+        ManagedPolicy.PolicySource.of({
+          read: Effect.gen(function* () {
+            const readIndex = yield* Ref.updateAndGet(readsStarted, (n) => n + 1);
+            const active = yield* Ref.updateAndGet(concurrentReads, (n) => n + 1);
+            yield* Ref.update(maxConcurrentReads, (max) => Math.max(max, active));
+            try {
+              if (readIndex === 2) {
+                yield* Deferred.succeed(firstReadEntered, undefined);
+                yield* Deferred.await(releaseFirstRead);
+              }
+              const version = yield* Ref.updateAndGet(versionRef, (n) => n + 1);
+              return {
+                path: "/live",
+                document: {
+                  schemaVersion: 1 as const,
+                  organization: `Org-${version}`,
+                },
+              };
+            } finally {
+              yield* Ref.update(concurrentReads, (n) => n - 1);
+            }
+          }),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const policy = yield* ManagedPolicy.ManagedPolicy;
+        assert.equal(policy.summary?.organization, "Org-1");
+
+        const firstReload = yield* Effect.forkChild(policy.reload);
+        yield* Deferred.await(firstReadEntered);
+        const secondReload = yield* Effect.forkChild(policy.reload);
+        yield* Effect.yieldNow;
+        assert.equal(yield* Ref.get(readsStarted), 2);
+
+        yield* Deferred.succeed(releaseFirstRead, undefined);
+        const firstResult = yield* Fiber.join(firstReload);
+        const secondResult = yield* Fiber.join(secondReload);
+        assert.equal(firstResult.summary?.organization, "Org-2");
+        assert.equal(secondResult.summary?.organization, "Org-3");
+        assert.equal(policy.summary?.organization, "Org-3");
+        assert.equal(yield* Ref.get(maxConcurrentReads), 1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(ManagedPolicy.layerFromSource.pipe(Layer.provide(sourceLayer))),
+      );
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("ManagedPolicy.makeRemotePolicySource", (it) => {
+  it.effect("rejects non-HTTPS policy URLs", () =>
+    Effect.gen(function* () {
+      const mockClient = HttpClient.make(() => Effect.die("should not execute"));
+      const error = yield* ManagedPolicy.makeRemotePolicySource({
+        url: "http://policy.example/policy.json",
+      }).pipe(Effect.provideService(HttpClient.HttpClient, mockClient), Effect.flip);
+      assert.equal(error._tag, "ManagedPolicyFileError");
+      assert.equal(error.reason, "remote policy URL must use https://");
+    }),
+  );
+
+  it.effect("fetches policy with bearer token, caches ETag, and reuses policy on 304", () =>
+    Effect.gen(function* () {
+      const requests: Array<{
+        readonly authorization: string | undefined;
+        readonly ifNoneMatch: string | undefined;
+      }> = [];
+      let call = 0;
+      const mockClient = HttpClient.make((request) => {
+        call += 1;
+        requests.push({
+          authorization: request.headers.authorization,
+          ifNoneMatch: request.headers["if-none-match"],
+        });
+        if (call === 1) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  schemaVersion: 1,
+                  organization: "Plana Remote",
+                  ui: { shell: "plana", hidden: ["git"] },
+                }),
+                {
+                  status: 200,
+                  headers: { etag: '"v1"', "content-type": "application/json" },
+                },
+              ),
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, new Response(null, { status: 304 })),
+        );
+      });
+
+      const source = yield* ManagedPolicy.makeRemotePolicySource({
+        url: "https://policy.example/policy.json",
+        bearerToken: Redacted.make("secret-token"),
+      }).pipe(Effect.provideService(HttpClient.HttpClient, mockClient));
+
+      const first = yield* source.read;
+      assert.equal(first.path, "https://policy.example/policy.json");
+      assert.equal(first.document?.organization, "Plana Remote");
+
+      const second = yield* source.read;
+      assert.deepEqual(second.document, first.document);
+      assert.deepEqual(requests, [
+        { authorization: "Bearer secret-token", ifNoneMatch: undefined },
+        { authorization: "Bearer secret-token", ifNoneMatch: '"v1"' },
+      ]);
+    }),
+  );
+
+  it.effect("rejects HTTP 304 when no cached policy exists yet", () =>
+    Effect.gen(function* () {
+      const mockClient = HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 304 }))),
+      );
+      const source = yield* ManagedPolicy.makeRemotePolicySource({
+        url: "https://policy.example/policy.json",
+      }).pipe(Effect.provideService(HttpClient.HttpClient, mockClient));
+      const error = yield* Effect.flip(source.read);
+      assert.equal(error.reason, "HTTP 304 received without a previously validated policy");
+    }),
+  );
+
+  it.effect("rejects redirects at both FetchHttpClient and HTTP status layers", () =>
+    Effect.gen(function* () {
+      const redirectClient = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(null, {
+              status: 302,
+              headers: { location: "http://evil.example/policy.json" },
+            }),
+          ),
+        ),
+      );
+      const statusSource = yield* ManagedPolicy.makeRemotePolicySource({
+        url: "https://policy.example/policy.json",
+      }).pipe(Effect.provideService(HttpClient.HttpClient, redirectClient));
+      const statusError = yield* Effect.flip(statusSource.read);
+      assert.equal(statusError.reason, "HTTP 302");
+
+      let observedRedirectMode: string | undefined;
+      const fetchLayer = FetchHttpClient.layer.pipe(
+        Layer.provide(
+          Layer.succeed(FetchHttpClient.Fetch, async (_input, init) => {
+            observedRedirectMode = init?.redirect;
+            throw new TypeError("redirect disallowed");
+          }),
+        ),
+      );
+      const fetchError = yield* ManagedPolicy.makeRemotePolicySource({
+        url: "https://policy.example/policy.json",
+      }).pipe(
+        Effect.flatMap((source) => source.read),
+        Effect.provide(fetchLayer),
+        Effect.flip,
+      );
+      assert.equal(observedRedirectMode, "error");
+      assert.equal(fetchError.reason, "remote policy request failed");
+    }),
+  );
+
+  it.effect("times out slow remote requests and slow response bodies under one timeout", () =>
+    Effect.gen(function* () {
+      const slowExecuteClient = HttpClient.make(() => Effect.never);
+      const slowExecuteSource = yield* ManagedPolicy.makeRemotePolicySource({
+        url: "https://policy.example/policy.json",
+      }).pipe(Effect.provideService(HttpClient.HttpClient, slowExecuteClient));
+      const executeFiber = yield* Effect.forkChild(slowExecuteSource.read);
+      yield* TestClock.adjust(Duration.seconds(11));
+      const executeError = yield* Effect.flip(Fiber.join(executeFiber));
+      assert.equal(executeError.reason, "remote policy request timed out");
+
+      const slowBodyClient = HttpClient.make((request) => {
+        const body = new ReadableStream<Uint8Array>({
+          start() {
+            // Leave stream open without closing so body reading stalls.
+          },
+        });
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, new Response(body, { status: 200 })),
+        );
+      });
+      const slowBodySource = yield* ManagedPolicy.makeRemotePolicySource({
+        url: "https://policy.example/policy.json",
+      }).pipe(Effect.provideService(HttpClient.HttpClient, slowBodyClient));
+      const bodyFiber = yield* Effect.forkChild(slowBodySource.read);
+      yield* TestClock.adjust(Duration.seconds(11));
+      const bodyError = yield* Effect.flip(Fiber.join(bodyFiber));
+      assert.equal(bodyError.reason, "remote policy request timed out");
     }),
   );
 });

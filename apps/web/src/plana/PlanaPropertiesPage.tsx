@@ -1,8 +1,8 @@
 import { scopeProjectRef, scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { T, Var, part, plural, useGT, useLocale, useMessages } from "gt-react";
 import { Building2Icon, ChevronRightIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
-import { useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
@@ -37,8 +37,9 @@ function formatLastActivity(timestampMs: number, messages: ReturnType<typeof use
   return formatRelativeTimeLabel(new Date(timestampMs).toISOString(), undefined, messages);
 }
 
-/* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain copy */
 export function PlanaPropertiesPage(): ReactNode {
+  const gt = useGT();
+  const locale = useLocale();
   const messages = useMessages();
   const { properties } = usePlanaProperties();
   const threads = useVisibleThreadShells();
@@ -74,7 +75,7 @@ export function PlanaPropertiesPage(): ReactNode {
     });
   }
 
-  const normalizedQuery = query.trim().toLocaleLowerCase("sv-SE");
+  const normalizedQuery = query.trim().toLocaleLowerCase(locale);
   const rows: PropertyRowSummary[] = properties
     .map((project) => {
       const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
@@ -92,22 +93,22 @@ export function PlanaPropertiesPage(): ReactNode {
     .filter((row) => {
       if (!normalizedQuery) return true;
       return (
-        row.project.title.toLocaleLowerCase("sv-SE").includes(normalizedQuery) ||
+        row.project.title.toLocaleLowerCase(locale).includes(normalizedQuery) ||
         (devVisible &&
-          row.project.workspaceRoot.toLocaleLowerCase("sv-SE").includes(normalizedQuery))
+          row.project.workspaceRoot.toLocaleLowerCase(locale).includes(normalizedQuery))
       );
     })
     .toSorted((a, b) => {
       if (sort === "name") {
-        return a.project.title.localeCompare(b.project.title, "sv-SE");
+        return a.project.title.localeCompare(b.project.title, locale);
       }
       if (b.lastActivityMs !== a.lastActivityMs) {
         return b.lastActivityMs - a.lastActivityMs;
       }
-      return a.project.title.localeCompare(b.project.title, "sv-SE");
+      return a.project.title.localeCompare(b.project.title, locale);
     });
 
-  const contentArea = workspaceAreaProps("home", 1, "Fastigheter");
+  const contentArea = workspaceAreaProps("home", 1, gt`Properties`);
 
   return (
     <SidebarInset
@@ -123,7 +124,7 @@ export function PlanaPropertiesPage(): ReactNode {
               <div className="flex flex-col gap-1">
                 <div className="flex items-center gap-2.5">
                   <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-                    Fastigheter
+                    <T>Properties</T>
                   </h1>
                   {properties.length > 0 ? (
                     <Badge size="sm" variant="secondary">
@@ -132,7 +133,7 @@ export function PlanaPropertiesPage(): ReactNode {
                   ) : null}
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  Välj en fastighet för att arbeta med samtal och underlag.
+                  <T>Select a property to work with conversations and documents.</T>
                 </p>
               </div>
               <Button
@@ -141,17 +142,21 @@ export function PlanaPropertiesPage(): ReactNode {
                 type="button"
               >
                 <PlusIcon className="size-4" />
-                Lägg till fastighet
+                <T>Add property</T>
               </Button>
             </header>
 
             {properties.length === 0 ? (
               <Empty size="hero" className="flex-1">
                 <EmptyHeader className="max-w-md">
-                  <EmptyTitle>Inga fastigheter ännu</EmptyTitle>
+                  <EmptyTitle>
+                    <T>No properties yet</T>
+                  </EmptyTitle>
                   <EmptyDescription>
-                    Lägg till en fastighetsmapp för att komma igång med utredningar, handlingar och
-                    samtal.
+                    <T>
+                      Add a property folder to get started with investigations, documents, and
+                      conversations.
+                    </T>
                   </EmptyDescription>
                   <div className="mt-5 flex justify-center">
                     <Button
@@ -160,7 +165,7 @@ export function PlanaPropertiesPage(): ReactNode {
                       type="button"
                     >
                       <PlusIcon className="size-4" />
-                      Lägg till fastighet
+                      <T>Add property</T>
                     </Button>
                   </div>
                 </EmptyHeader>
@@ -174,16 +179,18 @@ export function PlanaPropertiesPage(): ReactNode {
                         <SearchIcon className="size-4 text-muted-foreground" />
                       </InputGroupAddon>
                       <InputGroupInput
-                        aria-label="Sök fastighet"
+                        aria-label={gt`Search property`}
                         onChange={(event) => setQuery(event.target.value)}
-                        placeholder={devVisible ? "Sök fastighet eller sökväg…" : "Sök fastighet…"}
+                        placeholder={
+                          devVisible ? gt`Search property or path…` : gt`Search property…`
+                        }
                         type="text"
                         value={query}
                       />
                       {query ? (
                         <InputGroupAddon align="inline-end">
                           <Button
-                            aria-label="Rensa sökning"
+                            aria-label={gt`Clear search`}
                             onClick={() => setQuery("")}
                             size="icon-xs"
                             type="button"
@@ -195,14 +202,14 @@ export function PlanaPropertiesPage(): ReactNode {
                       ) : null}
                     </InputGroup>
                   </div>
-                  <div className="flex items-center gap-1" role="group" aria-label="Sortera">
+                  <div className="flex items-center gap-1" role="group" aria-label={gt`Sort`}>
                     <Button
                       onClick={() => setSort("recent")}
                       size="sm"
                       type="button"
                       variant={sort === "recent" ? "secondary" : "ghost"}
                     >
-                      Senast aktiv
+                      <T>Recently active</T>
                     </Button>
                     <Button
                       onClick={() => setSort("name")}
@@ -210,7 +217,7 @@ export function PlanaPropertiesPage(): ReactNode {
                       type="button"
                       variant={sort === "name" ? "secondary" : "ghost"}
                     >
-                      Namn A–Ö
+                      <T>Name A–Z</T>
                     </Button>
                   </div>
                 </div>
@@ -219,7 +226,9 @@ export function PlanaPropertiesPage(): ReactNode {
                   <Empty>
                     <EmptyHeader>
                       <EmptyDescription>
-                        Inga fastigheter matchar ”{query.trim()}”.
+                        <T>
+                          No properties match “<Var>{query.trim()}</Var>”.
+                        </T>
                       </EmptyDescription>
                       <div className="mt-3 flex justify-center">
                         <Button
@@ -228,7 +237,7 @@ export function PlanaPropertiesPage(): ReactNode {
                           type="button"
                           variant="outline"
                         >
-                          Rensa sökning
+                          <T>Clear search</T>
                         </Button>
                       </div>
                     </EmptyHeader>
@@ -241,15 +250,21 @@ export function PlanaPropertiesPage(): ReactNode {
                           <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
                             {row.workingCount > 0 ? (
                               <Badge size="sm" variant="info">
-                                Pågår
+                                <T>In progress</T>
                               </Badge>
                             ) : null}
                             <span className="hidden tabular-nums sm:inline">
-                              {row.threadCount === 0
-                                ? "Inga samtal"
-                                : row.threadCount === 1
-                                  ? "1 samtal"
-                                  : `${row.threadCount} samtal`}
+                              {row.threadCount === 0 ? (
+                                <T>No conversations</T>
+                              ) : (
+                                gt`${plural(
+                                  { count: row.threadCount },
+                                  {
+                                    one: part`${{ count: row.threadCount }} conversation`,
+                                    other: part`${{ count: row.threadCount }} conversations`,
+                                  },
+                                )}`
+                              )}
                             </span>
                             <span className="hidden w-24 text-right tabular-nums sm:inline">
                               {formatLastActivity(row.lastActivityMs, messages)}
@@ -278,4 +293,3 @@ export function PlanaPropertiesPage(): ReactNode {
     </SidebarInset>
   );
 }
-/* oxlint-enable t3code/no-untranslated-copy */

@@ -1,15 +1,13 @@
 // @effect-diagnostics anyUnknownInErrorContext:off - Cloudflare.RpcWorker exposes framework-owned requirements.
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   EnvironmentWakeRpcError,
   EnvironmentWakeRpcs,
   type EnvironmentWakeTarget,
-  type SandboxCreateRequest,
   SandboxEnsureRpcError,
   type SandboxEnsureErrorReason,
   type SandboxEnsureRequest,
-  type SandboxProviderRef,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
@@ -20,35 +18,10 @@ import * as Result from "effect/Result";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
 
 import type { ConnectLinkPrompt } from "../bootstrap/sandboxBlueprint.ts";
-import * as SandboxProvider from "../SandboxProvider.ts";
-
-export class EnvironmentSandboxRegistryError extends Schema.TaggedError<EnvironmentSandboxRegistryError>()(
-  "EnvironmentSandboxRegistryError",
-  {
-    environmentId: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Failed to resolve sandbox mapping for environment '${this.environmentId}'`;
-  }
-}
-
-/**
- * Resolves whether a T3 Connect environment is backed by a cloud sandbox.
- * Non-sandbox environments (laptops / self-hosted servers) return `Option.none()`.
- */
-export class EnvironmentSandboxRegistry extends Context.Service<
-  EnvironmentSandboxRegistry,
-  {
-    readonly findByEnvironment: (
-      target: EnvironmentWakeTarget,
-    ) => Effect.Effect<Option.Option<SandboxProviderRef>, EnvironmentSandboxRegistryError>;
-  }
->()("@t3tools/sandbox-core/wake/SandboxWakeWorker/EnvironmentSandboxRegistry") {}
+import * as DaytonaSandbox from "../daytona/DaytonaSandbox.ts";
+import type { DaytonaV2BootstrapError } from "../daytona/DaytonaV2SandboxBootstrap.ts";
 
 /**
  * Creates and links an account's own sandbox. A worker without this service answers
@@ -60,7 +33,7 @@ export class SandboxProvisioner extends Context.Service<
     readonly createRequest: (input: {
       readonly userId: string;
       readonly environmentId: EnvironmentId;
-    }) => SandboxCreateRequest;
+    }) => DaytonaSandbox.DaytonaSandboxCreateInput;
     /**
      * Makes sure the sandbox runs its link-then-serve process and says where that process is.
      * `needs_approval`: it waits for `userId` to approve its device code; repeated calls keep one
@@ -70,21 +43,20 @@ export class SandboxProvisioner extends Context.Service<
     readonly startLink: (input: {
       readonly userId: string;
       readonly environmentId: EnvironmentId;
-      readonly ref: SandboxProviderRef;
+      readonly externalId: string;
       readonly linked: boolean;
     }) => Effect.Effect<
       | ({ readonly status: "needs_approval" } & ConnectLinkPrompt)
       | { readonly status: "authorized" },
-      Error
+      DaytonaV2BootstrapError
     >;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/SandboxProvisioner") {}
 
 /**
  * Modular Alchemy `Cloudflare.RpcWorker` declaration for `EnvironmentWakeRpcs`.
- * `infra/relay` imports this class to bind via `Cloudflare.RpcWorker.bind(SandboxWakeWorker)`
- * (Cloudflare Service Binding) without bundling Daytona runtime code; `infra/plana` provides
- * the runtime implementation via `SandboxWakeWorker.make(...)`.
+ * `infra/relay` calls this Worker over a service binding (`Cloudflare.Workers.Fetch`);
+ * `infra/plana` provides the runtime implementation via `SandboxWakeWorker.make(...)`.
  */
 export class SandboxWakeWorker extends Cloudflare.RpcWorker<SandboxWakeWorker>()("SandboxWake", {
   schema: EnvironmentWakeRpcs,
@@ -93,13 +65,11 @@ export class SandboxWakeWorker extends Cloudflare.RpcWorker<SandboxWakeWorker>()
 const SANDBOX_LOOKUP_TIMEOUT = Duration.seconds(2);
 
 /**
- * Implements `EnvironmentWakeRpcs` handlers on top of `SandboxProvider` and
- * `EnvironmentSandboxRegistry`.
+ * Implements `EnvironmentWakeRpcs` handlers on top of `DaytonaSandbox`.
  */
 export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
   Effect.gen(function* () {
-    const registry = yield* EnvironmentSandboxRegistry;
-    const provider = yield* SandboxProvider.SandboxProvider;
+    const daytona = yield* DaytonaSandbox.DaytonaSandbox;
     const provisioner = yield* Effect.serviceOption(SandboxProvisioner);
 
     return {
@@ -112,40 +82,44 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         // The id and the sandbox both come from the caller's account id, and the lookup matches
         // the owner label, so no call reaches another account's sandbox.
         const environmentId = sandboxEnvironmentIdForUser(request.userId);
-        const failed = (reason: SandboxEnsureErrorReason) => (error: Error) =>
-          new SandboxEnsureRpcError({ environmentId, reason, detail: error.message });
-        const find = registry
+        const failEnsure = (reason: SandboxEnsureErrorReason) => () =>
+          new SandboxEnsureRpcError({ environmentId, reason });
+        const find = daytona
           .findByEnvironment({ userId: request.userId, environmentId })
-          .pipe(Effect.mapError(failed("lookup_failed")));
+          .pipe(Effect.mapError(failEnsure("lookup_failed")));
 
         const existing = yield* find;
-        const ref = Option.isSome(existing)
+        const externalId = Option.isSome(existing)
           ? existing.value
-          : yield* provider
+          : yield* daytona
               .create(provisioner.value.createRequest({ userId: request.userId, environmentId }))
               .pipe(
-                Effect.map((created) => created.ref),
-                // The sandbox is named after the environment id, so a second create for the
-                // account fails. The first one's sandbox is then used; a label search can lag a
-                // create by a few seconds.
-                Effect.catch((createError) =>
-                  find.pipe(
-                    Effect.filterOrFail(Option.isSome, () => createError),
-                    Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
-                    Effect.map((found) => found.value),
-                    Effect.mapError(() => failed("create_failed")(createError)),
-                  ),
-                ),
+                Effect.map((created) => created.externalId),
+                // The sandbox is named after the environment id, so a concurrent create for the
+                // account fails with Conflict. The first one's sandbox is then used; a label search
+                // can lag a create by a few seconds.
+                Effect.catchTags({
+                  DaytonaSandboxConflictError: (conflictError) =>
+                    find.pipe(
+                      Effect.filterOrFail(Option.isSome, () => conflictError),
+                      Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
+                      Effect.map((found) => found.value),
+                      Effect.mapError(failEnsure("create_failed")),
+                    ),
+                  DaytonaSandboxError: failEnsure("create_failed"),
+                }),
               );
 
         if (Option.isSome(existing)) {
-          yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
+          yield* daytona
+            .wake({ environmentId, externalId })
+            .pipe(Effect.mapError(failEnsure("wake_failed")));
         }
         // Also for a linked sandbox: its server does not survive a stop and start, so it is
         // started again here before the answer says `ready`.
         const prompt = yield* provisioner.value
-          .startLink({ userId: request.userId, environmentId, ref, linked: request.linked })
-          .pipe(Effect.mapError(failed("link_failed")));
+          .startLink({ userId: request.userId, environmentId, externalId, linked: request.linked })
+          .pipe(Effect.mapError(failEnsure("link_failed")));
         if (prompt.status === "authorized") {
           // Without the relay's link the server is still registering; the caller asks again.
           return {
@@ -163,43 +137,48 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
       wake: Effect.fn("SandboxWakeWorker.wake")(function* (target: EnvironmentWakeTarget) {
         // Every connect asks, and most environments are not sandboxes. A lookup that fails or
         // stalls answers `noop`, so the connect goes on as it would without a wake worker.
-        const lookup = yield* registry.findByEnvironment(target).pipe(
+        const lookup = yield* daytona.findByEnvironment(target).pipe(
           Effect.timeoutOption(SANDBOX_LOOKUP_TIMEOUT),
           Effect.map(
             Option.match({
-              onNone: () => Result.fail("lookup timed out"),
+              onNone: () => Result.fail("timed_out" as const),
               onSome: (found) => Result.succeed(found),
             }),
           ),
-          Effect.catch((error) => Effect.succeed(Result.fail(error.message))),
+          Effect.catch((error) => Effect.succeed(Result.fail(error._tag))),
         );
         if (Result.isFailure(lookup)) {
           yield* Effect.logWarning("Sandbox lookup failed; continuing without a wake", {
             environmentId: target.environmentId,
-            error: lookup.failure,
+            reason: lookup.failure,
           });
           return { outcome: "noop" as const };
         }
-        const refOption = lookup.success;
-        if (Option.isNone(refOption)) {
+        const externalIdOption = lookup.success;
+        if (Option.isNone(externalIdOption)) {
           return { outcome: "noop" as const };
         }
-        const woken = yield* provider
+        const woken = yield* daytona
           .wake({
-            environmentId: EnvironmentId.make(target.environmentId),
-            ref: refOption.value,
+            environmentId: target.environmentId,
+            externalId: externalIdOption.value,
           })
           .pipe(
-            Effect.mapError((error) => {
-              const reason =
-                SandboxProvider.isSandboxWakeError(error) && error.reason === "timeout"
-                  ? ("wake_timed_out" as const)
-                  : ("wake_failed" as const);
-              return new EnvironmentWakeRpcError({
-                environmentId: target.environmentId,
-                reason,
-                detail: error.message,
-              });
+            Effect.catchTags({
+              DaytonaSandboxNotFoundError: () =>
+                Effect.fail(
+                  new EnvironmentWakeRpcError({
+                    environmentId: target.environmentId,
+                    reason: "wake_failed",
+                  }),
+                ),
+              DaytonaSandboxWakeError: (error) =>
+                Effect.fail(
+                  new EnvironmentWakeRpcError({
+                    environmentId: target.environmentId,
+                    reason: error.reason === "timeout" ? "wake_timed_out" : "wake_failed",
+                  }),
+                ),
             }),
           );
         return { outcome: woken.outcome };
@@ -207,9 +186,9 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
       retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
         target: EnvironmentWakeTarget,
       ) {
-        return yield* registry.findByEnvironment(target).pipe(
+        return yield* daytona.findByEnvironment(target).pipe(
           Effect.map(Option.isSome),
-          // Fail safe: retain the tunnel if the registry lookup fails transiently.
+          // Fail safe: retain the tunnel if the lookup fails transiently.
           Effect.orElseSucceed(() => true),
         );
       }),
@@ -219,7 +198,7 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
 
 /**
  * Builds the `RpcServer.toHttpEffect` handler expected by `SandboxWakeWorker.make(...)`.
- * NDJSON matches the client `Cloudflare.RpcWorker.bind` builds on the relay side.
+ * NDJSON matches the client the relay builds with `RpcClient.layerProtocolHttp`.
  */
 export const makeSandboxWakeHttpEffect = RpcServer.toHttpEffect(EnvironmentWakeRpcs).pipe(
   Effect.provide(RpcSerialization.layerNdjson),

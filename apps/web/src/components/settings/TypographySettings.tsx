@@ -77,6 +77,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
   return (
     <FontFamilySettingsRow
       {...searchableSetting("interface-font")}
+      managedPaths={["fontFamilySans"]}
       resetLabel={gt`Reset interface font to default`}
       description={gt`Everything outside code blocks and the terminal.`}
       defaultFamily={defaults.sans}
@@ -397,8 +398,10 @@ function FontFamilySettingsRow({
   onReset,
   requireMonospace = false,
   size,
+  managedPaths,
 }: {
   id?: string;
+  managedPaths?: readonly string[];
   title: string;
   resetLabel: string;
   description: string;
@@ -572,6 +575,7 @@ function FontFamilySettingsRow({
       description={description}
       resetAction={resetAction}
       control={control}
+      {...(managedPaths !== undefined ? { managedPaths } : {})}
     >
       {preview}
     </SettingsRow>

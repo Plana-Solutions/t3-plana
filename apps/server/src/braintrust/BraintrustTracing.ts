@@ -1,25 +1,30 @@
 import type { BraintrustTracingAgent, ProviderDriverKind } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
+  type BraintrustConfigResolver,
   type ResolvedBraintrustConfig,
   applyBraintrustTracingEnvironment,
-  resolveBraintrustConfig,
+  makeBraintrustConfigResolver,
 } from "./BraintrustConfig.ts";
 
 export const BT_INSTALL_HINT =
   "Install the Braintrust CLI (`npm i -g @braintrust/bt`, or see https://docs.braintrust.dev/reference/cli/quickstart) and retry.";
+
+const BT_VERSION_TIMEOUT = Duration.seconds(5);
 
 export class BraintrustTracingProjectRequiredError extends Schema.TaggedError<BraintrustTracingProjectRequiredError>()(
   "BraintrustTracingProjectRequiredError",
@@ -66,6 +71,18 @@ export interface BraintrustTracingStatus {
   readonly agents: ReadonlyArray<AgentTraceStatus>;
 }
 
+const AgentTraceSettings = Schema.Struct({
+  trace_to_braintrust: Schema.optional(Schema.Boolean),
+  route: Schema.optional(
+    Schema.Struct({
+      destination: Schema.optional(Schema.Struct({ project_name: Schema.optional(Schema.String) })),
+    }),
+  ),
+});
+const decodeAgentTraceSettings = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AgentTraceSettings),
+);
+
 export function btTraceEnableArgs(
   agent: BraintrustTracingAgent,
   project: string,
@@ -91,18 +108,6 @@ function resolveAgentConfigHome(input: {
   return input.path.join(input.homeDirectory, input.agent === "claude" ? ".claude" : ".codex");
 }
 
-const AgentTraceSettings = Schema.Struct({
-  trace_to_braintrust: Schema.optional(Schema.Boolean),
-  route: Schema.optional(
-    Schema.Struct({
-      destination: Schema.optional(Schema.Struct({ project_name: Schema.optional(Schema.String) })),
-    }),
-  ),
-});
-const decodeAgentTraceSettings = Schema.decodeUnknownOption(
-  Schema.fromJsonString(AgentTraceSettings),
-);
-
 export class BraintrustTracing extends Context.Service<
   BraintrustTracing,
   {
@@ -123,8 +128,8 @@ export class BraintrustTracing extends Context.Service<
   }
 >()("t3/braintrust/BraintrustTracing") {}
 
-export const makeBraintrustTracing = Effect.fn("BraintrustTracing.make")(function* (
-  config: ResolvedBraintrustConfig,
+const makeWithResolver = Effect.fn("BraintrustTracing.make")(function* (
+  resolveConfig: BraintrustConfigResolver,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -133,17 +138,18 @@ export const makeBraintrustTracing = Effect.fn("BraintrustTracing.make")(functio
   const platform = yield* HostProcess.Platform;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-  const btEnv: NodeJS.ProcessEnv = {
+  const btEnvFor = (config: ResolvedBraintrustConfig): NodeJS.ProcessEnv => ({
     ...hostEnv,
     BRAINTRUST_API_URL: config.tracing.apiUrl,
-    ...(config.apiKey === undefined ? {} : { BRAINTRUST_API_KEY: config.apiKey }),
-  };
+    ...(config.apiKey === undefined ? {} : { BRAINTRUST_API_KEY: Redacted.value(config.apiKey) }),
+  });
 
   const runBt = (args: ReadonlyArray<string>) =>
     Effect.scoped(
       Effect.gen(function* () {
+        const config = yield* resolveConfig.current;
+        const btEnv = btEnvFor(config);
         const spec = yield* resolveSpawnCommand("bt", args, { env: btEnv }).pipe(
-          Effect.provideService(HostProcess.Environment, hostEnv),
           Effect.provideService(HostProcess.Platform, platform),
         );
         const handle = yield* spawner.spawn(
@@ -167,6 +173,8 @@ export const makeBraintrustTracing = Effect.fn("BraintrustTracing.make")(functio
 
   const btCliAvailable = runBt(["--version"]).pipe(
     Effect.map((result) => result.exitCode === 0),
+    Effect.timeoutOption(BT_VERSION_TIMEOUT),
+    Effect.map(Option.getOrElse(() => false)),
     Effect.orElseSucceed(() => false),
   );
 
@@ -189,18 +197,17 @@ export const makeBraintrustTracing = Effect.fn("BraintrustTracing.make")(functio
       Effect.mapError((cause) => new BraintrustBtCliError({ agent, operation, cause })),
     );
     if (result.exitCode !== 0) {
-      const detail = result.output.trim();
       return yield* new BraintrustBtCliError({
         agent,
         operation,
         exitCode: result.exitCode,
-        ...(detail.length > 0 ? { cause: new Error(detail) } : {}),
       });
     }
     return agent;
   });
 
   const status = Effect.fn("BraintrustTracing.status")(function* () {
+    const config = yield* resolveConfig.current;
     const agents = yield* Effect.forEach(["claude", "codex"] as const, (agent) => {
       const configPath = configPathFor(agent);
       return fileSystem.readFileString(configPath).pipe(
@@ -229,6 +236,7 @@ export const makeBraintrustTracing = Effect.fn("BraintrustTracing.make")(functio
     readonly agents?: ReadonlyArray<BraintrustTracingAgent> | undefined;
     readonly project?: string | undefined;
   }) {
+    const config = yield* resolveConfig.current;
     const project = input?.project?.trim() || config.tracing.project;
     if (project === undefined || project.length === 0) {
       return yield* new BraintrustTracingProjectRequiredError();
@@ -241,30 +249,33 @@ export const makeBraintrustTracing = Effect.fn("BraintrustTracing.make")(functio
   const disable = Effect.fn("BraintrustTracing.disable")(function* (input?: {
     readonly agents?: ReadonlyArray<BraintrustTracingAgent> | undefined;
   }) {
+    const config = yield* resolveConfig.current;
     return yield* Effect.forEach(input?.agents ?? config.tracing.agents, (agent) =>
       runToggle("disable", agent, btTraceDisableArgs(agent)),
     );
   });
 
   return BraintrustTracing.of({
-    config,
+    get config() {
+      return resolveConfig.currentSync();
+    },
     applyProviderEnvironment: (driver, baseEnv) =>
-      applyBraintrustTracingEnvironment(baseEnv, config, driver),
+      applyBraintrustTracingEnvironment(baseEnv, resolveConfig.currentSync(), driver),
     status,
     enable,
     disable,
   });
 });
 
-export const layer = Layer.effect(
-  BraintrustTracing,
-  Effect.gen(function* () {
-    const env = yield* HostProcess.Environment;
-    const policyOption = yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy);
-    const policy = Option.isSome(policyOption)
-      ? policyOption.value.document?.braintrust
-      : undefined;
-    const config = resolveBraintrustConfig({ env, policy });
-    return yield* makeBraintrustTracing(config);
-  }),
-);
+export const makeBraintrustTracing = (config: ResolvedBraintrustConfig) =>
+  makeWithResolver({
+    currentSync: () => config,
+    current: Effect.succeed(config),
+  });
+
+const make = Effect.gen(function* () {
+  const resolver = yield* makeBraintrustConfigResolver;
+  return yield* makeWithResolver(resolver);
+});
+
+export const layer = Layer.effect(BraintrustTracing, make);

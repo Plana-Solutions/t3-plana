@@ -1,32 +1,21 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { SandboxCreateRequest, SandboxStorageMount } from "@t3tools/contracts/sandbox";
-import type * as Redacted from "effect/Redacted";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import {
   DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS,
   DAYTONA_V2_DEFAULT_REGION,
+  DAYTONA_V2_ENVIRONMENT_LABEL,
   DAYTONA_V2_OWNER_LABEL,
-  DAYTONA_V2_PROVIDER_KIND,
-} from "../daytona/DaytonaV2SandboxProvider.ts";
+  type DaytonaSandboxCreateInput,
+  type DaytonaSandboxStorageMount,
+} from "../daytona/DaytonaSandbox.ts";
 
 export const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
 export const SANDBOX_DEFAULT_PORT = 3773;
 export const SANDBOX_LOCAL_STATE_ROOT = "/var/lib/t3";
 export const SANDBOX_CLOUDFLARED_PATH = "/usr/local/bin/cloudflared";
 export const PLANA_SHARED_MOUNT_PATH = "/mnt/plana";
-export const ARCHIL_DEFAULT_REGION = "aws-us-east-1";
-export const ARCHIL_DEFAULT_MOUNT_MODE = "conditional" as const;
-
-export type ArchilMountMode = "exclusive" | "conditional" | "shared" | "read-only";
-
-export interface ArchilDiskMountConfig {
-  readonly diskId: string;
-  readonly mountToken: Redacted.Redacted<string>;
-  readonly region?: string;
-  readonly mode?: ArchilMountMode;
-  readonly subdirectory?: string;
-  readonly mountPath?: string;
-}
 
 export interface SandboxContainerEnvInput {
   readonly environmentId: EnvironmentId;
@@ -40,8 +29,6 @@ export interface SandboxContainerEnvInput {
 }
 
 export interface PlanaDaytonaSandboxRequestInput extends SandboxContainerEnvInput {
-  /** Org-scoped Daytona v2 Project or pool identifier. */
-  readonly providerInstanceId: string;
   /** The relay account id of the sandbox's user. Only this account's connects wake it. */
   readonly ownerUserId: string;
   readonly image?: string;
@@ -94,29 +81,6 @@ export function buildSandboxContainerEnv(
   };
 }
 
-/**
- * Builds the `archil mount` argv matching `@alchemy.run/archil`'s `MountDisk` CLI contract.
- */
-export function buildArchilMountArgv(
-  input: ArchilDiskMountConfig,
-): readonly [string, ...Array<string>] {
-  const mountPath = input.mountPath ?? PLANA_SHARED_MOUNT_PATH;
-  const region = input.region ?? ARCHIL_DEFAULT_REGION;
-  const mode = input.mode ?? ARCHIL_DEFAULT_MOUNT_MODE;
-  const target = input.subdirectory
-    ? `${input.diskId}:/${input.subdirectory.replace(/^\/+/u, "")}`
-    : input.diskId;
-  const modeFlag =
-    mode === "shared"
-      ? ["--shared"]
-      : mode === "conditional"
-        ? ["--conditional"]
-        : mode === "read-only"
-          ? ["--read-only"]
-          : [];
-  return ["archil", "mount", target, mountPath, "--region", region, ...modeFlag];
-}
-
 export function buildT3ServerArgv(input: {
   readonly environmentId: EnvironmentId;
   readonly port?: number;
@@ -156,9 +120,6 @@ interface LinkThenServeInput {
   readonly localStateRoot?: string;
 }
 
-const linkThenServePidPath = (input: LinkThenServeInput): string =>
-  `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata/link-then-serve.pid`;
-
 /** Where the approval prompt of the running link-then-serve process is kept for later callers. */
 export const linkThenServePromptPath = (input: LinkThenServeInput): string =>
   `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata/link-then-serve.prompt`;
@@ -182,10 +143,9 @@ const VERIFY_LINKED_OWNER_SCRIPT =
   "catch{process.exit(1)}";
 
 /**
- * One process that links and, once approved, becomes the server (`exec`) under the same pid,
- * which is written to a pid file; TERM stops either half. Anyone holding the device code can
- * approve it, so the server starts only when the linked account is `ownerUserId`; another
- * account is signed out again.
+ * One process that links and, once approved, becomes the server (`exec`) under the same Daytona
+ * process; TERM stops either half. Anyone holding the device code can approve it, so the server
+ * starts only when the linked account is `ownerUserId`; another account is signed out again.
  */
 export function buildT3LinkThenServeArgv(
   input: LinkThenServeInput & { readonly ownerUserId: string },
@@ -198,27 +158,8 @@ export function buildT3LinkThenServeArgv(
   return [
     "bash",
     "-lc",
-    `echo $$ > ${shellQuote(linkThenServePidPath(input))}; ${link} & link=$!; trap 'kill "$link" 2>/dev/null; exit 143' TERM; wait "$link" || exit 1; ` +
+    `${link} & link=$!; trap 'kill "$link" 2>/dev/null; exit 143' TERM; wait "$link" || exit 1; ` +
       `if ! ${verify}; then echo 'Linked by another account; signing out.' >&2; ${logout}; exit 1; fi; exec ${serve}`,
-  ];
-}
-
-/**
- * Exits 0 while the link-then-serve process is alive. With `stop`, ends it and removes its pid
- * and prompt files instead. The command line is checked so a pid reused after a restart is left
- * alone.
- */
-export function buildT3LinkThenServeCheckArgv(
-  input: LinkThenServeInput & { readonly stop?: boolean },
-): readonly [string, ...Array<string>] {
-  const pidPath = shellQuote(linkThenServePidPath(input));
-  const alive = `pid=$(cat ${pidPath} 2>/dev/null) && grep -qa -- --base-dir "/proc/$pid/cmdline"`;
-  return [
-    "bash",
-    "-c",
-    input.stop
-      ? `${alive} && kill "$pid"; rm -f ${pidPath} ${shellQuote(linkThenServePromptPath(input))}`
-      : alive,
   ];
 }
 
@@ -241,6 +182,36 @@ export function buildT3LinkThenServeLockArgv(
   ];
 }
 
+const ConnectLinkPromptJson = Schema.fromJsonString(
+  Schema.Struct({
+    url: Schema.NonEmptyString,
+    code: Schema.NonEmptyString,
+  }),
+);
+const decodeConnectLinkPromptJson = Schema.decodeUnknownOption(ConnectLinkPromptJson);
+
+const ConnectLinkAuthorizedJson = Schema.fromJsonString(
+  Schema.Struct({
+    alreadyAuthorized: Schema.Literal(true),
+  }),
+);
+const decodeConnectLinkAuthorizedJson = Schema.decodeUnknownOption(ConnectLinkAuthorizedJson);
+
+function findMatchingJsonLine<A>(
+  output: string,
+  decode: (line: string) => Option.Option<A>,
+): A | undefined {
+  for (const rawLine of output.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("{")) continue;
+    const parsed = decode(line);
+    if (Option.isSome(parsed)) {
+      return parsed.value;
+    }
+  }
+  return undefined;
+}
+
 const CONNECT_LINK_URL_RE = /^\s*(https:\/\/\S+)\s*$/mu;
 // The code line must end in a newline so a chunk cut inside the code does not match a prefix.
 const CONNECT_LINK_CODE_RE = /^Code:[ \t]*(\S+)[ \t]*\r?\n/mu;
@@ -253,14 +224,28 @@ const CONNECT_LINK_AUTHORIZED_RE = /^✓ Authorized/mu;
  * when the state dir already holds a valid credential.
  */
 export function isConnectLinkAuthorizedWithoutPrompt(output: string): boolean {
-  return parseConnectLinkPrompt(output) === undefined && CONNECT_LINK_AUTHORIZED_RE.test(output);
+  if (parseConnectLinkPrompt(output) !== undefined) {
+    return false;
+  }
+  if (findMatchingJsonLine(output, decodeConnectLinkAuthorizedJson) !== undefined) {
+    return true;
+  }
+  return CONNECT_LINK_AUTHORIZED_RE.test(output);
 }
 
 /**
  * Extracts the device-authorization URL and user code printed by `t3 connect link --headless`
- * (`apps/server/src/cli/connect.ts`). Fragile against copy changes until upstream adds `--json`.
+ * (`apps/server/src/cli/connect.ts`). Prefers JSON output and falls back to human-readable text
+ * for older sandbox images.
  */
 export function parseConnectLinkPrompt(output: string): ConnectLinkPrompt | undefined {
+  const jsonPrompt = findMatchingJsonLine(output, decodeConnectLinkPromptJson);
+  if (jsonPrompt !== undefined) {
+    return {
+      verificationUri: jsonPrompt.url.trim(),
+      userCode: jsonPrompt.code.trim(),
+    };
+  }
   const urlMatch = CONNECT_LINK_URL_RE.exec(output);
   const codeMatch = CONNECT_LINK_CODE_RE.exec(output);
   if (!urlMatch?.[1] || !codeMatch?.[1]) {
@@ -274,13 +259,11 @@ export function parseConnectLinkPrompt(output: string): ConnectLinkPrompt | unde
 
 export function buildPlanaDaytonaCreateRequest(
   input: PlanaDaytonaSandboxRequestInput,
-): SandboxCreateRequest {
+): DaytonaSandboxCreateInput {
   const sharedMountPath = input.sharedMountPath ?? PLANA_SHARED_MOUNT_PATH;
-  const storageMounts: ReadonlyArray<SandboxStorageMount> = [{ mountPath: sharedMountPath }];
+  const storageMounts: ReadonlyArray<DaytonaSandboxStorageMount> = [{ mountPath: sharedMountPath }];
   return {
     environmentId: input.environmentId,
-    providerKind: DAYTONA_V2_PROVIDER_KIND,
-    providerInstanceId: input.providerInstanceId,
     region: input.region ?? DAYTONA_V2_DEFAULT_REGION,
     ...(input.image === undefined ? {} : { image: input.image }),
     persistent: true,
@@ -290,7 +273,7 @@ export function buildPlanaDaytonaCreateRequest(
     labels: {
       ...input.labels,
       "plana.org_id": input.orgId,
-      "t3.environment_id": input.environmentId,
+      [DAYTONA_V2_ENVIRONMENT_LABEL]: input.environmentId,
       [DAYTONA_V2_OWNER_LABEL]: input.ownerUserId,
     },
   };

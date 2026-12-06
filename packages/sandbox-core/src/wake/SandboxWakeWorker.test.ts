@@ -5,10 +5,9 @@ import {
   EnvironmentWakeRpcError,
   EnvironmentWakeRpcs,
   type SandboxEnsureRequest,
-  type SandboxProviderRef,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
-import type * as Alchemy from "alchemy";
+import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -21,46 +20,39 @@ import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schema from "effect/Schema";
 
-import * as DaytonaV2SandboxPool from "../daytona/DaytonaV2SandboxPool.ts";
-import * as DaytonaV2SandboxProvider from "../daytona/DaytonaV2SandboxProvider.ts";
-import * as SandboxProvider from "../SandboxProvider.ts";
+import * as DaytonaSandbox from "../daytona/DaytonaSandbox.ts";
 import * as SandboxWakeWorker from "./SandboxWakeWorker.ts";
-
-const SANDBOX_REF: SandboxProviderRef = {
-  providerKind: "daytona_v2",
-  providerInstanceId: "plana-prod-acme",
-  externalId: "daytona-sbx-99",
-};
 
 const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
 const isEnvironmentWakeRpcError = Schema.is(EnvironmentWakeRpcError);
 
-const layerStaticSandboxRegistry = (entries: Readonly<Record<string, SandboxProviderRef>>) =>
-  Layer.succeed(
-    SandboxWakeWorker.EnvironmentSandboxRegistry,
-    SandboxWakeWorker.EnvironmentSandboxRegistry.of({
-      findByEnvironment: (target) =>
-        target.environmentId === "env-lookup-fails"
-          ? Effect.fail(
-              new SandboxWakeWorker.EnvironmentSandboxRegistryError({
-                environmentId: target.environmentId,
-                cause: "daytona unavailable",
-              }),
-            )
-          : Effect.succeed(
-              Object.hasOwn(entries, target.environmentId)
-                ? Option.some(entries[target.environmentId]!)
-                : Option.none(),
-            ),
-    }),
-  );
-
 describe("SandboxWakeWorker", () => {
   it.effect(
-    "round-trips EnvironmentWakeRpcs over RpcServer <-> RpcClient using DaytonaV2SandboxProvider",
+    "round-trips EnvironmentWakeRpcs over RpcServer <-> RpcClient using DaytonaSandbox",
     () => {
       let resumed = false;
+      const ownedSandboxes = [
+        {
+          id: "daytona-sbx-99",
+          status: "paused",
+          labels: { "t3.environment_id": "env-sandbox", "t3.user_id": "user-1" },
+        },
+        {
+          id: "missing-sbx",
+          status: "paused",
+          labels: { "t3.environment_id": "env-missing", "t3.user_id": "user-1" },
+        },
+      ];
       const fakeCreateSandboxClient = {
+        search: (input: DaytonaV2.SearchSandboxesInput | undefined) => {
+          const envId = input?.labels?.["t3.environment_id"];
+          if (envId === "env-lookup-fails") {
+            return Effect.fail({ _tag: "DaytonaUnavailable" });
+          }
+          return Effect.succeed({
+            sandboxes: ownedSandboxes.filter((s) => s.labels["t3.environment_id"] === envId),
+          });
+        },
         get: (sandboxId: string) => {
           if (sandboxId === "missing-sbx") {
             return Effect.undefined;
@@ -82,23 +74,8 @@ describe("SandboxWakeWorker", () => {
       } as unknown as DaytonaV2.CreateSandboxClient;
 
       const serverLayer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
-        Layer.provide(
-          layerStaticSandboxRegistry({
-            "env-sandbox": SANDBOX_REF,
-            "env-missing": { ...SANDBOX_REF, externalId: "missing-sbx" },
-          }),
-        ),
-        Layer.provide(
-          DaytonaV2SandboxProvider.layer.pipe(
-            Layer.provide(
-              DaytonaV2SandboxPool.layerCreateSandbox(
-                fakeCreateSandboxClient,
-                FAKE_RUNTIME_CONTEXT,
-              ),
-            ),
-            Layer.provide(DaytonaV2SandboxProvider.layerDefaultConfig),
-          ),
-        ),
+        Layer.provide(DaytonaSandbox.layer(fakeCreateSandboxClient)),
+        Layer.provide(Layer.succeed(Alchemy.RuntimeContext, FAKE_RUNTIME_CONTEXT)),
       );
 
       return Effect.gen(function* () {
@@ -130,7 +107,6 @@ describe("SandboxWakeWorker", () => {
           url: "https://sandbox-wake.internal/rpc",
         }).pipe(
           Layer.provide(Layer.succeed(HttpClient.HttpClient, inMemoryHttpClient)),
-          // Same serialization as `Cloudflare.RpcWorker.bind`, the relay's real client.
           Layer.provide(RpcSerialization.layerNdjson),
         );
 
@@ -188,78 +164,63 @@ const makeEnsureHarness = (options: {
   readonly provisioning?: boolean;
   /** The create loses to another call, whose sandbox the search then shows. */
   readonly createConflict?: boolean;
+  /** Non-conflict create failure (must fail fast without 5s retry). */
+  readonly createQuotaFailure?: boolean;
   /** The sandbox holds a credential, so its process needs no approval. */
   readonly authorized?: boolean;
 }) => {
   const sandboxes = new Map(
     (options.sandboxes ?? []).map((sandbox) => [
       sandbox.userId,
-      { ref: { ...SANDBOX_REF, externalId: `sbx-${sandbox.userId}` }, paused: !!sandbox.paused },
+      { externalId: `sbx-${sandbox.userId}`, paused: !!sandbox.paused },
     ]),
   );
   const calls: Array<string> = [];
-  const provider = SandboxProvider.SandboxProvider.of({
-    capabilities: () => SandboxProvider.UNSUPPORTED_SANDBOX_CAPABILITIES,
+  const daytona = DaytonaSandbox.DaytonaSandbox.of({
+    findByEnvironment: (target) =>
+      Effect.sync(() => {
+        calls.push(`find:${target.userId}`);
+        const sandbox = sandboxes.get(target.userId);
+        return sandbox !== undefined &&
+          target.environmentId === sandboxEnvironmentIdForUser(target.userId)
+          ? Option.some(sandbox.externalId)
+          : Option.none();
+      }),
     create: (request) => {
       const userId = request.labels?.["t3.user_id"] ?? "";
       calls.push(`create:${userId}:${request.environmentId}`);
-      sandboxes.set(userId, {
-        ref: { ...SANDBOX_REF, externalId: `sbx-${userId}` },
-        paused: false,
-      });
+      if (options.createQuotaFailure) {
+        return Effect.fail(
+          new DaytonaSandbox.DaytonaSandboxError({
+            operation: "create",
+            environmentId: request.environmentId,
+            cause: new Error("quota exceeded"),
+          }),
+        );
+      }
+      sandboxes.set(userId, { externalId: `sbx-${userId}`, paused: false });
       return options.createConflict
         ? Effect.fail(
-            new SandboxProvider.SandboxProvisionError({
+            new DaytonaSandbox.DaytonaSandboxConflictError({
               environmentId: request.environmentId,
-              providerKind: "daytona_v2",
-              operation: "create",
-              reason: "provider_failure",
+              cause: new Error("conflict"),
             }),
           )
-        : Effect.succeed({
-            environmentId: request.environmentId,
-            ref: sandboxes.get(userId)!.ref,
-            state: "running",
-            capabilities: SandboxProvider.UNSUPPORTED_SANDBOX_CAPABILITIES,
-            createdAt: "2026-12-04T00:00:00.000Z",
-          });
+        : Effect.succeed({ externalId: sandboxes.get(userId)!.externalId });
     },
-    wake: (request) => {
+    get: () => Effect.die("unused"),
+    wake: (input) => {
       const sandbox = [...sandboxes.values()].find(
-        (entry) => entry.ref.externalId === request.ref.externalId,
+        (entry) => entry.externalId === input.externalId,
       )!;
-      calls.push(`wake:${request.ref.externalId}`);
+      calls.push(`wake:${input.externalId}`);
       const outcome = sandbox.paused ? ("woken" as const) : ("already_running" as const);
       sandbox.paused = false;
-      return Effect.succeed({
-        environmentId: request.environmentId,
-        ref: request.ref,
-        state: "running",
-        outcome,
-        wokeAt: "2026-12-04T00:00:00.000Z",
-      });
+      return Effect.succeed({ outcome });
     },
-    pause: () => Effect.die("unused"),
-    status: () => Effect.die("unused"),
-    destroy: () => Effect.die("unused"),
   });
   const layer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
-    Layer.provide(
-      Layer.succeed(
-        SandboxWakeWorker.EnvironmentSandboxRegistry,
-        SandboxWakeWorker.EnvironmentSandboxRegistry.of({
-          findByEnvironment: (target) =>
-            Effect.sync(() => {
-              const sandbox = sandboxes.get(target.userId);
-              return sandbox !== undefined &&
-                target.environmentId === sandboxEnvironmentIdForUser(target.userId)
-                ? Option.some(sandbox.ref)
-                : Option.none();
-            }),
-        }),
-      ),
-    ),
-    Layer.provide(Layer.succeed(SandboxProvider.SandboxProvider, provider)),
+    Layer.provide(Layer.succeed(DaytonaSandbox.DaytonaSandbox, daytona)),
     Layer.provide(
       options.provisioning === false
         ? Layer.empty
@@ -268,13 +229,11 @@ const makeEnsureHarness = (options: {
             SandboxWakeWorker.SandboxProvisioner.of({
               createRequest: ({ userId, environmentId }) => ({
                 environmentId,
-                providerKind: "daytona_v2",
-                providerInstanceId: SANDBOX_REF.providerInstanceId,
                 labels: { "t3.user_id": userId },
               }),
-              startLink: ({ userId, environmentId, ref, linked }) => {
+              startLink: ({ userId, environmentId, externalId, linked }) => {
                 calls.push(
-                  `link:${ref.externalId}:${environmentId}:${userId}:${linked ? "linked" : "unlinked"}`,
+                  `link:${externalId}:${environmentId}:${userId}:${linked ? "linked" : "unlinked"}`,
                 );
                 return Effect.succeed(
                   options.authorized
@@ -285,6 +244,7 @@ const makeEnsureHarness = (options: {
             }),
           ),
     ),
+    Layer.provide(Layer.succeed(Alchemy.RuntimeContext, FAKE_RUNTIME_CONTEXT)),
   );
   const ensure = (request: SandboxEnsureRequest) =>
     EnvironmentWakeRpcs.accessHandler("ensureSandbox").pipe(
@@ -307,6 +267,7 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       const { calls, ensure } = makeEnsureHarness({ sandboxes: [{ userId: "user_2" }] });
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
       expect(calls).toEqual([
+        `find:${USER_ID}`,
         `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
         `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
       ]);
@@ -324,6 +285,7 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
         environmentId: USER_ENVIRONMENT_ID,
       });
       expect(calls).toEqual([
+        `find:${USER_ID}`,
         `wake:sbx-${USER_ID}`,
         `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:linked`,
       ]);
@@ -352,6 +314,7 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       const { calls, ensure } = makeEnsureHarness({ sandboxes: [{ userId: USER_ID }] });
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
       expect(calls).toEqual([
+        `find:${USER_ID}`,
         `wake:sbx-${USER_ID}`,
         `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
       ]);
@@ -363,9 +326,28 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       const { calls, ensure } = makeEnsureHarness({ createConflict: true });
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
       expect(calls).toEqual([
+        `find:${USER_ID}`,
         `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
+        `find:${USER_ID}`,
         `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
       ]);
+    }),
+  );
+
+  it.effect("fails immediately without retrying lookup on non-conflict create errors", () =>
+    Effect.gen(function* () {
+      const { calls, ensure } = makeEnsureHarness({ createQuotaFailure: true });
+      const result = yield* Effect.result(ensure({ userId: USER_ID, linked: false }));
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject({
+          _tag: "SandboxEnsureRpcError",
+          environmentId: USER_ENVIRONMENT_ID,
+          reason: "create_failed",
+        });
+        expect(result.failure.detail).toBeUndefined();
+      }
+      expect(calls).toEqual([`find:${USER_ID}`, `create:${USER_ID}:${USER_ENVIRONMENT_ID}`]);
     }),
   );
 

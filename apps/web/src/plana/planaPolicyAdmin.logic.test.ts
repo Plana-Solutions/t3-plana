@@ -1,12 +1,21 @@
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createVividThemeColors, publishedThemeDefinitions } from "../themePalette";
 import {
+  PolicyControlPlaneRequestError,
+  PolicyControlPlaneUrlError,
   createInitialPolicyDraft,
+  deleteControlPlaneSecretEffect,
   draftToPolicyDocument,
+  fetchControlPlaneStateEffect,
   policyDocumentToDraft,
   policyThemeFromCustomTheme,
+  publishControlPlaneStateEffect,
   resolvePreviewRows,
+  saveControlPlaneSecretEffect,
   validatePolicyDraft,
 } from "./planaPolicyAdmin.logic";
 
@@ -115,4 +124,232 @@ describe("planaPolicyAdmin.logic", () => {
     expect(rebuilt.braintrust).toEqual(braintrust);
     expect(validatePolicyDraft({ ...draft, telemetryAllowed: false })).toBeUndefined();
   });
+});
+
+describe("planaPolicyAdmin Effect HttpClient operations", () => {
+  const conn = {
+    apiUrl: "https://policy.example.com",
+    orgId: "acme",
+    adminToken: "secret-token",
+    userId: "anna@acme.se",
+  };
+
+  effectIt.effect("rejects non-https control-plane URLs with PolicyControlPlaneUrlError", () =>
+    Effect.gen(function* () {
+      const mockClient = HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}"))),
+      );
+      const error = yield* fetchControlPlaneStateEffect(
+        { ...conn, apiUrl: "http://insecure.example.com" },
+        "org",
+      ).pipe(Effect.provideService(HttpClient.HttpClient, mockClient), Effect.flip);
+      expect(error).toBeInstanceOf(PolicyControlPlaneUrlError);
+    }),
+  );
+
+  effectIt.effect(
+    "fetches and schema-decodes org policy, user overrides, secrets, and audit entries",
+    () =>
+      Effect.gen(function* () {
+        const requests: string[] = [];
+        const mockClient = HttpClient.make((request) => {
+          requests.push(`${request.method} ${request.url}`);
+          const url = new URL(request.url);
+          if (url.pathname === "/v1/orgs/acme/policy") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json(
+                  {
+                    schemaVersion: 1,
+                    organization: "Acme Fastigheter",
+                    ui: { shell: "plana", hidden: ["git"] },
+                  },
+                  { status: 200, headers: { etag: '"v3"' } },
+                ),
+              ),
+            );
+          }
+          if (url.pathname === "/v1/orgs/acme/users/anna%40acme.se/settings") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  orgId: "acme",
+                  userId: "anna@acme.se",
+                  settings: { language: "en" },
+                }),
+              ),
+            );
+          }
+          if (url.pathname === "/v1/orgs/acme/secrets") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  secrets: [
+                    {
+                      id: "sec-1",
+                      orgId: "acme",
+                      userId: null,
+                      name: "OPENAI_API_KEY",
+                      kind: "encrypted",
+                      providerRef: null,
+                      keyVersion: 1,
+                      updatedBy: "admin",
+                      updatedAt: "2026-01-01T00:00:00.000Z",
+                    },
+                  ],
+                }),
+              ),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                entries: [
+                  {
+                    id: "aud-1",
+                    orgId: "acme",
+                    userId: null,
+                    scope: "org_policy",
+                    action: "put",
+                    key: "policy",
+                    actor: "admin",
+                    summary: "Updated policy",
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                  },
+                ],
+              }),
+            ),
+          );
+        });
+
+        const snapshot = yield* fetchControlPlaneStateEffect(conn, "org").pipe(
+          Effect.provideService(HttpClient.HttpClient, mockClient),
+        );
+        expect(snapshot.policyExists).toBe(true);
+        expect(snapshot.draft.organization).toBe("Acme Fastigheter");
+        expect(snapshot.draft.baseEtag).toBe('"v3"');
+        expect(snapshot.userOverrides).toEqual({ language: "en" });
+        expect(snapshot.secrets).toHaveLength(1);
+        expect(snapshot.auditEntries).toHaveLength(1);
+        expect(requests).toHaveLength(4);
+      }),
+  );
+
+  effectIt.effect("handles 404 org policy and sends If-None-Match on initial publish", () =>
+    Effect.gen(function* () {
+      let seenIfNoneMatch: string | undefined;
+      const mockClient = HttpClient.make((request) => {
+        const url = new URL(request.url);
+        if (request.method === "GET" && url.pathname === "/v1/orgs/acme/policy") {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
+          );
+        }
+        if (request.method === "GET" && url.pathname.endsWith("/settings")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({ orgId: "acme", userId: "anna@acme.se", settings: {} }),
+            ),
+          );
+        }
+        if (request.method === "GET" && url.pathname.endsWith("/secrets")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, Response.json({ secrets: [] })),
+          );
+        }
+        if (request.method === "GET" && url.pathname.endsWith("/audit")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, Response.json({ entries: [] })),
+          );
+        }
+        seenIfNoneMatch = request.headers["if-none-match"];
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              orgId: "acme",
+              version: 1,
+              etag: '"v1"',
+              document: { schemaVersion: 1, organization: "Acme" },
+              updatedBy: "admin",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            }),
+          ),
+        );
+      });
+
+      const snapshot = yield* fetchControlPlaneStateEffect(conn, "org").pipe(
+        Effect.provideService(HttpClient.HttpClient, mockClient),
+      );
+      expect(snapshot.policyExists).toBe(false);
+      expect(snapshot.draft.baseEtag).toBeNull();
+
+      const message = yield* publishControlPlaneStateEffect({
+        conn,
+        scope: "org",
+        policyDocument: draftToPolicyDocument(snapshot.draft),
+        expectedEtag: snapshot.draft.baseEtag,
+        userOverrides: {},
+      }).pipe(Effect.provideService(HttpClient.HttpClient, mockClient));
+      expect(seenIfNoneMatch).toBe("*");
+      expect(message).toContain("acme");
+    }),
+  );
+
+  effectIt.effect("saves, deletes secrets, and surfaces API error responses as typed errors", () =>
+    Effect.gen(function* () {
+      const mockClient = HttpClient.make((request) => {
+        if (request.method === "PUT") {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                secret: {
+                  id: "sec-2",
+                  orgId: "acme",
+                  userId: null,
+                  name: "API_KEY",
+                  kind: "encrypted",
+                  providerRef: null,
+                  keyVersion: 1,
+                  updatedBy: "admin",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                },
+              }),
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({ error: "Precondition failed" }, { status: 412 }),
+          ),
+        );
+      });
+
+      const saved = yield* saveControlPlaneSecretEffect({
+        conn,
+        scope: "org",
+        name: "API_KEY",
+        kind: "encrypted",
+        value: "top-secret",
+        provider: "",
+        reference: "",
+      }).pipe(Effect.provideService(HttpClient.HttpClient, mockClient));
+      expect(saved.name).toBe("API_KEY");
+
+      const deleteErr = yield* deleteControlPlaneSecretEffect({
+        conn,
+        scope: "org",
+        name: "API_KEY",
+      }).pipe(Effect.provideService(HttpClient.HttpClient, mockClient), Effect.flip);
+      expect(deleteErr).toBeInstanceOf(PolicyControlPlaneRequestError);
+      expect(deleteErr.message).toBe("Precondition failed");
+    }),
+  );
 });

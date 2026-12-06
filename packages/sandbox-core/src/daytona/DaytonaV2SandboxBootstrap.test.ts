@@ -1,36 +1,40 @@
 import type * as DaytonaV2 from "@alchemy.run/daytona-v2";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
-import type * as Alchemy from "alchemy";
+import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as DaytonaSandbox from "./DaytonaSandbox.ts";
 import * as DaytonaV2SandboxBootstrap from "./DaytonaV2SandboxBootstrap.ts";
-import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
 
 const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
 const encoder = new TextEncoder();
 
+function makeBootstrapLayer(sandbox: DaytonaV2.ScopedDaytonaV2Sandbox) {
+  const client = {
+    get: (sandboxId: string) =>
+      Effect.succeed(sandboxId === sandbox.sandboxId ? sandbox : undefined),
+  } as unknown as DaytonaV2.CreateSandboxClient;
+  return DaytonaV2SandboxBootstrap.layer.pipe(
+    Layer.provide(DaytonaSandbox.layer(client)),
+    Layer.provideMerge(Layer.succeed(Alchemy.RuntimeContext, FAKE_RUNTIME_CONTEXT)),
+  );
+}
+
 describe("DaytonaV2SandboxBootstrap", () => {
   it.effect(
-    "mounts Archil, runs t3 connect link --headless, returns approval URL, and starts t3 without pre-seeded secrets",
+    "creates dirs, persists environment-id, runs t3 connect link --headless, and returns approval URL",
     () => {
       const seenDirs: Array<string> = [];
-      const seenExecs: Array<{
-        readonly command: ReadonlyArray<string>;
-        readonly env?: Record<string, string>;
-      }> = [];
       const seenStarts: Array<{
         readonly command: ReadonlyArray<string>;
         readonly env?: Record<string, string>;
       }> = [];
-
       const writtenFiles = new Map<string, string>();
-      let archilMounted = false;
 
       const fakeSandbox = {
         sandboxId: "sbx_acme_1",
@@ -50,21 +54,6 @@ describe("DaytonaV2SandboxBootstrap", () => {
               writtenFiles.set(path, data);
             }),
         },
-        exec: (
-          command: ReadonlyArray<string>,
-          options?: { readonly env?: Record<string, string> },
-        ) =>
-          Effect.sync(() => {
-            seenExecs.push({
-              command,
-              ...(options?.env === undefined ? {} : { env: options.env }),
-            });
-            if (command[0] === "mountpoint") {
-              return { exitCode: archilMounted ? 0 : 32, stdout: "", stderr: "", result: "" };
-            }
-            archilMounted = true;
-            return { exitCode: 0, stdout: "", stderr: "", result: "" };
-          }),
         start: (
           command: ReadonlyArray<string>,
           options?: { readonly env?: Record<string, string> },
@@ -74,60 +63,33 @@ describe("DaytonaV2SandboxBootstrap", () => {
               command,
               ...(options?.env === undefined ? {} : { env: options.env }),
             });
-            if (command[1] === "connect") {
-              return {
-                id: "proc-link-1",
-                output: Stream.fromIterable([
-                  {
-                    stream: "stdout" as const,
-                    data: encoder.encode(
-                      "T3 Connect\n\n✓ Relay client ready · cloudflared 2026.10.4\n",
-                    ),
-                  },
-                  {
-                    stream: "stdout" as const,
-                    data: encoder.encode(
-                      [
-                        "Sign in to T3 Connect. Open on any device:",
-                        "  https://accounts.clerk.dev/oauth/device?user_code=ABCD-EFGH",
-                        "Code: ABCD-EFGH",
-                        "Waiting for approval. Expires in 10 min. Ctrl+C cancels.",
-                      ].join("\n"),
-                    ),
-                  },
-                ]),
-              };
-            }
             return {
-              id: "proc-t3-1",
-              output: Stream.empty,
+              id: "proc-link-1",
+              output: Stream.fromIterable([
+                {
+                  stream: "stdout" as const,
+                  data: encoder.encode(
+                    "T3 Connect\n\n✓ Relay client ready · cloudflared 2026.10.4\n",
+                  ),
+                },
+                {
+                  stream: "stdout" as const,
+                  data: encoder.encode(
+                    '{"url":"https://accounts.clerk.dev/oauth/device?user_code=ABCD-EFGH","code":"ABCD-EFGH"}\n',
+                  ),
+                },
+              ]),
             };
           }),
       } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
 
-      const fakeClient = {
-        get: (sandboxId: string) =>
-          Effect.succeed(sandboxId === "sbx_acme_1" ? fakeSandbox : undefined),
-      } as unknown as DaytonaV2.CreateSandboxClient;
-
-      const layer = DaytonaV2SandboxBootstrap.layer.pipe(
-        Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
-      );
-
       return Effect.gen(function* () {
         const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
         const linked = yield* bootstrapper.bootstrapAndStartLink({
-          target: {
-            providerInstanceId: "plana-prod-acme",
-            externalId: "sbx_acme_1",
-          },
+          externalId: "sbx_acme_1",
           environmentId: EnvironmentId.make("env-acme-1"),
           orgId: "org_acme",
           relayUrl: "https://relay.planasolutions.ai",
-          archil: {
-            diskId: "dsk-acme-1",
-            mountToken: Redacted.make("archil-mount-secret"),
-          },
         });
 
         expect(linked).toEqual({
@@ -137,55 +99,12 @@ describe("DaytonaV2SandboxBootstrap", () => {
           linkProcessId: "proc-link-1",
           verificationUri: "https://accounts.clerk.dev/oauth/device?user_code=ABCD-EFGH",
           userCode: "ABCD-EFGH",
-          archilMounted: true,
         });
-
-        const started = yield* bootstrapper.startT3Server({
-          target: {
-            providerInstanceId: "plana-prod-acme",
-            externalId: "sbx_acme_1",
-          },
-          environmentId: EnvironmentId.make("env-acme-1"),
-          orgId: "org_acme",
-          relayUrl: "https://relay.planasolutions.ai",
-          archil: {
-            diskId: "dsk-acme-1",
-            mountToken: Redacted.make("archil-mount-secret"),
-          },
-        });
-        expect(started).toEqual({
-          environmentId: EnvironmentId.make("env-acme-1"),
-          externalId: "sbx_acme_1",
-          t3ProcessId: "proc-t3-1",
-          archilMounted: true,
-        });
-
-        expect(seenDirs).toEqual([
-          "/var/lib/t3/env-acme-1/userdata",
-          "/mnt/plana",
-          "/var/lib/t3/env-acme-1/userdata",
-          "/mnt/plana",
-        ]);
+        expect(seenDirs).toEqual(["/var/lib/t3/env-acme-1/userdata", "/mnt/plana"]);
         expect(writtenFiles).toEqual(
           new Map([["/var/lib/t3/env-acme-1/userdata/environment-id", "env-acme-1\n"]]),
         );
-        expect(seenExecs).toEqual([
-          { command: ["mountpoint", "-q", "/mnt/plana"] },
-          {
-            command: [
-              "archil",
-              "mount",
-              "dsk-acme-1",
-              "/mnt/plana",
-              "--region",
-              "aws-us-east-1",
-              "--conditional",
-            ],
-            env: { ARCHIL_MOUNT_TOKEN: "archil-mount-secret" },
-          },
-          { command: ["mountpoint", "-q", "/mnt/plana"] },
-        ]);
-        expect(seenStarts).toHaveLength(2);
+        expect(seenStarts).toHaveLength(1);
         expect(seenStarts[0]).toMatchObject({
           command: ["t3", "connect", "link", "--headless", "--base-dir", "/var/lib/t3/env-acme-1"],
         });
@@ -193,65 +112,9 @@ describe("DaytonaV2SandboxBootstrap", () => {
           T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
           T3CODE_CLOUDFLARED_PATH: "/usr/local/bin/cloudflared",
         });
-        expect(seenStarts[1]).toMatchObject({
-          command: [
-            "t3",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "3773",
-            "--base-dir",
-            "/var/lib/t3/env-acme-1",
-            "--no-browser",
-          ],
-        });
-        expect(seenStarts[1]?.env).not.toHaveProperty("ARCHIL_MOUNT_TOKEN");
-        expect(seenStarts[1]?.env).not.toHaveProperty("CLOUDFLARED_TUNNEL_TOKEN");
-      }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(makeBootstrapLayer(fakeSandbox)));
     },
   );
-
-  it.effect("fails with DaytonaV2BootstrapError when archil mount exits non-zero", () => {
-    const fakeSandbox = {
-      sandboxId: "sbx_acme_1",
-      files: {
-        makeDir: () => Effect.undefined,
-        readText: () => Effect.fail({ _tag: "FileNotFound" }),
-        write: () => Effect.undefined,
-      },
-      exec: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "mount failed", result: "" }),
-    } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
-    const fakeClient = {
-      get: () => Effect.succeed(fakeSandbox),
-    } as unknown as DaytonaV2.CreateSandboxClient;
-
-    const layer = DaytonaV2SandboxBootstrap.layer.pipe(
-      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
-    );
-
-    return Effect.gen(function* () {
-      const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
-      const result = yield* Effect.result(
-        bootstrapper.bootstrapAndStartLink({
-          target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
-          environmentId: EnvironmentId.make("env-acme-1"),
-          orgId: "org_acme",
-          relayUrl: "https://relay.planasolutions.ai",
-          archil: {
-            diskId: "dsk-acme-1",
-            mountToken: Redacted.make("archil-mount-secret"),
-          },
-        }),
-      );
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) {
-        expect(result.failure).toMatchObject({
-          _tag: "DaytonaV2BootstrapError",
-          step: "mount_archil",
-        });
-      }
-    }).pipe(Effect.provide(layer));
-  });
 
   it.effect("fails before linking when the state dir holds a different environment id", () => {
     let started = false;
@@ -267,19 +130,12 @@ describe("DaytonaV2SandboxBootstrap", () => {
           started = true;
         }),
     } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
-    const fakeClient = {
-      get: () => Effect.succeed(fakeSandbox),
-    } as unknown as DaytonaV2.CreateSandboxClient;
-
-    const layer = DaytonaV2SandboxBootstrap.layer.pipe(
-      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
-    );
 
     return Effect.gen(function* () {
       const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
       const result = yield* Effect.result(
         bootstrapper.bootstrapAndStartLink({
-          target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
+          externalId: "sbx_acme_1",
           environmentId: EnvironmentId.make("env-acme-1"),
           orgId: "org_acme",
           relayUrl: "https://relay.planasolutions.ai",
@@ -290,10 +146,11 @@ describe("DaytonaV2SandboxBootstrap", () => {
         expect(result.failure).toMatchObject({
           _tag: "DaytonaV2BootstrapError",
           step: "write_environment_id",
+          reason: "environment_id_mismatch",
         });
       }
       expect(started).toBe(false);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(makeBootstrapLayer(fakeSandbox)));
   });
 
   it.effect("kills the link process when it exits without an approval URL", () => {
@@ -315,19 +172,12 @@ describe("DaytonaV2SandboxBootstrap", () => {
             }),
         }),
     } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
-    const fakeClient = {
-      get: () => Effect.succeed(fakeSandbox),
-    } as unknown as DaytonaV2.CreateSandboxClient;
-
-    const layer = DaytonaV2SandboxBootstrap.layer.pipe(
-      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
-    );
 
     return Effect.gen(function* () {
       const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
       const result = yield* Effect.result(
         bootstrapper.bootstrapAndStartLink({
-          target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
+          externalId: "sbx_acme_1",
           environmentId: EnvironmentId.make("env-acme-1"),
           orgId: "org_acme",
           relayUrl: "https://relay.planasolutions.ai",
@@ -338,19 +188,23 @@ describe("DaytonaV2SandboxBootstrap", () => {
         expect(result.failure).toMatchObject({
           _tag: "DaytonaV2BootstrapError",
           step: "connect_link",
+          reason: "exited_before_prompt",
         });
       }
       expect(killed).toEqual(["proc-link-1"]);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(makeBootstrapLayer(fakeSandbox)));
   });
 
   it.effect(
     "with thenServe keeps one link-then-serve process and its code across calls, and replaces a dead or expired one",
     () => {
       const files = new Map<string, string>();
-      const execs: Array<string> = [];
+      const processOps: Array<string> = [];
       const starts: Array<{ readonly command: ReadonlyArray<string>; readonly env: unknown }> = [];
-      let alive = false;
+      const processes = new Map<
+        string,
+        { readonly id: string; readonly argv: ReadonlyArray<string>; state: "running" | "terminal" }
+      >();
       // What the next started process prints: a device code, or an authorization without one.
       let cachedCredential = false;
       let locked = false;
@@ -368,56 +222,72 @@ describe("DaytonaV2SandboxBootstrap", () => {
             Effect.sync(() => {
               files.set(path, data);
             }),
+          remove: (path: string) =>
+            Effect.sync(() => {
+              if (!files.delete(path)) {
+                return Effect.fail({ _tag: "FileNotFound" });
+              }
+              return Effect.void;
+            }).pipe(Effect.flatten),
+        },
+        processes: {
+          getProcess: ({ id }: { readonly id: string }) => {
+            processOps.push(`get:${id}`);
+            const proc = processes.get(id);
+            return proc === undefined
+              ? Effect.fail({ _tag: "ProcessNotFound" })
+              : Effect.succeed(proc);
+          },
+          listProcesses: () => {
+            processOps.push("list");
+            return Effect.succeed({
+              items: [...processes.values()].filter((p) => p.state === "running"),
+            });
+          },
+          signalProcess: ({ id, signal }: { readonly id: string; readonly signal?: string }) =>
+            Effect.sync(() => {
+              processOps.push(`signal:${id}:${signal}`);
+              const proc = processes.get(id);
+              if (proc !== undefined) {
+                proc.state = "terminal";
+              }
+            }),
         },
         exec: (command: ReadonlyArray<string>) =>
           Effect.sync(() => {
-            if (command[2]!.includes("link-then-serve.lock")) {
-              const release = command[2]!.startsWith("rmdir");
-              // The lock is held from before the check until the process is recorded.
-              expect(locked).toBe(release);
-              locked = !release;
-              return { exitCode: 0, stdout: "", stderr: "", result: "" };
-            }
-            expect(locked).toBe(true);
-            const stop = command[2]!.includes("kill");
-            execs.push(stop ? "stop" : "check");
-            if (stop) {
-              alive = false;
-              files.delete("/var/lib/t3/env-acme-1/userdata/link-then-serve.prompt");
-            }
-            return { exitCode: stop || alive ? 0 : 1, stdout: "", stderr: "", result: "" };
+            expect(command[2]!).toContain("link-then-serve.lock");
+            const release = command[2]!.startsWith("rmdir");
+            // The lock is held from before the check until the process is recorded.
+            expect(locked).toBe(release);
+            locked = !release;
+            return { exitCode: 0, stdout: "", stderr: "", result: "" };
           }),
         start: (command: ReadonlyArray<string>, options?: { readonly env?: unknown }) =>
           Effect.sync(() => {
-            alive = true;
+            const id = `proc-${starts.length + 1}`;
+            processes.set(id, { id, argv: command, state: "running" });
             starts.push({ command, env: options?.env });
             const code = `CODE-${starts.length}`;
             return {
-              id: `proc-${starts.length}`,
+              id,
               output: Stream.make({
                 stream: "stdout" as const,
                 data: encoder.encode(
                   cachedCredential
-                    ? "T3 Connect\n\n✓ Authorized as owner@example.com\n"
+                    ? '{"alreadyAuthorized":true}\n'
                     : `  https://clerk.example/device?user_code=${code}\nCode: ${code}\n`,
                 ),
               }),
             };
           }),
       } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
-      const fakeClient = {
-        get: () => Effect.succeed(fakeSandbox),
-      } as unknown as DaytonaV2.CreateSandboxClient;
-      const layer = DaytonaV2SandboxBootstrap.layer.pipe(
-        Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
-      );
 
       return Effect.gen(function* () {
         const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
         const linkWith = (linked: boolean) =>
           bootstrapper
             .bootstrapAndStartLink({
-              target: { providerInstanceId: "plana-daytona", externalId: "sbx_acme_1" },
+              externalId: "sbx_acme_1",
               environmentId: EnvironmentId.make("env-acme-1"),
               orgId: "plana",
               relayUrl: "https://relay.planasolutions.ai",
@@ -449,21 +319,21 @@ describe("DaytonaV2SandboxBootstrap", () => {
         expect(starts).toHaveLength(1);
 
         // The code expired and the process exited.
-        alive = false;
+        processes.get("proc-1")!.state = "terminal";
         expect(yield* link).toBe("proc-2:CODE-2");
 
         // Still not linked long after the code's lifetime: replaced although alive.
         yield* TestClock.adjust("16 minutes");
         expect(yield* link).toBe("proc-3:CODE-3");
-        expect(execs).toEqual(["check", "stop", "check", "check", "stop", "check", "stop"]);
+        expect(processOps).toContain("signal:proc-2:SIGTERM");
 
         // The sandbox already holds a credential: no code is shown, the process is not killed
         // and later polls leave it running.
-        alive = false;
+        processes.get("proc-3")!.state = "terminal";
         cachedCredential = true;
         expect(yield* link).toBe("authorized");
         expect(starts).toHaveLength(4);
-        expect(alive).toBe(true);
+        expect(processes.get("proc-4")?.state).toBe("running");
         expect(yield* link).toBe("authorized");
         expect(starts).toHaveLength(4);
 
@@ -471,11 +341,11 @@ describe("DaytonaV2SandboxBootstrap", () => {
         yield* TestClock.adjust("2 hours");
         expect(yield* linkWith(true)).toBe("authorized");
         expect(starts).toHaveLength(4);
-        alive = false;
+        processes.get("proc-4")!.state = "terminal";
         expect(yield* linkWith(true)).toBe("authorized");
         expect(starts).toHaveLength(5);
         expect(locked).toBe(false);
-      }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(makeBootstrapLayer(fakeSandbox)));
     },
   );
 });

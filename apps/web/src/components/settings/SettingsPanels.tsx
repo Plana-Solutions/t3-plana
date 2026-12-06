@@ -1136,6 +1136,7 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="display" title={gt`Display`}>
         <SettingsRow
           {...setting("language")}
+          managedPaths={["language"]}
           description={<T>System default follows your browser or OS language.</T>}
           resetAction={
             settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? (
@@ -1317,6 +1318,7 @@ export function ChatSettingsPanel() {
         <AdvancedSettings targetIds={[setting("skills-in-slash-menu").id]}>
           <SettingsRow
             {...setting("skills-in-slash-menu")}
+            managedPaths={["showSkillsInSlashMenu"]}
             description={gt`Also include skills in the / command menu. Skills always appear when you type $.`}
             resetAction={
               settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu ? (
@@ -1477,6 +1479,7 @@ function ToolCallVisibilityRow() {
   return (
     <SettingsRow
       {...setting("tool-call-visibility")}
+      managedPaths={["toolCallVisibility"]}
       description={gt`Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.`}
       resetAction={
         settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility ? (
@@ -1785,6 +1788,7 @@ export function DiffsSettingsPanel() {
       <SettingsSection id="pull-requests" title={gt`Pull requests`}>
         <SettingsRow
           {...setting("proactive-panels")}
+          managedPaths={["proactivePanelsEnabled"]}
           description={gt`Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.`}
           resetAction={
             settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled ? (

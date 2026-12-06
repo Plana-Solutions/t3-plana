@@ -520,6 +520,8 @@ export function useRenderedAppearance() {
 
 export function setTheme(next: Theme): boolean {
   if (typeof window === "undefined") return false;
+  // A locked policy theme wins; refuse before anything reaches localStorage.
+  if (getLockedPolicyThemeId() !== null) return false;
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
     pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
@@ -553,8 +555,7 @@ export function setTheme(next: Theme): boolean {
     });
     return false;
   }
-  // A locked policy theme keeps painting; the saved choice returns when the lock lifts.
-  applyTheme(getLockedPolicyThemeId() ?? next, { suppressTransitions: true });
+  applyTheme(next, { suppressTransitions: true });
   emitChange();
   return true;
 }
@@ -584,8 +585,8 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
   return true;
 }
 
-function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): boolean {
-  if (typeof window === "undefined") return false;
+export function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): boolean {
+  if (typeof window === "undefined" || getLockedPolicyThemeId() !== null) return false;
   try {
     const current = readStoredThemeHalvesRaw();
     const next: { light?: string; dark?: string } = { ...current };
@@ -614,8 +615,8 @@ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): bool
   return true;
 }
 
-function clearThemeHalves(): boolean {
-  if (typeof window === "undefined") return false;
+export function clearThemeHalves(): boolean {
+  if (typeof window === "undefined" || getLockedPolicyThemeId() !== null) return false;
   try {
     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
   } catch (cause) {

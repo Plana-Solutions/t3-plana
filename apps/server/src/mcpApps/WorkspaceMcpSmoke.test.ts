@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import { fakeExecutor, type FakeExecutorOptions, type McpCall } from "./WorkspaceMcp.testkit.ts";
+import * as WorkspaceMcpClient from "./WorkspaceMcpClient.ts";
 import { smokeWorkspaceMcp, type WorkspaceMcpSmokeInput } from "./WorkspaceMcpSmoke.ts";
 
 const TOKEN = "tok-3f9a1c";
@@ -21,7 +23,13 @@ const smoke = (
     url: "https://executor.example.test/?team=plana",
     token: Redacted.make(TOKEN),
     ...input,
-  }).pipe(Effect.provideService(HttpClient.HttpClient, fakeExecutor(calls, options)));
+  }).pipe(
+    Effect.provide(
+      WorkspaceMcpClient.layer.pipe(
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, fakeExecutor(calls, options))),
+      ),
+    ),
+  );
 
 const failure = (options: FakeExecutorOptions, input: Partial<WorkspaceMcpSmokeInput> = {}) =>
   smoke(options, input).pipe(
@@ -104,7 +112,10 @@ it.effect("fails in connect when nothing listens at the URL", () =>
     const failed = yield* smokeWorkspaceMcp({
       url: "http://127.0.0.1:9",
       token: Redacted.make(TOKEN),
-    }).pipe(Effect.flip, Effect.provide(FetchHttpClient.layer));
+    }).pipe(
+      Effect.flip,
+      Effect.provide(WorkspaceMcpClient.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+    );
     assert.equal(failed.phase, "connect");
     assert.include(failed.message, "127.0.0.1:9");
     assert.notInclude(failed.message, TOKEN);
@@ -112,14 +123,20 @@ it.effect("fails in connect when nothing listens at the URL", () =>
     const unescapedQuery = yield* smokeWorkspaceMcp({
       url: "http://127.0.0.1:9/?team=secret value",
       token: Redacted.make(TOKEN),
-    }).pipe(Effect.flip, Effect.provide(FetchHttpClient.layer));
+    }).pipe(
+      Effect.flip,
+      Effect.provide(WorkspaceMcpClient.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+    );
     assert.equal(unescapedQuery.phase, "connect");
     assert.notInclude(unescapedQuery.message, "secret");
 
     const tokenInQuery = yield* smokeWorkspaceMcp({
       url: `http://127.0.0.1:9/?token=${TOKEN}&team=secret value`,
       token: Redacted.make(TOKEN),
-    }).pipe(Effect.flip, Effect.provide(FetchHttpClient.layer));
+    }).pipe(
+      Effect.flip,
+      Effect.provide(WorkspaceMcpClient.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+    );
     assert.notInclude(tokenInQuery.message, "secret");
     assert.notInclude(tokenInQuery.message, "token=");
   }),

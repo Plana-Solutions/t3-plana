@@ -1,14 +1,10 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  validateManagedClientSettings,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
-
+import { DEFAULT_CLIENT_SETTINGS, type ManagedPolicySummary } from "@t3tools/contracts";
 import {
   applyManagedClientSettings,
   filterUnlockedClientSettingsPatch,
-} from "./managedClientSettings.logic";
+  validateManagedClientSettings,
+} from "@t3tools/client-runtime/policy";
+import { describe, expect, it } from "vite-plus/test";
 
 describe("applyManagedClientSettings", () => {
   it("applies Plana defaults (zen tool calls, Swedish language) when unpersisted", () => {

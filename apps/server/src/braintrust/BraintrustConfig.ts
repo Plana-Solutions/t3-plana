@@ -1,8 +1,19 @@
-import type {
+import {
   BraintrustTracingAgent,
-  ManagedPolicyBraintrust,
-  ProviderDriverKind,
+  TrimmedNonEmptyString,
+  type ManagedPolicyBraintrust,
+  type ProviderDriverKind,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
+
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 export const DEFAULT_BRAINTRUST_API_URL = "https://api-eu.braintrust.dev";
 export const PLACEHOLDER_BRAINTRUST_SYSTEM_PROMPT_SLUG = "t3-plana-system";
@@ -12,7 +23,63 @@ const DEFAULT_BRAINTRUST_TRACING_AGENTS: ReadonlyArray<BraintrustTracingAgent> =
   "codex",
 ];
 
-const ENVIRONMENT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const BraintrustEnvironmentSlug = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+);
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+const isBraintrustTracingAgent = Schema.is(BraintrustTracingAgent);
+const decodeEnvironmentSlugOption = Schema.decodeUnknownOption(BraintrustEnvironmentSlug);
+
+export const BraintrustTracingAgentsFromCsv = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.NonEmptyArray(BraintrustTracingAgent),
+    SchemaTransformation.transform({
+      decode: (raw) => {
+        const agents: Array<BraintrustTracingAgent> = [];
+        for (const token of raw.split(",")) {
+          const normalized = token.trim().toLowerCase();
+          if (isBraintrustTracingAgent(normalized) && !agents.includes(normalized)) {
+            agents.push(normalized);
+          }
+        }
+        return agents as unknown as readonly [
+          BraintrustTracingAgent,
+          ...Array<BraintrustTracingAgent>,
+        ];
+      },
+      encode: (agents) => agents.join(","),
+    }),
+  ),
+);
+
+const optionalConfig = <A>(config: Config.Config<A>): Config.Config<A | undefined> =>
+  config.pipe(Config.orElse(() => Config.succeed(undefined)));
+
+const BraintrustEnvConfig = Config.all({
+  apiKey: optionalConfig(
+    Config.schema(Schema.Redacted(TrimmedNonEmptyString), "BRAINTRUST_API_KEY"),
+  ),
+  apiUrl: optionalConfig(Config.schema(TrimmedNonEmptyString, "BRAINTRUST_API_URL")),
+  project: optionalConfig(Config.schema(TrimmedNonEmptyString, "BRAINTRUST_PROJECT")),
+  environment: optionalConfig(Config.schema(BraintrustEnvironmentSlug, "BRAINTRUST_ENVIRONMENT")),
+  cacheTtlMs: optionalConfig(Config.schema(PositiveInt, "T3CODE_BRAINTRUST_PROMPT_CACHE_TTL_MS")),
+  defaultSlug: optionalConfig(
+    Config.schema(TrimmedNonEmptyString, "T3CODE_BRAINTRUST_SYSTEM_PROMPT_SLUG"),
+  ),
+  portfolioSlug: optionalConfig(
+    Config.schema(TrimmedNonEmptyString, "T3CODE_BRAINTRUST_PORTFOLIO_PROMPT_SLUG"),
+  ),
+  propertySlug: optionalConfig(
+    Config.schema(TrimmedNonEmptyString, "T3CODE_BRAINTRUST_PROPERTY_PROMPT_SLUG"),
+  ),
+  traceProject: optionalConfig(
+    Config.schema(TrimmedNonEmptyString, "T3CODE_BRAINTRUST_TRACE_PROJECT"),
+  ),
+  traceAgents: optionalConfig(
+    Config.schema(BraintrustTracingAgentsFromCsv, "T3CODE_BRAINTRUST_TRACE_AGENTS"),
+  ),
+  tracingEnabled: optionalConfig(Config.Boolean("T3CODE_BRAINTRUST_TRACING")),
+});
 
 export type BraintrustPromptScope = "portfolio" | "property";
 
@@ -31,7 +98,7 @@ export interface BraintrustTracingConfig {
 }
 
 export interface ResolvedBraintrustConfig {
-  readonly apiKey: string | undefined;
+  readonly apiKey: Redacted.Redacted<string> | undefined;
   readonly apiUrl: string;
   readonly project: string | undefined;
   readonly environment: string | undefined;
@@ -40,51 +107,22 @@ export interface ResolvedBraintrustConfig {
   readonly tracing: BraintrustTracingConfig;
 }
 
-function readTrimmedEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const value = env[name]?.trim();
-  return value !== undefined && value.length > 0 ? value : undefined;
+export interface BraintrustConfigResolver {
+  readonly currentSync: () => ResolvedBraintrustConfig;
+  readonly current: Effect.Effect<ResolvedBraintrustConfig>;
 }
 
-function parseBooleanEnv(value: string | undefined): boolean | undefined {
-  if (value === undefined) return undefined;
-  const normalized = value.toLowerCase();
-  if (normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
-    return true;
+function definedEnvEntries(env: NodeJS.ProcessEnv): Record<string, string> {
+  const entries: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined) entries[key] = value;
   }
-  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
-    return false;
-  }
-  return undefined;
-}
-
-function parseTracingAgents(
-  raw: string | undefined,
-): ReadonlyArray<BraintrustTracingAgent> | undefined {
-  if (raw === undefined) return undefined;
-  const agents: Array<BraintrustTracingAgent> = [];
-  for (const token of raw.split(",")) {
-    const normalized = token.trim().toLowerCase();
-    if (normalized === "claude" || normalized === "codex") {
-      if (!agents.includes(normalized)) agents.push(normalized);
-    }
-  }
-  return agents.length > 0 ? agents : undefined;
-}
-
-function parsePositiveInt(value: string | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  return entries;
 }
 
 function normalizeApiUrl(value: string | undefined): string {
   const candidate = value ?? DEFAULT_BRAINTRUST_API_URL;
   return candidate.replace(/\/+$/, "");
-}
-
-function normalizeEnvironmentSlug(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined;
-  return ENVIRONMENT_SLUG_PATTERN.test(value) ? value : undefined;
 }
 
 /**
@@ -95,34 +133,26 @@ export function resolveBraintrustConfig(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly policy?: ManagedPolicyBraintrust | undefined;
 }): ResolvedBraintrustConfig {
-  const { env, policy } = input;
-  const apiKey = readTrimmedEnv(env, "BRAINTRUST_API_KEY");
-  const apiUrl = normalizeApiUrl(readTrimmedEnv(env, "BRAINTRUST_API_URL") ?? policy?.apiUrl);
-  const project = readTrimmedEnv(env, "BRAINTRUST_PROJECT") ?? policy?.project;
-  const environment = normalizeEnvironmentSlug(
-    readTrimmedEnv(env, "BRAINTRUST_ENVIRONMENT") ?? policy?.environment,
-  );
-  const cacheTtlMs = parsePositiveInt(
-    readTrimmedEnv(env, "T3CODE_BRAINTRUST_PROMPT_CACHE_TTL_MS"),
-    DEFAULT_BRAINTRUST_PROMPT_CACHE_TTL_MS,
+  const { policy } = input;
+  const parsed = Effect.runSync(
+    BraintrustEnvConfig.parse(ConfigProvider.fromEnv({ env: definedEnvEntries(input.env) })),
   );
 
-  const configuredDefaultSlug =
-    readTrimmedEnv(env, "T3CODE_BRAINTRUST_SYSTEM_PROMPT_SLUG") ?? policy?.prompts?.defaultSlug;
-  const portfolioSlug =
-    readTrimmedEnv(env, "T3CODE_BRAINTRUST_PORTFOLIO_PROMPT_SLUG") ??
-    policy?.prompts?.portfolioSlug;
-  const propertySlug =
-    readTrimmedEnv(env, "T3CODE_BRAINTRUST_PROPERTY_PROMPT_SLUG") ?? policy?.prompts?.propertySlug;
+  const apiKey = parsed.apiKey;
+  const apiUrl = normalizeApiUrl(parsed.apiUrl ?? policy?.apiUrl);
+  const project = parsed.project ?? policy?.project;
+  const environment =
+    parsed.environment ?? Option.getOrUndefined(decodeEnvironmentSlugOption(policy?.environment));
+  const cacheTtlMs = parsed.cacheTtlMs ?? DEFAULT_BRAINTRUST_PROMPT_CACHE_TTL_MS;
 
-  const traceProject =
-    readTrimmedEnv(env, "T3CODE_BRAINTRUST_TRACE_PROJECT") ?? policy?.tracing?.project ?? project;
+  const configuredDefaultSlug = parsed.defaultSlug ?? policy?.prompts?.defaultSlug;
+  const portfolioSlug = parsed.portfolioSlug ?? policy?.prompts?.portfolioSlug;
+  const propertySlug = parsed.propertySlug ?? policy?.prompts?.propertySlug;
+
+  const traceProject = parsed.traceProject ?? policy?.tracing?.project ?? project;
   const traceAgents =
-    parseTracingAgents(readTrimmedEnv(env, "T3CODE_BRAINTRUST_TRACE_AGENTS")) ??
-    policy?.tracing?.agents ??
-    DEFAULT_BRAINTRUST_TRACING_AGENTS;
-  const explicitTracingToggle =
-    parseBooleanEnv(readTrimmedEnv(env, "T3CODE_BRAINTRUST_TRACING")) ?? policy?.tracing?.enabled;
+    parsed.traceAgents ?? policy?.tracing?.agents ?? DEFAULT_BRAINTRUST_TRACING_AGENTS;
+  const explicitTracingToggle = parsed.tracingEnabled ?? policy?.tracing?.enabled;
   const tracingEnabled =
     explicitTracingToggle ?? (apiKey !== undefined && traceProject !== undefined);
 
@@ -150,6 +180,27 @@ export function resolveBraintrustConfig(input: {
   };
 }
 
+/** Build a live Braintrust config resolver bound to `HostProcess.Environment` and optional `ManagedPolicy`. */
+export const makeBraintrustConfigResolver: Effect.Effect<BraintrustConfigResolver> = Effect.gen(
+  function* () {
+    const env = yield* HostProcess.Environment;
+    const policyOption = yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy);
+    const currentSync = (): ResolvedBraintrustConfig =>
+      resolveBraintrustConfig({
+        env,
+        policy: Option.isSome(policyOption) ? policyOption.value.document?.braintrust : undefined,
+      });
+    const current: Effect.Effect<ResolvedBraintrustConfig> = Option.isSome(policyOption)
+      ? policyOption.value.current.pipe(
+          Effect.map((snapshot) =>
+            resolveBraintrustConfig({ env, policy: snapshot.document?.braintrust }),
+          ),
+        )
+      : Effect.sync(currentSync);
+    return { currentSync, current };
+  },
+);
+
 export function selectPromptSlugForScope(
   prompts: BraintrustPromptSlugs,
   scope: BraintrustPromptScope,
@@ -176,7 +227,7 @@ export function buildBraintrustTracingEnvironment(
   // The `bt trace hook` routes by braintrust.json; it only needs credentials and the API host.
   return {
     BRAINTRUST_API_URL: config.tracing.apiUrl,
-    ...(config.apiKey === undefined ? {} : { BRAINTRUST_API_KEY: config.apiKey }),
+    ...(config.apiKey === undefined ? {} : { BRAINTRUST_API_KEY: Redacted.value(config.apiKey) }),
   };
 }
 

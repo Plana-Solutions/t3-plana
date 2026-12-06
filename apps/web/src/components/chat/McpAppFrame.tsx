@@ -1,12 +1,12 @@
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import {
+  buildMcpAppHostContext,
   makeMcpAppHost,
-  MCP_APP_HOST_CONTROLS_CSS,
   McpAppHostRefusal,
-  mcpAppStyleVariables,
   mcpResourceBytes,
   type McpAppCallToolResult,
   type McpAppDisplayMode,
+  type McpAppDownload,
   type McpAppHost,
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
@@ -42,7 +42,7 @@ import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 
-const commandFailure = (result: {
+export const mcpAppCommandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
   const error = squashAtomCommandFailure(result);
@@ -80,6 +80,101 @@ function saveBlob(blob: Blob, name: string) {
   link.click();
   // Browsers may start downloading after the click's task; defer revocation.
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export function buildWebMcpAppHostContext(input: {
+  readonly theme: ReturnType<typeof useHtmlRenderTheme>;
+  readonly displayMode: McpAppDisplayMode;
+  readonly availableDisplayModes: ReadonlyArray<McpAppDisplayMode>;
+  readonly containerDimensions: McpAppHostContext["containerDimensions"];
+  readonly toolDefinition?: unknown;
+}): McpAppHostContext {
+  return buildMcpAppHostContext({
+    theme: input.theme.appearance,
+    variables: input.theme.variables,
+    displayMode: input.displayMode,
+    availableDisplayModes: input.availableDisplayModes,
+    containerDimensions: input.containerDimensions,
+    platform: isElectron ? "desktop" : "web",
+    locale: navigator.language,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    userAgent: `t3-code/${APP_VERSION}`,
+    deviceCapabilities: {
+      touch: window.matchMedia("(pointer: coarse)").matches,
+      hover: window.matchMedia("(hover: hover)").matches,
+    },
+    safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
+    ...(input.toolDefinition === undefined ? {} : { toolInfo: { tool: input.toolDefinition } }),
+  });
+}
+
+export function openMcpAppExternalLink(url: string, frame: HTMLIFrameElement | null): void {
+  if (document.activeElement !== frame || !navigator.userActivation?.isActive) {
+    throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
+  }
+  if (!/^https?:\/\//i.test(url)) {
+    throw new McpAppHostRefusal({ message: "Only http(s) links can open in a new tab." });
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export async function downloadMcpAppFiles(input: {
+  readonly serverLabel: string;
+  readonly files: ReadonlyArray<McpAppDownload>;
+  readonly ask?: (message: string) => Promise<boolean>;
+  readonly readLinkResource?: (
+    uri: string,
+  ) => Promise<{ readonly contents: ReadonlyArray<unknown> }>;
+}): Promise<void> {
+  if (input.ask) {
+    const names = input.files.map((file) => file.name).join(", ");
+    const approved = await input.ask(
+      m(msg`Save ${{ names }} from ${{ server: input.serverLabel }}?`),
+    );
+    if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+  }
+  for (const file of input.files) {
+    let bytes: Uint8Array | undefined;
+    let mimeType = file.mimeType ?? "application/octet-stream";
+    if (file._tag === "embedded") {
+      bytes = file.bytes;
+    } else if (input.readLinkResource) {
+      const read = await input.readLinkResource(file.uri);
+      const content = read.contents[0];
+      bytes = mcpResourceBytes(content);
+      const declared = (content as { readonly mimeType?: unknown } | undefined)?.mimeType;
+      if (typeof declared === "string") mimeType = declared;
+    } else {
+      throw new McpAppHostRefusal({ message: `Unsupported download link: ${file.uri}` });
+    }
+    if (bytes === undefined) {
+      throw new McpAppHostRefusal({ message: `${file.name} has no contents.` });
+    }
+    if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
+      throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
+    }
+    saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
+  }
+}
+
+export interface McpAppFrameLoadState {
+  readonly generation: number;
+  readonly count: number;
+}
+
+export function advanceMcpAppFrameLoad(
+  current: McpAppFrameLoadState,
+  documentGeneration: number,
+): { readonly next: McpAppFrameLoadState; readonly exceeded: boolean } {
+  const base =
+    current.generation !== documentGeneration
+      ? { generation: documentGeneration, count: 0 }
+      : current;
+  const count = base.count + 1;
+  return {
+    next: { generation: base.generation, count },
+    exceeded: count > 1,
+  };
 }
 
 export function McpAppFrame(props: {
@@ -222,11 +317,9 @@ export function McpAppFrame(props: {
   // Navigation retains the frame window; reject second loads to prevent impersonation.
   const loads = useRef({ generation: 0, count: 0 });
   const onFrameLoad = () => {
-    if (loads.current.generation !== documentGeneration) {
-      loads.current = { generation: documentGeneration, count: 0 };
-    }
-    loads.current.count += 1;
-    if (loads.current.count > 1) {
+    const result = advanceMcpAppFrameLoad(loads.current, documentGeneration);
+    loads.current = result.next;
+    if (result.exceeded) {
       hostRef.current?.dispose();
       setNavigatedAway(true);
     }
@@ -237,12 +330,8 @@ export function McpAppFrame(props: {
     frameRef.current = frame;
     const hostContext = (): McpAppHostContext => {
       const current = readLive();
-      return {
-        theme: current.theme.appearance,
-        styles: {
-          variables: mcpAppStyleVariables(current.theme.variables),
-          css: { controls: MCP_APP_HOST_CONTROLS_CSS },
-        },
+      return buildWebMcpAppHostContext({
+        theme: current.theme,
         displayMode: current.displayMode,
         availableDisplayModes: fullscreenSupported ? ["inline", "fullscreen"] : ["inline"],
         containerDimensions:
@@ -252,19 +341,8 @@ export function McpAppFrame(props: {
                 height: frameRef.current?.clientHeight || window.innerHeight,
               }
             : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
-        platform: isElectron ? "desktop" : "web",
-        locale: navigator.language,
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        userAgent: `t3-code/${APP_VERSION}`,
-        deviceCapabilities: {
-          touch: window.matchMedia("(pointer: coarse)").matches,
-          hover: window.matchMedia("(hover: hover)").matches,
-        },
-        safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
-        ...(current.toolDefinition === undefined
-          ? {}
-          : { toolInfo: { tool: current.toolDefinition } }),
-      };
+        toolDefinition: current.toolDefinition,
+      });
     };
     // Return inline so approvals stay visible above the app.
     const ask = async (message: string) => {
@@ -292,7 +370,7 @@ export function McpAppFrame(props: {
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
-        if (info._tag !== "Success") throw commandFailure(info);
+        if (info._tag !== "Success") throw mcpAppCommandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         if (!info.value.readOnly) {
@@ -305,7 +383,7 @@ export function McpAppFrame(props: {
           environmentId,
           input: { ...input, name, arguments: args },
         });
-        if (result._tag !== "Success") throw commandFailure(result);
+        if (result._tag !== "Success") throw mcpAppCommandFailure(result);
         return result.value;
       },
       readResource: async ({ uri }) => {
@@ -314,17 +392,11 @@ export function McpAppFrame(props: {
           environmentId,
           input: { ...input, uri },
         });
-        if (result._tag !== "Success") throw commandFailure(result);
+        if (result._tag !== "Success") throw mcpAppCommandFailure(result);
         return result.value;
       },
       openLink: async (url) => {
-        if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
-          throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
-        }
-        if (!/^https?:\/\//i.test(url)) {
-          throw new McpAppHostRefusal({ message: "Only http(s) links can open in a new tab." });
-        }
-        window.open(url, "_blank", "noopener,noreferrer");
+        openMcpAppExternalLink(url, frameRef.current);
       },
       sendMessage: async (text) => {
         const send = readLive().props.onSendMessage;
@@ -346,7 +418,7 @@ export function McpAppFrame(props: {
             conversationThreadId: readLive().props.conversationThreadId,
           },
         });
-        if (result._tag !== "Success") throw commandFailure(result);
+        if (result._tag !== "Success") throw mcpAppCommandFailure(result);
       },
       requestDisplayMode: async (mode) => {
         const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
@@ -366,33 +438,20 @@ export function McpAppFrame(props: {
         return mode;
       },
       downloadFile: async (files) => {
-        const names = files.map((file) => file.name).join(", ");
-        const approved = await ask(m(msg`Save ${{ names }} from ${{ server: app.server }}?`));
-        if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
-        for (const file of files) {
-          let bytes: Uint8Array | undefined;
-          let mimeType = file.mimeType ?? "application/octet-stream";
-          if (file._tag === "embedded") {
-            bytes = file.bytes;
-          } else {
+        await downloadMcpAppFiles({
+          serverLabel: app.server,
+          files,
+          ask,
+          readLinkResource: async (uri) => {
             const { environmentId, input } = scope();
             const read = await readLive().readResource({
               environmentId,
-              input: { ...input, uri: file.uri },
+              input: { ...input, uri },
             });
-            if (read._tag !== "Success") throw commandFailure(read);
-            const content = read.value.contents[0];
-            bytes = mcpResourceBytes(content);
-            const declared = (content as { readonly mimeType?: unknown } | undefined)?.mimeType;
-            if (typeof declared === "string") mimeType = declared;
-          }
-          if (bytes === undefined)
-            throw new McpAppHostRefusal({ message: `${file.name} has no contents.` });
-          if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
-            throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
-          }
-          saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
-        }
+            if (read._tag !== "Success") throw mcpAppCommandFailure(read);
+            return read.value;
+          },
+        });
       },
       onRequestTeardown: () => {
         if (readLive().displayMode === "fullscreen") {

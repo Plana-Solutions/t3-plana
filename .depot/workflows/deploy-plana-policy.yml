@@ -7,6 +7,7 @@ on:
     paths:
       - "infra/plana/**"
       - "packages/contracts/src/managedPolicy.ts"
+      - "packages/shared/src/managedPolicy.ts"
       - ".depot/workflows/deploy-plana-policy.yml"
   workflow_dispatch:
     inputs:

@@ -37,6 +37,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -212,6 +213,7 @@ const currentTraceId = Effect.currentSpan.pipe(
 export const withoutRedirects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
 
+// Key rotation loop covered by the enclosing connector operation span.
 const verifyWithEnvironmentKeys = Effect.fnUntraced(function* <A>(input: {
   readonly token: string;
   readonly typ: string;
@@ -623,6 +625,7 @@ const make = Effect.gen(function* () {
       const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
       const retryDelays = wakeResult.outcome === "noop" ? [] : ENVIRONMENT_WAKE_RETRY_DELAYS_MS;
 
+      // Attempt helper covered by the enclosing relay.environment_connector.connect span.
       const runMintAttempt = Effect.fnUntraced(function* () {
         const now = yield* DateTime.now;
         const expiresAt = DateTime.add(now, { minutes: 2 });
@@ -696,24 +699,18 @@ const make = Effect.gen(function* () {
         return { decoded, nonce };
       });
 
-      const { decoded, nonce } = yield* Effect.gen(function* () {
-        for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
-          const outcome = yield* Effect.result(runMintAttempt());
-          if (Result.isSuccess(outcome)) {
-            return outcome.success;
-          }
-          const delayMs = retryDelays[attempt];
-          if (
-            delayMs !== undefined &&
-            isRetryableAfterWakeFailure(outcome.failure.endpointFailure)
-          ) {
-            yield* Effect.sleep(Duration.millis(delayMs));
-            continue;
-          }
-          return yield* outcome.failure;
-        }
-        return yield* Effect.die("unreachable mint retry loop exit");
-      }).pipe(
+      const retrySchedule = Schedule.recurs(retryDelays.length).pipe(
+        Schedule.modifyDelay(({ attempt }) =>
+          Effect.succeed(Duration.millis(retryDelays[attempt - 1] ?? 0)),
+        ),
+      );
+
+      const { decoded, nonce } = yield* runMintAttempt().pipe(
+        Effect.retry({
+          schedule: retrySchedule,
+          while: (error) =>
+            retryDelays.length > 0 && isRetryableAfterWakeFailure(error.endpointFailure),
+        }),
         Effect.timeoutOption(Duration.millis(ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS)),
         Effect.flatMap(
           Option.match({

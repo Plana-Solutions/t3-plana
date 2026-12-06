@@ -1,29 +1,37 @@
 import {
   makeMcpAppHost,
-  MCP_APP_HOST_CONTROLS_CSS,
   McpAppHostRefusal,
-  mcpAppStyleVariables,
   type McpAppCallToolResult,
   type McpAppHost,
-  type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { mcpAppAllowAttribute } from "@t3tools/shared/mcpApp";
 import { useNavigate } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
+import { msg, T, useGT, Var } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { APP_VERSION } from "../branding";
+import { APP_BASE_NAME, APP_VERSION } from "../branding";
+import {
+  advanceMcpAppFrameLoad,
+  buildWebMcpAppHostContext,
+  downloadMcpAppFiles,
+  mcpAppCommandFailure,
+  openMcpAppExternalLink,
+} from "../components/chat/McpAppFrame";
 import { attachMcpAppDocumentLink } from "../components/chat/mcpAppDocumentLink";
 import { Button } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { isElectron } from "../env";
+import { requestConfirmDialog } from "../confirmDialog";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useHtmlRenderTheme } from "../hooks/useHtmlRenderTheme";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { m } from "../i18n/messages";
 import { observeResize } from "../lib/observeResize";
 import { useProjects } from "../state/entities";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { useAtomCommand } from "../state/use-atom-command";
 import {
   clearActiveWorkspaceMcpItem,
   fetchWorkspaceMcpApps,
@@ -33,18 +41,9 @@ import {
   type WorkspaceMcpActiveItem,
   type WorkspaceMcpAppPage,
 } from "./workspaceMcpApps";
-import { workspaceMcpFetch } from "./workspaceMcpHttp";
+import { useWorkspaceMcpEnvironmentId, workspaceMcpEnvironment } from "./workspaceMcpEnvironment";
 
-function saveDownloadedBytes(bytes: Uint8Array, name: string, mimeType: string) {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const url = URL.createObjectURL(new Blob([copy], { type: mimeType }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
+const isMcpAppHostRefusal = Schema.is(McpAppHostRefusal);
 
 function buildItemToolInput(
   pageSlug: string,
@@ -61,7 +60,6 @@ function buildItemToolInput(
   return { resourceUri: pageUri };
 }
 
-/* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain labels */
 function StandaloneMcpAppFrameInstance({
   page,
   activeItem,
@@ -73,22 +71,54 @@ function StandaloneMcpAppFrameInstance({
   readonly visible: boolean;
   readonly onReload: () => void;
 }): ReactNode {
+  const gt = useGT();
   const theme = useHtmlRenderTheme();
-  const frameRef = useRef<HTMLIFrameElement>(null);
+  const environmentId = useWorkspaceMcpEnvironmentId();
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
   const hostRef = useRef<McpAppHost | null>(null);
   const postRef = useRef<((message: unknown) => void) | null>(null);
   const initializedRef = useRef(false);
   const sentToolInputRef = useRef<string | null>(null);
   const boxSizeRef = useRef<{ width: number; height: number }>({ width: 960, height: 720 });
-  const [html, setHtml] = useState<string | null>(null);
+  const loadsRef = useRef({ generation: 0, count: 0 });
+  const [src, setSrc] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [navigatedAway, setNavigatedAway] = useState(false);
+  const [bridgeMissing, setBridgeMissing] = useState(false);
 
   const projects = useProjects();
   const handleNewThread = useNewThreadHandler();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const navigate = useNavigate();
+
+  const resolveUiUrl = useAtomCommand(workspaceMcpEnvironment.resolveUiUrl, {
+    reportFailure: false,
+  });
+  const callToolCommand = useAtomCommand(workspaceMcpEnvironment.callTool, {
+    reportFailure: false,
+  });
+
+  // Resolve and latch the first authenticated UI URL once per frame instance; theme changes
+  // afterward update over `ui/notifications/host-context-changed` without reloading the iframe.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves a one-time authenticated iframe URL for this keyed frame
+  useEffect(() => {
+    if (src !== null || environmentId === null) return;
+    let cancelled = false;
+    void resolveUiUrl({
+      environmentId,
+      input: { uiUrl: page.uiUrl, colorScheme: theme.appearance },
+    }).then((result) => {
+      if (cancelled) return;
+      if (result._tag === "Success") {
+        setSrc(result.value);
+      } else {
+        setLoadError(mcpAppCommandFailure(result).message);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [environmentId, page.uiUrl, resolveUiUrl, src, theme.appearance]);
 
   const handleOpenLink = useStableCallback(async (url: string) => {
     const parsedUi = parseWorkspaceMcpUiLink(url);
@@ -113,63 +143,69 @@ function StandaloneMcpAppFrameInstance({
       });
       return;
     }
-    window.open(url, "_blank", "noopener,noreferrer");
+    openMcpAppExternalLink(url, frameRef.current);
   });
 
-  const buildHostContext = useStableCallback((): McpAppHostContext => ({
-    theme: theme.appearance,
-    styles: {
-      variables: mcpAppStyleVariables(theme.variables),
-      css: { controls: MCP_APP_HOST_CONTROLS_CSS },
-    },
-    displayMode: "inline",
-    availableDisplayModes: ["inline"],
-    containerDimensions: {
-      width: boxSizeRef.current.width,
-      height: boxSizeRef.current.height,
-    },
-    platform: isElectron ? "desktop" : "web",
-    locale: navigator.language,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  }));
-
   const dispatchAiPrompt = useStableCallback(async (text: string) => {
-    const envId = scratchEnvironmentId(primaryEnvironmentId);
-    const nonArchivedProject = projects.find((project) => project.archivedAt == null) ?? null;
+    const activeEnvId = environmentId;
+    const preferredProject =
+      (activeEnvId !== null
+        ? projects.find(
+            (project) => project.archivedAt == null && project.environmentId === activeEnvId,
+          )
+        : undefined) ??
+      projects.find((project) => project.archivedAt == null) ??
+      null;
+    const scratchEnvId = scratchEnvironmentId(activeEnvId);
 
+    let dispatched = false;
     try {
-      if (nonArchivedProject) {
+      if (preferredProject) {
         await handleNewThread(
-          scopeProjectRef(nonArchivedProject.environmentId, nonArchivedProject.id),
+          scopeProjectRef(preferredProject.environmentId, preferredProject.id),
           { prompt: text },
         );
-      } else if (envId !== null) {
-        const scratch = await openScratchProject(envId);
+        dispatched = true;
+      } else if (scratchEnvId !== null) {
+        const scratch = await openScratchProject(scratchEnvId);
         if (scratch) {
           await handleNewThread(scopeProjectRef(scratch.environmentId, scratch.id), {
             prompt: text,
           });
+          dispatched = true;
         }
       }
-      toastManager.add(
-        stackedThreadToast({
-          type: "success",
-          title: "AI-uppdrag skickat från MCP-App",
-          description: text.length > 110 ? `${text.slice(0, 110)}…` : text,
-        }),
-      );
     } catch (err) {
+      const description = err instanceof Error ? err.message : String(err);
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Kunde inte öppna nytt samtal",
-          description: err instanceof Error ? err.message : String(err),
+          title: m(msg("Could not open new conversation")),
+          description,
         }),
       );
-      throw new McpAppHostRefusal({
-        message: err instanceof Error ? err.message : String(err),
-      });
+      throw isMcpAppHostRefusal(err) ? err : new McpAppHostRefusal({ message: description });
     }
+    if (!dispatched) {
+      const refusal = new McpAppHostRefusal({
+        message: "No connected environment can start a thread.",
+      });
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not open new conversation")),
+          description: refusal.message,
+        }),
+      );
+      throw refusal;
+    }
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: m(msg("AI prompt sent from MCP App")),
+        description: text.length > 110 ? `${text.slice(0, 110)}…` : text,
+      }),
+    );
   });
 
   const invokeTool = useStableCallback(
@@ -181,74 +217,47 @@ function StandaloneMcpAppFrameInstance({
       if (!visible) {
         throw new McpAppHostRefusal({ message: "The app is in the background." });
       }
-      const res = await workspaceMcpFetch("/api/workspace-mcp-apps/call-tool", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      if (environmentId === null) {
+        throw new McpAppHostRefusal({ message: "No environment is connected." });
+      }
+      const workspace = new URLSearchParams(page.uiUrl.split("?")[1]).get("w") ?? "";
+      const result = await callToolCommand({
+        environmentId,
+        input: {
           slug: page.slug,
-          // The workspace this frame's UI was loaded for, which the server checks before dispatch.
-          workspace: new URLSearchParams(page.uiUrl.split("?")[1]).get("w"),
           name: input.name,
           arguments: input.arguments,
-        }),
+          workspace,
+        },
       });
-      const payload = (await res.json()) as {
-        content?: Array<unknown>;
-        structuredContent?: unknown;
-        isError?: boolean;
-        error?: string;
-      };
-      if (!res.ok || payload.error) {
-        throw new McpAppHostRefusal({ message: payload.error ?? `HTTP ${res.status}` });
+      if (result._tag !== "Success") {
+        throw mcpAppCommandFailure(result);
       }
       if (!input.name.endsWith(".list") && !input.name.endsWith(".search")) {
         void fetchWorkspaceMcpApps(true);
       }
-      return {
-        content: Array.isArray(payload.content) ? payload.content : [],
-        ...(payload.structuredContent !== undefined
-          ? { structuredContent: payload.structuredContent }
-          : {}),
-        ...(payload.isError === true ? { isError: true } : {}),
-      };
+      return result.value;
     },
   );
 
   const requestReload = useStableCallback(onReload);
+  const readLive = useStableCallback(() => ({
+    theme,
+    page,
+  }));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the MCP App HTML document from the backend for this keyed frame instance
-  useEffect(() => {
-    let cancelled = false;
-    void workspaceMcpFetch(page.uiUrl)
-      .then(async (res) => {
-        if (!res.ok) {
-          const data = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(data.error ?? `HTTP ${res.status}`);
-        }
-        const text = await res.text();
-        if (!cancelled) {
-          setHtml(text);
-          setLoading(false);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setLoadError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
-        }
-      });
+  const onFrameLoad = () => {
+    const result = advanceMcpAppFrameLoad(loadsRef.current, 0);
+    loadsRef.current = result.next;
+    if (result.exceeded) {
+      hostRef.current?.dispose();
+      setNavigatedAway(true);
+    }
+  };
 
-    return () => {
-      cancelled = true;
-    };
-  }, [page.uiUrl]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the SEP-1865 postMessage bridge to the mounted iframe's document
-  useEffect(() => {
-    const frame = frameRef.current;
-    if (!html || !frame) return;
+  const attachFrame = (frame: HTMLIFrameElement) => {
+    frameRef.current = frame;
     initializedRef.current = false;
-    // A confirmation queued on the document port can arrive after unmount.
     let unmounted = false;
     const documentLink = attachMcpAppDocumentLink(
       frame,
@@ -259,35 +268,56 @@ function StandaloneMcpAppFrameInstance({
         }
         host.receive(data);
       },
-      () => setLoadError("Appen startade utan T3:s dokumentbrygga."),
+      () => setBridgeMissing(true),
     );
     postRef.current = documentLink.post;
     const host = makeMcpAppHost({
       app: {
         attachmentId: `workspace-mcp-app-${page.slug}`,
-        server: "workspace",
+        server: page.label,
         tool: page.slug,
         resourceUri: page.uri,
+        ...(page.permissions === undefined ? {} : { permissions: page.permissions }),
       },
       hostVersion: APP_VERSION,
       post: documentLink.post,
-      hostContext: buildHostContext,
+      hostContext: () =>
+        buildWebMcpAppHostContext({
+          theme: readLive().theme,
+          displayMode: "inline",
+          availableDisplayModes: ["inline"],
+          containerDimensions: {
+            width: boxSizeRef.current.width,
+            height: boxSizeRef.current.height,
+          },
+        }),
       callTool: invokeTool,
       readResource: async ({ uri }) => {
         throw new McpAppHostRefusal({ message: `Unsupported resource read: ${uri}` });
       },
       openLink: handleOpenLink,
+      allowedLinkSchemes: ["http", "https", "ui"],
       sendMessage: dispatchAiPrompt,
       updateModelContext: async () => undefined,
       requestDisplayMode: async () => "inline",
       downloadFile: async (files) => {
-        for (const file of files) {
-          if (file._tag === "embedded") {
-            saveDownloadedBytes(file.bytes, file.name, file.mimeType);
-          }
-        }
+        await downloadMcpAppFiles({
+          serverLabel: readLive().page.label,
+          files,
+          ask: async (message) => {
+            const approved = await requestConfirmDialog(message);
+            if (approved === undefined) {
+              throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
+            }
+            return approved;
+          },
+        });
       },
-      onRequestTeardown: requestReload,
+      onRequestTeardown: () => {
+        void host.teardown().then(() => {
+          if (hostRef.current === host) requestReload();
+        });
+      },
       onSizeChanged: () => undefined,
     });
     hostRef.current = host;
@@ -305,21 +335,13 @@ function StandaloneMcpAppFrameInstance({
     return () => {
       unmounted = true;
       window.removeEventListener("message", documentLink.receive);
+      void host.teardown();
       hostRef.current = null;
       postRef.current = null;
+      frameRef.current = null;
       initializedRef.current = false;
-      void host.teardown();
     };
-  }, [
-    html,
-    page.slug,
-    page.uri,
-    buildHostContext,
-    invokeTool,
-    dispatchAiPrompt,
-    handleOpenLink,
-    requestReload,
-  ]);
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes live T3 theme changes to the embedded iframe host context
   useEffect(() => {
@@ -357,25 +379,62 @@ function StandaloneMcpAppFrameInstance({
     });
   };
 
-  if (loading) {
+  if (bridgeMissing) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm text-muted-foreground">
-        <Spinner className="size-5" />
-        <span>Laddar MCP-App ({page.label})…</span>
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+        <p className="max-w-md text-xs text-muted-foreground">
+          <T>
+            The <Var>{page.label}</Var> app needs a newer <Var>{APP_BASE_NAME}</Var> server on this
+            environment. Update the server to use it.
+          </T>
+        </p>
+        <Button onClick={requestReload} size="sm" variant="outline">
+          <T>Try again</T>
+        </Button>
       </div>
     );
   }
 
-  if (loadError || !html) {
+  if (navigatedAway) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+        <p className="text-xs text-muted-foreground">
+          <T>
+            The <Var>{page.label}</Var> app left its page and was stopped
+          </T>
+        </p>
+        <Button onClick={requestReload} size="sm" variant="outline">
+          <T>Try again</T>
+        </Button>
+      </div>
+    );
+  }
+
+  if (loadError) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
         <p className="text-sm font-medium text-foreground">
-          Kunde inte ladda MCP-App: {page.label}
+          <T>
+            Could not load MCP App: <Var>{page.label}</Var>
+          </T>
         </p>
-        <p className="max-w-md text-xs text-muted-foreground">{loadError ?? "Tomt HTML-svar"}</p>
+        <p className="max-w-md text-xs text-muted-foreground">{loadError}</p>
         <Button onClick={requestReload} size="sm" variant="outline">
-          Försök igen
+          <T>Try again</T>
         </Button>
+      </div>
+    );
+  }
+
+  if (src === null) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm text-muted-foreground">
+        <Spinner className="size-5" />
+        <span>
+          <T>
+            Loading MCP App (<Var>{page.label}</Var>)…
+          </T>
+        </span>
       </div>
     );
   }
@@ -383,11 +442,15 @@ function StandaloneMcpAppFrameInstance({
   return (
     <div ref={attachFrameBox} className="flex min-h-[420px] flex-1">
       <iframe
-        ref={frameRef}
-        title={page.label}
+        ref={attachFrame}
+        src={src}
+        title={gt`${{ app: page.label }} app`}
+        // Omitting allow-same-origin isolates the app from the session.
         sandbox="allow-scripts allow-forms allow-downloads"
-        srcDoc={html}
+        allow={mcpAppAllowAttribute(page.permissions)}
+        onLoad={onFrameLoad}
         className="h-full min-h-[420px] w-full flex-1 border-0 bg-background"
+        style={{ colorScheme: theme.appearance }}
       />
     </div>
   );
@@ -413,4 +476,3 @@ export function StandaloneMcpAppFrame({
     />
   );
 }
-/* oxlint-enable t3code/no-untranslated-copy */

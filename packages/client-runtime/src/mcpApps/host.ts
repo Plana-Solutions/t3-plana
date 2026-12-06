@@ -13,6 +13,9 @@ const encoder = new TextEncoder();
 type JsonRpcId = string | number;
 
 export type McpAppDisplayMode = "inline" | "fullscreen" | "pip";
+export type McpAppLinkScheme = "http" | "https" | "ui";
+
+const DEFAULT_ALLOWED_LINK_SCHEMES: ReadonlyArray<McpAppLinkScheme> = ["http", "https"];
 
 export interface McpAppHostContext {
   readonly theme: "light" | "dark";
@@ -97,6 +100,7 @@ export interface McpAppHostOptions {
   }) => Promise<McpAppCallToolResult>;
   readonly readResource: (input: { readonly uri: string }) => Promise<unknown>;
   readonly openLink: (url: string) => Promise<void>;
+  readonly allowedLinkSchemes?: ReadonlyArray<McpAppLinkScheme>;
   readonly sendMessage: (text: string) => Promise<void>;
   /** Replaces what this app tells the agent on its next turn; undefined content clears it. */
   readonly updateModelContext: (context: {
@@ -293,11 +297,15 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       }
       case "ui/open-link": {
         const url = params.url;
-        if (typeof url !== "string" || !/^(?:https?|ui):\/\//i.test(url)) {
-          fail(id, -32602, "Only http(s) or ui:// links can be opened.");
+        const allowedSchemes = new Set(options.allowedLinkSchemes ?? DEFAULT_ALLOWED_LINK_SCHEMES);
+        const schemeMatch = typeof url === "string" ? /^([a-z][a-z0-9+.-]*):\/\//i.exec(url) : null;
+        const scheme = schemeMatch?.[1]?.toLowerCase();
+        if (scheme === undefined || !allowedSchemes.has(scheme as McpAppLinkScheme)) {
+          const schemeLabel = [...allowedSchemes].join(", ");
+          fail(id, -32602, `Only ${schemeLabel} links can be opened.`);
           return;
         }
-        answer(id, () => options.openLink(url).then(() => ({})));
+        answer(id, () => options.openLink(url as string).then(() => ({})));
         return;
       }
       case "ui/message": {
@@ -547,6 +555,41 @@ function readDownloads(contents: unknown): ReadonlyArray<McpAppDownload> | undef
     }
   }
   return files;
+}
+
+export function buildMcpAppHostContext(input: {
+  readonly theme: "light" | "dark";
+  readonly variables: Readonly<Record<string, string>>;
+  readonly displayMode: McpAppDisplayMode;
+  readonly availableDisplayModes: ReadonlyArray<McpAppDisplayMode>;
+  readonly containerDimensions: McpAppHostContext["containerDimensions"];
+  readonly platform: "web" | "desktop" | "mobile";
+  readonly locale?: string;
+  readonly timeZone?: string;
+  readonly userAgent?: string;
+  readonly deviceCapabilities?: McpAppHostContext["deviceCapabilities"];
+  readonly safeAreaInsets?: McpAppHostContext["safeAreaInsets"];
+  readonly toolInfo?: McpAppHostContext["toolInfo"];
+}): McpAppHostContext {
+  return {
+    theme: input.theme,
+    styles: {
+      variables: mcpAppStyleVariables(input.variables),
+      css: { controls: MCP_APP_HOST_CONTROLS_CSS },
+    },
+    displayMode: input.displayMode,
+    availableDisplayModes: input.availableDisplayModes,
+    containerDimensions: input.containerDimensions,
+    platform: input.platform,
+    ...(input.locale === undefined ? {} : { locale: input.locale }),
+    ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
+    ...(input.userAgent === undefined ? {} : { userAgent: input.userAgent }),
+    ...(input.deviceCapabilities === undefined
+      ? {}
+      : { deviceCapabilities: input.deviceCapabilities }),
+    ...(input.safeAreaInsets === undefined ? {} : { safeAreaInsets: input.safeAreaInsets }),
+    ...(input.toolInfo === undefined ? {} : { toolInfo: input.toolInfo }),
+  };
 }
 
 export function mcpAppStyleVariables(

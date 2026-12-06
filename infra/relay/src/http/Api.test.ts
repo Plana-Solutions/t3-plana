@@ -62,7 +62,7 @@ import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
-import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
+import * as SandboxEnsureClient from "../environments/SandboxEnsureClient.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
@@ -133,7 +133,7 @@ describe("managed endpoint provisioning errors", () => {
           Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          EnvironmentWakeClient.layerNoop,
+          SandboxEnsureClient.layerNoop,
         ),
       ),
       Layer.provideMerge(
@@ -246,7 +246,7 @@ describe("device listing compatibility", () => {
           }),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          EnvironmentWakeClient.layerNoop,
+          SandboxEnsureClient.layerNoop,
         ),
       ),
       Layer.provideMerge(
@@ -294,7 +294,7 @@ describe("device listing compatibility", () => {
 describe("sandbox ensure", () => {
   const ensureAs = (input: {
     readonly linkedEnvironmentIds?: ReadonlyArray<string>;
-    readonly sandboxes: Layer.Layer<EnvironmentWakeClient.SandboxEnsureClient>;
+    readonly sandboxes: Layer.Layer<SandboxEnsureClient.SandboxEnsureClient>;
   }) => {
     const layerHandlers = RelayHttpApi.layerClientApi.pipe(
       HttpRouter.provideRequest(
@@ -371,9 +371,9 @@ describe("sandbox ensure", () => {
   };
   const layerRecordingSandboxes = (
     seen: Array<unknown>,
-    answer: ReturnType<EnvironmentWakeClient.SandboxEnsureClient["Service"]["ensureSandbox"]>,
+    answer: ReturnType<SandboxEnsureClient.SandboxEnsureClient["Service"]["ensureSandbox"]>,
   ) =>
-    Layer.succeed(EnvironmentWakeClient.SandboxEnsureClient, {
+    Layer.succeed(SandboxEnsureClient.SandboxEnsureClient, {
       ensureSandbox: (request) => {
         seen.push(request);
         return answer;
@@ -382,7 +382,7 @@ describe("sandbox ensure", () => {
 
   it.effect("answers unavailable on a relay without a wake worker", () =>
     Effect.gen(function* () {
-      expect(yield* ensureAs({ sandboxes: EnvironmentWakeClient.layerNoop })).toEqual({
+      expect(yield* ensureAs({ sandboxes: SandboxEnsureClient.layerNoop })).toEqual({
         status: 200,
         body: { status: "unavailable" },
       });
@@ -425,7 +425,7 @@ describe("sandbox ensure", () => {
         sandboxes: layerRecordingSandboxes(
           [],
           Effect.fail(
-            new EnvironmentWakeClient.SandboxEnsureError({
+            new SandboxEnsureClient.SandboxEnsureError({
               reason: "create_failed",
               cause: "daytona quota for org plana",
             }),
@@ -477,7 +477,7 @@ describe("Cloudflare rate-limit retry hint", () => {
           Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          EnvironmentWakeClient.layerNoop,
+          SandboxEnsureClient.layerNoop,
         ),
       ),
       Layer.provideMerge(

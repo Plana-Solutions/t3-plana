@@ -1,5 +1,6 @@
+import { T, Var } from "gt-react";
 import { AppWindowIcon, Building2Icon, RefreshCwIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -26,14 +27,54 @@ function WorkspaceMcpAppIcon({ icon, className }: { icon: string; className?: st
   );
 }
 
-/* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain labels */
+interface FramePoolStore {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getSnapshot: () => ReadonlyArray<PooledMcpAppFrame>;
+  readonly sync: (
+    page: ReturnType<typeof visibleWorkspaceMcpPage>,
+    keepAlive: ReadonlySet<string>,
+  ) => void;
+}
+
+function createFramePoolStore(): FramePoolStore {
+  let pool: ReadonlyArray<PooledMcpAppFrame> = [];
+  const listeners = new Set<() => void>();
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => pool,
+    sync: (page, keepAlive) => {
+      const updated = nextFramePool(pool, page, keepAlive);
+      if (updated !== pool) {
+        pool = updated;
+        for (const listener of listeners) listener();
+      }
+    },
+  };
+}
+
 export function PlanaMcpAppPage({ slug }: { readonly slug: string }): ReactNode {
   const state = useWorkspaceMcpAppsState();
   const hiddenApps = useClientSettings((settings) => settings.planaHiddenApps);
   const page = visibleWorkspaceMcpPage(state.pages, slug, hiddenApps);
-  const [framePool, setFramePool] = useState<ReadonlyArray<PooledMcpAppFrame>>([]);
-  const nextPool = nextFramePool(framePool, page, keepAliveFrameKeys(state.pages, hiddenApps));
-  if (nextPool !== framePool) setFramePool(nextPool);
+  const [poolStore] = useState(createFramePoolStore);
+  const framePool = useSyncExternalStore(
+    poolStore.subscribe,
+    poolStore.getSnapshot,
+    poolStore.getSnapshot,
+  );
+  const keepAlive = keepAliveFrameKeys(state.pages, hiddenApps);
+  const nextPool = nextFramePool(framePool, page, keepAlive);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists opened and evicted keep-alive frame pool entries across page switches without render-time state writes
+  useEffect(() => {
+    poolStore.sync(page, keepAlive);
+  }, [poolStore, page, keepAlive]);
+
   const activeItem =
     state.activeItem && page && state.activeItem.appSlug === page.slug ? state.activeItem : null;
   const contentArea = workspaceAreaProps("home", 1, page?.label ?? "Plana");
@@ -43,7 +84,9 @@ export function PlanaMcpAppPage({ slug }: { readonly slug: string }): ReactNode 
       <SidebarInset {...contentArea} role="main" className="h-dvh min-h-0 overflow-hidden">
         <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
           <Spinner className="size-5" />
-          <span>Hämtar MCP-Apps via resources/list…</span>
+          <span>
+            <T>Fetching MCP Apps…</T>
+          </span>
         </div>
       </SidebarInset>
     );
@@ -53,9 +96,13 @@ export function PlanaMcpAppPage({ slug }: { readonly slug: string }): ReactNode 
     return (
       <SidebarInset {...contentArea} role="main" className="h-dvh min-h-0 overflow-hidden">
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
-          <p>MCP-Appen "{slug}" hittades inte.</p>
+          <p>
+            <T>
+              MCP App "<Var>{slug}</Var>" was not found.
+            </T>
+          </p>
           <Button onClick={() => void fetchWorkspaceMcpApps(true)} size="sm" variant="outline">
-            Uppdatera appar
+            <T>Refresh apps</T>
           </Button>
         </div>
       </SidebarInset>
@@ -77,7 +124,7 @@ export function PlanaMcpAppPage({ slug }: { readonly slug: string }): ReactNode 
               {activeItem ? `${activeItem.label} · ${page.label}` : page.label}
             </h1>
             <Badge size="sm" variant="secondary">
-              MCP-App
+              <T>MCP App</T>
             </Badge>
           </div>
           <Button
@@ -87,7 +134,7 @@ export function PlanaMcpAppPage({ slug }: { readonly slug: string }): ReactNode 
             variant="ghost"
           >
             <RefreshCwIcon className="size-3.5" />
-            Synka
+            <T>Sync</T>
           </Button>
         </header>
 
@@ -112,4 +159,3 @@ export function PlanaMcpAppPage({ slug }: { readonly slug: string }): ReactNode 
     </SidebarInset>
   );
 }
-/* oxlint-enable t3code/no-untranslated-copy */

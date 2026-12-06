@@ -9,7 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as WorkspaceMcpClient from "./WorkspaceMcpClient.ts";
-import { parseWorkspaceMcpResources, readWorkspaceMcpAppHtml } from "./workspaceMcpAppsHttp.ts";
+import { parseWorkspaceMcpResources, readWorkspaceMcpAppHtml } from "./WorkspaceMcpApps.ts";
 
 export const WorkspaceMcpSmokePhase = Schema.Literals([
   "configuration",
@@ -168,7 +168,7 @@ export const smokeWorkspaceMcp = Effect.fn("WorkspaceMcpSmoke.run")(function* (
       ),
     );
 
-  const client = yield* WorkspaceMcpClient.make;
+  const client = yield* WorkspaceMcpClient.WorkspaceMcpClient;
   const run = Effect.gen(function* () {
     yield* step("connect", client.ensureSession(cfg));
     const listed = yield* step("discover", client.request(cfg, "resources/list", {}));

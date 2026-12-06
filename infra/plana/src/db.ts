@@ -1,9 +1,19 @@
+import type { PgClient } from "@effect/sql-pg/PgClient";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
 import * as Planetscale from "@alchemy.run/planetscale";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+
+export class PlanaDb extends Context.Service<
+  PlanaDb,
+  EffectPgDatabase & {
+    readonly $client: PgClient;
+  }
+>()("t3code-plana-policy/db/PlanaDb") {}
 
 export const PlanaDatabase = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;

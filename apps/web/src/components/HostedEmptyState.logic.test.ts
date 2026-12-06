@@ -1,4 +1,9 @@
+import { it as effectIt } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,6 +11,7 @@ import {
   nextSandboxSetupStep,
   SANDBOX_SETUP_POLL_INTERVAL_MS,
   SANDBOX_SETUP_RETRY_INTERVAL_MS,
+  sandboxSetupCardStream,
 } from "./HostedEmptyState.logic";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -78,4 +84,26 @@ describe("nextSandboxSetupStep", () => {
       }),
     ).toEqual(stop);
   });
+
+  effectIt.effect("polls with Effect Stream and emits distinct cards until ready", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const stream = sandboxSetupCardStream(() =>
+        Effect.sync(() => {
+          calls += 1;
+          if (calls === 1) return { status: "starting", environmentId };
+          if (calls <= 3) return needsApproval;
+          return { status: "ready", environmentId };
+        }),
+      );
+
+      const fiber = yield* Stream.runCollect(stream).pipe(Effect.forkChild);
+      yield* TestClock.adjust(SANDBOX_SETUP_POLL_INTERVAL_MS * 4);
+      const exit = yield* Fiber.await(fiber);
+      expect(exit._tag).toBe("Success");
+      if (exit._tag === "Success") {
+        expect(exit.value).toEqual([{ approval: null }, { approval }, null]);
+      }
+    }),
+  );
 });

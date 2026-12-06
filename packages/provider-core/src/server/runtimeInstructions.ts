@@ -24,8 +24,12 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** False when the adapter delivers `runtimePolicy.extraSystemPrompt` natively. */
+  readonly extraSystemPrompt?: boolean;
+  /** Adds the folder list of a multi-folder thread and optional server-injected system prompt. */
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace" | "extraSystemPrompt">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -40,11 +44,19 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const extraSystemPrompt =
+    runtime.extraSystemPrompt === false
+      ? ""
+      : (runtime.runtimePolicy?.extraSystemPrompt?.trim() ?? "");
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  return [
+    linked + feedback,
+    ...(workspace === "" ? [] : [workspace]),
+    ...(extraSystemPrompt === "" ? [] : [extraSystemPrompt]),
+  ].join("\n\n");
 }
 
 function toSingleLine(value: string): string {

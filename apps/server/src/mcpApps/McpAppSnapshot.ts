@@ -17,10 +17,12 @@ import { createAttachmentId } from "../attachmentStore.ts";
 
 const encoder = new TextEncoder();
 
-function readMcpAppDocument(
+export function readMcpAppDocument(
   contents: ReadonlyArray<unknown>,
   uri: string,
-): { readonly html: string | null; readonly meta: unknown } | undefined {
+):
+  | { readonly html: string | null; readonly meta: unknown; readonly resourceMeta?: unknown }
+  | undefined {
   for (const content of contents) {
     if (!Predicate.isObject(content)) continue;
     if (content.uri !== undefined && content.uri !== uri) continue;
@@ -39,8 +41,9 @@ function readMcpAppDocument(
           : undefined;
     if (html === null) return { html: null, meta: undefined };
     if (html === undefined || html.trim() === "") continue;
-    const meta = Predicate.isObject(content._meta) ? content._meta.ui : undefined;
-    return { html, meta };
+    const resourceMeta = Predicate.isObject(content._meta) ? content._meta : undefined;
+    const meta = resourceMeta ? resourceMeta.ui : undefined;
+    return { html, meta, ...(resourceMeta === undefined ? {} : { resourceMeta }) };
   }
   return undefined;
 }

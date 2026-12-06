@@ -3,7 +3,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { useNavigate } from "@tanstack/react-router";
-import { useMessages } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -19,12 +19,12 @@ import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useUiStateStore } from "../uiStateStore";
 import { usePlanaProperties } from "./useActiveProperty";
 
-/* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain copy */
 export function PlanaPropertyCards({
   activeProject,
 }: {
   activeProject: EnvironmentProject;
 }): ReactNode {
+  const gt = useGT();
   const navigate = useNavigate();
   const messages = useMessages();
   const { properties } = usePlanaProperties();
@@ -48,27 +48,37 @@ export function PlanaPropertyCards({
     <div className="pointer-events-auto mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-3 pb-8 sm:px-6">
       <div className="grid gap-4 md:grid-cols-2">
         <section className="flex flex-col gap-2">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground">Fastigheten</h2>
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground">
+            <T>Property</T>
+          </h2>
           <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-4 text-sm">
             {devVisible ? (
               <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">Mapp</span>
+                <span className="text-muted-foreground">
+                  <T>Folder</T>
+                </span>
                 <span className="truncate font-mono text-xs text-foreground">
                   {activeProject.workspaceRoot}
                 </span>
               </div>
             ) : null}
             <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">Fastigheter</span>
+              <span className="text-muted-foreground">
+                <T>Properties</T>
+              </span>
               <span className="font-medium text-foreground tabular-nums">{properties.length}</span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">Samtal för fastigheten</span>
+              <span className="text-muted-foreground">
+                <T>Property conversations</T>
+              </span>
               <span className="flex items-center gap-2 font-medium text-foreground tabular-nums">
                 {propertyThreads.length}
                 {activeThreadCount > 0 ? (
                   <Badge size="sm" variant="info">
-                    {activeThreadCount} pågår
+                    <T>
+                      <Var>{activeThreadCount}</Var> active
+                    </T>
                   </Badge>
                 ) : null}
               </span>
@@ -78,11 +88,11 @@ export function PlanaPropertyCards({
 
         <section className="flex flex-col gap-2">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground">
-            Senaste samtal
+            <T>Recent conversations</T>
           </h2>
           {propertyThreads.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              Inga samtal för den här fastigheten ännu. Skriv i chatten ovan för att börja.
+              <T>No conversations for this property yet. Write in the chat above to get started.</T>
             </p>
           ) : (
             <DiscoveryList>
@@ -110,7 +120,7 @@ export function PlanaPropertyCards({
                         params: buildThreadRouteParams(threadRef),
                       })
                     }
-                    title={thread.title || "Nytt samtal"}
+                    title={thread.title || gt`New conversation`}
                   />
                 );
               })}
@@ -121,4 +131,3 @@ export function PlanaPropertyCards({
     </div>
   );
 }
-/* oxlint-enable t3code/no-untranslated-copy */

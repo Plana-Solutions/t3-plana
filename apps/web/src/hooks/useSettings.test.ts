@@ -1,8 +1,5 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  PLANA_DEFAULT_CLIENT_SETTINGS,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { PLANA_DEFAULT_CLIENT_SETTINGS } from "@t3tools/client-runtime/policy";
+import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -10,6 +7,20 @@ const persistenceMocks = vi.hoisted(() => ({
   getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
   setClientSettings: vi.fn<(settings: ClientSettings) => Promise<void>>(),
 }));
+
+const managedPolicy = vi.hoisted(() => ({
+  atom: null as unknown as import("effect/reactivity").Atom.Writable<
+    import("@t3tools/contracts").ManagedPolicySummary | undefined
+  >,
+}));
+
+vi.mock(import("~/state/server"), async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  managedPolicy.atom = Atom.make<import("@t3tools/contracts").ManagedPolicySummary | undefined>(
+    undefined,
+  );
+  return { ...(await importOriginal()), globalManagedPolicyAtom: managedPolicy.atom };
+});
 
 vi.mock("~/localApi", () => ({
   ensureLocalApi: () => ({ persistence: persistenceMocks }),
@@ -26,6 +37,7 @@ import {
   prepareModelPreferencesPatch,
 } from "./useSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 beforeEach(() => {
   persistenceMocks.getClientSettings.mockReset().mockResolvedValue(null);
@@ -35,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  appAtomRegistry.set(managedPolicy.atom, undefined);
 });
 
 describe("client settings hydration", () => {
@@ -397,4 +410,48 @@ it("keeps an explicitly chosen built-in default value across reload in the Plana
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe("locked client settings", () => {
+  const LOCKED_KEYS = [
+    "language",
+    "toolCallVisibility",
+    "showSkillsInSlashMenu",
+    "proactivePanelsEnabled",
+    "fontFamilySans",
+    "sidebarThreadSortOrder",
+  ] as const;
+  const lock = (keys: ReadonlyArray<string>) =>
+    appAtomRegistry.set(managedPolicy.atom, {
+      organization: "Acme Fastigheter",
+      lockedSettings: [],
+      clientSettings: Object.fromEntries(keys.map((key) => [key, { value: null, locked: true }])),
+    } as never);
+
+  it.each(LOCKED_KEYS)("never writes a patch to the locked %s setting", async (key) => {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    lock([key]);
+
+    await persistClientSettingsPatch({ [key]: "__edited__" } as never);
+    expect(persistenceMocks.setClientSettings).not.toHaveBeenCalled();
+
+    await persistClientSettingsPatch({ [key]: "__edited__", wordWrap: false } as never);
+    expect(persistenceMocks.setClientSettings).toHaveBeenCalledTimes(1);
+    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
+      ...DEFAULT_CLIENT_SETTINGS,
+      wordWrap: false,
+    });
+  });
+
+  it.each(LOCKED_KEYS)("keeps the locked %s setting through an update", async (key) => {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    lock([key]);
+
+    const next = await persistClientSettingsUpdate(
+      (current) => ({ ...current, [key]: "__edited__", wordWrap: false }) as never,
+    );
+
+    expect(next[key]).toBe(DEFAULT_CLIENT_SETTINGS[key]);
+    expect(next.wordWrap).toBe(false);
+  });
 });

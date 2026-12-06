@@ -7,8 +7,9 @@ import {
   AuthOrchestrationReadScope,
   DEFAULT_SERVER_SETTINGS,
   type ManagedPolicyDocument,
-  validateManagedServerSettings,
+  type WorkspaceMcpAppsPayload,
 } from "@t3tools/contracts";
+import { validateManagedServerSettings } from "@t3tools/shared/managedPolicy";
 import {
   MCP_APP_DOCUMENT_MESSAGE,
   MCP_APP_MAX_HTML_BYTES,
@@ -23,14 +24,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { fakeExecutor, type McpCall } from "./WorkspaceMcp.testkit.ts";
-import * as WorkspaceMcpAppsHttp from "./workspaceMcpAppsHttp.ts";
+import * as WorkspaceMcpApps from "./WorkspaceMcpApps.ts";
 import {
   buildWorkspaceAppsPayload,
   hardenWorkspaceMcpHtml,
   parseWorkspaceMcpResources,
-} from "./workspaceMcpAppsHttp.ts";
+} from "./WorkspaceMcpApps.ts";
+import * as WorkspaceMcpClient from "./WorkspaceMcpClient.ts";
+import * as WorkspaceMcpAppsHttp from "./workspaceMcpAppsHttp.ts";
 
 describe("workspaceMcpAppsHttp", () => {
   it("parses root app and child item MCP resources and ignores non-MCP-App resources", () => {
@@ -153,6 +157,12 @@ const workspaceRoutes = (
 ) =>
   Effect.gen(function* () {
     const routes = WorkspaceMcpAppsHttp.layer.pipe(
+      Layer.provide(
+        WorkspaceMcpApps.layer.pipe(
+          Layer.provide(WorkspaceMcpClient.layer),
+          Layer.provide(SecretResolverLayer.layer),
+        ),
+      ),
       Layer.provide(ServerSettings.ServerSettingsService.layerTest({ workspaceMcp })),
       Layer.provideMerge(
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({
@@ -172,7 +182,7 @@ const workspaceRoutes = (
   });
 
 const readPages = (response: Response) =>
-  Effect.promise(() => response.json() as Promise<WorkspaceMcpAppsHttp.WorkspaceMcpAppsPayload>);
+  Effect.promise(() => response.json() as Promise<WorkspaceMcpAppsPayload>);
 
 const requestPages = (
   workspaceMcp: typeof DEFAULT_SERVER_SETTINGS.workspaceMcp,
@@ -538,6 +548,54 @@ effectIt.layer(NodeServices.layer)("workspace MCP app discovery and UI caching",
       assert.equal((yield* fetchUi(unversionedUrl)).cacheControl, "no-store");
 
       assert.equal((yield* fetchUi("/api/workspace-mcp-apps/ui?slug=elsewhere&w=x")).status, 404);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("serves base64 blob-encoded MCP app resources via readMcpAppDocument", () =>
+    Effect.gen(function* () {
+      const blobHtml = "<!doctype html><p>from-blob</p>";
+      const executor = HttpClient.make((request) => {
+        const body =
+          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
+        const rpc = JSON.parse(body) as { method: string; params: { uri?: string } };
+        const result =
+          rpc.method === "resources/list"
+            ? {
+                resources: [
+                  {
+                    uri: "ui://executor/blob-app/index.html",
+                    name: "Blob App",
+                    mimeType: MCP_APP_MIME_TYPE,
+                  },
+                ],
+              }
+            : rpc.method === "resources/read"
+              ? {
+                  contents: [
+                    {
+                      uri: "ui://executor/blob-app/index.html",
+                      mimeType: MCP_APP_MIME_TYPE,
+                      blob: Buffer.from(blobHtml, "utf8").toString("base64"),
+                    },
+                  ],
+                }
+              : {};
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              { jsonrpc: "2.0", id: 1, result },
+              { headers: { "mcp-session-id": "s1" } },
+            ),
+          ),
+        );
+      });
+      const request = yield* workspaceRoutes(workspaceMcp, {}, executor);
+      const pages = yield* request("/api/workspace-mcp-apps/pages").pipe(Effect.flatMap(readPages));
+      const uiRes = yield* request(pages.pages[0]!.uiUrl);
+      assert.equal(uiRes.status, 200);
+      const html = yield* Effect.promise(() => uiRes.text());
+      assert.include(html, "<p>from-blob</p>");
     }).pipe(Effect.scoped),
   );
 });

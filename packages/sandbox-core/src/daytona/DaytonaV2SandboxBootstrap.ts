@@ -8,55 +8,55 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import {
   PLANA_SHARED_MOUNT_PATH,
-  buildArchilMountArgv,
   buildPlanaDaytonaCreateRequest,
   buildSandboxContainerEnv,
   buildT3ConnectLinkArgv,
   buildT3LinkThenServeArgv,
-  buildT3LinkThenServeCheckArgv,
   buildT3LinkThenServeLockArgv,
-  buildT3ServerArgv,
   isConnectLinkAuthorizedWithoutPrompt,
   linkThenServePromptPath,
   parseConnectLinkPrompt,
   sandboxStateBaseDir,
-  type ArchilDiskMountConfig,
   type ConnectLinkPrompt,
   type SandboxContainerEnvInput,
 } from "../bootstrap/sandboxBlueprint.ts";
 import { SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
-import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
+import * as DaytonaSandbox from "./DaytonaSandbox.ts";
 
-export const DaytonaV2BootstrapStep = Schema.Literals([
+const DaytonaV2BootstrapStep = Schema.Literals([
   "resolve_sandbox",
   "create_dirs",
   "write_environment_id",
-  "mount_archil",
   "connect_link",
-  "start_t3",
 ]);
-export type DaytonaV2BootstrapStep = typeof DaytonaV2BootstrapStep.Type;
+type DaytonaV2BootstrapStep = typeof DaytonaV2BootstrapStep.Type;
+
+const DaytonaV2BootstrapErrorReason = Schema.Literals([
+  "sandbox_not_found",
+  "environment_id_mismatch",
+  "prompt_timeout",
+  "exited_before_prompt",
+  "lock_busy",
+  "provider_failure",
+]);
 
 export class DaytonaV2BootstrapError extends Schema.TaggedError<DaytonaV2BootstrapError>()(
   "DaytonaV2BootstrapError",
   {
     step: DaytonaV2BootstrapStep,
-    providerInstanceId: Schema.String,
     externalId: Schema.String,
-    detail: Schema.optionalKey(Schema.String),
+    reason: DaytonaV2BootstrapErrorReason,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
-    const suffix = this.detail ? `: ${this.detail}` : "";
-    return `Daytona v2 sandbox '${this.externalId}' bootstrap failed at '${this.step}'${suffix}`;
+    return `Daytona v2 sandbox '${this.externalId}' bootstrap failed at '${this.step}': ${this.reason}`;
   }
 }
 
@@ -82,19 +82,11 @@ const encodeStoredLinkPrompt = Schema.encodeEffect(StoredLinkPromptJson);
  */
 const STORED_LINK_PROMPT_MAX_AGE_MS = 15 * 60_000;
 
-const LINK_LOCK_BUSY_DETAIL = "another call is starting the link process";
 /** A call holds the lock for the prompt wait (15 s by default) plus a few sandbox calls. */
 const LINK_LOCK_WAIT_SECONDS = 30;
 
-export interface DaytonaV2SandboxTarget {
-  readonly providerInstanceId: string;
-  readonly externalId: string;
-}
-
 export interface DaytonaV2SandboxLinkRequest extends SandboxContainerEnvInput {
-  readonly target: DaytonaV2SandboxTarget;
-  readonly archil?: ArchilDiskMountConfig;
-  readonly archilMountTimeoutMs?: number;
+  readonly externalId: string;
   readonly linkPromptTimeoutMs?: number;
   /**
    * Run link and server as one process: after the account approves, the link process becomes the
@@ -112,42 +104,38 @@ export interface DaytonaV2SandboxLinkRequest extends SandboxContainerEnvInput {
   };
 }
 
-interface DaytonaV2SandboxLinkBase {
-  readonly environmentId: EnvironmentId;
-  readonly externalId: string;
-  readonly archilMounted: boolean;
-}
-
 /**
  * `needs_approval`: the link process waits for its device code to be approved. `authorized`
  * (only with `thenServe`): the sandbox already held a credential, so no code was shown and the
  * process is the server or about to become it.
  */
 export type DaytonaV2SandboxLinkResult =
-  | (DaytonaV2SandboxLinkBase &
-      ConnectLinkPrompt & {
-        readonly status: "needs_approval";
-        readonly linkProcessId: string;
-      })
-  | (DaytonaV2SandboxLinkBase & { readonly status: "authorized" });
+  | ({
+      readonly environmentId: EnvironmentId;
+      readonly externalId: string;
+      readonly status: "needs_approval";
+      readonly linkProcessId: string;
+    } & ConnectLinkPrompt)
+  | {
+      readonly environmentId: EnvironmentId;
+      readonly externalId: string;
+      readonly status: "authorized";
+    };
 
-export interface DaytonaV2StartT3Request extends SandboxContainerEnvInput {
-  readonly target: DaytonaV2SandboxTarget;
-  readonly archil?: ArchilDiskMountConfig;
-  readonly archilMountTimeoutMs?: number;
-}
-
-export interface DaytonaV2StartT3Result {
-  readonly environmentId: EnvironmentId;
-  readonly externalId: string;
-  readonly t3ProcessId: string;
-  readonly archilMounted: boolean;
-}
+const isLinkThenServeProcess = (
+  proc: { readonly argv?: readonly string[] | null | undefined },
+  baseDir: string,
+) => {
+  const quotedBaseDir = `'${baseDir.replaceAll("'", `'\\''`)}'`;
+  return (
+    proc.argv?.[0] === "bash" && proc.argv[2]?.includes(`'--base-dir' ${quotedBaseDir}`) === true
+  );
+};
 
 /**
- * Daytona-native bootstrapper built on Alchemy's `DaytonaV2.CreateSandboxClient`:
- * runs `t3 connect link --headless` for initial Clerk device-auth linking, and starts `t3`
- * after approval or on cold stop/start recovery (reusing persisted `userdata/secrets`).
+ * Daytona-native bootstrapper built on `DaytonaSandbox`:
+ * runs `t3 connect link --headless` for initial Clerk device-auth linking, or runs
+ * link-then-serve so approval transitions straight into `t3`.
  */
 export class DaytonaV2SandboxBootstrap extends Context.Service<
   DaytonaV2SandboxBootstrap,
@@ -155,204 +143,192 @@ export class DaytonaV2SandboxBootstrap extends Context.Service<
     readonly bootstrapAndStartLink: (
       input: DaytonaV2SandboxLinkRequest,
     ) => Effect.Effect<DaytonaV2SandboxLinkResult, DaytonaV2BootstrapError>;
-    readonly startT3Server: (
-      input: DaytonaV2StartT3Request,
-    ) => Effect.Effect<DaytonaV2StartT3Result, DaytonaV2BootstrapError>;
   }
 >()("@t3tools/sandbox-core/daytona/DaytonaV2SandboxBootstrap") {}
 
 const makeBootstrap = Effect.gen(function* () {
-  const pool = yield* DaytonaV2SandboxPool.DaytonaV2SandboxPool;
+  const daytona = yield* DaytonaSandbox.DaytonaSandbox;
+  const runtimeContext = yield* Alchemy.RuntimeContext;
+  const inRuntime = <A, E>(eff: Effect.Effect<A, E, Alchemy.RuntimeContext>) =>
+    eff.pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
 
-  const resolveSandboxHandle = Effect.fnUntraced(function* (target: DaytonaV2SandboxTarget) {
-    const { providerInstanceId, externalId } = target;
-    const { client, runtimeContext } = yield* pool.resolve(providerInstanceId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new DaytonaV2BootstrapError({
-            step: "resolve_sandbox",
-            providerInstanceId,
-            externalId,
-            cause,
-          }),
-      ),
+  // Sub-step helper covered by the enclosing bootstrapAndStartLink span.
+  const resolveSandboxHandle = Effect.fnUntraced(function* (externalId: string) {
+    return yield* daytona.get(externalId).pipe(
+      Effect.catchTags({
+        DaytonaSandboxNotFoundError: (cause) =>
+          Effect.fail(
+            new DaytonaV2BootstrapError({
+              step: "resolve_sandbox",
+              externalId,
+              reason: "sandbox_not_found",
+              cause,
+            }),
+          ),
+        DaytonaSandboxError: (cause) =>
+          Effect.fail(
+            new DaytonaV2BootstrapError({
+              step: "resolve_sandbox",
+              externalId,
+              reason: "provider_failure",
+              cause,
+            }),
+          ),
+      }),
     );
-    const sandbox = yield* client.get(externalId).pipe(
-      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-      Effect.mapError(
-        (cause) =>
-          new DaytonaV2BootstrapError({
-            step: "resolve_sandbox",
-            providerInstanceId,
-            externalId,
-            cause,
-          }),
-      ),
-    );
-    if (sandbox === undefined) {
-      return yield* new DaytonaV2BootstrapError({
-        step: "resolve_sandbox",
-        providerInstanceId,
-        externalId,
-        detail: "sandbox not found",
-      });
-    }
-    return { sandbox, runtimeContext };
   });
 
-  const prepareDirsAndMountArchil = Effect.fnUntraced(function* (input: {
-    readonly target: DaytonaV2SandboxTarget;
+  // Sub-step helper covered by the enclosing bootstrapAndStartLink span.
+  const prepareDirs = Effect.fnUntraced(function* (input: {
+    readonly externalId: string;
     readonly sandbox: DaytonaV2.ScopedDaytonaV2Sandbox;
-    readonly runtimeContext: Alchemy.BaseRuntimeContext;
     readonly environmentId: EnvironmentId;
     readonly localStateRoot?: string;
     readonly sharedMountPath?: string;
-    readonly archil?: ArchilDiskMountConfig;
-    readonly archilMountTimeoutMs?: number;
   }) {
-    const { providerInstanceId, externalId } = input.target;
-    const run = <A, E>(
-      step: DaytonaV2BootstrapStep,
-      eff: Effect.Effect<A, E, Alchemy.RuntimeContext>,
-    ) =>
-      eff.pipe(
-        Effect.provideService(Alchemy.RuntimeContext, input.runtimeContext),
-        Effect.mapError(
-          (cause) =>
-            new DaytonaV2BootstrapError({
-              step,
-              providerInstanceId,
-              externalId,
-              cause,
-            }),
-        ),
-      );
+    const { externalId } = input;
+    const mapStep =
+      (step: DaytonaV2BootstrapStep) =>
+      <A, E>(eff: Effect.Effect<A, E, Alchemy.RuntimeContext>) =>
+        inRuntime(eff).pipe(
+          Effect.mapError(
+            (cause) =>
+              new DaytonaV2BootstrapError({
+                step,
+                externalId,
+                reason: "provider_failure",
+                cause,
+              }),
+          ),
+        );
 
     const stateDir = `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata`;
-    const mountPath = input.archil?.mountPath ?? input.sharedMountPath ?? PLANA_SHARED_MOUNT_PATH;
+    const mountPath = input.sharedMountPath ?? PLANA_SHARED_MOUNT_PATH;
 
-    yield* run(
-      "create_dirs",
+    yield* mapStep("create_dirs")(
       Effect.all([input.sandbox.files.makeDir(stateDir), input.sandbox.files.makeDir(mountPath)]),
     );
 
     // `t3` adopts this id instead of generating one, so it links under the provisioned id.
     const environmentIdPath = `${stateDir}/environment-id`;
-    const persistedEnvironmentId = yield* run(
-      "write_environment_id",
+    const persistedEnvironmentId = yield* mapStep("write_environment_id")(
       input.sandbox.files.readText(environmentIdPath).pipe(
         Effect.map((text) => text.trim()),
         Effect.catchTags({ FileNotFound: () => Effect.succeed("") }),
       ),
     );
     if (persistedEnvironmentId === "") {
-      yield* run(
-        "write_environment_id",
+      yield* mapStep("write_environment_id")(
         input.sandbox.files.write(environmentIdPath, `${input.environmentId}\n`),
       );
     } else if (persistedEnvironmentId !== input.environmentId) {
       return yield* new DaytonaV2BootstrapError({
         step: "write_environment_id",
-        providerInstanceId,
         externalId,
-        detail: `${environmentIdPath} holds environment id '${persistedEnvironmentId}', expected '${input.environmentId}'`,
+        reason: "environment_id_mismatch",
       });
     }
 
-    if (input.archil === undefined) {
-      return { mountPath, archilMounted: false };
-    }
-
-    const mountCheck = yield* run(
-      "mount_archil",
-      input.sandbox.exec(["mountpoint", "-q", mountPath]),
-    );
-    if (mountCheck.exitCode === 0) {
-      return { mountPath, archilMounted: true };
-    }
-
-    const mountArgv = buildArchilMountArgv({ ...input.archil, mountPath });
-    const mountResult = yield* run(
-      "mount_archil",
-      input.sandbox.exec(mountArgv, {
-        env: {
-          ARCHIL_MOUNT_TOKEN: Redacted.value(input.archil.mountToken),
-        },
-        timeout: Duration.millis(input.archilMountTimeoutMs ?? 30_000),
-      }),
-    );
-    if (mountResult.exitCode !== 0) {
-      return yield* new DaytonaV2BootstrapError({
-        step: "mount_archil",
-        providerInstanceId,
-        externalId,
-        detail: `archil mount exited with code ${mountResult.exitCode}`,
-      });
-    }
-    return { mountPath, archilMounted: true };
+    return { mountPath };
   });
 
   return DaytonaV2SandboxBootstrap.of({
     bootstrapAndStartLink: Effect.fn("DaytonaV2SandboxBootstrap.bootstrapAndStartLink")(
       function* (input) {
-        const { providerInstanceId, externalId } = input.target;
-        const { sandbox, runtimeContext } = yield* resolveSandboxHandle(input.target);
-        const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({
-          target: input.target,
+        const { externalId } = input;
+        const sandbox = yield* resolveSandboxHandle(externalId);
+        const { mountPath } = yield* prepareDirs({
+          externalId,
           sandbox,
-          runtimeContext,
           environmentId: input.environmentId,
           ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
           ...(input.sharedMountPath === undefined
             ? {}
             : { sharedMountPath: input.sharedMountPath }),
-          ...(input.archil === undefined ? {} : { archil: input.archil }),
-          ...(input.archilMountTimeoutMs === undefined
-            ? {}
-            : { archilMountTimeoutMs: input.archilMountTimeoutMs }),
         });
 
         const promptTimeoutMs = input.linkPromptTimeoutMs ?? 15_000;
-        const decoder = new TextDecoder();
         const processInput = {
           environmentId: input.environmentId,
           ...(input.port === undefined ? {} : { port: input.port }),
           ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
         };
-        const runLinkStep = <A, E>(eff: Effect.Effect<A, E, Alchemy.RuntimeContext>) =>
-          eff.pipe(
-            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+        const mapLinkError = <A, E>(eff: Effect.Effect<A, E, Alchemy.RuntimeContext>) =>
+          inRuntime(eff).pipe(
             Effect.mapError(
               (cause) =>
                 new DaytonaV2BootstrapError({
                   step: "connect_link",
-                  providerInstanceId,
                   externalId,
+                  reason: "provider_failure",
                   cause,
                 }),
             ),
           );
 
-        const base = { environmentId: input.environmentId, externalId, archilMounted };
+        const base = { environmentId: input.environmentId, externalId };
         const thenServe = input.thenServe;
+        const promptPath = linkThenServePromptPath(processInput);
+        const baseDir = sandboxStateBaseDir(input.environmentId, input.localStateRoot);
+
+        const findRunningLinkProcess = Effect.gen(function* () {
+          const stored = yield* mapLinkError(
+            sandbox.files
+              .readText(promptPath)
+              .pipe(
+                Effect.map(decodeStoredLinkPrompt),
+                Effect.catchTags({ FileNotFound: () => Effect.succeedNone }),
+              ),
+          );
+          if (Option.isSome(stored)) {
+            const proc = yield* mapLinkError(
+              sandbox.processes
+                .getProcess({ id: stored.value.linkProcessId })
+                .pipe(Effect.catchTags({ ProcessNotFound: () => Effect.undefined })),
+            );
+            if (proc !== undefined && proc.state === "running") {
+              return { stored, runningProcessId: proc.id };
+            }
+          }
+          const running = yield* mapLinkError(
+            sandbox.processes.listProcesses({ state: "running" }),
+          );
+          const matching = running.items.find((proc) => isLinkThenServeProcess(proc, baseDir));
+          return { stored, runningProcessId: matching?.id };
+        });
+
+        // Sub-step helper covered by the enclosing bootstrapAndStartLink span.
+        const stopLinkProcess = Effect.fnUntraced(function* (
+          runningProcessId: string | undefined,
+          hasStoredPrompt: boolean,
+        ) {
+          if (runningProcessId !== undefined) {
+            yield* mapLinkError(
+              sandbox.processes.signalProcess({ id: runningProcessId, signal: "SIGTERM" }).pipe(
+                Effect.catchTags({
+                  ProcessNotFound: () => Effect.void,
+                  ProcessTerminal: () => Effect.void,
+                }),
+                Effect.asVoid,
+              ),
+            );
+          }
+          if (hasStoredPrompt) {
+            yield* mapLinkError(
+              sandbox.files
+                .remove(promptPath)
+                .pipe(Effect.catchTags({ FileNotFound: () => Effect.void })),
+            );
+          }
+        });
 
         const startLink = Effect.gen(function* () {
           if (thenServe) {
-            const alive = yield* runLinkStep(
-              sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)),
-            );
-            if (alive.exitCode === 0) {
+            const { stored, runningProcessId } = yield* findRunningLinkProcess;
+            if (runningProcessId !== undefined) {
               if (thenServe.linked) {
                 return { ...base, status: "authorized" as const };
               }
-              const stored = yield* runLinkStep(
-                sandbox.files
-                  .readText(linkThenServePromptPath(processInput))
-                  .pipe(
-                    Effect.map(decodeStoredLinkPrompt),
-                    Effect.catchTags({ FileNotFound: () => Effect.succeedNone }),
-                  ),
-              );
               const now = yield* Clock.currentTimeMillis;
               if (
                 Option.isSome(stored) &&
@@ -370,9 +346,7 @@ const makeBootstrap = Effect.gen(function* () {
                     };
               }
             }
-            yield* runLinkStep(
-              sandbox.exec(buildT3LinkThenServeCheckArgv({ ...processInput, stop: true })),
-            );
+            yield* stopLinkProcess(runningProcessId, Option.isSome(stored));
           }
 
           // On success, closing the scope detaches from the stream while the process keeps
@@ -399,19 +373,22 @@ const makeBootstrap = Effect.gen(function* () {
                 Exit.isFailure(exit) ? Effect.ignore(proc.kill()) : Effect.void,
               );
 
-              let accumulated = "";
               const parsedOption = yield* proc.output.pipe(
-                Stream.map((chunk) => {
-                  accumulated += decoder.decode(chunk.data, { stream: true });
-                  // With a credential already in the state dir the CLI prints no prompt and the
-                  // process goes straight on to serve.
-                  return (
-                    parseConnectLinkPrompt(accumulated) ??
-                    (thenServe && isConnectLinkAuthorizedWithoutPrompt(accumulated)
+                Stream.map((chunk) => chunk.data),
+                Stream.decodeText(),
+                Stream.scan(
+                  () => "",
+                  (acc, text) => acc + text,
+                ),
+                Stream.map(
+                  (text) =>
+                    parseConnectLinkPrompt(text) ??
+                    // With a credential already in the state dir the CLI prints no prompt and
+                    // the process goes straight on to serve.
+                    (thenServe && isConnectLinkAuthorizedWithoutPrompt(text)
                       ? ("authorized" as const)
-                      : undefined)
-                  );
-                }),
+                      : undefined),
+                ),
                 Stream.filter(
                   (outcome): outcome is ConnectLinkPrompt | "authorized" => outcome !== undefined,
                 ),
@@ -422,17 +399,15 @@ const makeBootstrap = Effect.gen(function* () {
               if (Option.isNone(parsedOption)) {
                 return yield* new DaytonaV2BootstrapError({
                   step: "connect_link",
-                  providerInstanceId,
                   externalId,
-                  detail: `timed out after ${promptTimeoutMs}ms waiting for t3 connect link approval URL`,
+                  reason: "prompt_timeout",
                 });
               }
               if (Option.isNone(parsedOption.value)) {
                 return yield* new DaytonaV2BootstrapError({
                   step: "connect_link",
-                  providerInstanceId,
                   externalId,
-                  detail: "t3 connect link exited before emitting a device-authorization URL",
+                  reason: "exited_before_prompt",
                 });
               }
 
@@ -445,8 +420,8 @@ const makeBootstrap = Effect.gen(function* () {
                   ? cause
                   : new DaytonaV2BootstrapError({
                       step: "connect_link",
-                      providerInstanceId,
                       externalId,
+                      reason: "provider_failure",
                       cause,
                     }),
               ),
@@ -455,11 +430,9 @@ const makeBootstrap = Effect.gen(function* () {
 
           if (thenServe) {
             const createdAtMs = yield* Clock.currentTimeMillis;
-            yield* runLinkStep(
+            yield* mapLinkError(
               encodeStoredLinkPrompt({ createdAtMs, linkProcessId, ...prompt }).pipe(
-                Effect.flatMap((json) =>
-                  sandbox.files.write(linkThenServePromptPath(processInput), json),
-                ),
+                Effect.flatMap((json) => sandbox.files.write(promptPath, json)),
               ),
             );
           }
@@ -474,21 +447,22 @@ const makeBootstrap = Effect.gen(function* () {
         }
         // One call at a time checks, starts and records the process. Without the lock two calls
         // could both find none running, and each would stop the other's.
-        const takeLock = runLinkStep(sandbox.exec(buildT3LinkThenServeLockArgv(processInput))).pipe(
+        const takeLock = mapLinkError(
+          sandbox.exec(buildT3LinkThenServeLockArgv(processInput)),
+        ).pipe(
           Effect.filterOrFail(
             (taken) => taken.exitCode === 0,
             () =>
               new DaytonaV2BootstrapError({
                 step: "connect_link",
-                providerInstanceId,
                 externalId,
-                detail: LINK_LOCK_BUSY_DETAIL,
+                reason: "lock_busy",
               }),
           ),
           Effect.retry({
             times: LINK_LOCK_WAIT_SECONDS,
             schedule: Schedule.spaced(Duration.seconds(1)),
-            while: (error) => error.detail === LINK_LOCK_BUSY_DETAIL,
+            while: (error) => error.reason === "lock_busy",
           }),
         );
         return yield* Effect.acquireUseRelease(
@@ -496,71 +470,13 @@ const makeBootstrap = Effect.gen(function* () {
           () => startLink,
           () =>
             Effect.ignore(
-              runLinkStep(
+              mapLinkError(
                 sandbox.exec(buildT3LinkThenServeLockArgv({ ...processInput, release: true })),
               ),
             ),
         );
       },
     ),
-
-    startT3Server: Effect.fn("DaytonaV2SandboxBootstrap.startT3Server")(function* (input) {
-      const { providerInstanceId, externalId } = input.target;
-      const { sandbox, runtimeContext } = yield* resolveSandboxHandle(input.target);
-      const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({
-        target: input.target,
-        sandbox,
-        runtimeContext,
-        environmentId: input.environmentId,
-        ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
-        ...(input.sharedMountPath === undefined ? {} : { sharedMountPath: input.sharedMountPath }),
-        ...(input.archil === undefined ? {} : { archil: input.archil }),
-        ...(input.archilMountTimeoutMs === undefined
-          ? {}
-          : { archilMountTimeoutMs: input.archilMountTimeoutMs }),
-      });
-
-      const t3ProcessId = yield* Effect.scoped(
-        sandbox
-          .start(
-            buildT3ServerArgv({
-              environmentId: input.environmentId,
-              ...(input.port === undefined ? {} : { port: input.port }),
-              ...(input.localStateRoot === undefined
-                ? {}
-                : { localStateRoot: input.localStateRoot }),
-            }),
-            {
-              env: {
-                ...buildSandboxContainerEnv({
-                  ...input,
-                  sharedMountPath: mountPath,
-                }),
-              },
-            },
-          )
-          .pipe(
-            Effect.map((proc) => proc.id),
-            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-            Effect.mapError(
-              (cause) =>
-                new DaytonaV2BootstrapError({
-                  step: "start_t3",
-                  providerInstanceId,
-                  externalId,
-                  cause,
-                }),
-            ),
-          ),
-      );
-
-      return {
-        environmentId: input.environmentId,
-        externalId,
-        t3ProcessId,
-        archilMounted,
-      };
-    }),
   });
 });
 
@@ -571,7 +487,6 @@ export const layer = Layer.effect(DaytonaV2SandboxBootstrap, makeBootstrap);
  * link-then-serve process. `processEnv` reaches only that process, not the sandbox's own env.
  */
 export const layerProvisioner = (options: {
-  readonly providerInstanceId: string;
   readonly orgId: string;
   readonly relayUrl: string;
   readonly image?: string;
@@ -584,7 +499,6 @@ export const layerProvisioner = (options: {
       return SandboxProvisioner.of({
         createRequest: ({ userId, environmentId }) =>
           buildPlanaDaytonaCreateRequest({
-            providerInstanceId: options.providerInstanceId,
             ownerUserId: userId,
             environmentId,
             orgId: options.orgId,
@@ -592,9 +506,9 @@ export const layerProvisioner = (options: {
             ...(options.image === undefined ? {} : { image: options.image }),
           }),
         startLink: Effect.fn("SandboxProvisioner.startLink")(
-          ({ userId, environmentId, ref, linked }) =>
+          ({ userId, environmentId, externalId, linked }) =>
             bootstrap.bootstrapAndStartLink({
-              target: ref,
+              externalId,
               environmentId,
               orgId: options.orgId,
               relayUrl: options.relayUrl,

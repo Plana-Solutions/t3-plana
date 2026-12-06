@@ -1,31 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useSyncExternalStore } from "react";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type {
+  WorkspaceMcpAppPage,
+  WorkspaceMcpAppSidebarItem,
+  WorkspaceMcpAppsPayload,
+  WorkspaceMcpAppsStatus,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-react";
 
-import { usePrimarySettings } from "../hooks/useSettings";
-import { connectedWorkspaceMcpEndpointAtom } from "./workspaceMcpEnvironment";
-import { subscribeWorkspaceMcpEvents, workspaceMcpFetch } from "./workspaceMcpHttp";
+import { m } from "~/i18n/messages";
 
-export interface WorkspaceMcpAppPage {
-  readonly slug: string;
-  readonly label: string;
-  readonly section: string;
-  readonly icon: string;
-  readonly badge?: string;
-  readonly hasSidebarItems?: boolean;
-  readonly uri: string;
-  readonly mimeType: "text/html;profile=mcp-app";
-  /** The UI resource's `_meta.version`; only a versioned UI is cached and kept alive. */
-  readonly version?: string;
-  readonly uiUrl: string;
-}
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import {
+  workspaceMcpEndpointAtom,
+  workspaceMcpEnvironment,
+  workspaceMcpEnvironmentIdAtom,
+} from "./workspaceMcpEnvironment";
 
-export interface WorkspaceMcpAppSidebarItem {
-  readonly id: string;
-  readonly label: string;
-  readonly subtitle?: string;
-  readonly badge?: string;
-  readonly uri: string;
-}
+export type { WorkspaceMcpAppPage, WorkspaceMcpAppSidebarItem, WorkspaceMcpAppsStatus };
 
 export interface WorkspaceMcpActiveItem {
   readonly appSlug: string;
@@ -34,15 +27,6 @@ export interface WorkspaceMcpActiveItem {
   readonly subtitle?: string;
   readonly badge?: string;
   readonly uri: string;
-}
-
-export interface WorkspaceMcpAppsStatus {
-  readonly configured: boolean;
-  readonly connected: boolean;
-  readonly host: string;
-  readonly discoveredSlugs: ReadonlyArray<string>;
-  readonly lastFetchedAt: number;
-  readonly error?: string;
 }
 
 export interface WorkspaceMcpAppsState {
@@ -83,150 +67,143 @@ const unconfiguredState: WorkspaceMcpAppsState = {
   error: null,
 };
 
-// Shown while the store has not yet followed a changed endpoint, instead of the old endpoint's pages.
-const followingState: WorkspaceMcpAppsState = {
-  ...unconfiguredState,
-  loading: true,
-  loaded: false,
-};
-
-let state: WorkspaceMcpAppsState = unconfiguredState;
-
-const listeners = new Set<() => void>();
-let inFlightFetch: Promise<void> | null = null;
-let latestFetch = 0;
-let eventsSubscribed = false;
-
-function setState(updater: (prev: WorkspaceMcpAppsState) => WorkspaceMcpAppsState) {
-  state = updater(state);
-  for (const listener of listeners) listener();
+interface ManualRefreshState {
+  readonly endpoint: string;
+  readonly payload: WorkspaceMcpAppsPayload | null;
+  readonly error: string | null;
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
+const activeItemAtom = Atom.make<WorkspaceMcpActiveItem | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("web-workspace-mcp-active-item"),
+);
+
+const manualRefreshAtom = Atom.make<ManualRefreshState | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("web-workspace-mcp-manual-refresh"),
+);
+
+const refreshingAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("web-workspace-mcp-refreshing"),
+);
+
+function syncActiveItem(
+  activeItem: WorkspaceMcpActiveItem | null,
+  sidebarItemsBySlug: Readonly<Record<string, ReadonlyArray<WorkspaceMcpAppSidebarItem>>>,
+): WorkspaceMcpActiveItem | null {
+  if (activeItem === null) return null;
+  const updated = (sidebarItemsBySlug[activeItem.appSlug] ?? []).find(
+    (item) => item.id === activeItem.id,
+  );
+  if (!updated) return activeItem;
+  return {
+    appSlug: activeItem.appSlug,
+    id: updated.id,
+    label: updated.label,
+    ...(updated.subtitle ? { subtitle: updated.subtitle } : {}),
+    ...(updated.badge ? { badge: updated.badge } : {}),
+    uri: updated.uri,
   };
 }
 
-export function getWorkspaceMcpAppsSnapshot(): WorkspaceMcpAppsState {
-  return state;
+function errorMessageFromCause(
+  cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"],
+): string {
+  const err = squashAtomCommandFailure({ cause });
+  return err instanceof Error && err.message.trim() !== ""
+    ? err.message
+    : m(msg("Failed to load workspace MCP apps."));
 }
 
-function getSnapshot(): WorkspaceMcpAppsState {
-  return state;
-}
-
-function ensureEventsSubscribed() {
-  if (eventsSubscribed || typeof window === "undefined" || typeof EventSource === "undefined") {
-    return;
+const workspaceMcpAppsStateAtom = Atom.make((get): WorkspaceMcpAppsState => {
+  const environmentId = get(workspaceMcpEnvironmentIdAtom);
+  const endpoint = get(workspaceMcpEndpointAtom);
+  if (environmentId === null || endpoint === "") {
+    return unconfiguredState;
   }
-  eventsSubscribed = true;
-  subscribeWorkspaceMcpEvents(
-    (data) => {
-      try {
-        const parsed = JSON.parse(data) as { type?: string };
-        if (parsed.type === "connected") {
-          setState((prev) => (prev.eventsConnected ? prev : { ...prev, eventsConnected: true }));
-          // Changes made before this stream connected were never announced to it.
-          void fetchWorkspaceMcpApps(true);
-        } else if (parsed.type === "resources_changed") {
-          void fetchWorkspaceMcpApps(true);
-        }
-      } catch {
-        // Ignore malformed SSE payload.
-      }
-    },
-    () => {
-      setState((prev) => (prev.eventsConnected ? { ...prev, eventsConnected: false } : prev));
-    },
-  );
-}
 
-/** Rediscovers when the endpoint setting changes, so a policy update reaches the sidebar live. */
-function followEndpoint(endpoint: string): void {
-  if (state.endpoint === endpoint) return;
-  inFlightFetch = null;
-  setState(() =>
-    endpoint === "" ? unconfiguredState : { ...unconfiguredState, endpoint, loaded: false },
-  );
-  if (endpoint !== "") void fetchWorkspaceMcpApps(true);
-}
+  const pagesResult = get(workspaceMcpEnvironment.pages({ environmentId, input: {} }));
+  const eventsResult = get(workspaceMcpEnvironment.events({ environmentId, input: {} }));
+  const manual = get(manualRefreshAtom);
+  const refreshing = get(refreshingAtom);
+  const activeItem = get(activeItemAtom);
+
+  const queryPayload = AsyncResult.getOrElse(pagesResult, () => null);
+  const manualForEndpoint = manual !== null && manual.endpoint === endpoint ? manual : null;
+  const manualPayload = manualForEndpoint?.payload ?? null;
+  const payload =
+    manualPayload !== null &&
+    (queryPayload === null ||
+      manualPayload.status.lastFetchedAt >= queryPayload.status.lastFetchedAt)
+      ? manualPayload
+      : queryPayload;
+
+  const sidebarItemsBySlug = payload?.sidebarItemsBySlug ?? {};
+  const error =
+    manualForEndpoint?.error ??
+    (AsyncResult.isFailure(pagesResult) ? errorMessageFromCause(pagesResult.cause) : null);
+
+  return {
+    endpoint,
+    loading: refreshing || pagesResult.waiting,
+    loaded: payload !== null || AsyncResult.isFailure(pagesResult) || manualForEndpoint !== null,
+    eventsConnected: AsyncResult.isSuccess(eventsResult),
+    pages: payload?.pages ?? [],
+    sidebarItemsBySlug,
+    status: payload?.status ?? null,
+    activeItem: syncActiveItem(activeItem, sidebarItemsBySlug),
+    error,
+  };
+}).pipe(Atom.withLabel("web-workspace-mcp-apps-state"));
+
+let latestFetch = 0;
 
 export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
-  if (inFlightFetch && !refresh) return inFlightFetch;
-  const endpoint = state.endpoint;
-  // Two refreshes can resolve out of order; only the latest one started may land.
+  const environmentId = appAtomRegistry.get(workspaceMcpEnvironmentIdAtom);
+  const endpoint = appAtomRegistry.get(workspaceMcpEndpointAtom);
+  if (environmentId === null || endpoint === "") return;
+
   const fetchId = ++latestFetch;
-  const isStale = () => fetchId !== latestFetch || state.endpoint !== endpoint;
-  setState((prev) => ({ ...prev, loading: true, error: null }));
-  const req = (async () => {
-    try {
-      const res = await workspaceMcpFetch(
-        `/api/workspace-mcp-apps/pages${refresh ? "?refresh=1" : ""}`,
-        { cache: "no-store" },
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as {
-        pages: Array<WorkspaceMcpAppPage>;
-        sidebarItemsBySlug: Record<string, Array<WorkspaceMcpAppSidebarItem>>;
-        status: WorkspaceMcpAppsStatus;
-      };
-      if (isStale()) return;
-      if (data.status.configured) {
-        ensureEventsSubscribed();
-      }
-      setState((prev) => {
-        let nextActiveItem = prev.activeItem;
-        if (nextActiveItem) {
-          const updated = (data.sidebarItemsBySlug[nextActiveItem.appSlug] ?? []).find(
-            (item) => item.id === nextActiveItem!.id,
-          );
-          if (updated) {
-            nextActiveItem = {
-              appSlug: nextActiveItem.appSlug,
-              id: updated.id,
-              label: updated.label,
-              ...(updated.subtitle ? { subtitle: updated.subtitle } : {}),
-              ...(updated.badge ? { badge: updated.badge } : {}),
-              uri: updated.uri,
-            };
-          }
-        }
-        return {
-          ...prev,
-          loading: false,
-          loaded: true,
-          pages: data.pages,
-          sidebarItemsBySlug: data.sidebarItemsBySlug,
-          status: data.status,
-          activeItem: nextActiveItem,
-          error: null,
-        };
+  const isStale = () =>
+    fetchId !== latestFetch || appAtomRegistry.get(workspaceMcpEndpointAtom) !== endpoint;
+
+  appAtomRegistry.set(refreshingAtom, true);
+  try {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      workspaceMcpEnvironment.listPages,
+      { environmentId, input: { refresh } },
+      { reportFailure: false },
+    );
+    if (isStale()) return;
+    if (result._tag === "Success") {
+      appAtomRegistry.set(manualRefreshAtom, {
+        endpoint,
+        payload: result.value,
+        error: null,
       });
-    } catch (err) {
-      if (isStale()) return;
-      setState((prev) => ({
-        ...prev,
-        loading: false,
-        loaded: true,
-        error: err instanceof Error ? err.message : String(err),
-      }));
+    } else {
+      appAtomRegistry.set(manualRefreshAtom, {
+        endpoint,
+        payload: appAtomRegistry.get(manualRefreshAtom)?.payload ?? null,
+        error: errorMessageFromCause(result.cause),
+      });
     }
-  })().finally(() => {
-    if (inFlightFetch === req) inFlightFetch = null;
-  });
-  inFlightFetch = req;
-  return req;
+  } finally {
+    if (fetchId === latestFetch) {
+      appAtomRegistry.set(refreshingAtom, false);
+    }
+  }
 }
 
 export function setActiveWorkspaceMcpItem(
   appSlug: string,
   item: WorkspaceMcpAppSidebarItem | null,
 ): void {
-  setState((prev) => ({
-    ...prev,
-    activeItem: item
+  appAtomRegistry.set(
+    activeItemAtom,
+    item
       ? {
           appSlug,
           id: item.id,
@@ -236,21 +213,17 @@ export function setActiveWorkspaceMcpItem(
           uri: item.uri,
         }
       : null,
-  }));
+  );
 }
 
 export function clearActiveWorkspaceMcpItem(): void {
-  setState((prev) => ({ ...prev, activeItem: null }));
+  appAtomRegistry.set(activeItemAtom, null);
+}
+
+export function getWorkspaceMcpAppsSnapshot(): WorkspaceMcpAppsState {
+  return appAtomRegistry.get(workspaceMcpAppsStateAtom);
 }
 
 export function useWorkspaceMcpAppsState(): WorkspaceMcpAppsState {
-  const primaryEndpoint = usePrimarySettings((settings) => settings.workspaceMcp.url);
-  // Without a primary, as in the hosted app, the connected environment's setting applies.
-  const connectedEndpoint = useAtomValue(connectedWorkspaceMcpEndpointAtom);
-  const endpoint = primaryEndpoint || connectedEndpoint;
-  const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- points the shared module store at the configured endpoint after commit, since publishing during render warns
-  useEffect(() => followEndpoint(endpoint), [endpoint]);
-  if (endpoint === "") return unconfiguredState;
-  return snap.endpoint === endpoint ? snap : followingState;
+  return useAtomValue(workspaceMcpAppsStateAtom);
 }

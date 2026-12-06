@@ -8766,6 +8766,223 @@
   "3c508acf751e65ff": "Inspelat innehåll efter",
   "d3d4906c67de01ee": "Utforskaren",
   "3a046338454e5d36": "Filer",
+  "a91950b92b6047d6": "Hämtar MCP-appar…",
+  "fda2c19e9167aadd": [
+    "MCP-appen \"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\" hittades inte."
+  ],
+  "46ef75d745c7575e": "Uppdatera appar",
+  "7ea88241c4a366ae": "MCP-app",
+  "24ff6e2760fd26d8": "Synka",
+  "d861cf116a80e790": "Kunde inte kopiera till urklipp",
+  "259708cd33515531": "Kopiera policyn efter att du gett åtkomst till urklipp.",
+  "ef30a8c04e07b220": "Policy Worker URL must use https:// before sending tokens or secrets.",
+  "205fe3f4320e8e18": "Policy Worker URL must use https:// before connecting.",
+  "68e51ebd29fb075d": "Enter an https:// Policy API URL and Admin Token to connect live.",
+  "5f51a5b87cb9f052": "Could not load control plane state",
+  "74ce230437415777": ["Loaded live state for org \"", ["orgId"], "\"."],
+  "133afb3ad00fb18d": ["No policy exists yet for org \"", ["orgId"], "\". Ready to create one."],
+  "3b3f2c94f82abcb9": "Plana Defaults is read-only. Switch to Org or User scope to publish.",
+  "f4bb7ac4c14212b0": "Offline preview mode: copy policy.json or connect an https:// Policy API URL.",
+  "6e34f6d5f71e7db2": [
+    "Load live state for org \"",
+    ["orgId"],
+    "\" and user \"",
+    ["userId"],
+    "\" before publishing so another target's draft is not overwritten."
+  ],
+  "1026bbc4ad680f8f": "Publish failed",
+  "49542667f4c66c93": "Connect the Policy API URL + Admin Token to store encrypted secrets.",
+  "03af1a894c9f660c": [
+    "Reload live state for org \"",
+    ["orgId"],
+    "\" (",
+    ["scope"],
+    ") before modifying secrets."
+  ],
+  "1b17d09dc77d2f96": "Secret save failed",
+  "c41d3c465b9a37b1": ["Stored reference secret \"", ["name"], "\"."],
+  "7fcfc7f98f8e8421": ["Stored encrypted secret \"", ["name"], "\"."],
+  "0dfd441bc8f0d95e": [
+    "Reload live state for org \"",
+    ["orgId"],
+    "\" (",
+    ["scope"],
+    ") before deleting secrets."
+  ],
+  "c6bdd9b61004183b": "Could not remove secret",
+  "199544f0840ae3d5": ["Removed secret \"", ["name"], "\"."],
+  "c8ecfc4806f84084": "Organisationspolicy och inställningar",
+  "9e5a6168453a3ce5": "Kontrollplan",
+  "c767c8cdc5de1eec": "Lokal förhandsvisning",
+  "dd98ef1ac2e6ad5b": "Manage Plana UI surfaces, client defaults/locks, server limits, and encrypted org/user secrets from one schema-validated console.",
+  "47d1026e4451d85b": "Kopierade policy.json",
+  "e24908701675f219": "Kopiera policy.json",
+  "6737a518e4fe5404": "Spara och publicera",
+  "02fb48662f33958f": "Validera utkast",
+  "491c0c817ff59d80": "Fastigheter",
+  "3d005dcd6557ca95": "Sök fastighet",
+  "10339d8cf8ab22f5": "Sök fastighet eller sökväg…",
+  "34d15a98b3730a35": "Sök fastighet…",
+  "7396d44bd1e6a2d7": "Rensa sökning",
+  "cff39bc1fb609322": "Sortera",
+  "bd862e2901e43c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konversation"],
+        "other": [["count"], " konversationer"]
+      }
+    ]
+  ],
+  "f2308757ebc94c9d": "Fastigheter",
+  "8efa1a4113ad01b0": "Välj en fastighet för att arbeta med konversationer och dokument.",
+  "bb1872c1831bcde2": "Lägg till fastighet",
+  "33f017915e6b0ba9": "Inga fastigheter ännu",
+  "7e2b429dfef78d27": "Lägg till en fastighetsmapp för att komma igång med utredningar, dokument och konversationer.",
+  "5a4ac40abfa56aaf": "Senast aktiva",
+  "9a916f6450f0408f": "Namn A–Ö",
+  "c25e84fdb0473b25": [
+    "Inga fastigheter matchar ”",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "3e2e4940c7332c07": "Rensa sökning",
+  "d253c334a4c485bf": "Pågår",
+  "e74a8ad3cc306958": "Inga konversationer",
+  "4a88c6d88276e26d": "Ny konversation",
+  "a85943e01dbc5c99": "Fastighet",
+  "de770505be25f1ff": "Mapp",
+  "f6ffafe86e0af3f8": "Fastighetskonversationer",
+  "0d7c368663b8725b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aktiva"
+  ],
+  "5919c5473346befb": "Senaste konversationer",
+  "01d993272b9310de": "Inga konversationer för den här fastigheten ännu. Skriv i chatten ovan för att börja.",
+  "0f5b427987aa98b9": "Utkast",
+  "3f7427d550712cbb": "Plana, alla fastigheter",
+  "d59fd00f3ef8c4c5": "Byt fastighet",
+  "6d2537bcb225589c": "Konversationer",
+  "2efc7caf51011416": "Inga konversationer ännu",
+  "eec647dc47976650": "Uppdatera appar",
+  "a94f4f487f873c7c": "Utkast",
+  "5a0125dd9241cdec": "Läser in…",
+  "58a56cb3f0905132": "Visa fler",
+  "ace3070cbeb32e31": "Visa färre",
+  "472dded78d0487ee": [
+    "Visa alla (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "b404e7970904e84d": "Alla fastigheter",
+  "29f0824614831f53": "Översikt",
+  "85c2636843f26f67": "Ny konversation",
+  "58bd53673434bd5b": "Appar",
+  "9f90d63bcad3e2a7": "Hantera",
+  "099c53f578c35abb": "Hantera appar",
+  "900ed3683aa8ab0a": "Tillgängliga i arbetsytan",
+  "8a135e63b19b5636": "Inställningar",
+  "e5d2a2ccc15e55d1": "AI-prompt skickad från MCP-app",
+  "25c425225fbb4ce8": "Kunde inte öppna ny konversation",
+  "b99980cbbf74816d": [["app"], "-app"],
+  "7989f0baf0758d24": [
+    "Appen ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " behöver en nyare ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "-server i den här miljön. Uppdatera servern för att använda den."
+  ],
+  "d71d9f0421ae5254": [
+    "Appen ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " lämnade sin sida och stoppades"
+  ],
+  "7dbb08dd4e9673e9": [
+    "Kunde inte läsa in MCP-app: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "65fe71d3032c9a05": [
+    "Läser in MCP-app (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")…"
+  ],
+  "155748297b20cbdd": "Visning av verktygsanrop",
+  "98ae0e2b37ed8358": "Controls how much raw agent tool output appears inside chat threads.",
+  "7ab55be7873a1fe0": "Zen (renast)",
+  "b01193406b313447": "Dölj alla verktygsanrop",
+  "99143ca58211f28b": "Dölj lyckade",
+  "74f2a3cac928b01b": "Visa alla",
+  "4ec3a0047f2af8f6": "Standardspråk",
+  "fabf704c42c500a5": "Interface language applied before a user picks their own locale.",
+  "de94d8d92bd1b3ca": "Svenska (sv)",
+  "844f0e9730f29a3b": "English (en)",
+  "9584cd674cce902a": "Systemspråk",
+  "87de9de7d510c6fe": "Sortering av trådar i sidopanelen",
+  "922cde568ad9ded3": "Default ordering for conversations in Plana and T3 sidebars.",
+  "29d8b88c443dab1f": "Nyligen uppdaterade",
+  "d8b98fb83ce49efb": "Nyligen skapade",
+  "be28117a8a56a863": "Gränssnittets teckensnitt",
+  "b62a05233f036a6c": "Typeface for the interface; users can still pick their own unless locked.",
+  "7fcc4986f43c23d6": "Instrument Sans (Plana)",
+  "2583a33b3bc0f571": "Inter (T3 Code)",
+  "086390aaf8ac8864": "Visa färdigheter i snedstrecksmenyn",
+  "2c6382ed6fb32569": "Include agent skill shortcuts in the composer `/` menu.",
+  "4261fecd889d1c86": "Proaktiva sidopaneler",
+  "267cd552c8b65ecd": "Allow side panels to open automatically when agents produce artifacts.",
+  "e694bc3701d2268d": "Git & pull requests",
+  "76f99c99963d275f": "Developer tools (terminal, diffs, preview)",
+  "7c3d6b081005bb9c": "Model & effort picker",
+  "549d7451e9679e17": "Permission mode selector",
+  "3bfdec9d285b7634": "Workspace details panel",
+  "e1f02cc40286d823": "No ceiling",
+  "0e6bee8e84525ce4": "Supervised (approval required)",
+  "1d90e83ff6260ec8": "Godkänn ändringar automatiskt",
+  "bad8d825cfbc6c4c": "Auto",
+  "782f53e41d8cb118": "Full åtkomst",
+  "cb8274b14a5c7d35": "Policy draft does not match ManagedPolicyDocument schema.",
+  "b885fa0b6ea47668": "Inbyggd",
+  "4b2c7be307fd1ac0": "Plana-standard",
+  "a2757fb742a24773": "Org-standard",
+  "6d9e35f578d63286": "Användare",
+  "4349ead70fe592ae": "Låst av organisationen",
+  "7bf77b4c481e98af": ["Failed to decode ", ["resource"], " response: ", ["detail"]],
+  "411e901893c83401": ["Failed to load ", ["resource"], " (", ["detail"], ")."],
+  "60c73178ca3be0e4": "Policy API URL must use https:// before sending bearer tokens.",
+  "d368a532418e49f4": ["Failed to load org policy (", ["detail"], ")."],
+  "43b2fcefbc7cf26b": ["Saved user overrides for ", ["userId"], ". Clients do not apply them yet."],
+  "8013129a922b7981": ["Published org policy for \"", ["orgId"], "\"."],
+  "c7095e6ea384bddb": "Policy API URL must use https:// before sending secrets.",
+  "567f1c9f4dcc2a08": "Kunde inte läsa in arbetsytans MCP-appar.",
   "76711c22a3f59fcb": "Urklipps-API:t är inte tillgängligt vid kopiering av felrapporten.",
   "7a679c7892b828b7": "Kunde inte kopiera felrapporten till urklipp.",
   "207c38a9d85f6d9a": "Ett oväntat routerfel uppstod.",
@@ -9692,9 +9909,9 @@
   "e2e660429c930759": "Kopiera för chattappar",
   "7b8a7cd89a22d822": "Kopiera som PNG",
   "392217ef284328ee": ["Läs tråden på ", ["label"]],
+  "87a3348166130447": ["Spara ", ["names"], " från ", ["server"], "?"],
   "ef2f7c9e97179446": ["Tillåta ", ["server"], " att köra ", ["tool"], "?"],
   "f068d785016c5b55": ["Skicka det här meddelandet från ", ["server"], "?"],
-  "87a3348166130447": ["Spara ", ["names"], " från ", ["server"], "?"],
   "bdbb9f9945e2b8cf": "Avsluta helskärm",
   "993cd6be4bbfd191": ["Appen ", ["server"]],
   "dfc9e11501adf0a2": [
@@ -9706,27 +9923,6 @@
     " stängdes"
   ],
   "dff97202cbdaec5b": "Visa app",
-  "7989f0baf0758d24": [
-    "Appen ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " behöver en nyare ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "-server i den här miljön. Uppdatera servern för att använda den."
-  ],
-  "d71d9f0421ae5254": [
-    "Appen ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " lämnade sin sida och stoppades"
-  ],
   "453dc3b2f0e25df0": [
     "Det gick inte att läsa in appen ",
     {
@@ -9873,7 +10069,6 @@
   "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Subagentarbete",
   "4740c38b2edd194d": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
-  "5a0125dd9241cdec": "Läser in…",
   "292cccd1075abd6e": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
   "893bb44a7b9c9094": "Uppdatera",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
@@ -11014,11 +11209,9 @@
   "c1a07f59c7c5db2e": "Försök igen eller ta bort misslyckade uppladdningar innan du sparar.",
   "bd992b8d589981a8": "Övervakat",
   "112aa42155af0019": "Fråga före kommandon och filändringar.",
-  "1d90e83ff6260ec8": "Godkänn ändringar automatiskt",
   "3f046b9e4db36b46": "Godkänn ändringar automatiskt, fråga före andra åtgärder.",
   "575aecafdb7dbe30": "Auto",
   "9fcf43f2644e7fe9": "Leverantörer som stöder det godkänner rutinåtgärder; andra frågar fortfarande.",
-  "782f53e41d8cb118": "Full åtkomst",
   "6420d1b544e25bc0": "Tillåt kommandon och ändringar utan att fråga.",
   "f3e628efe079a3fc": [["organization"], " begränsar trådar till ", ["mode"], "."],
   "cbe29abb29b7b6e7": "Miljö och worktree",
@@ -12461,7 +12654,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Vem som helst",
-  "74f2a3cac928b01b": "Visa alla",
   "012b7628608bc604": "Inga matchande projekt.",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Tilldelad",
@@ -12496,7 +12688,6 @@
   "f73cafb0c66c7b0e": "Tilldelade till mig",
   "ad695bcabf50c396": "Öppnade av mig",
   "8da8a448c6efc2b2": "Som nämner mig",
-  "29d8b88c443dab1f": "Nyligen uppdaterade",
   "b09ad1ea73a1d76c": "Nyaste",
   "ee07a37a7d4fa36f": "Nästa sida misslyckades.",
   "2efc3a752cd1f1d3": [
@@ -13436,16 +13627,6 @@
   "3d254f51c3c13c52": "Den här commiten har inga filändringar.",
   "dfe5565a158d0542": "Konversationer som inte finns i den aktuella diffen",
   "4133604b272aa20f": "Konversationer som inte finns i den diff som lästs in hittills",
-  "bd862e2901e43c32": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " konversation"],
-        "other": [["count"], " konversationer"]
-      }
-    ]
-  ],
   "050b22cc7940fd2c": "Ändra storlek på PR-kodfiler",
   "c55f7505a683844c": [
     "Filer i ",
@@ -14088,7 +14269,6 @@
     "”"
   ],
   "335f16c766b675f9": "Värdarna söktes igenom. Prova färre ord eller sök efter nummer, författare eller gren.",
-  "3e2e4940c7332c07": "Rensa sökning",
   "904ba7dd648e09c0": "Alla",
   "497c9e51db9e4bce": "Bara utkast",
   "2d1a5f9429b12bf0": "Dölj utkast",
@@ -18438,7 +18618,6 @@
   "473ea76fac6331f3": "Sökväg i inställningar",
   "57943d12141efe5b": "Förhandsvisning av promptteckensnitt",
   "854fe94fefc3a156": "Förhandsvisning av terminalteckensnitt",
-  "be28117a8a56a863": "Gränssnittets teckensnitt",
   "75824e151ce4baeb": "Promptens teckensnitt",
   "116978c1acb7c03c": "Kodens teckensnitt",
   "4cd47a014ad813a1": "Terminalens teckensnitt",
@@ -18463,7 +18642,6 @@
   "f636a06002e8be68": "Direkt",
   "3f661cf6f276edfa": "Håll ned",
   "555bc7814e684f24": "Dubbeltryck",
-  "99143ca58211f28b": "Dölj lyckade",
   "729aee320c60dae6": "Dölj alla",
   "4163cfa6a394f351": "Zen",
   "85ac30df7483e3fa": "Endast status",
@@ -18521,7 +18699,6 @@
   "7ab7e47220db2448": "Standardläge för filer i diffar",
   "705185649eb930eb": "Blankstegsändringar i diffar",
   "462923364881e9ec": "Öppna panelerna för pull requests och ändringar proaktivt",
-  "086390aaf8ac8864": "Visa färdigheter i snedstrecksmenyn",
   "a8b9148b7c375981": "Inmatningsfält med formaterad text",
   "707775b217e0ff0b": "Kortkommando för att skicka",
   "606a5e428d8689d7": "Beteende för uppföljningar",
@@ -19632,7 +19809,6 @@
   "2c7c50c2fa083703": "Ta bort gamla roterade loggar",
   "9b4cb2120752a649": "Ta bort inaktiva roterade loggfiler efter så här många dagar. Aktuella loggar behålls.",
   "80d58a3fd4e4212a": "Projekt",
-  "de770505be25f1ff": "Mapp",
   "ada7b9a4d96959d2": "Tråd",
   "3c0300c97b7abfeb": [
     {
@@ -20219,7 +20395,6 @@
   "35ed9ff75aeec07f": "Auto använder miljöns GPU om den har en.",
   "8ba0ddb6979fa0a7": "Kunde inte ändra maskinvara för transkribering",
   "b39569de40146057": "Maskinvara för transkribering",
-  "bad8d825cfbc6c4c": "Auto",
   "5c46bffea2df776d": "Vald GPU",
   "41672160686ac197": "Ladda ur modellen",
   "df473787d3255703": "Frigör modellens minne i miljön när den har varit inaktiv.",
@@ -21970,6 +22145,105 @@
   "eeb1387135b7fac1": "Tidsgränsen överskreds i väntan på en autentiserad session efter uppstart.",
   "aee0d3fc14ca731a": "Ange en parkopplingstoken för att fortsätta.",
   "819c3ca502415a0b": "Den lokala miljön är inaktiverad.",
+  "08dcf8fe70b450ac": "Config & Secret Audit Log",
+  "97d382f1072ef882": "No audit events recorded for this organization yet.",
+  "d31d27ffce063731": "Connect the Policy Worker URL above to inspect org audit history.",
+  "47690dd20fdb87b9": "Bearer token",
+  "0a6dc71921cfd095": "Load from control plane",
+  "24d250cf6c2b433a": "Policy Worker URL (infra/plana)",
+  "8673fc7fcca45c39": "Org ID",
+  "3d65c0d8af5c12ef": "Admin Token",
+  "ce89593517e060eb": "Effektiv förhandsvisning",
+  "c01f162be42390cc": "ingen",
+  "87d0b81b60b2e996": "Tillåt telemetri",
+  "d9b20bd1aa31ae59": "Turning off disables product usage telemetry for managed hosts.",
+  "8c6569fc02d21706": "Tillåt T3 Connect",
+  "0305dad15df99032": "Turning off blocks T3 Connect relay tunnels for this org.",
+  "e4c091656b30c4c9": "Tillåt webhook-uppgifter",
+  "1555d672756ef5a0": "Controls whether scheduled tasks and workflows can expose webhooks.",
+  "7ee114d760b5d4cb": "Serverkontrollerade gränser",
+  "42791dfe47f30cd7": "Högsta körningsläge",
+  "bf1aefbaf56c0699": "Caps agent permission mode across every thread in this org.",
+  "6ac9d91070cd08f8": "Gränssnitt & klientinställningar",
+  "11f0882f16c2a8f5": "Server & gränser",
+  "9f4351bf3e7e0159": "Hemligheter (krypterade)",
+  "04d9daa98c5b206e": "Granskningslogg",
+  "4429ad91784cb57a": "Policy scope",
+  "244bcf101155f943": "Preview user ID",
+  "35a80295665b30b9": "Plana-standard",
+  "319bc5dd5fd6c47e": [
+    "Org: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d21a1514f8df9451": [
+    "User: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "61133c1cc844f2f9": ["User Secrets (", ["userId"], ")"],
+  "4c6e41df34b2b3d3": ["Organization Secrets (", ["orgId"], ")"],
+  "adf00fe3f467504d": "Secret name",
+  "6ac8cf2b65ca497a": "Secret storage mode",
+  "00a55e19b840d802": "Encrypted in PlanetScale (AES-GCM)",
+  "e89e69fa67deb289": "External SecretReference (1Password)",
+  "5df3ff22d75d2d30": "Secret value",
+  "80dcfd1903e9220c": "Write-only secret value",
+  "5b7ee54a6fbf1b61": "Secret provider slug",
+  "0235dd8c6a6c04d6": "Secret reference path",
+  "9a8e3b6986f5717d": "Write-only AES-256-GCM encrypted rows in PlanetScale, or external 1Password SecretReferences. Plaintext values are never returned to clients.",
+  "bfb83effa1cb091d": "Encrypted in PlanetScale (AES-GCM)",
+  "f6d17a254007e779": "External SecretReference (1Password)",
+  "f8d50c50354e047c": "Save / Rotate Secret",
+  "5c89383023cdd62c": [
+    "Target or scope changed. Click refresh above to load secrets for",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "ed44fb2ae03c1e4c": "No secrets stored in this scope yet.",
+  "4bfc6008add01d8f": "Connect the Policy Worker URL above to list and rotate encrypted secrets.",
+  "a622e5c6325c0315": [
+    "AES-256-GCM · updated by ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c608bbc4f2cc65d1": "Organisation & skal",
+  "2d3071cc288de79b": "Appskal",
+  "9eed5aa95de6e9ec": "Controls the shell and hidden developer surfaces for this organization.",
+  "b23207edeeca17f1": "Plana",
+  "d7a23f3180ab58dc": "Default T3 Code",
+  "da4322cd004fd20e": "Organisationsnamn",
+  "d3ead39fe8f32567": "Support-URL",
+  "bad9b18878cdc803": "Support URL (optional)",
+  "3f2360696c95afbc": "Organisationstema",
+  "e2cfe53f8edf5a8f": "Build or import the theme in Settings → Appearance, then pick it here. Publishing copies its colors into the policy.",
+  "d8757b7d9059d84f": "Lås tema",
+  "cc6bec468666ef15": "Off: applied once as a default. On: users cannot pick another theme.",
+  "d48835335df2b5a9": ["User overrides (", ["userId"], ")"],
+  "324348c76eda4731": "Hanterade klientinställningar",
+  "ef498b8b8b21321c": ["Reset ", ["field"]],
+  "1c0508a7146d1f35": "Plana",
+  "11ab6f30a4f27230": "Default T3 Code",
+  "4b1863354ac927b2": "Hidden UI surfaces (removes controls, palette items, and shortcuts)",
+  "a87212dee280b4c9": "Ingen",
+  "27445c869e3083c6": "Använd senaste färger",
+  "586b841fa77cfa55": "Stored for this user. Clients do not apply user overrides yet; only the org policy reaches devices.",
+  "ff79a77c1507f246": "Set org defaults (unlocked) or enforce locked values on Web and Desktop. Mobile enforces tool call visibility only.",
+  "60e6b085dcfeb898": "Låst av organisationen",
+  "ee9b21158eecd5b9": "Org-standard",
+  "85fba9e5e4a5e368": "Ärvd",
+  "814aeb3be245e800": "Låst",
+  "affaa9baf4210546": "Standard",
   "79183ccad52902e4": "Terminalinmatning",
   "44d5235a44eca3e1": "Terminalens rullningshistorik",
   "b10c32722fb81062": ["Bild ", ["number"]],

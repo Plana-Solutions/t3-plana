@@ -22,6 +22,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -114,6 +115,7 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  WorkspaceMcpError,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -136,6 +138,7 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
+import * as WorkspaceMcpApps from "./mcpApps/WorkspaceMcpApps.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
@@ -1522,6 +1525,9 @@ export const layerWsRpc = (
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
+      const workspaceMcpApps = Option.getOrUndefined(
+        yield* Effect.serviceOption(WorkspaceMcpApps.WorkspaceMcpApps),
+      );
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -2775,6 +2781,26 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
+        [WS_METHODS.workspaceMcpListPages]: (input) =>
+          workspaceMcpApps
+            ? workspaceMcpApps.listPages(input)
+            : Effect.succeed({
+                pages: [],
+                sidebarItemsBySlug: {},
+                status: {
+                  configured: false,
+                  connected: false,
+                  host: "",
+                  discoveredSlugs: [],
+                  lastFetchedAt: 0,
+                },
+              }),
+        [WS_METHODS.workspaceMcpCallTool]: (input) =>
+          workspaceMcpApps
+            ? workspaceMcpApps.callTool(input)
+            : Effect.fail(new WorkspaceMcpError({ reason: "not-configured" })),
+        [WS_METHODS.workspaceMcpSubscribeEvents]: () =>
+          workspaceMcpApps ? workspaceMcpApps.subscribeEvents : Stream.empty,
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
         [WS_METHODS.providerUploadFeedback]:
@@ -3840,6 +3866,11 @@ export const layerWsRpc = (
                 })),
               );
               const managedPolicyUpdates = managedPolicyChanges.pipe(
+                // Compare against the initial snapshot so SubscriptionRef never emits a redundant
+                // startup event or misses a reload between loadServerConfig and liveUpdates.
+                (updates) => Stream.concat(rpcInitialItems([config.managedPolicy]), updates),
+                Stream.changesWith((previous, next) => Equal.equals(previous, next)),
+                Stream.drop(1),
                 Stream.map((managedPolicy) => ({
                   version: 1 as const,
                   type: "managedPolicyUpdated" as const,
@@ -4016,6 +4047,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const workspaceMcpApps = yield* Effect.serviceOption(WorkspaceMcpApps.WorkspaceMcpApps);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4125,6 +4157,14 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              (layer) =>
+                Option.isSome(workspaceMcpApps)
+                  ? layer.pipe(
+                      Layer.provide(
+                        Layer.succeed(WorkspaceMcpApps.WorkspaceMcpApps, workspaceMcpApps.value),
+                      ),
+                    )
+                  : layer,
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

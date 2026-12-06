@@ -4,11 +4,13 @@ import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { AsyncResult } from "effect/reactivity";
 import { View } from "react-native";
 
+import { useEnvironments } from "../../../../state/environments";
 import { AppText as Text } from "../../../../components/ui/AppText";
 import { ListChoiceRow } from "../../../../components/ui/ListChoiceRow";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../../state/preferences";
 import { useAtomCommand } from "../../../../state/use-atom-command";
 import { SettingsSection } from "../../components/SettingsSection";
+import { findToolCallVisibilityLock, resolveToolCallVisibility } from "./toolCallVisibility";
 
 const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
   readonly value: ToolCallVisibility;
@@ -25,20 +27,31 @@ export function ToolCallsAppearanceSection() {
   const m = useMessages();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
+  const { environments } = useEnvironments();
+  const policies = environments.map((environment) => environment.serverConfig?.managedPolicy);
+  const lock = findToolCallVisibilityLock(policies);
   const selected = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.toolCallVisibility ?? "showAll")
+    ? resolveToolCallVisibility(
+        preferences.value.toolCallVisibility,
+        lock ?? policies.find((policy) => policy !== undefined),
+      )
     : null;
 
   return (
     <View className="gap-3">
-      <SettingsSection title={gt`Tool calls in chat`}>
+      <SettingsSection
+        title={gt`Tool calls in chat`}
+        {...(lock === undefined
+          ? {}
+          : { footer: gt`Managed by ${{ organization: lock.organization }}.` })}
+      >
         {TOOL_CALL_VISIBILITY_OPTIONS.map((option, index) => (
           <ListChoiceRow
             key={option.value}
             label={m(option.label)}
             selected={selected === option.value}
             separated={index > 0}
-            disabled={selected === null}
+            disabled={selected === null || lock !== undefined}
             onPress={() => {
               void savePreferences({ toolCallVisibility: option.value });
             }}

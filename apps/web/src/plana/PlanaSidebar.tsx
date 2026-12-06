@@ -5,10 +5,16 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { isManagedClientSettingPath, type ScopedThreadRef } from "@t3tools/contracts";
+import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
+import {
+  EnvironmentId,
+  ProjectId,
+  isManagedClientSettingPath,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { T, Var, useGT } from "gt-react";
 import {
   AppWindowIcon,
   ArrowLeftIcon,
@@ -27,7 +33,13 @@ import { useShallow } from "zustand/react/shallow";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
-import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { Separator } from "../components/ui/separator";
 import {
   SidebarContent,
@@ -46,6 +58,7 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useVisibleThreadShells } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { globalManagedPolicyAtom } from "../state/server";
 import {
   buildDraftThreadRouteParams,
@@ -89,10 +102,29 @@ function SectionHeader({
 }
 
 const CONVERSATION_ROW_LIMIT = 20;
+const OLDER_SETTLED_PAGE_COUNT = 25;
 
 type SidebarThread = ReturnType<typeof useVisibleThreadShells>[number];
 
-/* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain labels */
+function olderSettledScopesForKeys(
+  projectKeys: ReadonlySet<string>,
+): ReadonlyArray<OlderSettledScope> {
+  const byEnvironment = new Map<EnvironmentId, ProjectId[]>();
+  for (const key of projectKeys) {
+    const separator = key.indexOf(":");
+    if (separator <= 0) continue;
+    const environmentId = EnvironmentId.make(key.slice(0, separator));
+    const projectId = ProjectId.make(key.slice(separator + 1));
+    const list = byEnvironment.get(environmentId) ?? [];
+    list.push(projectId);
+    byEnvironment.set(environmentId, list);
+  }
+  return [...byEnvironment.entries()].map(([environmentId, projectIds]) => ({
+    environmentId,
+    projectIds,
+  }));
+}
+
 function DraftRow({
   draftId,
   active,
@@ -102,15 +134,16 @@ function DraftRow({
   active: boolean;
   onOpen: (draftId: DraftId) => void;
 }): ReactNode {
+  const gt = useGT();
   const prompt = useComposerDraftStore((store) => store.draftsByThreadKey[draftId]?.prompt ?? "");
-  const title = prompt.trim().split("\n")[0] || "Utkast";
+  const title = prompt.trim().split("\n")[0] || gt`Draft`;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton isActive={active} onClick={() => onOpen(draftId)}>
         <SquarePenIcon className="size-4" />
         <span className="flex-1 truncate">{title}</span>
         <Badge size="sm" variant="outline">
-          Utkast
+          <T>Draft</T>
         </Badge>
       </SidebarMenuButton>
     </SidebarMenuItem>
@@ -120,7 +153,9 @@ function DraftRow({
 function ConversationList({
   threads,
   draftIds,
+  project,
   projectCwd,
+  olderScopes,
   pathname,
   emptyLabel,
   onOpenThread,
@@ -128,19 +163,48 @@ function ConversationList({
 }: {
   threads: ReadonlyArray<SidebarThread>;
   draftIds: ReadonlyArray<DraftId>;
+  project: EnvironmentProject | null;
   projectCwd: string | null;
+  olderScopes: ReadonlyArray<OlderSettledScope>;
   pathname: string;
   emptyLabel?: string;
   onOpenThread: (ref: ScopedThreadRef) => void;
   onOpenDraft: (draftId: DraftId) => void;
 }): ReactNode {
   const [expanded, setExpanded] = useState(false);
-  if (threads.length === 0 && draftIds.length === 0) {
+  const [expandedLimit, setExpandedLimit] = useState(
+    CONVERSATION_ROW_LIMIT + OLDER_SETTLED_PAGE_COUNT,
+  );
+  const olderSettledShelf = useOlderSettledShelf({
+    scopes: olderScopes,
+    expanded,
+    visibleCount: expanded ? expandedLimit : 0,
+  });
+  const settledThreads = threads.filter((thread) => thread.settledOverride === "settled");
+  const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
+  useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
+
+  const unloadedOlderCount = olderSettledShelf.unloadedCount(threads);
+  const totalCount = threads.length + unloadedOlderCount;
+
+  if (totalCount === 0 && draftIds.length === 0) {
     return emptyLabel ? (
       <p className="px-2 py-1 text-xs text-muted-foreground">{emptyLabel}</p>
     ) : null;
   }
-  const visibleThreads = expanded ? threads : threads.slice(0, CONVERSATION_ROW_LIMIT);
+
+  const expandedThreads = threads.filter(
+    (thread) => thread.settledOverride !== "settled" || olderSettledShelf.isListed(thread),
+  );
+  const visibleThreads = expanded
+    ? expandedThreads.slice(0, expandedLimit)
+    : threads.slice(0, CONVERSATION_ROW_LIMIT);
+  const hasMoreToShow =
+    expanded &&
+    (expandedThreads.length > visibleThreads.length ||
+      unloadedOlderCount > 0 ||
+      olderSettledShelf.loading);
+
   return (
     <>
       {draftIds.map((draftId) => (
@@ -158,16 +222,44 @@ function ConversationList({
             isActive={isThreadRoutePathname(pathname, ref)}
             key={`${thread.environmentId}:${thread.id}`}
             onOpen={() => onOpenThread(ref)}
+            project={project}
             projectCwd={projectCwd}
             thread={thread}
           />
         );
       })}
-      {threads.length > CONVERSATION_ROW_LIMIT ? (
+      {hasMoreToShow ? (
         <SidebarMenuItem>
-          <SidebarMenuButton onClick={() => setExpanded((value) => !value)}>
+          <SidebarMenuButton
+            disabled={olderSettledShelf.loading}
+            onClick={() => setExpandedLimit((current) => current + OLDER_SETTLED_PAGE_COUNT)}
+          >
             <span className="flex-1 truncate text-muted-foreground">
-              {expanded ? "Visa färre" : `Visa alla (${threads.length})`}
+              {olderSettledShelf.loading ? <T>Loading…</T> : <T>Show more</T>}
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ) : null}
+      {totalCount > CONVERSATION_ROW_LIMIT ? (
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            onClick={() => {
+              if (expanded) {
+                setExpanded(false);
+                setExpandedLimit(CONVERSATION_ROW_LIMIT + OLDER_SETTLED_PAGE_COUNT);
+              } else {
+                setExpanded(true);
+              }
+            }}
+          >
+            <span className="flex-1 truncate text-muted-foreground">
+              {expanded ? (
+                <T>Show fewer</T>
+              ) : (
+                <T>
+                  Show all (<Var>{totalCount}</Var>)
+                </T>
+              )}
             </span>
           </SidebarMenuButton>
         </SidebarMenuItem>
@@ -256,6 +348,7 @@ export function PlanaSidebar(): ReactNode {
   const draftIds = useComposerDraftStore(
     useShallow((store) => populatedDraftIds(store, draftProjectKeys)),
   );
+  const olderScopes = olderSettledScopesForKeys(draftProjectKeys);
 
   const openDraft = (draftId: DraftId) => {
     closeMobileSidebar();
@@ -304,14 +397,15 @@ export function PlanaSidebar(): ReactNode {
           />
         </div>
         <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center md:ml-[var(--workspace-titlebar-content-left)]">
-          <button
-            aria-label="Plana, alla fastigheter"
-            className="flex cursor-pointer items-center rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          <Button
+            aria-label={gt`Plana, all properties`}
             onClick={openPortfolio}
+            size="sm"
             type="button"
+            variant="ghost"
           >
             <PlanaLogo className="h-4 w-auto shrink-0 text-foreground" />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -322,7 +416,9 @@ export function PlanaSidebar(): ReactNode {
               <SidebarMenuItem>
                 <SidebarMenuButton onClick={openPortfolio}>
                   <ArrowLeftIcon className="size-4" />
-                  <span className="flex-1 truncate">Alla fastigheter</span>
+                  <span className="flex-1 truncate">
+                    <T>All properties</T>
+                  </span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
@@ -340,21 +436,23 @@ export function PlanaSidebar(): ReactNode {
               )}
             >
               <SelectTrigger
-                aria-label="Byt fastighet"
+                aria-label={gt`Switch property`}
                 className="w-full"
                 icon={<ChevronsUpDownIcon className="size-4" />}
                 variant="ghost"
               >
-                <span className="grid min-w-0 flex-1">
-                  <span className="truncate text-sm font-medium text-foreground">
-                    {activeProperty.title}
-                  </span>
-                  {devVisible ? (
-                    <span className="truncate text-xs text-muted-foreground">
-                      {activeProperty.workspaceRoot}
+                <SelectValue>
+                  <span className="grid min-w-0 flex-1">
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {activeProperty.title}
                     </span>
-                  ) : null}
-                </span>
+                    {devVisible ? (
+                      <span className="truncate text-xs text-muted-foreground">
+                        {activeProperty.workspaceRoot}
+                      </span>
+                    ) : null}
+                  </span>
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {properties.map((project) => {
@@ -375,7 +473,9 @@ export function PlanaSidebar(): ReactNode {
                   onClick={() => openPropertyOverview(activeProperty)}
                 >
                   <LayoutDashboardIcon className="size-4" />
-                  <span className="flex-1 truncate">Översikt</span>
+                  <span className="flex-1 truncate">
+                    <T>Overview</T>
+                  </span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
@@ -387,15 +487,21 @@ export function PlanaSidebar(): ReactNode {
 
           <SidebarContent>
             <SidebarGroup>
-              <SectionHeader addLabel="Nytt samtal" onAdd={startNewPropertyThread} title="Samtal" />
+              <SectionHeader
+                addLabel={gt`New conversation`}
+                onAdd={startNewPropertyThread}
+                title={gt`Conversations`}
+              />
               <SidebarMenu>
                 <ConversationList
                   draftIds={draftIds}
-                  emptyLabel="Inga samtal ännu"
+                  emptyLabel={gt`No conversations yet`}
                   key={activePropertyKey}
+                  olderScopes={olderScopes}
                   onOpenDraft={openDraft}
                   onOpenThread={openThread}
                   pathname={pathname}
+                  project={activeProperty}
                   projectCwd={activeProperty.workspaceRoot}
                   threads={propertyThreads}
                 />
@@ -410,7 +516,9 @@ export function PlanaSidebar(): ReactNode {
               <SidebarMenuItem>
                 <SidebarMenuButton isActive={isPortfolioHome} onClick={openPortfolio}>
                   <Building2Icon className="size-4" />
-                  <span className="flex-1 truncate">Fastigheter</span>
+                  <span className="flex-1 truncate">
+                    <T>Properties</T>
+                  </span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               {scratchTargetEnvironmentId !== null ? (
@@ -420,7 +528,9 @@ export function PlanaSidebar(): ReactNode {
                     onClick={startGeneralConversation}
                   >
                     <SquarePenIcon className="size-4" />
-                    <span className="flex-1 truncate">Ny konversation</span>
+                    <span className="flex-1 truncate">
+                      <T>New conversation</T>
+                    </span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ) : null}
@@ -435,25 +545,27 @@ export function PlanaSidebar(): ReactNode {
             {mcpApps.pages.length > 0 ? (
               <SidebarGroup>
                 <div className="flex items-center justify-between px-2 py-1">
-                  <h2 className="text-xs font-medium text-muted-foreground">Appar</h2>
+                  <h2 className="text-xs font-medium text-muted-foreground">
+                    <T>Apps</T>
+                  </h2>
                   <Popover>
                     <PopoverTrigger render={<Button size="xs" type="button" variant="ghost" />}>
                       <SlidersHorizontalIcon className="size-3" />
-                      Hantera
+                      <T>Manage</T>
                     </PopoverTrigger>
                     <PopoverPopup align="start" side="right" width="md" padding="compact">
                       <div className="flex flex-col gap-2">
                         <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
                           <div>
                             <div className="text-xs font-semibold text-foreground">
-                              Hantera appar (MCP-Apps)
+                              <T>Manage apps</T>
                             </div>
                             <div className="text-2xs text-muted-foreground">
-                              Upptäckta via MCP <code>resources/list</code> (SEP-1865)
+                              <T>Available in this workspace</T>
                             </div>
                           </div>
                           <Button
-                            aria-label="Uppdatera appar"
+                            aria-label={gt`Refresh apps`}
                             onClick={() => void fetchWorkspaceMcpApps(true)}
                             size="icon-xs"
                             type="button"
@@ -563,7 +675,7 @@ export function PlanaSidebar(): ReactNode {
 
             {properties.length > 0 ? (
               <SidebarGroup>
-                <SectionHeader title="Fastigheter" />
+                <SectionHeader title={gt`Properties`} />
                 <SidebarMenu>
                   {properties.map((project) => {
                     const key = scopedProjectKey(
@@ -586,16 +698,18 @@ export function PlanaSidebar(): ReactNode {
               <SidebarGroup>
                 <SectionHeader
                   {...(scratchTargetEnvironmentId !== null
-                    ? { addLabel: "Ny konversation", onAdd: startGeneralConversation }
+                    ? { addLabel: gt`New conversation`, onAdd: startGeneralConversation }
                     : {})}
-                  title="Konversationer"
+                  title={gt`Conversations`}
                 />
                 <SidebarMenu>
                   <ConversationList
                     draftIds={draftIds}
+                    olderScopes={olderScopes}
                     onOpenDraft={openDraft}
                     onOpenThread={openThread}
                     pathname={pathname}
+                    project={null}
                     projectCwd={null}
                     threads={generalThreads}
                   />
@@ -615,7 +729,9 @@ export function PlanaSidebar(): ReactNode {
               render={<Link to="/settings/general" />}
             >
               <SettingsIcon className="size-4" />
-              <span>Inställningar</span>
+              <span>
+                <T>Settings</T>
+              </span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -623,4 +739,3 @@ export function PlanaSidebar(): ReactNode {
     </>
   );
 }
-/* oxlint-enable t3code/no-untranslated-copy */

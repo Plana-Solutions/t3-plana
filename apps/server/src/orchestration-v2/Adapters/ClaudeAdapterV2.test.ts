@@ -77,6 +77,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import { Tool } from "effect/ai";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
@@ -89,6 +90,8 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
+import * as BraintrustTracing from "../../braintrust/BraintrustTracing.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -28616,6 +28619,125 @@ describe("ClaudeAdapterV2 query message stream", () => {
       // The raw async generator's return() queues behind its pending read and deadlocks scope close.
       yield* Scope.close(scope, Exit.void);
       assert.isTrue(closed);
+    }),
+  );
+});
+
+describe("ClaudeAdapterV2 Braintrust tracing environment", () => {
+  const captureTurnEnv = (hostEnv: NodeJS.ProcessEnv) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const capturedEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+        const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
+          {
+            instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+            displayName: undefined,
+            environment: [],
+            enabled: true,
+            config: DEFAULT_CLAUDE_SETTINGS,
+          },
+          {},
+        ).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              BraintrustTracing.layer.pipe(
+                Layer.provide(ManagedPolicy.layerTest(undefined)),
+                Layer.provide(
+                  Layer.succeed(
+                    ChildProcessSpawner.ChildProcessSpawner,
+                    ChildProcessSpawner.make(() => Effect.die("unused")),
+                  ),
+                ),
+              ),
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-claude-bt-env-" }),
+              Layer.succeed(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, {
+                allocateSessionId: Effect.succeed("native-thread-claude-bt-env"),
+                open: (input) =>
+                  Effect.sync(() => {
+                    capturedEnvs.push(input.options.env);
+                    return {
+                      messages: Stream.never,
+                      offer: () => Effect.void,
+                      setModel: () => Effect.void,
+                      applyFlagSettings: () => Effect.void,
+                      setPermissionMode: () => Effect.void,
+                      renameSession: () => Effect.void,
+                      backgroundTasks: () => Effect.succeed(false),
+                      mcpServerStatus: Effect.succeed([]),
+                      readMcpResource: () => Effect.die("unexpected"),
+                      callMcpTool: () => Effect.die("unexpected"),
+                      mcpAuthenticate: () => Effect.die("unexpected"),
+                      mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected"),
+                      reconnectMcpServer: () => Effect.die("unexpected"),
+                      listPermissionRules: Effect.die("unexpected"),
+                      stopTask: () => Effect.void,
+                      interrupt: Effect.void,
+                      close: Effect.void,
+                    };
+                  }),
+                forkSession: () => Effect.die("unused"),
+                subagentLaunchToolUseId: () => Effect.succeed(null),
+                subagentModel: () => Effect.succeed(null),
+                assertComplete: Effect.void,
+              }),
+            ).pipe(Layer.provideMerge(Layer.succeed(HostProcess.Environment, hostEnv))),
+          ),
+        );
+        const threadId = ThreadId.make("thread-claude-bt-env");
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-claude-bt-env"),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        yield* runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId,
+            providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-bt-env"),
+            text: "hello",
+            attachments: [],
+          }),
+        );
+        return capturedEnvs[0];
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            ProviderInstallationGate.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+  it.effect("applies EU BRAINTRUST_API_URL default and strips keys when tracing is disabled", () =>
+    Effect.gen(function* () {
+      const enabledEnv = yield* captureTurnEnv({
+        PATH: "/usr/bin",
+        BRAINTRUST_API_KEY: "sk-bt-claude",
+        BRAINTRUST_PROJECT: "plana-dev",
+      });
+      assert.equal(enabledEnv?.BRAINTRUST_API_KEY, "sk-bt-claude");
+      assert.equal(enabledEnv?.BRAINTRUST_API_URL, "https://api-eu.braintrust.dev");
+
+      const disabledEnv = yield* captureTurnEnv({
+        PATH: "/usr/bin",
+        BRAINTRUST_API_KEY: "sk-bt-claude",
+        BRAINTRUST_API_URL: "https://old.example.com",
+        BRAINTRUST_PROJECT: "plana-dev",
+        T3CODE_BRAINTRUST_TRACING: "false",
+      });
+      assert.isUndefined(disabledEnv?.BRAINTRUST_API_KEY);
+      assert.isUndefined(disabledEnv?.BRAINTRUST_API_URL);
     }),
   );
 });

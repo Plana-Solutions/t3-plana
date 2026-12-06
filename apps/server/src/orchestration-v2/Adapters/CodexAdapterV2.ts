@@ -126,6 +126,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as BraintrustTracing from "../../braintrust/BraintrustTracing.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -2181,6 +2182,10 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const hostEnvironment = yield* HostProcess.Environment;
+  const braintrustTracing = yield* Effect.serviceOption(BraintrustTracing.BraintrustTracing);
+  const baseHostEnvironment = Option.isSome(braintrustTracing)
+    ? braintrustTracing.value.applyProviderEnvironment(CODEX_PROVIDER, hostEnvironment)
+    : hostEnvironment;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const serverConfig = yield* ServerConfig;
@@ -2209,7 +2214,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   return yield* makeCodexAdapterV2({
     instanceId,
     settings,
-    environment: yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+    environment: yield* mergeProviderInstanceEnvironment(environment, baseHostEnvironment),
     clientFactory,
     digest,
     fileSystem,

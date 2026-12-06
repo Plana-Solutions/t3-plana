@@ -2,143 +2,85 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import {
-  SandboxCreateRequest,
-  SandboxCreateResponse,
-  SandboxProviderRef,
-  SandboxStatusResponse,
-  SandboxWakeRequest,
-  SandboxWakeResponse,
+  EnvironmentWakeResult,
+  EnvironmentWakeRpcError,
+  EnvironmentWakeTarget,
+  SandboxEnsureRequest,
+  SandboxEnsureResult,
+  SandboxEnsureRpcError,
 } from "./sandbox.ts";
 
-const decodeRef = Schema.decodeUnknownExit(SandboxProviderRef);
-const decodeCreateRequest = Schema.decodeUnknownExit(SandboxCreateRequest);
-const decodeCreateResponse = Schema.decodeUnknownExit(SandboxCreateResponse);
-const decodeStatusResponse = Schema.decodeUnknownExit(SandboxStatusResponse);
-const decodeWakeRequest = Schema.decodeUnknownExit(SandboxWakeRequest);
-const decodeWakeResponse = Schema.decodeUnknownExit(SandboxWakeResponse);
-
-const validRef = {
-  providerKind: "daytona_v2",
-  providerInstanceId: "org_acme_project",
-  externalId: "sbx_01",
-} as const;
-
-const validCapabilities = {
-  supportsPause: true,
-  supportsResume: true,
-  supportsPersistentStorage: true,
-  supportsPrivateNetworking: true,
-} as const;
+const decodeWakeTarget = Schema.decodeUnknownExit(EnvironmentWakeTarget);
+const decodeWakeResult = Schema.decodeUnknownExit(EnvironmentWakeResult);
+const decodeWakeError = Schema.decodeUnknownExit(EnvironmentWakeRpcError);
+const decodeEnsureRequest = Schema.decodeUnknownExit(SandboxEnsureRequest);
+const decodeEnsureResult = Schema.decodeUnknownExit(SandboxEnsureResult);
+const decodeEnsureError = Schema.decodeUnknownExit(SandboxEnsureRpcError);
 
 describe("sandbox contracts", () => {
-  it("decodes scoped provider references and rejects blank or unknown provider fields", () => {
-    const decoded = decodeRef({
-      providerKind: "daytona_v2",
-      providerInstanceId: "  org_acme  ",
-      externalId: "  sbx_01  ",
+  it("validates environment wake targets and outcomes", () => {
+    const target = decodeWakeTarget({ userId: " user_1 ", environmentId: " env_sandbox_1 " });
+    expect(target._tag).toBe("Success");
+    if (target._tag === "Success") {
+      expect(target.value).toEqual({ userId: "user_1", environmentId: "env_sandbox_1" });
+    }
+    expect(decodeWakeTarget({ userId: " ", environmentId: "env_1" })._tag).toBe("Failure");
+    expect(decodeWakeTarget({ userId: "user_1", environmentId: "" })._tag).toBe("Failure");
+
+    expect(decodeWakeResult({ outcome: "noop" })._tag).toBe("Success");
+    expect(decodeWakeResult({ outcome: "already_running" })._tag).toBe("Success");
+    expect(decodeWakeResult({ outcome: "woken" })._tag).toBe("Success");
+    expect(decodeWakeResult({ outcome: "unknown" })._tag).toBe("Failure");
+  });
+
+  it("validates sandbox ensure requests and result variants", () => {
+    expect(decodeEnsureRequest({ userId: "user_1", linked: false })._tag).toBe("Success");
+    expect(decodeEnsureRequest({ userId: " ", linked: true })._tag).toBe("Failure");
+
+    expect(decodeEnsureResult({ status: "unavailable" })._tag).toBe("Success");
+    expect(decodeEnsureResult({ status: "ready", environmentId: "env_1" })._tag).toBe("Success");
+    expect(decodeEnsureResult({ status: "starting", environmentId: "env_1" })._tag).toBe("Success");
+    expect(
+      decodeEnsureResult({
+        status: "needs_approval",
+        environmentId: "env_1",
+        verificationUri: "https://accounts.clerk.dev/oauth/device?user_code=ABCD-EFGH",
+        userCode: "ABCD-EFGH",
+      })._tag,
+    ).toBe("Success");
+    expect(
+      decodeEnsureResult({
+        status: "needs_approval",
+        environmentId: "env_1",
+        verificationUri: "https://accounts.clerk.dev/oauth/device",
+        userCode: " ",
+      })._tag,
+    ).toBe("Failure");
+  });
+
+  it("derives RPC error messages from bounded fields without exposing optional legacy detail", () => {
+    const wakeError = decodeWakeError({
+      _tag: "EnvironmentWakeRpcError",
+      environmentId: "env_1",
+      reason: "wake_timed_out",
+      detail: "sensitive upstream message",
     });
-    expect(decoded._tag).toBe("Success");
-    if (decoded._tag === "Success") {
-      expect(decoded.value).toEqual({
-        providerKind: "daytona_v2",
-        providerInstanceId: "org_acme",
-        externalId: "sbx_01",
-      });
+    expect(wakeError._tag).toBe("Success");
+    if (wakeError._tag === "Success") {
+      expect(wakeError.value.message).toBe("Environment 'env_1' wake failed: wake_timed_out");
     }
 
-    expect(decodeRef({ ...validRef, providerKind: "unknown_provider" })._tag).toBe("Failure");
-    expect(decodeRef({ ...validRef, providerInstanceId: "   " })._tag).toBe("Failure");
-    expect(decodeRef({ ...validRef, externalId: "" })._tag).toBe("Failure");
-  });
-
-  it("validates create requests with optional mounts, region, and positive idle timeouts", () => {
-    const valid = decodeCreateRequest({
-      environmentId: "env_sandbox_1",
-      providerKind: "daytona_v2",
-      providerInstanceId: "org_acme_project",
-      region: "us-east-ash-1",
-      persistent: true,
-      idleTimeoutSeconds: 300,
-      storageMounts: [{ mountPath: "/mnt/plana" }],
-      env: { T3_HOST: "127.0.0.1" },
-      labels: { org: "acme" },
+    const ensureError = decodeEnsureError({
+      _tag: "SandboxEnsureRpcError",
+      environmentId: "env_1",
+      reason: "create_failed",
+      detail: "quota exceeded for org",
     });
-    expect(valid._tag).toBe("Success");
-
-    expect(
-      decodeCreateRequest({
-        environmentId: "env_sandbox_1",
-        providerKind: "daytona_v2",
-        providerInstanceId: "org_acme_project",
-        idleTimeoutSeconds: 0,
-      })._tag,
-    ).toBe("Failure");
-
-    expect(
-      decodeCreateRequest({
-        environmentId: "   ",
-        providerKind: "daytona_v2",
-        providerInstanceId: "org_acme_project",
-      })._tag,
-    ).toBe("Failure");
-  });
-
-  it("validates create, status, and wake payloads", () => {
-    expect(
-      decodeCreateResponse({
-        environmentId: "env_sandbox_1",
-        ref: validRef,
-        state: "creating",
-        capabilities: validCapabilities,
-        createdAt: "2026-12-03T12:00:00.000Z",
-        region: "us-east-ash-1",
-      })._tag,
-    ).toBe("Success");
-
-    expect(
-      decodeStatusResponse({
-        environmentId: "env_sandbox_1",
-        ref: validRef,
-        state: "paused",
-        capabilities: validCapabilities,
-        updatedAt: "2026-12-03T12:05:00.000Z",
-      })._tag,
-    ).toBe("Success");
-
-    expect(
-      decodeStatusResponse({
-        environmentId: "env_sandbox_1",
-        ref: validRef,
-        state: "hibernating",
-        capabilities: validCapabilities,
-        updatedAt: "2026-12-03T12:05:00.000Z",
-      })._tag,
-    ).toBe("Failure");
-
-    expect(
-      decodeWakeRequest({
-        environmentId: "env_sandbox_1",
-        ref: validRef,
-        timeoutMs: 5_000,
-      })._tag,
-    ).toBe("Success");
-
-    expect(
-      decodeWakeRequest({
-        environmentId: "env_sandbox_1",
-        ref: validRef,
-        timeoutMs: -1,
-      })._tag,
-    ).toBe("Failure");
-
-    expect(
-      decodeWakeResponse({
-        environmentId: "env_sandbox_1",
-        ref: validRef,
-        state: "running",
-        outcome: "woken",
-        wokeAt: "2026-12-03T12:06:00.000Z",
-      })._tag,
-    ).toBe("Success");
+    expect(ensureError._tag).toBe("Success");
+    if (ensureError._tag === "Success") {
+      expect(ensureError.value.message).toBe(
+        "Sandbox for environment 'env_1' could not be ensured: create_failed",
+      );
+    }
   });
 });

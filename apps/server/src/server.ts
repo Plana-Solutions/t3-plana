@@ -199,6 +199,8 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
+import * as WorkspaceMcpApps from "./mcpApps/WorkspaceMcpApps.ts";
+import * as WorkspaceMcpClient from "./mcpApps/WorkspaceMcpClient.ts";
 import * as WorkspaceMcpAppsHttp from "./mcpApps/workspaceMcpAppsHttp.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
@@ -1002,6 +1004,12 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
+  Layer.provide(
+    WorkspaceMcpApps.layer.pipe(
+      Layer.provide(WorkspaceMcpClient.layer),
+      Layer.provide(SecretResolver.layer),
+    ),
+  ),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),

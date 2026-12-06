@@ -181,6 +181,7 @@ export function AppearanceSettingsPanel() {
             setThemeHalf={setThemeHalf}
             theme={theme}
             themeHalves={themeHalves}
+            locked={policyTheme?.locked === true}
             onImportOpenChange={setIsImportThemeOpen}
           />
         </div>

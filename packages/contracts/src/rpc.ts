@@ -16,6 +16,11 @@ import {
   McpAppToolInfo,
   McpAppToolInfoInput,
   McpAppUpdateModelContextInput,
+  WorkspaceMcpAppsPayload,
+  WorkspaceMcpCallToolInput,
+  WorkspaceMcpError,
+  WorkspaceMcpEvent,
+  WorkspaceMcpListPagesInput,
 } from "./mcpApps.ts";
 import {
   PeerLink,
@@ -537,6 +542,9 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
+  workspaceMcpListPages: "workspaceMcp.listPages",
+  workspaceMcpCallTool: "workspaceMcp.callTool",
+  workspaceMcpSubscribeEvents: "workspaceMcp.subscribeEvents",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -1920,6 +1928,25 @@ const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkspaceMcpListPagesRpc = Rpc.make(WS_METHODS.workspaceMcpListPages, {
+  payload: WorkspaceMcpListPagesInput,
+  success: WorkspaceMcpAppsPayload,
+  error: Schema.Union([WorkspaceMcpError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkspaceMcpCallToolRpc = Rpc.make(WS_METHODS.workspaceMcpCallTool, {
+  payload: WorkspaceMcpCallToolInput,
+  success: McpAppCallToolResult,
+  error: Schema.Union([WorkspaceMcpError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkspaceMcpSubscribeEventsRpc = Rpc.make(WS_METHODS.workspaceMcpSubscribeEvents, {
+  payload: Schema.Struct({}),
+  success: WorkspaceMcpEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
   success: ProviderUploadFeedbackResult,
@@ -2795,6 +2822,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
   WsMcpAppsUpdateModelContextRpc,
+  WsWorkspaceMcpListPagesRpc,
+  WsWorkspaceMcpCallToolRpc,
+  WsWorkspaceMcpSubscribeEventsRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,

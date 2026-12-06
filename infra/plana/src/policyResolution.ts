@@ -2,40 +2,62 @@ import {
   ClientSettingsSchema,
   DEFAULT_CLIENT_SETTINGS,
   ManagedPolicyDocument,
-  PLANA_DEFAULT_CLIENT_SETTINGS,
-  PLANA_DEFAULT_HIDDEN_SURFACES,
-  applyManagedClientSettings,
   effectiveHiddenSurfaces,
-  validateManagedClientSettings,
-  validateManagedServerSettings,
   type ClientSettings,
   type ClientSettingsPatch,
-  type ManagedPolicySetting,
   type UiShell,
   type UiSurface,
 } from "@t3tools/contracts";
+import {
+  resolveManagedClientSettingsWithOrigins,
+  validateManagedClientSettings,
+  validateManagedServerSettings,
+} from "@t3tools/shared/managedPolicy";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 export class PolicyValidationError extends Schema.TaggedError<PolicyValidationError>()(
   "PolicyValidationError",
   {
-    message: Schema.String,
+    target: Schema.Literals([
+      "policy-document",
+      "server-settings",
+      "client-settings",
+      "user-settings",
+      "secret-name",
+    ]),
+    key: Schema.optionalKey(Schema.String),
+    reason: Schema.optionalKey(Schema.String),
   },
-) {}
+) {
+  override get message(): string {
+    switch (this.target) {
+      case "policy-document":
+        return this.reason
+          ? `Invalid ManagedPolicyDocument: ${this.reason}`
+          : "Invalid ManagedPolicyDocument.";
+      case "server-settings":
+      case "client-settings":
+        return this.reason ?? `Invalid ${this.target}.`;
+      case "user-settings":
+        if (this.key !== undefined) {
+          return `Unknown user client setting "${this.key}".`;
+        }
+        return this.reason ?? "One or more user client settings have an invalid value.";
+      case "secret-name":
+        return `Invalid secret name "${this.key ?? ""}". Use letters, numbers, _, ., or -.`;
+    }
+  }
+}
 
 const decodePolicyStrictExit = Schema.decodeUnknownExit(ManagedPolicyDocument, {
   onExcessProperty: "error",
 });
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeClientSettingsExit = Schema.decodeUnknownExit(ClientSettingsSchema);
-
-export { PLANA_DEFAULT_CLIENT_SETTINGS, PLANA_DEFAULT_HIDDEN_SURFACES };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Strictly validate an org `ManagedPolicyDocument` using the exact shared contracts validators. */
 export const validateOrgPolicyDocument = Effect.fn("PolicyResolution.validateOrgPolicyDocument")(
@@ -47,7 +69,8 @@ export const validateOrgPolicyDocument = Effect.fn("PolicyResolution.validateOrg
         ? err.message.replace(/\s*\n\s*/g, " ")
         : String(err);
       return yield* new PolicyValidationError({
-        message: `Invalid ManagedPolicyDocument: ${detail}`,
+        target: "policy-document",
+        reason: detail,
       });
     }
     const document = decoded.value;
@@ -56,11 +79,17 @@ export const validateOrgPolicyDocument = Effect.fn("PolicyResolution.validateOrg
       document.limits?.maxRuntimeMode,
     );
     if (serverValidation._tag === "Invalid") {
-      return yield* new PolicyValidationError({ message: serverValidation.reason });
+      return yield* new PolicyValidationError({
+        target: "server-settings",
+        reason: serverValidation.reason,
+      });
     }
     const clientValidation = validateManagedClientSettings(document.clientSettings ?? {});
     if (clientValidation._tag === "Invalid") {
-      return yield* new PolicyValidationError({ message: clientValidation.reason });
+      return yield* new PolicyValidationError({
+        target: "client-settings",
+        reason: clientValidation.reason,
+      });
     }
     return document;
   },
@@ -70,15 +99,17 @@ export const validateOrgPolicyDocument = Effect.fn("PolicyResolution.validateOrg
 export const validateUserClientSettingsPatch = Effect.fn(
   "PolicyResolution.validateUserClientSettingsPatch",
 )(function* (raw: unknown) {
-  if (!isRecord(raw)) {
+  if (!Predicate.isObject(raw)) {
     return yield* new PolicyValidationError({
-      message: "User settings payload must be a JSON object.",
+      target: "user-settings",
+      reason: "User settings payload must be a JSON object.",
     });
   }
   for (const key of Object.keys(raw)) {
     if (!Object.hasOwn(ClientSettingsSchema.fields, key)) {
       return yield* new PolicyValidationError({
-        message: `Unknown user client setting "${key}".`,
+        target: "user-settings",
+        key,
       });
     }
   }
@@ -86,7 +117,8 @@ export const validateUserClientSettingsPatch = Effect.fn(
   const decoded = decodeClientSettingsExit(merged);
   if (Exit.isFailure(decoded)) {
     return yield* new PolicyValidationError({
-      message: "One or more user client settings have an invalid value.",
+      target: "user-settings",
+      reason: "One or more user client settings have an invalid value.",
     });
   }
   const values: Record<string, unknown> = decoded.value;
@@ -132,7 +164,7 @@ export function resolveEffectiveUserConfig(input: {
     ...DEFAULT_CLIENT_SETTINGS,
     ...userEntries,
   };
-  const resolved = applyManagedClientSettings({
+  const { settings: resolved, origins: sharedOrigins } = resolveManagedClientSettingsWithOrigins({
     persisted,
     persistedKeys,
     policy: input.orgPolicy?.clientSettings
@@ -141,32 +173,13 @@ export function resolveEffectiveUserConfig(input: {
     shell,
   });
 
-  const encodedResolved = encodeClientSettings(resolved) as Record<string, unknown>;
-  const orgEntries: Readonly<Record<string, ManagedPolicySetting>> =
-    input.orgPolicy?.clientSettings ?? {};
   const origins: Record<string, ResolvedField> = {};
-
-  for (const [key, value] of Object.entries(encodedResolved)) {
-    const matchingOrgEntries = Object.entries(orgEntries).filter(
-      ([path]) => path === key || path.startsWith(`${key}.`),
-    );
-    const hasLockedOrgEntry = matchingOrgEntries.some(([, entry]) => entry.locked);
-    const hasOrgEntry = matchingOrgEntries.length > 0;
-    const hasUser = Object.hasOwn(userEntries, key);
-    const hasPlanaDefault = shell === "plana" && Object.hasOwn(PLANA_DEFAULT_CLIENT_SETTINGS, key);
-    let origin: SettingOrigin = "builtin";
-    let locked = false;
-    if (hasLockedOrgEntry) {
-      origin = "org_locked";
-      locked = true;
-    } else if (hasUser) {
-      origin = "user";
-    } else if (hasOrgEntry) {
-      origin = "org_default";
-    } else if (hasPlanaDefault) {
-      origin = "plana_default";
-    }
-    origins[key] = { value, origin, locked };
+  for (const [key, entry] of Object.entries(sharedOrigins)) {
+    origins[key] = {
+      value: entry.value,
+      origin: entry.origin === "org_lock" ? "org_locked" : entry.origin,
+      locked: entry.locked,
+    };
   }
 
   return {

@@ -26,6 +26,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import {
+  sandboxSetupCardStream,
+  type SandboxSetupCard,
+} from "../components/HostedEmptyState.logic";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
@@ -81,7 +85,7 @@ export const unlinkManagedRelayT3ChatCommand = createRuntimeCommand(managedRelay
 });
 
 /** Creates or wakes the signed-in account's cloud workspace; polled while it awaits approval. */
-export const ensureManagedRelaySandboxCommand = createRuntimeCommand(managedRelayAtomRuntime, {
+const ensureManagedRelaySandboxCommand = createRuntimeCommand(managedRelayAtomRuntime, {
   label: "web:managed-relay:ensure-sandbox",
   // Its own queue: a first call can take a minute and must not hold up the account's other changes.
   scheduler: createAtomCommandScheduler(),
@@ -89,6 +93,30 @@ export const ensureManagedRelaySandboxCommand = createRuntimeCommand(managedRela
   execute: (input: { readonly accountId: string }, registry) =>
     ensureManagedRelaySandbox(registry, input),
 });
+
+const EMPTY_SANDBOX_SETUP_CARD_ATOM = Atom.make(
+  AsyncResult.success<SandboxSetupCard | null>(null),
+).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:sandbox-setup-card:null"));
+
+const sandboxSetupCardFamily = Atom.family((accountId: string) =>
+  managedRelayAtomRuntime
+    .atom(
+      (get) =>
+        sandboxSetupCardStream(() =>
+          ensureManagedRelaySandboxCommand.run(get.registry, { accountId }),
+        ),
+      { initialValue: null },
+    )
+    .pipe(Atom.withLabel(`managed-relay:web:sandbox-setup-card:${accountId}`)),
+);
+
+/** Polls the signed-in account's cloud workspace setup while the caller is mounted. */
+export function useSandboxSetupCard(): SandboxSetupCard | null {
+  const session = useAtomValue(managedRelaySessionAtom);
+  const accountId = session?.accountId ?? null;
+  const atom = accountId ? sandboxSetupCardFamily(accountId) : EMPTY_SANDBOX_SETUP_CARD_ATOM;
+  return AsyncResult.getOrElse(useAtomValue(atom), () => null);
+}
 
 const EMPTY_T3CHAT_LINK_ATOM = Atom.make(
   AsyncResult.success<RelayT3ChatLinkResponse>({ available: false, link: null }),

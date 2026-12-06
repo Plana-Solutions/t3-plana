@@ -1,10 +1,35 @@
 import {
   applyManagedClientSettings,
-  DEFAULT_CLIENT_SETTINGS,
   filterUnlockedClientSettingsPatch,
+} from "@t3tools/client-runtime/policy";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
   type ManagedPolicySummary,
+  type WorkspaceMcpAppsPayload,
 } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+const environment = vi.hoisted(() => ({
+  id: "environment-1" as EnvironmentId,
+  endpoint: "https://executor.example.test",
+  listPagesRun: vi.fn(),
+}));
+
+vi.mock("./workspaceMcpEnvironment", () => ({
+  workspaceMcpEnvironmentIdAtom: Atom.make(environment.id),
+  workspaceMcpEndpointAtom: Atom.make(environment.endpoint),
+  workspaceMcpEnvironment: {
+    pages: () => Atom.make(AsyncResult.initial(true)),
+    events: () => Atom.make(AsyncResult.initial(true)),
+    listPages: {
+      label: "environment-command:workspace-mcp:list-pages",
+      run: environment.listPagesRun,
+    },
+  },
+}));
 
 import {
   fetchWorkspaceMcpApps,
@@ -70,35 +95,39 @@ describe("parseWorkspaceMcpUiLink", () => {
 });
 
 describe("fetchWorkspaceMcpApps", () => {
-  afterEach(() => {
-    Reflect.deleteProperty(globalThis, "window");
-    vi.unstubAllGlobals();
-  });
-
   it("keeps the latest refresh when an older one resolves after it", async () => {
     const answers: Array<(slug: string) => void> = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
+    const Effect = await import("effect/Effect");
+    environment.listPagesRun.mockImplementation(() =>
+      Effect.promise(
         () =>
-          new Promise<Response>((resolve) => {
+          new Promise<WorkspaceMcpAppsPayload>((resolve) => {
             answers.push((slug) =>
-              resolve(
-                Response.json({
-                  pages: [{ slug }],
-                  sidebarItemsBySlug: {},
-                  status: { configured: false },
-                }),
-              ),
+              resolve({
+                pages: [
+                  {
+                    slug,
+                    label: slug,
+                    section: "Appar",
+                    icon: "app-window",
+                    uri: `ui://executor/${slug}/index.html`,
+                    mimeType: MCP_APP_MIME_TYPE,
+                    uiUrl: `/api/workspace-mcp-apps/ui?slug=${slug}`,
+                  },
+                ],
+                sidebarItemsBySlug: {},
+                status: {
+                  configured: true,
+                  connected: true,
+                  host: "executor.example.test",
+                  discoveredSlugs: [slug],
+                  lastFetchedAt: Date.now(),
+                },
+              }),
             );
           }),
       ),
     );
-
-    Object.defineProperty(globalThis, "window", {
-      configurable: true,
-      value: { location: { href: "http://127.0.0.1:3773/", origin: "http://127.0.0.1:3773" } },
-    });
 
     const older = fetchWorkspaceMcpApps(true);
     const newer = fetchWorkspaceMcpApps(true);

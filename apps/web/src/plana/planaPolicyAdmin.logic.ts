@@ -1,39 +1,44 @@
-/* oxlint-disable t3code/no-untranslated-copy -- Plana organization admin console */
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  ManagedPolicyDocument,
-  RuntimeMode,
-  UiSurface,
-  validateManagedClientSettings,
-  type ClientSettings,
-  type ClientSettingsPatch,
-  type ManagedPolicySetting,
-  type ManagedPolicySummary,
-  type ManagedPolicyTheme,
-  type UiShell,
-} from "@t3tools/contracts";
-import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
-
 import {
   PLANA_DEFAULT_CLIENT_SETTINGS,
   applyManagedClientSettings,
-} from "../managedClientSettings.logic";
+  effectiveHiddenSurfaces,
+  validateManagedClientSettings,
+} from "@t3tools/client-runtime/policy";
+import {
+  ClientSettingsPatch,
+  DEFAULT_CLIENT_SETTINGS,
+  ManagedPolicyDocument,
+  SecretReference,
+  type ClientSettings,
+  type ManagedPolicySetting,
+  type ManagedPolicySummary,
+  type ManagedPolicyTheme,
+  type RuntimeMode,
+  type UiShell,
+  type UiSurface,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { msg, type Msg } from "gt-react";
+
+import { m, type MessageResolver } from "../i18n/messages";
 import type { ThemeDefinition } from "../themePalette";
-import { effectiveHiddenSurfaces } from "../uiSurfaces.logic";
 
 export type PolicyAdminScope = "defaults" | "org" | "user";
 export type PolicyAdminTab = "ui" | "limits" | "secrets" | "audit";
 
 export interface ManagedClientFieldOption {
   readonly value: string;
-  readonly label: string;
+  readonly label: string | Msg;
 }
 
 export interface ManagedClientFieldDescriptor {
   readonly key: keyof ClientSettings & string;
-  readonly label: string;
-  readonly description: string;
+  readonly label: string | Msg;
+  readonly description: string | Msg;
   readonly control: "select" | "boolean";
   readonly options?: ReadonlyArray<ManagedClientFieldOption>;
 }
@@ -42,81 +47,81 @@ export interface ManagedClientFieldDescriptor {
 export const MANAGED_CLIENT_SETTING_FIELDS: ReadonlyArray<ManagedClientFieldDescriptor> = [
   {
     key: "toolCallVisibility",
-    label: "Tool call visibility",
-    description: "Controls how much raw agent tool output appears inside chat threads.",
+    label: msg("Tool call visibility"),
+    description: msg("Controls how much raw agent tool output appears inside chat threads."),
     control: "select",
     options: [
-      { value: "zen", label: "Zen (cleanest)" },
-      { value: "hideAll", label: "Hide all tool calls" },
-      { value: "hideSuccessful", label: "Hide successful" },
-      { value: "showAll", label: "Show all" },
+      { value: "zen", label: msg("Zen (cleanest)") },
+      { value: "hideAll", label: msg("Hide all tool calls") },
+      { value: "hideSuccessful", label: msg("Hide successful") },
+      { value: "showAll", label: msg("Show all") },
     ],
   },
   {
     key: "language",
-    label: "Default language",
-    description: "Interface language applied before a user picks their own locale.",
+    label: msg("Default language"),
+    description: msg("Interface language applied before a user picks their own locale."),
     control: "select",
     options: [
-      { value: "sv", label: "Svenska (sv)" },
-      { value: "en", label: "English (en)" },
-      { value: "system", label: "System locale" },
+      { value: "sv", label: msg("Svenska (sv)") },
+      { value: "en", label: msg("English (en)") },
+      { value: "system", label: msg("System locale") },
     ],
   },
   {
     key: "sidebarThreadSortOrder",
-    label: "Sidebar thread sort order",
-    description: "Default ordering for conversations in Plana and T3 sidebars.",
+    label: msg("Sidebar thread sort order"),
+    description: msg("Default ordering for conversations in Plana and T3 sidebars."),
     control: "select",
     options: [
-      { value: "updated_at", label: "Recently updated" },
-      { value: "created_at", label: "Recently created" },
+      { value: "updated_at", label: msg("Recently updated") },
+      { value: "created_at", label: msg("Recently created") },
     ],
   },
   {
     key: "fontFamilySans",
-    label: "Interface font",
-    description: "Typeface for the interface; users can still pick their own unless locked.",
+    label: msg("Interface font"),
+    description: msg("Typeface for the interface; users can still pick their own unless locked."),
     control: "select",
     options: [
-      { value: "Instrument Sans Variable", label: "Instrument Sans (Plana)" },
-      { value: "Inter Variable", label: "Inter (T3 Code)" },
+      { value: "Instrument Sans Variable", label: msg("Instrument Sans (Plana)") },
+      { value: "Inter Variable", label: msg("Inter (T3 Code)") },
     ],
   },
   {
     key: "showSkillsInSlashMenu",
-    label: "Show skills in slash menu",
-    description: "Include agent skill shortcuts in the composer `/` menu.",
+    label: msg("Show skills in slash menu"),
+    description: msg("Include agent skill shortcuts in the composer `/` menu."),
     control: "boolean",
   },
   {
     key: "proactivePanelsEnabled",
-    label: "Proactive side panels",
-    description: "Allow side panels to open automatically when agents produce artifacts.",
+    label: msg("Proactive side panels"),
+    description: msg("Allow side panels to open automatically when agents produce artifacts."),
     control: "boolean",
   },
 ];
 
 export const ALL_UI_SURFACES: ReadonlyArray<{
   readonly id: UiSurface;
-  readonly label: string;
+  readonly label: string | Msg;
 }> = [
-  { id: "git", label: "Git & pull requests" },
-  { id: "dev", label: "Developer tools (terminal, diffs, preview)" },
-  { id: "modelPicker", label: "Model & effort picker" },
-  { id: "accessControls", label: "Permission mode selector" },
-  { id: "workspaceDetails", label: "Workspace details panel" },
+  { id: "git", label: msg("Git & pull requests") },
+  { id: "dev", label: msg("Developer tools (terminal, diffs, preview)") },
+  { id: "modelPicker", label: msg("Model & effort picker") },
+  { id: "accessControls", label: msg("Permission mode selector") },
+  { id: "workspaceDetails", label: msg("Workspace details panel") },
 ];
 
 export const RUNTIME_MODE_OPTIONS: ReadonlyArray<{
   readonly value: RuntimeMode | "";
-  readonly label: string;
+  readonly label: string | Msg;
 }> = [
-  { value: "", label: "No ceiling" },
-  { value: "approval-required", label: "Supervised (approval required)" },
-  { value: "auto-accept-edits", label: "Auto-accept edits" },
-  { value: "auto", label: "Auto" },
-  { value: "full-access", label: "Full access" },
+  { value: "", label: msg("No ceiling") },
+  { value: "approval-required", label: msg("Supervised (approval required)") },
+  { value: "auto-accept-edits", label: msg("Auto-accept edits") },
+  { value: "auto", label: msg("Auto") },
+  { value: "full-access", label: msg("Full access") },
 ];
 
 export interface PolicyAdminDraft {
@@ -222,11 +227,14 @@ const decodeDocumentStrictExit = Schema.decodeUnknownExit(ManagedPolicyDocument,
   onExcessProperty: "error",
 });
 
-export function validatePolicyDraft(draft: PolicyAdminDraft): string | undefined {
+export function validatePolicyDraft(
+  draft: PolicyAdminDraft,
+  resolve: MessageResolver = m,
+): string | undefined {
   const document = draftToPolicyDocument(draft);
   const decoded = decodeDocumentStrictExit(document);
   if (Exit.isFailure(decoded)) {
-    return "Policy draft does not match ManagedPolicyDocument schema.";
+    return resolve(msg("Policy draft does not match ManagedPolicyDocument schema."));
   }
   const clientCheck = validateManagedClientSettings(document.clientSettings ?? {});
   if (clientCheck._tag === "Invalid") {
@@ -241,6 +249,14 @@ export type EffectiveOriginLabel =
   | "Org default"
   | "User"
   | "Locked by org";
+
+export const EFFECTIVE_ORIGIN_LABELS: Record<EffectiveOriginLabel, string | Msg> = {
+  Builtin: msg("Builtin"),
+  "Plana default": msg("Plana default"),
+  "Org default": msg("Org default"),
+  User: msg("User"),
+  "Locked by org": msg("Locked by org"),
+};
 
 export interface PreviewResolutionRow {
   readonly key: string;
@@ -312,25 +328,66 @@ export function policyDocumentToDraft(document: ManagedPolicyDocument): PolicyAd
   };
 }
 
-export interface RemoteSecretMeta {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: "encrypted" | "reference";
-  readonly userId: string | null;
-  readonly providerRef: { readonly provider: string; readonly reference: string } | null;
-  readonly updatedBy: string;
-  readonly updatedAt: string;
-}
+export const RemoteSecretMetaSchema = Schema.Struct({
+  id: Schema.String,
+  orgId: Schema.String,
+  userId: Schema.NullOr(Schema.String),
+  name: Schema.String,
+  kind: Schema.Literals(["encrypted", "reference"]),
+  providerRef: Schema.NullOr(SecretReference),
+  keyVersion: Schema.Number,
+  updatedBy: Schema.String,
+  updatedAt: Schema.String,
+});
+export type RemoteSecretMeta = typeof RemoteSecretMetaSchema.Type;
 
-export interface RemoteAuditRow {
-  readonly id: string;
-  readonly scope: string;
-  readonly action: string;
-  readonly key: string;
-  readonly actor: string;
-  readonly summary: string;
-  readonly createdAt: string;
-}
+export const RemoteAuditRowSchema = Schema.Struct({
+  id: Schema.String,
+  orgId: Schema.String,
+  userId: Schema.NullOr(Schema.String),
+  scope: Schema.Literals(["org_policy", "user_settings", "org_secret", "user_secret"]),
+  action: Schema.String,
+  key: Schema.String,
+  actor: Schema.String,
+  summary: Schema.String,
+  createdAt: Schema.String,
+});
+export type RemoteAuditRow = typeof RemoteAuditRowSchema.Type;
+
+const UserSettingsResponseSchema = Schema.Struct({
+  orgId: Schema.String,
+  userId: Schema.String,
+  settings: ClientSettingsPatch,
+});
+
+const StoredOrgPolicySchema = Schema.Struct({
+  orgId: Schema.String,
+  version: Schema.Number,
+  etag: Schema.String,
+  document: ManagedPolicyDocument,
+  updatedBy: Schema.String,
+  updatedAt: Schema.String,
+});
+
+const SecretsListResponseSchema = Schema.Struct({
+  secrets: Schema.Array(RemoteSecretMetaSchema),
+});
+
+const PutSecretResponseSchema = Schema.Struct({
+  secret: RemoteSecretMetaSchema,
+});
+
+const DeleteSecretResponseSchema = Schema.Struct({
+  removed: Schema.Boolean,
+});
+
+const AuditLogResponseSchema = Schema.Struct({
+  entries: Schema.Array(RemoteAuditRowSchema),
+});
+
+const ControlPlaneErrorBodySchema = Schema.Struct({
+  error: Schema.optional(Schema.String),
+});
 
 export interface ControlPlaneConnection {
   readonly apiUrl: string;
@@ -339,11 +396,38 @@ export interface ControlPlaneConnection {
   readonly userId: string;
 }
 
-const makeAuthHeaders = (adminToken: string): Record<string, string> => ({
-  authorization: `Bearer ${adminToken.trim()}`,
-  "content-type": "application/json",
-  "x-actor": "plana-admin-ui",
-});
+export interface ControlPlaneStateSnapshot {
+  readonly targetKey: string;
+  readonly policyExists: boolean;
+  readonly draft: PolicyAdminDraft;
+  readonly userOverrides: ClientSettingsPatch;
+  readonly secrets: ReadonlyArray<RemoteSecretMeta>;
+  readonly auditEntries: ReadonlyArray<RemoteAuditRow>;
+}
+
+export class PolicyControlPlaneUrlError extends Schema.TaggedError<PolicyControlPlaneUrlError>()(
+  "PolicyControlPlaneUrlError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export class PolicyControlPlaneRequestError extends Schema.TaggedError<PolicyControlPlaneRequestError>()(
+  "PolicyControlPlaneRequestError",
+  {
+    resource: Schema.String,
+    status: Schema.optional(Schema.Number),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export type PolicyControlPlaneError = PolicyControlPlaneUrlError | PolicyControlPlaneRequestError;
 
 export function isAllowedControlPlaneApiUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
@@ -367,173 +451,242 @@ export function controlPlaneTargetKey(
   return `${conn.apiUrl}|${conn.orgId.trim()}|${conn.userId.trim()}|${scope}`;
 }
 
-export async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const policyAdminHttpLayer = Layer.merge(
+  FetchHttpClient.layer,
+  Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
+);
 
-export async function fetchControlPlaneState(
-  conn: ControlPlaneConnection,
-  scope: PolicyAdminScope,
-): Promise<
-  | {
-      readonly ok: true;
-      readonly targetKey: string;
-      readonly policyExists: boolean;
-      readonly draft: PolicyAdminDraft;
-      readonly userOverrides: ClientSettingsPatch;
-      readonly secrets: ReadonlyArray<RemoteSecretMeta>;
-      readonly auditEntries: ReadonlyArray<RemoteAuditRow>;
-    }
-  | { readonly ok: false; readonly error: string }
-> {
-  try {
-    if (!isAllowedControlPlaneApiUrl(conn.apiUrl)) {
-      return {
-        ok: false,
-        error: "Policy API URL must use https:// before sending bearer tokens.",
-      };
-    }
+const requireControlPlaneUrl = (
+  apiUrl: string,
+  detail: string | Msg,
+): Effect.Effect<string, PolicyControlPlaneUrlError> =>
+  isAllowedControlPlaneApiUrl(apiUrl)
+    ? Effect.succeed(apiUrl.trim().replace(/\/+$/, ""))
+    : Effect.fail(new PolicyControlPlaneUrlError({ detail: m(detail) }));
+
+const withControlPlaneHeaders =
+  (adminToken: string, extra?: Readonly<Record<string, string>>) =>
+  (request: HttpClientRequest.HttpClientRequest) =>
+    request.pipe(
+      HttpClientRequest.bearerToken(adminToken.trim()),
+      HttpClientRequest.setHeader("x-actor", "plana-admin-ui"),
+      extra ? HttpClientRequest.setHeaders(extra) : (req) => req,
+    );
+
+const readApiErrorDetail = (response: HttpClientResponse.HttpClientResponse) =>
+  HttpClientResponse.schemaBodyJson(ControlPlaneErrorBodySchema)(response).pipe(
+    Effect.map((body) => body.error?.trim() || `HTTP ${response.status}`),
+    Effect.orElseSucceed(() => `HTTP ${response.status}`),
+  );
+
+const decodeJsonResponse = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  resource: string,
+  schema: S,
+  response: HttpClientResponse.HttpClientResponse,
+): Effect.Effect<S["Type"], PolicyControlPlaneRequestError> =>
+  HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+    Effect.mapError(
+      (error) =>
+        new PolicyControlPlaneRequestError({
+          resource,
+          status: response.status,
+          detail: m(msg`Failed to decode ${{ resource }} response: ${{ detail: error.message }}`),
+        }),
+    ),
+  );
+
+const executeControlPlaneRequest = Effect.fn("PlanaPolicyAdmin.executeRequest")(function* (
+  resource: string,
+  request: HttpClientRequest.HttpClientRequest,
+) {
+  const client = yield* HttpClient.HttpClient;
+  return yield* client.execute(request).pipe(
+    Effect.mapError(
+      (error) =>
+        new PolicyControlPlaneRequestError({
+          resource,
+          detail: error.message,
+        }),
+    ),
+  );
+});
+
+const requireOkResponse = Effect.fn("PlanaPolicyAdmin.requireOkResponse")(function* (
+  resource: string,
+  response: HttpClientResponse.HttpClientResponse,
+) {
+  if (response.status >= 200 && response.status < 300) {
+    return response;
+  }
+  const detail = yield* readApiErrorDetail(response);
+  return yield* new PolicyControlPlaneRequestError({
+    resource,
+    status: response.status,
+    detail: m(msg`Failed to load ${{ resource }} (${{ detail }}).`),
+  });
+});
+
+export const fetchControlPlaneStateEffect = Effect.fn("PlanaPolicyAdmin.fetchControlPlaneState")(
+  function* (conn: ControlPlaneConnection, scope: PolicyAdminScope) {
+    const apiUrl = yield* requireControlPlaneUrl(
+      conn.apiUrl,
+      msg("Policy API URL must use https:// before sending bearer tokens."),
+    );
     const encodedOrg = encodeURIComponent(conn.orgId.trim() || "acme");
     const encodedUser = encodeURIComponent(conn.userId.trim() || "default");
-    const headers = makeAuthHeaders(conn.adminToken);
-    const [policyRes, userRes, secretsRes, auditRes] = await Promise.all([
-      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/policy`, { headers, redirect: "error" }),
-      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`, {
-        headers,
-        redirect: "error",
-      }),
-      fetch(
-        `${conn.apiUrl}/v1/orgs/${encodedOrg}/secrets${scope === "user" ? `?userId=${encodedUser}` : ""}`,
-        { headers, redirect: "error" },
-      ),
-      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/audit`, { headers, redirect: "error" }),
-    ]);
+    const auth = withControlPlaneHeaders(conn.adminToken);
 
-    for (const [label, res] of [
-      ["user settings", userRes],
-      ["secrets", secretsRes],
-      ["audit log", auditRes],
-    ] as const) {
-      if (!res.ok) {
-        return { ok: false, error: `Failed to load ${label} (HTTP ${res.status}).` };
-      }
-    }
-    if (!policyRes.ok && policyRes.status !== 404) {
-      return { ok: false, error: `Failed to load org policy (HTTP ${policyRes.status}).` };
+    const [policyRes, userRes, secretsRes, auditRes] = yield* Effect.all(
+      [
+        executeControlPlaneRequest(
+          "org policy",
+          auth(HttpClientRequest.get(`${apiUrl}/v1/orgs/${encodedOrg}/policy`)),
+        ),
+        executeControlPlaneRequest(
+          "user settings",
+          auth(
+            HttpClientRequest.get(`${apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`),
+          ),
+        ).pipe(Effect.flatMap((res) => requireOkResponse("user settings", res))),
+        executeControlPlaneRequest(
+          "secrets",
+          auth(
+            HttpClientRequest.get(
+              `${apiUrl}/v1/orgs/${encodedOrg}/secrets${scope === "user" ? `?userId=${encodedUser}` : ""}`,
+            ),
+          ),
+        ).pipe(Effect.flatMap((res) => requireOkResponse("secrets", res))),
+        executeControlPlaneRequest(
+          "audit log",
+          auth(HttpClientRequest.get(`${apiUrl}/v1/orgs/${encodedOrg}/audit`)),
+        ).pipe(Effect.flatMap((res) => requireOkResponse("audit log", res))),
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    if (policyRes.status !== 404 && (policyRes.status < 200 || policyRes.status >= 300)) {
+      const detail = yield* readApiErrorDetail(policyRes);
+      return yield* new PolicyControlPlaneRequestError({
+        resource: "org policy",
+        status: policyRes.status,
+        detail: m(msg`Failed to load org policy (${{ detail }}).`),
+      });
     }
 
-    const policyExists = policyRes.ok;
-    const baseEtag = policyExists ? (policyRes.headers.get("etag") ?? null) : null;
-    const draft = policyExists
-      ? {
-          ...policyDocumentToDraft((await policyRes.json()) as ManagedPolicyDocument),
-          baseEtag,
-        }
-      : { ...createInitialPolicyDraft(undefined), baseEtag: null };
-    const userOverrides =
-      ((await userRes.json()) as { settings?: ClientSettingsPatch }).settings ?? {};
-    const secrets =
-      ((await secretsRes.json()) as { secrets?: ReadonlyArray<RemoteSecretMeta> }).secrets ?? [];
-    const auditEntries =
-      ((await auditRes.json()) as { entries?: ReadonlyArray<RemoteAuditRow> }).entries ?? [];
+    const policyExists = policyRes.status !== 404;
+    const baseEtag = policyExists ? (policyRes.headers.etag ?? null) : null;
+    const [policyDoc, userBody, secretsBody, auditBody] = yield* Effect.all(
+      [
+        policyExists
+          ? decodeJsonResponse("org policy", ManagedPolicyDocument, policyRes)
+          : Effect.succeed(null),
+        decodeJsonResponse("user settings", UserSettingsResponseSchema, userRes),
+        decodeJsonResponse("secrets", SecretsListResponseSchema, secretsRes),
+        decodeJsonResponse("audit log", AuditLogResponseSchema, auditRes),
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    const draft: PolicyAdminDraft =
+      policyDoc !== null
+        ? { ...policyDocumentToDraft(policyDoc), baseEtag }
+        : { ...createInitialPolicyDraft(undefined), baseEtag: null };
 
     return {
-      ok: true,
-      targetKey: controlPlaneTargetKey(conn, scope),
+      targetKey: controlPlaneTargetKey({ ...conn, apiUrl }, scope),
       policyExists,
       draft,
-      userOverrides,
-      secrets,
-      auditEntries,
-    };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
-}
+      userOverrides: userBody.settings,
+      secrets: secretsBody.secrets,
+      auditEntries: auditBody.entries,
+    } satisfies ControlPlaneStateSnapshot;
+  },
+);
 
-export async function publishControlPlaneState(input: {
+export const publishControlPlaneStateEffect = Effect.fn(
+  "PlanaPolicyAdmin.publishControlPlaneState",
+)(function* (input: {
   readonly conn: ControlPlaneConnection;
   readonly scope: PolicyAdminScope;
   readonly policyDocument: ManagedPolicyDocument;
   readonly expectedEtag?: string | null | undefined;
   readonly userOverrides: ClientSettingsPatch;
-}): Promise<
-  { readonly ok: true; readonly message: string } | { readonly ok: false; readonly error: string }
-> {
-  try {
-    if (!isAllowedControlPlaneApiUrl(input.conn.apiUrl)) {
-      return {
-        ok: false,
-        error: "Policy API URL must use https:// before sending bearer tokens.",
-      };
-    }
-    const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
-    const headers = makeAuthHeaders(input.conn.adminToken);
-    if (input.scope === "user") {
-      const encodedUser = encodeURIComponent(input.conn.userId.trim() || "default");
-      const res = await fetch(
-        `${input.conn.apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`,
-        { method: "PUT", headers, body: JSON.stringify(input.userOverrides), redirect: "error" },
-      );
-      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-      return {
-        ok: true,
-        message: `Saved user overrides for ${input.conn.userId}. Clients do not apply them yet.`,
-      };
-    }
-    const preconditionHeaders: Record<string, string> =
-      input.expectedEtag === null
-        ? { "if-none-match": "*" }
-        : input.expectedEtag !== undefined
-          ? { "if-match": input.expectedEtag }
-          : {};
-    const res = await fetch(`${input.conn.apiUrl}/v1/orgs/${encodedOrg}/policy`, {
-      method: "PUT",
-      headers: { ...headers, ...preconditionHeaders },
-      body: JSON.stringify(input.policyDocument),
-      redirect: "error",
-    });
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-      return { ok: false, error: errBody.error ?? `HTTP ${res.status}` };
-    }
-    return {
-      ok: true,
-      message: `Published org policy for "${input.conn.orgId}".`,
-    };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
-}
+}) {
+  const apiUrl = yield* requireControlPlaneUrl(
+    input.conn.apiUrl,
+    msg("Policy API URL must use https:// before sending bearer tokens."),
+  );
+  const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
 
-export async function saveControlPlaneSecret(input: {
-  readonly conn: ControlPlaneConnection;
-  readonly scope: PolicyAdminScope;
-  readonly name: string;
-  readonly kind: "encrypted" | "reference";
-  readonly value: string;
-  readonly provider: string;
-  readonly reference: string;
-}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  try {
-    if (!isAllowedControlPlaneApiUrl(input.conn.apiUrl)) {
-      return {
-        ok: false,
-        error: "Policy API URL must use https:// before sending secrets.",
-      };
+  if (input.scope === "user") {
+    const encodedUser = encodeURIComponent(input.conn.userId.trim() || "default");
+    const request = withControlPlaneHeaders(input.conn.adminToken)(
+      HttpClientRequest.put(`${apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`).pipe(
+        HttpClientRequest.bodyJsonUnsafe(input.userOverrides),
+      ),
+    );
+    const response = yield* executeControlPlaneRequest("user settings", request);
+    if (response.status < 200 || response.status >= 300) {
+      const detail = yield* readApiErrorDetail(response);
+      return yield* new PolicyControlPlaneRequestError({
+        resource: "user settings",
+        status: response.status,
+        detail,
+      });
     }
+    yield* decodeJsonResponse("user settings", UserSettingsResponseSchema, response);
+    return m(
+      msg`Saved user overrides for ${{ userId: input.conn.userId }}. Clients do not apply them yet.`,
+    );
+  }
+
+  const preconditionHeaders: Record<string, string> =
+    input.expectedEtag === null
+      ? { "if-none-match": "*" }
+      : input.expectedEtag !== undefined
+        ? { "if-match": input.expectedEtag }
+        : {};
+  const request = withControlPlaneHeaders(
+    input.conn.adminToken,
+    preconditionHeaders,
+  )(
+    HttpClientRequest.put(`${apiUrl}/v1/orgs/${encodedOrg}/policy`).pipe(
+      HttpClientRequest.bodyJsonUnsafe(input.policyDocument),
+    ),
+  );
+  const response = yield* executeControlPlaneRequest("org policy", request);
+  if (response.status < 200 || response.status >= 300) {
+    const detail = yield* readApiErrorDetail(response);
+    return yield* new PolicyControlPlaneRequestError({
+      resource: "org policy",
+      status: response.status,
+      detail,
+    });
+  }
+  yield* decodeJsonResponse("org policy", StoredOrgPolicySchema, response);
+  return m(msg`Published org policy for "${{ orgId: input.conn.orgId }}".`);
+});
+
+export const saveControlPlaneSecretEffect = Effect.fn("PlanaPolicyAdmin.saveControlPlaneSecret")(
+  function* (input: {
+    readonly conn: ControlPlaneConnection;
+    readonly scope: PolicyAdminScope;
+    readonly name: string;
+    readonly kind: "encrypted" | "reference";
+    readonly value: string;
+    readonly provider: string;
+    readonly reference: string;
+  }) {
+    const apiUrl = yield* requireControlPlaneUrl(
+      input.conn.apiUrl,
+      msg("Policy API URL must use https:// before sending secrets."),
+    );
     const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
-    const headers = makeAuthHeaders(input.conn.adminToken);
     const body =
       input.kind === "reference"
         ? {
             name: input.name,
-            kind: "reference",
+            kind: "reference" as const,
             userId: input.scope === "user" ? input.conn.userId.trim() : null,
             providerRef: {
               provider: input.provider.trim(),
@@ -542,45 +695,55 @@ export async function saveControlPlaneSecret(input: {
           }
         : {
             name: input.name,
-            kind: "encrypted",
+            kind: "encrypted" as const,
             userId: input.scope === "user" ? input.conn.userId.trim() : null,
             value: input.value,
           };
-    const res = await fetch(`${input.conn.apiUrl}/v1/orgs/${encodedOrg}/secrets`, {
-      method: "PUT",
-      headers,
-      body: JSON.stringify(body),
-      redirect: "error",
-    });
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
-}
+    const request = withControlPlaneHeaders(input.conn.adminToken)(
+      HttpClientRequest.put(`${apiUrl}/v1/orgs/${encodedOrg}/secrets`).pipe(
+        HttpClientRequest.bodyJsonUnsafe(body),
+      ),
+    );
+    const response = yield* executeControlPlaneRequest("secrets", request);
+    if (response.status < 200 || response.status >= 300) {
+      const detail = yield* readApiErrorDetail(response);
+      return yield* new PolicyControlPlaneRequestError({
+        resource: "secrets",
+        status: response.status,
+        detail,
+      });
+    }
+    return (yield* decodeJsonResponse("secrets", PutSecretResponseSchema, response)).secret;
+  },
+);
 
-export async function deleteControlPlaneSecret(input: {
+export const deleteControlPlaneSecretEffect = Effect.fn(
+  "PlanaPolicyAdmin.deleteControlPlaneSecret",
+)(function* (input: {
   readonly conn: ControlPlaneConnection;
   readonly scope: PolicyAdminScope;
   readonly name: string;
-}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  try {
-    if (!isAllowedControlPlaneApiUrl(input.conn.apiUrl)) {
-      return {
-        ok: false,
-        error: "Policy API URL must use https:// before sending bearer tokens.",
-      };
-    }
-    const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
-    const userQuery =
-      input.scope === "user" ? `&userId=${encodeURIComponent(input.conn.userId.trim())}` : "";
-    const res = await fetch(
-      `${input.conn.apiUrl}/v1/orgs/${encodedOrg}/secrets?name=${encodeURIComponent(input.name)}${userQuery}`,
-      { method: "DELETE", headers: makeAuthHeaders(input.conn.adminToken), redirect: "error" },
-    );
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+}) {
+  const apiUrl = yield* requireControlPlaneUrl(
+    input.conn.apiUrl,
+    msg("Policy API URL must use https:// before sending bearer tokens."),
+  );
+  const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
+  const userQuery =
+    input.scope === "user" ? `&userId=${encodeURIComponent(input.conn.userId.trim())}` : "";
+  const request = withControlPlaneHeaders(input.conn.adminToken)(
+    HttpClientRequest.make("DELETE")(
+      `${apiUrl}/v1/orgs/${encodedOrg}/secrets?name=${encodeURIComponent(input.name)}${userQuery}`,
+    ),
+  );
+  const response = yield* executeControlPlaneRequest("secrets", request);
+  if (response.status < 200 || response.status >= 300) {
+    const detail = yield* readApiErrorDetail(response);
+    return yield* new PolicyControlPlaneRequestError({
+      resource: "secrets",
+      status: response.status,
+      detail,
+    });
   }
-}
+  return (yield* decodeJsonResponse("secrets", DeleteSecretResponseSchema, response)).removed;
+});

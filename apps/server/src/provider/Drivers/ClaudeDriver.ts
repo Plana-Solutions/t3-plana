@@ -129,9 +129,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       .current(DRIVER_KIND)
       .pipe(Effect.map(resolveClaudeModelCatalog));
     const braintrustTracing = yield* Effect.serviceOption(BraintrustTracing.BraintrustTracing);
+    const hostEnv = yield* HostProcess.Environment;
     const baseEnv = Option.isSome(braintrustTracing)
-      ? braintrustTracing.value.applyProviderEnvironment(DRIVER_KIND, process.env)
-      : process.env;
+      ? braintrustTracing.value.applyProviderEnvironment(DRIVER_KIND, hostEnv)
+      : hostEnv;
     const processEnv = yield* mergeClaudeProcessEnvironment(
       { ...config, enabled },
       environment,

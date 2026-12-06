@@ -135,8 +135,10 @@ export const layerEnforcingCeiling: Layer.Layer<
 export const layerFromProjectStore: Layer.Layer<
   RuntimePolicyV2,
   never,
+  | Path.Path
   | ProjectStore.ProjectStoreV2
   | ProviderInstanceRegistry.ProviderInstanceRegistry
+  | ServerConfig
   | ServerSettings.ServerSettingsService
   | WorkspaceFolders.WorkspaceFolders
 > = Layer.effect(
@@ -148,21 +150,12 @@ export const layerFromProjectStore: Layer.Layer<
     const braintrustPromptsOption = yield* Effect.serviceOption(
       BraintrustPrompts.BraintrustPrompts,
     );
-    // Fixed for the server's life: with no prompt to load, a turn reads nothing extra.
-    const promptsConfigured =
-      Option.isSome(braintrustPromptsOption) &&
-      (yield* braintrustPromptsOption.value.status()).configured;
-    const serverConfigOption = yield* Effect.serviceOption(ServerConfig);
-    const pathOption = yield* Effect.serviceOption(Path.Path);
+    const serverConfig = yield* ServerConfig;
+    const path = yield* Path.Path;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
-    const scratchDir =
-      Option.isSome(serverConfigOption) && Option.isSome(pathOption)
-        ? scratchFolderRoot(serverConfigOption.value.baseDir, pathOption.value)
-        : undefined;
-    const normalizePath = (value: string) =>
-      Option.isSome(pathOption) ? pathOption.value.resolve(value) : value;
+    const scratchDir = scratchFolderRoot(serverConfig.baseDir, path);
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
@@ -171,8 +164,11 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        // Re-check per turn so ManagedPolicy live reloads configuring Braintrust take effect immediately.
         const loadsPrompt =
-          promptsConfigured && input.thread.lineage.relationshipToParent !== "subagent";
+          Option.isSome(braintrustPromptsOption) &&
+          input.thread.lineage.relationshipToParent !== "subagent" &&
+          (yield* braintrustPromptsOption.value.status()).configured;
         // A worktree turn has its cwd already; it reads the project only for the prompt.
         const project =
           input.thread.worktreePath && !loadsPrompt
@@ -180,7 +176,10 @@ export const layerFromProjectStore: Layer.Layer<
             : yield* projects.get(input.thread.projectId).pipe(
                 Effect.catch((cause) =>
                   input.thread.worktreePath
-                    ? Effect.succeedNone
+                    ? Effect.logWarning(
+                        "Failed to read project for Braintrust prompt context; continuing with worktree cwd.",
+                        { projectId: input.thread.projectId, cause },
+                      ).pipe(Effect.as(Option.none()))
                     : Effect.fail(
                         new RuntimePolicyResolveError({
                           projectId: input.thread.projectId,
@@ -218,9 +217,8 @@ export const layerFromProjectStore: Layer.Layer<
           );
         const resolvedProject = Option.getOrUndefined(project);
         const isScratchProject =
-          scratchDir !== undefined &&
           resolvedProject !== undefined &&
-          normalizePath(resolvedProject.workspaceRoot) === normalizePath(scratchDir);
+          path.resolve(resolvedProject.workspaceRoot) === path.resolve(scratchDir);
         const extraSystemPrompt =
           Option.isSome(braintrustPromptsOption) && loadsPrompt
             ? (yield* braintrustPromptsOption.value.resolveForThread({

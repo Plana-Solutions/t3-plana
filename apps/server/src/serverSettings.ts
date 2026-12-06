@@ -1658,7 +1658,6 @@ const make = Effect.gen(function* () {
     yield* Deferred.await(linkTargetReady);
 
     // Watch live managed-policy updates and re-apply effective server settings when policy shifts.
-    yield* managedPolicyService.watch.pipe(Effect.provideService(Scope.Scope, watcherScope));
     yield* managedPolicyService.changes.pipe(
       Stream.runForEach(() => revalidateAndEmitSafely),
       Effect.ignoreCause({ log: true }),

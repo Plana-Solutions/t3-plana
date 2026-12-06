@@ -1,4 +1,4 @@
 {
   "auth_access_control": { "sign_up_mode": "restricted" },
-  "organization_settings": { "enabled": true }
+  "organization_settings": { "enabled": true, "slug_disabled": false }
 }

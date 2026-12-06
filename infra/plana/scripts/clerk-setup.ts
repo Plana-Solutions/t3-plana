@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -37,10 +38,13 @@ export class ClerkResponseError extends Schema.TaggedError<ClerkResponseError>()
   }
 }
 
-/** Where the settings go. Credentials come from `clerk auth login` or CLERK_PLATFORM_API_KEY. */
+/**
+ * Where the settings go. With `app`, credentials come from `clerk auth login` or
+ * CLERK_PLATFORM_API_KEY. Without it, the CLI uses the instance's CLERK_SECRET_KEY, which
+ * reaches the Backend API only: sign-up mode is then left for the dashboard.
+ */
 export interface ClerkTarget {
-  readonly appId: string;
-  readonly instance: string;
+  readonly app: { readonly appId: string; readonly instance: string } | null;
   readonly apply: boolean;
 }
 
@@ -71,14 +75,12 @@ const runClerk = Effect.fn("ClerkSetup.runClerk")(function* (
         "--yes",
         CLERK_CLI,
         ...args,
-        "--app",
-        target.appId,
-        "--instance",
-        target.instance,
+        ...(target.app ? ["--app", target.app.appId, "--instance", target.app.instance] : []),
         "--mode",
         "agent",
       ],
-      { stdout: "pipe", stderr: "inherit" },
+      // `clerk api` reads a request body from an open stdin, so it gets none.
+      { stdin: "ignore", stdout: "pipe", stderr: "inherit" },
     ),
   );
   const [stdout, exitCode] = yield* Effect.all(
@@ -133,19 +135,42 @@ const hasSameClaims = (
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+const InstanceConfigSchema = Schema.Struct({
+  organization_settings: Schema.Record(Schema.String, Schema.Unknown),
+});
+
 const IdSchema = Schema.Struct({ id: Schema.String });
 
 export const applyInstanceConfig = Effect.fn("ClerkSetup.applyInstanceConfig")(function* (
   target: ClerkTarget,
 ) {
   const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
   const file = path.join(import.meta.dirname, "..", "clerk", "instance-config.json");
   yield* Console.log(`${target.apply ? "" : "[dry run] "}config patch ${file}`);
+  // The Backend API has no route for sign-up mode, so a secret key patches the rest.
+  const input =
+    target.app === null
+      ? [
+          "--json",
+          yield* encodeJson({
+            organization_settings: (yield* readJson(
+              "config patch",
+              InstanceConfigSchema,
+              yield* fs.readFileString(file),
+            )).organization_settings,
+          }).pipe(
+            Effect.mapError((cause) => new ClerkResponseError({ command: "config patch", cause })),
+          ),
+        ]
+      : ["--file", file];
+  if (target.app === null) {
+    yield* Console.log("Sign-up mode is not set with a secret key; check it is Invite-only.");
+  }
   const output = yield* runClerk(target, [
     "config",
     "patch",
-    "--file",
-    file,
+    ...input,
     ...(target.apply ? ["--yes"] : ["--dry-run"]),
   ]);
   yield* Console.log(output.trim());
@@ -186,6 +211,11 @@ export const ensureCliOAuthApplication = Effect.fn("ClerkSetup.ensureCliOAuthApp
       id: Schema.String,
       name: Schema.String,
       client_id: Schema.String,
+      public: Schema.optional(Schema.NullOr(Schema.Boolean)),
+      pkce_required: Schema.optional(Schema.NullOr(Schema.Boolean)),
+      device_authorization_grant_enabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
+      redirect_uris: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+      scopes: Schema.optional(Schema.NullOr(Schema.String)),
     });
     const applications = itemsOf(
       yield* readJson(
@@ -195,18 +225,32 @@ export const ensureCliOAuthApplication = Effect.fn("ClerkSetup.ensureCliOAuthApp
       ),
     );
     const existing = applications.find((application) => application.name === name);
+    const wantedScopes = new Set(CLI_OAUTH_SCOPES.split(" "));
+    const existingScopes = new Set((existing?.scopes ?? "").split(" ").filter(Boolean));
+    const upToDate =
+      existing !== undefined &&
+      existing.public === true &&
+      existing.pkce_required === true &&
+      existing.device_authorization_grant_enabled === true &&
+      (existing.redirect_uris ?? []).includes(CLI_OAUTH_REDIRECT_URI) &&
+      [...wantedScopes].every((scope) => existingScopes.has(scope));
     const output =
       existing === undefined
         ? yield* writeApi(target, "POST", "/oauth_applications", {
             name,
             ...cliOAuthApplicationSettings,
           })
-        : yield* writeApi(
-            target,
-            "PATCH",
-            `/oauth_applications/${existing.id}`,
-            cliOAuthApplicationSettings,
-          );
+        : upToDate
+          ? ""
+          : yield* writeApi(target, "PATCH", `/oauth_applications/${existing.id}`, {
+              ...cliOAuthApplicationSettings,
+              // Keeps redirects and scopes another client of this app registered.
+              redirect_uris: [
+                ...new Set([...(existing.redirect_uris ?? []), CLI_OAUTH_REDIRECT_URI]),
+              ],
+              scopes: [...new Set([...existingScopes, ...wantedScopes])].join(" "),
+            });
+    if (upToDate) yield* Console.log(`OAuth application "${name}" is up to date.`);
     // Only the public client id is printed; the response is never echoed.
     const clientId =
       existing?.client_id ??
@@ -224,14 +268,20 @@ export const ensureCliOAuthApplication = Effect.fn("ClerkSetup.ensureCliOAuthApp
 /** One Clerk organization per customer; its id is the policy Worker's `orgId`. */
 export const ensureCustomerOrganization = Effect.fn("ClerkSetup.ensureCustomerOrganization")(
   function* (target: ClerkTarget, customer: { readonly slug: string; readonly name: string }) {
+    const listed = yield* runClerk(target, [
+      "api",
+      `/organizations?query=${encodeURIComponent(customer.slug)}`,
+    ]).pipe(
+      // A dry run has not turned organizations on yet, so Clerk refuses the lookup.
+      Effect.catchTags({
+        ClerkCliFailedError: (error) => (target.apply ? Effect.fail(error) : Effect.succeed("[]")),
+      }),
+    );
     const organizations = itemsOf(
       yield* readJson(
         "api /organizations",
         listOf(Schema.Struct({ id: Schema.String, slug: Schema.NullOr(Schema.String) })),
-        yield* runClerk(target, [
-          "api",
-          `/organizations?query=${encodeURIComponent(customer.slug)}`,
-        ]),
+        listed,
       ),
     );
     const existing = organizations.find((organization) => organization.slug === customer.slug);
@@ -263,9 +313,20 @@ const command = Command.make(
     ),
   },
   Effect.fn("ClerkSetup.run")(function* ({ apply, customers }) {
+    const appId = yield* Config.option(Config.NonEmptyString("CLERK_APP_ID"));
+    if (Option.isNone(appId)) {
+      // Fails here, not in the CLI, when neither way to reach Clerk is set.
+      yield* Config.Redacted("CLERK_SECRET_KEY");
+    }
     const target: ClerkTarget = {
-      appId: yield* Config.NonEmptyString("CLERK_APP_ID"),
-      instance: yield* Config.NonEmptyString("CLERK_INSTANCE").pipe(Config.withDefault("dev")),
+      app: Option.isSome(appId)
+        ? {
+            appId: appId.value,
+            instance: yield* Config.NonEmptyString("CLERK_INSTANCE").pipe(
+              Config.withDefault("dev"),
+            ),
+          }
+        : null,
       apply,
     };
     const templateName = yield* Config.NonEmptyString("T3CODE_CLERK_JWT_TEMPLATE").pipe(
@@ -275,9 +336,10 @@ const command = Command.make(
       Config.withDefault("t3-code-relay"),
     );
     const oauthAppName = yield* Config.option(Config.NonEmptyString("CLERK_CLI_OAUTH_APP_NAME"));
-    yield* Console.log(
-      `Clerk app ${target.appId}, instance ${target.instance}${apply ? "" : " (dry run)"}`,
-    );
+    const where = target.app
+      ? `Clerk app ${target.app.appId}, instance ${target.app.instance}`
+      : "The Clerk instance of CLERK_SECRET_KEY";
+    yield* Console.log(`${where}${apply ? "" : " (dry run)"}`);
     yield* applyInstanceConfig(target);
     yield* ensureJwtTemplate(target, templateName, audience);
     yield* ensureCliOAuthApplication(

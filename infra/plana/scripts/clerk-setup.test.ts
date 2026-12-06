@@ -51,7 +51,10 @@ const fakeClerk = (responses: Readonly<Record<string, unknown>>) => {
 const writesOf = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter((args) => args.includes("-X") || args.includes("patch"));
 
-const target = (apply: boolean): ClerkTarget => ({ appId: "app_test", instance: "prod", apply });
+const target = (apply: boolean): ClerkTarget => ({
+  app: { appId: "app_test", instance: "prod" },
+  apply,
+});
 
 it.effect("sends no write without --apply", () => {
   const clerk = fakeClerk({
@@ -78,6 +81,17 @@ it.effect("sends no write without --apply", () => {
         "agent",
       ]);
     }
+  }).pipe(Effect.scoped, Effect.provide(clerk.layer));
+});
+
+it.effect("patches only organization settings with a secret key", () => {
+  const clerk = fakeClerk({});
+  return Effect.gen(function* () {
+    yield* applyInstanceConfig({ app: null, apply: false });
+    const [args] = clerk.calls;
+    assert.notInclude(args!, "--app");
+    const body = JSON.parse(args![args!.indexOf("--json") + 1]!);
+    assert.deepEqual(Object.keys(body), ["organization_settings"]);
   }).pipe(Effect.scoped, Effect.provide(clerk.layer));
 });
 

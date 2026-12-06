@@ -150,7 +150,6 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
     const auth = {
-      adminToken: Redacted.make("admin-secret"),
       readToken: Redacted.make("read-secret"),
       orgTokens: {
         acme: {
@@ -191,7 +190,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const put = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret", "x-actor": "minoo@plana.se" },
+        headers: { authorization: "Bearer acme-admin-secret", "x-actor": "minoo@plana.se" },
         body: {
           schemaVersion: 1,
           organization: "Acme Fastigheter",
@@ -221,7 +220,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const malformedPath = yield* runRequest({
         method: "GET",
         url: "/v1/orgs/%E0%A4%A/policy",
-        headers: { authorization: "Bearer admin-secret" },
+        headers: { authorization: "Bearer acme-admin-secret" },
       });
       assert.equal(malformedPath.status, 400);
 
@@ -243,7 +242,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const badNestedClientSetting = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
+        headers: { authorization: "Bearer acme-admin-secret" },
         body: {
           schemaVersion: 1,
           organization: "Acme",
@@ -255,7 +254,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const badSecretMissingValue = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/secrets",
-        headers: { authorization: "Bearer admin-secret" },
+        headers: { authorization: "Bearer acme-admin-secret" },
         body: { name: "API_KEY", kind: "encrypted" },
       });
       assert.equal(badSecretMissingValue.status, 400);
@@ -263,7 +262,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const badSecretBlankUserId = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/secrets?userId=%20",
-        headers: { authorization: "Bearer admin-secret" },
+        headers: { authorization: "Bearer acme-admin-secret" },
         body: { name: "API_KEY", kind: "encrypted", value: "abc" },
       });
       assert.equal(badSecretBlankUserId.status, 400);
@@ -271,7 +270,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const badNestedServerSetting = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
+        headers: { authorization: "Bearer acme-admin-secret" },
         body: {
           schemaVersion: 1,
           organization: "Acme",
@@ -283,7 +282,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const unmanageableServerSetting = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
+        headers: { authorization: "Bearer acme-admin-secret" },
         body: {
           schemaVersion: 1,
           organization: "Acme",
@@ -295,7 +294,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const unheldOverridePair = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
+        headers: { authorization: "Bearer acme-admin-secret" },
         body: {
           schemaVersion: 1,
           organization: "Acme",
@@ -307,7 +306,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const plaintextSourceControlToken = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
+        headers: { authorization: "Bearer acme-admin-secret" },
         body: {
           schemaVersion: 1,
           organization: "Acme",
@@ -325,7 +324,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
         method: "PUT",
         url: "/v1/orgs/acme/policy",
         headers: {
-          authorization: "Bearer admin-secret",
+          authorization: "Bearer acme-admin-secret",
           "if-match": '"stale-etag"',
           origin: "https://app.plana.se",
         },
@@ -337,7 +336,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const matchingWrite = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret", "if-match": etag! },
+        headers: { authorization: "Bearer acme-admin-secret", "if-match": etag! },
         body: { schemaVersion: 1, organization: "Acme Fresh" },
       });
       assert.equal(matchingWrite.status, 200);

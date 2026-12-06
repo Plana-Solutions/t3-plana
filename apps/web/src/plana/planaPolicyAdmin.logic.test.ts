@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createVividThemeColors, publishedThemeDefinitions } from "../themePalette";
 import {
+  SIGNED_OUT_ERROR,
   createInitialPolicyDraft,
+  deleteControlPlaneSecret,
   draftToPolicyDocument,
+  fetchControlPlaneState,
   policyDocumentToDraft,
   policyThemeFromCustomTheme,
   resolvePreviewRows,
@@ -114,5 +117,53 @@ describe("planaPolicyAdmin.logic", () => {
     const rebuilt = draftToPolicyDocument({ ...draft, telemetryAllowed: false });
     expect(rebuilt.braintrust).toEqual(braintrust);
     expect(validatePolicyDraft({ ...draft, telemetryAllowed: false })).toBeUndefined();
+  });
+});
+
+describe("control plane auth", () => {
+  const conn = (token: string | null) => ({
+    apiUrl: "https://policy.plana.test",
+    orgId: "org_genova",
+    userId: "anna@genova.se",
+    getBearerToken: () => Promise.resolve(token),
+  });
+
+  it("sends the signed-in user's Clerk token for the picked organization", async () => {
+    const requests: Array<{ url: string; authorization: string | null }> = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      requests.push({ url, authorization: new Headers(init?.headers).get("authorization") });
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    try {
+      const result = await deleteControlPlaneSecret({
+        conn: conn("clerk-jwt"),
+        scope: "org",
+        name: "API_KEY",
+      });
+      expect(result.ok).toBe(false);
+      expect(requests).toEqual([
+        {
+          url: "https://policy.plana.test/v1/orgs/org_genova/secrets?name=API_KEY",
+          authorization: "Bearer clerk-jwt",
+        },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("sends nothing while signed out", async () => {
+    let fetched = false;
+    vi.stubGlobal("fetch", () => {
+      fetched = true;
+      return Promise.resolve(new Response(null));
+    });
+    try {
+      const result = await fetchControlPlaneState(conn(null), "org");
+      expect(result).toEqual({ ok: false, error: SIGNED_OUT_ERROR });
+      expect(fetched).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

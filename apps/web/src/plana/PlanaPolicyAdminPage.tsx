@@ -1,3 +1,4 @@
+import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_CLIENT_SETTINGS,
@@ -21,6 +22,8 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
+import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
+import { useT3ConnectAuthPrompt } from "../components/clerk/useT3ConnectAuthPrompt";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -56,8 +59,56 @@ import {
 /* oxlint-disable t3code/no-untranslated-copy -- Plana organization admin console */
 // Theme ids cannot contain "_", so this never collides with one.
 const NO_THEME = "__none";
+// Clerk's built-in admin role; the policy Worker requires it in the token.
+const CLERK_ORG_ADMIN_ROLE = "org:admin";
+
+interface AdminOrganization {
+  readonly id: string;
+  readonly name: string;
+}
+
+interface PolicyAdminAccount {
+  readonly isSignedIn: boolean;
+  /** Organizations where the signed-in user holds the admin role. */
+  readonly organizations: ReadonlyArray<AdminOrganization>;
+  readonly getBearerToken: (orgId: string) => Promise<string | null>;
+  readonly signIn: () => void;
+}
 
 export function PlanaPolicyAdminPage(): ReactNode {
+  // Clerk is only mounted when this build has T3 Connect; without it the page is a local preview.
+  return hasCloudPublicConfig() ? <ClerkPolicyAdminPage /> : <PolicyAdminConsole account={null} />;
+}
+
+function ClerkPolicyAdminPage(): ReactNode {
+  const clerk = useClerk();
+  const { isSignedIn } = useAuth();
+  const { userMemberships } = useOrganizationList({ userMemberships: { infinite: true } });
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const organizations = (userMemberships.data ?? [])
+    .filter((membership) => membership.role === CLERK_ORG_ADMIN_ROLE)
+    .map((membership) => ({ id: membership.organization.id, name: membership.organization.name }));
+  const getBearerToken = async (orgId: string) =>
+    clerk.session
+      ? await clerk.session.getToken({ ...resolveRelayClerkTokenOptions(), organizationId: orgId })
+      : null;
+  return (
+    <PolicyAdminConsole
+      account={{
+        isSignedIn: isSignedIn === true,
+        organizations,
+        getBearerToken,
+        signIn: openAuthPrompt,
+      }}
+    />
+  );
+}
+
+function PolicyAdminConsole({
+  account,
+}: {
+  readonly account: PolicyAdminAccount | null;
+}): ReactNode {
   const activePolicy = useAtomValue(globalManagedPolicyAtom);
 
   const [scope, setScope] = useState<PolicyAdminScope>("org");
@@ -65,8 +116,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
 
   // Optional live connection to `infra/plana/` Cloudflare Worker API.
   const [apiUrl, setApiUrl] = useState("");
-  const [orgId, setOrgId] = useState("acme");
-  const [adminToken, setAdminToken] = useState("");
+  const [pickedOrgId, setPickedOrgId] = useState("");
   const [previewUserId, setPreviewUserId] = useState("anna@acme.se");
 
   const [draft, setDraft] = useState<PolicyAdminDraft>(() =>
@@ -92,10 +142,15 @@ export function PlanaPolicyAdminPage(): ReactNode {
   const loadSeqRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const organizations = account?.organizations ?? [];
+  const orgId = organizations.some((org) => org.id === pickedOrgId)
+    ? pickedOrgId
+    : (organizations[0]?.id ?? "");
+  const orgName = organizations.find((org) => org.id === orgId)?.name ?? orgId;
   const trimmedApiUrl = apiUrl.trim().replace(/\/+$/, "");
   const isApiUrlValid = trimmedApiUrl.length === 0 || isAllowedControlPlaneApiUrl(trimmedApiUrl);
   const isRemoteConfigured =
-    isAllowedControlPlaneApiUrl(trimmedApiUrl) && adminToken.trim().length > 0;
+    isAllowedControlPlaneApiUrl(trimmedApiUrl) && account?.isSignedIn === true && orgId.length > 0;
   const validationError = !isApiUrlValid
     ? "Policy Worker URL must use https:// before sending tokens or secrets."
     : validatePolicyDraft(draft);
@@ -105,7 +160,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
   const conn = {
     apiUrl: trimmedApiUrl,
     orgId,
-    adminToken,
+    getBearerToken: () => account?.getBearerToken(orgId) ?? Promise.resolve(null),
     userId: previewUserId,
   };
   const currentTargetKey = controlPlaneTargetKey(conn, scope);
@@ -131,7 +186,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
 
   const changeOrgId = (nextOrgId: string) => {
     if (nextOrgId !== orgId) clearSecretForm();
-    setOrgId(nextOrgId);
+    setPickedOrgId(nextOrgId);
   };
 
   const changePreviewUserId = (nextUserId: string) => {
@@ -144,7 +199,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
       setStatusMessage(
         !isApiUrlValid
           ? "Policy Worker URL must use https:// before connecting."
-          : "Enter an https:// Policy API URL and Admin Token to connect live.",
+          : "Sign in, pick an organization you administer, and enter an https:// Policy API URL to connect live.",
       );
       return;
     }
@@ -168,8 +223,8 @@ export function PlanaPolicyAdminPage(): ReactNode {
     if (!options?.preserveStatusMessage) {
       setStatusMessage(
         result.policyExists
-          ? `Loaded live state for org "${orgId}".`
-          : `No policy exists yet for org "${orgId}". Ready to create one.`,
+          ? `Loaded live state for org "${orgName}".`
+          : `No policy exists yet for org "${orgName}". Ready to create one.`,
       );
     }
   };
@@ -191,7 +246,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
     }
     if (!isTargetLoaded) {
       setStatusMessage(
-        `Load live state for org "${orgId}" and user "${previewUserId}" before publishing so another target's draft is not overwritten.`,
+        `Load live state for org "${orgName}" and user "${previewUserId}" before publishing so another target's draft is not overwritten.`,
       );
       return;
     }
@@ -217,12 +272,12 @@ export function PlanaPolicyAdminPage(): ReactNode {
     const name = newSecretName.trim();
     if (!name) return;
     if (!isRemoteConfigured) {
-      setStatusMessage("Connect the Policy API URL + Admin Token to store encrypted secrets.");
+      setStatusMessage("Sign in and connect the Policy API URL to store encrypted secrets.");
       return;
     }
     if (!isTargetLoaded) {
       setStatusMessage(
-        `Reload live state for org "${orgId}" (${scope} scope) before modifying secrets.`,
+        `Reload live state for org "${orgName}" (${scope} scope) before modifying secrets.`,
       );
       return;
     }
@@ -251,7 +306,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
     if (!isRemoteConfigured) return;
     if (!isTargetLoaded) {
       setStatusMessage(
-        `Reload live state for org "${orgId}" (${scope} scope) before deleting secrets.`,
+        `Reload live state for org "${orgName}" (${scope} scope) before deleting secrets.`,
       );
       return;
     }
@@ -340,54 +395,68 @@ export function PlanaPolicyAdminPage(): ReactNode {
         </header>
 
         {/* Control-plane connection bar (optional — works offline too) */}
-        <section className="grid gap-2.5 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
-          <div className="flex flex-col gap-1 sm:col-span-2">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="plana-api-url">
-              Policy Worker URL (infra/plana)
-            </label>
-            <Input
-              id="plana-api-url"
-              onChange={(event) => changeApiUrl(event.target.value)}
-              placeholder="https://plana-policy-api.workers.dev"
-              value={apiUrl}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="plana-org-id">
-              Org ID
-            </label>
-            <Input
-              id="plana-org-id"
-              onChange={(event) => changeOrgId(event.target.value)}
-              placeholder="acme"
-              value={orgId}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="plana-token">
-              Admin Token
-            </label>
-            <div className="flex gap-1.5">
+        {account === null ? (
+          <p className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
+            Sign-in is not set up in this build, so this page is a local preview. Copy policy.json
+            to apply it.
+          </p>
+        ) : (
+          <section className="grid gap-2.5 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
+            <div className="flex flex-col gap-1 sm:col-span-2">
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="plana-api-url">
+                Policy Worker URL (infra/plana)
+              </label>
               <Input
-                id="plana-token"
-                onChange={(event) => setAdminToken(event.target.value)}
-                placeholder="Bearer token"
-                type="password"
-                value={adminToken}
+                id="plana-api-url"
+                onChange={(event) => changeApiUrl(event.target.value)}
+                placeholder="https://plana-policy-api.workers.dev"
+                value={apiUrl}
               />
-              <Button
-                aria-label="Load from control plane"
-                disabled={busy}
-                onClick={() => void loadFromControlPlane()}
-                size="icon"
-                type="button"
-                variant="outline"
-              >
-                <RefreshCwIcon className="size-3.5" />
-              </Button>
             </div>
-          </div>
-        </section>
+            <div className="flex flex-col gap-1 sm:col-span-2">
+              <span className="text-xs font-medium text-muted-foreground">Organization</span>
+              <div className="flex gap-1.5">
+                {!account.isSignedIn ? (
+                  <Button onClick={account.signIn} size="sm" type="button" variant="outline">
+                    Sign in
+                  </Button>
+                ) : organizations.length === 0 ? (
+                  <p className="self-center text-xs text-muted-foreground">
+                    You are not an admin of any organization.
+                  </p>
+                ) : (
+                  <Select
+                    onValueChange={(value) => {
+                      if (value) changeOrgId(value);
+                    }}
+                    value={orgId}
+                  >
+                    <SelectTrigger aria-label="Organization">
+                      <span>{orgName}</span>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {organizations.map((org) => (
+                        <SelectItem key={org.id} value={org.id}>
+                          {org.name}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                )}
+                <Button
+                  aria-label="Load from control plane"
+                  disabled={busy || !isRemoteConfigured}
+                  onClick={() => void loadFromControlPlane()}
+                  size="icon"
+                  type="button"
+                  variant="outline"
+                >
+                  <RefreshCwIcon className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Scope switcher breadcrumb */}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -411,7 +480,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
               type="button"
               variant={scope === "org" ? "secondary" : "ghost"}
             >
-              Org: {draft.organization || orgId}
+              Org: {draft.organization || orgName || "none"}
             </Button>
             <span className="text-xs text-muted-foreground">→</span>
             <Button
@@ -889,7 +958,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
                     <h2 className="text-sm font-medium text-foreground">
                       {scope === "user"
                         ? `User Secrets (${previewUserId})`
-                        : `Organization Secrets (${orgId})`}
+                        : `Organization Secrets (${orgName})`}
                     </h2>
                     <p className="text-xs text-muted-foreground">
                       Write-only AES-256-GCM encrypted rows in PlanetScale, or external 1Password
@@ -965,7 +1034,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
                 {isRemoteConfigured && !isTargetLoaded ? (
                   <p className="text-xs text-muted-foreground">
                     Target or scope changed. Click refresh above to load secrets for{" "}
-                    {scope === "user" ? previewUserId : orgId}.
+                    {scope === "user" ? previewUserId : orgName}.
                   </p>
                 ) : secrets.length === 0 ? (
                   <p className="text-xs text-muted-foreground">

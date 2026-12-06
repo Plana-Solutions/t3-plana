@@ -1,3 +1,5 @@
+import * as Sse from "effect/encoding/Sse";
+
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 import {
@@ -8,6 +10,7 @@ import {
 
 const EVENTS_PATH = "/api/workspace-mcp-apps/events";
 const EVENTS_RETRY_MS = 2_000;
+const EVENTS_RETRY_MAX_MS = 30_000;
 
 function workspaceMcpUrl(path: string): string {
   return new URL(path, resolvePrimaryEnvironmentHttpUrl("/")).toString();
@@ -72,50 +75,79 @@ export async function workspaceMcpFetch(path: string, init: RequestInit = {}): P
 }
 
 async function readEventData(body: ReadableStream<Uint8Array>, onData: (data: string) => void) {
+  const parser = Sse.makeParser((event) => {
+    if (event._tag === "Event") onData(event.data);
+  });
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  let buffer = "";
   for (;;) {
     const { value, done } = await reader.read();
     if (done) return;
-    buffer += decoder.decode(value, { stream: true });
-    const complete = buffer.split("\n");
-    buffer = complete.pop() ?? "";
-    for (const line of complete) {
-      if (line.startsWith("data:")) onData(line.slice(5).trim());
-    }
+    const error = parser.feed(decoder.decode(value, { stream: true }));
+    if (error !== undefined) throw error;
   }
 }
 
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+  });
+}
+
+/** `refused`: the server rejected the credentials, so the stream has ended for good. */
+export type WorkspaceMcpEventsError = "retrying" | "refused";
+
 /**
- * Delivers each event's data. `EventSource` cannot send an authorization header, so desktop and
- * a connected environment read the stream with `fetch` and reconnect themselves; a browser on
- * the server's own origin keeps `EventSource`.
+ * Delivers each event's data until the returned function is called. `EventSource` cannot send an
+ * authorization header, so desktop and a connected environment read the stream with `fetch` and
+ * reconnect themselves, backing off; a browser on the server's own origin keeps `EventSource`.
  */
 export function subscribeWorkspaceMcpEvents(
   onData: (data: string) => void,
-  onError: () => void,
-): void {
+  onError: (reason: WorkspaceMcpEventsError) => void,
+): () => void {
+  const abort = new AbortController();
+  const { signal } = abort;
   void (async () => {
-    for (;;) {
+    let retryMs = EVENTS_RETRY_MS;
+    while (!signal.aborted) {
+      let refused = false;
       try {
-        const res = await send(EVENTS_PATH, {}, "event-source");
+        const res = await send(EVENTS_PATH, { signal }, "event-source");
         if (res === null) {
           // No primary and nothing connected yet: wait for the environment rather than
           // open a stream on the page's own origin, which serves only assets.
           if (!hasPrimaryEnvironment()) throw new Error("no environment connected");
+          if (signal.aborted) return;
           const source = new EventSource(workspaceMcpUrl(EVENTS_PATH), { withCredentials: true });
           source.addEventListener("message", (event) => onData(String(event.data)));
-          source.addEventListener("error", onError);
+          source.addEventListener("error", () => onError("retrying"));
+          signal.addEventListener("abort", () => source.close());
           return;
         }
-        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-        await readEventData(res.body, onData);
+        if (res.status === 401 || res.status === 403) {
+          refused = true;
+          void res.body?.cancel();
+        } else {
+          if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+          retryMs = EVENTS_RETRY_MS;
+          await readEventData(res.body, onData);
+        }
       } catch {
         // Reconnects below, as EventSource would.
       }
-      onError();
-      await new Promise((resolve) => setTimeout(resolve, EVENTS_RETRY_MS));
+      if (signal.aborted) return;
+      onError(refused ? "refused" : "retrying");
+      if (refused) return;
+      await wait(retryMs, signal);
+      retryMs = Math.min(retryMs * 2, EVENTS_RETRY_MAX_MS);
     }
   })();
+  return () => abort.abort();
 }

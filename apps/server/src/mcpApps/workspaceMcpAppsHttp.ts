@@ -142,6 +142,12 @@ const encodeWorkspaceMcpEvent = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(WorkspaceMcpEvent)),
 );
 
+const decodeListChanged = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ method: Schema.Literal("notifications/resources/list_changed") }),
+  ),
+);
+
 function splitSubtitleAndBadge(description?: string): { subtitle?: string; badge?: string } {
   if (!description) return {};
   const parts = description
@@ -522,7 +528,6 @@ const routes = HttpRouter.use((router) =>
             client.clearSession();
             return false;
           }
-          let buffer = "";
           // A list fetched before the stream opened, or while it was down, may have missed a change.
           upstreamListening = true;
           invalidateDiscovery();
@@ -533,21 +538,16 @@ const routes = HttpRouter.use((router) =>
           yield* PubSub.publish(eventsPubSub, opened);
           yield* res.stream.pipe(
             Stream.decodeText(),
-            Stream.runForEach((chunk) =>
+            WorkspaceMcpClient.decodeSseEvents,
+            Stream.filter((event) => Option.isSome(decodeListChanged(event.data))),
+            Stream.runForEach(() =>
               Effect.gen(function* () {
-                buffer += chunk;
-                const lines = buffer.split("\n");
-                buffer = lines.pop() ?? "";
-                for (const rawLine of lines) {
-                  const line = rawLine.trim();
-                  if (!line.startsWith("data:")) continue;
-                  if (line.slice(5).trim().includes("notifications/resources/list_changed")) {
-                    invalidateDiscovery();
-                    const ts = yield* Clock.currentTimeMillis;
-                    const event: WorkspaceMcpEvent = { type: "resources_changed", ts };
-                    yield* PubSub.publish(eventsPubSub, event);
-                  }
-                }
+                invalidateDiscovery();
+                const event: WorkspaceMcpEvent = {
+                  type: "resources_changed",
+                  ts: yield* Clock.currentTimeMillis,
+                };
+                yield* PubSub.publish(eventsPubSub, event);
               }),
             ),
           );

@@ -190,14 +190,14 @@ const liveExecutor = () => {
   const apps = new Map<string, { html: string; version?: string }>([
     ["plana-mallar", { html: "<!doctype html><p>v1</p>", version: "dpl_1" }],
   ]);
-  let push: ((line: string) => void) | null = null;
+  let push: ((text: string) => void) | null = null;
   let closeStream = () => undefined as void;
   const { promise: streamOpened, resolve: openedStream } = Promise.withResolvers<void>();
   const client = HttpClient.make((request) => {
     if (request.method === "GET") {
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
-          push = (line) => controller.enqueue(new TextEncoder().encode(`${line}\n\n`));
+          push = (text) => controller.enqueue(new TextEncoder().encode(text));
           closeStream = () => controller.close();
         },
       });
@@ -250,9 +250,45 @@ const liveExecutor = () => {
     listCalls: () => methods.filter((method) => method === "resources/list").length,
     streamOpened,
     notifyListChanged: () =>
-      push?.(`data: {"jsonrpc":"2.0","method":"notifications/resources/list_changed"}`),
+      push?.(`data: {"jsonrpc":"2.0","method":"notifications/resources/list_changed"}\n\n`),
+    /** Stream text as written, with no event ending added. */
+    pushText: (text: string) => push?.(text),
     close: () => closeStream(),
   };
+};
+
+/** A fake Executor that answers each request as an event stream, as an MCP server may. */
+const eventStreamExecutor = (calls: Array<McpCall>) => {
+  const executor = fakeExecutor(calls);
+  return HttpClient.make((request) =>
+    executor.execute(request).pipe(
+      Effect.flatMap((response) => response.text),
+      Effect.map((json) => {
+        const split = json.indexOf(",") + 1;
+        const body = [
+          ": the server opens with an empty event that sets the retry delay",
+          "id: 0",
+          "retry: 3000",
+          "data:",
+          "",
+          'data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}',
+          "",
+          "event: message",
+          "id: 1",
+          `data: ${json.slice(0, split)}`,
+          `data: ${json.slice(split)}`,
+          "",
+          "",
+        ].join("\r\n");
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response(body, {
+            headers: { "content-type": "text/event-stream", "mcp-session-id": "s1" },
+          }),
+        );
+      }),
+    ),
+  );
 };
 
 const readUntil = (reader: ReadableStreamDefaultReader<Uint8Array>, needle: string) =>
@@ -483,6 +519,52 @@ effectIt.layer(NodeServices.layer)("workspace MCP app discovery and UI caching",
 
       executor.close();
       yield* Effect.promise(() => reader.cancel());
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "reads a notification by its method, past comments, a retry delay and line breaks",
+    () =>
+      Effect.gen(function* () {
+        const executor = liveExecutor();
+        const request = yield* workspaceRoutes(workspaceMcp, {}, executor.client);
+        const pages = () =>
+          request("/api/workspace-mcp-apps/pages").pipe(Effect.flatMap(readPages));
+
+        const events = yield* request("/api/workspace-mcp-apps/events");
+        const reader = events.body!.getReader();
+        yield* Effect.promise(() => executor.streamOpened);
+        yield* readUntil(reader, "resources_changed");
+        yield* pages();
+        assert.equal(executor.listCalls(), 1);
+
+        executor.apps.set("plana-lagstiftning", { html: "<p>new</p>", version: "dpl_9" });
+        executor.pushText(": keep-alive\r\n\r\nretry: 3000\r\n\r\nevent: message\r\n");
+        executor.pushText('data: {"jsonrpc":"2.0",\r\ndata: "method":"notifications\\/resources');
+        executor.pushText('\\/list_changed"}\r\n\r\n');
+        yield* readUntil(reader, "resources_changed");
+        const refreshed = yield* pages();
+        assert.equal(executor.listCalls(), 2);
+        assert.deepEqual(
+          refreshed.pages.map((page) => page.slug),
+          ["plana-lagstiftning", "plana-mallar"],
+        );
+
+        executor.close();
+        yield* Effect.promise(() => reader.cancel());
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads a reply sent as an event stream, after the server's own messages", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const request = yield* workspaceRoutes(workspaceMcp, {}, eventStreamExecutor(calls));
+      const payload = yield* readPages(yield* request("/api/workspace-mcp-apps/pages"));
+      assert.isTrue(payload.status.connected);
+      assert.deepEqual(
+        payload.pages.map((page) => page.slug),
+        ["plana-mallar"],
+      );
     }).pipe(Effect.scoped),
   );
 

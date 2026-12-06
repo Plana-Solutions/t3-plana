@@ -149,6 +149,108 @@ describe("workspace MCP app requests", { concurrent: false }, () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 
+  it("reads whole events: joined data lines, any line ending, and no comments", async () => {
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode(': data: {"type":"comment"}\r\n\r\nretry: 5000\r'));
+              controller.enqueue(encoder.encode('\ndata: {"type":\r\ndata: "connected"}\r\n\r\n'));
+              controller.enqueue(
+                encoder.encode('event: message\ndata:{"type":"resources_changed"}\n\n'),
+              );
+              controller.close();
+            },
+          }),
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+    stubWindow(desktopWindow);
+    const received: Array<string> = [];
+    const onError = vi.fn();
+
+    const stop = subscribeWorkspaceMcpEvents((data) => received.push(data), onError);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    stop();
+
+    expect(received.map((data) => JSON.parse(data))).toEqual([
+      { type: "connected" },
+      { type: "resources_changed" },
+    ]);
+  });
+
+  it("stops: aborts the open stream and never reconnects", async () => {
+    const fetchMock = vi.fn((_url: string, init: RequestInit) =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('data: {"type":"connected"}\n\n'));
+              init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+            },
+          }),
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+    stubWindow(desktopWindow);
+    const received: Array<string> = [];
+    const onError = vi.fn();
+
+    const stop = subscribeWorkspaceMcpEvents((data) => received.push(data), onError);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    stop();
+
+    expect(fetchMock.mock.calls[0]?.[1].signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403])("does not retry a stream the server refuses with %i", async (status) => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response("", { status })));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+    stubWindow(desktopWindow);
+    const onError = vi.fn();
+
+    subscribeWorkspaceMcpEvents(() => undefined, onError);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith("refused"));
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits longer after each failed attempt, up to a limit", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response("", { status: 502 })));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+    stubWindow(desktopWindow);
+    const onError = vi.fn();
+
+    const stop = subscribeWorkspaceMcpEvents(() => undefined, onError);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    expect(onError).toHaveBeenLastCalledWith("retrying");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(2));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(3));
+    // 2 s, 4 s, 8 s, 16 s, then 30 s each time.
+    await vi.advanceTimersByTimeAsync(8_000 + 16_000 + 30_000 + 29_000);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
+    stop();
+  });
+
   it("sends a hosted request to the connected environment with that connection's proof", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);

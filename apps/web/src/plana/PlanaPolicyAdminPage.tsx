@@ -1,5 +1,6 @@
 import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
+import { T, useGT } from "gt-react";
 import {
   DEFAULT_CLIENT_SETTINGS,
   PLANA_DEFAULT_CLIENT_SETTINGS,
@@ -20,7 +21,7 @@ import {
   ShieldCheckIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../components/clerk/useT3ConnectAuthPrompt";
@@ -83,15 +84,25 @@ export function PlanaPolicyAdminPage(): ReactNode {
 function ClerkPolicyAdminPage(): ReactNode {
   const clerk = useClerk();
   const { isSignedIn } = useAuth();
-  const { userMemberships } = useOrganizationList({ userMemberships: { infinite: true } });
+  const { userMemberships } = useOrganizationList({
+    userMemberships: { infinite: true, pageSize: 100 },
+  });
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const { hasNextPage, isFetching, fetchNext } = userMemberships;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages through Clerk's membership list until every organization is loaded
+  useEffect(() => {
+    if (hasNextPage && !isFetching) fetchNext?.();
+  }, [hasNextPage, isFetching, fetchNext]);
   const organizations = (userMemberships.data ?? [])
     .filter((membership) => membership.role === CLERK_ORG_ADMIN_ROLE)
     .map((membership) => ({ id: membership.organization.id, name: membership.organization.name }));
-  const getBearerToken = async (orgId: string) =>
-    clerk.session
-      ? await clerk.session.getToken({ ...resolveRelayClerkTokenOptions(), organizationId: orgId })
-      : null;
+  const getBearerToken = async (orgId: string) => {
+    const session = clerk.session;
+    if (!session) return null;
+    // Clerk JS ignores `organizationId` for template tokens, so the token carries the active one.
+    if (clerk.organization?.id !== orgId) await clerk.setActive({ organization: orgId });
+    return await session.getToken(resolveRelayClerkTokenOptions());
+  };
   return (
     <PolicyAdminConsole
       account={{
@@ -110,6 +121,7 @@ function PolicyAdminConsole({
   readonly account: PolicyAdminAccount | null;
 }): ReactNode {
   const activePolicy = useAtomValue(globalManagedPolicyAtom);
+  const gt = useGT();
 
   const [scope, setScope] = useState<PolicyAdminScope>("org");
   const [tab, setTab] = useState<PolicyAdminTab>("ui");
@@ -199,7 +211,7 @@ function PolicyAdminConsole({
       setStatusMessage(
         !isApiUrlValid
           ? "Policy Worker URL must use https:// before connecting."
-          : "Sign in, pick an organization you administer, and enter an https:// Policy API URL to connect live.",
+          : gt`Sign in, pick an organization you administer, and enter an https:// Policy API URL to connect live.`,
       );
       return;
     }
@@ -272,7 +284,7 @@ function PolicyAdminConsole({
     const name = newSecretName.trim();
     if (!name) return;
     if (!isRemoteConfigured) {
-      setStatusMessage("Sign in and connect the Policy API URL to store encrypted secrets.");
+      setStatusMessage(gt`Sign in and connect the Policy API URL to store encrypted secrets.`);
       return;
     }
     if (!isTargetLoaded) {
@@ -397,8 +409,10 @@ function PolicyAdminConsole({
         {/* Control-plane connection bar (optional — works offline too) */}
         {account === null ? (
           <p className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
-            Sign-in is not set up in this build, so this page is a local preview. Copy policy.json
-            to apply it.
+            <T>
+              Sign-in is not set up in this build, so this page is a local preview. Copy policy.json
+              to apply it.
+            </T>
           </p>
         ) : (
           <section className="grid gap-2.5 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
@@ -414,15 +428,17 @@ function PolicyAdminConsole({
               />
             </div>
             <div className="flex flex-col gap-1 sm:col-span-2">
-              <span className="text-xs font-medium text-muted-foreground">Organization</span>
+              <span className="text-xs font-medium text-muted-foreground">
+                <T>Organization</T>
+              </span>
               <div className="flex gap-1.5">
                 {!account.isSignedIn ? (
                   <Button onClick={account.signIn} size="sm" type="button" variant="outline">
-                    Sign in
+                    <T>Sign in</T>
                   </Button>
                 ) : organizations.length === 0 ? (
                   <p className="self-center text-xs text-muted-foreground">
-                    You are not an admin of any organization.
+                    <T>You are not an admin of any organization.</T>
                   </p>
                 ) : (
                   <Select
@@ -431,7 +447,7 @@ function PolicyAdminConsole({
                     }}
                     value={orgId}
                   >
-                    <SelectTrigger aria-label="Organization">
+                    <SelectTrigger aria-label={gt`Organization`}>
                       <span>{orgName}</span>
                     </SelectTrigger>
                     <SelectPopup>
@@ -480,7 +496,8 @@ function PolicyAdminConsole({
               type="button"
               variant={scope === "org" ? "secondary" : "ghost"}
             >
-              Org: {draft.organization || orgName || "none"}
+              Org:{" "}
+              {draft.organization || orgName || gt({ context: "no organization picked" })`none`}
             </Button>
             <span className="text-xs text-muted-foreground">→</span>
             <Button

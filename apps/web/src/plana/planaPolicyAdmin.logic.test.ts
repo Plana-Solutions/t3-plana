@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createVividThemeColors, publishedThemeDefinitions } from "../themePalette";
 import {
-  SIGNED_OUT_ERROR,
   createInitialPolicyDraft,
   deleteControlPlaneSecret,
   draftToPolicyDocument,
@@ -160,7 +159,7 @@ describe("control plane auth", () => {
     });
     try {
       const result = await fetchControlPlaneState(conn(null), "org");
-      expect(result).toEqual({ ok: false, error: SIGNED_OUT_ERROR });
+      expect(result).toEqual({ ok: false, error: "Sign in to manage this organization." });
       expect(fetched).toBe(false);
     } finally {
       vi.unstubAllGlobals();

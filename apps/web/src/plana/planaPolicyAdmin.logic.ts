@@ -14,7 +14,9 @@ import {
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
 
+import { m } from "../i18n/messages";
 import {
   PLANA_DEFAULT_CLIENT_SETTINGS,
   applyManagedClientSettings,
@@ -341,7 +343,7 @@ export interface ControlPlaneConnection {
   readonly userId: string;
 }
 
-export const SIGNED_OUT_ERROR = "Sign in to manage this organization.";
+const signedOutError = () => m(msg("Sign in to manage this organization."));
 
 const makeAuthHeaders = async (
   conn: ControlPlaneConnection,
@@ -411,7 +413,7 @@ export async function fetchControlPlaneState(
     const encodedOrg = encodeURIComponent(conn.orgId.trim() || "acme");
     const encodedUser = encodeURIComponent(conn.userId.trim() || "default");
     const headers = await makeAuthHeaders(conn);
-    if (headers === null) return { ok: false, error: SIGNED_OUT_ERROR };
+    if (headers === null) return { ok: false, error: signedOutError() };
     const [policyRes, userRes, secretsRes, auditRes] = await Promise.all([
       fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/policy`, { headers, redirect: "error" }),
       fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`, {
@@ -485,7 +487,7 @@ export async function publishControlPlaneState(input: {
     }
     const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
     const headers = await makeAuthHeaders(input.conn);
-    if (headers === null) return { ok: false, error: SIGNED_OUT_ERROR };
+    if (headers === null) return { ok: false, error: signedOutError() };
     if (input.scope === "user") {
       const encodedUser = encodeURIComponent(input.conn.userId.trim() || "default");
       const res = await fetch(
@@ -541,7 +543,7 @@ export async function saveControlPlaneSecret(input: {
     }
     const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
     const headers = await makeAuthHeaders(input.conn);
-    if (headers === null) return { ok: false, error: SIGNED_OUT_ERROR };
+    if (headers === null) return { ok: false, error: signedOutError() };
     const body =
       input.kind === "reference"
         ? {
@@ -588,7 +590,7 @@ export async function deleteControlPlaneSecret(input: {
     const userQuery =
       input.scope === "user" ? `&userId=${encodeURIComponent(input.conn.userId.trim())}` : "";
     const headers = await makeAuthHeaders(input.conn);
-    if (headers === null) return { ok: false, error: SIGNED_OUT_ERROR };
+    if (headers === null) return { ok: false, error: signedOutError() };
     const res = await fetch(
       `${input.conn.apiUrl}/v1/orgs/${encodedOrg}/secrets?name=${encodeURIComponent(input.name)}${userQuery}`,
       { method: "DELETE", headers, redirect: "error" },

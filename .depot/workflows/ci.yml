@@ -1,4 +1,12 @@
-name: Plana CI (Depot)
+# Upstream's .github/workflows/ci.yml, cut to the web client and run on Depot.
+# Dropped: desktop build and launch check, CLI executable, Rust, mobile, release
+# smoke, and the transfer-report artifact (its reader is an upstream workflow).
+# Depot CI runs local actions only from .depot/actions, so ci-changes and
+# setup-ci-deps there are copies of upstream's .github/actions; resync them on
+# upstream syncs. Scripts under .github/ are used in place.
+# Depot-specific: runner labels, and `parallel:` steps where upstream ran
+# background shells.
+name: CI
 
 on:
   pull_request:
@@ -10,29 +18,344 @@ permissions:
   contents: read
 
 concurrency:
-  group: plana-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check_changed:
-    name: Check changed
+  # Pull requests skip the jobs their change cannot affect; pushes to main run
+  # everything. Detection fails open. See .github/scripts/ci-changes.cjs.
+  changes:
+    name: Changes
     runs-on: depot-ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      typecheck: ${{ steps.detect.outputs.typecheck }}
+      build: ${{ steps.detect.outputs.build }}
+      test: ${{ steps.detect.outputs.test }}
+      test_packages: ${{ steps.detect.outputs.test_packages }}
+      test_web: ${{ steps.detect.outputs.test_web }}
+      test_server: ${{ steps.detect.outputs.test_server }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           sparse-checkout: |
-            /*
+            /pnpm-workspace.yaml
+            /.github/scripts/ci-changes.cjs
+            /.depot/actions/ci-changes/
+            /*/package.json
+            /*/*/package.json
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
-        with:
-          node-version-file: package.json
-          cache: true
+      - name: Detect affected jobs
+        id: detect
+        uses: ./.depot/actions/ci-changes
 
-      - name: Run check:changed
-        run: vp run check:changed
+  lint:
+    name: Lint
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Reject repository-owned PR assets
+        run: |
+          files="$(git ls-files .github/pr-assets)"
+          if test -n "$files"; then
+            printf 'PR evidence must be uploaded to GitHub, not committed:\n%s\n' "$files" >&2
+            exit 1
+          fi
+
+      - name: Setup Vite+
+        uses: ./.depot/actions/setup-ci-deps
+
+      # Read-only checks, so they share the checkout safely.
+      - fail-fast: false
+        parallel:
+          - name: Check unused code
+            run: vp run knip:check
+          - name: Check generated GraphQL operations
+            run: |
+              vp run --filter @t3tools/source-control-github generate --check
+              vp run --filter t3 generate --check
+              vp run --filter @t3tools/issue-tracker-linear generate --check
+          - name: Check i18n catalogs
+            run: vp run i18n:check
+          - name: Check
+            run: vp check
+
+  build:
+    name: Build and Typecheck
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.typecheck != 'false') }}
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.depot/actions/setup-ci-deps
+
+      - fail-fast: false
+        parallel:
+          - name: Typecheck
+            if: needs.changes.outputs.typecheck != 'false'
+            run: vpr typecheck
+
+          # Browser tests run source modules; this boots the production chunk graph.
+          - sequential:
+              - name: Build web client
+                id: build
+                if: needs.changes.outputs.build != 'false'
+                run: vp run --filter @t3tools/web build
+
+              - name: Resolve Playwright version
+                id: playwright_version
+                if: steps.build.outcome == 'success'
+                run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+              - name: Cache Chromium
+                id: chromium_cache
+                if: steps.build.outcome == 'success'
+                uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+                with:
+                  path: ~/.cache/ms-playwright
+                  key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+              - name: Install Chromium for the built web client boot check
+                if: steps.build.outcome == 'success' && steps.chromium_cache.outputs.cache-hit != 'true'
+                run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+              - name: Install missing Chromium system dependencies
+                if: steps.build.outcome == 'success'
+                run: |
+                  browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+                  test -n "$browser"
+                  if ldd "$browser" | grep '=> not found'; then
+                    node apps/web/node_modules/playwright/cli.js install-deps chromium
+                  fi
+
+              - name: Boot the built web client
+                if: steps.build.outcome == 'success'
+                timeout-minutes: 3
+                run: node apps/web/scripts/verify-built-boot.ts
+
+  # Packages other than the server, web, desktop, and mobile apps.
+  test:
+    name: Test
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.depot/actions/setup-ci-deps
+
+      # `changes` lists the affected packages, or nothing when all of them are.
+      - name: Test
+        env:
+          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+        run: |
+          set -o pipefail
+          skip=(t3 @t3tools/monorepo @t3tools/web @t3tools/desktop @t3tools/mobile)
+          filters=()
+          if [[ -n "$TEST_PACKAGES" ]]; then
+            for package in $TEST_PACKAGES; do
+              [[ " ${skip[*]} " == *" $package "* ]] || filters+=(--filter "$package")
+            done
+            if [[ ${#filters[@]} -eq 0 ]]; then
+              echo "No affected packages outside the skipped apps."
+              exit 0
+            fi
+          else
+            for package in "${skip[@]}"; do filters+=(--filter "!$package"); done
+          fi
+          # The runner's trace writer can crash on surrogate pairs in test output.
+          vp run --parallel --concurrency-limit 4 "${filters[@]}" test 2>&1 | python3 -u -c '
+          import sys
+          for line in sys.stdin:
+              sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
+          '
+
+  test_web:
+    name: Test Web ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.depot/actions/setup-ci-deps
+
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium for web browser tests
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/web/node_modules/playwright/cli.js install-deps chromium
+          fi
+
+      - name: Test
+        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # The server runs one test file at a time, so its shards spread files across
+  # runners and split them by recorded duration. A shard the change cannot
+  # affect stops after checkout instead of waiting for `changes`.
+  test_server:
+    name: Test Server ${{ matrix.shard }}
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Detect affected jobs
+        id: changes
+        uses: ./.depot/actions/ci-changes
+
+      - name: Setup Vite+
+        if: steps.changes.outputs.test_server != 'false'
+        uses: ./.depot/actions/setup-ci-deps
+
+      - name: Resolve Playwright version
+        id: playwright_version
+        if: steps.changes.outputs.test_server != 'false'
+        run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        if: steps.changes.outputs.test_server != 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium for server browser integration tests
+        if: steps.changes.outputs.test_server != 'false' && steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        if: steps.changes.outputs.test_server != 'false'
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/server/node_modules/playwright-core/cli.js install-deps chromium
+          fi
+
+      # Only pushes to main save it, so pull requests never evict each other's entries.
+      - name: Restore Vitest module cache
+        if: steps.changes.outputs.test_server != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      - name: Test
+        if: steps.changes.outputs.test_server != 'false'
+        env:
+          T3CODE_TRANSFER_BUDGET_REPORT_PATH: ${{ runner.temp }}/t3code-transfer-budget.md
+        run: >-
+          vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
+          --uncached apps/server/integration/transferBudgetV2.integration.test.ts
+          --verify-hits 1 apps/server
+
+      - name: Save Vitest module cache
+        if: github.event_name == 'push' && steps.changes.outputs.test_server != 'false'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+
+      # Exactly one shard runs the transfer budget test and writes this report.
+      - name: Publish transfer budget report
+        if: always() && steps.changes.outputs.test_server != 'false'
+        run: |
+          report="$RUNNER_TEMP/t3code-transfer-budget.md"
+          if test -f "$report"; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+
+  # Require this check by name. It fails when any job fails, is cancelled, or
+  # skips without `changes` saying it could. Add every new job to `needs`.
+  check:
+    name: Check
+    if: ${{ always() }}
+    needs: [changes, lint, build, test, test_web, test_server]
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e '.changes.outputs as $gates
+            | {build: ["build", "typecheck"]} as $renamed
+            | all(to_entries[];
+                .value.result == "success"
+                or (.value.result == "skipped"
+                  and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null

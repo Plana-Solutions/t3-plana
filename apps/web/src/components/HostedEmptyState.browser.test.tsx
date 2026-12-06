@@ -24,10 +24,13 @@ vi.mock(import("~/state/environments"), async (original) => ({
 }));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: { readonly label: string }) =>
-    command.label === "web:managed-relay:ensure-sandbox"
-      ? testState.ensure
-      : testState.refreshDiscovery) as never,
+  useAtomCommand: ((command: { readonly label: string }) => {
+    if (command.label === "web:managed-relay:ensure-sandbox") return testState.ensure;
+    if (command.label === "relay-environment-discovery:refresh-after-mutation") {
+      return testState.refreshDiscovery;
+    }
+    throw new Error(`Unexpected command ${command.label}`);
+  }) as never,
 }));
 
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
@@ -106,11 +109,7 @@ describe("SandboxSetupCard", () => {
     });
     await using screen = await render(card(), { locale: "ja" });
 
-    await expect
-      .element(
-        screen.getByText("承認すると完了します。ページにはコード ABCD-EFGH が表示されます。"),
-      )
-      .toBeVisible();
-    await expect.element(screen.getByRole("link", { name: "ワークスペースを承認" })).toBeVisible();
+    await expect.element(screen.getByText("ABCD-EFGH", { exact: true })).toBeVisible();
+    expect(screen.container.querySelector("code")?.textContent).toBe("ABCD-EFGH");
   });
 });

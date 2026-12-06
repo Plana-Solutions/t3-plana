@@ -93,11 +93,12 @@ export function SandboxSetupCard() {
   });
   const ensure = useEffectEvent((id: string) => ensureSandbox({ accountId: id }));
   const listedEnvironments = useRelayEnvironmentDiscovery().environments;
-  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
     reportFailure: false,
   });
   // The list below asks again on its own only while it is empty, so a workspace that turns ready
-  // next to another listed machine would never appear in it.
+  // next to another listed machine would never appear in it. A queued pass, because joining an
+  // in-flight refresh could reuse a list fetched before the workspace was ready.
   const listReadyWorkspace = useEffectEvent((environmentId: EnvironmentId) => {
     if (!listedEnvironments.has(environmentId)) void refreshDiscovery();
   });

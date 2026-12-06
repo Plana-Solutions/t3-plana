@@ -51,6 +51,11 @@ export const SandboxCreateRequest = Schema.Struct({
   region: Schema.optional(TrimmedNonEmptyString),
   image: Schema.optional(TrimmedNonEmptyString),
   env: Schema.optional(Schema.Record(TrimmedNonEmptyString, Schema.String)),
+  /**
+   * Provider-held secrets exposed under env vars of the same name. The sandbox sees only a
+   * placeholder; the provider swaps in the value on requests to the secret's allowed hosts.
+   */
+  secrets: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   idleTimeoutSeconds: Schema.optional(PositiveInt),
   persistent: Schema.optional(Schema.Boolean),
   storageMounts: Schema.optional(Schema.Array(SandboxStorageMount)),

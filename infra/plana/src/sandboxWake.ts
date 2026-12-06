@@ -27,10 +27,16 @@ const SANDBOX_PROCESS_ENV_NAMES = [
   "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
   "T3CODE_HOSTED_APP_URL",
   "T3CODE_WORKSPACE_MCP_TOKEN",
-  // Demo defaults: one shared Claude key, and a tailnet key so the sandbox reaches Executor.
-  "ANTHROPIC_API_KEY",
+  // Demo default: a tailnet key so the sandbox reaches Executor.
   "PLANA_TAILSCALE_AUTHKEY",
 ] as const;
+
+/**
+ * The Daytona secret that holds the shared Claude key, declared in `sandboxWake.run.ts`. Daytona
+ * v2 exposes a secret only under an env var of its own name, so this is also the env var Claude
+ * Code reads. The sandbox holds a placeholder; Daytona sends the real key to api.anthropic.com only.
+ */
+export const ANTHROPIC_SECRET_NAME = "ANTHROPIC_API_KEY";
 
 /**
  * Creates an account's sandbox on sign-in when `PLANA_SANDBOX_PROVISIONING` is `on` and
@@ -62,6 +68,7 @@ const makeProvisionerLayer = Effect.gen(function* () {
     orgId,
     relayUrl: relayUrl.value,
     processEnv,
+    secrets: [ANTHROPIC_SECRET_NAME],
     ...(Option.isSome(image) ? { image: image.value } : {}),
   }).pipe(Layer.provide(DaytonaV2SandboxBootstrap.layer));
 });

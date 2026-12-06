@@ -209,6 +209,7 @@ export const makeAdapter: Effect.Effect<
           wake_on_request: false,
         },
         ...(request.env === undefined ? {} : { env: { ...request.env } }),
+        ...(request.secrets === undefined ? {} : { secrets: [...request.secrets] }),
         labels: {
           ...request.labels,
           [DAYTONA_V2_ENVIRONMENT_LABEL]: request.environmentId,

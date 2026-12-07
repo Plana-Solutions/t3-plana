@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as PlanaDbResources from "./src/db.ts";
+import { PlanaWeb } from "./src/web.ts";
 import * as PolicyWorker from "./src/worker.ts";
 
 export default Alchemy.Stack(
@@ -30,8 +31,10 @@ export default Alchemy.Stack(
     const db = yield* PlanaDbResources.PlanaDatabase;
     const hyperdrive = yield* PlanaDbResources.PlanaHyperdrive;
     const api = yield* PolicyWorker.PolicyApi;
+    const web = yield* PlanaWeb;
 
     return {
+      webUrl: web.url,
       databaseName: db.database.name,
       databaseBranchName: db.branch?.name ?? "main",
       hyperdriveName: hyperdrive.name,

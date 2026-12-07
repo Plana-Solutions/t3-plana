@@ -62,6 +62,7 @@ function BoringSidebarRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar")}
       devicePreference
+      managedPaths={["boringSidebarEnabled"]}
       description={gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
       control={
         <Switch
@@ -89,6 +90,7 @@ function BoringSidebarMultilineRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar-multiline")}
       devicePreference
+      managedPaths={["boringSidebarMultilineRows"]}
       className="px-0 py-2 sm:px-0"
       description={gt`Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.`}
       control={

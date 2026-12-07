@@ -9,6 +9,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -18,7 +19,12 @@ import * as HttpServer from "effect/http/HttpServer";
 
 import * as PlanaCrypto from "./crypto.ts";
 import { PlanaDb } from "./db.ts";
-import { makePolicyRouterLayer, type PolicyHttpAuthConfig } from "./http.ts";
+import {
+  makePolicyRouterLayer,
+  POLICY_ROUTER_CONFIG_OPTIONS,
+  type PolicyHttpAuthConfig,
+} from "./http.ts";
+import { parseRedactedOrgTokens } from "./worker.ts";
 import * as schema from "./persistence/schema.ts";
 import * as PolicyService from "./service.ts";
 
@@ -112,7 +118,7 @@ const makeTestHttpApp = (
     Effect.sync(() =>
       HttpRouter.toWebHandler(
         makePolicyRouterLayer(auth).pipe(Layer.provide([HttpServer.layerServices, appLayer])),
-        { disableLogger: true },
+        { disableLogger: true, routerConfig: POLICY_ROUTER_CONFIG_OPTIONS },
       ),
     ),
     (app) => Effect.promise(() => app.dispose()),
@@ -700,5 +706,66 @@ describe("PolicyControlPlane Postgres repository (PGlite)", () => {
       );
       assert.instanceOf(failedHealth, PolicyService.PolicyStoreError);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("accepts orgId and userId path params longer than 100 characters", () =>
+    Effect.gen(function* () {
+      const app = yield* makeTestHttpApp(
+        { adminToken: Redacted.make("admin-secret") },
+        makeMemoryAppLayer(),
+      );
+      const longOrgId = `org-${"a".repeat(120)}`;
+      const longUserId = `user-${"u".repeat(180)}`;
+
+      const putPolicy = yield* sendWebRequest(app.handler, {
+        method: "PUT",
+        url: `/v1/orgs/${longOrgId}/policy`,
+        headers: { authorization: "Bearer admin-secret" },
+        body: { schemaVersion: 1, organization: "Long Org" },
+      });
+      assert.equal(putPolicy.status, 200);
+
+      const putUser = yield* sendWebRequest(app.handler, {
+        method: "PUT",
+        url: `/v1/orgs/${longOrgId}/users/${longUserId}/settings`,
+        headers: { authorization: "Bearer admin-secret" },
+        body: { language: "sv" },
+      });
+      assert.equal(putUser.status, 200);
+
+      const effective = yield* sendWebRequest(app.handler, {
+        method: "GET",
+        url: `/v1/orgs/${longOrgId}/effective/${longUserId}`,
+        headers: { authorization: "Bearer admin-secret" },
+      });
+      assert.equal(effective.status, 200);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "parseRedactedOrgTokens handles empty, malformed, and partial org token JSON safely",
+    () =>
+      Effect.gen(function* () {
+        assert.isUndefined(yield* parseRedactedOrgTokens(Option.none()));
+        assert.isUndefined(yield* parseRedactedOrgTokens(Option.some(Redacted.make("   "))));
+        assert.isUndefined(yield* parseRedactedOrgTokens(Option.some(Redacted.make("{not-json"))));
+        assert.isUndefined(yield* parseRedactedOrgTokens(Option.some(Redacted.make("[]"))));
+
+        const parsed = yield* parseRedactedOrgTokens(
+          Option.some(
+            Redacted.make(
+              JSON.stringify({
+                acme: { read: "  ", admin: " admin-tok " },
+                beta: { read: "read-tok" },
+              }),
+            ),
+          ),
+        );
+        assert.isDefined(parsed);
+        assert.isUndefined(parsed?.acme?.read);
+        assert.equal(Redacted.value(parsed!.acme!.admin!), "admin-tok");
+        assert.equal(Redacted.value(parsed!.beta!.read!), "read-tok");
+        assert.isUndefined(parsed?.beta?.admin);
+      }),
   );
 });

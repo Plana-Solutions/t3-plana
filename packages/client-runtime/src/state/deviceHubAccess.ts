@@ -21,16 +21,17 @@ export { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts
 
 const TICKET_TIMEOUT_MS = 8_000;
 
-/** Reusable across media requests until it expires; only for connections that send credentials. */
-export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(function* (
-  prepared: PreparedConnection,
-) {
+/** Reusable across media requests until it expires; returns the resolved base URL that minted it. */
+export const mintMediaTicketWithBaseUrl = Effect.fn(
+  "clientRuntime.state.mintMediaTicketWithBaseUrl",
+)(function* (prepared: PreparedConnection) {
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
   const remoteAuthorization = yield* Effect.serviceOption(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
+  let resolvedHttpBaseUrl = prepared.httpBaseUrl;
   // Each attempt signs its own URL, so the bare-path fallback carries a matching DPoP proof.
-  return yield* issueWebSocketTicketWithFallback("media", (use) =>
+  const ticket = yield* issueWebSocketTicketWithFallback("media", (use) =>
     executeAuthenticatedEnvironmentHttpRequest({
       prepared,
       signer,
@@ -40,12 +41,22 @@ export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(
       url: (urls) =>
         use === undefined ? urls.webSocketTicket() : urls.webSocketTicketFor({ params: { use } }),
       timeoutMs: TICKET_TIMEOUT_MS,
-      request: ({ client, headers }) =>
-        use === undefined
+      request: ({ client, headers, httpBaseUrl }) => {
+        resolvedHttpBaseUrl = httpBaseUrl;
+        return use === undefined
           ? client.webSocketTicket({ headers })
-          : client.webSocketTicketFor({ headers, params: { use } }),
+          : client.webSocketTicketFor({ headers, params: { use } });
+      },
     }),
   );
+  return { httpBaseUrl: resolvedHttpBaseUrl, ticket };
+});
+
+/** Reusable across media requests until it expires; only for connections that send credentials. */
+export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(function* (
+  prepared: PreparedConnection,
+) {
+  return (yield* mintMediaTicketWithBaseUrl(prepared)).ticket;
 });
 
 export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDeviceHubAccess")(
@@ -53,12 +64,14 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
     readonly prepared: PreparedConnection;
     readonly hubBasePath: string;
   }): Effect.fn.Return<DeviceHubAccess, RemoteEnvironmentRequestError, HttpClient.HttpClient> {
-    const httpBase = environmentEndpointUrl(input.prepared.httpBaseUrl, input.hubBasePath);
-    const wsBase = httpBase.replace(/^http/, "ws");
     if (input.prepared.httpAuthorization === null) {
+      const httpBase = environmentEndpointUrl(input.prepared.httpBaseUrl, input.hubBasePath);
+      const wsBase = httpBase.replace(/^http/, "ws");
       return { httpBase, wsBase, query: {}, credentials: true };
     }
-    const ticket = yield* mintMediaTicket(input.prepared);
+    const { httpBaseUrl, ticket } = yield* mintMediaTicketWithBaseUrl(input.prepared);
+    const httpBase = environmentEndpointUrl(httpBaseUrl, input.hubBasePath);
+    const wsBase = httpBase.replace(/^http/, "ws");
     return {
       httpBase,
       wsBase,

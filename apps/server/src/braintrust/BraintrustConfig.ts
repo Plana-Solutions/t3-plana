@@ -52,6 +52,38 @@ export const BraintrustTracingAgentsFromCsv = Schema.String.pipe(
   ),
 );
 
+const TRUTHY_BOOLEAN_LITERALS = new Set(["true", "1", "yes", "on", "y"]);
+
+const NormalizedBooleanLiteral = Schema.Literals([
+  "true",
+  "1",
+  "yes",
+  "on",
+  "y",
+  "false",
+  "0",
+  "no",
+  "off",
+  "n",
+]);
+
+const TrimmedCaseInsensitiveBoolean = TrimmedNonEmptyString.pipe(
+  Schema.decodeTo(
+    NormalizedBooleanLiteral,
+    SchemaTransformation.transform({
+      decode: (value) => value.toLowerCase() as typeof NormalizedBooleanLiteral.Type,
+      encode: (value) => value,
+    }),
+  ),
+  Schema.decodeTo(
+    Schema.Boolean,
+    SchemaTransformation.transform({
+      decode: (value) => TRUTHY_BOOLEAN_LITERALS.has(value),
+      encode: (value) => (value ? ("true" as const) : ("false" as const)),
+    }),
+  ),
+);
+
 const optionalConfig = <A>(config: Config.Config<A>): Config.Config<A | undefined> =>
   config.pipe(Config.orElse(() => Config.succeed(undefined)));
 
@@ -78,7 +110,9 @@ const BraintrustEnvConfig = Config.all({
   traceAgents: optionalConfig(
     Config.schema(BraintrustTracingAgentsFromCsv, "T3CODE_BRAINTRUST_TRACE_AGENTS"),
   ),
-  tracingEnabled: optionalConfig(Config.Boolean("T3CODE_BRAINTRUST_TRACING")),
+  tracingEnabled: optionalConfig(
+    Config.schema(TrimmedCaseInsensitiveBoolean, "T3CODE_BRAINTRUST_TRACING"),
+  ),
 });
 
 export type BraintrustPromptScope = "portfolio" | "property";

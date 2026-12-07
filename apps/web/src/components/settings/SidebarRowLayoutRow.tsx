@@ -125,6 +125,7 @@ export function SidebarRowLayoutRow() {
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
+      managedPaths={["sidebarRowLayout"]}
       description={gt`Choose what sidebar thread cards show, and where.`}
       resetAction={
         isDefault ? null : (

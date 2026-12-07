@@ -526,14 +526,19 @@ const requireOkResponse = Effect.fn("PlanaPolicyAdmin.requireOkResponse")(functi
   });
 });
 
+const resolvePolicyOrgId = (conn: ControlPlaneConnection): string => conn.orgId.trim() || "acme";
+
+const resolvePolicyUserId = (conn: ControlPlaneConnection): string =>
+  conn.userId.trim() || "default";
+
 export const fetchControlPlaneStateEffect = Effect.fn("PlanaPolicyAdmin.fetchControlPlaneState")(
   function* (conn: ControlPlaneConnection, scope: PolicyAdminScope) {
     const apiUrl = yield* requireControlPlaneUrl(
       conn.apiUrl,
       msg("Policy API URL must use https:// before sending bearer tokens."),
     );
-    const encodedOrg = encodeURIComponent(conn.orgId.trim() || "acme");
-    const encodedUser = encodeURIComponent(conn.userId.trim() || "default");
+    const encodedOrg = encodeURIComponent(resolvePolicyOrgId(conn));
+    const encodedUser = encodeURIComponent(resolvePolicyUserId(conn));
     const auth = withControlPlaneHeaders(conn.adminToken);
 
     const [policyRes, userRes, secretsRes, auditRes] = yield* Effect.all(
@@ -616,10 +621,12 @@ export const publishControlPlaneStateEffect = Effect.fn(
     input.conn.apiUrl,
     msg("Policy API URL must use https:// before sending bearer tokens."),
   );
-  const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
+  const orgId = resolvePolicyOrgId(input.conn);
+  const encodedOrg = encodeURIComponent(orgId);
 
   if (input.scope === "user") {
-    const encodedUser = encodeURIComponent(input.conn.userId.trim() || "default");
+    const userId = resolvePolicyUserId(input.conn);
+    const encodedUser = encodeURIComponent(userId);
     const request = withControlPlaneHeaders(input.conn.adminToken)(
       HttpClientRequest.put(`${apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`).pipe(
         HttpClientRequest.bodyJsonUnsafe(input.userOverrides),
@@ -635,9 +642,7 @@ export const publishControlPlaneStateEffect = Effect.fn(
       });
     }
     yield* decodeJsonResponse("user settings", UserSettingsResponseSchema, response);
-    return m(
-      msg`Saved user overrides for ${{ userId: input.conn.userId }}. Clients do not apply them yet.`,
-    );
+    return m(msg`Saved user overrides for ${{ userId }}. Clients do not apply them yet.`);
   }
 
   const preconditionHeaders: Record<string, string> =
@@ -681,13 +686,14 @@ export const saveControlPlaneSecretEffect = Effect.fn("PlanaPolicyAdmin.saveCont
       input.conn.apiUrl,
       msg("Policy API URL must use https:// before sending secrets."),
     );
-    const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
+    const encodedOrg = encodeURIComponent(resolvePolicyOrgId(input.conn));
+    const scopedUserId = input.scope === "user" ? resolvePolicyUserId(input.conn) : null;
     const body =
       input.kind === "reference"
         ? {
             name: input.name,
             kind: "reference" as const,
-            userId: input.scope === "user" ? input.conn.userId.trim() : null,
+            userId: scopedUserId,
             providerRef: {
               provider: input.provider.trim(),
               reference: input.reference.trim(),
@@ -696,7 +702,7 @@ export const saveControlPlaneSecretEffect = Effect.fn("PlanaPolicyAdmin.saveCont
         : {
             name: input.name,
             kind: "encrypted" as const,
-            userId: input.scope === "user" ? input.conn.userId.trim() : null,
+            userId: scopedUserId,
             value: input.value,
           };
     const request = withControlPlaneHeaders(input.conn.adminToken)(
@@ -728,9 +734,9 @@ export const deleteControlPlaneSecretEffect = Effect.fn(
     input.conn.apiUrl,
     msg("Policy API URL must use https:// before sending bearer tokens."),
   );
-  const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
+  const encodedOrg = encodeURIComponent(resolvePolicyOrgId(input.conn));
   const userQuery =
-    input.scope === "user" ? `&userId=${encodeURIComponent(input.conn.userId.trim())}` : "";
+    input.scope === "user" ? `&userId=${encodeURIComponent(resolvePolicyUserId(input.conn))}` : "";
   const request = withControlPlaneHeaders(input.conn.adminToken)(
     HttpClientRequest.make("DELETE")(
       `${apiUrl}/v1/orgs/${encodedOrg}/secrets?name=${encodeURIComponent(input.name)}${userQuery}`,

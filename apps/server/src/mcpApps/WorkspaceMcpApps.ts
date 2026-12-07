@@ -557,7 +557,11 @@ const make = Effect.gen(function* () {
 
   // A policy or settings change to the endpoint drops the old session and tells clients to
   // rediscover, without a server restart.
-  let lastWorkspaceMcp: ServerSettings["workspaceMcp"] | undefined;
+  let lastWorkspaceMcp: ServerSettings["workspaceMcp"] | undefined =
+    yield* settingsService.getSettings.pipe(
+      Effect.map((settings) => settings.workspaceMcp),
+      Effect.catchCause(() => Effect.undefined),
+    );
   yield* settingsService.streamChanges.pipe(
     Stream.runForEach((settings) =>
       Effect.gen(function* () {

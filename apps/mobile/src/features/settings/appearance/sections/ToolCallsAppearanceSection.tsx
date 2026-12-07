@@ -33,7 +33,7 @@ export function ToolCallsAppearanceSection() {
   const selected = AsyncResult.isSuccess(preferences)
     ? resolveToolCallVisibility(
         preferences.value.toolCallVisibility,
-        lock ?? policies.find((policy) => policy !== undefined),
+        lock ?? policies.find((policy) => policy?.clientSettings?.toolCallVisibility !== undefined),
       )
     : null;
 

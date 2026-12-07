@@ -352,4 +352,62 @@ describe("planaPolicyAdmin Effect HttpClient operations", () => {
       expect(deleteErr.message).toBe("Precondition failed");
     }),
   );
+
+  effectIt.effect(
+    "normalizes empty userId to 'default' for user-scoped secret save and delete",
+    () =>
+      Effect.gen(function* () {
+        const seen: Array<{ method: string; url: string; body?: unknown }> = [];
+        const mockClient = HttpClient.make((request) => {
+          const body =
+            request.body._tag === "Uint8Array"
+              ? JSON.parse(new TextDecoder().decode(request.body.body))
+              : undefined;
+          seen.push({ method: request.method, url: request.url, body });
+          if (request.method === "PUT") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  secret: {
+                    id: "sec-user",
+                    orgId: "acme",
+                    userId: "default",
+                    name: "USER_TOKEN",
+                    kind: "encrypted",
+                    providerRef: null,
+                    keyVersion: 1,
+                    updatedBy: "admin",
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  },
+                }),
+              ),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, Response.json({ removed: true })),
+          );
+        });
+
+        const blankUserConn = { ...conn, userId: "   " };
+        yield* saveControlPlaneSecretEffect({
+          conn: blankUserConn,
+          scope: "user",
+          name: "USER_TOKEN",
+          kind: "encrypted",
+          value: "secret-val",
+          provider: "",
+          reference: "",
+        }).pipe(Effect.provideService(HttpClient.HttpClient, mockClient));
+
+        yield* deleteControlPlaneSecretEffect({
+          conn: blankUserConn,
+          scope: "user",
+          name: "USER_TOKEN",
+        }).pipe(Effect.provideService(HttpClient.HttpClient, mockClient));
+
+        expect(seen[0]?.body).toMatchObject({ userId: "default" });
+        expect(seen[1]?.url).toContain("userId=default");
+      }),
+  );
 });

@@ -1,5 +1,6 @@
 import {
   defaultInstanceIdForDriver,
+  type ManagedPolicyBraintrust,
   ProviderDriverKind,
   ProviderInstanceId,
   providerInstanceConfigEnabledFlag,
@@ -15,10 +16,12 @@ import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ManagedProviders from "../policy/managedProviders.ts";
 import * as Settings from "../serverSettings.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
@@ -131,6 +134,17 @@ export const seedDevReplayInstance = Effect.fn(
 const vaultConfigs = (settings: ServerSettings) =>
   Object.entries(settings.secretProviders).map(([id, { kind, config }]) => [id, kind, config]);
 
+const BRAINTRUST_TRACED_DRIVERS = new Set<ProviderDriverKind>([
+  ProviderDriverKind.make("claudeAgent"),
+  ProviderDriverKind.make("codex"),
+]);
+
+const braintrustTracingSlice = (braintrust: ManagedPolicyBraintrust | undefined) => ({
+  apiUrl: braintrust?.apiUrl,
+  project: braintrust?.project,
+  tracing: braintrust?.tracing,
+});
+
 // A host built earlier (for the ACP registry) lacks PortDiscovery; build this one fresh.
 export const providerHostLayer = Layer.fresh(ProviderHostLive.layer);
 
@@ -143,6 +157,7 @@ export const layerSettingsWatcher = (
     Effect.gen(function* () {
       const mutator = yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
       const serverSettings = yield* Settings.ServerSettingsService;
+      const managedPolicyOption = yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy);
       let secretProviders = initialSettings && vaultConfigs(initialSettings);
       yield* settingsChanges.pipe(
         Stream.runForEach(() =>
@@ -168,6 +183,36 @@ export const layerSettingsWatcher = (
         ),
         Effect.forkScoped,
       );
+      if (Option.isSome(managedPolicyOption)) {
+        const managedPolicy = managedPolicyOption.value;
+        let lastTracingSlice = braintrustTracingSlice(
+          (yield* managedPolicy.current).document?.braintrust,
+        );
+        yield* managedPolicy.changes.pipe(
+          Stream.runForEach((snapshot) => {
+            const nextTracingSlice = braintrustTracingSlice(snapshot.document?.braintrust);
+            if (NodeUtil.isDeepStrictEqual(lastTracingSlice, nextTracingSlice)) {
+              return Effect.void;
+            }
+            lastTracingSlice = nextTracingSlice;
+            return serverSettings.getSettings.pipe(
+              Effect.flatMap((current) => {
+                const tracedIds = Object.entries(deriveProviderInstanceConfigMap(current))
+                  .filter(([, config]) => BRAINTRUST_TRACED_DRIVERS.has(config.driver))
+                  .map(([id]) => id as ProviderInstanceId);
+                return tracedIds.length > 0 ? mutator.rebuild(tracedIds) : Effect.void;
+              }),
+              Effect.catchCause((cause) =>
+                Effect.logError(
+                  "ProviderInstanceRegistry Braintrust tracing rebuild failed",
+                  cause,
+                ),
+              ),
+            );
+          }),
+          Effect.forkScoped,
+        );
+      }
     }),
   );
 

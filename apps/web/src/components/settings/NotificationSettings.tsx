@@ -25,6 +25,7 @@ export function NotificationSettings() {
   return (
     <SettingsRow
       {...searchableSetting("thread-notifications")}
+      managedPaths={["notificationMode"]}
       description={
         permissionMessage ??
         gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.`

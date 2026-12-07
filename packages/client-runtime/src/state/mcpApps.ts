@@ -9,9 +9,8 @@ import type { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as ManagedRelay from "../relay/managedRelay.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
-import { mintMediaTicket } from "./deviceHubAccess.ts";
+import { mintMediaTicketWithBaseUrl } from "./deviceHubAccess.ts";
 import {
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
@@ -86,24 +85,15 @@ export function createWorkspaceMcpEnvironmentAtoms<R, E>(
           });
         }
         const prepared = preparedOption.value;
-        const url = new URL(input.uiUrl, prepared.httpBaseUrl);
-        url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, input.colorScheme);
-        if (prepared.httpAuthorization !== null) {
-          const ticket = yield* mintMediaTicket(prepared);
-          const rawTicket = Redacted.value(ticket.ticket);
-          url.searchParams.set("wsTicket", rawTicket);
-          if (prepared.httpAuthorization._tag === "Dpop") {
-            const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-            if (Option.isSome(signer)) {
-              const proof = yield* signer.value.createProof({
-                method: "GET",
-                url: `${url.origin}${url.pathname}`,
-                accessToken: rawTicket,
-              });
-              url.searchParams.set("dpop", proof);
-            }
-          }
+        if (prepared.httpAuthorization === null) {
+          const url = new URL(input.uiUrl, prepared.httpBaseUrl);
+          url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, input.colorScheme);
+          return url.toString();
         }
+        const { httpBaseUrl, ticket } = yield* mintMediaTicketWithBaseUrl(prepared);
+        const url = new URL(input.uiUrl, httpBaseUrl);
+        url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, input.colorScheme);
+        url.searchParams.set("wsTicket", Redacted.value(ticket.ticket));
         return url.toString();
       }),
     }),

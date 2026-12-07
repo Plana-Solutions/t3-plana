@@ -55,6 +55,7 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
+import { getLockedPolicyThemeId } from "../../themePalette";
 import {
   readAppearanceModePreference,
   readThemeHalves,
@@ -498,11 +499,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
   );
   const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
+  const themeLocked = getLockedPolicyThemeId() !== null;
 
   const changedSettingLabels = [
-    ...(theme !== "system" ? [gt`Theme`] : []),
+    ...(!themeLocked && theme !== "system" ? [gt`Theme`] : []),
     ...(!followSystem ? [gt`Follow system`] : []),
-    ...(themeHalves !== null ? [gt`Theme mix`] : []),
+    ...(!themeLocked && themeHalves !== null ? [gt`Theme mix`] : []),
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
       ? [gt`Contrast`]
       : []),
@@ -666,14 +668,15 @@ export function useSettingsRestore(onRestored?: () => void) {
     if (!confirmed) return;
 
     // Reset only dirty theme keys so storage failures cannot block other settings; re-read after confirmation
-    // for safe rollback.
+    // for safe rollback. Skip theme/mix resets when a managed policy locks the theme so non-theme settings still restore.
+    const liveThemeLocked = getLockedPolicyThemeId() !== null;
     let previousTheme = theme;
     try {
       previousTheme = readThemePreference();
     } catch {}
     const liveHalves = readThemeHalves();
-    const needsThemeReset = previousTheme !== "system";
-    const needsMixReset = liveHalves !== null;
+    const needsThemeReset = !liveThemeLocked && previousTheme !== "system";
+    const needsMixReset = !liveThemeLocked && liveHalves !== null;
     const needsFollowSystemReset = readAppearanceModePreference(previousTheme) !== "system";
     const notifyThemeRestoreFailure = () => {
       toastManager.add(
@@ -860,6 +863,7 @@ export function GeneralSettingsPanel() {
         <NotificationSettings />
         <SettingsRow
           {...setting("in-app-notifications")}
+          managedPaths={["inAppNotificationsEnabled"]}
           description={
             <T>
               Show a toast when another thread finishes, fails, or needs input or approval while
@@ -879,6 +883,7 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SettingsRow
           {...setting("project-grouping")}
+          managedPaths={["sidebarProjectGroupingMode"]}
           description={<T>Combine matching repositories across environments.</T>}
           resetAction={
             settings.sidebarProjectGroupingMode !==
@@ -914,6 +919,7 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...setting("project-order")}
+          managedPaths={["sidebarProjectSortOrder"]}
           description={<T>Order of projects in the sidebar project picker and command palette.</T>}
           resetAction={
             settings.sidebarProjectSortOrder !==
@@ -954,6 +960,7 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...setting("working-shelf")}
+          managedPaths={["sidebarWorkingShelfEnabled"]}
           description={
             <T>
               Fold working and monitoring threads into a Working section. They return to the top of
@@ -988,6 +995,7 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="confirmations" title={gt`Confirmations`}>
         <SettingsRow
           {...setting("unpin-confirmation")}
+          managedPaths={["confirmThreadUnpin"]}
           description={<T>Ask before unpinning a thread from the pinned section.</T>}
           resetAction={
             settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin ? (
@@ -1013,6 +1021,7 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...setting("archive-confirmation")}
+          managedPaths={["confirmThreadArchive"]}
           description={
             <T>Require a second click on the inline archive action before a thread is archived.</T>
           }
@@ -1040,6 +1049,7 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...setting("delete-confirmation")}
+          managedPaths={["confirmThreadDelete"]}
           description={<T>Ask before deleting a thread and its chat history.</T>}
           resetAction={
             settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete ? (
@@ -1065,6 +1075,7 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...setting("terminal-close-confirmation")}
+          managedPaths={["confirmTerminalClose"]}
           description={<T>Ask before closing terminals and stopping their running processes.</T>}
           resetAction={
             settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose ? (
@@ -1091,6 +1102,7 @@ export function GeneralSettingsPanel() {
         {isElectron ? (
           <SettingsRow
             {...setting("quit-confirmation")}
+            managedPaths={["confirmQuit"]}
             description={<T>Hold mode also quits on two quick presses.</T>}
             resetAction={
               settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? (
@@ -1181,6 +1193,7 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...setting("time-format")}
+          managedPaths={["timestampFormat"]}
           description={<T>System default follows your browser or OS clock preference.</T>}
           resetAction={
             settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat ? (
@@ -1245,6 +1258,7 @@ export function ChatSettingsPanel() {
       <SettingsSection id="composer" title={gt`Composer`}>
         <SettingsRow
           {...setting("composer-rich-text")}
+          managedPaths={["composerRichTextEnabled"]}
           description={gt`Show formatted Markdown as you type.`}
           resetAction={
             settings.composerRichTextEnabled !==
@@ -1271,6 +1285,7 @@ export function ChatSettingsPanel() {
         />
         <SettingsRow
           {...setting("send-shortcut")}
+          managedPaths={["sendShortcut"]}
           description={gt`Choose when Enter sends a prompt or inserts a new line`}
           resetAction={
             settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? (
@@ -1348,6 +1363,7 @@ export function ChatSettingsPanel() {
       <SettingsSection id="follow-ups" title={gt`Follow-ups`}>
         <SettingsRow
           {...setting("follow-up-behavior")}
+          managedPaths={["followUpBehavior"]}
           description={
             settings.sendShortcut === "mod-enter-multiline"
               ? gt`Queue follow-ups while the agent runs or steer the current run. Press ${{ modifier: modifierLabel }} + Enter for single-line prompts or ${{ modifier: modifierLabel }} + Shift + Enter for multiline prompts to do the opposite for one message.`
@@ -1401,6 +1417,7 @@ export function ChatSettingsPanel() {
       <SettingsSection id="side-threads" title={gt`Subagents and side chats`}>
         <SettingsRow
           {...setting("side-thread-open-target")}
+          managedPaths={["sideThreadOpenTarget"]}
           description={
             settings.sideThreadOpenTarget === "panel"
               ? gt`Where a click opens a subagent, a side chat, or a thread on a linked environment. ${{ modifier: modifierLabel }}-click or middle-click opens it in the main view instead.`
@@ -1533,6 +1550,7 @@ function ScreenReaderAnnouncementsRow() {
   return (
     <SettingsRow
       {...setting("screen-reader-announcements")}
+      managedPaths={["screenReaderAnnouncements"]}
       description={gt`What a screen reader hears from the open thread: a turn starting, needing you, and ending. Status and messages adds what the agent writes before its last message. Everything adds each step.`}
       resetAction={
         settings.screenReaderAnnouncements !==
@@ -1586,6 +1604,7 @@ function ScreenReaderWindowTitleRow() {
   return (
     <SettingsRow
       {...setting("screen-reader-window-title")}
+      managedPaths={["screenReaderWindowTitle"]}
       description={gt`Start the window title with the thread's status, like Needs approval, and its name, so screen readers read them first when you switch apps. Taskbars, shared screens, and time trackers see it too.`}
       resetAction={
         settings.screenReaderWindowTitle !== DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle ? (
@@ -1618,6 +1637,7 @@ function DiffColorsSettingsRow() {
   return (
     <SettingsRow
       {...setting("diff-color-scheme")}
+      managedPaths={["diffColorScheme"]}
       description={gt`Choose colors for additions and deletions, including change counts.`}
       resetAction={
         settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme ? (
@@ -1681,6 +1701,7 @@ export function DiffsSettingsPanel() {
       <SettingsSection id="diffs" title={gt`Diffs`}>
         <SettingsRow
           {...setting("diff-layout")}
+          managedPaths={["diffLayout"]}
           description={gt`Show diffs stacked or side by side. The toggle in the diff toolbar changes this too.`}
           resetAction={
             settings.diffLayout !== DEFAULT_UNIFIED_SETTINGS.diffLayout ? (
@@ -1715,6 +1736,7 @@ export function DiffsSettingsPanel() {
         />
         <SettingsRow
           {...setting("hide-whitespace-changes")}
+          managedPaths={["diffIgnoreWhitespace"]}
           description={gt`Set whether the diff panel ignores whitespace-only edits by default.`}
           resetAction={
             settings.diffIgnoreWhitespace !== DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace ? (
@@ -1740,6 +1762,7 @@ export function DiffsSettingsPanel() {
         />
         <SettingsRow
           {...setting("default-diff-file-state")}
+          managedPaths={["diffFilesCollapsed"]}
           description={gt`Start with files expanded or collapsed when opening diffs or a pull request's Code tab.`}
           resetAction={
             settings.diffFilesCollapsed !== DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed ? (

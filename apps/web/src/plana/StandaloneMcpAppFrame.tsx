@@ -31,6 +31,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { m } from "../i18n/messages";
 import { observeResize } from "../lib/observeResize";
 import { useProjects } from "../state/entities";
+import { useEnvironment } from "../state/environments";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
   clearActiveWorkspaceMcpItem,
@@ -74,6 +75,7 @@ function StandaloneMcpAppFrameInstance({
   const gt = useGT();
   const theme = useHtmlRenderTheme();
   const environmentId = useWorkspaceMcpEnvironmentId();
+  const environmentConnected = useEnvironment(environmentId)?.connection.phase === "connected";
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const hostRef = useRef<McpAppHost | null>(null);
   const postRef = useRef<((message: unknown) => void) | null>(null);
@@ -83,8 +85,13 @@ function StandaloneMcpAppFrameInstance({
   const loadsRef = useRef({ generation: 0, count: 0 });
   const [src, setSrc] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [lastConnected, setLastConnected] = useState(environmentConnected);
   const [navigatedAway, setNavigatedAway] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
+  if (lastConnected !== environmentConnected) {
+    setLastConnected(environmentConnected);
+    if (environmentConnected) setLoadError(null);
+  }
 
   const projects = useProjects();
   const handleNewThread = useNewThreadHandler();
@@ -98,18 +105,25 @@ function StandaloneMcpAppFrameInstance({
     reportFailure: false,
   });
 
-  // Resolve and latch the first authenticated UI URL once per frame instance; theme changes
-  // afterward update over `ui/notifications/host-context-changed` without reloading the iframe.
+  const requestReload = useStableCallback(onReload);
+  const readLive = useStableCallback(() => ({
+    theme,
+    page,
+  }));
+
+  // Resolve and latch the first authenticated UI URL once per frame instance once connected;
+  // theme changes afterward update over `ui/notifications/host-context-changed` without reloading.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves a one-time authenticated iframe URL for this keyed frame
   useEffect(() => {
-    if (src !== null || environmentId === null) return;
+    if (src !== null || environmentId === null || !environmentConnected) return;
     let cancelled = false;
     void resolveUiUrl({
       environmentId,
-      input: { uiUrl: page.uiUrl, colorScheme: theme.appearance },
+      input: { uiUrl: page.uiUrl, colorScheme: readLive().theme.appearance },
     }).then((result) => {
       if (cancelled) return;
       if (result._tag === "Success") {
+        setLoadError(null);
         setSrc(result.value);
       } else {
         setLoadError(mcpAppCommandFailure(result).message);
@@ -118,7 +132,7 @@ function StandaloneMcpAppFrameInstance({
     return () => {
       cancelled = true;
     };
-  }, [environmentId, page.uiUrl, resolveUiUrl, src, theme.appearance]);
+  }, [environmentConnected, environmentId, page.uiUrl, readLive, resolveUiUrl, src]);
 
   const handleOpenLink = useStableCallback(async (url: string) => {
     const parsedUi = parseWorkspaceMcpUiLink(url);
@@ -240,12 +254,6 @@ function StandaloneMcpAppFrameInstance({
     },
   );
 
-  const requestReload = useStableCallback(onReload);
-  const readLive = useStableCallback(() => ({
-    theme,
-    page,
-  }));
-
   const onFrameLoad = () => {
     const result = advanceMcpAppFrameLoad(loadsRef.current, 0);
     loadsRef.current = result.next;
@@ -255,10 +263,13 @@ function StandaloneMcpAppFrameInstance({
     }
   };
 
+  // Keep ref callback identity stable across `listPages` refreshes so React 19 does not tear down
+  // the live SEP-1865 host bridge while the iframe stays mounted.
   const attachFrame = (frame: HTMLIFrameElement) => {
     frameRef.current = frame;
     initializedRef.current = false;
     let unmounted = false;
+    const initialPage = readLive().page;
     const documentLink = attachMcpAppDocumentLink(
       frame,
       (data) => {
@@ -273,11 +284,11 @@ function StandaloneMcpAppFrameInstance({
     postRef.current = documentLink.post;
     const host = makeMcpAppHost({
       app: {
-        attachmentId: `workspace-mcp-app-${page.slug}`,
-        server: page.label,
-        tool: page.slug,
-        resourceUri: page.uri,
-        ...(page.permissions === undefined ? {} : { permissions: page.permissions }),
+        attachmentId: `workspace-mcp-app-${initialPage.slug}`,
+        server: initialPage.label,
+        tool: initialPage.slug,
+        resourceUri: initialPage.uri,
+        ...(initialPage.permissions === undefined ? {} : { permissions: initialPage.permissions }),
       },
       hostVersion: APP_VERSION,
       post: documentLink.post,
@@ -323,8 +334,8 @@ function StandaloneMcpAppFrameInstance({
     hostRef.current = host;
 
     const initialToolInput = buildItemToolInput(
-      page.slug,
-      page.uri,
+      initialPage.slug,
+      initialPage.uri,
       getWorkspaceMcpAppsSnapshot().activeItem,
     );
     sentToolInputRef.current = JSON.stringify(initialToolInput);

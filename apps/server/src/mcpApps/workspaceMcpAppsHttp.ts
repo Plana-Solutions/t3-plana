@@ -88,8 +88,8 @@ type RawRouteAuthError =
   | EnvironmentInternalError
   | EnvironmentScopeRequiredError;
 
-const withAuthResponses = <E, R>(
-  effect: Effect.Effect<HttpServerResponse.HttpServerResponse, E | RawRouteAuthError, R>,
+const withAuthResponses = <R>(
+  effect: Effect.Effect<HttpServerResponse.HttpServerResponse, RawRouteAuthError, R>,
 ) =>
   effect.pipe(
     Effect.catchTags({

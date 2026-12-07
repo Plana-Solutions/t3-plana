@@ -416,3 +416,26 @@ it.effect.skipIf(!symlinksSupported)(
       }).pipe(Effect.provide(NodeServices.layer)),
     ),
 );
+
+it("resolveBraintrustConfig parses T3CODE_BRAINTRUST_TRACING trimmed and case-insensitively", () => {
+  const base = {
+    BRAINTRUST_API_KEY: "sk-bt-live",
+    BRAINTRUST_PROJECT: "plana-development",
+  };
+  for (const raw of ["false", "FALSE", " OFF ", "NO", " false ", "0", "N"]) {
+    assert.isFalse(
+      resolveBraintrustConfig({ env: { ...base, T3CODE_BRAINTRUST_TRACING: raw } }).tracing.enabled,
+      `expected ${JSON.stringify(raw)} to disable tracing`,
+    );
+  }
+  for (const raw of ["true", "TRUE", " on ", "YES", "1", "Y"]) {
+    assert.isTrue(
+      resolveBraintrustConfig({ env: { T3CODE_BRAINTRUST_TRACING: raw } }).tracing.enabled,
+      `expected ${JSON.stringify(raw)} to enable tracing`,
+    );
+  }
+  assert.isTrue(
+    resolveBraintrustConfig({ env: { ...base, T3CODE_BRAINTRUST_TRACING: "maybe" } }).tracing
+      .enabled,
+  );
+});

@@ -77,7 +77,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
   return (
     <FontFamilySettingsRow
       {...searchableSetting("interface-font")}
-      managedPaths={["fontFamilySans"]}
+      managedPaths={["fontFamilySans", "fontSizeInterface"]}
       resetLabel={gt`Reset interface font to default`}
       description={gt`Everything outside code blocks and the terminal.`}
       defaultFamily={defaults.sans}
@@ -112,6 +112,7 @@ function PromptFontRow() {
   return (
     <FontFamilySettingsRow
       {...searchableSetting("prompt-font")}
+      managedPaths={["fontFamilyComposer", "fontSizePrompt"]}
       resetLabel={gt`Reset prompt font to default`}
       description={gt`Only the box you write prompts in. Mono works well here.`}
       defaultFamily={defaults.interfaceFamily}
@@ -156,6 +157,7 @@ function CodeFontRow({
   return (
     <FontFamilySettingsRow
       {...searchableSetting("code-font")}
+      managedPaths={["fontFamilyCode", "fontSizeCode"]}
       {...(title !== undefined ? { title } : {})}
       resetLabel={resetLabel ?? gt`Reset code font to default`}
       description={description ?? gt`Code blocks, diffs, and file previews.`}
@@ -192,6 +194,7 @@ function TerminalFontRow() {
   return (
     <FontFamilySettingsRow
       {...searchableSetting("terminal-font")}
+      managedPaths={["fontFamilyTerminal", "fontSizeTerminal"]}
       resetLabel={gt`Reset terminal font to default`}
       description={gt`Terminal output, independent from code blocks and diffs.`}
       defaultFamily={defaults.code}
@@ -236,6 +239,7 @@ function FontSmoothingRow() {
   return (
     <SettingsRow
       {...searchableSetting("font-smoothing")}
+      managedPaths={["fontSmoothing"]}
       description={gt`Use thinner grayscale text smoothing instead of the macOS default.`}
       resetAction={
         settings.fontSmoothing !== DEFAULT_UNIFIED_SETTINGS.fontSmoothing ? (
@@ -266,6 +270,7 @@ function WordWrapRow() {
   return (
     <SettingsRow
       {...searchableSetting("word-wrap")}
+      managedPaths={["wordWrap"]}
       description={gt`Wrap long lines in code blocks, diffs, and file previews by default.`}
       resetAction={
         settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? (

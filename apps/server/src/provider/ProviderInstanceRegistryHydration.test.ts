@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  ManagedPolicyDocument,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,12 +15,14 @@ import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -218,6 +221,86 @@ describe("layerSettingsWatcher", () => {
 
         expect(reloads()).toBe(1);
       }).pipe(Effect.scoped, Effect.provide(ServerSettingsService.layerTest())),
+  );
+
+  effectIt.effect(
+    "rebuilds claudeAgent and codex instances when ManagedPolicy Braintrust tracing reloads",
+    () => {
+      const decodePolicy = Schema.decodeUnknownSync(ManagedPolicyDocument);
+      return Effect.gen(function* () {
+        let activeDoc = decodePolicy({
+          schemaVersion: 1,
+          organization: "Plana",
+          braintrust: { project: "alpha", tracing: { enabled: true, agents: ["claude"] } },
+        });
+        const rebuilt = yield* Queue.unbounded<ReadonlyArray<ProviderInstanceId>>();
+        const mutator = Layer.succeed(ProviderInstanceRegistryMutator, {
+          reconcile: () => Effect.void,
+          reloadSecrets: () => Effect.void,
+          rebuild: (ids) => Queue.offer(rebuilt, ids),
+          applySecret: () => Effect.succeed([]),
+        });
+        const policyLayer = ManagedPolicy.layerFromSource.pipe(
+          Layer.provide(
+            Layer.succeed(ManagedPolicy.PolicySource, {
+              read: Effect.sync(() => ({ path: "/test/policy.json", document: activeDoc })),
+            }),
+          ),
+          Layer.provide(NodeServices.layer),
+        );
+
+        yield* Effect.gen(function* () {
+          const settings = yield* ServerSettingsService;
+          const policy = yield* ManagedPolicy.ManagedPolicy;
+          yield* Layer.build(
+            layerSettingsWatcher(Stream.empty, yield* settings.getSettings).pipe(
+              Layer.provide(mutator),
+            ),
+          );
+
+          // Unrelated policy change (prompt slug only) does not rebuild provider instances.
+          activeDoc = decodePolicy({
+            schemaVersion: 1,
+            organization: "Plana",
+            braintrust: {
+              project: "alpha",
+              prompts: { defaultSlug: "custom-prompt" },
+              tracing: { enabled: true, agents: ["claude"] },
+            },
+          });
+          yield* policy.reload;
+          yield* Effect.yieldNow;
+          expect(yield* Queue.size(rebuilt)).toBe(0);
+
+          // Braintrust tracing change rebuilds claudeAgent and codex instances.
+          activeDoc = decodePolicy({
+            schemaVersion: 1,
+            organization: "Plana",
+            braintrust: {
+              project: "alpha",
+              prompts: { defaultSlug: "custom-prompt" },
+              tracing: { enabled: true, agents: ["claude", "codex"] },
+            },
+          });
+          yield* policy.reload;
+          const rebuiltIds = yield* Queue.take(rebuilt);
+          expect(rebuiltIds).toContain(ProviderInstanceId.make("claudeAgent"));
+          expect(rebuiltIds).toContain(ProviderInstanceId.make("codex"));
+          expect(rebuiltIds).toContain(instanceId);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              policyLayer,
+              ServerSettingsService.layerTest({
+                providerInstances: {
+                  [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+                },
+              }),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped);
+    },
   );
 });
 

@@ -382,6 +382,7 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
     <SettingsRow
       {...searchableSetting("browser-default-viewport")}
       devicePreference
+      managedPaths={["browserDefaultViewport"]}
       description={gt`Tab size for you and agents. Fill fits the panel; other sizes show the device toolbar.`}
       resetAction={
         !disabled && viewport._tag !== DEFAULT_BROWSER_VIEWPORT._tag ? (
@@ -509,6 +510,7 @@ function BrowserZoomSetting({ disabled }: { readonly disabled: boolean }) {
     <SettingsRow
       {...searchableSetting("browser-default-zoom")}
       devicePreference
+      managedPaths={["browserDefaultZoomFactor"]}
       description={gt`Page zoom applied to new browser tabs.`}
       resetAction={
         !disabled && zoomFactor !== DEFAULT_PREVIEW_ZOOM_FACTOR ? (
@@ -556,6 +558,7 @@ function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean }) 
     <SettingsRow
       {...searchableSetting("browser-default-appearance")}
       devicePreference
+      managedPaths={["browserDefaultAppearance"]}
       description={gt`The color scheme pages are told to prefer. System follows your OS setting.`}
       resetAction={
         !disabled && appearance !== DEFAULT_PREVIEW_APPEARANCE ? (
@@ -606,6 +609,7 @@ function BrowserRecordingInputSettings({ disabled }: { readonly disabled: boolea
       <SettingsRow
         {...searchableSetting("browser-recording-key-presses")}
         devicePreference
+        managedPaths={["browserRecordingShowKeyPresses"]}
         description={gt`Show pressed keys and shortcuts in new recordings. Password fields are excluded.`}
         control={
           <Switch
@@ -621,6 +625,7 @@ function BrowserRecordingInputSettings({ disabled }: { readonly disabled: boolea
       <SettingsRow
         {...searchableSetting("browser-recording-mouse-presses")}
         devicePreference
+        managedPaths={["browserRecordingShowMousePresses"]}
         description={gt`Highlight mouse presses and held buttons in new recordings.`}
         control={
           <Switch
@@ -647,6 +652,7 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
     <SettingsRow
       {...searchableSetting("browser-recording-frame-rate")}
       devicePreference
+      managedPaths={["browserRecordingFrameRate"]}
       description={gt`Maximum recording rate. 30 fps saves CPU and storage; 60 fps is smoother.`}
       resetAction={
         !disabled && frameRate !== DEFAULT_BROWSER_RECORDING_FRAME_RATE ? (
@@ -705,6 +711,7 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
     <SettingsRow
       {...searchableSetting("browser-link-target")}
       devicePreference
+      managedPaths={["browserLinkTarget"]}
       description={gt`Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.`}
       resetAction={
         !disabled && linkTarget !== DEFAULT_BROWSER_LINK_TARGET ? (
@@ -763,6 +770,7 @@ function BrowserSearchEngineSetting() {
       <SettingsRow
         {...searchableSetting("browser-search-engine")}
         devicePreference
+        managedPaths={["browserSearchEngine", "browserCustomSearchUrl"]}
         description={gt`What the address bar searches when you type something that isn't a URL.`}
         resetAction={
           engine !== DEFAULT_BROWSER_SEARCH_ENGINE || customUrl !== "" ? (
@@ -804,6 +812,7 @@ function BrowserSearchEngineSetting() {
         <SettingsRow
           title={gt`Custom search URL`}
           devicePreference
+          managedPaths={["browserCustomSearchUrl"]}
           description={gt`Use %s where the search terms go.`}
           status={
             isValidSearchUrlTemplate(customUrl)
@@ -839,6 +848,7 @@ export function PullRequestLinksOpenInAppSetting() {
   return (
     <SettingsRow
       {...searchableSetting("pull-request-links-open-in-app")}
+      managedPaths={["pullRequestLinksOpenInApp"]}
       description={gt`Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host.`}
       resetAction={
         openInApp ? null : (
@@ -1142,6 +1152,7 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
     <SettingsRow
       {...searchableSetting("browser-auto-show-floating-preview")}
       devicePreference
+      managedPaths={["browserAutoShowFloatingPreview"]}
       description={gt`Show the floating preview when an agent opens a browser or device unless the agent says otherwise, and when you close the right panel.`}
       resetAction={
         !disabled && autoShow !== DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW ? (
@@ -1372,6 +1383,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   return (
     <SettingsRow
       {...searchableSetting("browser-profiles")}
+      managedPaths={["browserProfiles", "browserDefaultProfileId"]}
       description={gt`Profiles separate cookies and logins. Incognito data is cleared when the app closes.`}
       control={
         <Menu onOpenChange={(open) => open && loadSources()}>

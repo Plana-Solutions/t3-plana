@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
-    "@alchemy.run/docker": "catalog:",
+    "@alchemy.run/hetzner": "catalog:",
     "@alchemy.run/infisical": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:"

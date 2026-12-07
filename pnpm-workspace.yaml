@@ -34,6 +34,7 @@ catalog:
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/docker": 2.0.0-beta.88
   "@alchemy.run/drizzle": 2.0.0-beta.88
+  "@alchemy.run/hetzner": 2.0.0-beta.88
   "@alchemy.run/infisical": 2.0.0-beta.88
   "@alchemy.run/planetscale": 2.0.0-beta.88
   "@alchemy.run/test": 2.0.0-beta.88
@@ -320,6 +321,10 @@ patchedDependencies:
   # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
   "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
+  # Hetzner.Service could only run a bundled program or a locally built image. This lets it pull
+  # and run a published image, with a command and mounts (infra/executor). Drop it once Alchemy
+  # ships the same.
+  "@alchemy.run/hetzner@2.0.0-beta.88": patches/@alchemy.run__hetzner@2.0.0-beta.88.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.

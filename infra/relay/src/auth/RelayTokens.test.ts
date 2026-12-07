@@ -29,9 +29,8 @@ const config = RelayConfiguration.RelayConfiguration.of({
     bundleId: "com.t3tools.t3code.dev",
   },
   apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
-  clerkSecretKey: Redacted.make("clerk-secret"),
-  clerkPublishableKey: "pk_test_test",
-  clerkJwtAudience: "t3-code-relay",
+  planaAuthIssuer: "https://auth.plana.test",
+  planaAuthAudience: "t3-code-relay",
   cloudMintPrivateKey: Redacted.make(keyPair.privateKey),
   cloudMintPublicKey: keyPair.publicKey,
   managedEndpointBaseDomain: undefined,
@@ -179,6 +178,45 @@ describe("RelayTokens", () => {
 
       yield* TestClock.setTime(150_000);
       expect(yield* relayTokens.verifyDpopAccessToken({ token })).toBeNull();
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("issues a sandbox link token bound to its user and environment", () =>
+    Effect.gen(function* () {
+      const relayTokens = yield* RelayTokens.RelayTokens;
+      const token = yield* relayTokens.issueSandboxLinkToken({
+        userId: "user_123",
+        environmentId: "env-sandbox",
+        jti: "link-1",
+        issuedAtEpochSeconds: 0,
+      });
+      expect(yield* relayTokens.verifySandboxLinkToken({ token })).toMatchObject({
+        sub: "user_123",
+        environmentId: "env-sandbox",
+        exp: RelayTokens.RELAY_SANDBOX_LINK_TOKEN_TTL_SECONDS,
+      });
+      // The token is not any other relay token.
+      expect(yield* relayTokens.verifyDpopAccessToken({ token })).toBeNull();
+      const segments = token.split(".");
+      const signature = segments[2]!;
+      segments[2] = `${signature.startsWith("A") ? "B" : "A"}${signature.slice(1)}`;
+      expect(yield* relayTokens.verifySandboxLinkToken({ token: segments.join(".") })).toBeNull();
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("rejects a sandbox link token after its 30 days", () =>
+    Effect.gen(function* () {
+      const relayTokens = yield* RelayTokens.RelayTokens;
+      const token = yield* relayTokens.issueSandboxLinkToken({
+        userId: "user_123",
+        environmentId: "env-sandbox",
+        jti: "link-1",
+        issuedAtEpochSeconds: 0,
+      });
+      yield* TestClock.adjust("29 days");
+      expect(yield* relayTokens.verifySandboxLinkToken({ token })).not.toBeNull();
+      yield* TestClock.adjust("2 days");
+      expect(yield* relayTokens.verifySandboxLinkToken({ token })).toBeNull();
     }).pipe(Effect.provide(layer)),
   );
 });

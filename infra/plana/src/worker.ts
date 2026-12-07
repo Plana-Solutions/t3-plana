@@ -1,15 +1,19 @@
+import { CloudflareHyperdrive } from "@alchemy.run/better-auth/CloudflareHyperdrive";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Postgres";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { makeClerkTokenVerifier } from "./clerkAuth.ts";
+import { makeInfraEmailSender } from "./auth/email.ts";
+import * as PlanaAuth from "./auth/planaAuth.ts";
+import { makePlanaTokenVerifier } from "./auth/planaToken.ts";
 import * as PlanaDbResources from "./db.ts";
 import { makePolicyHttpHandler, type OrgScopedTokens } from "./http.ts";
 import { PlanaDb, PolicyKek, layerPostgres } from "./service.ts";
@@ -49,6 +53,14 @@ export const layer = PolicyApi.make(
       name: stage === "prod" ? "plana-policy-api" : `plana-policy-api-${stage}`,
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
+      // Served from the dashboard's own host so the sign-in cookie is first-party.
+      ...(stage === "prod"
+        ? {
+            routes: [
+              { pattern: "dashboard.planasolutions.ai/api/auth/*", zoneName: "planasolutions.ai" },
+            ],
+          }
+        : {}),
     })),
   ),
   Effect.gen(function* () {
@@ -63,24 +75,15 @@ export const layer = PolicyApi.make(
     const readToken = yield* Config.option(Config.Redacted("PLANA_POLICY_READ_TOKEN"));
     const orgTokensRaw = yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS"));
     const allowedOriginsRaw = yield* Config.option(Config.String("PLANA_POLICY_ALLOWED_ORIGINS"));
-    // The relay's Clerk values: the admin page sends the same JWT-template token the relay accepts.
-    const clerkSecretKey = yield* Config.option(Config.Redacted("CLERK_SECRET_KEY"));
-    const clerkJwtKey = yield* Config.option(Config.Redacted("CLERK_JWT_KEY"));
-    const clerkJwtAudience = yield* Config.option(Config.NonEmptyString("CLERK_JWT_AUDIENCE"));
-    const verifyClerkToken =
-      Option.isSome(clerkJwtAudience) &&
-      (Option.isSome(clerkSecretKey) || Option.isSome(clerkJwtKey))
-        ? makeClerkTokenVerifier({
-            secretKey: Option.getOrUndefined(clerkSecretKey),
-            jwtKey: Option.getOrUndefined(clerkJwtKey),
-            audience: clerkJwtAudience.value,
-          })
-        : undefined;
-    if (verifyClerkToken === undefined) {
-      yield* Effect.logWarning(
-        "Policy admin page is off: set CLERK_JWT_AUDIENCE with CLERK_SECRET_KEY or CLERK_JWT_KEY",
-      );
-    }
+    const authBaseUrl = yield* Config.NonEmptyString("PLANA_AUTH_BASE_URL");
+    const authAudience = yield* Config.NonEmptyString("PLANA_AUTH_AUDIENCE");
+    const emailApiKey = yield* Config.Redacted("BETTER_AUTH_API_KEY");
+    const authSettings: PlanaAuth.PlanaAuthSettings = {
+      baseURL: authBaseUrl,
+      audience: authAudience,
+      sendEmail: makeInfraEmailSender(emailApiKey),
+    };
+    const auth = yield* PlanaAuth.make(authSettings);
 
     const allowedOrigins = Option.match(allowedOriginsRaw, {
       onNone: () => [] as ReadonlyArray<string>,
@@ -96,15 +99,39 @@ export const layer = PolicyApi.make(
       Layer.provide([dbLayer, Layer.succeed(PolicyKek, { kek, keyVersion: 1 })]),
     );
 
-    const fetch = makePolicyHttpHandler({
-      verifyClerkToken,
-      readToken: Option.getOrUndefined(readToken),
-      orgTokens: parseOrgTokens(orgTokensRaw),
-      allowedOrigins,
-    }).pipe(Effect.provide(appLayer));
+    const fetch = Effect.gen(function* () {
+      const request = yield* HttpServerRequest;
+      const { pathname } = new URL(request.url, "https://policy.plana.local");
+      if (pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)) return yield* auth.fetch;
+      const verifyPlanaToken = yield* makePlanaTokenVerifier({
+        issuer: authBaseUrl,
+        audience: authAudience,
+      }).pipe(Effect.provideService(PlanaAuth.PlanaAuth, auth));
+      return yield* makePolicyHttpHandler({
+        verifyPlanaToken,
+        readToken: Option.getOrUndefined(readToken),
+        orgTokens: parseOrgTokens(orgTokensRaw),
+        allowedOrigins,
+      }).pipe(Effect.provide(appLayer));
+    });
 
     return { fetch };
-  }).pipe(Effect.provide(Cloudflare.Hyperdrive.ConnectBinding)),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Cloudflare.Hyperdrive.ConnectBinding,
+        // BetterAuth creates its tables at deploy through the DDL role; the Worker never uses it.
+        Layer.unwrap(
+          Effect.gen(function* () {
+            const { migrationRole } = yield* PlanaDbResources.PlanaDatabase;
+            return CloudflareHyperdrive(PlanaDbResources.PlanaHyperdrive, {
+              migrate: migrationRole.connectionUrl,
+            });
+          }),
+        ),
+      ),
+    ),
+  ),
 );
 
 export default layer;

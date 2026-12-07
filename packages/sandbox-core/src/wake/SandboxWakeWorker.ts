@@ -22,7 +22,6 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-import type { ConnectLinkPrompt } from "../bootstrap/sandboxBlueprint.ts";
 import * as SandboxProvider from "../SandboxProvider.ts";
 
 export class EnvironmentSandboxRegistryError extends Schema.TaggedError<EnvironmentSandboxRegistryError>()(
@@ -62,21 +61,17 @@ export class SandboxProvisioner extends Context.Service<
       readonly environmentId: EnvironmentId;
     }) => SandboxCreateRequest;
     /**
-     * Makes sure the sandbox runs its link-then-serve process and says where that process is.
-     * `needs_approval`: it waits for `userId` to approve its device code; repeated calls keep one
-     * code. `authorized`: the sandbox holds a credential, so the process is the server or about
-     * to be. With `linked`, a live process is left alone and only a dead one is started again.
+     * Makes sure the sandbox runs its link-then-serve process, which authorizes with
+     * `linkToken`. With `linked`, a live process is left alone and only a dead one is started
+     * again, as the server alone.
      */
     readonly startLink: (input: {
       readonly userId: string;
       readonly environmentId: EnvironmentId;
       readonly ref: SandboxProviderRef;
       readonly linked: boolean;
-    }) => Effect.Effect<
-      | ({ readonly status: "needs_approval" } & ConnectLinkPrompt)
-      | { readonly status: "authorized" },
-      Error
-    >;
+      readonly linkToken: string;
+    }) => Effect.Effect<void, Error>;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/SandboxProvisioner") {}
 
@@ -151,19 +146,17 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
         // Also for a linked sandbox: its server does not survive a stop and start, so it is
         // started again here before the answer says `ready`.
-        const prompt = yield* provisioner.value
-          .startLink({ userId: request.userId, environmentId, ref, linked: request.linked })
+        yield* provisioner.value
+          .startLink({
+            userId: request.userId,
+            environmentId,
+            ref,
+            linked: request.linked,
+            linkToken: request.linkToken,
+          })
           .pipe(Effect.mapError(failed("link_failed")));
-        if (prompt.status === "authorized") {
-          // Without the relay's link the server is still registering; the caller asks again.
-          return request.linked ? { status: "ready" as const, environmentId } : starting;
-        }
-        return {
-          status: "needs_approval" as const,
-          environmentId,
-          verificationUri: prompt.verificationUri,
-          userCode: prompt.userCode,
-        };
+        // Without the relay's link the server is still registering; the caller asks again.
+        return request.linked ? { status: "ready" as const, environmentId } : starting;
       }),
       wake: Effect.fn("SandboxWakeWorker.wake")(function* (target: EnvironmentWakeTarget) {
         // Every connect asks, and most environments are not sandboxes. A lookup that fails or
@@ -211,10 +204,17 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         if (
           woken.previousState !== "paused" &&
           Option.isSome(provisioner) &&
+          target.linkToken !== undefined &&
           target.environmentId === sandboxEnvironmentIdForUser(target.userId)
         ) {
           yield* provisioner.value
-            .startLink({ userId: target.userId, environmentId, ref, linked: true })
+            .startLink({
+              userId: target.userId,
+              environmentId,
+              ref,
+              linked: true,
+              linkToken: target.linkToken,
+            })
             .pipe(
               Effect.catch((error) =>
                 Effect.logWarning("Sandbox server restart failed; connecting without it", {

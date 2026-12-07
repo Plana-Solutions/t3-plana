@@ -1,5 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+import * as NodeCrypto from "node:crypto";
+
+import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { EnvironmentId } from "@t3tools/contracts";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
+import * as Deferred from "effect/Deferred";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as RelayConfiguration from "../Config.ts";
+import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
+import * as RelayTokens from "../auth/RelayTokens.ts";
 import { EnvironmentWakeRpcError, SandboxEnsureRpcError } from "@t3tools/contracts/sandbox";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,7 +25,76 @@ const _assertRpcClientCompatible = (client: EnvironmentWakeClient.EnvironmentWak
   EnvironmentWakeClient.layerRpc(client);
 void _assertRpcClientCompatible;
 
+const keyPair = NodeCrypto.generateKeyPairSync("ed25519", {
+  privateKeyEncoding: { format: "pem", type: "pkcs8" },
+  publicKeyEncoding: { format: "pem", type: "spki" },
+});
+const config = RelayConfiguration.RelayConfiguration.of({
+  relayIssuer: "https://relay.example.test",
+  apns: {
+    environment: "sandbox",
+    teamId: "team-id",
+    keyId: "key-id",
+    privateKey: Redacted.make("private-key"),
+    bundleId: "com.t3tools.t3code.dev",
+  },
+  apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
+  planaAuthIssuer: "https://auth.plana.test",
+  planaAuthAudience: "t3-code-relay",
+  cloudMintPrivateKey: Redacted.make(keyPair.privateKey),
+  cloudMintPublicKey: keyPair.publicKey,
+  managedEndpointBaseDomain: undefined,
+  managedEndpointNamespace: undefined,
+});
+const tokensLayer = Layer.mergeAll(
+  RelayTokens.layer.pipe(
+    Layer.provide(CloudMintSigner.layer),
+    Layer.provide(RelayConfiguration.layer(config)),
+    Layer.provide(NodeCryptoLayer.layerSignature),
+  ),
+  NodeCryptoLayer.layerSecureRandom,
+);
+const layerRpc = (client: EnvironmentWakeClient.EnvironmentWakeRpcInvoker) =>
+  EnvironmentWakeClient.layerRpc(client).pipe(Layer.provide(tokensLayer));
+
 describe("EnvironmentWakeClient.layerRpc", () => {
+  it.effect(
+    "hands the account's sandbox a link token bound to it, and no other environment",
+    () => {
+      const wakes: Array<EnvironmentWakeClient.EnvironmentWakeTarget> = [];
+      const ensures: Array<string> = [];
+      const client: EnvironmentWakeClient.EnvironmentWakeRpcInvoker = {
+        wake: (target) => {
+          wakes.push(target);
+          return Effect.succeed({ outcome: "woken" });
+        },
+        retainIdleTunnel: () => Effect.succeed(true),
+        ensureSandbox: (request) => {
+          ensures.push(request.linkToken);
+          return Effect.succeed({ status: "starting", environmentId: EnvironmentId.make("env-1") });
+        },
+      };
+      return Effect.gen(function* () {
+        const relayTokens = yield* RelayTokens.RelayTokens;
+        const wakeClient = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+        const sandboxEnvironmentId = sandboxEnvironmentIdForUser("user-1");
+        yield* wakeClient.wake({ userId: "user-1", environmentId: sandboxEnvironmentId });
+        yield* wakeClient.wake({ userId: "user-1", environmentId: "env-laptop" });
+        const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
+        yield* sandboxes.ensureSandbox({ userId: "user-1", linked: false });
+
+        expect(wakes[1]?.linkToken).toBeUndefined();
+        for (const token of [wakes[0]?.linkToken, ensures[0]]) {
+          expect(token).toBeDefined();
+          expect(yield* relayTokens.verifySandboxLinkToken({ token: token ?? "" })).toMatchObject({
+            sub: "user-1",
+            environmentId: sandboxEnvironmentId,
+          });
+        }
+      }).pipe(Effect.provide(Layer.merge(layerRpc(client), tokensLayer)));
+    },
+  );
+
   it.effect("forwards outcomes, maps wake errors, skips an unreachable worker", () => {
     const rpcClient: EnvironmentWakeClient.EnvironmentWakeRpcInvoker = {
       wake: (target) => {
@@ -114,7 +194,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         const failed = yield* Effect.result(sandboxes.ensureSandbox({ userId, linked: false }));
         expect(Result.isFailure(failed) && failed.failure.reason).toBe(reason);
       }
-    }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(rpcClient)));
+    }).pipe(Effect.provide(layerRpc(rpcClient)));
   });
 
   it.effect("answers unavailable on a relay without a wake worker", () =>
@@ -128,22 +208,28 @@ describe("EnvironmentWakeClient.layerRpc", () => {
 
   it.effect("fails an ensure that outlasts its deadline", () =>
     Effect.gen(function* () {
-      const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
-      const ensure = yield* Effect.forkChild(
-        Effect.result(sandboxes.ensureSandbox({ userId: "user-1", linked: false })),
+      const called = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
+        const ensure = yield* Effect.forkChild(
+          Effect.result(sandboxes.ensureSandbox({ userId: "user-1", linked: false })),
+        );
+        // The link token is signed first; the deadline runs from the RPC call.
+        yield* Deferred.await(called);
+        yield* TestClock.adjust("60 seconds");
+        const result = yield* Fiber.join(ensure);
+        expect(Result.isFailure(result) && result.failure.reason).toBe("timed_out");
+      }).pipe(
+        Effect.provide(
+          layerRpc({
+            wake: () => Effect.never,
+            retainIdleTunnel: () => Effect.never,
+            ensureSandbox: () =>
+              Deferred.succeed(called, undefined).pipe(Effect.andThen(Effect.never)),
+          }),
+        ),
       );
-      yield* TestClock.adjust("60 seconds");
-      const result = yield* Fiber.join(ensure);
-      expect(Result.isFailure(result) && result.failure.reason).toBe("timed_out");
-    }).pipe(
-      Effect.provide(
-        EnvironmentWakeClient.layerRpc({
-          wake: () => Effect.never,
-          retainIdleTunnel: () => Effect.never,
-          ensureSandbox: () => Effect.never,
-        }),
-      ),
-    ),
+    }),
   );
 
   it.effect("connects without a wake when the wake RPC stalls", () =>
@@ -156,7 +242,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       expect(yield* Fiber.join(wake)).toEqual({ outcome: "noop" });
     }).pipe(
       Effect.provide(
-        EnvironmentWakeClient.layerRpc({
+        layerRpc({
           wake: () => Effect.never,
           retainIdleTunnel: () => Effect.never,
           ensureSandbox: () => Effect.never,
@@ -175,7 +261,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       expect(yield* Fiber.join(retained)).toBe(true);
     }).pipe(
       Effect.provide(
-        EnvironmentWakeClient.layerRpc({
+        layerRpc({
           wake: () => Effect.never,
           retainIdleTunnel: () => Effect.never,
           ensureSandbox: () => Effect.never,

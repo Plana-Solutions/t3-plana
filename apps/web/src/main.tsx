@@ -8,7 +8,6 @@ import "./index.css";
 
 import { trackKeyboardLayout } from "./keyboardLayout";
 import { hasCloudPublicConfig } from "./cloud/publicConfig";
-import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
@@ -19,30 +18,23 @@ import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();
 
-const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
-
 const app = <AppRoot router={router} />;
 
-// Split by runtime to keep Clerk out of local startup and clerk-js out of browser builds.
-const managedAuthShellModule =
-  clerkPublishableKey && hasCloudPublicConfig()
-    ? isElectron
-      ? import("./components/clerk/ElectronManagedAuthShell")
-      : import("./components/clerk/BrowserManagedAuthShell")
-    : null;
+// Loaded only when sign-in is configured, so cloudless local mode never downloads the auth client.
+const managedAuthModule = hasCloudPublicConfig() ? import("./cloud/managedAuth") : null;
 
 export const startup = Promise.all([
-  managedAuthShellModule?.then((module) => module.default) ?? null,
+  managedAuthModule?.then((module) => module.ManagedRelayAuthProvider) ?? null,
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   router.load().then(whenLocaleReady),
 ])
-  .then(([ManagedAuthShell]) => {
+  .then(([ManagedRelayAuthProvider]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.
     if (chunkLoadState.reloadScheduled) return;
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
-        {ManagedAuthShell && clerkPublishableKey ? (
-          <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
+        {ManagedRelayAuthProvider ? (
+          <ManagedRelayAuthProvider>{app}</ManagedRelayAuthProvider>
         ) : (
           app
         )}

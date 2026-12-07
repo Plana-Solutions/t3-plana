@@ -1,35 +1,28 @@
 import type * as DaytonaV2 from "@alchemy.run/daytona-v2";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Alchemy from "alchemy";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import {
   PLANA_SHARED_MOUNT_PATH,
   buildArchilMountArgv,
   buildPlanaDaytonaCreateRequest,
   buildSandboxContainerEnv,
-  buildT3ConnectLinkArgv,
   buildT3LinkThenServeArgv,
   buildT3LinkThenServeCheckArgv,
   buildT3LinkThenServeLockArgv,
   buildT3ServeArgv,
   buildT3ServerArgv,
-  isConnectLinkAuthorizedWithoutPrompt,
-  linkThenServePromptPath,
-  parseConnectLinkPrompt,
+  SANDBOX_LINK_TOKEN_ENV,
   sandboxStateBaseDir,
   type ArchilDiskMountConfig,
-  type ConnectLinkPrompt,
   type SandboxContainerEnvInput,
 } from "../bootstrap/sandboxBlueprint.ts";
 import { SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
@@ -63,28 +56,8 @@ export class DaytonaV2BootstrapError extends Schema.TaggedError<DaytonaV2Bootstr
 
 const isDaytonaV2BootstrapError = Schema.is(DaytonaV2BootstrapError);
 
-/**
- * What a running link-then-serve process told its first caller, kept in the sandbox for later
- * calls: its approval prompt, or neither field when it was authorized without one.
- */
-const StoredLinkPrompt = Schema.Struct({
-  createdAtMs: Schema.Number,
-  linkProcessId: Schema.String,
-  verificationUri: Schema.optional(Schema.String),
-  userCode: Schema.optional(Schema.String),
-});
-const StoredLinkPromptJson = Schema.fromJsonString(StoredLinkPrompt);
-const decodeStoredLinkPrompt = Schema.decodeUnknownOption(StoredLinkPromptJson);
-const encodeStoredLinkPrompt = Schema.encodeEffect(StoredLinkPromptJson);
-
-/**
- * A device code lasts 10 minutes. Past this age a process that is still not linked is replaced,
- * so an account that removed its link gets a new code instead of the old one forever.
- */
-const STORED_LINK_PROMPT_MAX_AGE_MS = 15 * 60_000;
-
 const LINK_LOCK_BUSY_DETAIL = "another call is starting the link process";
-/** A call holds the lock for the prompt wait (15 s by default) plus a few sandbox calls. */
+/** A call holds the lock for a few sandbox calls and the pid wait. */
 const LINK_LOCK_WAIT_SECONDS = 30;
 
 const SERVER_PID_MISSING_DETAIL = "the started server wrote no pid file";
@@ -100,41 +73,20 @@ export interface DaytonaV2SandboxLinkRequest extends SandboxContainerEnvInput {
   readonly target: DaytonaV2SandboxTarget;
   readonly archil?: ArchilDiskMountConfig;
   readonly archilMountTimeoutMs?: number;
-  readonly linkPromptTimeoutMs?: number;
+  /** The relay-minted token the process authorizes with, in `SANDBOX_LINK_TOKEN_ENV`. */
+  readonly linkToken: string;
   /**
-   * Run link and server as one process: after the account approves, the link process becomes the
-   * server. A call while that process is alive returns its prompt again and starts nothing, so a
-   * caller can poll; a dead or expired one is replaced.
+   * The relay holds this sandbox's link, so the process is the server alone, with no link step.
+   * Without it the process links first and then becomes the server.
    */
-  readonly thenServe?: {
-    /** The only account whose approval may start the server. */
-    readonly ownerUserId: string;
-    /**
-     * The relay holds this sandbox's link, so a live process is the server: it is left alone
-     * however old it is, and a dead one is started again as the server alone, with no link step.
-     */
-    readonly linked?: boolean;
-  };
+  readonly linked?: boolean;
 }
 
-interface DaytonaV2SandboxLinkBase {
+export interface DaytonaV2SandboxLinkResult {
   readonly environmentId: EnvironmentId;
   readonly externalId: string;
   readonly archilMounted: boolean;
 }
-
-/**
- * `needs_approval`: the link process waits for its device code to be approved. `authorized`
- * (only with `thenServe`): the sandbox already held a credential, so no code was shown and the
- * process is the server or about to become it.
- */
-export type DaytonaV2SandboxLinkResult =
-  | (DaytonaV2SandboxLinkBase &
-      ConnectLinkPrompt & {
-        readonly status: "needs_approval";
-        readonly linkProcessId: string;
-      })
-  | (DaytonaV2SandboxLinkBase & { readonly status: "authorized" });
 
 export interface DaytonaV2StartT3Request extends SandboxContainerEnvInput {
   readonly target: DaytonaV2SandboxTarget;
@@ -151,8 +103,8 @@ export interface DaytonaV2StartT3Result {
 
 /**
  * Daytona-native bootstrapper built on Alchemy's `DaytonaV2.CreateSandboxClient`:
- * runs `t3 connect link --headless` for initial Clerk device-auth linking, and starts `t3`
- * after approval or on cold stop/start recovery (reusing persisted `userdata/secrets`).
+ * starts one process that links with the relay-minted token and serves, or only serves when the
+ * sandbox is already linked (reusing persisted `userdata/secrets`).
  */
 export class DaytonaV2SandboxBootstrap extends Context.Service<
   DaytonaV2SandboxBootstrap,
@@ -320,21 +272,19 @@ const makeBootstrap = Effect.gen(function* () {
                 }),
             ),
           );
+        const isAlive = runLinkStep(sandbox.exec(buildT3LinkThenServeCheckArgv(processInput))).pipe(
+          Effect.map((checked) => checked.exitCode === 0),
+        );
+        // The process was started after the mount, so it is mounted when one is configured.
+        const alreadyRunning = {
+          environmentId: input.environmentId,
+          externalId,
+          archilMounted: input.archil !== undefined,
+        };
 
-        // Every connect to a running sandbox asks, so a live linked server costs one check.
-        if (input.thenServe?.linked) {
-          const alive = yield* runLinkStep(
-            sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)),
-          );
-          if (alive.exitCode === 0) {
-            return {
-              environmentId: input.environmentId,
-              externalId,
-              // The server was started after the mount, so it is mounted when one is configured.
-              archilMounted: input.archil !== undefined,
-              status: "authorized" as const,
-            };
-          }
+        // Every connect to a running sandbox asks, so a live server costs one check.
+        if (yield* isAlive) {
+          return alreadyRunning;
         }
 
         const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({
@@ -352,193 +302,64 @@ const makeBootstrap = Effect.gen(function* () {
             : { archilMountTimeoutMs: input.archilMountTimeoutMs }),
         });
 
-        const promptTimeoutMs = input.linkPromptTimeoutMs ?? 15_000;
-        const decoder = new TextDecoder();
+        const env = {
+          ...buildSandboxContainerEnv({ ...input, sharedMountPath: mountPath }),
+          [SANDBOX_LINK_TOKEN_ENV]: input.linkToken,
+        };
+        const argv = input.linked
+          ? buildT3ServeArgv(processInput)
+          : buildT3LinkThenServeArgv(processInput);
 
-        const base = { environmentId: input.environmentId, externalId, archilMounted };
-        const thenServe = input.thenServe;
-        const env = buildSandboxContainerEnv({ ...input, sharedMountPath: mountPath });
-
-        const startLink = Effect.gen(function* () {
-          if (thenServe) {
-            const alive = yield* runLinkStep(
-              sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)),
-            );
-            if (alive.exitCode === 0) {
-              if (thenServe.linked) {
-                return { ...base, status: "authorized" as const };
-              }
-              const stored = yield* runLinkStep(
-                sandbox.files
-                  .readText(linkThenServePromptPath(processInput))
-                  .pipe(
-                    Effect.map(decodeStoredLinkPrompt),
-                    Effect.catchTags({ FileNotFound: () => Effect.succeedNone }),
-                  ),
-              );
-              const now = yield* Clock.currentTimeMillis;
-              if (
-                Option.isSome(stored) &&
-                now - stored.value.createdAtMs < STORED_LINK_PROMPT_MAX_AGE_MS
-              ) {
-                const { linkProcessId, verificationUri, userCode } = stored.value;
-                return verificationUri === undefined || userCode === undefined
-                  ? { ...base, status: "authorized" as const }
-                  : {
-                      ...base,
-                      status: "needs_approval" as const,
-                      linkProcessId,
-                      verificationUri,
-                      userCode,
-                    };
-              }
-            }
-            yield* runLinkStep(
-              sandbox.exec(buildT3LinkThenServeCheckArgv({ ...processInput, stop: true })),
-            );
-            if (thenServe.linked) {
-              // `start` can return before the shell writes its pid. The lock is held until a check
-              // finds the server, and a server never confirmed is killed before it is released,
-              // or the next call would start another one.
-              yield* Effect.scoped(
-                Effect.gen(function* () {
-                  const proc = yield* sandbox.start(buildT3ServeArgv(processInput), { env });
-                  yield* Effect.addFinalizer((exit) =>
-                    Exit.isFailure(exit) ? Effect.ignore(proc.kill()) : Effect.void,
-                  );
-                  yield* sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)).pipe(
-                    Effect.filterOrFail(
-                      (started) => started.exitCode === 0,
-                      () =>
-                        new DaytonaV2BootstrapError({
-                          step: "start_t3",
-                          providerInstanceId,
-                          externalId,
-                          detail: SERVER_PID_MISSING_DETAIL,
-                        }),
-                    ),
-                    Effect.retry({
-                      times: SERVER_PID_WAIT_CHECKS,
-                      schedule: Schedule.spaced(Duration.millis(500)),
-                      while: (error) =>
-                        isDaytonaV2BootstrapError(error) &&
-                        error.detail === SERVER_PID_MISSING_DETAIL,
-                    }),
-                  );
-                }),
-              ).pipe(
-                Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-                Effect.mapError((cause) =>
-                  isDaytonaV2BootstrapError(cause)
-                    ? cause
-                    : new DaytonaV2BootstrapError({
-                        step: "start_t3",
-                        providerInstanceId,
-                        externalId,
-                        cause,
-                      }),
-                ),
-              );
-              return { ...base, status: "authorized" as const };
-            }
+        // `start` can return before the shell writes its pid. The lock is held until a check
+        // finds the process, and one never confirmed is killed before the lock is released, or
+        // the next call would start another.
+        const start = Effect.gen(function* () {
+          if (yield* isAlive) {
+            return alreadyRunning;
           }
-
-          // On success, closing the scope detaches from the stream while the process keeps
-          // running. On failure the process is killed so a retry does not race it. An interrupted
-          // link-then-serve call (its caller timed out) leaves it running: it may be the server
-          // coming back, and the next call finds it through its pid file.
-          const { linkProcessId, prompt } = yield* Effect.scoped(
+          yield* Effect.scoped(
             Effect.gen(function* () {
-              const proc = yield* sandbox.start(
-                thenServe
-                  ? buildT3LinkThenServeArgv({
-                      ...processInput,
-                      ownerUserId: thenServe.ownerUserId,
-                    })
-                  : buildT3ConnectLinkArgv(processInput),
-                { env },
-              );
+              const proc = yield* sandbox.start(argv, { env });
               yield* Effect.addFinalizer((exit) =>
-                Exit.isFailure(exit) && !(thenServe && Exit.hasInterrupts(exit))
-                  ? Effect.ignore(proc.kill())
-                  : Effect.void,
+                Exit.isFailure(exit) ? Effect.ignore(proc.kill()) : Effect.void,
               );
-
-              let accumulated = "";
-              const parsedOption = yield* proc.output.pipe(
-                Stream.map((chunk) => {
-                  accumulated += decoder.decode(chunk.data, { stream: true });
-                  // With a credential already in the state dir the CLI prints no prompt and the
-                  // process goes straight on to serve.
-                  return (
-                    parseConnectLinkPrompt(accumulated) ??
-                    (thenServe && isConnectLinkAuthorizedWithoutPrompt(accumulated)
-                      ? ("authorized" as const)
-                      : undefined)
-                  );
-                }),
-                Stream.filter(
-                  (outcome): outcome is ConnectLinkPrompt | "authorized" => outcome !== undefined,
-                ),
-                Stream.runHead,
-                Effect.timeoutOption(Duration.millis(promptTimeoutMs)),
-              );
-
-              if (Option.isNone(parsedOption)) {
-                return yield* new DaytonaV2BootstrapError({
-                  step: "connect_link",
-                  providerInstanceId,
-                  externalId,
-                  detail: `timed out after ${promptTimeoutMs}ms waiting for t3 connect link approval URL`,
-                });
-              }
-              if (Option.isNone(parsedOption.value)) {
-                return yield* new DaytonaV2BootstrapError({
-                  step: "connect_link",
-                  providerInstanceId,
-                  externalId,
-                  detail: "t3 connect link exited before emitting a device-authorization URL",
-                });
-              }
-
-              const outcome = parsedOption.value.value;
-              return { linkProcessId: proc.id, prompt: outcome === "authorized" ? null : outcome };
-            }).pipe(
-              Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-              Effect.mapError((cause) =>
-                isDaytonaV2BootstrapError(cause)
-                  ? cause
-                  : new DaytonaV2BootstrapError({
-                      step: "connect_link",
+              yield* sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)).pipe(
+                Effect.filterOrFail(
+                  (started) => started.exitCode === 0,
+                  () =>
+                    new DaytonaV2BootstrapError({
+                      step: "start_t3",
                       providerInstanceId,
                       externalId,
-                      cause,
+                      detail: SERVER_PID_MISSING_DETAIL,
                     }),
-              ),
+                ),
+                Effect.retry({
+                  times: SERVER_PID_WAIT_CHECKS,
+                  schedule: Schedule.spaced(Duration.millis(500)),
+                  while: (error) =>
+                    isDaytonaV2BootstrapError(error) && error.detail === SERVER_PID_MISSING_DETAIL,
+                }),
+              );
+            }),
+          ).pipe(
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+            Effect.mapError((cause) =>
+              isDaytonaV2BootstrapError(cause)
+                ? cause
+                : new DaytonaV2BootstrapError({
+                    step: "start_t3",
+                    providerInstanceId,
+                    externalId,
+                    cause,
+                  }),
             ),
           );
-
-          if (thenServe) {
-            const createdAtMs = yield* Clock.currentTimeMillis;
-            yield* runLinkStep(
-              encodeStoredLinkPrompt({ createdAtMs, linkProcessId, ...prompt }).pipe(
-                Effect.flatMap((json) =>
-                  sandbox.files.write(linkThenServePromptPath(processInput), json),
-                ),
-              ),
-            );
-          }
-
-          return prompt === null
-            ? { ...base, status: "authorized" as const }
-            : { ...base, status: "needs_approval" as const, linkProcessId, ...prompt };
+          return { environmentId: input.environmentId, externalId, archilMounted };
         });
 
-        if (!thenServe) {
-          return yield* startLink;
-        }
-        // One call at a time checks, starts and records the process. Without the lock two calls
-        // could both find none running, and each would stop the other's.
+        // One call at a time checks and starts the process. Without the lock two calls could
+        // both find none running and each start one.
         const takeLock = runLinkStep(sandbox.exec(buildT3LinkThenServeLockArgv(processInput))).pipe(
           Effect.filterOrFail(
             (taken) => taken.exitCode === 0,
@@ -558,7 +379,7 @@ const makeBootstrap = Effect.gen(function* () {
         );
         return yield* Effect.acquireUseRelease(
           takeLock,
-          () => startLink,
+          () => start,
           () =>
             Effect.ignore(
               runLinkStep(
@@ -633,7 +454,7 @@ export const layer = Layer.effect(DaytonaV2SandboxBootstrap, makeBootstrap);
 
 /**
  * `SandboxProvisioner` for one Daytona project: every account gets a sandbox there, linked by a
- * link-then-serve process. `processEnv` reaches only that process, not the sandbox's own env.
+ * link-then-serve process. `processEnv` and the link token reach only that process, not the sandbox's own env.
  */
 export const layerProvisioner = (options: {
   readonly providerInstanceId: string;
@@ -659,15 +480,18 @@ export const layerProvisioner = (options: {
             ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
           }),
         startLink: Effect.fn("SandboxProvisioner.startLink")(
-          ({ userId, environmentId, ref, linked }) =>
-            bootstrap.bootstrapAndStartLink({
-              target: ref,
-              environmentId,
-              orgId: options.orgId,
-              relayUrl: options.relayUrl,
-              thenServe: { ownerUserId: userId, linked },
-              ...(options.processEnv === undefined ? {} : { extraEnv: options.processEnv }),
-            }),
+          ({ environmentId, ref, linked, linkToken }) =>
+            bootstrap
+              .bootstrapAndStartLink({
+                target: ref,
+                environmentId,
+                orgId: options.orgId,
+                relayUrl: options.relayUrl,
+                linkToken,
+                linked,
+                ...(options.processEnv === undefined ? {} : { extraEnv: options.processEnv }),
+              })
+              .pipe(Effect.asVoid),
         ),
       });
     }),

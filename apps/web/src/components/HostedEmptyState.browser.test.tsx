@@ -96,20 +96,4 @@ describe("SandboxSetupCard", () => {
     await expect.element(screen.getByText("Your workspace is being prepared")).toBeVisible();
     expect(testState.refreshDiscovery).not.toHaveBeenCalled();
   });
-
-  it("shows the approval code inside the translated sentence", async () => {
-    using _session = setup({
-      listed: [],
-      answer: {
-        status: "needs_approval",
-        environmentId: workspaceId,
-        verificationUri: "https://clerk.example/device",
-        userCode: "ABCD-EFGH",
-      },
-    });
-    await using screen = await render(card(), { locale: "ja" });
-
-    await expect.element(screen.getByText("ABCD-EFGH", { exact: true })).toBeVisible();
-    expect(screen.container.querySelector("code")?.textContent).toBe("ABCD-EFGH");
-  });
 });

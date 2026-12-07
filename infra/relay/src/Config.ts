@@ -60,11 +60,12 @@ export class RelayConfiguration extends Context.Service<
     readonly relayIssuer: string;
     readonly apns: ApnsCredentials | null;
     readonly fcmServiceAccount?: Redacted.Redacted<string>;
-    readonly clerkSecretKey: Redacted.Redacted<string>;
-    readonly clerkPublishableKey: string;
-    readonly clerkJwtAudience: string;
-    /** Verifies Clerk `user.deleted` webhooks; unset leaves the webhook route disabled. */
-    readonly clerkWebhookSigningSecret?: Redacted.Redacted<string>;
+    /** The Plana auth origin; its `/api/auth/jwks` verifies web session tokens. */
+    readonly planaAuthIssuer: string;
+    readonly planaAuthAudience: string;
+    /** Still needed for Clerk OAuth CLI/server bearers and T3 Chat email lookup; unset disables both. */
+    readonly clerkSecretKey?: Redacted.Redacted<string>;
+    readonly clerkPublishableKey?: string;
     readonly apnsDeliveryJobSigningSecret: Redacted.Redacted<string>;
     readonly cloudMintPrivateKey: Redacted.Redacted<string>;
     readonly cloudMintPublicKey: string;

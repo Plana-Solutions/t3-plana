@@ -658,6 +658,8 @@ export class RelayClientPrincipal extends Context.Service<
     readonly token: string;
     readonly proofKeyThumbprint?: string;
     readonly dpopScopes?: ReadonlyArray<RelayDpopAccessTokenScope>;
+    /** Set when the bearer is a sandbox link token: the only environment it may act for. */
+    readonly linkEnvironmentId?: string;
   }
 >()("@t3tools/contracts/relay/RelayClientPrincipal") {}
 
@@ -672,7 +674,7 @@ export class RelayEnvironmentPrincipal extends Context.Service<
 const RelayClientBearerAuthorization = HttpApiSecurity.http({ scheme: "bearer" }).pipe(
   HttpApiSecurity.annotate(
     OpenApi.Description,
-    "Clerk session or OAuth bearer token for the signed-in T3 Connect user.",
+    "Plana session token, sandbox link token (link and tunnel routes only) or Clerk OAuth bearer token for the signed-in user.",
   ),
 );
 
@@ -1145,7 +1147,7 @@ const RelayClientGroup = HttpApiGroup.make("client")
       .annotate(OpenApi.Summary, "Ensure the account's cloud sandbox")
       .annotate(
         OpenApi.Description,
-        "Creates or wakes the signed-in account's own sandbox where the relay runs one. `needs_approval` carries the T3 Connect device code the account approves to link it; `starting` means ask again.",
+        "Creates or wakes the signed-in account's own sandbox where the relay runs one and hands its server a link token, so there is no approval step. `starting` means ask again.",
       ),
     HttpApiEndpoint.get("getT3ChatLink", "/v1/client/t3chat-link", {
       headers: RelayBearerRequestHeaders,

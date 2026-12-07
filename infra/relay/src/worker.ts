@@ -15,7 +15,9 @@ import * as Option from "effect/Option";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { Jwks } from "effect/jose";
 import * as Etag from "effect/http/Etag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -43,6 +45,7 @@ import * as DeliveryAttempts from "./agentActivity/DeliveryAttempts.ts";
 import * as AgentActivityRows from "./agentActivity/AgentActivityRows.ts";
 import * as Devices from "./agentActivity/Devices.ts";
 import * as DpopProofs from "./auth/DpopProofs.ts";
+import * as PlanaTokens from "./auth/PlanaTokens.ts";
 import * as RelayTokens from "./auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "./environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "./environments/EnvironmentLinks.ts";
@@ -185,14 +188,28 @@ export const layer = Api.make(
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
 
-    const clerkSecretKey = yield* Config.Redacted("CLERK_SECRET_KEY");
-    const clerkPublishableKey = yield* Config.String("CLERK_PUBLISHABLE_KEY");
-    const clerkJwtAudience = yield* Config.String("CLERK_JWT_AUDIENCE");
-    const clerkWebhookSigningSecret = Option.getOrUndefined(
+    const planaAuthIssuer = yield* Config.String("PLANA_AUTH_ISSUER");
+    const planaAuthAudience = yield* Config.String("PLANA_AUTH_AUDIENCE");
+    const clerkSecretKey = Option.getOrUndefined(
       Option.filter(
-        yield* Config.option(Config.Redacted("CLERK_WEBHOOK_SIGNING_SECRET")),
+        yield* Config.option(Config.Redacted("CLERK_SECRET_KEY")),
         (value) => Redacted.value(value).trim().length > 0,
       ),
+    );
+    const clerkPublishableKey = Option.getOrUndefined(
+      Option.filter(
+        yield* Config.option(Config.String("CLERK_PUBLISHABLE_KEY")),
+        (value) => value.trim().length > 0,
+      ),
+    );
+    // `fetch` rebuilds its layers per request; the key set cache must outlive one.
+    const planaJwks = yield* Jwks.makeRemote({ url: PlanaTokens.jwksUrl(planaAuthIssuer) }).pipe(
+      Effect.provide(
+        FetchHttpClient.layer.pipe(
+          Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
+        ),
+      ),
+      Effect.orDie,
     );
     const t3ChatLinkSecret = Option.getOrUndefined(
       Option.filter(
@@ -286,10 +303,10 @@ export const layer = Api.make(
         ...(fcmServiceAccount ? { fcmServiceAccount } : {}),
         apns: apnsCredentials,
         apnsDeliveryJobSigningSecret: yield* apnsDeliveryJobSigningSecret,
-        clerkSecretKey,
-        clerkPublishableKey,
-        clerkJwtAudience,
-        ...(clerkWebhookSigningSecret ? { clerkWebhookSigningSecret } : {}),
+        planaAuthIssuer,
+        planaAuthAudience,
+        ...(clerkSecretKey ? { clerkSecretKey } : {}),
+        ...(clerkPublishableKey ? { clerkPublishableKey } : {}),
         cloudMintPrivateKey: yield* cloudMintPrivateKey,
         cloudMintPublicKey: yield* cloudMintPublicKey,
         managedEndpointBaseDomain: yield* managedEndpointZoneName,
@@ -405,7 +422,13 @@ export const layer = Api.make(
           ManagedTunnelLimits.layer,
         ),
       ),
-      Layer.provideMerge(Layer.mergeAll(LiveActivities.layer, T3ChatAccounts.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          LiveActivities.layer,
+          T3ChatAccounts.layer,
+          PlanaTokens.layer.pipe(Layer.provide(Layer.succeed(Jwks.Jwks, planaJwks))),
+        ),
+      ),
       Layer.provideMerge(DeliveryAttempts.layer),
       Layer.provideMerge(RelayTokens.layer.pipe(Layer.provideMerge(CloudMintSigner.layer))),
       Layer.provideMerge(

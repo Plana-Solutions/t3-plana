@@ -6,7 +6,8 @@ import * as Schema from "effect/Schema";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { CLERK_ORG_ADMIN_ROLE, type ClerkTokenVerifier } from "./clerkAuth.ts";
+import { isOrgAdminRole } from "./auth/roles.ts";
+import type { PlanaTokenVerifier } from "./auth/planaToken.ts";
 import { timingSafeEqual } from "./crypto.ts";
 import { PolicyControlPlane, type PutSecretInput } from "./service.ts";
 
@@ -16,8 +17,8 @@ export interface OrgScopedTokens {
 }
 
 export interface PolicyHttpAuthConfig {
-  /** Verifies a signed-in user's Clerk token; an organization admin may manage that organization. */
-  readonly verifyClerkToken?: ClerkTokenVerifier | undefined;
+  /** Verifies a signed-in user's Plana token; an organization admin may manage that organization. */
+  readonly verifyPlanaToken?: PlanaTokenVerifier | undefined;
   readonly readToken?: Redacted.Redacted<string> | undefined;
   /** Per-org scoped tokens; a token listed here can only access its own `orgId`. */
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
@@ -76,7 +77,7 @@ const decodePutSecretBodyExit = Schema.decodeUnknownExit(PutSecretBodySchema, {
 });
 
 interface AuthPrincipal {
-  /** "none": a real Clerk user who is not an admin of any organization in this token. */
+  /** "none": a real user with no organization in this token. */
   readonly level: "none" | "read" | "admin";
   readonly scopedOrgId: string | null;
   readonly identity: string;
@@ -110,17 +111,22 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
       }
     }
   }
-  if (auth.verifyClerkToken !== undefined) {
+  if (auth.verifyPlanaToken !== undefined) {
     const claims = yield* auth
-      .verifyClerkToken(token)
-      .pipe(Effect.catchTags({ ClerkTokenRejected: () => Effect.succeed(null) }));
+      .verifyPlanaToken(token)
+      .pipe(Effect.catchTags({ PlanaTokenRejected: () => Effect.succeed(null) }));
     if (claims !== null) {
-      const identity = `clerk:${claims.userId}`;
-      // The organization comes from the token, never from the request, so an admin of one
+      const identity = `user:${claims.userId}`;
+      // The organization comes from the token, never from the request, so a member of one
       // organization cannot reach another by changing the URL.
-      return claims.orgId !== null && claims.orgRole === CLERK_ORG_ADMIN_ROLE
-        ? { level: "admin", scopedOrgId: claims.orgId, identity }
-        : { level: "none", scopedOrgId: claims.orgId, identity };
+      if (claims.orgId === null || claims.orgRole === null) {
+        return { level: "none", scopedOrgId: claims.orgId, identity };
+      }
+      return {
+        level: isOrgAdminRole(claims.orgRole) ? "admin" : "read",
+        scopedOrgId: claims.orgId,
+        identity,
+      };
     }
   }
   return null;

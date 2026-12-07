@@ -82,6 +82,8 @@ export class EnvironmentLinker extends Context.Service<
     readonly link: (input: {
       readonly userId: string;
       readonly request: RelayEnvironmentLinkRequest;
+      /** A caller bound to one environment (a sandbox link token) may link only that one. */
+      readonly onlyEnvironmentId?: string;
     }) => Effect.Effect<
       {
         readonly environmentId: RelayEnvironmentLinkProofPayload["environmentId"];
@@ -179,6 +181,17 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      if (
+        input.onlyEnvironmentId !== undefined &&
+        candidate.environmentId !== input.onlyEnvironmentId
+      ) {
+        return yield* new EnvironmentLinkProofInvalid({
+          userId: input.userId,
+          environmentId: candidate.environmentId,
+          reason: "invalid_signature_or_scope",
+          stage: "authorize_capabilities",
+        });
+      }
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": candidate.environmentId,
         "relay.link.notifications_enabled": input.request.notificationsEnabled,

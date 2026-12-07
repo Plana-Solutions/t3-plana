@@ -33,6 +33,7 @@ import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   cloudCliOAuthConfig,
   hostedAppUrlConfig,
+  relayLinkTokenConfig,
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
 import { renderLoopbackAuthorizationCompleteHtml } from "./cliAuthHtml.ts";
@@ -468,8 +469,18 @@ export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_author
   },
 );
 
+// The relay checks the token's own expiry; the server never refreshes it.
+const NEVER_EXPIRES_AT_EPOCH_MS = Number.MAX_SAFE_INTEGER;
+
 /** @public */
 export const make = Effect.gen(function* () {
+  const injectedToken = (yield* relayLinkTokenConfig).pipe(
+    Option.map((accessToken): PersistedToken => ({
+      accessToken,
+      refreshToken: "",
+      expiresAtEpochMs: NEVER_EXPIRES_AT_EPOCH_MS,
+    })),
+  );
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const httpClient = yield* HttpClient.HttpClient;
@@ -492,6 +503,7 @@ export const make = Effect.gen(function* () {
     .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause })));
 
   const read = Effect.fn("cloud.cli_token.read")(function* () {
+    if (Option.isSome(injectedToken)) return injectedToken;
     const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
     if (Option.isNone(encoded)) return Option.none<PersistedToken>();
     return Option.some(yield* decodePersistedToken(bytesToString(encoded.value)));

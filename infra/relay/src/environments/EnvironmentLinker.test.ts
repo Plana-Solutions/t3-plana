@@ -42,9 +42,8 @@ const config = RelayConfiguration.RelayConfiguration.of({
     bundleId: "com.t3tools.t3code.dev",
   },
   apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
-  clerkSecretKey: Redacted.make("clerk-secret"),
-  clerkPublishableKey: "pk_test_test",
-  clerkJwtAudience: "t3-code-relay",
+  planaAuthIssuer: "https://auth.plana.test",
+  planaAuthAudience: "t3-code-relay",
   cloudMintPrivateKey: Redacted.make(relayKeyPair.privateKey),
   cloudMintPublicKey: relayKeyPair.publicKey,
   managedEndpointBaseDomain: undefined,
@@ -253,6 +252,28 @@ describe("EnvironmentLinker", () => {
             Effect.sync(() => {
               deprovisionedEnvironmentId = input.environmentId;
               return true;
+            }),
+        }),
+      ),
+    );
+  });
+
+  it.effect("refuses a proof for an environment other than the one the caller is bound to", () => {
+    let persisted = false;
+    return Effect.gen(function* () {
+      const { request } = yield* makeRequest;
+      const linker = yield* EnvironmentLinker.EnvironmentLinker;
+      const result = yield* Effect.result(
+        linker.link({ userId: "user_123", request, onlyEnvironmentId: "env-someone-else" }),
+      );
+      expect(Result.isFailure(result) && result.failure._tag).toBe("EnvironmentLinkProofInvalid");
+      expect(persisted).toBe(false);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          upsert: () =>
+            Effect.sync(() => {
+              persisted = true;
             }),
         }),
       ),

@@ -7045,21 +7045,6 @@
   "5ba39b13f1bfe4f5": "Dina agenter körs på din dator. Starta T3 Code där först.",
   "0e2f68b7c6915c72": "Öppna Miljöer",
   "de254b8a02094601": "Din arbetsyta förbereds",
-  "efae85212ed52342": [
-    "Godkänn den för att slutföra. Sidan visar koden",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "."
-  ],
-  "2464b9af8e601ed1": "Godkänn arbetsytan",
-  "6b4bbecf3df324fa": "Försök logga in igen",
   "83be7aade7ff6360": "Inloggad",
   "ec21b232e0eacd4a": "Logga in",
   "665d27df5960e6b2": "Väntar på din dator…",
@@ -8896,8 +8881,6 @@
   "f3232d0fa98c4014": "Stäng den här sidan och starta inloggningen igen från din agent.",
   "47ab21883dc618d5": "Öppna den här sidan i ett eget fönster",
   "9da717fbc5b08a6d": "Av säkerhetsskäl kan agentinloggningar inte godkännas inuti en annan webbplats.",
-  "292e4d639a9c548c": "Kunde inte läsa in inloggningen",
-  "a8a2b3f10923f3d5": "T3 Connect-inloggningen lästes inte in. Kontrollera anslutningen och försök igen.",
   "8083855caa76e0e9": "Agentinloggning",
   "d932b7ebd3eaf0d5": "Ansluter till T3 Connect",
   "c676da8becd21c5a": "Ett ögonblick medan ditt konto läses in.",
@@ -11370,28 +11353,8 @@
   "fdf333d770d205eb": "Det gick inte att forka det här svaret.",
   "9c6f5ea8d239c0b5": "Forken skapades, men dess tråddata nådde inte den här klienten. Återanslut och försök öppna den från sidofältet.",
   "073385b60f0e5c2c": "Användningsgränser är inte tillgängliga för den här leverantören",
-  "4640f697bfdc6447": "godkännanden",
-  "cba84391fe8c5d31": "inmatningsbegäranden",
-  "ff97ee611373f57a": "slutföranden",
-  "637fd187f565bc6f": "fel",
-  "2c0e14bf17abcc78": "Push-aviseringar är inaktiverade på den här enheten.",
-  "d9d8a9c7240fe119": ["Aviseringar aktiverade för ", ["alerts"], "."],
-  "78ebe2cc42dcb3fa": "Push-aviseringar är aktiverade, men inga aviseringstyper är valda.",
-  "3577f8e035557271": "Uppdateringstiden är inte tillgänglig",
-  "330a7924408d8b10": ["Uppdaterad ", ["date"]],
-  "ee856ecaee625d1e": [["label"], ": På"],
-  "beda20172c27fcda": [["label"], ": Av"],
-  "d00ce5f6ca7e5cb0": "Push-aviseringar",
-  "6c0a71b163b635a6": "Liveaktiviteter",
-  "acde508d4b005bc8": "Läser in mobilklienter",
-  "5f22769ea6e0ca23": "Mobilklienter",
-  "e3fdf96d0915cc82": "Mobila enheter som får aviseringar från dina miljöer.",
-  "fe4e834cd36123fe": "Inga mobilklienter",
-  "3260726e13a6882b": "Installera T3 Code på telefonen och logga in på T3 Connect för att få push-aviseringar och liveaktiviteter.",
-  "de111af2fe5653a6": "Kunde inte läsa in mobilklienter",
   "789f6d23627d33da": "T3 Connect-inställningar",
   "095fd3460c161958": "Den finns inte längre på ditt T3 Connect-konto.",
-  "fba00de8e861f8c1": "T3 Connect-inställningar",
   "9bcc27e193d36027": [
     "Ta bort ",
     {
@@ -11420,101 +11383,9 @@
     " för att avregistrera den där."
   ],
   "3bd17825c03a079e": "Ta bort från den här enheten",
-  "16a86ee8ddca9ea4": [
-    "Länka ett betalt T3 Chat-konto för fler T3 Connect-tunnlar: upp till ",
-    ["pro"],
-    " med Pro, ",
-    ["premier"],
-    " med Premier."
-  ],
-  "b585750ca136f35d": "Inte länkat",
-  "9a17753b519411c1": "Du bekräftar länken på t3.chat.",
-  "1cfb37b6d2f91c9e": "Tar bort länk…",
-  "924e0352121dc0b3": "Ta bort länk",
-  "e544353b2d8a5979": "Öppnar…",
-  "7a4db055ee56bc24": "Länka T3 Chat",
-  "047c980f665d118c": [
-    "Premier · upp till ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " tunnlar"
-  ],
-  "4b8588ed7561704f": [
-    "Pro · upp till ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " tunnlar.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Uppgradera på T3 Chat"
-    },
-    " ",
-    "till Premier för ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    "."
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Uppgradera på T3 Chat"
-    },
-    " ",
-    "för fler tunnlar"
-  ],
-  "c62b030942233a2e": "Kunde inte läsa in T3 Chat-länken",
-  "2b1386a3500f4e07": "Den här T3 Connect-servern stöder inte länkning till T3 Chat.",
-  "ac298836b1483a1a": [
-    "Bekräfta på",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "t3.chat"
-    },
-    " och välj sedan Uppdatera."
-  ],
-  "cf09d31e268af127": "Försök med T3 Connect igen",
   "6fa695d3a822bb9e": "Logga in på T3 Connect",
-  "e6c774f715d65012": "Länkdatumet är inte tillgängligt",
-  "94faa9bf76c95da8": ["Länkad ", ["date"]],
-  "d72c13c30407b66f": "Hanterad tunnel",
-  "e05efae41456075d": "Endast aktivitetspublicering",
-  "0f5ad7a7eada5770": ["Bekräfta avregistrering av ", ["environment"]],
-  "531e92cd18322177": "Avregistrerar…",
-  "69ab232e17f6e4b2": "Avregistrera",
-  "5edb5dd2581f34f0": "Servern avregistrerades",
-  "e9942aa9c39c7e16": "Åtkomsten till T3 Connect återkallades och en värdplats är nu ledig.",
-  "899d14ca4313cbfc": "Kunde inte avregistrera servern.",
-  "c99e8d1021a90ea8": "Kunde inte avregistrera servern",
-  "e8205a3b0f0edb04": "Miljöer som är registrerade på ditt konto. Anslutningar på den här enheten hanteras i Inställningar.",
-  "1ff145de35f3d3d2": "Avregistrera",
-  "f46ef5a6005bb954": "Avregistrera server",
-  "1e7a0f55656d5f9e": [
-    "”",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "” tas bort från det här kontot."
-  ],
-  "f5dfd8cd69fc27fd": "Åtkomsten till T3 Connect återkallas, eventuella hanterade tunnlar tas bort och en värdplats blir ledig. Lokala anslutningar på dina enheter ändras inte.",
   "7364ee75aca1673d": "Uppgradera på T3 Chat",
   "aba7671e39196e96": "Kunde inte läsa in T3 Connect-miljöer",
-  "6e9c36110fff2893": "Läser in miljöer…",
-  "9a436356fa2081b5": "Inga T3 Connect-miljöer",
-  "a781423e2493c002": "Länka en miljö från dess lokala inställningar för att göra den tillgänglig via T3 Connect.",
-  "48beca36dbecf6fa": "Kunde inte starta länkningen",
-  "242daa80a976a113": "Kunde inte ta bort länken till T3 Chat",
   "afae21a9147c094f": "T3 Connect-rutt tillagd",
   "3012aa4f77a3c1cb": "Miljön lades till",
   "156c6b6e6375a621": [
@@ -11586,21 +11457,6 @@
     " lokalt."
   ],
   "f042fc0f38af7e57": "Ladda ned och installera",
-  "07aba5247a9f1d38": [
-    "Länka T3 Chat Pro för upp till ",
-    ["pro"],
-    " tunnlar eller Premier för upp till ",
-    ["premier"],
-    "."
-  ],
-  "7904c3b668421c07": [
-    "Uppgradera till T3 Chat Pro för upp till ",
-    ["pro"],
-    " tunnlar eller Premier för upp till ",
-    ["premier"],
-    "."
-  ],
-  "7fec460e56c58317": ["Uppgradera till T3 Chat Premier för upp till ", ["premier"], " tunnlar."],
   "72ed38b42795f9db": [["used"], " av ", ["limit"], " tunnlar används"],
   "40dbbd6107c419b3": "T3 Connect-tunnlar som används",
   "be7772d0ebb06b2d": "Byt till Tailscale eller få fler tunnlar genom att länka ditt T3 Chat-abonnemang (förlåt!)",
@@ -18115,7 +17971,6 @@
   "579a261154e2db62": "Kopiera MCP-URL",
   "4a1e6124e121d54f": "Kopiera spårnings-ID",
   "ffd3cdd328e21c9d": "Kopiera",
-  "8693499e957364d1": "Skaffa fler tunnlar",
   "903d91cbbe864b52": "Inga sparade fjärrmiljöer",
   "b7ea7dfbb8ca647c": "Sö",
   "eaa3e59bdbab5a0c": "Må",
@@ -22129,5 +21984,40 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "82e51b23022c7c0d": "Ägare",
+  "b8e65c5c5f2f4c05": "Administratör",
+  "cf96c16d2ed21fcc": "Medlem",
+  "22c89f1e1c1eed9b": [
+    "Bjud in personer till ",
+    ["organization"],
+    ", ändra deras roll eller ta bort dem."
+  ],
+  "4bff4d804ee7bfa2": ["Personer i ", ["organization"], ". Bara administratörer kan ändra listan."],
+  "efbf95a12ca865cd": ["Roll för ", ["name"]],
+  "b0bb4c7714aa0594": "E-post att bjuda in",
+  "eab4b565ce5804ac": "namn@foretag.se",
+  "ba8341d11497781a": "Roll",
+  "77778bad196b035f": "Medlemmar",
+  "13901e4578d36cdc": "Skicka inbjudan",
+  "505a2a9deaa8fa0e": "Logga ut",
+  "ff278ba98140f462": "Länken är inte giltig",
+  "8e25846ef1467593": "Länken för att välja lösenord är ofullständig eller har gått ut.",
+  "ee4bdfdba1b3ce56": ["Använd minst ", ["count"], " tecken."],
+  "cf4ef527badd9595": "Lösenorden stämmer inte överens.",
+  "d0e0067176e6464f": "Länken har gått ut. Be om en ny från inloggningssidan.",
+  "ccfb46babf2b4886": "Välj ditt lösenord",
+  "ab2e01047bd1a3d0": "Välj ett lösenord och logga sedan in med det.",
+  "8c78114ce662b7b0": "Tillbaka till inloggningen",
+  "2e882ab3c4a64456": "Nytt lösenord",
+  "94683892c81eb643": "Upprepa lösenordet",
+  "1c6343ca3d77ac41": "Spara lösenord",
+  "3f64f4c4ff3fc55e": "Fel e-postadress eller lösenord.",
+  "ea6eb8c01db5d4c6": "Fyll i din e-postadress först.",
+  "6957edaae8fbf802": "Det gick inte att skicka e-postmeddelandet. Försök igen.",
+  "258213cfac7fd2eb": "Använd e-postadressen du blev inbjuden med.",
+  "effdcd633af15789": "E-post",
+  "81f4dd9973774d67": "Lösenord",
+  "8d282963cc9f9e9f": "Om det finns ett konto för den här e-postadressen är en länk för att välja nytt lösenord på väg.",
+  "a5f8b0972e2c403e": "Glömt lösenordet?"
 }

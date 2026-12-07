@@ -135,6 +135,48 @@ const provideRefreshManager = (
     ),
   );
 
+it.effect("uses the relay link token as the bearer without any sign-in or refresh", () =>
+  Effect.gen(function* () {
+    const requests: Array<string> = [];
+    const manager = yield* CliTokenManager.CloudCliTokenManager.pipe(
+      Effect.provide(
+        CliTokenManager.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.sync(() => requests.push(request.url)).pipe(
+                    Effect.andThen(Effect.die("unexpected request")),
+                  ),
+                ),
+              ),
+              // The stored credential is expired, so a refresh would be needed without the token.
+              Layer.mock(ServerSecretStore.ServerSecretStore)({
+                get: () => Effect.succeedSome(expiredStoredToken),
+              }),
+              Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+          Layer.provideMerge(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { T3CODE_RELAY_LINK_TOKEN: " relay-link-token " } }),
+            ),
+          ),
+        ),
+      ),
+    );
+    const existing = yield* manager.getExisting;
+    assert.equal(Option.getOrThrow(existing).accessToken, "relay-link-token");
+    const authorized = yield* manager.get;
+    assert.deepEqual(authorized._tag, "Authorized");
+    assert.isTrue(yield* manager.hasCredential);
+    assert.deepEqual(requests, []);
+  }),
+);
+
 it.effect(
   "persists rotated credentials under the lock despite shutdown, while queued callers can cancel",
   () =>

@@ -1,4 +1,3 @@
-import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import {
@@ -21,10 +20,11 @@ import {
   ShieldCheckIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
-import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
-import { useT3ConnectAuthPrompt } from "../components/clerk/useT3ConnectAuthPrompt";
+import { authClient, getPlanaToken, usePlanaAuth } from "../auth/planaAuthClient";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
+import { openSignIn } from "../auth/signInRedirect";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -32,6 +32,7 @@ import { Input } from "../components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
 import { Separator } from "../components/ui/separator";
 import { Switch } from "../components/ui/switch";
+import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
 import { useCustomThemes } from "../hooks/useCustomThemes";
 import { globalManagedPolicyAtom } from "../state/server";
 import {
@@ -60,8 +61,6 @@ import {
 /* oxlint-disable t3code/no-untranslated-copy -- Plana organization admin console */
 // Theme ids cannot contain "_", so this never collides with one.
 const NO_THEME = "__none";
-// Clerk's built-in admin role; the policy Worker requires it in the token.
-const CLERK_ORG_ADMIN_ROLE = "org:admin";
 
 interface AdminOrganization {
   readonly id: string;
@@ -72,44 +71,38 @@ interface PolicyAdminAccount {
   readonly isSignedIn: boolean;
   /** Organizations where the signed-in user holds the admin role. */
   readonly organizations: ReadonlyArray<AdminOrganization>;
-  readonly getBearerToken: (orgId: string) => Promise<string | null>;
+  readonly getBearerToken: () => Promise<string | null>;
   readonly signIn: () => void;
+  readonly membersPanel: ReactNode;
 }
 
 export function PlanaPolicyAdminPage(): ReactNode {
-  // Clerk is only mounted when this build has T3 Connect; without it the page is a local preview.
-  return hasCloudPublicConfig() ? <ClerkPolicyAdminPage /> : <PolicyAdminConsole account={null} />;
+  // Sign-in state is only read when this build has Plana auth; without it the page is a local preview.
+  return isPlanaAuthConfigured() ? (
+    <SignedInPolicyAdminPage />
+  ) : (
+    <PolicyAdminConsole account={null} />
+  );
 }
 
-function ClerkPolicyAdminPage(): ReactNode {
-  const clerk = useClerk();
-  const { isSignedIn } = useAuth();
-  const { userMemberships } = useOrganizationList({
-    userMemberships: { infinite: true, pageSize: 100 },
-  });
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
-  const { hasNextPage, isFetching, fetchNext } = userMemberships;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages through Clerk's membership list until every organization is loaded
-  useEffect(() => {
-    if (hasNextPage && !isFetching) fetchNext?.();
-  }, [hasNextPage, isFetching, fetchNext]);
-  const organizations = (userMemberships.data ?? [])
-    .filter((membership) => membership.role === CLERK_ORG_ADMIN_ROLE)
-    .map((membership) => ({ id: membership.organization.id, name: membership.organization.name }));
-  const getBearerToken = async (orgId: string) => {
-    const session = clerk.session;
-    if (!session) return null;
-    // Clerk JS ignores `organizationId` for template tokens, so the token carries the active one.
-    if (clerk.organization?.id !== orgId) await clerk.setActive({ organization: orgId });
-    return await session.getToken(resolveRelayClerkTokenOptions());
-  };
+function SignedInPolicyAdminPage(): ReactNode {
+  const { isSignedIn } = usePlanaAuth();
+  const organization = authClient.useActiveOrganization();
+  const activeMember = authClient.useActiveMember();
+  const isAdmin = activeMember.data?.role === "owner" || activeMember.data?.role === "admin";
+  // The token carries the session's active organization, the one the policy Worker checks.
+  const organizations =
+    isAdmin && organization.data
+      ? [{ id: organization.data.id, name: organization.data.name }]
+      : [];
   return (
     <PolicyAdminConsole
       account={{
-        isSignedIn: isSignedIn === true,
+        isSignedIn,
         organizations,
-        getBearerToken,
-        signIn: openAuthPrompt,
+        getBearerToken: getPlanaToken,
+        signIn: openSignIn,
+        membersPanel: <PlanaOrganizationMembers />,
       }}
     />
   );
@@ -172,7 +165,7 @@ function PolicyAdminConsole({
   const conn = {
     apiUrl: trimmedApiUrl,
     orgId,
-    getBearerToken: () => account?.getBearerToken(orgId) ?? Promise.resolve(null),
+    getBearerToken: () => account?.getBearerToken() ?? Promise.resolve(null),
     userId: previewUserId,
   };
   const currentTargetKey = controlPlaneTargetKey(conn, scope);
@@ -473,6 +466,8 @@ function PolicyAdminConsole({
             </div>
           </section>
         )}
+
+        {account?.membersPanel}
 
         {/* Scope switcher breadcrumb */}
         <div className="flex flex-wrap items-center justify-between gap-2">

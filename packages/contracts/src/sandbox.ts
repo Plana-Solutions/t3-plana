@@ -146,6 +146,11 @@ export type EnvironmentWakeErrorReason = typeof EnvironmentWakeErrorReason.Type;
 export const EnvironmentWakeTarget = Schema.Struct({
   userId: TrimmedNonEmptyString,
   environmentId: TrimmedNonEmptyString,
+  /**
+   * Relay-minted sandbox link token. Set only for the account's own sandbox; the worker puts it
+   * in the env of a server it starts again.
+   */
+  linkToken: Schema.optional(TrimmedNonEmptyString),
 });
 export type EnvironmentWakeTarget = typeof EnvironmentWakeTarget.Type;
 
@@ -184,24 +189,19 @@ export const SandboxEnsureRequest = Schema.Struct({
   userId: TrimmedNonEmptyString,
   /** Whether the relay holds an environment link for this account's sandbox environment. */
   linked: Schema.Boolean,
+  /** Relay-minted token the sandbox's server uses to link and keep its tunnel. */
+  linkToken: TrimmedNonEmptyString,
 });
 export type SandboxEnsureRequest = typeof SandboxEnsureRequest.Type;
 
 /**
- * `unavailable`: this deployment creates no sandboxes. `needs_approval`: the sandbox waits for
- * the account to approve its T3 Connect device code at `verificationUri`. `starting`: the sandbox
- * needs no approval and its server is registering with the relay; ask again until `ready`.
+ * `unavailable`: this deployment creates no sandboxes. `starting`: the sandbox is being created
+ * or its server is registering with the relay; ask again until `ready`.
  */
 export const SandboxEnsureResult = Schema.Union([
   Schema.Struct({ status: Schema.Literal("unavailable") }),
   Schema.Struct({ status: Schema.Literal("ready"), environmentId: EnvironmentId }),
   Schema.Struct({ status: Schema.Literal("starting"), environmentId: EnvironmentId }),
-  Schema.Struct({
-    status: Schema.Literal("needs_approval"),
-    environmentId: EnvironmentId,
-    verificationUri: TrimmedNonEmptyString,
-    userCode: TrimmedNonEmptyString,
-  }),
 ]);
 export type SandboxEnsureResult = typeof SandboxEnsureResult.Type;
 

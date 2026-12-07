@@ -9,7 +9,7 @@ import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as Devices from "../agentActivity/Devices.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
-import { createClerkClient, verifyToken } from "@clerk/backend";
+import { createClerkClient } from "@clerk/backend";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -68,11 +68,12 @@ import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvide
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
 import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublishSignatures.ts";
+import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
+import * as PlanaTokens from "../auth/PlanaTokens.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(),
-  verifyToken: vi.fn(),
 }));
 
 const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
@@ -84,9 +85,8 @@ const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
     bundleId: "com.example.t3",
     environment: "sandbox",
   },
-  clerkSecretKey: Redacted.make("clerk-secret-key"),
-  clerkPublishableKey: "pk_test_test",
-  clerkJwtAudience: "t3-code-relay",
+  planaAuthIssuer: "https://auth.plana.test",
+  planaAuthAudience: "t3-code-relay",
   apnsDeliveryJobSigningSecret: Redacted.make("apns-delivery-secret"),
   cloudMintPrivateKey: Redacted.make("cloud-mint-private-key"),
   cloudMintPublicKey: "cloud-mint-public-key",
@@ -392,12 +392,7 @@ describe("sandbox ensure", () => {
   it.effect("asks for the bearer's own account and says whether its sandbox is linked", () =>
     Effect.gen(function* () {
       const environmentId = sandboxEnvironmentIdForUser("user-1");
-      const prompt = {
-        status: "needs_approval" as const,
-        environmentId,
-        verificationUri: "https://clerk.example/device",
-        userCode: "ABCD-EFGH",
-      };
+      const prompt = { status: "starting" as const, environmentId };
       const seen: Array<unknown> = [];
       expect(
         yield* ensureAs({ sandboxes: layerRecordingSandboxes(seen, Effect.succeed(prompt)) }),
@@ -539,59 +534,128 @@ describe("Cloudflare rate-limit retry hint", () => {
 });
 
 describe("relay client authentication", () => {
-  it.effect("preserves the existing Clerk session JWT path", () =>
-    Effect.gen(function* () {
-      vi.mocked(verifyToken).mockResolvedValue({
-        sub: "user_session",
-        aud: relaySettings.clerkJwtAudience,
-      } as never);
+  const sessionTokens = PlanaTokens.PlanaTokens.of({
+    verify: (token) =>
+      token === "session-token"
+        ? Effect.succeed({ userId: "user_session", orgId: "org_1", orgRole: "admin" })
+        : Effect.fail(new PlanaTokens.PlanaTokenRejected({ cause: "not a session JWT" })),
+  });
+  const noSandboxLinkTokens = { verifySandboxLinkToken: () => Effect.succeed(null) };
+  const resetClerk = Effect.sync(() => vi.mocked(createClerkClient).mockReset());
 
-      expect(yield* verifyRelayClientBearerToken(relaySettings, "session-token")).toEqual({
-        sub: "user_session",
-        mode: "clerk_session_bearer",
-      });
-      expect(verifyToken).toHaveBeenCalledWith("session-token", {
-        secretKey: "clerk-secret-key",
-        audience: relaySettings.clerkJwtAudience,
-      });
+  it.effect("accepts a Plana session token without consulting Clerk", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* verifyRelayClientBearerToken(
+          sessionTokens,
+          noSandboxLinkTokens,
+          relaySettings,
+          "session-token",
+        ),
+      ).toEqual({ sub: "user_session", mode: "plana_session_bearer" });
       expect(createClerkClient).not.toHaveBeenCalled();
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          vi.mocked(verifyToken).mockReset();
-          vi.mocked(createClerkClient).mockReset();
-        }),
-      ),
-    ),
+    }).pipe(Effect.ensuring(resetClerk)),
   );
 
   it.effect("falls back to Clerk OAuth token verification for the headless CLI", () =>
     Effect.gen(function* () {
-      vi.mocked(verifyToken).mockRejectedValue(new Error("not a session JWT"));
       vi.mocked(createClerkClient).mockReturnValue({
         authenticateRequest: vi.fn().mockResolvedValue({
           isAuthenticated: true,
           toAuth: () => ({ userId: "user_oauth" }),
         }),
       } as never);
+      const clerkSettings = {
+        ...relaySettings,
+        clerkSecretKey: Redacted.make("clerk-secret-key"),
+        clerkPublishableKey: "pk_test_test",
+      };
 
-      expect(yield* verifyRelayClientBearerToken(relaySettings, "oauth-token")).toEqual({
-        sub: "user_oauth",
-        mode: "clerk_oauth_bearer",
-      });
+      expect(
+        yield* verifyRelayClientBearerToken(
+          sessionTokens,
+          noSandboxLinkTokens,
+          clerkSettings,
+          "oauth-token",
+        ),
+      ).toEqual({ sub: "user_oauth", mode: "clerk_oauth_bearer" });
       expect(createClerkClient).toHaveBeenCalledWith({
         secretKey: "clerk-secret-key",
         publishableKey: "pk_test_test",
       });
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          vi.mocked(verifyToken).mockReset();
-          vi.mocked(createClerkClient).mockReset();
-        }),
-      ),
-    ),
+    }).pipe(Effect.ensuring(resetClerk)),
   );
+
+  it.effect("rejects a token neither Plana nor Clerk accepts when Clerk is not configured", () =>
+    Effect.gen(function* () {
+      const error = yield* verifyRelayClientBearerToken(
+        sessionTokens,
+        noSandboxLinkTokens,
+        relaySettings,
+        "oauth-token",
+      ).pipe(Effect.flip);
+      expect(error._tag).toBe("ClerkOAuthBearerRejected");
+      expect(createClerkClient).not.toHaveBeenCalled();
+    }).pipe(Effect.ensuring(resetClerk)),
+  );
+});
+
+describe("sandbox link token bearer", () => {
+  const keyPair = NodeCrypto.generateKeyPairSync("ed25519", {
+    privateKeyEncoding: { format: "pem", type: "pkcs8" },
+    publicKeyEncoding: { format: "pem", type: "spki" },
+  });
+  const settings = {
+    ...relaySettings,
+    cloudMintPrivateKey: Redacted.make(keyPair.privateKey),
+    cloudMintPublicKey: keyPair.publicKey,
+  };
+  const tokensLayer = RelayTokens.layer.pipe(
+    Layer.provide(CloudMintSigner.layer),
+    Layer.provide(Layer.succeed(RelayConfiguration.RelayConfiguration, settings)),
+    Layer.provideMerge(NodeCryptoLayer.layerSignature),
+  );
+  const rejectingSessions = PlanaTokens.PlanaTokens.of({
+    verify: () => Effect.fail(new PlanaTokens.PlanaTokenRejected({ cause: "not a session JWT" })),
+  });
+
+  it.effect("authenticates as the token's account and environment", () =>
+    Effect.gen(function* () {
+      const relayTokens = yield* RelayTokens.RelayTokens;
+      const token = yield* relayTokens.issueSandboxLinkToken({
+        userId: "user_sandbox",
+        environmentId: "env-sandbox",
+        jti: "link-1",
+        issuedAtEpochSeconds: 0,
+      });
+      expect(
+        yield* verifyRelayClientBearerToken(rejectingSessions, relayTokens, settings, token),
+      ).toEqual({ sub: "user_sandbox", mode: "sandbox_link_token", environmentId: "env-sandbox" });
+      const rejected = yield* verifyRelayClientBearerToken(
+        rejectingSessions,
+        relayTokens,
+        settings,
+        `${token}x`,
+      ).pipe(Effect.flip);
+      expect(rejected._tag).toBe("ClerkOAuthBearerRejected");
+    }).pipe(Effect.provide(tokensLayer)),
+  );
+
+  it("is allowed on the link and own-tunnel routes only", () => {
+    const allowed = (method: string, path: string) =>
+      RelayHttpApi.isSandboxLinkTokenRoute(method, path, "env-sandbox");
+    expect(allowed("POST", "/v1/client/environment-link-challenges")).toBe(true);
+    expect(allowed("POST", "/v1/client/environment-links")).toBe(true);
+    expect(allowed("DELETE", "/v1/client/environment-links/env-sandbox/tunnel")).toBe(true);
+    // Another environment's tunnel, unlinking, and every other client route.
+    expect(allowed("DELETE", "/v1/client/environment-links/env-other/tunnel")).toBe(false);
+    expect(allowed("DELETE", "/v1/client/environment-links/env-sandbox")).toBe(false);
+    expect(allowed("GET", "/v1/client/environment-links")).toBe(false);
+    expect(allowed("POST", "/v1/sandbox/ensure")).toBe(false);
+    expect(allowed("GET", "/v1/environments")).toBe(false);
+    expect(allowed("GET", "/v1/client/devices")).toBe(false);
+    expect(allowed("DELETE", "/v1/client/t3chat-link")).toBe(false);
+  });
 });
 
 describe("relay DPoP failure mapping", () => {

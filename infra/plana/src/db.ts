@@ -41,7 +41,15 @@ export const PlanaDatabase = Effect.gen(function* () {
     inheritedRoles: ["pg_read_all_data", "pg_write_all_data"],
   });
 
-  return { branch, database, runtimeRole };
+  // BetterAuth creates its own tables at deploy time, which needs DDL. Only that migration uses
+  // this role; the Worker connects as the runtime role.
+  const migrationRole = yield* Planetscale.PostgresRole("PlanaAuthMigrationRole", {
+    database,
+    ...(branch ? { branch } : {}),
+    inheritedRoles: ["postgres"],
+  });
+
+  return { branch, database, migrationRole, runtimeRole };
 });
 
 export const PlanaHyperdrive = Effect.gen(function* () {

@@ -1,17 +1,11 @@
 import { RelayApi } from "@t3tools/contracts/relay";
 import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
-import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Base64 from "effect/encoding/Base64";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
@@ -389,120 +383,9 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(AccountDeletion, make);
 
-// Svix, which signs Clerk webhooks, rejects timestamps more than five minutes off.
-const SVIX_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
-
-/** Verifies Svix's `v1` HMAC-SHA256 signature over `<id>.<timestamp>.<body>`. */
-const verifyClerkSignature = Effect.fn("relay.account_deletion.verify_clerk_signature")(
-  function* (
-    signingSecret: Redacted.Redacted<string>,
-    headers: HttpServerRequest.HttpServerRequest["headers"],
-    body: string,
-  ) {
-    const id = headers["svix-id"];
-    const timestamp = headers["svix-timestamp"];
-    const signatures = headers["svix-signature"];
-    if (!id || !timestamp || !signatures) return false;
-    const signedAtSeconds = Number(timestamp);
-    const nowSeconds = (yield* Clock.currentTimeMillis) / 1_000;
-    if (
-      !Number.isInteger(signedAtSeconds) ||
-      Math.abs(nowSeconds - signedAtSeconds) > SVIX_TIMESTAMP_TOLERANCE_SECONDS
-    ) {
-      return false;
-    }
-    const keyBytes = Base64.decode(Redacted.value(signingSecret).replace(/^whsec_/, ""));
-    if (Result.isFailure(keyBytes)) return false;
-    const mac = yield* Mac.Mac;
-    const key = yield* Mac.key(Mac.hmacSha256, keyBytes.success);
-    const signed = new TextEncoder().encode(`${id}.${timestamp}.${body}`);
-    // The header lists space-separated `<version>,<base64 tag>` entries, one per active secret.
-    for (const entry of signatures.split(" ")) {
-      const [version, encoded] = entry.split(",");
-      if (version !== "v1" || encoded === undefined) continue;
-      const tag = Base64.decode(encoded);
-      if (Result.isSuccess(tag) && (yield* mac.verify(key, tag.success, signed))) return true;
-    }
-    return false;
-  },
-  Effect.orElseSucceed(() => false),
-);
-
-const ClerkEvent = Schema.fromJsonString(
-  Schema.Struct({ type: Schema.String, data: Schema.Unknown }),
-);
-const decodeClerkEvent = Schema.decodeUnknownEffect(ClerkEvent);
-// Clerk added the full user under `data.user` in November 2026; older deliveries carry only the id.
-const ClerkDeletedUser = Schema.Struct({
-  id: Schema.String.check(Schema.isNonEmpty()),
-  user: Schema.optional(
-    Schema.Struct({
-      primary_email_address_id: Schema.optional(Schema.NullOr(Schema.String)),
-      email_addresses: Schema.optional(
-        Schema.Array(Schema.Struct({ id: Schema.String, email_address: Schema.String })),
-      ),
-    }),
+// The contract still declares the route; BetterAuth users are not linked to the relay by webhook.
+export const layerApi = HttpApiBuilder.group(RelayApi, "accountWebhooks", (handlers) =>
+  Effect.succeed(
+    handlers.handleRaw("clerk", () => Effect.succeed(HttpServerResponse.empty({ status: 404 }))),
   ),
-});
-const decodeClerkDeletedUser = Schema.decodeUnknownEffect(ClerkDeletedUser);
-
-export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhook")(function* (
-  request: HttpServerRequest.HttpServerRequest,
-) {
-  const config = yield* RelayConfiguration.RelayConfiguration;
-  const signingSecret = config.clerkWebhookSigningSecret;
-  if (signingSecret === undefined) {
-    return HttpServerResponse.empty({ status: 404 });
-  }
-  const body = yield* request.text.pipe(Effect.orElseSucceed(() => null));
-  if (body === null) {
-    return HttpServerResponse.empty({ status: 400 });
-  }
-  if (!(yield* verifyClerkSignature(signingSecret, request.headers, body))) {
-    yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.rejected": true });
-    return HttpServerResponse.empty({ status: 401 });
-  }
-  const event = yield* decodeClerkEvent(body).pipe(Effect.option);
-  if (event._tag === "None") {
-    return HttpServerResponse.empty({ status: 400 });
-  }
-  yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.type": event.value.type });
-  if (event.value.type !== "user.deleted") {
-    return HttpServerResponse.empty({ status: 204 });
-  }
-  const user = yield* decodeClerkDeletedUser(event.value.data).pipe(Effect.option);
-  if (user._tag === "None") {
-    return HttpServerResponse.empty({ status: 400 });
-  }
-  const { id, user: deletedUser } = user.value;
-  const notifyEmail = deletedUser?.email_addresses?.find(
-    (address) => address.id === deletedUser.primary_email_address_id,
-  )?.email_address;
-  const accounts = yield* AccountDeletion;
-  // Once recorded, the deletion is ours to retry. Clerk retries only if recording fails.
-  return yield* accounts.request({ userId: id, notifyEmail }).pipe(
-    Effect.as(HttpServerResponse.empty({ status: 200 })),
-    Effect.catch((error) =>
-      Effect.logError("Could not record account deletion", { cause: error.cause }).pipe(
-        Effect.as(HttpServerResponse.empty({ status: 500 })),
-      ),
-    ),
-  );
-});
-
-export const layerApi = HttpApiBuilder.group(
-  RelayApi,
-  "accountWebhooks",
-  Effect.fnUntraced(function* (handlers) {
-    const config = yield* RelayConfiguration.RelayConfiguration;
-    const accounts = yield* AccountDeletion;
-    const mac = yield* Mac.Mac;
-    return handlers.handleRaw("clerk", ({ request }) =>
-      handleClerkWebhook(request).pipe(
-        Effect.provideService(RelayConfiguration.RelayConfiguration, config),
-        Effect.provideService(AccountDeletion, accounts),
-        Effect.provideService(Mac.Mac, mac),
-      ),
-    );
-  }),
 );

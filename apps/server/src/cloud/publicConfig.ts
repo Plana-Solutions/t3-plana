@@ -218,8 +218,18 @@ export function makeCloudCliOAuthConfig({
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
+/**
+ * A bearer the relay minted for this server's own sandbox (`infra/relay/src/auth/RelayTokens.ts`).
+ * When set, the server links and keeps its tunnel with it and never runs a sign-in.
+ */
+export const relayLinkTokenConfig = Config.NonEmptyString("T3CODE_RELAY_LINK_TOKEN").pipe(
+  Config.map((value) => value.trim()),
+  Config.option,
+);
+
 export const hasCloudPublicConfig = Boolean(
   (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
+  (process.env.T3CODE_RELAY_LINK_TOKEN?.trim() ||
+    ((process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
+      (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId))),
 );

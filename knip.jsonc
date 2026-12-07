@@ -161,7 +161,7 @@
         "src/persistence/schema.ts!",
         "src/worker.ts!",
         "src/sandboxWake.ts!",
-        "scripts/clerk-setup.ts!",
+        "scripts/auth-setup.ts!",
       ],
     },
     "infra/relay": {

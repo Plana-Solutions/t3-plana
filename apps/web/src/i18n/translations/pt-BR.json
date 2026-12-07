@@ -7106,21 +7106,6 @@
   "5ba39b13f1bfe4f5": "Seus agentes rodam no seu computador. Inicie o T3 Code nele primeiro.",
   "0e2f68b7c6915c72": "Abrir Ambientes",
   "de254b8a02094601": "Seu workspace está sendo preparado",
-  "efae85212ed52342": [
-    "Aprove para concluir. A página mostra o código",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "."
-  ],
-  "2464b9af8e601ed1": "Aprovar workspace",
-  "6b4bbecf3df324fa": "Tentar entrar novamente",
   "83be7aade7ff6360": "Conectado",
   "ec21b232e0eacd4a": "Entrar",
   "665d27df5960e6b2": "Aguardando seu computador…",
@@ -8980,8 +8965,6 @@
   "f3232d0fa98c4014": "Feche esta página e inicie o login novamente pelo seu agente.",
   "47ab21883dc618d5": "Abra esta página em uma janela própria",
   "9da717fbc5b08a6d": "Para sua segurança, logins de agentes não podem ser aprovados dentro de outro site.",
-  "292e4d639a9c548c": "Não foi possível carregar o login",
-  "a8a2b3f10923f3d5": "O login do T3 Connect não carregou. Verifique sua conexão e tente novamente.",
   "8083855caa76e0e9": "Login do agente",
   "d932b7ebd3eaf0d5": "Conectando ao T3 Connect",
   "c676da8becd21c5a": "Um momento enquanto sua conta carrega.",
@@ -11454,28 +11437,8 @@
   "fdf333d770d205eb": "Falha ao criar um fork desta resposta.",
   "9c6f5ea8d239c0b5": "O fork foi criado, mas os dados da thread não chegaram a este cliente. Reconecte e tente abri-la pela barra lateral.",
   "073385b60f0e5c2c": "Os limites de uso não estão disponíveis para este provedor",
-  "4640f697bfdc6447": "aprovações",
-  "cba84391fe8c5d31": "pedidos de resposta",
-  "ff97ee611373f57a": "conclusões",
-  "637fd187f565bc6f": "falhas",
-  "2c0e14bf17abcc78": "As notificações push estão desativadas neste dispositivo.",
-  "d9d8a9c7240fe119": ["Alertas ativados para ", ["alerts"], "."],
-  "78ebe2cc42dcb3fa": "As notificações push estão ativadas, mas nenhum tipo de alerta está selecionado.",
-  "3577f8e035557271": "Horário da atualização indisponível",
-  "330a7924408d8b10": ["Atualizado em ", ["date"]],
-  "ee856ecaee625d1e": [["label"], ": ativado"],
-  "beda20172c27fcda": [["label"], ": desativado"],
-  "d00ce5f6ca7e5cb0": "Notificações push",
-  "6c0a71b163b635a6": "Atividades ao Vivo",
-  "acde508d4b005bc8": "Carregando clientes móveis",
-  "5f22769ea6e0ca23": "Clientes móveis",
-  "e3fdf96d0915cc82": "Dispositivos móveis que recebem notificações dos seus ambientes.",
-  "fe4e834cd36123fe": "Nenhum cliente móvel",
-  "3260726e13a6882b": "Instale o T3 Code no seu celular e entre no T3 Connect para receber notificações push e Live Activities.",
-  "de111af2fe5653a6": "Não foi possível carregar os clientes móveis",
   "789f6d23627d33da": "Configurações do T3 Connect",
   "095fd3460c161958": "Ele não está mais na sua conta do T3 Connect.",
-  "fba00de8e861f8c1": "Configurações do T3 Connect",
   "9bcc27e193d36027": [
     "Remover ",
     {
@@ -11504,101 +11467,9 @@
     "."
   ],
   "3bd17825c03a079e": "Remover deste dispositivo",
-  "16a86ee8ddca9ea4": [
-    "Vincule uma conta paga do T3 Chat para ter mais túneis do T3 Connect: até ",
-    ["pro"],
-    " com o Pro e ",
-    ["premier"],
-    " com o Premier."
-  ],
-  "b585750ca136f35d": "Não vinculado",
-  "9a17753b519411c1": "Você confirma o vínculo no t3.chat.",
-  "1cfb37b6d2f91c9e": "Desvinculando…",
-  "924e0352121dc0b3": "Desvincular",
-  "e544353b2d8a5979": "Abrindo…",
-  "7a4db055ee56bc24": "Vincular T3 Chat",
-  "047c980f665d118c": [
-    "Premier · até ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " túneis"
-  ],
-  "4b8588ed7561704f": [
-    "Pro · até ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " túneis.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Faça upgrade no T3 Chat"
-    },
-    " ",
-    "para o Premier e tenha ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    "."
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Faça upgrade no T3 Chat"
-    },
-    " ",
-    "para ter mais túneis"
-  ],
-  "c62b030942233a2e": "Não foi possível carregar o vínculo com o T3 Chat",
-  "2b1386a3500f4e07": "Este servidor do T3 Connect não permite vincular o T3 Chat.",
-  "ac298836b1483a1a": [
-    "Confirme no",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "t3.chat"
-    },
-    " e selecione Atualizar."
-  ],
-  "cf09d31e268af127": "Tentar o T3 Connect novamente",
   "6fa695d3a822bb9e": "Entrar no T3 Connect",
-  "e6c774f715d65012": "Data do vínculo indisponível",
-  "94faa9bf76c95da8": ["Vinculado em ", ["date"]],
-  "d72c13c30407b66f": "Túnel gerenciado",
-  "e05efae41456075d": "Só publicação de atividade",
-  "0f5ad7a7eada5770": ["Confirmar o cancelamento do registro de ", ["environment"]],
-  "531e92cd18322177": "Cancelando o registro…",
-  "69ab232e17f6e4b2": "Cancelar registro",
-  "5edb5dd2581f34f0": "Registro do servidor cancelado",
-  "e9942aa9c39c7e16": "O acesso ao T3 Connect foi revogado e um espaço de host está disponível agora.",
-  "899d14ca4313cbfc": "Não foi possível cancelar o registro do servidor.",
-  "c99e8d1021a90ea8": "Não foi possível cancelar o registro do servidor",
-  "e8205a3b0f0edb04": "Ambientes registrados na sua conta. As conexões deste dispositivo são gerenciadas nas Configurações.",
-  "1ff145de35f3d3d2": "Cancelar registro",
-  "f46ef5a6005bb954": "Cancelar registro do servidor",
-  "1e7a0f55656d5f9e": [
-    "“",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "” será removido desta conta."
-  ],
-  "f5dfd8cd69fc27fd": "O acesso ao T3 Connect será revogado, os túneis gerenciados serão removidos e um espaço de host ficará disponível. As conexões locais nos seus dispositivos não mudam.",
   "7364ee75aca1673d": "Fazer upgrade no T3 Chat",
   "aba7671e39196e96": "Não foi possível carregar os ambientes do T3 Connect",
-  "6e9c36110fff2893": "Carregando ambientes…",
-  "9a436356fa2081b5": "Nenhum ambiente do T3 Connect",
-  "a781423e2493c002": "Vincule um ambiente pelas Configurações locais dele para disponibilizá-lo pelo T3 Connect.",
-  "48beca36dbecf6fa": "Não foi possível iniciar o vínculo",
-  "242daa80a976a113": "Não foi possível desvincular o T3 Chat",
   "afae21a9147c094f": "Rota do T3 Connect adicionada",
   "3012aa4f77a3c1cb": "Ambiente adicionado",
   "156c6b6e6375a621": [
@@ -11670,25 +11541,6 @@
     " localmente."
   ],
   "f042fc0f38af7e57": "Baixar e instalar",
-  "07aba5247a9f1d38": [
-    "Vincule o T3 Chat Pro para ter até ",
-    ["pro"],
-    " túneis ou o Premier para ter até ",
-    ["premier"],
-    "."
-  ],
-  "7904c3b668421c07": [
-    "Faça upgrade para o T3 Chat Pro para ter até ",
-    ["pro"],
-    " túneis ou para o Premier para ter até ",
-    ["premier"],
-    "."
-  ],
-  "7fec460e56c58317": [
-    "Faça upgrade para o T3 Chat Premier para ter até ",
-    ["premier"],
-    " túneis."
-  ],
   "72ed38b42795f9db": [["used"], " de ", ["limit"], " túneis em uso"],
   "40dbbd6107c419b3": "Túneis do T3 Connect em uso",
   "be7772d0ebb06b2d": "Mude para o Tailscale ou ganhe mais túneis vinculando sua assinatura do T3 Chat (desculpe!)",
@@ -18235,7 +18087,6 @@
   "579a261154e2db62": "Copiar URL do MCP",
   "4a1e6124e121d54f": "Copiar ID de rastreamento",
   "ffd3cdd328e21c9d": "Copiar",
-  "8693499e957364d1": "Obter mais túneis",
   "903d91cbbe864b52": "Nenhum ambiente remoto salvo",
   "b7ea7dfbb8ca647c": "Do",
   "eaa3e59bdbab5a0c": "Se",
@@ -22279,5 +22130,40 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "82e51b23022c7c0d": "Owner",
+  "b8e65c5c5f2f4c05": "Admin",
+  "cf96c16d2ed21fcc": "Member",
+  "22c89f1e1c1eed9b": [
+    "Invite people to ",
+    ["organization"],
+    ", change their role or remove them."
+  ],
+  "4bff4d804ee7bfa2": ["People in ", ["organization"], ". Only admins can change this list."],
+  "efbf95a12ca865cd": ["Role of ", ["name"]],
+  "b0bb4c7714aa0594": "Email to invite",
+  "eab4b565ce5804ac": "name@company.com",
+  "ba8341d11497781a": "Role",
+  "77778bad196b035f": "Members",
+  "13901e4578d36cdc": "Send invitation",
+  "505a2a9deaa8fa0e": "Sign out",
+  "ff278ba98140f462": "This link is not valid",
+  "8e25846ef1467593": "The link to set your password is incomplete or has expired.",
+  "ee4bdfdba1b3ce56": ["Use at least ", ["count"], " characters."],
+  "cf4ef527badd9595": "The passwords do not match.",
+  "d0e0067176e6464f": "This link has expired. Ask for a new one from the sign-in page.",
+  "ccfb46babf2b4886": "Set your password",
+  "ab2e01047bd1a3d0": "Choose a password, then sign in with it.",
+  "8c78114ce662b7b0": "Back to sign in",
+  "2e882ab3c4a64456": "New password",
+  "94683892c81eb643": "Repeat password",
+  "1c6343ca3d77ac41": "Set password",
+  "3f64f4c4ff3fc55e": "Wrong email or password.",
+  "ea6eb8c01db5d4c6": "Enter your email first.",
+  "6957edaae8fbf802": "Could not send the email. Try again.",
+  "258213cfac7fd2eb": "Use the email address you were invited with.",
+  "effdcd633af15789": "Email",
+  "81f4dd9973774d67": "Password",
+  "8d282963cc9f9e9f": "If this email has an account, a link to set a new password is on its way.",
+  "a5f8b0972e2c403e": "Forgot password?"
 }

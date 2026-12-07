@@ -336,9 +336,9 @@ export interface RemoteAuditRow {
 
 export interface ControlPlaneConnection {
   readonly apiUrl: string;
-  /** The Clerk organization id; the policy Worker only accepts a token for this organization. */
+  /** The organization id; the policy Worker only accepts a token for this organization. */
   readonly orgId: string;
-  /** Mints the signed-in user's Clerk token for `orgId`, or null when nobody is signed in. */
+  /** The signed-in user's Plana token (it carries their active organization), or null when nobody is signed in. */
   readonly getBearerToken: () => Promise<string | null>;
   readonly userId: string;
 }

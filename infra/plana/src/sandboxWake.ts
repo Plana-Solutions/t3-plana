@@ -22,9 +22,6 @@ const PROVIDER_INSTANCE_ID = "plana-daytona";
 
 /** Passed to the `t3` process in a new sandbox when set here. Values are never logged. */
 const SANDBOX_PROCESS_ENV_NAMES = [
-  "T3CODE_CLERK_PUBLISHABLE_KEY",
-  "T3CODE_CLERK_JWT_TEMPLATE",
-  "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
   "T3CODE_HOSTED_APP_URL",
   "T3CODE_WORKSPACE_MCP_TOKEN",
   // Demo default: a tailnet key so the sandbox reaches Executor.

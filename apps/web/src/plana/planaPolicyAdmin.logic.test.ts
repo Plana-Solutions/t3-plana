@@ -127,7 +127,7 @@ describe("control plane auth", () => {
     getBearerToken: () => Promise.resolve(token),
   });
 
-  it("sends the signed-in user's Clerk token for the picked organization", async () => {
+  it("sends the signed-in user's Plana token for the picked organization", async () => {
     const requests: Array<{ url: string; authorization: string | null }> = [];
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       requests.push({ url, authorization: new Headers(init?.headers).get("authorization") });
@@ -135,7 +135,7 @@ describe("control plane auth", () => {
     });
     try {
       const result = await deleteControlPlaneSecret({
-        conn: conn("clerk-jwt"),
+        conn: conn("plana-jwt"),
         scope: "org",
         name: "API_KEY",
       });
@@ -143,7 +143,7 @@ describe("control plane auth", () => {
       expect(requests).toEqual([
         {
           url: "https://policy.plana.test/v1/orgs/org_genova/secrets?name=API_KEY",
-          authorization: "Bearer clerk-jwt",
+          authorization: "Bearer plana-jwt",
         },
       ]);
     } finally {

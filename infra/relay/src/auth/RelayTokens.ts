@@ -22,6 +22,20 @@ const LINK_CHALLENGE_TYP = "t3-link-challenge+jwt";
 const ACCESS_TOKEN_TYP = "t3-relay-dpop-access+jwt";
 const LINK_CHALLENGE_KIND = "environment_link_challenge";
 export const RELAY_DPOP_ACCESS_TOKEN_TTL = "30 minutes";
+const SANDBOX_LINK_TOKEN_TYP = "t3-sandbox-link+jwt";
+export const RELAY_SANDBOX_LINK_TOKEN_TTL = "30 days";
+export const RELAY_SANDBOX_LINK_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+const SandboxLinkTokenClaims = Schema.Struct({
+  iss: Schema.String,
+  aud: Schema.String,
+  sub: Schema.String,
+  environmentId: Schema.String,
+  jti: Schema.String,
+  iat: Schema.Int,
+  exp: Schema.Int,
+});
+export type SandboxLinkTokenClaims = typeof SandboxLinkTokenClaims.Type;
 
 const LinkChallengeClaims = Schema.Struct({
   kind: Schema.Literal(LINK_CHALLENGE_KIND),
@@ -102,6 +116,16 @@ export class RelayTokens extends Context.Service<
     readonly verifyDpopAccessToken: (input: {
       readonly token: string;
     }) => Effect.Effect<RelayDpopAccessTokenClaims | null>;
+    /** A bearer the account's sandbox server uses for the link and tunnel routes only. */
+    readonly issueSandboxLinkToken: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly jti: string;
+      readonly issuedAtEpochSeconds: number;
+    }) => Effect.Effect<string, RelayJwtError>;
+    readonly verifySandboxLinkToken: (input: {
+      readonly token: string;
+    }) => Effect.Effect<SandboxLinkTokenClaims | null>;
   }
 >()("t3code-relay/auth/RelayTokens") {}
 
@@ -202,12 +226,45 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const issueSandboxLinkToken: RelayTokens["Service"]["issueSandboxLinkToken"] = Effect.fn(
+    "relay.tokens.issue_sandbox_link_token",
+  )(function* (input) {
+    return yield* mint.sign({
+      typ: SANDBOX_LINK_TOKEN_TYP,
+      payload: {
+        iss: issuer,
+        aud: issuer,
+        sub: input.userId,
+        environmentId: input.environmentId,
+        jti: input.jti,
+        iat: input.issuedAtEpochSeconds,
+        exp: input.issuedAtEpochSeconds + RELAY_SANDBOX_LINK_TOKEN_TTL_SECONDS,
+      },
+    });
+  });
+
+  const verifySandboxLinkToken: RelayTokens["Service"]["verifySandboxLinkToken"] = Effect.fn(
+    "relay.tokens.verify_sandbox_link_token",
+  )((input) =>
+    mint
+      .verify(SandboxLinkTokenClaims, {
+        token: input.token,
+        typ: SANDBOX_LINK_TOKEN_TYP,
+        issuer,
+        audience: issuer,
+        maxTokenAge: RELAY_SANDBOX_LINK_TOKEN_TTL,
+      })
+      .pipe(Effect.orElseSucceed(() => null)),
+  );
+
   return RelayTokens.of({
     resolveDpopAccessTokenScopes,
     issueLinkChallenge,
     verifyLinkChallenge,
     issueDpopAccessToken,
     verifyDpopAccessToken,
+    issueSandboxLinkToken,
+    verifySandboxLinkToken,
   });
 });
 

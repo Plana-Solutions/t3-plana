@@ -1,12 +1,13 @@
-import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, Var } from "gt-react";
+import { T } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
+import { usePlanaAuth } from "../auth/planaAuthClient";
+import { openSignIn } from "../auth/signInRedirect";
 import { APP_DISPLAY_NAME, DESKTOP_DOWNLOAD_URL } from "~/branding";
 import { ensureManagedRelaySandboxCommand } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -15,14 +16,8 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useRelayEnvironmentDiscovery } from "../state/environments";
 import { relayEnvironmentDiscovery } from "../state/relay";
 import { useAtomCommand } from "../state/use-atom-command";
-import {
-  INITIAL_SANDBOX_SETUP_STATE,
-  nextSandboxSetupStep,
-  type SandboxSetupCard as SetupCard,
-} from "./HostedEmptyState.logic";
+import { INITIAL_SANDBOX_SETUP_STATE, nextSandboxSetupStep } from "./HostedEmptyState.logic";
 import { InstallT3Commands } from "./InstallT3Commands";
-import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
-import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -81,9 +76,8 @@ export function HostedEmptyState() {
 }
 
 /**
- * Asks the relay after sign-in to create or wake the account's cloud workspace. Shows the device
- * code to approve while the workspace waits for it, the card alone while it starts without one,
- * and nothing otherwise.
+ * Asks the relay after sign-in to create or wake the account's cloud workspace. Shows a card while
+ * it starts and nothing otherwise.
  */
 export function SandboxSetupCard() {
   const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
@@ -102,11 +96,8 @@ export function SandboxSetupCard() {
   const listReadyWorkspace = useEffectEvent((environmentId: EnvironmentId) => {
     if (!listedEnvironments.has(environmentId)) void refreshDiscovery();
   });
-  // Kept with the account it was fetched for, so one account's code is never shown to another.
-  const [shown, setShown] = useState<{
-    readonly accountId: string;
-    readonly card: SetupCard;
-  } | null>(null);
+  // Kept with the account it was fetched for, so one account's card is never shown to another.
+  const [startingAccountId, setStartingAccountId] = useState<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs a relay command on a timer while this screen is mounted. The call creates the workspace, so it is not a query an atom can refetch.
   useEffect(() => {
@@ -120,9 +111,8 @@ export function SandboxSetupCard() {
       const answer = result._tag === "Success" ? result.value : null;
       if (answer?.status === "ready") listReadyWorkspace(answer.environmentId);
       const step = nextSandboxSetupStep(state, answer);
-      if (step.state.card !== state.card) {
-        const card = step.state.card;
-        setShown(card === null ? null : { accountId, card });
+      if (step.state.starting !== state.starting) {
+        setStartingAccountId(step.state.starting ? accountId : null);
       }
       state = step.state;
       if (step.askAgainInMs !== null) {
@@ -136,41 +126,18 @@ export function SandboxSetupCard() {
     };
   }, [accountId]);
 
-  if (accountId === null || shown === null || shown.accountId !== accountId) return null;
-  const { approval } = shown.card;
+  if (accountId === null || startingAccountId !== accountId) return null;
   return (
     <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
       <p className="font-medium">
         <T>Your workspace is being prepared</T>
       </p>
-      {approval === null ? null : (
-        <>
-          <p className="mt-1 text-xs text-muted-foreground">
-            <T>
-              Approve it to finish. The page shows the code{" "}
-              <code className="font-mono text-foreground">
-                <Var>{approval.userCode}</Var>
-              </code>
-              .
-            </T>
-          </p>
-          <Button
-            size="sm"
-            className="mt-3"
-            render={<a href={approval.verificationUri} target="_blank" rel="noreferrer noopener" />}
-          >
-            <T>Approve workspace</T>
-          </Button>
-        </>
-      )}
     </div>
   );
 }
 
 function T3ConnectSteps() {
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const { isLoaded, isSignedIn } = usePlanaAuth();
   // Adding the first computer unmounts this screen. Wait for all health checks
   // so every compatible registration is queued before that happens.
   const [autoAddedComputers] = useState(() => new Set<EnvironmentId>());
@@ -181,17 +148,13 @@ function T3ConnectSteps() {
   return (
     <>
       <SetupStep number={1}>
-        {loadFailed ? (
-          <Button size="sm" onClick={retryClerkLoad}>
-            <T>Retry sign-in</T>
-          </Button>
-        ) : isSignedIn ? (
+        {isSignedIn ? (
           <p className="flex items-center gap-1.5 text-muted-foreground">
             <CheckIcon className="size-4" />
             <T>Signed in</T>
           </p>
         ) : (
-          <Button size="sm" disabled={!isLoaded} onClick={openAuthPrompt}>
+          <Button size="sm" disabled={!isLoaded} onClick={openSignIn}>
             <T>Sign in</T>
           </Button>
         )}

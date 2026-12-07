@@ -44,7 +44,7 @@ Run these from `infra/plana` after `npx clerk@4.6.0 auth login` with the Plana C
    | Live path (`plana-policy`, `prod`) | Read by                 | Keys to copy                                                                                                                                                     |
    | ---------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | `/relay`                           | the relay deploy        | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`, plus `CLERK_WEBHOOK_SIGNING_SECRET` |
-   | `/sandbox-wake`                    | the sandbox wake Worker | `T3CODE_CLERK_PUBLISHABLE_KEY`, `T3CODE_CLERK_JWT_TEMPLATE`, `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`, `PLANA_SANDBOX_ORG_ID`                                          |
+   | `/sandbox-wake`                    | the sandbox wake Worker | `PLANA_SANDBOX_ORG_ID`                                                                                                                                           |
    | `/`                                | the policy Worker       | `CLERK_SECRET_KEY`, `CLERK_JWT_AUDIENCE`; delete `PLANA_POLICY_ADMIN_TOKEN`, nothing reads it now                                                                |
    | none                               | the web build           | `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_JWT_TEMPLATE`, `VITE_CLERK_CLI_OAUTH_CLIENT_ID`, `VITE_T3CODE_RELAY_URL`                                               |
 

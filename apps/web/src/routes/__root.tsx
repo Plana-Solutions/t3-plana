@@ -14,6 +14,8 @@ import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { PlanaSignInGate } from "../auth/PlanaSignInGate";
+import { isAuthPagePath } from "../auth/signInRedirect";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
@@ -149,7 +151,9 @@ function RootRouteView() {
         {/* One tooltip for every trigger in the app: mounting a tooltip per trigger made opening a
             thread, panel or message pay for tooltips nobody hovers. */}
         <SharedTooltipProvider>
-          <RootRouteBranch />
+          <PlanaSignInGate>
+            <RootRouteBranch />
+          </PlanaSignInGate>
         </SharedTooltipProvider>
       </AnchoredToastProvider>
     </ToastProvider>
@@ -169,7 +173,7 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
-  if (pathname === GUEST_PAGE_PATH) return <Outlet />;
+  if (pathname === GUEST_PAGE_PATH || isAuthPagePath(pathname)) return <Outlet />;
 
   if (
     pathname === "/pair" ||

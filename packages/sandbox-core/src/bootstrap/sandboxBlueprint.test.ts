@@ -10,6 +10,7 @@ import {
   PLANA_SHARED_MOUNT_PATH,
   SANDBOX_CLOUDFLARED_PATH,
   SANDBOX_DEFAULT_PORT,
+  SANDBOX_LINK_TOKEN_ENV,
   SANDBOX_LOCAL_STATE_ROOT,
   SANDBOX_LOOPBACK_HOST,
   buildArchilMountArgv,
@@ -20,8 +21,6 @@ import {
   buildT3LinkThenServeCheckArgv,
   buildT3LinkThenServeLockArgv,
   buildT3ServerArgv,
-  isConnectLinkAuthorizedWithoutPrompt,
-  parseConnectLinkPrompt,
   sandboxStateBaseDir,
 } from "./sandboxBlueprint.ts";
 import {
@@ -92,30 +91,6 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
       "--no-browser",
     ]);
 
-    expect(
-      parseConnectLinkPrompt(
-        [
-          "Sign in to T3 Connect. Open on any device:",
-          "  https://accounts.clerk.dev/oauth/device?user_code=WXYZ-1234",
-          "Code: WXYZ-1234",
-          "Waiting for approval. Expires in 10 min. Ctrl+C cancels.",
-        ].join("\n"),
-      ),
-    ).toEqual({
-      verificationUri: "https://accounts.clerk.dev/oauth/device?user_code=WXYZ-1234",
-      userCode: "WXYZ-1234",
-    });
-    expect(parseConnectLinkPrompt("still starting...")).toBeUndefined();
-    expect(
-      parseConnectLinkPrompt(
-        [
-          "Sign in to T3 Connect. Open on any device:",
-          "  https://accounts.clerk.dev/oauth/device?user_code=WXYZ-1234",
-          "Code: WXYZ-12",
-        ].join("\n"),
-      ),
-    ).toBeUndefined();
-
     const createRequest = buildPlanaDaytonaCreateRequest({
       environmentId,
       orgId: "org_123",
@@ -142,42 +117,24 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
 
   it("builds one link-then-serve process and quotes every path for the shell", () => {
     const environmentId = EnvironmentId.make("env-user-sandbox-1");
-    const linkThenServe = buildT3LinkThenServeArgv({ environmentId, ownerUserId: "user_owner" });
+    const linkThenServe = buildT3LinkThenServeArgv({ environmentId });
     expect(linkThenServe.slice(0, 2)).toEqual(["bash", "-lc"]);
-    // Link, then check who linked, then serve: another account is signed out and no server starts.
-    const [beforeScript, afterScript] = linkThenServe[2]!.split(/ node -e '[^']+' /u);
-    expect(beforeScript).toBe(
+    // Link with the token from the env, then serve; there is no sign-in step to wait for.
+    expect(linkThenServe[2]).toBe(
       "echo $$ > '/var/lib/t3/env-user-sandbox-1/userdata/link-then-serve.pid'; " +
         "'t3' 'connect' 'link' '--headless' '--base-dir' '/var/lib/t3/env-user-sandbox-1' & link=$!; " +
         `trap 'kill "$link" 2>/dev/null; exit 143' TERM; wait "$link" || exit 1; ` +
-        "if ! T3_SANDBOX_OWNER_USER_ID='user_owner'",
-    );
-    expect(afterScript).toBe(
-      "'/var/lib/t3/env-user-sandbox-1/userdata/secrets/cloud-cli-oauth-token.bin'; then " +
-        "echo 'Linked by another account; signing out.' >&2; " +
-        "'t3' 'connect' 'logout' '--base-dir' '/var/lib/t3/env-user-sandbox-1'; exit 1; fi; " +
         "exec 't3' '--host' '127.0.0.1' '--port' '3773' '--base-dir' '/var/lib/t3/env-user-sandbox-1' '--no-browser'",
     );
 
     const hostile = { environmentId, localStateRoot: "/tmp/it's; rm -rf $HOME" };
     const quotedRoot = `'/tmp/it'\\''s; rm -rf $HOME/env-user-sandbox-1`;
-    const hostileCommand = buildT3LinkThenServeArgv({
-      ...hostile,
-      ownerUserId: "user_'; touch /tmp/pwned; '",
-    })[2];
-    expect(hostileCommand).toContain(`'--base-dir' ${quotedRoot}' &`);
-    expect(hostileCommand).toContain(
-      `T3_SANDBOX_OWNER_USER_ID='user_'\\''; touch /tmp/pwned; '\\''' node -e`,
-    );
+    expect(buildT3LinkThenServeArgv(hostile)[2]).toContain(`'--base-dir' ${quotedRoot}' &`);
     expect(buildT3LinkThenServeCheckArgv(hostile)).toEqual([
       "bash",
       "-c",
       `pid=$(cat ${quotedRoot}/userdata/link-then-serve.pid' 2>/dev/null) && grep -qa -- --base-dir "/proc/$pid/cmdline"`,
     ]);
-    expect(buildT3LinkThenServeCheckArgv({ environmentId, stop: true })[2]).toBe(
-      `pid=$(cat '/var/lib/t3/env-user-sandbox-1/userdata/link-then-serve.pid' 2>/dev/null) && grep -qa -- --base-dir "/proc/$pid/cmdline" && kill "$pid"; ` +
-        "rm -f '/var/lib/t3/env-user-sandbox-1/userdata/link-then-serve.pid' '/var/lib/t3/env-user-sandbox-1/userdata/link-then-serve.prompt'",
-    );
 
     const lock = "'/var/lib/t3/env-user-sandbox-1/userdata/link-then-serve.lock'";
     expect(buildT3LinkThenServeLockArgv({ environmentId })).toEqual([
@@ -191,16 +148,12 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
       `rmdir ${lock} 2>/dev/null; true`,
     );
 
-    // A cached credential: authorized with no code to approve.
-    expect(isConnectLinkAuthorizedWithoutPrompt("T3 Connect\n\n✓ Authorized as a@b.c\n")).toBe(
-      true,
-    );
-    expect(isConnectLinkAuthorizedWithoutPrompt("T3 Connect\n")).toBe(false);
+    // The token reaches the process env only, never the sandbox's own env.
     expect(
-      isConnectLinkAuthorizedWithoutPrompt(
-        "  https://clerk.example/device\nCode: ABCD\n✓ Authorized as a@b.c\n",
+      Object.keys(
+        buildSandboxContainerEnv({ environmentId, orgId: "o", relayUrl: "https://r.test" }),
       ),
-    ).toBe(false);
+    ).not.toContain(SANDBOX_LINK_TOKEN_ENV);
   });
 
   it("derives org Daytona v2 + R2 + Archil plan and builds inline Dockerfile & Alchemy stacks", () => {

@@ -67,3 +67,9 @@ slots.
   authorize endpoint (going straight to authorize drops parameters across sign-in redirects).
 - SSH and headless sessions use Clerk's OAuth device authorization grant directly against Clerk's
   token endpoint, which must stay enabled on the CLI OAuth application.
+- Plana sandboxes run no sign-in. The relay mints a 30-day sandbox link token bound to the owner
+  and the sandbox's environment id on every ensure and wake, and the wake Worker puts it in the
+  `t3` process env (`T3CODE_RELAY_LINK_TOKEN`). The relay accepts it only on the link challenge,
+  link and own-tunnel release routes (`isSandboxLinkTokenRoute`); a new route a sandbox server calls
+  must be added there deliberately. A server that runs longer than 30 days keeps its old token until
+  it restarts.

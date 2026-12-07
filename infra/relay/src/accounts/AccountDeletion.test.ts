@@ -1,14 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import { getTableName, type SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import * as Mac from "effect/crypto/Mac";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
@@ -20,96 +15,11 @@ import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 import * as AccountDeletion from "./AccountDeletion.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 
-const signingKey = new TextEncoder().encode("clerk-webhook-test-signing-key");
-const signingSecret = `whsec_${Base64.encode(signingKey)}`;
-
 const config = {
-  clerkWebhookSigningSecret: Redacted.make(signingSecret),
   managedEndpointNamespace: "dev",
 } as unknown as RelayConfiguration.RelayConfiguration["Service"];
 
-const SIGNED_AT_SECONDS = 1_800_000_000;
 const OWN_TUNNEL = "t3coderelay-managedendpoint-dev-0123456789abcdef";
-
-const clerkRequest = Effect.fn(function* (
-  event: unknown,
-  options: { readonly key?: Uint8Array } = {},
-) {
-  const body = JSON.stringify(event);
-  const id = "msg_test";
-  const timestamp = String(SIGNED_AT_SECONDS);
-  const mac = yield* Mac.Mac;
-  const key = yield* Mac.key(Mac.hmacSha256, options.key ?? signingKey);
-  const signature = yield* mac.sign(key, new TextEncoder().encode(`${id}.${timestamp}.${body}`));
-  return HttpServerRequest.fromWeb(
-    new Request("https://relay.test/v1/webhooks/clerk", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "svix-id": id,
-        "svix-timestamp": timestamp,
-        "svix-signature": `v1,${Base64.encode(signature)}`,
-      },
-      body,
-    }),
-  );
-});
-
-describe("Clerk webhook", () => {
-  it.effect("records a deletion only for a signed user.deleted event", () => {
-    const requested: Array<string> = [];
-    const respond = (request: ReturnType<typeof clerkRequest>) =>
-      request.pipe(
-        Effect.flatMap(AccountDeletion.handleClerkWebhook),
-        Effect.map((response) => response.status),
-      );
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
-      const userDeleted = { type: "user.deleted", data: { id: "user_1", deleted: true } };
-      expect(
-        yield* respond(
-          clerkRequest(userDeleted, { key: new TextEncoder().encode("some-other-signing-key") }),
-        ),
-      ).toBe(401);
-      expect(yield* respond(clerkRequest({ type: "user.created", data: { id: "user_2" } }))).toBe(
-        204,
-      );
-      expect(requested).toEqual([]);
-      expect(yield* respond(clerkRequest(userDeleted))).toBe(200);
-      const withUser = {
-        type: "user.deleted",
-        data: {
-          id: "user_3",
-          deleted: true,
-          object: "user",
-          user: {
-            id: "user_3",
-            primary_email_address_id: "idn_primary",
-            email_addresses: [
-              { id: "idn_other", email_address: "other@example.com" },
-              { id: "idn_primary", email_address: "primary@example.com" },
-            ],
-          },
-        },
-      };
-      expect(yield* respond(clerkRequest(withUser))).toBe(200);
-      expect(requested).toEqual(["user_1", "user_3 primary@example.com"]);
-    }).pipe(
-      Effect.provideService(RelayConfiguration.RelayConfiguration, config),
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(AccountDeletion.AccountDeletion, {
-            request: ({ userId, notifyEmail }) =>
-              Effect.sync(
-                () => void requested.push([userId, notifyEmail].filter(Boolean).join(" ")),
-              ),
-          }),
-          Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
-        ),
-      ),
-    );
-  });
-});
 
 const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Array<string>) =>
   AccountDeletion.layer.pipe(

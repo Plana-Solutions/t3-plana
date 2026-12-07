@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import { makeClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PlanaDbResources from "./db.ts";
 import { makePolicyHttpHandler, type OrgScopedTokens } from "./http.ts";
 import { PlanaDb, PolicyKek, layerPostgres } from "./service.ts";
@@ -59,10 +60,27 @@ export const layer = PolicyApi.make(
       client: { prepare: false },
     });
     const kek = yield* Config.Redacted("PLANA_POLICY_KEK");
-    const adminToken = yield* Config.Redacted("PLANA_POLICY_ADMIN_TOKEN");
     const readToken = yield* Config.option(Config.Redacted("PLANA_POLICY_READ_TOKEN"));
     const orgTokensRaw = yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS"));
     const allowedOriginsRaw = yield* Config.option(Config.String("PLANA_POLICY_ALLOWED_ORIGINS"));
+    // The relay's Clerk values: the admin page sends the same JWT-template token the relay accepts.
+    const clerkSecretKey = yield* Config.option(Config.Redacted("CLERK_SECRET_KEY"));
+    const clerkJwtKey = yield* Config.option(Config.Redacted("CLERK_JWT_KEY"));
+    const clerkJwtAudience = yield* Config.option(Config.NonEmptyString("CLERK_JWT_AUDIENCE"));
+    const verifyClerkToken =
+      Option.isSome(clerkJwtAudience) &&
+      (Option.isSome(clerkSecretKey) || Option.isSome(clerkJwtKey))
+        ? makeClerkTokenVerifier({
+            secretKey: Option.getOrUndefined(clerkSecretKey),
+            jwtKey: Option.getOrUndefined(clerkJwtKey),
+            audience: clerkJwtAudience.value,
+          })
+        : undefined;
+    if (verifyClerkToken === undefined) {
+      yield* Effect.logWarning(
+        "Policy admin page is off: set CLERK_JWT_AUDIENCE with CLERK_SECRET_KEY or CLERK_JWT_KEY",
+      );
+    }
 
     const allowedOrigins = Option.match(allowedOriginsRaw, {
       onNone: () => [] as ReadonlyArray<string>,
@@ -79,7 +97,7 @@ export const layer = PolicyApi.make(
     );
 
     const fetch = makePolicyHttpHandler({
-      adminToken,
+      verifyClerkToken,
       readToken: Option.getOrUndefined(readToken),
       orgTokens: parseOrgTokens(orgTokensRaw),
       allowedOrigins,

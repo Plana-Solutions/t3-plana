@@ -14,7 +14,9 @@ import {
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
 
+import { m } from "../i18n/messages";
 import {
   PLANA_DEFAULT_CLIENT_SETTINGS,
   applyManagedClientSettings,
@@ -334,16 +336,26 @@ export interface RemoteAuditRow {
 
 export interface ControlPlaneConnection {
   readonly apiUrl: string;
+  /** The Clerk organization id; the policy Worker only accepts a token for this organization. */
   readonly orgId: string;
-  readonly adminToken: string;
+  /** Mints the signed-in user's Clerk token for `orgId`, or null when nobody is signed in. */
+  readonly getBearerToken: () => Promise<string | null>;
   readonly userId: string;
 }
 
-const makeAuthHeaders = (adminToken: string): Record<string, string> => ({
-  authorization: `Bearer ${adminToken.trim()}`,
-  "content-type": "application/json",
-  "x-actor": "plana-admin-ui",
-});
+const signedOutError = () => m(msg("Sign in to manage this organization."));
+
+const makeAuthHeaders = async (
+  conn: ControlPlaneConnection,
+): Promise<Record<string, string> | null> => {
+  const token = (await conn.getBearerToken())?.trim();
+  if (!token) return null;
+  return {
+    authorization: `Bearer ${token}`,
+    "content-type": "application/json",
+    "x-actor": "plana-admin-ui",
+  };
+};
 
 export function isAllowedControlPlaneApiUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
@@ -400,7 +412,8 @@ export async function fetchControlPlaneState(
     }
     const encodedOrg = encodeURIComponent(conn.orgId.trim() || "acme");
     const encodedUser = encodeURIComponent(conn.userId.trim() || "default");
-    const headers = makeAuthHeaders(conn.adminToken);
+    const headers = await makeAuthHeaders(conn);
+    if (headers === null) return { ok: false, error: signedOutError() };
     const [policyRes, userRes, secretsRes, auditRes] = await Promise.all([
       fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/policy`, { headers, redirect: "error" }),
       fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`, {
@@ -473,7 +486,8 @@ export async function publishControlPlaneState(input: {
       };
     }
     const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
-    const headers = makeAuthHeaders(input.conn.adminToken);
+    const headers = await makeAuthHeaders(input.conn);
+    if (headers === null) return { ok: false, error: signedOutError() };
     if (input.scope === "user") {
       const encodedUser = encodeURIComponent(input.conn.userId.trim() || "default");
       const res = await fetch(
@@ -528,7 +542,8 @@ export async function saveControlPlaneSecret(input: {
       };
     }
     const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
-    const headers = makeAuthHeaders(input.conn.adminToken);
+    const headers = await makeAuthHeaders(input.conn);
+    if (headers === null) return { ok: false, error: signedOutError() };
     const body =
       input.kind === "reference"
         ? {
@@ -574,9 +589,11 @@ export async function deleteControlPlaneSecret(input: {
     const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
     const userQuery =
       input.scope === "user" ? `&userId=${encodeURIComponent(input.conn.userId.trim())}` : "";
+    const headers = await makeAuthHeaders(input.conn);
+    if (headers === null) return { ok: false, error: signedOutError() };
     const res = await fetch(
       `${input.conn.apiUrl}/v1/orgs/${encodedOrg}/secrets?name=${encodeURIComponent(input.name)}${userQuery}`,
-      { method: "DELETE", headers: makeAuthHeaders(input.conn.adminToken), redirect: "error" },
+      { method: "DELETE", headers, redirect: "error" },
     );
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     return { ok: true };

@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
+import { CLERK_ORG_ADMIN_ROLE, type ClerkTokenVerifier } from "./clerkAuth.ts";
 import { timingSafeEqual } from "./crypto.ts";
 import { PolicyControlPlane, type PutSecretInput } from "./service.ts";
 
@@ -15,7 +16,8 @@ export interface OrgScopedTokens {
 }
 
 export interface PolicyHttpAuthConfig {
-  readonly adminToken: Redacted.Redacted<string>;
+  /** Verifies a signed-in user's Clerk token; an organization admin may manage that organization. */
+  readonly verifyClerkToken?: ClerkTokenVerifier | undefined;
   readonly readToken?: Redacted.Redacted<string> | undefined;
   /** Per-org scoped tokens; a token listed here can only access its own `orgId`. */
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
@@ -74,7 +76,8 @@ const decodePutSecretBodyExit = Schema.decodeUnknownExit(PutSecretBodySchema, {
 });
 
 interface AuthPrincipal {
-  readonly level: "read" | "admin";
+  /** "none": a real Clerk user who is not an admin of any organization in this token. */
+  readonly level: "none" | "read" | "admin";
   readonly scopedOrgId: string | null;
   readonly identity: string;
 }
@@ -85,9 +88,6 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
 ): Effect.fn.Return<AuthPrincipal | null> {
   const token = bearerTokenOf(authorization);
   if (!token) return null;
-  if (yield* timingSafeEqual(token, Redacted.value(auth.adminToken))) {
-    return { level: "admin", scopedOrgId: null, identity: "super-admin" };
-  }
   if (
     auth.readToken !== undefined &&
     (yield* timingSafeEqual(token, Redacted.value(auth.readToken)))
@@ -108,6 +108,19 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
       ) {
         return { level: "read", scopedOrgId: orgId, identity: `org-read:${orgId}` };
       }
+    }
+  }
+  if (auth.verifyClerkToken !== undefined) {
+    const claims = yield* auth
+      .verifyClerkToken(token)
+      .pipe(Effect.catchTags({ ClerkTokenRejected: () => Effect.succeed(null) }));
+    if (claims !== null) {
+      const identity = `clerk:${claims.userId}`;
+      // The organization comes from the token, never from the request, so an admin of one
+      // organization cannot reach another by changing the URL.
+      return claims.orgId !== null && claims.orgRole === CLERK_ORG_ADMIN_ROLE
+        ? { level: "admin", scopedOrgId: claims.orgId, identity }
+        : { level: "none", scopedOrgId: claims.orgId, identity };
     }
   }
   return null;
@@ -155,7 +168,10 @@ export const makePolicyHttpHandler = Effect.fn("makePolicyHttpHandler")(
 
     const requireRead = (orgId: string) => {
       if (principal === null) return json({ error: "Unauthorized" }, 401);
-      if (principal.scopedOrgId !== null && principal.scopedOrgId !== orgId) {
+      if (
+        principal.level === "none" ||
+        (principal.scopedOrgId !== null && principal.scopedOrgId !== orgId)
+      ) {
         return json({ error: "Forbidden" }, 403);
       }
       return null;

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "clerk:setup": "node scripts/clerk-setup.ts",
     "deploy": "alchemy deploy",
     "destroy": "alchemy destroy",
     "test": "vp test run --config ../../vite.config.ts --dir .",
@@ -14,6 +15,7 @@
     "@alchemy.run/drizzle": "catalog:",
     "@alchemy.run/infisical": "catalog:",
     "@alchemy.run/planetscale": "catalog:",
+    "@clerk/backend": "catalog:",
     "@distilled.cloud/daytona-v2": "file:../../packages/sandbox-core/deps/distilled-daytona-v2-pr2047.tgz",
     "@effect/sql-pg": "catalog:",
     "@t3tools/contracts": "workspace:*",
@@ -24,6 +26,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260601.1",
+    "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "vite": "catalog:",

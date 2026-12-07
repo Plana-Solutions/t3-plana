@@ -1,0 +1,44 @@
+# Crabbox: run this repo's checks on a remote AWS builder instead of this Mac.
+# Coordinator login comes from Executor's crabbox-builders app; set
+#   CRABBOX_COORDINATOR=https://ultra-crabbox-coordinator.plana-marketing-site.workers.dev
+#   CRABBOX_COORDINATOR_TOKEN_COMMAND='["<home>/.local/bin/crabbox-token"]'
+# Then: crabbox job run gate
+profile: t3-plana-check
+provider: aws
+# The coordinator caps the org at 32 vCPUs and one lease; m7a.2xlarge is 8 vCPU / 32 GB.
+class: standard
+aws:
+  region: eu-north-1
+  rootGB: 100
+sync:
+  delete: true
+  checksum: false
+  gitSeed: true
+  fingerprint: true
+  baseRef: main
+  exclude:
+    - node_modules
+    - .DS_Store
+    - .turbo
+    - .vitest-*
+    - "**/dist"
+    - apps/web/.playwright
+    - apps/web/playwright-report
+    - "**/__screenshots__"
+    - .t3
+    - .logs
+    # Editor symlinks into node_modules, which is not synced.
+    - .repos/*/.vscode/tsrs-tsdk
+env:
+  allow:
+    - CI
+    - NODE_OPTIONS
+jobs:
+  gate:
+    type: m7a.2xlarge
+    market: on-demand
+    ttl: 1h
+    idleTimeout: 20m
+    stop: always
+    shell: true
+    command: bash scripts/crabbox-gate.sh

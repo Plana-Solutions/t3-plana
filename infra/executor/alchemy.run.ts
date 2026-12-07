@@ -96,8 +96,9 @@ export default Alchemy.Stack(
     });
 
     // Public address: a Cloudflare Tunnel. The firewall keeps Executor's own port closed.
+    // The address is spelled out because "localhost" can mean ::1, which Executor does not trust.
     const tunnel = yield* Cloudflare.Tunnel.Tunnel("ExecutorTunnel", {
-      ingress: [{ hostname, service: `http://localhost:${PORT}` }, { service: "http_status:404" }],
+      ingress: [{ hostname, service: `http://127.0.0.1:${PORT}` }, { service: "http_status:404" }],
     });
     const zone = Cloudflare.Zone.Zone.lookup({ name: zoneName });
     yield* Cloudflare.DNS.Record("ExecutorDns", {
@@ -109,7 +110,7 @@ export default Alchemy.Stack(
     });
 
     // Both run as containers on the server's own network.
-    yield* Hetzner.Service("Executor", {
+    yield* Hetzner.Service("ExecutorService", {
       server,
       image: EXECUTOR_IMAGE,
       port: PORT,
@@ -129,7 +130,7 @@ export default Alchemy.Stack(
         EXECUTOR_TRUSTED_PROXIES: "127.0.0.1",
       },
     });
-    yield* Hetzner.Service("ExecutorTunnelConnector", {
+    yield* Hetzner.Service("ExecutorTunnelService", {
       server,
       image: CLOUDFLARED_IMAGE,
       command: ["tunnel", "--no-autoupdate", "run"],

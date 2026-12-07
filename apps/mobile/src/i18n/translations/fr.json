@@ -2962,7 +2962,7 @@
   "aac81e62cf8cd19b": "Délai dépassé pour la recherche de l’association T3 Chat du relais.",
   "fd16edb8e14be650": "Délai dépassé pour la demande d’association T3 Chat du relais.",
   "3757a7e7e6614061": "Délai dépassé pour la dissociation de T3 Chat du relais.",
-  "9f9dada02adab17f": "Délai d’attente dépassé lors de la préparation de l’espace de travail du relais.",
+  "9f9dada02adab17f": "Délai dépassé pour la préparation de l’espace de travail du relais.",
   "3972e190f347696f": "L’URL du relais doit être une origine HTTPS absolue et sécurisée.",
   "ea5ada135b0ccf17": "Impossible d’échanger le jeton d’accès DPoP du relais.",
   "737d3906ffff5cc6": "Impossible d’échanger le jeton d’accès DPoP du relais :",

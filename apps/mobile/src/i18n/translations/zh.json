@@ -2499,7 +2499,7 @@
   "aac81e62cf8cd19b": "中继查询 T3 Chat 关联超时。",
   "fd16edb8e14be650": "中继请求 T3 Chat 关联超时。",
   "3757a7e7e6614061": "中继取消 T3 Chat 关联超时。",
-  "9f9dada02adab17f": "中继工作区准备超时。",
+  "9f9dada02adab17f": "中继准备工作区超时。",
   "3972e190f347696f": "中继 URL 必须是安全的绝对 HTTPS 源地址。",
   "ea5ada135b0ccf17": "无法通过中继交换 DPoP 访问 token。",
   "737d3906ffff5cc6": "无法交换中继 DPoP 访问 token：",

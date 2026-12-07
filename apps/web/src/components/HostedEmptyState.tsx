@@ -1,16 +1,25 @@
 import { useAuth } from "@clerk/react";
+import { useAtomValue } from "@effect/atom-react";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, Var } from "gt-react";
 import { CheckIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { APP_DISPLAY_NAME, DESKTOP_DOWNLOAD_URL } from "~/branding";
-import { useSandboxSetupCard } from "~/cloud/managedRelayState";
+import { ensureManagedRelaySandboxCommand } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useRelayEnvironmentDiscovery } from "../state/environments";
+import { relayEnvironmentDiscovery } from "../state/relay";
+import { useAtomCommand } from "../state/use-atom-command";
+import {
+  INITIAL_SANDBOX_SETUP_STATE,
+  nextSandboxSetupStep,
+  type SandboxSetupCard as SetupCard,
+} from "./HostedEmptyState.logic";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
@@ -76,10 +85,59 @@ export function HostedEmptyState() {
  * code to approve while the workspace waits for it, the card alone while it starts without one,
  * and nothing otherwise.
  */
-function SandboxSetupCard() {
-  const card = useSandboxSetupCard();
-  if (card === null) return null;
-  const { approval } = card;
+export function SandboxSetupCard() {
+  const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
+  const ensureSandbox = useAtomCommand(ensureManagedRelaySandboxCommand, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const ensure = useEffectEvent((id: string) => ensureSandbox({ accountId: id }));
+  const listedEnvironments = useRelayEnvironmentDiscovery().environments;
+  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
+    reportFailure: false,
+  });
+  // The list below asks again on its own only while it is empty, so a workspace that turns ready
+  // next to another listed machine would never appear in it. A queued pass, because joining an
+  // in-flight refresh could reuse a list fetched before the workspace was ready.
+  const listReadyWorkspace = useEffectEvent((environmentId: EnvironmentId) => {
+    if (!listedEnvironments.has(environmentId)) void refreshDiscovery();
+  });
+  // Kept with the account it was fetched for, so one account's code is never shown to another.
+  const [shown, setShown] = useState<{
+    readonly accountId: string;
+    readonly card: SetupCard;
+  } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs a relay command on a timer while this screen is mounted. The call creates the workspace, so it is not a query an atom can refetch.
+  useEffect(() => {
+    if (accountId === null) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let state = INITIAL_SANDBOX_SETUP_STATE;
+    const run = async () => {
+      const result = await ensure(accountId);
+      if (!active) return;
+      const answer = result._tag === "Success" ? result.value : null;
+      if (answer?.status === "ready") listReadyWorkspace(answer.environmentId);
+      const step = nextSandboxSetupStep(state, answer);
+      if (step.state.card !== state.card) {
+        const card = step.state.card;
+        setShown(card === null ? null : { accountId, card });
+      }
+      state = step.state;
+      if (step.askAgainInMs !== null) {
+        timer = setTimeout(() => void run(), step.askAgainInMs);
+      }
+    };
+    void run();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [accountId]);
+
+  if (accountId === null || shown === null || shown.accountId !== accountId) return null;
+  const { approval } = shown.card;
   return (
     <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
       <p className="font-medium">

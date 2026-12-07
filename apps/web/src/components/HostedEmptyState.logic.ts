@@ -1,8 +1,4 @@
 import type { SandboxEnsureResult } from "@t3tools/contracts/sandbox";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 
 export const SANDBOX_SETUP_POLL_INTERVAL_MS = 4_000;
 export const SANDBOX_SETUP_RETRY_INTERVAL_MS = 2_000;
@@ -77,30 +73,4 @@ export function nextSandboxSetupStep(
         },
     askAgainInMs: SANDBOX_SETUP_POLL_INTERVAL_MS,
   };
-}
-
-type SandboxPollCursor = {
-  readonly setup: SandboxSetupState;
-  readonly delayMs: number | null;
-} | null;
-
-/** Polls `ensure` at the intervals dictated by `nextSandboxSetupStep`, emitting changed cards. */
-export function sandboxSetupCardStream<E>(
-  ensure: () => Effect.Effect<SandboxEnsureResult, E>,
-): Stream.Stream<SandboxSetupCard | null> {
-  const initialCursor: SandboxPollCursor = { setup: INITIAL_SANDBOX_SETUP_STATE, delayMs: null };
-  return Stream.unfold(
-    initialCursor,
-    Effect.fnUntraced(function* (cursor: SandboxPollCursor) {
-      if (cursor === null) return undefined;
-      if (cursor.delayMs !== null) {
-        yield* Effect.sleep(Duration.millis(cursor.delayMs));
-      }
-      const ensured = yield* ensure().pipe(Effect.option);
-      const step = nextSandboxSetupStep(cursor.setup, Option.getOrNull(ensured));
-      const nextCursor: SandboxPollCursor =
-        step.askAgainInMs === null ? null : { setup: step.state, delayMs: step.askAgainInMs };
-      return [step.state.card, nextCursor] as const;
-    }),
-  ).pipe(Stream.changes);
 }

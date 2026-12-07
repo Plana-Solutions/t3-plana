@@ -1335,11 +1335,6 @@ const RelayMobileTelemetryGroup = HttpApiGroup.make("mobileTelemetry")
   )
   .annotate(OpenApi.Description, "Receive mobile app telemetry from expo-observe.");
 
-// Clerk signs with Svix headers; the handler reads raw bytes to verify the signature.
-const RelayAccountWebhooksGroup = HttpApiGroup.make("accountWebhooks")
-  .add(HttpApiEndpoint.post("clerk", "/v1/webhooks/clerk"))
-  .annotate(OpenApi.Description, "Receive Clerk account lifecycle events.");
-
 export const RelayApi = HttpApi.make("RelayApi")
   .add(
     RelayHealthGroup,
@@ -1351,7 +1346,6 @@ export const RelayApi = HttpApi.make("RelayApi")
     RelayServerGroup,
     RelayHooksGroup,
     RelayMobileTelemetryGroup,
-    RelayAccountWebhooksGroup,
   )
   .annotate(OpenApi.Title, "T3 Code Relay API")
   .annotate(OpenApi.Version, "1.0.0")

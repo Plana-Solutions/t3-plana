@@ -1,4 +1,3 @@
-import { RelayApi } from "@t3tools/contracts/relay";
 import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -6,8 +5,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as RelayConfiguration from "../Config.ts";
 import { RELAY_DPOP_ACCESS_TOKEN_TTL } from "../auth/RelayTokens.ts";
@@ -382,10 +379,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(AccountDeletion, make);
-
-// The contract still declares the route; BetterAuth users are not linked to the relay by webhook.
-export const layerApi = HttpApiBuilder.group(RelayApi, "accountWebhooks", (handlers) =>
-  Effect.succeed(
-    handlers.handleRaw("clerk", () => Effect.succeed(HttpServerResponse.empty({ status: 404 }))),
-  ),
-);

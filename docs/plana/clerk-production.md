@@ -2,35 +2,30 @@
 
 Plana signs in through one Clerk application. Each customer is one Clerk organization in it, and the organization id (`org_…`) is the policy Worker's `orgId`. Sign-up is invite-only.
 
-Plana reuses the production instance of the Clerk app **Plana** (formerly "Plana T3 Connect Test"). It already owns `planasolutions.ai` (Frontend API `clerk.planasolutions.ai`, account portal `accounts.planasolutions.ai`), its DNS records are in Cloudflare as DNS only, and its certificates are issued. `dashboard.planasolutions.ai` is a subdomain, so the hosted web app keeps sign-in on (`hasCloudPublicConfig` in `apps/web/src/cloud/publicConfig.ts`). The development instance `flying-lab-2494` belongs to a different app, **Genova-Pilot**.
+Plana uses the production instance of the Clerk app **Genova-Pilot** (`app_3MxhcvQyHjLDKrKGqZ8tpjU6sJT`). Its development instance is `flying-lab-2494`. The production domain is `dashboard.planasolutions.ai`: Frontend API `clerk.dashboard.planasolutions.ai`, account portal `accounts.dashboard.planasolutions.ai`. Its five CNAME records are in Cloudflare as DNS only. Do not add the `_dmarc.dashboard` TXT record Clerk suggests, because the parent `planasolutions.ai` policy (`p=quarantine`) already covers the subdomain and is stricter. The Clerk app **Plana T3 Connect Test** belongs to T3 Cloud, not Plana. Leave it alone.
 
 Users, organizations, sign-in provider credentials and webhooks do not carry over from development. Every user must be invited again, and nobody keeps a password.
 
 Instance settings live in the repo:
 
-- [`infra/plana/clerk/instance-config.json`](../../infra/plana/clerk/instance-config.json): invite-only sign-up, organizations on, organization slugs on.
+- [`infra/plana/clerk/instance-config.json`](../../infra/plana/clerk/instance-config.json): invite-only sign-up, email sign-in only (Google and Microsoft off), organizations on, organization slugs on.
 - [`infra/plana/scripts/clerk-setup.ts`](../../infra/plana/scripts/clerk-setup.ts): applies that file, then creates or updates the `t3-relay` JWT template (`aud`, `org_id`, `org_role`), the CLI OAuth application (public, PKCE, device grant) and customer organizations. It uses the official Clerk CLI and writes nothing without `--apply`. Re-running it only changes what differs.
+
+The Hobby plan covers invite-only sign-up and organizations, but not the email allowlist. Clerk refuses to deploy an app whose development instance has the allowlist on, so leave it off in development too.
 
 ## Dashboard settings that are not in the config file
 
-Set these by hand in the Clerk dashboard. A secret key cannot change them.
-
-- Sign-in is by email verification code only. Social connections (GitHub, Google, Microsoft) stay off.
-- **Access mode** is **Invite only**.
-- Under **Organizations → Settings**, **Membership required** is on and **Allow user-created organizations** is off, so only Plana creates customer organizations.
+- Under **Organizations → Settings**, **Allow user-created organizations** is off, so only Plana creates customer organizations.
 - Under **Webhooks**, one endpoint at `https://relay.planasolutions.ai/v1/webhooks/clerk` receives `user.deleted`. Its signing secret is the relay's `CLERK_WEBHOOK_SIGNING_SECRET`.
-- The Hobby plan covers this: organizations and invite-only mode on production.
-
-To let an agent use account mode, run `npx clerk@4.6.0 auth login` or store a Platform API key as `CLERK_PLATFORM_API_KEY`.
 
 ## Agent runs from the repo
 
-Run these from `infra/plana`. Load `CLERK_SECRET_KEY` from Infisical into the environment; never put it on the command line, in chat or in a file in the repo.
+Run these from `infra/plana` after `npx clerk@4.6.0 auth login` with the Plana Clerk account. The account mode reads no secret from the environment. Without a login, export the instance's `CLERK_SECRET_KEY` from Infisical instead, and never put it on the command line, in chat or in a file in the repo.
 
 1. Dry run, then apply:
 
    ```sh
-   export CLERK_CLI_OAUTH_APP_NAME="Plana T3 Connect CLI"
+   export CLERK_APP_ID=app_3MxhcvQyHjLDKrKGqZ8tpjU6sJT CLERK_INSTANCE=prod
    node scripts/clerk-setup.ts --customer genova=Genova
    node scripts/clerk-setup.ts --customer genova=Genova --apply
    ```
@@ -40,11 +35,11 @@ Run these from `infra/plana`. Load `CLERK_SECRET_KEY` from Infisical into the en
 2. Invite each customer admin to their organization with the admin role, then check in a private window that the invite works:
 
    ```sh
-   npx clerk@4.6.0 api -X POST /organizations/<org id>/invitations \
+   npx clerk@4.6.0 api --app app_3MxhcvQyHjLDKrKGqZ8tpjU6sJT --instance prod -X POST /organizations/<org id>/invitations \
      -d '{"email_address":"<email>","inviter_user_id":"<your user id>","role":"org:admin"}' --yes
    ```
 
-3. Copy the staged values into the live paths. All new values are in Infisical project `plana-policy`, env `prod`, folder `/clerk-prod-staging`.
+3. Put the production values into the live paths. Take the keys from the Clerk dashboard (**Genova-Pilot → Production → API keys**). `CLERK_JWT_TEMPLATE` is `t3-relay`.
 
    | Live path (`plana-policy`, `prod`) | Read by                 | Keys to copy                                                                                                                                                     |
    | ---------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |

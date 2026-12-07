@@ -2,7 +2,7 @@
 
 Plana signs in through one Clerk application. Each customer is one Clerk organization in it, and the organization id (`org_…`) is the policy Worker's `orgId`. Sign-up is invite-only.
 
-Plana reuses the production instance of the Clerk app **Plana T3 Connect Test**. It already owns `planasolutions.ai` (Frontend API `clerk.planasolutions.ai`, account portal `accounts.planasolutions.ai`), its DNS records are in Cloudflare as DNS only, and its certificates are issued. `dashboard.planasolutions.ai` is a subdomain, so the hosted web app keeps sign-in on (`hasCloudPublicConfig` in `apps/web/src/cloud/publicConfig.ts`). The development instance `flying-lab-2494` belongs to a different app, **Genova-Pilot**.
+Plana reuses the production instance of the Clerk app **Plana** (formerly "Plana T3 Connect Test"). It already owns `planasolutions.ai` (Frontend API `clerk.planasolutions.ai`, account portal `accounts.planasolutions.ai`), its DNS records are in Cloudflare as DNS only, and its certificates are issued. `dashboard.planasolutions.ai` is a subdomain, so the hosted web app keeps sign-in on (`hasCloudPublicConfig` in `apps/web/src/cloud/publicConfig.ts`). The development instance `flying-lab-2494` belongs to a different app, **Genova-Pilot**.
 
 Users, organizations, sign-in provider credentials and webhooks do not carry over from development. Every user must be invited again, and nobody keeps a password.
 
@@ -11,14 +11,17 @@ Instance settings live in the repo:
 - [`infra/plana/clerk/instance-config.json`](../../infra/plana/clerk/instance-config.json): invite-only sign-up, organizations on, organization slugs on.
 - [`infra/plana/scripts/clerk-setup.ts`](../../infra/plana/scripts/clerk-setup.ts): applies that file, then creates or updates the `t3-relay` JWT template (`aud`, `org_id`, `org_role`), the CLI OAuth application (public, PKCE, device grant) and customer organizations. It uses the official Clerk CLI and writes nothing without `--apply`. Re-running it only changes what differs.
 
-## Founder does in the Clerk dashboard
+## Dashboard settings that are not in the config file
 
-1. Enter your own Google and Microsoft OAuth credentials if you want those sign-ins. The production instance only has GitHub today, and development used Clerk's shared credentials, which production does not have.
-2. Check your Clerk plan covers invite-only mode and organizations on production.
-3. Under **Webhooks**, add the relay's `user.deleted` endpoint and store its signing secret as `CLERK_WEBHOOK_SIGNING_SECRET`.
-4. Under **Organizations → Settings**, decide whether members may create their own organizations, and whether users must pick an organization at sign-in (currently on).
-5. Optionally rename the app from "Plana T3 Connect Test".
-6. To let an agent use account mode, run `npx clerk@4.6.0 auth login` or store a Platform API key as `CLERK_PLATFORM_API_KEY`. Without either, the setup script runs from the instance secret key, which cannot set the sign-up mode; check it stays **Invite only**.
+Set these by hand in the Clerk dashboard. A secret key cannot change them.
+
+- Sign-in is by email verification code only. Social connections (GitHub, Google, Microsoft) stay off.
+- **Access mode** is **Invite only**.
+- Under **Organizations → Settings**, **Membership required** is on and **Allow user-created organizations** is off, so only Plana creates customer organizations.
+- Under **Webhooks**, one endpoint at `https://relay.planasolutions.ai/v1/webhooks/clerk` receives `user.deleted`. Its signing secret is the relay's `CLERK_WEBHOOK_SIGNING_SECRET`.
+- The Hobby plan covers this: organizations and invite-only mode on production.
+
+To let an agent use account mode, run `npx clerk@4.6.0 auth login` or store a Platform API key as `CLERK_PLATFORM_API_KEY`.
 
 ## Agent runs from the repo
 

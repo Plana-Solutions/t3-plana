@@ -22,6 +22,7 @@ import {
   buildT3LinkThenServeArgv,
   buildT3LinkThenServeCheckArgv,
   buildT3LinkThenServeLockArgv,
+  buildT3ServeArgv,
   buildT3ServerArgv,
   isConnectLinkAuthorizedWithoutPrompt,
   linkThenServePromptPath,
@@ -86,6 +87,10 @@ const LINK_LOCK_BUSY_DETAIL = "another call is starting the link process";
 /** A call holds the lock for the prompt wait (15 s by default) plus a few sandbox calls. */
 const LINK_LOCK_WAIT_SECONDS = 30;
 
+const SERVER_PID_MISSING_DETAIL = "the started server wrote no pid file";
+/** Checks 500 ms apart: about 3 s, well inside the relay's wake call limit. */
+const SERVER_PID_WAIT_CHECKS = 6;
+
 export interface DaytonaV2SandboxTarget {
   readonly providerInstanceId: string;
   readonly externalId: string;
@@ -106,7 +111,7 @@ export interface DaytonaV2SandboxLinkRequest extends SandboxContainerEnvInput {
     readonly ownerUserId: string;
     /**
      * The relay holds this sandbox's link, so a live process is the server: it is left alone
-     * however old it is, and only a dead one is started again.
+     * however old it is, and a dead one is started again as the server alone, with no link step.
      */
     readonly linked?: boolean;
   };
@@ -297,23 +302,6 @@ const makeBootstrap = Effect.gen(function* () {
       function* (input) {
         const { providerInstanceId, externalId } = input.target;
         const { sandbox, runtimeContext } = yield* resolveSandboxHandle(input.target);
-        const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({
-          target: input.target,
-          sandbox,
-          runtimeContext,
-          environmentId: input.environmentId,
-          ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
-          ...(input.sharedMountPath === undefined
-            ? {}
-            : { sharedMountPath: input.sharedMountPath }),
-          ...(input.archil === undefined ? {} : { archil: input.archil }),
-          ...(input.archilMountTimeoutMs === undefined
-            ? {}
-            : { archilMountTimeoutMs: input.archilMountTimeoutMs }),
-        });
-
-        const promptTimeoutMs = input.linkPromptTimeoutMs ?? 15_000;
-        const decoder = new TextDecoder();
         const processInput = {
           environmentId: input.environmentId,
           ...(input.port === undefined ? {} : { port: input.port }),
@@ -333,8 +321,43 @@ const makeBootstrap = Effect.gen(function* () {
             ),
           );
 
+        // Every connect to a running sandbox asks, so a live linked server costs one check.
+        if (input.thenServe?.linked) {
+          const alive = yield* runLinkStep(
+            sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)),
+          );
+          if (alive.exitCode === 0) {
+            return {
+              environmentId: input.environmentId,
+              externalId,
+              // The server was started after the mount, so it is mounted when one is configured.
+              archilMounted: input.archil !== undefined,
+              status: "authorized" as const,
+            };
+          }
+        }
+
+        const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({
+          target: input.target,
+          sandbox,
+          runtimeContext,
+          environmentId: input.environmentId,
+          ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
+          ...(input.sharedMountPath === undefined
+            ? {}
+            : { sharedMountPath: input.sharedMountPath }),
+          ...(input.archil === undefined ? {} : { archil: input.archil }),
+          ...(input.archilMountTimeoutMs === undefined
+            ? {}
+            : { archilMountTimeoutMs: input.archilMountTimeoutMs }),
+        });
+
+        const promptTimeoutMs = input.linkPromptTimeoutMs ?? 15_000;
+        const decoder = new TextDecoder();
+
         const base = { environmentId: input.environmentId, externalId, archilMounted };
         const thenServe = input.thenServe;
+        const env = buildSandboxContainerEnv({ ...input, sharedMountPath: mountPath });
 
         const startLink = Effect.gen(function* () {
           if (thenServe) {
@@ -373,10 +396,57 @@ const makeBootstrap = Effect.gen(function* () {
             yield* runLinkStep(
               sandbox.exec(buildT3LinkThenServeCheckArgv({ ...processInput, stop: true })),
             );
+            if (thenServe.linked) {
+              // `start` can return before the shell writes its pid. The lock is held until a check
+              // finds the server, and a server never confirmed is killed before it is released,
+              // or the next call would start another one.
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const proc = yield* sandbox.start(buildT3ServeArgv(processInput), { env });
+                  yield* Effect.addFinalizer((exit) =>
+                    Exit.isFailure(exit) ? Effect.ignore(proc.kill()) : Effect.void,
+                  );
+                  yield* sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)).pipe(
+                    Effect.filterOrFail(
+                      (started) => started.exitCode === 0,
+                      () =>
+                        new DaytonaV2BootstrapError({
+                          step: "start_t3",
+                          providerInstanceId,
+                          externalId,
+                          detail: SERVER_PID_MISSING_DETAIL,
+                        }),
+                    ),
+                    Effect.retry({
+                      times: SERVER_PID_WAIT_CHECKS,
+                      schedule: Schedule.spaced(Duration.millis(500)),
+                      while: (error) =>
+                        isDaytonaV2BootstrapError(error) &&
+                        error.detail === SERVER_PID_MISSING_DETAIL,
+                    }),
+                  );
+                }),
+              ).pipe(
+                Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+                Effect.mapError((cause) =>
+                  isDaytonaV2BootstrapError(cause)
+                    ? cause
+                    : new DaytonaV2BootstrapError({
+                        step: "start_t3",
+                        providerInstanceId,
+                        externalId,
+                        cause,
+                      }),
+                ),
+              );
+              return { ...base, status: "authorized" as const };
+            }
           }
 
           // On success, closing the scope detaches from the stream while the process keeps
-          // running. On failure the process is killed so a retry does not race it.
+          // running. On failure the process is killed so a retry does not race it. An interrupted
+          // link-then-serve call (its caller timed out) leaves it running: it may be the server
+          // coming back, and the next call finds it through its pid file.
           const { linkProcessId, prompt } = yield* Effect.scoped(
             Effect.gen(function* () {
               const proc = yield* sandbox.start(
@@ -386,17 +456,12 @@ const makeBootstrap = Effect.gen(function* () {
                       ownerUserId: thenServe.ownerUserId,
                     })
                   : buildT3ConnectLinkArgv(processInput),
-                {
-                  env: {
-                    ...buildSandboxContainerEnv({
-                      ...input,
-                      sharedMountPath: mountPath,
-                    }),
-                  },
-                },
+                { env },
               );
               yield* Effect.addFinalizer((exit) =>
-                Exit.isFailure(exit) ? Effect.ignore(proc.kill()) : Effect.void,
+                Exit.isFailure(exit) && !(thenServe && Exit.hasInterrupts(exit))
+                  ? Effect.ignore(proc.kill())
+                  : Effect.void,
               );
 
               let accumulated = "";

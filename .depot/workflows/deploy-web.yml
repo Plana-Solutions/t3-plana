@@ -31,9 +31,10 @@ jobs:
     name: Build and deploy hosted web app
     runs-on: depot-ubuntu-latest-8
     timeout-minutes: 15
+    # No VITE_HOSTED_APP_CHANNEL: it turns on upstream's latest/nightly switcher, whose
+    # /__t3code/channel route exists only in apps/web/vercel.ts.
     env:
       VITE_HOSTED_APP_URL: https://dashboard.planasolutions.ai
-      VITE_HOSTED_APP_CHANNEL: latest
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -83,7 +84,7 @@ jobs:
       - name: Build
         run: |
           vp run --filter @t3tools/web build
-          node scripts/apply-web-brand-assets.ts --channel "$VITE_HOSTED_APP_CHANNEL"
+          node scripts/apply-web-brand-assets.ts --channel latest
 
       - id: stage
         name: Upload staged version

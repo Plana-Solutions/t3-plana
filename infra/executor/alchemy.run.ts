@@ -82,6 +82,7 @@ export default Alchemy.Stack(
       image,
       init: true,
       restart: "unless-stopped",
+      start: true,
       ports: [{ external: `127.0.0.1:${PORT}`, internal: PORT }],
       volumes: [{ hostPath: data.name, containerPath: "/app/data" }],
       environment: {
@@ -98,6 +99,7 @@ export default Alchemy.Stack(
       name: "executor-cloudflared",
       image: CLOUDFLARED_IMAGE,
       restart: "unless-stopped",
+      start: true,
       networkMode: "host",
       command: ["tunnel", "--no-autoupdate", "run"],
       environment: { TUNNEL_TOKEN: tunnel.token },

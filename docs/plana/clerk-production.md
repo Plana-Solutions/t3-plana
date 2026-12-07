@@ -50,7 +50,7 @@ Run these from `infra/plana` after `npx clerk@4.6.0 auth login` with the Plana C
 
    `PLANA_SANDBOX_ORG_ID` is one value for every sandbox, so it fits one customer. A second customer needs the org id taken from the signed-in user instead.
 
-   Policies stored under an old org id such as `plana` do not follow. Re-publish them from the admin page under the new `org_…` id, and point each server's `T3CODE_POLICY_URL` at that id.
+   Policies stored under an old org id such as `plana` do not follow. Re-publish them from the admin page under the new `org_…` id, and point each server's `T3CODE_POLICY_URL` at `https://policy.planasolutions.ai/v1/orgs/<org_…>/policy`. The policy Worker has no `workers.dev` address in production.
 
 4. Deploy, in this order: the relay, the policy Worker (`alchemy deploy --stage prod` in `infra/plana`), the sandbox wake Worker (`alchemy deploy sandboxWake.run.ts --stage prod`), then the web app. The web app is the Cloudflare static-assets Worker `plana-dashboard-web` on `dashboard.planasolutions.ai`; build `apps/web` with the `VITE_` values above and deploy the build with `wrangler`. Rebuild the sandbox image and the desktop and mobile apps, since they embed the publishable key. Existing sandboxes keep the old key until they are recreated.
 

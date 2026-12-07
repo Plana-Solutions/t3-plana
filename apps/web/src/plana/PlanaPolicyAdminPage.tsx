@@ -423,7 +423,7 @@ function PolicyAdminConsole({
               <Input
                 id="plana-api-url"
                 onChange={(event) => changeApiUrl(event.target.value)}
-                placeholder="https://plana-policy-api.workers.dev"
+                placeholder="https://policy.planasolutions.ai"
                 value={apiUrl}
               />
             </div>

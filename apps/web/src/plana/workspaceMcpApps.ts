@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { usePrimarySettings } from "../hooks/useSettings";
+import { globalEnvironmentIdAtom } from "../state/server";
 import { connectedWorkspaceMcpEndpointAtom } from "./workspaceMcpEnvironment";
 import { subscribeWorkspaceMcpEvents, workspaceMcpFetch } from "./workspaceMcpHttp";
 
@@ -48,6 +49,8 @@ export interface WorkspaceMcpAppsStatus {
 export interface WorkspaceMcpAppsState {
   /** The `workspaceMcp.url` setting these pages were discovered for. */
   readonly endpoint: string;
+  /** The environment that serves them: the primary when there is one. */
+  readonly environmentId: string | null;
   readonly loading: boolean;
   readonly loaded: boolean;
   readonly eventsConnected: boolean;
@@ -73,6 +76,7 @@ export function parseWorkspaceMcpUiLink(
 
 const unconfiguredState: WorkspaceMcpAppsState = {
   endpoint: "",
+  environmentId: null,
   loading: false,
   loaded: true,
   eventsConnected: false,
@@ -83,7 +87,7 @@ const unconfiguredState: WorkspaceMcpAppsState = {
   error: null,
 };
 
-// Shown while the store has not yet followed a changed endpoint, instead of the old endpoint's pages.
+// Shown while the store has not yet followed a changed source, instead of the old source's pages.
 const followingState: WorkspaceMcpAppsState = {
   ...unconfiguredState,
   loading: true,
@@ -95,7 +99,7 @@ let state: WorkspaceMcpAppsState = unconfiguredState;
 const listeners = new Set<() => void>();
 let inFlightFetch: Promise<void> | null = null;
 let latestFetch = 0;
-let eventsSubscribed = false;
+let stopEvents: (() => void) | null = null;
 
 function setState(updater: (prev: WorkspaceMcpAppsState) => WorkspaceMcpAppsState) {
   state = updater(state);
@@ -118,11 +122,10 @@ function getSnapshot(): WorkspaceMcpAppsState {
 }
 
 function ensureEventsSubscribed() {
-  if (eventsSubscribed || typeof window === "undefined" || typeof EventSource === "undefined") {
+  if (stopEvents !== null || typeof window === "undefined" || typeof EventSource === "undefined") {
     return;
   }
-  eventsSubscribed = true;
-  subscribeWorkspaceMcpEvents(
+  const stop = subscribeWorkspaceMcpEvents(
     (data) => {
       try {
         const parsed = JSON.parse(data) as { type?: string };
@@ -137,28 +140,42 @@ function ensureEventsSubscribed() {
         // Ignore malformed SSE payload.
       }
     },
-    () => {
+    (reason) => {
       setState((prev) => (prev.eventsConnected ? { ...prev, eventsConnected: false } : prev));
+      // A refused stream has ended; the next configured fetch may open another.
+      if (reason === "refused" && stopEvents === stop) stopEvents = null;
     },
   );
+  stopEvents = stop;
 }
 
-/** Rediscovers when the endpoint setting changes, so a policy update reaches the sidebar live. */
-function followEndpoint(endpoint: string): void {
-  if (state.endpoint === endpoint) return;
+/**
+ * Rediscovers when the endpoint setting or the environment serving it changes, so a policy update
+ * reaches the sidebar live and one environment's apps never show for another.
+ */
+export function followWorkspaceMcpSource(environmentId: string | null, endpoint: string): void {
+  if (state.endpoint === endpoint && state.environmentId === environmentId) return;
+  if (state.environmentId !== environmentId || endpoint === "") {
+    // The stream belongs to the environment it was opened on, and only while one is configured.
+    stopEvents?.();
+    stopEvents = null;
+  }
   inFlightFetch = null;
   setState(() =>
-    endpoint === "" ? unconfiguredState : { ...unconfiguredState, endpoint, loaded: false },
+    endpoint === ""
+      ? { ...unconfiguredState, environmentId }
+      : { ...unconfiguredState, endpoint, environmentId, loaded: false },
   );
   if (endpoint !== "") void fetchWorkspaceMcpApps(true);
 }
 
 export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
   if (inFlightFetch && !refresh) return inFlightFetch;
-  const endpoint = state.endpoint;
+  const { endpoint, environmentId } = state;
   // Two refreshes can resolve out of order; only the latest one started may land.
   const fetchId = ++latestFetch;
-  const isStale = () => fetchId !== latestFetch || state.endpoint !== endpoint;
+  const isStale = () =>
+    fetchId !== latestFetch || state.endpoint !== endpoint || state.environmentId !== environmentId;
   setState((prev) => ({ ...prev, loading: true, error: null }));
   const req = (async () => {
     try {
@@ -247,10 +264,11 @@ export function useWorkspaceMcpAppsState(): WorkspaceMcpAppsState {
   const primaryEndpoint = usePrimarySettings((settings) => settings.workspaceMcp.url);
   // Without a primary, as in the hosted app, the connected environment's setting applies.
   const connectedEndpoint = useAtomValue(connectedWorkspaceMcpEndpointAtom);
+  const environmentId = useAtomValue(globalEnvironmentIdAtom);
   const endpoint = primaryEndpoint || connectedEndpoint;
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- points the shared module store at the configured endpoint after commit, since publishing during render warns
-  useEffect(() => followEndpoint(endpoint), [endpoint]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- points the shared module store at the configured endpoint and environment after commit, since publishing during render warns
+  useEffect(() => followWorkspaceMcpSource(environmentId, endpoint), [environmentId, endpoint]);
   if (endpoint === "") return unconfiguredState;
-  return snap.endpoint === endpoint ? snap : followingState;
+  return snap.endpoint === endpoint && snap.environmentId === environmentId ? snap : followingState;
 }

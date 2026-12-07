@@ -576,6 +576,7 @@ export const layerProvisioner = (options: {
   readonly relayUrl: string;
   readonly image?: string;
   readonly processEnv?: Readonly<Record<string, string>>;
+  readonly secrets?: ReadonlyArray<string>;
 }) =>
   Layer.effect(
     SandboxProvisioner,
@@ -590,6 +591,7 @@ export const layerProvisioner = (options: {
             orgId: options.orgId,
             relayUrl: options.relayUrl,
             ...(options.image === undefined ? {} : { image: options.image }),
+            ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
           }),
         startLink: Effect.fn("SandboxProvisioner.startLink")(
           ({ userId, environmentId, ref, linked }) =>

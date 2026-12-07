@@ -106,6 +106,7 @@ describe("DaytonaV2SandboxProvider", () => {
           environmentId: ENV_ID,
           providerKind: "daytona_v2",
           providerInstanceId: "plana-prod-acme",
+          secrets: ["ANTHROPIC_API_KEY"],
           labels: { org: "acme" },
         });
 
@@ -123,6 +124,7 @@ describe("DaytonaV2SandboxProvider", () => {
               DaytonaV2SandboxProvider.DAYTONA_V2_DEFAULT_MAX_SESSION_TIMEOUT_SECONDS,
             wake_on_request: false,
           },
+          secrets: ["ANTHROPIC_API_KEY"],
           labels: {
             org: "acme",
             "t3.environment_id": "env-daytona-1",

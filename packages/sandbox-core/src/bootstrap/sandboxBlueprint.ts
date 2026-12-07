@@ -48,6 +48,8 @@ export interface PlanaDaytonaSandboxRequestInput extends SandboxContainerEnvInpu
   readonly region?: string;
   readonly idleTimeoutSeconds?: number;
   readonly labels?: Readonly<Record<string, string>>;
+  /** Daytona secret names, each exposed under an env var of the same name. */
+  readonly secrets?: ReadonlyArray<string>;
 }
 
 export interface ConnectLinkPrompt {
@@ -287,6 +289,7 @@ export function buildPlanaDaytonaCreateRequest(
     idleTimeoutSeconds: input.idleTimeoutSeconds ?? DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS,
     storageMounts,
     env: buildSandboxContainerEnv(input),
+    ...(input.secrets === undefined ? {} : { secrets: input.secrets }),
     labels: {
       ...input.labels,
       "plana.org_id": input.orgId,

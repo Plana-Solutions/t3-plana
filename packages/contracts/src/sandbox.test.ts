@@ -137,6 +137,7 @@ describe("sandbox contracts", () => {
         ref: validRef,
         state: "running",
         outcome: "woken",
+        previousState: "stopped",
         wokeAt: "2026-12-03T12:06:00.000Z",
       })._tag,
     ).toBe("Success");

@@ -122,6 +122,7 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
       ownerUserId: "user_123",
       providerInstanceId: "plana-prod-acme",
       relayUrl: "https://relay.planasolutions.ai",
+      secrets: ["ANTHROPIC_API_KEY"],
     });
     expect(createRequest).toMatchObject({
       environmentId,
@@ -130,6 +131,7 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
       region: "us-east-ash-1",
       persistent: true,
       storageMounts: [{ mountPath: "/mnt/plana" }],
+      secrets: ["ANTHROPIC_API_KEY"],
       labels: {
         "plana.org_id": "org_123",
         "t3.environment_id": "env-user-sandbox-1",

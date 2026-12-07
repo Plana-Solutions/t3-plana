@@ -44,6 +44,7 @@ function makeFakeAdapter(overrides?: {
         ref: request.ref,
         state: "running",
         outcome: "woken",
+        previousState: "paused",
         wokeAt: "2026-12-03T12:01:00.000Z",
       }),
     pause: (request) =>

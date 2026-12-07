@@ -6,6 +6,8 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as Sse from "effect/encoding/Sse";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
@@ -64,35 +66,71 @@ export const resolveEndpointConfig = Effect.fn("WorkspaceMcpApps.resolveEndpoint
   return { ...endpoint, token };
 });
 
+/**
+ * The events in a server-sent text stream. A `retry` field only sets the reconnect delay, and an
+ * MCP server may send one with its first event, so it is dropped: `Sse.decode` ends the stream
+ * on it.
+ */
+export const decodeSseEvents = <E, R>(
+  text: Stream.Stream<string, E, R>,
+): Stream.Stream<Sse.Event, E | Sse.SseError, R> =>
+  Stream.suspend(() => {
+    let events: Array<Sse.Event> = [];
+    const parser = Sse.makeParser((event) => {
+      if (event._tag === "Event") events.push(event);
+    });
+    return text.pipe(
+      Stream.mapEffect((chunk) => {
+        const error = parser.feed(chunk);
+        const parsed = events;
+        events = [];
+        return error === undefined ? Effect.succeed(parsed) : Effect.fail(error);
+      }),
+      Stream.flattenIterable,
+    );
+  });
+
 const parseJsonRpcResponse = Effect.fn("WorkspaceMcpApps.parseJsonRpcResponse")(function* (
   text: string,
   contentType: string,
   method: string,
 ) {
-  let payload = text;
-  if (contentType.includes("text/event-stream")) {
-    const dataLine = text
-      .split("\n")
-      .map((line) => line.trim())
-      .find((line) => line.startsWith("data:"));
-    if (!dataLine) {
-      return yield* new WorkspaceMcpRequestError({
-        message: `Empty SSE response from MCP ${method}`,
-      });
-    }
-    payload = dataLine.slice(5).trim();
+  const decodeMessage = (payload: string) =>
+    decodeUnknownJson(payload).pipe(
+      Effect.mapError(
+        () => new WorkspaceMcpRequestError({ message: `Invalid JSON from MCP ${method}` }),
+      ),
+    );
+  const unexpected = new WorkspaceMcpRequestError({
+    message: `Unexpected JSON-RPC response from MCP ${method}`,
+  });
+  if (!contentType.includes("text/event-stream")) {
+    const decoded = yield* decodeMessage(text);
+    if (!Predicate.isObject(decoded)) return yield* unexpected;
+    return decoded as Record<string, unknown>;
   }
-  const decoded = yield* decodeUnknownJson(payload).pipe(
+  // The blank line ends an event the server closed the reply on without ending it. An MCP
+  // server may open with an event that has no data.
+  const messages = yield* decodeSseEvents(Stream.make(text, "\n\n")).pipe(
+    Stream.filter((event) => event.data !== ""),
+    Stream.runCollect,
     Effect.mapError(
-      () => new WorkspaceMcpRequestError({ message: `Invalid JSON from MCP ${method}` }),
+      () => new WorkspaceMcpRequestError({ message: `Invalid SSE response from MCP ${method}` }),
     ),
   );
-  if (!Predicate.isObject(decoded)) {
+  if (messages.length === 0) {
     return yield* new WorkspaceMcpRequestError({
-      message: `Unexpected JSON-RPC response from MCP ${method}`,
+      message: `Empty SSE response from MCP ${method}`,
     });
   }
-  return decoded as Record<string, unknown>;
+  // The server may send its own requests and notifications ahead of the reply.
+  for (const message of messages) {
+    const decoded = yield* decodeMessage(message.data);
+    if (Predicate.isObject(decoded) && decoded.method === undefined) {
+      return decoded as Record<string, unknown>;
+    }
+  }
+  return yield* unexpected;
 });
 
 export const make = Effect.gen(function* () {

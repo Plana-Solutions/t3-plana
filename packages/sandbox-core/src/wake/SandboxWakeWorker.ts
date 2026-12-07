@@ -118,29 +118,37 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
           .findByEnvironment({ userId: request.userId, environmentId })
           .pipe(Effect.mapError(failed("lookup_failed")));
 
+        const starting = { status: "starting" as const, environmentId };
         const existing = yield* find;
-        const ref = Option.isSome(existing)
-          ? existing.value
-          : yield* provider
-              .create(provisioner.value.createRequest({ userId: request.userId, environmentId }))
-              .pipe(
-                Effect.map((created) => created.ref),
-                // The sandbox is named after the environment id, so a second create for the
-                // account fails. The first one's sandbox is then used; a label search can lag a
-                // create by a few seconds.
-                Effect.catch((createError) =>
-                  find.pipe(
-                    Effect.filterOrFail(Option.isSome, () => createError),
-                    Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
-                    Effect.map((found) => found.value),
-                    Effect.mapError(() => failed("create_failed")(createError)),
-                  ),
+        if (Option.isNone(existing)) {
+          // The create returns once Daytona accepts it; a later call finds the sandbox by its
+          // labels and starts the link once it runs.
+          return yield* provider
+            .create(provisioner.value.createRequest({ userId: request.userId, environmentId }))
+            .pipe(
+              Effect.as(starting),
+              // The sandbox is named after the environment id, so a second create for the
+              // account fails. The first one's sandbox is then used; a label search can lag a
+              // create by a few seconds.
+              Effect.catch((createError) =>
+                find.pipe(
+                  Effect.filterOrFail(Option.isSome, () => createError),
+                  Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
+                  Effect.as(starting),
+                  Effect.mapError(() => failed("create_failed")(createError)),
                 ),
-              );
-
-        if (Option.isSome(existing)) {
-          yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
+              ),
+            );
         }
+        const ref = existing.value;
+
+        const { state } = yield* provider
+          .status({ environmentId, ref })
+          .pipe(Effect.mapError(failed("wake_failed")));
+        if (state === "creating") {
+          return starting;
+        }
+        yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
         // Also for a linked sandbox: its server does not survive a stop and start, so it is
         // started again here before the answer says `ready`.
         const prompt = yield* provisioner.value
@@ -148,10 +156,7 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
           .pipe(Effect.mapError(failed("link_failed")));
         if (prompt.status === "authorized") {
           // Without the relay's link the server is still registering; the caller asks again.
-          return {
-            status: request.linked ? ("ready" as const) : ("starting" as const),
-            environmentId,
-          };
+          return request.linked ? { status: "ready" as const, environmentId } : starting;
         }
         return {
           status: "needs_approval" as const,
@@ -184,24 +189,41 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         if (Option.isNone(refOption)) {
           return { outcome: "noop" as const };
         }
-        const woken = yield* provider
-          .wake({
-            environmentId: EnvironmentId.make(target.environmentId),
-            ref: refOption.value,
-          })
-          .pipe(
-            Effect.mapError((error) => {
-              const reason =
-                SandboxProvider.isSandboxWakeError(error) && error.reason === "timeout"
-                  ? ("wake_timed_out" as const)
-                  : ("wake_failed" as const);
-              return new EnvironmentWakeRpcError({
-                environmentId: target.environmentId,
-                reason,
-                detail: error.message,
-              });
-            }),
-          );
+        const environmentId = EnvironmentId.make(target.environmentId);
+        const ref = refOption.value;
+        const woken = yield* provider.wake({ environmentId, ref }).pipe(
+          Effect.mapError((error) => {
+            const reason =
+              SandboxProvider.isSandboxWakeError(error) && error.reason === "timeout"
+                ? ("wake_timed_out" as const)
+                : ("wake_failed" as const);
+            return new EnvironmentWakeRpcError({
+              environmentId: target.environmentId,
+              reason,
+              detail: error.message,
+            });
+          }),
+        );
+        // A paused sandbox resumes with its server. After a stop, or if the server died, it is
+        // started again; the server then registers its own tunnel and the relay's mint retries
+        // or the client's next connect reach it. Only the sandbox this worker provisioned for the
+        // account runs the link-then-serve process.
+        if (
+          woken.previousState !== "paused" &&
+          Option.isSome(provisioner) &&
+          target.environmentId === sandboxEnvironmentIdForUser(target.userId)
+        ) {
+          yield* provisioner.value
+            .startLink({ userId: target.userId, environmentId, ref, linked: true })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Sandbox server restart failed; connecting without it", {
+                  environmentId: target.environmentId,
+                  error: error.message,
+                }),
+              ),
+            );
+        }
         return { outcome: woken.outcome };
       }),
       retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (

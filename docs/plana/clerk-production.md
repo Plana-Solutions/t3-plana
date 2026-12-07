@@ -8,7 +8,7 @@ Users, organizations, sign-in provider credentials and webhooks do not carry ove
 
 Instance settings live in the repo:
 
-- [`infra/plana/clerk/instance-config.json`](../../infra/plana/clerk/instance-config.json): invite-only sign-up, email sign-in only (Google and Microsoft off), organizations on, organization slugs on.
+- [`infra/plana/clerk/instance-config.json`](../../infra/plana/clerk/instance-config.json): invite-only sign-up, email sign-in only (Google and Microsoft off), organizations on, organization slugs on, up to 20 members per organization (the most the Hobby plan allows without the B2B add-on).
 - [`infra/plana/scripts/clerk-setup.ts`](../../infra/plana/scripts/clerk-setup.ts): applies that file, then creates or updates the `t3-relay` JWT template (`aud`, `org_id`, `org_role`), the CLI OAuth application (public, PKCE, device grant) and customer organizations. It uses the official Clerk CLI and writes nothing without `--apply`. Re-running it only changes what differs.
 
 The Hobby plan covers invite-only sign-up and organizations, but not the email allowlist. Clerk refuses to deploy an app whose development instance has the allowlist on, so leave it off in development too.
@@ -16,7 +16,7 @@ The Hobby plan covers invite-only sign-up and organizations, but not the email a
 ## Dashboard settings that are not in the config file
 
 - Under **Organizations → Settings**, **Allow user-created organizations** is off, so only Plana creates customer organizations.
-- Under **Webhooks**, one endpoint at `https://relay.planasolutions.ai/v1/webhooks/clerk` receives `user.deleted`. Its signing secret is the relay's `CLERK_WEBHOOK_SIGNING_SECRET`.
+- Under **Webhooks**, one endpoint at `https://relay.planasolutions.ai/v1/webhooks/clerk` receives Clerk events; the relay acts on `user.deleted`. It exists in production, and its signing secret is staged as `CLERK_WEBHOOK_SIGNING_SECRET`. Without a dashboard login, `npx clerk@4.6.0 api --app <app> --instance prod -X POST /webhooks/svix_url` opens the webhook portal.
 
 ## Agent runs from the repo
 
@@ -39,7 +39,7 @@ Run these from `infra/plana` after `npx clerk@4.6.0 auth login` with the Plana C
      -d '{"email_address":"<email>","inviter_user_id":"<your user id>","role":"org:admin"}' --yes
    ```
 
-3. Put the production values into the live paths. Take the keys from the Clerk dashboard (**Genova-Pilot → Production → API keys**). `CLERK_JWT_TEMPLATE` is `t3-relay`.
+3. Copy the staged values into the live paths. All new values are in Infisical project `plana-policy`, env `prod`, folder `/clerk-prod-staging`.
 
    | Live path (`plana-policy`, `prod`) | Read by                 | Keys to copy                                                                                                                                                     |
    | ---------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |

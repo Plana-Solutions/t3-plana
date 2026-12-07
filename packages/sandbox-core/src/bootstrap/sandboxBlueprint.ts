@@ -48,6 +48,8 @@ export interface PlanaDaytonaSandboxRequestInput extends SandboxContainerEnvInpu
   readonly region?: string;
   readonly idleTimeoutSeconds?: number;
   readonly labels?: Readonly<Record<string, string>>;
+  /** Daytona secret names, each exposed under an env var of the same name. */
+  readonly secrets?: ReadonlyArray<string>;
 }
 
 export interface ConnectLinkPrompt {
@@ -204,6 +206,15 @@ export function buildT3LinkThenServeArgv(
 }
 
 /**
+ * The server alone under the link-then-serve pid file, for a sandbox the relay already has
+ * linked: the server re-registers its own tunnel with the environment key it keeps on disk.
+ */
+export function buildT3ServeArgv(input: LinkThenServeInput): readonly [string, ...Array<string>] {
+  const serve = buildT3ServerArgv(input).map(shellQuote).join(" ");
+  return ["bash", "-lc", `echo $$ > ${shellQuote(linkThenServePidPath(input))} && exec ${serve}`];
+}
+
+/**
  * Exits 0 while the link-then-serve process is alive. With `stop`, ends it and removes its pid
  * and prompt files instead. The command line is checked so a pid reused after a restart is left
  * alone.
@@ -287,6 +298,7 @@ export function buildPlanaDaytonaCreateRequest(
     idleTimeoutSeconds: input.idleTimeoutSeconds ?? DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS,
     storageMounts,
     env: buildSandboxContainerEnv(input),
+    ...(input.secrets === undefined ? {} : { secrets: input.secrets }),
     labels: {
       ...input.labels,
       "plana.org_id": input.orgId,

@@ -4,6 +4,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import {
   EnvironmentWakeRpcError,
   EnvironmentWakeRpcs,
+  type EnvironmentWakeTarget,
   type SandboxEnsureRequest,
   type SandboxProviderRef,
 } from "@t3tools/contracts/sandbox";
@@ -183,8 +184,14 @@ const PROMPT = {
 };
 
 /** One Daytona project: sandboxes found by owner and environment labels, names unique. */
+type FakeSandboxState = "running" | "paused" | "stopped" | "creating";
+
 const makeEnsureHarness = (options: {
-  readonly sandboxes?: ReadonlyArray<{ readonly userId: string; readonly paused?: boolean }>;
+  readonly sandboxes?: ReadonlyArray<{
+    readonly userId: string;
+    readonly paused?: boolean;
+    readonly state?: FakeSandboxState;
+  }>;
   readonly provisioning?: boolean;
   /** The create loses to another call, whose sandbox the search then shows. */
   readonly createConflict?: boolean;
@@ -194,7 +201,10 @@ const makeEnsureHarness = (options: {
   const sandboxes = new Map(
     (options.sandboxes ?? []).map((sandbox) => [
       sandbox.userId,
-      { ref: { ...SANDBOX_REF, externalId: `sbx-${sandbox.userId}` }, paused: !!sandbox.paused },
+      {
+        ref: { ...SANDBOX_REF, externalId: `sbx-${sandbox.userId}` },
+        state: sandbox.state ?? (sandbox.paused ? "paused" : "running"),
+      } as { ref: SandboxProviderRef; state: FakeSandboxState },
     ]),
   );
   const calls: Array<string> = [];
@@ -203,9 +213,10 @@ const makeEnsureHarness = (options: {
     create: (request) => {
       const userId = request.labels?.["t3.user_id"] ?? "";
       calls.push(`create:${userId}:${request.environmentId}`);
+      // Daytona accepts the create at once; the sandbox runs minutes later.
       sandboxes.set(userId, {
         ref: { ...SANDBOX_REF, externalId: `sbx-${userId}` },
-        paused: false,
+        state: "creating",
       });
       return options.createConflict
         ? Effect.fail(
@@ -219,7 +230,7 @@ const makeEnsureHarness = (options: {
         : Effect.succeed({
             environmentId: request.environmentId,
             ref: sandboxes.get(userId)!.ref,
-            state: "running",
+            state: "creating",
             capabilities: SandboxProvider.UNSUPPORTED_SANDBOX_CAPABILITIES,
             createdAt: "2026-12-04T00:00:00.000Z",
           });
@@ -229,18 +240,28 @@ const makeEnsureHarness = (options: {
         (entry) => entry.ref.externalId === request.ref.externalId,
       )!;
       calls.push(`wake:${request.ref.externalId}`);
-      const outcome = sandbox.paused ? ("woken" as const) : ("already_running" as const);
-      sandbox.paused = false;
+      const previousState = sandbox.state;
+      sandbox.state = "running";
       return Effect.succeed({
         environmentId: request.environmentId,
         ref: request.ref,
         state: "running",
-        outcome,
+        outcome: previousState === "running" ? "already_running" : "woken",
+        previousState,
         wokeAt: "2026-12-04T00:00:00.000Z",
       });
     },
     pause: () => Effect.die("unused"),
-    status: () => Effect.die("unused"),
+    status: (request) =>
+      Effect.succeed({
+        environmentId: request.environmentId,
+        ref: request.ref,
+        state: [...sandboxes.values()].find(
+          (entry) => entry.ref.externalId === request.ref.externalId,
+        )!.state,
+        capabilities: SandboxProvider.UNSUPPORTED_SANDBOX_CAPABILITIES,
+        updatedAt: "2026-12-04T00:00:00.000Z",
+      }),
     destroy: () => Effect.die("unused"),
   });
   const layer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
@@ -291,7 +312,15 @@ const makeEnsureHarness = (options: {
       Effect.flatMap((handler) => handler(request, {} as never)),
       Effect.provide(layer),
     );
-  return { calls, ensure };
+  const wake = (target: EnvironmentWakeTarget) =>
+    EnvironmentWakeRpcs.accessHandler("wake").pipe(
+      Effect.flatMap((handler) => handler(target, {} as never)),
+      Effect.provide(layer),
+    );
+  const setState = (userId: string, state: FakeSandboxState) => {
+    sandboxes.get(userId)!.state = state;
+  };
+  return { calls, ensure, wake, setState };
 };
 
 describe("SandboxWakeWorker.ensureSandbox", () => {
@@ -300,14 +329,24 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
     environmentId: USER_ENVIRONMENT_ID,
     ...PROMPT,
   };
+  const starting = { status: "starting", environmentId: USER_ENVIRONMENT_ID };
 
-  it.effect("creates the account's sandbox when it has none and starts the link", () =>
+  it.effect("creates the account's sandbox and starts the link once it runs", () =>
     Effect.gen(function* () {
       // Another account's sandbox is in the same project and stays untouched.
-      const { calls, ensure } = makeEnsureHarness({ sandboxes: [{ userId: "user_2" }] });
+      const { calls, ensure, setState } = makeEnsureHarness({
+        sandboxes: [{ userId: "user_2" }],
+      });
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
+      // The web app asks again every few seconds; nothing is linked until the sandbox runs.
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
+      expect(calls).toEqual([`create:${USER_ID}:${USER_ENVIRONMENT_ID}`]);
+
+      setState(USER_ID, "running");
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
       expect(calls).toEqual([
         `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
+        `wake:sbx-${USER_ID}`,
         `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
       ]);
     }),
@@ -358,14 +397,11 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
     }),
   );
 
-  it.effect("uses the sandbox another call created when its own create conflicts", () =>
+  it.effect("answers starting when another call already created the sandbox", () =>
     Effect.gen(function* () {
       const { calls, ensure } = makeEnsureHarness({ createConflict: true });
-      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
-      expect(calls).toEqual([
-        `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
-        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
-      ]);
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
+      expect(calls).toEqual([`create:${USER_ID}:${USER_ENVIRONMENT_ID}`]);
     }),
   );
 
@@ -385,4 +421,58 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
   it("derives an environment id that is a valid EnvironmentId", () => {
     expect(EnvironmentId.make(USER_ENVIRONMENT_ID)).toBe(USER_ENVIRONMENT_ID);
   });
+});
+
+describe("SandboxWakeWorker.wake", () => {
+  const target = { userId: USER_ID, environmentId: USER_ENVIRONMENT_ID };
+
+  it.effect("starts the server again after Daytona started a stopped sandbox", () =>
+    Effect.gen(function* () {
+      const { calls, wake } = makeEnsureHarness({
+        sandboxes: [{ userId: USER_ID, state: "stopped" }],
+        authorized: true,
+      });
+      expect(yield* wake(target)).toEqual({ outcome: "woken" });
+      expect(calls).toEqual([
+        `wake:sbx-${USER_ID}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:linked`,
+      ]);
+    }),
+  );
+
+  it.effect("checks the server of a running sandbox, which a timed-out restart may have left", () =>
+    Effect.gen(function* () {
+      const { calls, wake } = makeEnsureHarness({
+        sandboxes: [{ userId: USER_ID }],
+        authorized: true,
+      });
+      expect(yield* wake(target)).toEqual({ outcome: "already_running" });
+      expect(calls).toEqual([
+        `wake:sbx-${USER_ID}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:linked`,
+      ]);
+    }),
+  );
+
+  it.effect("only resumes a paused sandbox, whose server kept running", () =>
+    Effect.gen(function* () {
+      const { calls, wake } = makeEnsureHarness({
+        sandboxes: [{ userId: USER_ID, paused: true }],
+        authorized: true,
+      });
+      expect(yield* wake(target)).toEqual({ outcome: "woken" });
+      expect(calls).toEqual([`wake:sbx-${USER_ID}`]);
+    }),
+  );
+
+  it.effect("only wakes when this worker does not provision sandboxes", () =>
+    Effect.gen(function* () {
+      const { calls, wake } = makeEnsureHarness({
+        provisioning: false,
+        sandboxes: [{ userId: USER_ID, state: "stopped" }],
+      });
+      expect(yield* wake(target)).toEqual({ outcome: "woken" });
+      expect(calls).toEqual([`wake:sbx-${USER_ID}`]);
+    }),
+  );
 });

@@ -2,10 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { usePrimarySettings } from "../hooks/useSettings";
-import {
-  connectedWorkspaceMcpEndpointAtom,
-  connectedWorkspaceMcpEnvironmentIdAtom,
-} from "./workspaceMcpEnvironment";
+import { globalEnvironmentIdAtom } from "../state/server";
+import { connectedWorkspaceMcpEndpointAtom } from "./workspaceMcpEnvironment";
 import { subscribeWorkspaceMcpEvents, workspaceMcpFetch } from "./workspaceMcpHttp";
 
 export interface WorkspaceMcpAppPage {
@@ -51,7 +49,7 @@ export interface WorkspaceMcpAppsStatus {
 export interface WorkspaceMcpAppsState {
   /** The `workspaceMcp.url` setting these pages were discovered for. */
   readonly endpoint: string;
-  /** The connected environment that serves them; null when the primary does. */
+  /** The environment that serves them: the primary when there is one. */
   readonly environmentId: string | null;
   readonly loading: boolean;
   readonly loaded: boolean;
@@ -157,8 +155,8 @@ function ensureEventsSubscribed() {
  */
 export function followWorkspaceMcpSource(environmentId: string | null, endpoint: string): void {
   if (state.endpoint === endpoint && state.environmentId === environmentId) return;
-  if (state.environmentId !== environmentId) {
-    // The stream belongs to the environment it was opened on.
+  if (state.environmentId !== environmentId || endpoint === "") {
+    // The stream belongs to the environment it was opened on, and only while one is configured.
     stopEvents?.();
     stopEvents = null;
   }
@@ -266,7 +264,7 @@ export function useWorkspaceMcpAppsState(): WorkspaceMcpAppsState {
   const primaryEndpoint = usePrimarySettings((settings) => settings.workspaceMcp.url);
   // Without a primary, as in the hosted app, the connected environment's setting applies.
   const connectedEndpoint = useAtomValue(connectedWorkspaceMcpEndpointAtom);
-  const environmentId = useAtomValue(connectedWorkspaceMcpEnvironmentIdAtom);
+  const environmentId = useAtomValue(globalEnvironmentIdAtom);
   const endpoint = primaryEndpoint || connectedEndpoint;
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- points the shared module store at the configured endpoint and environment after commit, since publishing during render warns

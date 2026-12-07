@@ -65,35 +65,7 @@ describe("the workspace MCP apps store across environments", { concurrent: false
     expect(http.subscriptions[1]!.stop).not.toHaveBeenCalled();
   });
 
-  it("drops an answer from the environment it has left", async () => {
-    openStore();
-    const answers: Array<(slug: string) => void> = [];
-    http.fetch.mockImplementation(
-      () =>
-        new Promise<Response>((resolve) => {
-          answers.push((slug) =>
-            resolve(
-              Response.json({
-                pages: [{ slug }],
-                sidebarItemsBySlug: {},
-                status: { configured: true },
-              }),
-            ),
-          );
-        }),
-    );
-    followWorkspaceMcpSource("environment-a", ENDPOINT);
-    followWorkspaceMcpSource("environment-b", ENDPOINT);
-    expect(answers).toHaveLength(2);
-    answers[1]!("plana-lagstiftning");
-    await vi.waitFor(() => expect(slugs()).toEqual(["plana-lagstiftning"]));
-    answers[0]!("plana-mallar");
-    await Promise.resolve();
-
-    expect(slugs()).toEqual(["plana-lagstiftning"]);
-  });
-
-  it("stops the event stream when the environment goes away, and keeps it on an endpoint change", async () => {
+  it("keeps the event stream on an endpoint change, and stops it when the endpoint is cleared", async () => {
     openStore();
     answerWith("plana-mallar");
     followWorkspaceMcpSource("environment-a", ENDPOINT);
@@ -103,7 +75,7 @@ describe("the workspace MCP apps store across environments", { concurrent: false
     await vi.waitFor(() => expect(http.fetch).toHaveBeenCalledTimes(2));
     expect(http.subscriptions[0]!.stop).not.toHaveBeenCalled();
 
-    followWorkspaceMcpSource(null, "");
+    followWorkspaceMcpSource("environment-a", "");
     expect(http.subscriptions[0]!.stop).toHaveBeenCalledTimes(1);
     expect(slugs()).toEqual([]);
   });

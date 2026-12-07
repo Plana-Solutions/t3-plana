@@ -1,4 +1,5 @@
 import * as Sse from "effect/encoding/Sse";
+import * as Predicate from "effect/Predicate";
 
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
@@ -100,6 +101,12 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** A token renewal the connection reports as blocked, not transient, will not succeed on retry. */
+const isBlockedRenewal = (error: unknown) =>
+  Predicate.isTagged(error, "RemoteEnvironmentAuthFetchError") &&
+  Predicate.hasProperty(error, "cause") &&
+  Predicate.isTagged(error.cause, "ConnectionBlockedError");
+
 /** `refused`: the server rejected the credentials, so the stream has ended for good. */
 export type WorkspaceMcpEventsError = "retrying" | "refused";
 
@@ -136,11 +143,17 @@ export function subscribeWorkspaceMcpEvents(
           void res.body?.cancel();
         } else {
           if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-          retryMs = EVENTS_RETRY_MS;
-          await readEventData(res.body, onData);
+          const openedAt = Date.now();
+          try {
+            await readEventData(res.body, onData);
+          } finally {
+            // Only a stream that stayed up resets the delay; one dropped at once keeps backing off.
+            if (Date.now() - openedAt >= EVENTS_RETRY_MAX_MS) retryMs = EVENTS_RETRY_MS;
+          }
         }
-      } catch {
-        // Reconnects below, as EventSource would.
+      } catch (error) {
+        // Reconnects below, as EventSource would, unless the environment refused for good.
+        refused = isBlockedRenewal(error);
       }
       if (signal.aborted) return;
       onError(refused ? "refused" : "retrying");

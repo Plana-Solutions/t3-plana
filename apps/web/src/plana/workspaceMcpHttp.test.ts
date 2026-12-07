@@ -116,40 +116,7 @@ describe("workspace MCP app requests", { concurrent: false }, () => {
     expect(request.headers.get("content-type")).toBe("application/json");
   });
 
-  it("reads desktop events with the bearer token and reconnects when the stream ends", async () => {
-    const encoder = new TextEncoder();
-    const fetchMock = vi.fn(() =>
-      Promise.resolve(
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.enqueue(encoder.encode('data: {"type":"connected"}\n\nda'));
-              controller.enqueue(encoder.encode('ta: {"type":"resources_changed"}\n\n'));
-              controller.close();
-            },
-          }),
-        ),
-      ),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    vi.useFakeTimers();
-    stubWindow(desktopWindow);
-    const received: Array<string> = [];
-    const onError = vi.fn();
-
-    subscribeWorkspaceMcpEvents((data) => received.push(data), onError);
-    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
-    expect(received).toEqual(['{"type":"connected"}', '{"type":"resources_changed"}']);
-    const request = sentRequest(fetchMock as unknown as ReturnType<typeof vi.fn>);
-    expect(request.url).toBe("http://127.0.0.1:3773/api/workspace-mcp-apps/events");
-    expect(request.credentials).toBe("omit");
-    expect(request.headers.get("authorization")).toBe("Bearer desktop-bearer-token");
-
-    await vi.advanceTimersByTimeAsync(2_000);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-  });
-
-  it("reads whole events: joined data lines, any line ending, and no comments", async () => {
+  it("reads desktop events with the bearer token: whole events, any line ending, no comments", async () => {
     const encoder = new TextEncoder();
     const fetchMock = vi.fn(() =>
       Promise.resolve(
@@ -174,13 +141,21 @@ describe("workspace MCP app requests", { concurrent: false }, () => {
     const onError = vi.fn();
 
     const stop = subscribeWorkspaceMcpEvents((data) => received.push(data), onError);
-    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
-    stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onError).toHaveBeenCalledTimes(1);
 
     expect(received.map((data) => JSON.parse(data))).toEqual([
       { type: "connected" },
       { type: "resources_changed" },
     ]);
+    const request = sentRequest(fetchMock as unknown as ReturnType<typeof vi.fn>);
+    expect(request.url).toBe("http://127.0.0.1:3773/api/workspace-mcp-apps/events");
+    expect(request.credentials).toBe("omit");
+    expect(request.headers.get("authorization")).toBe("Bearer desktop-bearer-token");
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   it("stops: aborts the open stream and never reconnects", async () => {
@@ -228,7 +203,11 @@ describe("workspace MCP app requests", { concurrent: false }, () => {
   });
 
   it("waits longer after each failed attempt, up to a limit", async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(new Response("", { status: 502 })));
+    // The second attempt opens a stream that drops at once, which must not reset the delay.
+    let attempt = 0;
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(new Response("", { status: ++attempt === 2 ? 200 : 502 })),
+    );
     vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers();
     stubWindow(desktopWindow);
@@ -295,6 +274,38 @@ describe("workspace MCP app requests", { concurrent: false }, () => {
     expect(retried.headers.get("authorization")).toBe("DPoP renewed-token");
   });
 
+  it("ends a connected environment's stream when it refuses to renew the token", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response("", { status: 401 })));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+    stubWindow(hostedWindow);
+    connectRelayEnvironment();
+    const blocked = {
+      _tag: "RemoteEnvironmentAuthFetchError",
+      cause: { _tag: "ConnectionBlockedError", reason: "authentication" },
+    };
+    connected.authorize.mockImplementation(
+      async (_environmentId: string, input: { path: string; rejectedAccessToken?: string }) => {
+        if (input.rejectedAccessToken !== undefined) throw blocked;
+        return {
+          url: `${RELAY_ORIGIN}${input.path}`,
+          headers: { authorization: "DPoP relay-token" },
+          sendsCookies: false,
+          accessToken: "relay-token",
+        };
+      },
+    );
+    const onError = vi.fn();
+
+    subscribeWorkspaceMcpEvents(() => undefined, onError);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onError).toHaveBeenCalledWith("refused");
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
   it("reads a connected environment's events with fetch, since EventSource sends no headers", async () => {
     const encoder = new TextEncoder();
     const fetchMock = vi.fn(() =>
@@ -318,8 +329,9 @@ describe("workspace MCP app requests", { concurrent: false }, () => {
     const received: Array<string> = [];
     const onError = vi.fn();
 
-    subscribeWorkspaceMcpEvents((data) => received.push(data), onError);
+    const stop = subscribeWorkspaceMcpEvents((data) => received.push(data), onError);
     await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    stop();
 
     expect(received).toEqual(['{"type":"connected"}']);
     expect(eventSource).not.toHaveBeenCalled();
@@ -340,8 +352,9 @@ describe("workspace MCP app requests", { concurrent: false }, () => {
     connected.hasPrimary = false;
     const onError = vi.fn();
 
-    subscribeWorkspaceMcpEvents(() => undefined, onError);
+    const stop = subscribeWorkspaceMcpEvents(() => undefined, onError);
     await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    stop();
 
     expect(eventSource).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();

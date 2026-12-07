@@ -249,10 +249,12 @@ const liveExecutor = () => {
     apps,
     listCalls: () => methods.filter((method) => method === "resources/list").length,
     streamOpened,
-    notifyListChanged: () =>
-      push?.(`data: {"jsonrpc":"2.0","method":"notifications/resources/list_changed"}\n\n`),
-    /** Stream text as written, with no event ending added. */
-    pushText: (text: string) => push?.(text),
+    /** Split across chunks, with a comment, a retry delay, CRLF and a two-line data field. */
+    notifyListChanged: () => {
+      push?.(": keep-alive\r\n\r\nretry: 3000\r\n\r\nevent: message\r\n");
+      push?.('data: {"jsonrpc":"2.0",\r\ndata: "method":"notifications\\/resources');
+      push?.('\\/list_changed"}\r\n\r\n');
+    },
     close: () => closeStream(),
   };
 };
@@ -520,39 +522,6 @@ effectIt.layer(NodeServices.layer)("workspace MCP app discovery and UI caching",
       executor.close();
       yield* Effect.promise(() => reader.cancel());
     }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "reads a notification by its method, past comments, a retry delay and line breaks",
-    () =>
-      Effect.gen(function* () {
-        const executor = liveExecutor();
-        const request = yield* workspaceRoutes(workspaceMcp, {}, executor.client);
-        const pages = () =>
-          request("/api/workspace-mcp-apps/pages").pipe(Effect.flatMap(readPages));
-
-        const events = yield* request("/api/workspace-mcp-apps/events");
-        const reader = events.body!.getReader();
-        yield* Effect.promise(() => executor.streamOpened);
-        yield* readUntil(reader, "resources_changed");
-        yield* pages();
-        assert.equal(executor.listCalls(), 1);
-
-        executor.apps.set("plana-lagstiftning", { html: "<p>new</p>", version: "dpl_9" });
-        executor.pushText(": keep-alive\r\n\r\nretry: 3000\r\n\r\nevent: message\r\n");
-        executor.pushText('data: {"jsonrpc":"2.0",\r\ndata: "method":"notifications\\/resources');
-        executor.pushText('\\/list_changed"}\r\n\r\n');
-        yield* readUntil(reader, "resources_changed");
-        const refreshed = yield* pages();
-        assert.equal(executor.listCalls(), 2);
-        assert.deepEqual(
-          refreshed.pages.map((page) => page.slug),
-          ["plana-lagstiftning", "plana-mallar"],
-        );
-
-        executor.close();
-        yield* Effect.promise(() => reader.cancel());
-      }).pipe(Effect.scoped),
   );
 
   it.effect("reads a reply sent as an event stream, after the server's own messages", () =>

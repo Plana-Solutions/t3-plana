@@ -52,7 +52,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain)" ]]; then
+          # Assigned first so a failing git command fails the step instead of reading as clean.
+          head=$(git rev-parse HEAD)
+          changes=$(git status --porcelain)
+          if [[ "$head" == "$GITHUB_SHA" && -z "$changes" ]]; then
             echo "pristine=true" >> "$GITHUB_OUTPUT"
           else
             echo "The tree differs from $GITHUB_SHA; this run will only stage."

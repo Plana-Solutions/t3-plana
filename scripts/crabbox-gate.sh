@@ -39,18 +39,20 @@ if ldd "$browser" | grep '=> not found' >/dev/null; then
 fi
 
 # check:changed diffs against the merge base with origin/main. An unpushed HEAD
-# arrives as files without .git; then put main's history under them, so every
+# arrives as files without .git; then put main's tip under them, so every
 # local change counts as uncommitted.
 [ -d .git ] || git init -q
-if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
-  phase "fetch origin/main"
-  git remote get-url origin >/dev/null 2>&1 || git remote add origin https://github.com/Plana-Solutions/t3-plana.git
-  git fetch --no-tags --filter=blob:none origin main:refs/remotes/origin/main
-fi
+git remote get-url origin >/dev/null 2>&1 || git remote add origin https://github.com/Plana-Solutions/t3-plana.git
 if ! git rev-parse -q --verify HEAD >/dev/null; then
+  phase "fetch origin/main tip"
+  # With file contents: a blobless fetch makes the reset download them one at a time.
+  git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
   git reset -q refs/remotes/origin/main
   # Older git skips the index refresh on reset -q; without it every file looks modified.
   git update-index -q --refresh >/dev/null || true
+elif ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
+  phase "fetch origin/main"
+  git fetch --no-tags --filter=blob:none origin main:refs/remotes/origin/main
 fi
 
 phase "check:changed ($(nproc) cores)"

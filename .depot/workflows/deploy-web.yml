@@ -44,6 +44,21 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
+      # `depot ci run` applies local, unpushed changes on top of the checkout while GITHUB_SHA
+      # stays the pushed commit. Record before anything else writes to the tree whether it is
+      # exactly the pushed commit; only such a tree may go live.
+      - id: tree
+        name: Check the tree is the pushed commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain)" ]]; then
+            echo "pristine=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The tree differs from $GITHUB_SHA; this run will only stage."
+            echo "pristine=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup dependencies
         uses: ./.depot/actions/setup-ci-deps
         with:
@@ -109,10 +124,10 @@ jobs:
           echo "Staged version $version_id."
           echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
 
-      # Only the commit main points at goes live, asked from git rather than the run's context
-      # (a `depot ci run` from a branch reports refs/heads/main). This also stops a rerun of an
-      # older push from replacing a newer deploy. Other runs only stage, which is how this
-      # workflow is tested.
+      # Only an unmodified checkout of main's current tip goes live, asked from git rather than
+      # the run's context: a `depot ci run` from a branch reports refs/heads/main and can carry
+      # local changes under a pushed GITHUB_SHA. The tip check also stops a rerun of an older
+      # push from replacing a newer deploy. Every other run only stages.
       - name: Promote staged version
         working-directory: apps/web
         shell: bash
@@ -120,8 +135,13 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ steps.infisical.outputs.cloudflare_account_id }}
           CLOUDFLARE_API_TOKEN: ${{ steps.infisical.outputs.cloudflare_api_token }}
           VERSION_ID: ${{ steps.stage.outputs.version_id }}
+          PRISTINE: ${{ steps.tree.outputs.pristine }}
         run: |
           set -euo pipefail
+          if [[ "$PRISTINE" != "true" ]]; then
+            echo "The tree was not the pushed commit; leaving version $VERSION_ID staged."
+            exit 0
+          fi
           main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
           if [[ "$main" != "$GITHUB_SHA" ]]; then
             echo "main is at $main, not $GITHUB_SHA; leaving version $VERSION_ID staged."

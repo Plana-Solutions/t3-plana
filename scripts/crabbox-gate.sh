@@ -10,7 +10,9 @@ vp_version=$(sed -nE 's/^  vite-plus: ([0-9][^ ]*)$/\1/p' pnpm-workspace.yaml)
 node_version=$(python3 -c 'import json; print(json.load(open("package.json"))["engines"]["node"])')
 
 phase "Vite+ $vp_version, Node $node_version"
-export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
+# Pin the monolithic layout CI uses, so vp lands in a known bin directory.
+export VP_HOME="$HOME/.vite-plus"
+export PATH="$VP_HOME/bin:$PATH"
 if ! command -v vp >/dev/null || [ "$(vp --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" != "$vp_version" ]; then
   curl -fsSL https://vite.plus | VP_VERSION="$vp_version" bash
 fi

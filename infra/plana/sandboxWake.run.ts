@@ -4,6 +4,7 @@ import * as DaytonaV2 from "@alchemy.run/daytona-v2";
 import * as Infisical from "@alchemy.run/infisical";
 import { SandboxWakeWorker } from "@t3tools/sandbox-core/wake/SandboxWakeWorker";
 import * as Alchemy from "alchemy";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Secrets from "alchemy/Secrets";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -47,13 +48,13 @@ export default Alchemy.Stack(
     ],
   },
   Effect.gen(function* () {
-    // Daytona injects the real key only on requests to api.anthropic.com; sandboxes hold a placeholder.
+    // Retained: Daytona refuses (409) to delete a secret while any sandbox references it.
     yield* DaytonaV2.Secret("AnthropicApiKey", {
       name: SandboxWake.ANTHROPIC_SECRET_NAME,
       value: yield* Config.Redacted("ANTHROPIC_API_KEY"),
       allowedDomains: ["api.anthropic.com"],
       description: "Shared Claude key for Plana sandboxes",
-    });
+    }).pipe(RemovalPolicy.retain());
     const worker = yield* SandboxWakeWorker;
     return { workerName: worker.workerName };
   }).pipe(Effect.provide(SandboxWake.layer)),

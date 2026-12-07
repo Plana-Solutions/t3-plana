@@ -88,6 +88,7 @@ export const layer = SandboxWakeWorker.make(
   },
   Effect.gen(function* () {
     // A key held as a secret rather than one Alchemy mints, so deploys need no Daytona user session.
+    // Needs `read:sandboxes`, `write:sandboxes` and `read:secrets` (to attach the Claude key secret).
     const apiKey = yield* Config.Redacted("DAYTONA_SANDBOX_WAKE_API_KEY");
     const sandboxes = yield* DaytonaV2.CreateSandbox({ apiKey });
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;

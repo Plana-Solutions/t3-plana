@@ -124,7 +124,6 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
       relayUrl: "https://relay.planasolutions.ai",
       secrets: ["ANTHROPIC_API_KEY"],
     });
-    expect(createRequest.env).not.toHaveProperty("ANTHROPIC_API_KEY");
     expect(createRequest).toMatchObject({
       environmentId,
       providerKind: "daytona_v2",

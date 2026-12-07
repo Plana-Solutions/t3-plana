@@ -569,7 +569,6 @@ export const layer = Layer.effect(DaytonaV2SandboxBootstrap, makeBootstrap);
 /**
  * `SandboxProvisioner` for one Daytona project: every account gets a sandbox there, linked by a
  * link-then-serve process. `processEnv` reaches only that process, not the sandbox's own env.
- * `secrets` are Daytona secret names attached at create, so the sandbox holds only placeholders.
  */
 export const layerProvisioner = (options: {
   readonly providerInstanceId: string;

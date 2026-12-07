@@ -354,6 +354,14 @@ describe("DaytonaV2SandboxBootstrap", () => {
         readText: () => Effect.fail({ _tag: "FileNotFound" }),
         write: () => Effect.undefined,
       },
+      // No server is running yet, and this call takes the lock.
+      exec: (command: ReadonlyArray<string>) =>
+        Effect.succeed({
+          exitCode: command.join(" ").includes("mkdir") ? 0 : 1,
+          stdout: "",
+          stderr: "",
+          result: "",
+        }),
       start: () =>
         Effect.succeed({
           id: "proc-link-1",
@@ -379,12 +387,83 @@ describe("DaytonaV2SandboxBootstrap", () => {
           environmentId: EnvironmentId.make("env-acme-1"),
           orgId: "org_acme",
           relayUrl: "https://relay.planasolutions.ai",
+          thenServe: { ownerUserId: "user_owner" },
         }),
       );
       yield* TestClock.adjust("1 second");
       yield* Fiber.interrupt(fiber);
-      // A wake that timed out may have started the server; the next connect finds it.
+      // A call that timed out may have started the server; the next one finds it.
       expect(killed).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("kills a linked server it never saw start before letting the next call in", () => {
+    const events: Array<string> = [];
+    let starts = 0;
+    const fakeSandbox = {
+      sandboxId: "sbx_acme_1",
+      files: {
+        makeDir: () => Effect.undefined,
+        readText: () => Effect.fail({ _tag: "FileNotFound" }),
+        write: () => Effect.undefined,
+      },
+      // The lock is free, and no check ever finds the started server's pid.
+      exec: (command: ReadonlyArray<string>) =>
+        Effect.sync(() => {
+          if (command[2]!.startsWith("rmdir")) events.push("release");
+          return {
+            exitCode: command[2]!.startsWith("mkdir") ? 0 : 1,
+            stdout: "",
+            stderr: "",
+            result: "",
+          };
+        }),
+      start: () =>
+        Effect.sync(() => {
+          starts += 1;
+          const id = `proc-serve-${starts}`;
+          return {
+            id,
+            output: Stream.never,
+            kill: () =>
+              Effect.sync(() => {
+                events.push(`kill ${id}`);
+              }),
+          };
+        }),
+    } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
+    const fakeClient = {
+      get: () => Effect.succeed(fakeSandbox),
+    } as unknown as DaytonaV2.CreateSandboxClient;
+    const layer = DaytonaV2SandboxBootstrap.layer.pipe(
+      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
+    );
+
+    return Effect.gen(function* () {
+      const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
+      const wake = bootstrapper.bootstrapAndStartLink({
+        target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
+        environmentId: EnvironmentId.make("env-acme-1"),
+        orgId: "org_acme",
+        relayUrl: "https://relay.planasolutions.ai",
+        thenServe: { ownerUserId: "user_owner", linked: true },
+      });
+
+      // The caller gives up while the pid is still missing.
+      const interrupted = yield* Effect.forkChild(wake);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.interrupt(interrupted);
+      expect(events).toEqual(["kill proc-serve-1", "release"]);
+
+      // The pid never shows up.
+      const timedOut = yield* Effect.forkChild(Effect.result(wake));
+      yield* TestClock.adjust("10 seconds");
+      const result = yield* Fiber.join(timedOut);
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        _tag: "DaytonaV2BootstrapError",
+        step: "start_t3",
+      });
+      expect(events).toEqual(["kill proc-serve-1", "release", "kill proc-serve-2", "release"]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -399,6 +478,8 @@ describe("DaytonaV2SandboxBootstrap", () => {
       let cachedCredential = false;
       let locked = false;
       let lockTakes = 0;
+      // Checks after a start that still find no pid, as when `start` returns before the shell runs.
+      let pidPendingChecks = 0;
       const fakeSandbox = {
         sandboxId: "sbx_acme_1",
         files: {
@@ -428,6 +509,12 @@ describe("DaytonaV2SandboxBootstrap", () => {
             // A check may run without the lock; a stop never does.
             expect(locked || !stop).toBe(true);
             execs.push(stop ? "stop" : "check");
+            if (!stop && pidPendingChecks > 0) {
+              // The lock is held until the new server's pid is visible.
+              expect(locked).toBe(true);
+              pidPendingChecks -= 1;
+              return { exitCode: 1, stdout: "", stderr: "", result: "" };
+            }
             if (stop) {
               alive = false;
               files.delete("/var/lib/t3/env-acme-1/userdata/link-then-serve.prompt");
@@ -437,6 +524,7 @@ describe("DaytonaV2SandboxBootstrap", () => {
         start: (command: ReadonlyArray<string>, options?: { readonly env?: unknown }) =>
           Effect.sync(() => {
             alive = true;
+            if (command[2]!.includes(".pid' && exec")) pidPendingChecks = 2;
             starts.push({ command, env: options?.env });
             const code = `CODE-${starts.length}`;
             return {
@@ -514,7 +602,8 @@ describe("DaytonaV2SandboxBootstrap", () => {
         expect(yield* link).toBe("authorized");
         expect(starts).toHaveLength(4);
 
-        // Linked: a live server is left alone however old it is, a dead one is started again.
+        // Linked: a live server is left alone however old it is, a dead one is started again
+        // without the link step, so an expired sign-in cannot hold it at an unseen prompt.
         // A live one costs one check and no lock, since every connect asks.
         yield* TestClock.adjust("2 hours");
         const takesBefore = lockTakes;
@@ -522,8 +611,17 @@ describe("DaytonaV2SandboxBootstrap", () => {
         expect(starts).toHaveLength(4);
         expect(lockTakes).toBe(takesBefore);
         alive = false;
-        expect(yield* linkWith(true)).toBe("authorized");
+        cachedCredential = false;
+        const restart = yield* Effect.forkChild(linkWith(true));
+        yield* TestClock.adjust("1 second");
+        expect(yield* Fiber.join(restart)).toBe("authorized");
+        expect(pidPendingChecks).toBe(0);
         expect(starts).toHaveLength(5);
+        expect(starts[4]?.command[2]).toMatch(/link-then-serve\.pid' && exec 't3' '--host'/);
+        expect(starts[4]?.command[2]).not.toContain("'connect' 'link'");
+        expect(starts[4]?.env).toMatchObject({
+          T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
+        });
         expect(locked).toBe(false);
       }).pipe(Effect.provide(layer));
     },

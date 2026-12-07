@@ -89,8 +89,8 @@ export const layer = SandboxWakeWorker.make(
       Layer.provide(DaytonaV2SandboxProvider.layer),
       // Lookup (2 s) plus this wake fit the relay's 14 s wake deadline, which with its 10 s
       // credential mint stays inside the client's 25 s connect deadline. A slow resume then
-      // reaches the client as a wake timeout. Restarting the server after a stop can run past
-      // the deadline; the process it started keeps running and the next connect finds it.
+      // reaches the client as a wake timeout. A server restart cut off by the deadline before
+      // it is confirmed is stopped again, and the next connect starts it.
       Layer.provide(DaytonaV2SandboxProvider.layerConfig({ defaultWakeTimeoutMs: 11_000 })),
       Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(sandboxes, runtimeContext)),
     );

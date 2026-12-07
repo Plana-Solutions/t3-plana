@@ -338,6 +338,8 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
         sandboxes: [{ userId: "user_2" }],
       });
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
+      // The web app asks again every few seconds; nothing is linked until the sandbox runs.
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
       expect(calls).toEqual([`create:${USER_ID}:${USER_ENVIRONMENT_ID}`]);
 
       setState(USER_ID, "running");
@@ -400,27 +402,6 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       const { calls, ensure } = makeEnsureHarness({ createConflict: true });
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
       expect(calls).toEqual([`create:${USER_ID}:${USER_ENVIRONMENT_ID}`]);
-    }),
-  );
-
-  it.effect("answers starting while Daytona is still creating the sandbox", () =>
-    Effect.gen(function* () {
-      const { calls, ensure, setState } = makeEnsureHarness({ authorized: true });
-      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
-      // The web app asks again every few seconds; nothing is linked until the sandbox runs.
-      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(starting);
-      expect(calls).toEqual([`create:${USER_ID}:${USER_ENVIRONMENT_ID}`]);
-
-      setState(USER_ID, "running");
-      expect(yield* ensure({ userId: USER_ID, linked: true })).toEqual({
-        status: "ready",
-        environmentId: USER_ENVIRONMENT_ID,
-      });
-      expect(calls).toEqual([
-        `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
-        `wake:sbx-${USER_ID}`,
-        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:linked`,
-      ]);
     }),
   );
 

@@ -318,11 +318,14 @@ describe("DaytonaV2SandboxBootstrap", () => {
   });
 
   it.effect(
-    "keeps one process across calls, starts a dead one again, and serves alone when linked",
+    "keeps one process across calls, restarts a dead or unlinked one, and serves alone when linked",
     () => {
       const execs: Array<string> = [];
       const starts: Array<{ readonly command: ReadonlyArray<string>; readonly env: unknown }> = [];
       let alive = false;
+      // How long the running process has run, as `ps -o etimes` reports it.
+      let processAgeSeconds = 0;
+      const staleStops: Array<number> = [];
       let locked = false;
       let lockTakes = 0;
       // Checks after a start that still find no pid, as when `start` returns before the shell runs.
@@ -344,6 +347,12 @@ describe("DaytonaV2SandboxBootstrap", () => {
               if (!release) lockTakes += 1;
               return { exitCode: 0, stdout: "", stderr: "", result: "" };
             }
+            if (command[2]!.includes("etimes")) {
+              const olderThan = Number(/-ge (\d+)/u.exec(command[2]!)?.[1]);
+              staleStops.push(olderThan);
+              if (alive && processAgeSeconds >= olderThan) alive = false;
+              return { exitCode: 0, stdout: "", stderr: "", result: "" };
+            }
             execs.push("check");
             if (pidPendingChecks > 0 && locked) {
               pidPendingChecks -= 1;
@@ -354,6 +363,7 @@ describe("DaytonaV2SandboxBootstrap", () => {
         start: (command: ReadonlyArray<string>, options?: { readonly env?: unknown }) =>
           Effect.sync(() => {
             alive = true;
+            processAgeSeconds = 0;
             pidPendingChecks = 2;
             starts.push({ command, env: options?.env });
             return { id: `proc-${starts.length}`, output: Stream.empty };
@@ -393,23 +403,36 @@ describe("DaytonaV2SandboxBootstrap", () => {
         expect(pidPendingChecks).toBe(0);
         expect(locked).toBe(false);
 
-        // A live process is left alone, at the cost of one check and no lock.
-        yield* TestClock.adjust("2 hours");
+        // A live process is left alone, at the cost of one check and no lock, while it is still
+        // linking or once the relay has its link.
+        processAgeSeconds = 5;
         const takesBefore = lockTakes;
         yield* link({ linked: false, linkToken: "link-2" });
         yield* link({ linked: true, linkToken: "link-2" });
         expect(starts).toHaveLength(1);
         expect(lockTakes).toBe(takesBefore);
 
+        // One still running after the relay lost its link is stopped, links again with the new
+        // token, then serves.
+        processAgeSeconds = 7200;
+        const relink = yield* Effect.forkChild(link({ linked: false, linkToken: "link-relink" }));
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(relink);
+        expect(staleStops).toEqual([60, 60]);
+        expect(starts).toHaveLength(2);
+        expect(starts[1]?.command[2]).toContain("'connect' 'link' '--headless'");
+        expect(starts[1]?.env).toMatchObject({ T3CODE_RELAY_LINK_TOKEN: "link-relink" });
+        expect(locked).toBe(false);
+
         // A dead one linked at the relay is started again as the server alone, with a fresh token.
         alive = false;
         const restart = yield* Effect.forkChild(link({ linked: true, linkToken: "link-3" }));
         yield* TestClock.adjust("1 second");
         yield* Fiber.join(restart);
-        expect(starts).toHaveLength(2);
-        expect(starts[1]?.command[2]).toMatch(/link-then-serve\.pid' && exec 't3' '--host'/);
-        expect(starts[1]?.command[2]).not.toContain("'connect' 'link'");
-        expect(starts[1]?.env).toMatchObject({ T3CODE_RELAY_LINK_TOKEN: "link-3" });
+        expect(starts).toHaveLength(3);
+        expect(starts[2]?.command[2]).toMatch(/link-then-serve\.pid' && exec 't3' '--host'/);
+        expect(starts[2]?.command[2]).not.toContain("'connect' 'link'");
+        expect(starts[2]?.env).toMatchObject({ T3CODE_RELAY_LINK_TOKEN: "link-3" });
         expect(locked).toBe(false);
       }).pipe(Effect.provide(layer));
     },

@@ -3,12 +3,19 @@ import { describe, expect, it } from "vite-plus/test";
 import { isAuthPagePath, sanitizeReturnTo, signInUrl } from "./signInRedirect";
 
 describe("signInRedirect", () => {
-  it.each(["https://evil.test", "//evil.test", "/\\evil.test", "settings", undefined, 3])(
-    "falls back to the home page for an unsafe return path: %s",
-    (value) => {
-      expect(sanitizeReturnTo(value)).toBe("/");
-    },
-  );
+  it.each([
+    "https://evil.test",
+    "//evil.test",
+    "/\\evil.test",
+    "/\t/evil.test",
+    "/\n/evil.test",
+    "/\r\n/evil.test",
+    "settings",
+    undefined,
+    3,
+  ])("falls back to the home page for an unsafe return path: %s", (value) => {
+    expect(sanitizeReturnTo(value)).toBe("/");
+  });
 
   it("keeps same-origin paths with their query and hash", () => {
     expect(sanitizeReturnTo("/settings/organization?tab=1#x")).toBe(

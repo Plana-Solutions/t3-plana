@@ -210,6 +210,26 @@ export function buildT3LinkThenServeCheckArgv(
   ];
 }
 
+/** Linking with a token ends at once, so a process still unlinked after this lost its link. */
+export const UNLINKED_PROCESS_RESTART_AFTER_SECONDS = 60;
+
+/**
+ * Stops the link-then-serve process when it has run longer than `olderThanSeconds`, and removes
+ * its pid file so the next start does not take it for alive.
+ */
+export function buildT3LinkThenServeStopStaleArgv(
+  input: LinkThenServeInput & { readonly olderThanSeconds: number },
+): readonly [string, ...Array<string>] {
+  const pidPath = shellQuote(linkThenServePidPath(input));
+  return [
+    "bash",
+    "-c",
+    `pid=$(cat ${pidPath} 2>/dev/null) && grep -qa -- --base-dir "/proc/$pid/cmdline" && ` +
+      `[ "$(ps -o etimes= -p "$pid" | tr -d ' ')" -ge ${input.olderThanSeconds} ] && ` +
+      `kill "$pid" && rm -f ${pidPath}; true`,
+  ];
+}
+
 /**
  * Takes the lock that keeps two calls from each starting a process: exits 0 for the one call
  * that made the lock directory (`mkdir` is atomic), 1 for the others. With `release`, removes it.

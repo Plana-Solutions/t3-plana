@@ -18,10 +18,12 @@ import {
   buildT3LinkThenServeArgv,
   buildT3LinkThenServeCheckArgv,
   buildT3LinkThenServeLockArgv,
+  buildT3LinkThenServeStopStaleArgv,
   buildT3ServeArgv,
   buildT3ServerArgv,
   SANDBOX_LINK_TOKEN_ENV,
   sandboxStateBaseDir,
+  UNLINKED_PROCESS_RESTART_AFTER_SECONDS,
   type ArchilDiskMountConfig,
   type SandboxContainerEnvInput,
 } from "../bootstrap/sandboxBlueprint.ts";
@@ -282,9 +284,24 @@ const makeBootstrap = Effect.gen(function* () {
           archilMounted: input.archil !== undefined,
         };
 
-        // Every connect to a running sandbox asks, so a live server costs one check.
+        // Every connect to a running sandbox asks, so a live linked server costs one check.
         if (yield* isAlive) {
-          return alreadyRunning;
+          if (input.linked) {
+            return alreadyRunning;
+          }
+          // The relay has no link for it. Once it is past linking, stop it so it starts again,
+          // links with this call's token and serves.
+          yield* runLinkStep(
+            sandbox.exec(
+              buildT3LinkThenServeStopStaleArgv({
+                ...processInput,
+                olderThanSeconds: UNLINKED_PROCESS_RESTART_AFTER_SECONDS,
+              }),
+            ),
+          );
+          if (yield* isAlive) {
+            return alreadyRunning;
+          }
         }
 
         const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({

@@ -3,9 +3,11 @@ export const SET_PASSWORD_PATH = "/set-password";
 
 /** Only same-origin paths may follow a sign-in, so a crafted link cannot bounce users to another site. */
 export function sanitizeReturnTo(value: unknown): string {
-  return typeof value === "string" && value.startsWith("/") && !/^\/[/\\]/u.test(value)
-    ? value
-    : "/";
+  if (typeof value !== "string" || !value.startsWith("/")) return "/";
+  // Resolve it the way the browser will: URL parsing drops tabs and newlines and reads `\` as `/`.
+  const base = "https://return-to.invalid";
+  const resolved = new URL(value, base);
+  return resolved.origin === base ? `${resolved.pathname}${resolved.search}${resolved.hash}` : "/";
 }
 
 export function signInUrl(returnTo: string): string {

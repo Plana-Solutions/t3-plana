@@ -348,6 +348,8 @@ describe("DaytonaV2SandboxBootstrap", () => {
               return { exitCode: 0, stdout: "", stderr: "", result: "" };
             }
             if (command[2]!.includes("etimes")) {
+              // Only the call holding the lock may stop the process.
+              expect(locked).toBe(true);
               const olderThan = Number(/-ge (\d+)/u.exec(command[2]!)?.[1]);
               staleStops.push(olderThan);
               if (alive && processAgeSeconds >= olderThan) alive = false;
@@ -403,14 +405,14 @@ describe("DaytonaV2SandboxBootstrap", () => {
         expect(pidPendingChecks).toBe(0);
         expect(locked).toBe(false);
 
-        // A live process is left alone, at the cost of one check and no lock, while it is still
-        // linking or once the relay has its link.
-        processAgeSeconds = 5;
+        // A live process the relay has linked is left alone, at the cost of one check and no lock.
         const takesBefore = lockTakes;
-        yield* link({ linked: false, linkToken: "link-2" });
         yield* link({ linked: true, linkToken: "link-2" });
-        expect(starts).toHaveLength(1);
         expect(lockTakes).toBe(takesBefore);
+        // One still linking is left alone too.
+        processAgeSeconds = 5;
+        yield* link({ linked: false, linkToken: "link-2" });
+        expect(starts).toHaveLength(1);
 
         // One still running after the relay lost its link is stopped, links again with the new
         // token, then serves.
@@ -418,7 +420,7 @@ describe("DaytonaV2SandboxBootstrap", () => {
         const relink = yield* Effect.forkChild(link({ linked: false, linkToken: "link-relink" }));
         yield* TestClock.adjust("1 second");
         yield* Fiber.join(relink);
-        expect(staleStops).toEqual([60, 60]);
+        expect(staleStops).toEqual([60, 60, 60]);
         expect(starts).toHaveLength(2);
         expect(starts[1]?.command[2]).toContain("'connect' 'link' '--headless'");
         expect(starts[1]?.env).toMatchObject({ T3CODE_RELAY_LINK_TOKEN: "link-relink" });

@@ -285,23 +285,8 @@ const makeBootstrap = Effect.gen(function* () {
         };
 
         // Every connect to a running sandbox asks, so a live linked server costs one check.
-        if (yield* isAlive) {
-          if (input.linked) {
-            return alreadyRunning;
-          }
-          // The relay has no link for it. Once it is past linking, stop it so it starts again,
-          // links with this call's token and serves.
-          yield* runLinkStep(
-            sandbox.exec(
-              buildT3LinkThenServeStopStaleArgv({
-                ...processInput,
-                olderThanSeconds: UNLINKED_PROCESS_RESTART_AFTER_SECONDS,
-              }),
-            ),
-          );
-          if (yield* isAlive) {
-            return alreadyRunning;
-          }
+        if (input.linked && (yield* isAlive)) {
+          return alreadyRunning;
         }
 
         const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({
@@ -331,6 +316,18 @@ const makeBootstrap = Effect.gen(function* () {
         // finds the process, and one never confirmed is killed before the lock is released, or
         // the next call would start another.
         const start = Effect.gen(function* () {
+          if (!input.linked) {
+            // The relay has no link for it. Once it is past linking, stop it so it starts again,
+            // links with this call's token and serves. Under the lock, so no other call races it.
+            yield* runLinkStep(
+              sandbox.exec(
+                buildT3LinkThenServeStopStaleArgv({
+                  ...processInput,
+                  olderThanSeconds: UNLINKED_PROCESS_RESTART_AFTER_SECONDS,
+                }),
+              ),
+            );
+          }
           if (yield* isAlive) {
             return alreadyRunning;
           }

@@ -47,8 +47,14 @@ if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
   git remote get-url origin >/dev/null 2>&1 || git remote add origin https://github.com/Plana-Solutions/t3-plana.git
   git fetch --no-tags --filter=blob:none origin main:refs/remotes/origin/main
 fi
-git rev-parse -q --verify HEAD >/dev/null || git reset -q refs/remotes/origin/main
+if ! git rev-parse -q --verify HEAD >/dev/null; then
+  git reset -q refs/remotes/origin/main
+  # Older git skips the index refresh on reset -q; without it every file looks modified.
+  git update-index -q --refresh >/dev/null || true
+fi
 
 phase "check:changed ($(nproc) cores)"
-CI=1 vp run check:changed refs/remotes/origin/main "$@"
+# Default to origin/main unless the caller passed a base ref of their own.
+if [ $# -eq 0 ] || [[ "$1" == -* ]]; then set -- refs/remotes/origin/main "$@"; fi
+CI=1 vp run check:changed "$@"
 phase "done"

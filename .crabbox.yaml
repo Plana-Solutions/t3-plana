@@ -14,8 +14,6 @@ sync:
   delete: true
   checksum: false
   gitSeed: true
-  # Seed from local history, so an unpushed HEAD still syncs with git.
-  gitSeedSource: local
   fingerprint: true
   baseRef: main
   exclude:

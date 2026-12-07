@@ -18,30 +18,37 @@ if ! command -v vp >/dev/null || [ "$(vp --version 2>/dev/null | grep -oE '[0-9]
 fi
 VP_DOWNLOAD_TIMEOUT=120 vp env use "$node_version"
 
+# Native modules build during install, and the desktop native-helper test
+# compiles against libsecret when it changes.
+if ! command -v cc >/dev/null || ! pkg-config --exists libsecret-1 2>/dev/null; then
+  phase "native build tools"
+  sudo -n apt-get update -qq
+  sudo -n apt-get install -y -qq build-essential pkg-config libsecret-1-dev
+fi
+
 phase "install dependencies"
 vp install --frozen-lockfile
 
 phase "Playwright Chromium"
 node apps/web/node_modules/playwright/cli.js install --only-shell chromium
 browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
-if ldd "$browser" | grep -q '=> not found'; then
+test -n "$browser"
+# Not grep -q: with pipefail, an early exit can SIGPIPE ldd and hide a match.
+if ldd "$browser" | grep '=> not found' >/dev/null; then
   sudo -n env "PATH=$PATH" node apps/web/node_modules/playwright/cli.js install-deps chromium
 fi
 
-# The desktop native-helper test compiles against libsecret when it changes.
-if ! pkg-config --exists libsecret-1 2>/dev/null; then
-  phase "libsecret build libraries"
-  sudo -n apt-get update -qq
-  sudo -n apt-get install -y -qq pkg-config libsecret-1-dev
-fi
-
-# check:changed diffs against the closest merge base with a remote main.
+# check:changed diffs against the merge base with origin/main. An unpushed HEAD
+# arrives as files without .git; then put main's history under them, so every
+# local change counts as uncommitted.
+[ -d .git ] || git init -q
 if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
   phase "fetch origin/main"
   git remote get-url origin >/dev/null 2>&1 || git remote add origin https://github.com/Plana-Solutions/t3-plana.git
   git fetch --no-tags --filter=blob:none origin main:refs/remotes/origin/main
 fi
+git rev-parse -q --verify HEAD >/dev/null || git reset -q refs/remotes/origin/main
 
 phase "check:changed ($(nproc) cores)"
-CI=1 vp run check:changed "$@"
+CI=1 vp run check:changed refs/remotes/origin/main "$@"
 phase "done"

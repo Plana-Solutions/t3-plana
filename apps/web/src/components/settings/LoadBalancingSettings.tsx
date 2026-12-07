@@ -1,4 +1,4 @@
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { isManagedClientSettingPath, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 import {
@@ -63,6 +63,14 @@ export function LoadBalancingSettings({
   const gt = useGT();
   const m = useMessages();
   const items = preferences.map((entry) => ({ ...entry, label: m(entry.label) }));
+  const policies = environments.map((environment) => environment.serverConfig?.managedPolicy);
+  const enabledLockedBy = policies.find(
+    (policy) => policy !== undefined && isManagedClientSettingPath(policy, "loadBalancingEnabled"),
+  )?.organization;
+  const weightsLockedBy = policies.find(
+    (policy) => policy !== undefined && isManagedClientSettingPath(policy, "loadBalancingWeights"),
+  )?.organization;
+  const lockedBy = enabledLockedBy ?? weightsLockedBy;
 
   if (environments.length < 2) return null;
 
@@ -80,7 +88,7 @@ export function LoadBalancingSettings({
         <Switch
           aria-label={gt`Automatically balance load`}
           checked={settings.loadBalancingEnabled}
-          disabled={!settingsHydrated}
+          disabled={!settingsHydrated || enabledLockedBy !== undefined}
           onCheckedChange={(loadBalancingEnabled) => updateClientSettings({ loadBalancingEnabled })}
         />
       }
@@ -90,6 +98,7 @@ export function LoadBalancingSettings({
           New threads in shared projects start on the machine with the most free CPU and memory,
           weighted by each machine's preference.
         </T>
+        {lockedBy !== undefined ? ` ${gt`Managed by ${{ organization: lockedBy }}.`}` : null}
       </p>
       {environments.map((environment) => (
         <EnvironmentRow
@@ -103,7 +112,9 @@ export function LoadBalancingSettings({
             value={loadPreferenceForWeight(
               settings.loadBalancingWeights[environment.environmentId],
             )}
-            disabled={!settingsHydrated || !settings.loadBalancingEnabled}
+            disabled={
+              !settingsHydrated || !settings.loadBalancingEnabled || weightsLockedBy !== undefined
+            }
             onValueChange={(value) => {
               if (value === null) return;
               updateClientSettings({

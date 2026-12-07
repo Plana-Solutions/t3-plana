@@ -669,7 +669,7 @@ export const publishControlPlaneStateEffect = Effect.fn(
     });
   }
   yield* decodeJsonResponse("org policy", StoredOrgPolicySchema, response);
-  return m(msg`Published org policy for "${{ orgId: input.conn.orgId }}".`);
+  return m(msg`Published org policy for "${{ orgId }}".`);
 });
 
 export const saveControlPlaneSecretEffect = Effect.fn("PlanaPolicyAdmin.saveControlPlaneSecret")(

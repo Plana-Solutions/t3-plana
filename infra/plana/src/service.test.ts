@@ -16,6 +16,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as PlanaCrypto from "./crypto.ts";
 import { PlanaDb } from "./db.ts";
@@ -739,6 +740,31 @@ describe("PolicyControlPlane Postgres repository (PGlite)", () => {
         headers: { authorization: "Bearer admin-secret" },
       });
       assert.equal(effective.status, 200);
+
+      // Also verify the Cloudflare Worker `HttpRouter.toHttpEffect` wiring with outer `RouterConfig`.
+      const httpEffect = yield* makePolicyRouterLayer({
+        adminToken: Redacted.make("admin-secret"),
+      }).pipe(
+        Layer.provide([HttpServer.layerServices, makeMemoryAppLayer()]),
+        HttpRouter.toHttpEffect,
+        Effect.provideService(HttpRouter.RouterConfig, POLICY_ROUTER_CONFIG_OPTIONS),
+      );
+      const workerResponse = yield* httpEffect.pipe(
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(
+            new Request(`https://policy.example/v1/orgs/${longOrgId}/policy`, {
+              method: "PUT",
+              headers: {
+                authorization: "Bearer admin-secret",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ schemaVersion: 1, organization: "Worker Long Org" }),
+            }),
+          ),
+        ),
+      );
+      assert.equal(workerResponse.status, 200);
     }).pipe(Effect.scoped),
   );
 

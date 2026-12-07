@@ -459,10 +459,6 @@ const layerNotFoundRoute = HttpRouter.add(
 
 /** Allow org/user identifiers above find-my-way's 100-char default param limit. */
 export const POLICY_ROUTER_CONFIG_OPTIONS = { maxParamLength: 512 } as const;
-export const POLICY_ROUTER_CONFIG = Layer.succeed(
-  HttpRouter.RouterConfig,
-  POLICY_ROUTER_CONFIG_OPTIONS,
-);
 
 /** Declarative `HttpApi` router layer for org policies (ETag/304), user settings, effective previews, and secrets. */
 export const makePolicyRouterLayer = (auth: PolicyHttpAuthConfig) =>

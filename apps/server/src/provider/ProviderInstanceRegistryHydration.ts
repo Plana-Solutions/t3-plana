@@ -210,7 +210,7 @@ export const layerSettingsWatcher = (
               ),
             );
           }),
-          Effect.forkScoped,
+          Effect.forkScoped({ startImmediately: true }),
         );
       }
     }),

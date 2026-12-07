@@ -367,6 +367,7 @@ export function SnapShotSettings() {
         <SettingsUnavailableGroup message={unavailableMessage}>
           <SettingsRow
             {...setting("snap-shot-enabled")}
+            managedPaths={["snapShotEnabled"]}
             description={snapShotDescription(state, messages)}
             status={
               bridge
@@ -407,6 +408,7 @@ export function SnapShotSettings() {
             <>
               <SettingsRow
                 {...setting("snap-shot-accessibility")}
+                managedPaths={["snapShotIncludeAccessibility"]}
                 description={gt`Include text and controls when the app makes them available.`}
                 status={snapShotAccessibilityUnavailableMessage(state, messages)}
                 control={
@@ -426,6 +428,7 @@ export function SnapShotSettings() {
               />
               <SettingsRow
                 {...setting("snap-shot-shortcut")}
+                managedPaths={["snapShotShortcut"]}
                 description={
                   state?.linuxBackend === "picker"
                     ? gt`Choose a window to capture from any app.`
@@ -486,6 +489,7 @@ export function SnapShotSettings() {
               />
               <SettingsRow
                 {...setting("snap-shot-sound")}
+                managedPaths={["snapShotPlaySound", "snapShotSound"]}
                 description={gt`Choose the sound played when capture starts.`}
                 control={
                   <Menu>
@@ -548,6 +552,7 @@ export function SnapShotSettings() {
               />
               <SettingsRow
                 {...setting("snap-shot-flash")}
+                managedPaths={["snapShotFlash"]}
                 description={gt`Show a gentle cue on the captured window.`}
                 status={feedbackUnavailable}
                 control={
@@ -561,6 +566,7 @@ export function SnapShotSettings() {
               />
               <SettingsRow
                 {...setting("snap-shot-animations")}
+                managedPaths={["snapShotAnimations"]}
                 description={gt`Animate captured windows into your draft.`}
                 status={feedbackUnavailable}
                 control={

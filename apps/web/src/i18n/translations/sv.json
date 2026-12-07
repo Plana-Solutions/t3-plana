@@ -22196,7 +22196,7 @@
   "00a55e19b840d802": "Krypterad i PlanetScale (AES-GCM)",
   "e89e69fa67deb289": "Extern SecretReference (1Password)",
   "5df3ff22d75d2d30": "Hemligt värde",
-  "80dcfd1903e9220c": "Skrivskyddat hemligt värde",
+  "80dcfd1903e9220c": "Endast skrivbart hemligt värde",
   "5b7ee54a6fbf1b61": "Slug för hemlighetsleverantör",
   "0235dd8c6a6c04d6": "Referenssökväg för hemlighet",
   "9a8e3b6986f5717d": "Endast skrivbara AES-256-GCM-krypterade rader i PlanetScale, eller externa 1Password SecretReferences. Klartextvärden returneras aldrig till klienter.",

@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 
 import * as PlanaCrypto from "./crypto.ts";
 import * as PlanaDbResources from "./db.ts";
-import { makePolicyRouterLayer, POLICY_ROUTER_CONFIG } from "./http.ts";
+import { makePolicyRouterLayer, POLICY_ROUTER_CONFIG_OPTIONS } from "./http.ts";
 import * as PolicyService from "./service.ts";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
@@ -132,13 +132,10 @@ export const layer = PolicyApi.make(
       orgTokens,
       allowedOrigins,
     }).pipe(
-      Layer.provide([
-        POLICY_ROUTER_CONFIG,
-        Etag.layerWeak,
-        layerHttpPlatformNotSupported,
-        serviceLayer,
-      ]),
+      Layer.provide([Etag.layerWeak, layerHttpPlatformNotSupported, serviceLayer]),
       HttpRouter.toHttpEffect,
+      // `HttpRouter.layer` reads `RouterConfig` from the outer Effect context around `toHttpEffect`.
+      Effect.provideService(HttpRouter.RouterConfig, POLICY_ROUTER_CONFIG_OPTIONS),
     );
 
     return { fetch };

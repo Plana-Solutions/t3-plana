@@ -818,6 +818,7 @@ function AdvancedSpeechSettings({
     <AdvancedSettings targetIds={[setting("speech-streaming").id, setting("speech-hardware").id]}>
       <SettingsRow
         {...setting("speech-streaming")}
+        managedPaths={["speechStreaming"]}
         title={gt`Streaming transcription`}
         description={
           supported.supportsStreaming
@@ -1457,6 +1458,7 @@ export function VoiceSettingsPanel() {
       <SettingsSection id="voice-input" title={gt`Input`}>
         <SettingsRow
           {...setting("voice-microphone")}
+          managedPaths={["voiceMicrophones", "voiceMicrophone"]}
           title={gt`Microphone`}
           description={gt`Voice input uses the first connected microphone in this list.`}
           control={
@@ -1491,6 +1493,7 @@ export function VoiceSettingsPanel() {
         />
         <SettingsRow
           {...setting("dictation-shortcut-mode")}
+          managedPaths={["voiceShortcutMode"]}
           title={gt`Dictation shortcut`}
           description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
           control={
@@ -1706,6 +1709,7 @@ export function VoiceSettingsPanel() {
         {(model || destination.cloudProvider || destination.device) && (
           <SettingsRow
             {...setting("speech-language")}
+            managedPaths={["speechLanguage"]}
             title={gt`Language`}
             description={
               destination.device
@@ -1739,6 +1743,7 @@ export function VoiceSettingsPanel() {
         {model?.supportsTranslation ? (
           <SettingsRow
             title={gt`Translate to English`}
+            managedPaths={["speechTranslateToEnglish"]}
             description={gt`Speak any language and get English text.`}
             control={
               <Switch
@@ -1753,6 +1758,7 @@ export function VoiceSettingsPanel() {
         ) : null}
         <SettingsRow
           {...setting("speech-silence-filtering")}
+          managedPaths={["speechSilenceFiltering"]}
           title={gt`Silence filtering`}
           description={
             destination.device
@@ -1774,6 +1780,7 @@ export function VoiceSettingsPanel() {
         />
         <SettingsRow
           {...setting("remove-filler-words")}
+          managedPaths={["speechRemoveFillerWords"]}
           title={gt`Remove filler words`}
           description={
             destination.device
@@ -1809,6 +1816,7 @@ export function VoiceSettingsPanel() {
       <SettingsSection id="voice-dictionary" title={gt`Dictionary`}>
         <SettingsRow
           {...setting("speech-dictionary")}
+          managedPaths={["speechCustomWords"]}
           title={gt`Your dictionary`}
           description={gt`Names and terms to spell your way, saved on this device.`}
         >
@@ -1838,6 +1846,7 @@ export function VoiceSettingsPanel() {
         {cleanupEnabled ? (
           <SettingsRow
             title={gt`Instructions`}
+            managedPaths={["speechPostProcessingPrompt"]}
             description={
               settings.speechPostProcessingPrompt.mode === "custom"
                 ? gt`Your own instructions for cleanup.`
@@ -1901,6 +1910,7 @@ export function VoiceSettingsPanel() {
         {cleanupEnabled ? (
           <SettingsRow
             {...setting("speech-correction-word")}
+            managedPaths={["speechCorrectionWord"]}
             title={gt`Correction cue`}
             description={gt`The phrase you say to fix a mistake, like “scratch that”.`}
             control={

@@ -26,6 +26,13 @@ if ldd "$browser" | grep -q '=> not found'; then
   sudo -n env "PATH=$PATH" node apps/web/node_modules/playwright/cli.js install-deps chromium
 fi
 
+# The desktop native-helper test compiles against libsecret when it changes.
+if ! pkg-config --exists libsecret-1 2>/dev/null; then
+  phase "libsecret build libraries"
+  sudo -n apt-get update -qq
+  sudo -n apt-get install -y -qq pkg-config libsecret-1-dev
+fi
+
 # check:changed diffs against the closest merge base with a remote main.
 if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
   phase "fetch origin/main"

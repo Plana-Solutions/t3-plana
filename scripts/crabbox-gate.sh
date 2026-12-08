@@ -48,6 +48,9 @@ base_ref="refs/remotes/origin/$base"
 # under them, so every local change counts as uncommitted.
 [ -d .git ] || git init -q
 git remote get-url origin >/dev/null 2>&1 || git remote add origin https://github.com/Plana-Solutions/t3-plana.git
+# Crabbox keeps run state under .crabbox/ in the workdir; branches without that
+# ignore rule would count it as changed files and check everything.
+mkdir -p .git/info && { grep -qx '.crabbox/' .git/info/exclude 2>/dev/null || echo '.crabbox/' >> .git/info/exclude; }
 if ! git rev-parse -q --verify HEAD >/dev/null; then
   phase "fetch origin/$base tip"
   # With file contents: a blobless fetch makes the reset download them one at a time.

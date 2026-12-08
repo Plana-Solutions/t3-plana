@@ -38,25 +38,30 @@ if ldd "$browser" | grep '=> not found' >/dev/null; then
   sudo -n env "PATH=$PATH" node apps/web/node_modules/playwright/cli.js install-deps chromium
 fi
 
-# check:changed diffs against the merge base with origin/main. An unpushed HEAD
-# arrives as files without .git; then put main's tip under them, so every
-# local change counts as uncommitted.
+# check:changed diffs against the merge base with the base branch: origin/main,
+# or the branch in CRABBOX_GATE_BASE (e.g. origin/merge/upstream-2026-12-07) for
+# work stacked on another branch, so only the caller's own changes are checked.
+base="${CRABBOX_GATE_BASE:-main}"
+base="${base#refs/remotes/}"; base="${base#refs/heads/}"; base="${base#origin/}"
+base_ref="refs/remotes/origin/$base"
+# An unpushed HEAD arrives as files without .git; then put the base branch's tip
+# under them, so every local change counts as uncommitted.
 [ -d .git ] || git init -q
 git remote get-url origin >/dev/null 2>&1 || git remote add origin https://github.com/Plana-Solutions/t3-plana.git
 if ! git rev-parse -q --verify HEAD >/dev/null; then
-  phase "fetch origin/main tip"
+  phase "fetch origin/$base tip"
   # With file contents: a blobless fetch makes the reset download them one at a time.
-  git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
-  git reset -q refs/remotes/origin/main
+  git fetch --no-tags --depth=1 origin "refs/heads/$base:$base_ref"
+  git reset -q "$base_ref"
   # Older git skips the index refresh on reset -q; without it every file looks modified.
   git update-index -q --refresh >/dev/null || true
-elif ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
-  phase "fetch origin/main"
-  git fetch --no-tags --filter=blob:none origin main:refs/remotes/origin/main
+elif ! git rev-parse -q --verify "$base_ref" >/dev/null; then
+  phase "fetch origin/$base"
+  git fetch --no-tags --filter=blob:none origin "refs/heads/$base:$base_ref"
 fi
 
-phase "check:changed ($(nproc) cores)"
-# Default to origin/main unless the caller passed a base ref of their own.
-if [ $# -eq 0 ] || [[ "$1" == -* ]]; then set -- refs/remotes/origin/main "$@"; fi
+phase "check:changed against origin/$base ($(nproc) cores)"
+# A base ref passed as an argument still wins over CRABBOX_GATE_BASE.
+if [ $# -eq 0 ] || [[ "$1" == -* ]]; then set -- "$base_ref" "$@"; fi
 CI=1 vp run check:changed "$@"
 phase "done"

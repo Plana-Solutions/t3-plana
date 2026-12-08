@@ -33,6 +33,7 @@ env:
   allow:
     - CI
     - NODE_OPTIONS
+    - CRABBOX_GATE_BASE
 jobs:
   gate:
     type: m7a.2xlarge
@@ -41,4 +42,8 @@ jobs:
     idleTimeout: 20m
     stop: always
     shell: true
-    command: bash scripts/crabbox-gate.sh
+    # The script is git-ignored in checkouts that copy the gate in, so sync skips it;
+    # then fetch it from the ci/crabbox-gate branch.
+    command: >-
+      if [ -f scripts/crabbox-gate.sh ]; then bash scripts/crabbox-gate.sh;
+      else curl -fsSL https://raw.githubusercontent.com/Plana-Solutions/t3-plana/ci/crabbox-gate/scripts/crabbox-gate.sh -o /tmp/crabbox-gate.sh && bash /tmp/crabbox-gate.sh; fi

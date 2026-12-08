@@ -43,7 +43,8 @@ jobs:
     stop: always
     shell: true
     # The script is git-ignored in checkouts that copy the gate in, so sync skips it;
-    # then fetch it from the ci/crabbox-gate branch.
+    # then fetch it from the ci/crabbox-gate branch (git, not raw.githubusercontent,
+    # whose CDN serves stale copies for minutes after a push).
     command: >-
       if [ -f scripts/crabbox-gate.sh ]; then bash scripts/crabbox-gate.sh;
-      else curl -fsSL https://raw.githubusercontent.com/Plana-Solutions/t3-plana/ci/crabbox-gate/scripts/crabbox-gate.sh -o /tmp/crabbox-gate.sh && bash /tmp/crabbox-gate.sh; fi
+      else g=$(mktemp -d) && git -C "$g" init -q && git -C "$g" fetch -q --depth=1 https://github.com/Plana-Solutions/t3-plana.git ci/crabbox-gate && git -C "$g" show FETCH_HEAD:scripts/crabbox-gate.sh > "$g/gate.sh" && bash "$g/gate.sh"; fi

@@ -22,6 +22,16 @@ export interface SandboxContainerEnvInput {
   readonly localStateRoot?: string;
   readonly cloudflaredPath?: string;
   readonly extraEnv?: Readonly<Record<string, string>>;
+  /** Where the sandbox keeps its T3 state, so a deleted sandbox can be recreated with it. */
+  readonly stateReplica?: SandboxStateReplica;
+}
+
+/** S3 credentials for the R2 bucket that holds every sandbox's T3 state. */
+export interface SandboxStateReplica {
+  readonly endpoint: string;
+  readonly bucketName: string;
+  readonly accessKeyId: string;
+  readonly secretAccessKey: string;
 }
 
 export interface PlanaSandboxInput extends SandboxContainerEnvInput {
@@ -30,9 +40,9 @@ export interface PlanaSandboxInput extends SandboxContainerEnvInput {
 }
 
 /**
- * Derives the per-sandbox state directory on local persistent sandbox disk
- * (`<baseDir>/userdata/statev2.sqlite`).
- * Litestream -> R2 replication is tracked separately in Plana-Solutions/t3-plana#2.
+ * Derives the per-sandbox state directory on local sandbox disk
+ * (`<baseDir>/userdata/statev2.sqlite`). With a state replica, `t3` archives the environment to
+ * R2 and a sandbox created again restores it on boot (`EnvironmentArchive` in apps/server).
  */
 export function sandboxStateBaseDir(
   environmentId: EnvironmentId,
@@ -62,6 +72,15 @@ export function buildSandboxContainerEnv(
     T3CODE_CLOUDFLARED_PATH: input.cloudflaredPath ?? SANDBOX_CLOUDFLARED_PATH,
     T3CODE_ENVIRONMENT_ID: input.environmentId,
     PLANA_ORG_ID: input.orgId,
+    ...(input.stateReplica === undefined
+      ? {}
+      : {
+          T3CODE_ARCHIVE_S3_ENDPOINT: input.stateReplica.endpoint,
+          T3CODE_ARCHIVE_S3_BUCKET: input.stateReplica.bucketName,
+          T3CODE_ARCHIVE_S3_ACCESS_KEY_ID: input.stateReplica.accessKeyId,
+          T3CODE_ARCHIVE_S3_SECRET_ACCESS_KEY: input.stateReplica.secretAccessKey,
+          T3CODE_ARCHIVE_PREFIX: `environments/${input.environmentId}`,
+        }),
   };
 }
 
@@ -129,13 +148,24 @@ export function planaSandboxInput(
   return {
     regionId: SANDBOX_REGION,
     persistent: true,
-    lifecyclePolicy: {
-      idleExpiry: "5 minutes",
-      onIdleTimeout: "pause",
-      timeout: "24 hours",
-      onTimeout: "pause",
-      wakeOnRequest: false,
-    },
+    // Daytona v2 bills a paused sandbox's disk, so a sandbox whose state lives in R2 is deleted
+    // instead. The next wake creates it again under the same name, and it restores itself.
+    lifecyclePolicy:
+      input.stateReplica === undefined
+        ? {
+            idleExpiry: "5 minutes",
+            onIdleTimeout: "pause",
+            timeout: "24 hours",
+            onTimeout: "pause",
+            wakeOnRequest: false,
+          }
+        : {
+            idleExpiry: "15 minutes",
+            onIdleTimeout: "delete",
+            timeout: "24 hours",
+            onTimeout: "delete",
+            wakeOnRequest: false,
+          },
     env: { ...buildSandboxContainerEnv(input) },
     labels: {
       "plana.org_id": input.orgId,

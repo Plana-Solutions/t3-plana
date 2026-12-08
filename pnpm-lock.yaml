@@ -1184,6 +1184,9 @@ importers:
       '@t3tools/source-control-tanstack-source':
         specifier: workspace:*
         version: link:../../packages/source-control-tanstack-source
+      aws4fetch:
+        specifier: 1.0.20
+        version: 1.0.20
       character-entities:
         specifier: 2.0.2
         version: 2.0.2

@@ -12,6 +12,7 @@ import {
   buildT3ConnectRequestStatusArgv,
   decodeConnectRequestOutput,
   planaSandboxInput,
+  type SandboxStateReplica,
 } from "../bootstrap/sandboxBlueprint.ts";
 import { type RunningSandbox, SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
 
@@ -107,6 +108,7 @@ export const layerProvisioner = (options: {
   readonly orgId: string;
   readonly relayUrl: string;
   readonly env?: Readonly<Record<string, string>>;
+  readonly stateReplica?: SandboxStateReplica;
 }) => {
   const { client, runtimeContext } = options.sandboxes;
   const provide = <A, E>(effect: Effect.Effect<A, E, Alchemy.RuntimeContext>) =>
@@ -121,6 +123,7 @@ export const layerProvisioner = (options: {
           orgId: options.orgId,
           relayUrl: options.relayUrl,
           ...(options.env === undefined ? {} : { extraEnv: options.env }),
+          ...(options.stateReplica === undefined ? {} : { stateReplica: options.stateReplica }),
         }),
       ),
     );

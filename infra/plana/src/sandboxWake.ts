@@ -8,7 +8,7 @@ import {
   layerEnvironmentWakeRpcHandlers,
   makeSandboxWakeHttpEffect,
 } from "@t3tools/sandbox-core/wake/SandboxWakeWorker";
-import type * as Alchemy from "alchemy";
+import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -18,6 +18,7 @@ import * as Redacted from "effect/Redacted";
 
 import { orgPolicyPath } from "./api.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
+import { SandboxStateBucket } from "./sandboxState.ts";
 
 /** Set in a new sandbox's env when set here. Values are never logged. */
 const SANDBOX_ENV_NAMES = [
@@ -41,6 +42,7 @@ const SANDBOX_ENV_NAMES = [
  */
 const makeProvisionerLayer = Effect.fn(function* (
   sandboxes: DaytonaV2SandboxProvisioner.DaytonaV2Sandboxes,
+  stateReplica: Effect.Effect<Cloudflare.R2.S3CredentialsValue, never, Alchemy.RuntimeContext>,
 ) {
   const provisioning = yield* Config.option(Config.String("PLANA_SANDBOX_PROVISIONING"));
   const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
@@ -81,10 +83,14 @@ const makeProvisionerLayer = Effect.fn(function* (
           "The PlanaPolicy Worker of this stage has no URL; deploy PlanaPolicy first",
         );
       }
+      const replica = yield* stateReplica.pipe(
+        Effect.provideService(Alchemy.RuntimeContext, sandboxes.runtimeContext),
+      );
       return DaytonaV2SandboxProvisioner.layerProvisioner({
         sandboxes,
         orgId: orgId.value,
         relayUrl: relayUrl.value,
+        stateReplica: replica,
         env: {
           ...env,
           T3CODE_POLICY_URL: new URL(orgPolicyPath(orgId.value), baseUrl).href,
@@ -116,8 +122,12 @@ export const layer = SandboxWakeWorker.make(
     );
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const sandboxes = { client, runtimeContext };
+    // Bucket-scoped, so every sandbox can read every other sandbox's prefix.
+    const stateReplica = yield* Cloudflare.R2.S3Credentials(SandboxStateBucket, {
+      access: "read-write",
+    });
     const handlers = layerEnvironmentWakeRpcHandlers.pipe(
-      Layer.provide(yield* makeProvisionerLayer(sandboxes)),
+      Layer.provide(yield* makeProvisionerLayer(sandboxes, stateReplica)),
       Layer.provide(DaytonaV2EnvironmentRegistry.layer(sandboxes)),
     );
     return makeSandboxWakeHttpEffect.pipe(Effect.provide(handlers));

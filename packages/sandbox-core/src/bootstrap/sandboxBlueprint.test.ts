@@ -73,6 +73,30 @@ describe("sandbox blueprint", () => {
     });
   });
 
+  it("deletes an idle sandbox only when its state is kept in R2", () => {
+    const sandboxInput = planaSandboxInput({
+      environmentId: EnvironmentId.make("env-user-sandbox-1"),
+      orgId: "org_123",
+      ownerUserId: "user_123",
+      relayUrl: "https://relay.planasolutions.ai",
+      stateReplica: {
+        endpoint: "https://account.eu.r2.cloudflarestorage.com",
+        bucketName: "plana-sandbox-state",
+        accessKeyId: "key",
+        secretAccessKey: "secret",
+      },
+    });
+    expect(sandboxInput.lifecyclePolicy).toMatchObject({
+      onIdleTimeout: "delete",
+      onTimeout: "delete",
+    });
+    expect(sandboxInput.env).toMatchObject({
+      T3CODE_ARCHIVE_S3_ENDPOINT: "https://account.eu.r2.cloudflarestorage.com",
+      T3CODE_ARCHIVE_S3_BUCKET: "plana-sandbox-state",
+      T3CODE_ARCHIVE_PREFIX: "environments/env-user-sandbox-1",
+    });
+  });
+
   it("reads what t3 connect --for --json prints", () => {
     // Pretty-printed, with fields the sandbox does not use.
     const pending = JSON.stringify(

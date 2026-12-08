@@ -47,7 +47,7 @@ The organization id it prints is the policy `orgId`. `PLANA_SANDBOX_ORG_ID` on t
 Nothing carries over from Clerk: every user is invited again and sets a new password.
 
 1. Create each customer with `auth-setup.ts` as above.
-2. Policies stored under a Clerk `org_…` id (or an older id such as `plana`) are not found under the new organization id. Re-publish each one from the admin page under the new id, and point each server's `T3CODE_POLICY_URL` at it.
+2. Policies stored under a Clerk `org_…` id (or an older id such as `plana`) are not found under the new organization id. Re-publish each one from the admin page under the new id, and point each server's `T3CODE_POLICY_URL` at `https://policy.planasolutions.ai/v1/orgs/<organization id>/policy`. The policy Worker has no `workers.dev` address in production.
 3. Rebuild the sandbox image and the desktop and mobile apps. Existing sandboxes keep their old configuration until they are recreated.
 
 ## Check

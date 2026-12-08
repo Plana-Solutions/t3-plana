@@ -53,9 +53,11 @@ export const layer = PolicyApi.make(
       name: stage === "prod" ? "plana-policy-api" : `plana-policy-api-${stage}`,
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
-      // Served from the dashboard's own host so the sign-in cookie is first-party.
       ...(stage === "prod"
         ? {
+            domain: "policy.planasolutions.ai",
+            workersDev: false,
+            // Sign-in is also served from the dashboard host, so its cookie is first-party there.
             routes: [
               { pattern: "dashboard.planasolutions.ai/api/auth/*", zoneName: "planasolutions.ai" },
             ],

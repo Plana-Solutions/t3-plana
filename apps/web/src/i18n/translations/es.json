@@ -7375,6 +7375,7 @@
   ],
   "865dcc28f3457471": "Preparing your workspace",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
+  "78a1a02732fc74e8": "Cerrar sesión",
   "100ae635775a379a": [
     "Sign in to ",
     {
@@ -7385,6 +7386,7 @@
   "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "6b4bbecf3df324fa": "Reintentar inicio de sesión",
   "ec21b232e0eacd4a": "Iniciar sesión",
+  "85f6773617da0762": "Cloud workspaces are unavailable on this relay.",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "85f313cb85aaf771": "Activando tu espacio de trabajo…",
   "83be7aade7ff6360": "Sesión iniciada",
@@ -18350,7 +18352,6 @@
   "366e370da9d8b04c": "Abrir navegador",
   "50c877d9fa8db3ec": "Copiar enlace de inicio de sesión",
   "663df6ba60de573b": "Abrir documentación",
-  "78a1a02732fc74e8": "Cerrar sesión",
   "cc3ba9e67fbfaf2b": [
     "Introduce el código",
     " ",

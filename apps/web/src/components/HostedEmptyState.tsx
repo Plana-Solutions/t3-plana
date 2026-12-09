@@ -1,4 +1,4 @@
-import { useAuth } from "@clerk/react";
+import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -130,6 +130,7 @@ function PlanaHostedSignInState({
 
 function PlanaClerkSignInContent({ appName }: { readonly appName: string }) {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const clerk = useClerk();
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
 
@@ -145,7 +146,14 @@ function PlanaClerkSignInContent({ appName }: { readonly appName: string }) {
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <SandboxSetupCard />
+          <SandboxSetupCard required />
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void clerk.signOut({ redirectUrl: window.location.href })}
+          >
+            <T>Sign out</T>
+          </Button>
         </EmptyContent>
       </>
     );
@@ -202,13 +210,16 @@ const waitForSandbox = Effect.fnUntraced(function* <E>(
       }),
     );
   }
+  return result;
 });
 
 /**
  * Asks the relay after sign-in to create or wake the account's cloud workspace, which links
- * itself. Shows a card while it starts or if waking fails, and nothing otherwise.
+ * itself. Shows a card while it starts or if waking fails, and nothing otherwise. When `required`
+ * is true (hosted mode without manual pairing), initial failures and unavailable relays also
+ * surface so the screen never stalls on "Preparing your workspace".
  */
-function SandboxSetupCard() {
+function SandboxSetupCard({ required = false }: { readonly required?: boolean }) {
   const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
   const ensureSandbox = useAtomCommand(ensureManagedRelaySandboxCommand, {
     reportFailure: false,
@@ -218,7 +229,7 @@ function SandboxSetupCard() {
   // Kept with the account it was fetched for, so a card never carries over to another account.
   const [sandboxState, setSandboxState] = useState<{
     readonly accountId: string;
-    readonly status: "starting" | "failed";
+    readonly status: "starting" | "failed" | "unavailable";
   } | null>(null);
   const [retryAttempt, setRetryAttempt] = useState(0);
 
@@ -231,17 +242,25 @@ function SandboxSetupCard() {
       ),
     );
     let showedStarting = retryAttempt > 0;
-    // A relay that runs no sandboxes, or a ready sandbox, shows nothing. Once waking starts,
-    // repeated failures or timeouts surface an actionable retry card instead of polling forever.
+    // A relay that runs no sandboxes, or a ready sandbox, shows nothing unless `required` is set.
+    // Once waking starts (or immediately when `required`), failures surface an actionable retry card.
     const fiber = Effect.runFork(
       waitForSandbox(ensureOnce, () => {
         showedStarting = true;
         setSandboxState({ accountId, status: "starting" });
       }).pipe(
-        Effect.tap(() => Effect.sync(() => setSandboxState(null))),
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (required && result.status === "unavailable") {
+              setSandboxState({ accountId, status: "unavailable" });
+              return;
+            }
+            setSandboxState(null);
+          }),
+        ),
         Effect.catch(() =>
           Effect.sync(() => {
-            if (showedStarting) {
+            if (showedStarting || required) {
               setSandboxState({ accountId, status: "failed" });
             }
           }),
@@ -249,9 +268,28 @@ function SandboxSetupCard() {
       ),
     );
     return () => fiber.interruptUnsafe();
-  }, [accountId, retryAttempt]);
+  }, [accountId, required, retryAttempt]);
 
   if (accountId === null || sandboxState?.accountId !== accountId) return null;
+  if (sandboxState.status === "unavailable") {
+    return (
+      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+        <p className="font-medium">
+          <T>Cloud workspaces are unavailable on this relay.</T>
+        </p>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setSandboxState({ accountId, status: "starting" });
+            setRetryAttempt((attempt) => attempt + 1);
+          }}
+        >
+          <T>Retry</T>
+        </Button>
+      </div>
+    );
+  }
   if (sandboxState.status === "failed") {
     return (
       <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">

@@ -7313,6 +7313,7 @@
   ],
   "865dcc28f3457471": "Förbereder din arbetsyta",
   "b45fa730fb6cefa9": "Ansluter till din molnarbetsyta…",
+  "78a1a02732fc74e8": "Logga ut",
   "100ae635775a379a": [
     "Logga in på ",
     {
@@ -7323,6 +7324,7 @@
   "1ae29c03bb6af521": "Logga in med ditt organisationskonto för att öppna din arbetsyta.",
   "6b4bbecf3df324fa": "Försök logga in igen",
   "ec21b232e0eacd4a": "Logga in",
+  "85f6773617da0762": "Molnarbetsytor är inte tillgängliga på den här reläservern.",
   "53edae4e0e3f12ca": "Kunde inte förbereda din arbetsyta.",
   "85f313cb85aaf771": "Väcker din arbetsyta…",
   "83be7aade7ff6360": "Inloggad",
@@ -18253,7 +18255,6 @@
   "366e370da9d8b04c": "Öppna webbläsare",
   "50c877d9fa8db3ec": "Kopiera inloggningslänk",
   "663df6ba60de573b": "Öppna dokumentation",
-  "78a1a02732fc74e8": "Logga ut",
   "cc3ba9e67fbfaf2b": [
     "Ange koden",
     " ",

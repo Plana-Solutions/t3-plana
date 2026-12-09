@@ -7241,6 +7241,7 @@
   ],
   "865dcc28f3457471": "Preparing your workspace",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
+  "78a1a02732fc74e8": "Sign out",
   "100ae635775a379a": [
     "Sign in to ",
     {
@@ -7251,6 +7252,7 @@
   "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "6b4bbecf3df324fa": "Retry sign-in",
   "ec21b232e0eacd4a": "Sign in",
+  "85f6773617da0762": "Cloud workspaces are unavailable on this relay.",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "85f313cb85aaf771": "Waking your workspace…",
   "83be7aade7ff6360": "Signed in",
@@ -18139,7 +18141,6 @@
   "366e370da9d8b04c": "Open browser",
   "50c877d9fa8db3ec": "Copy sign-in link",
   "663df6ba60de573b": "Open docs",
-  "78a1a02732fc74e8": "Sign out",
   "cc3ba9e67fbfaf2b": [
     "Enter code",
     " ",

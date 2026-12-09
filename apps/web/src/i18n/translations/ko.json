@@ -6912,6 +6912,7 @@
   ],
   "865dcc28f3457471": "Preparing your workspace",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
+  "78a1a02732fc74e8": "로그아웃",
   "100ae635775a379a": [
     "Sign in to ",
     {
@@ -6922,6 +6923,7 @@
   "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "6b4bbecf3df324fa": "로그인 다시 시도",
   "ec21b232e0eacd4a": "로그인",
+  "85f6773617da0762": "Cloud workspaces are unavailable on this relay.",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "85f313cb85aaf771": "워크스페이스를 깨우는 중…",
   "83be7aade7ff6360": "로그인됨",
@@ -17385,7 +17387,6 @@
   "366e370da9d8b04c": "브라우저 열기",
   "50c877d9fa8db3ec": "로그인 링크 복사",
   "663df6ba60de573b": "문서 열기",
-  "78a1a02732fc74e8": "로그아웃",
   "cc3ba9e67fbfaf2b": [
     "브라우저에서 코드",
     " ",

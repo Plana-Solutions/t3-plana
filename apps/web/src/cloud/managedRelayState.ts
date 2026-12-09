@@ -93,7 +93,19 @@ export const ensureManagedRelaySandboxCommand = createRuntimeCommand(managedRela
   scheduler: createAtomCommandScheduler(),
   concurrency: accountSerial,
   execute: (input: { readonly accountId: string }, registry) =>
-    ensureManagedRelaySandbox(registry, input),
+    ensureManagedRelaySandbox(registry, input).pipe(
+      Effect.tap((result) =>
+        result.status === "ready"
+          ? Effect.sync(() => {
+              void runAtomCommand(
+                registry,
+                relayEnvironmentDiscovery.refreshAfterMutation,
+                undefined,
+              );
+            })
+          : Effect.void,
+      ),
+    ),
 });
 
 export const decideManagedRelayHostRequestCommand = createRuntimeCommand(managedRelayAtomRuntime, {

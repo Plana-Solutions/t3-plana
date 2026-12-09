@@ -2,6 +2,7 @@ import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -9,6 +10,7 @@ import {
   WS_METHODS,
   type EnvironmentId,
   type McpAppPageOpened,
+  type McpAppPagesChangedEvent,
   type ServerSettings,
 } from "@t3tools/contracts";
 
@@ -21,7 +23,7 @@ import { msg } from "gt-react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { m } from "../i18n/messages";
 import { serverEnvironment } from "../state/server";
-import { nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
+import { nextFramePool, pageAppId, poolKey, type PooledPageFrame } from "./framePool";
 
 export interface McpAppPageOpenDescriptor {
   readonly environmentId: EnvironmentId;
@@ -91,7 +93,10 @@ export function createMcpAppPagesAtoms<R, E>(
   } = {},
 ) {
   const appChanges = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(0).pipe(Atom.withLabel(`environment-data:mcp-apps:app-changes:${environmentId}`)),
+    Atom.make(0).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:mcp-apps:app-changes:${environmentId}`),
+    ),
   );
   const pagesConfig = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -114,7 +119,109 @@ export function createMcpAppPagesAtoms<R, E>(
     Atom.withLabel("mcp-app-pages:frame-pool"),
   );
   const reloadGeneration = Atom.family((pagePoolKey: string) =>
-    Atom.make(0).pipe(Atom.withLabel(`mcp-app-pages:reload-generation:${pagePoolKey}`)),
+    Atom.make(0).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`mcp-app-pages:reload-generation:${pagePoolKey}`),
+    ),
+  );
+  const refreshGeneration = Atom.family((pagePoolKey: string) =>
+    Atom.make(0).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`mcp-app-pages:refresh-generation:${pagePoolKey}`),
+    ),
+  );
+  const activePoolKeyAtom = Atom.make<string | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("mcp-app-pages:active-pool-key"),
+  );
+  const stalePages = Atom.make<ReadonlyArray<string>>([]).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("mcp-app-pages:stale-pages"),
+  );
+
+  const clearStale = (registry: AtomRegistry.AtomRegistry, pagePoolKey: string) => {
+    registry.update(stalePages, (current) =>
+      current.includes(pagePoolKey) ? current.filter((key) => key !== pagePoolKey) : current,
+    );
+  };
+
+  const refreshInPlace = (registry: AtomRegistry.AtomRegistry, pagePoolKey: string) => {
+    clearStale(registry, pagePoolKey);
+    registry.update(refreshGeneration(pagePoolKey), (count) => count + 1);
+  };
+
+  const applyPagesChanged = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    event: McpAppPagesChangedEvent,
+  ) => {
+    registry.update(appChanges(environmentId), (count) => count + 1);
+    const activeKey = registry.get(activePoolKeyAtom);
+    const pool = registry.get(framePool);
+    const matchingKeys: Array<string> = [];
+    for (const entry of pool) {
+      if (entry.environmentId !== environmentId) continue;
+      if (event.app !== undefined && pageAppId(entry.pageTool) !== event.app) continue;
+      matchingKeys.push(poolKey(entry));
+    }
+    if (matchingKeys.length === 0) return;
+
+    const toMarkStale: Array<string> = [];
+    for (const key of matchingKeys) {
+      if (key === activeKey) {
+        refreshInPlace(registry, key);
+      } else {
+        toMarkStale.push(key);
+      }
+    }
+    if (toMarkStale.length > 0) {
+      registry.update(stalePages, (current) => {
+        const additions = toMarkStale.filter((key) => !current.includes(key));
+        return additions.length === 0 ? current : [...current, ...additions];
+      });
+    }
+  };
+
+  const activePageTracker = Atom.family((pagePoolKey: string) =>
+    Atom.make((get) => {
+      if (pagePoolKey === "") return null;
+      get.registry.set(activePoolKeyAtom, pagePoolKey);
+      if (get.registry.get(stalePages).includes(pagePoolKey)) {
+        refreshInPlace(get.registry, pagePoolKey);
+      }
+      get.addFinalizer(() => {
+        try {
+          if (get.registry.get(activePoolKeyAtom) === pagePoolKey) {
+            get.registry.set(activePoolKeyAtom, null);
+          }
+        } catch {
+          // Registry is already being disposed.
+        }
+      });
+      return pagePoolKey;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`mcp-app-pages:active-tracker:${pagePoolKey}`)),
+  );
+
+  const pagesChangedStream = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:mcp-apps:pages-changed",
+    tag: WS_METHODS.mcpAppsPagesChanged,
+  });
+
+  const pagesChangedListener = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      let lastEvent: McpAppPagesChangedEvent | undefined;
+      get.subscribe(
+        pagesChangedStream({ environmentId, input: {} }),
+        (result) => {
+          if (result._tag !== "Success") return;
+          if (result.value === lastEvent) return;
+          lastEvent = result.value;
+          applyPagesChanged(get.registry, environmentId, result.value);
+        },
+        { immediate: true },
+      );
+      return null;
+    }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-changed-listener:${environmentId}`)),
   );
 
   // One atom/fiber per (environment, connection, page, row, args, reloadGeneration).
@@ -157,7 +264,10 @@ export function createMcpAppPagesAtoms<R, E>(
           rowId: descriptor.rowId,
           document,
           toolCall: result.value.toolCall,
+          refreshGeneration: descriptor.reloadGeneration,
         };
+        const keyForPool = poolKey(frame);
+        clearStale(get.registry, keyForPool);
         get.registry.update(framePool, (current) =>
           nextFramePool(current, frame, new Set(current.map(poolKey))),
         );
@@ -173,6 +283,7 @@ export function createMcpAppPagesAtoms<R, E>(
 
   const reopen = (registry: AtomRegistry.AtomRegistry, pagePoolKey: string | null) => {
     if (pagePoolKey === null) return;
+    clearStale(registry, pagePoolKey);
     registry.update(framePool, (current) =>
       current.filter((entry) => poolKey(entry) !== pagePoolKey),
     );
@@ -194,6 +305,13 @@ export function createMcpAppPagesAtoms<R, E>(
     openPage,
     framePool,
     reloadGeneration,
+    refreshGeneration,
+    stalePages,
+    activePoolKeyAtom,
+    activePageTracker,
+    pagesChangedListener,
+    applyPagesChanged,
+    refreshInPlace,
     openedPage,
     idleOpenResultAtom,
     reopen,

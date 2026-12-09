@@ -92,6 +92,7 @@ export function McpAppPageView(props: {
 }): ReactNode {
   const { environmentId, pageTool, rowId } = props;
   const gt = useGT();
+  useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
   const pagesQuery = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
   const state = pagesQuery.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
@@ -109,6 +110,8 @@ export function McpAppPageView(props: {
   const pool = useAtomValue(mcpAppPages.framePool);
   const targetKey = connection === null ? null : poolKey({ environmentId, connection, pageTool });
   const reloadGen = useAtomValue(mcpAppPages.reloadGeneration(targetKey ?? ""));
+  const refreshGen = useAtomValue(mcpAppPages.refreshGeneration(targetKey ?? ""));
+  const combinedGeneration = reloadGen + refreshGen;
   const pooled = pool.find((entry) => poolKey(entry) === targetKey);
   // While the listing loads or the server cannot be reached, an open page keeps working.
   const listingDown = state === null || state._tag === "unreachable";
@@ -120,6 +123,7 @@ export function McpAppPageView(props: {
   // A row that leaves the list, such as one the app just marked done, keeps its open frame.
   const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
   const wantKey = want === undefined ? null : targetKey;
+  useAtomValue(mcpAppPages.activePageTracker(wantKey ?? ""));
   const openArguments = row === null ? {} : row === undefined ? undefined : row.arguments;
   const openArgumentsJson = openArguments === undefined ? null : JSON.stringify(openArguments);
   const active = want === undefined ? undefined : pooled;
@@ -133,6 +137,7 @@ export function McpAppPageView(props: {
   const activeMatches =
     active !== undefined &&
     active.rowId === rowId &&
+    (active.refreshGeneration ?? 0) === combinedGeneration &&
     (openArgumentsJson === null || activeArgumentsJson === openArgumentsJson);
   const openKey =
     want !== undefined && openArguments !== undefined && !activeMatches
@@ -142,7 +147,7 @@ export function McpAppPageView(props: {
           pageTool: want.pageTool,
           rowId: want.rowId,
           arguments: openArguments,
-          reloadGeneration: reloadGen,
+          reloadGeneration: combinedGeneration,
         })
       : null;
   const openResult = useAtomValue(

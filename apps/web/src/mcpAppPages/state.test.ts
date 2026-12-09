@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { poolKey } from "./framePool";
+import { frameKey, poolKey } from "./framePool";
 import { createMcpAppPagesAtoms, encodeMcpAppPageOpenKey } from "./state";
 
 const ENV_ID = EnvironmentId.make("env-1");
@@ -144,6 +144,165 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     expect(registry.get(atoms.framePool)).toEqual([]);
 
     unsub();
+    registry.dispose();
+  });
+
+  it("refreshes an active page in place without changing frameKey on pagesChanged, marks background pages stale until revisited, and bumps appChanges", async () => {
+    let callCount = 0;
+    const executeOpenPage = vi.fn(
+      (
+        _registry: AtomRegistry.AtomRegistry,
+        request: {
+          readonly environmentId: EnvironmentId;
+          readonly input: {
+            readonly pageTool: string;
+            readonly arguments: Readonly<Record<string, unknown>>;
+          };
+        },
+      ) => {
+        callCount += 1;
+        const attachmentId =
+          request.input.pageTool === "linear.issues"
+            ? callCount >= 4
+              ? "att-linear-v2"
+              : "att-linear-v1"
+            : "att-notion-v1";
+        return Promise.resolve(
+          AsyncResult.success({
+            ...makeOpenResult(request.input.pageTool, attachmentId),
+            toolCall: {
+              arguments: request.input.arguments,
+              result: {
+                content: [{ type: "text", text: `call-${callCount}` }],
+                isError: false,
+              },
+            },
+          }),
+        );
+      },
+    );
+
+    const runtime = Atom.runtime(
+      Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
+      executeOpenPage,
+    });
+    const registry = AtomRegistry.make();
+
+    const poolKeyLinear = poolKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "linear.issues",
+    });
+    const poolKeyNotion = poolKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "notion.docs",
+    });
+
+    // Open Linear and Notion into the pool.
+    const keyLinear0 = encodeMcpAppPageOpenKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "linear.issues",
+      rowId: null,
+      arguments: {},
+      reloadGeneration: 0,
+    });
+    const keyNotion0 = encodeMcpAppPageOpenKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "notion.docs",
+      rowId: null,
+      arguments: {},
+      reloadGeneration: 0,
+    });
+
+    const unsubOpenLinear0 = registry.subscribe(atoms.openedPage(keyLinear0), () => {});
+    const unsubOpenNotion0 = registry.subscribe(atoms.openedPage(keyNotion0), () => {});
+    await vi.waitFor(() => {
+      expect(registry.get(atoms.framePool)).toHaveLength(2);
+    });
+    const initialLinearFrame = registry
+      .get(atoms.framePool)
+      .find((entry) => entry.pageTool === "linear.issues")!;
+    const initialLinearFrameKey = frameKey(initialLinearFrame);
+
+    // Make Linear active; Notion is in the background.
+    const unsubActiveLinear = registry.subscribe(atoms.activePageTracker(poolKeyLinear), () => {});
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(0);
+
+    // pagesChanged for "linear" bumps appChanges and refreshes active Linear in place (without evicting it).
+    atoms.applyPagesChanged(registry, ENV_ID, { app: "linear" });
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(1);
+    expect(registry.get(atoms.refreshGeneration(poolKeyLinear))).toBe(1);
+    expect(registry.get(atoms.refreshGeneration(poolKeyNotion))).toBe(0);
+    expect(registry.get(atoms.stalePages)).toEqual([]);
+    expect(registry.get(atoms.framePool)).toHaveLength(2);
+
+    // Execute the in-place refresh for Linear (same attachmentId -> same frameKey, updated toolCall).
+    const keyLinear1 = encodeMcpAppPageOpenKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "linear.issues",
+      rowId: null,
+      arguments: {},
+      reloadGeneration: 1,
+    });
+    const unsubOpenLinear1 = registry.subscribe(atoms.openedPage(keyLinear1), () => {});
+    await vi.waitFor(() => {
+      const updated = registry
+        .get(atoms.framePool)
+        .find((entry) => entry.pageTool === "linear.issues")!;
+      expect(updated.refreshGeneration).toBe(1);
+      expect(frameKey(updated)).toBe(initialLinearFrameKey);
+      expect(updated.toolCall.result).toEqual({
+        content: [{ type: "text", text: "call-3" }],
+        isError: false,
+      });
+    });
+
+    // Switch active page to Notion; Linear is now in the background.
+    unsubActiveLinear();
+    const unsubActiveNotion = registry.subscribe(atoms.activePageTracker(poolKeyNotion), () => {});
+
+    // pagesChanged for "linear" marks background Linear stale without bumping its refreshGeneration.
+    atoms.applyPagesChanged(registry, ENV_ID, { app: "linear" });
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(2);
+    expect(registry.get(atoms.stalePages)).toContain(poolKeyLinear);
+    expect(registry.get(atoms.refreshGeneration(poolKeyLinear))).toBe(1);
+
+    // Revisiting Linear clears stale and bumps refreshGeneration to trigger silent refresh.
+    unsubActiveNotion();
+    registry.refresh(atoms.activePageTracker(poolKeyLinear));
+    const unsubActiveLinear2 = registry.subscribe(atoms.activePageTracker(poolKeyLinear), () => {});
+    expect(registry.get(atoms.stalePages)).not.toContain(poolKeyLinear);
+    expect(registry.get(atoms.refreshGeneration(poolKeyLinear))).toBe(2);
+
+    // When the redeployed document hash changes (att-linear-v2), frameKey changes so iframe swaps.
+    const keyLinear2 = encodeMcpAppPageOpenKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "linear.issues",
+      rowId: null,
+      arguments: {},
+      reloadGeneration: 2,
+    });
+    const unsubOpenLinear2 = registry.subscribe(atoms.openedPage(keyLinear2), () => {});
+    await vi.waitFor(() => {
+      const updated = registry
+        .get(atoms.framePool)
+        .find((entry) => entry.pageTool === "linear.issues")!;
+      expect(updated.refreshGeneration).toBe(2);
+      expect(frameKey(updated)).not.toBe(initialLinearFrameKey);
+    });
+
+    unsubOpenLinear0();
+    unsubOpenNotion0();
+    unsubOpenLinear1();
+    unsubOpenLinear2();
+    unsubActiveLinear2();
     registry.dispose();
   });
 });

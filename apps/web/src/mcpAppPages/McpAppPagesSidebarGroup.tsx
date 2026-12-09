@@ -76,6 +76,7 @@ function AppPagesGroup(props: {
   const gt = useGT();
   const matchRoute = useMatchRoute();
   const openRow = useSearch({ strict: false }).row ?? null;
+  useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
   const query = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
   const state = query.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));

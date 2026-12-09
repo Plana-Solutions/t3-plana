@@ -123,7 +123,12 @@ directory with `vp test run <file>`.
   `apps/web/src/mcpAppPages/framePool.test.ts` ("strips raw tool name prefixes from row headings
   and humanizes raw tool names"),
   `apps/web/src/mcpAppPages/state.test.ts` ("pools a late answer after switching pages mid-open
-  without firing a duplicate tool call"),
+  without firing a duplicate tool call", "refreshes an active page in place without changing
+  frameKey on pagesChanged, marks background pages stale until revisited, and bumps appChanges"),
+  `apps/server/src/mcpApps/McpAppEvents.test.ts` ("Layer 1 emits pagesChanged when an agent
+  completes a configured MCP server tool call", "Layer 2 verifies Standard Webhooks challenge,
+  rejects invalid HMAC, delivers executor.app_event, and unsubscribes on scope close", "Layer 2
+  degrades silently when MCP server does not support events/subscribe"),
   `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("hands its running app a new
   row's call without reloading"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").

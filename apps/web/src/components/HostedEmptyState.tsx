@@ -1,22 +1,18 @@
 import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
-import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { SandboxEnsureResult } from "@t3tools/contracts/sandbox";
 import { isManualPairingAllowed } from "@t3tools/shared/planaConfig";
 import { Link } from "@tanstack/react-router";
 import { T, Var } from "gt-react";
-import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
 import { CheckIcon } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
-import { ensureManagedRelaySandboxCommand } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { useAppName } from "../hooks/useAppName";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { relayEnvironmentDiscovery, sandboxEnsure } from "../state/relay";
 import { useAtomCommand } from "../state/use-atom-command";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
@@ -186,136 +182,86 @@ function PlanaClerkSignInContent({ appName }: { readonly appName: string }) {
   );
 }
 
-const MAX_SANDBOX_STARTING_POLLS = 15;
-
-const waitForSandbox = Effect.fnUntraced(function* <E>(
-  ensureOnce: Effect.Effect<SandboxEnsureResult, E>,
-  onStarting: () => void,
-) {
-  let result = yield* ensureOnce.pipe(
-    Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 2 }),
-  );
-  let polls = 0;
-  while (result.status === "starting") {
-    onStarting();
-    if (polls >= MAX_SANDBOX_STARTING_POLLS) {
-      return yield* Effect.fail("timeout" as const);
-    }
-    polls += 1;
-    yield* Effect.sleep(`${Math.min(4 * polls, 12)} seconds`);
-    result = yield* ensureOnce.pipe(
-      Effect.retry({
-        schedule: Schedule.exponential("4 seconds", 1.5),
-        times: 3,
-      }),
-    );
-  }
-  return result;
-});
-
 /**
- * Asks the relay after sign-in to create or wake the account's cloud workspace, which links
- * itself. Shows a card while it starts or if waking fails, and nothing otherwise. When `required`
- * is true (hosted mode without manual pairing), initial failures and unavailable relays also
- * surface so the screen never stalls on "Preparing your workspace".
+ * Pure projection over `sandboxEnsure` and `relayEnvironmentDiscovery`.
+ * Shows a card while waking, or when sandbox ensure / relay discovery fails.
  */
 function SandboxSetupCard({ required = false }: { readonly required?: boolean }) {
-  const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
-  const ensureSandbox = useAtomCommand(ensureManagedRelaySandboxCommand, {
+  const ensureState = useAtomValue(sandboxEnsure.stateValueAtom);
+  const discoveryState = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const retrySandbox = useAtomCommand(sandboxEnsure.retry, {
     reportFailure: false,
     reportDefect: false,
   });
-  const ensure = useEffectEvent((id: string) => ensureSandbox({ accountId: id }));
-  // Kept with the account it was fetched for, so a card never carries over to another account.
-  const [sandboxState, setSandboxState] = useState<{
-    readonly accountId: string;
-    readonly status: "starting" | "failed" | "unavailable";
-  } | null>(null);
-  const [retryAttempt, setRetryAttempt] = useState(0);
+  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+    reportFailure: false,
+    reportDefect: false,
+  });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs a relay command on a timer while this screen is mounted. The call creates the workspace, so it is not a query an atom can refetch.
-  useEffect(() => {
-    if (accountId === null) return;
-    const ensureOnce = Effect.promise(() => ensure(accountId)).pipe(
-      Effect.flatMap((result) =>
-        result._tag === "Success" ? Effect.succeed(result.value) : Effect.fail(result),
-      ),
-    );
-    let showedStarting = retryAttempt > 0;
-    // A relay that runs no sandboxes, or a ready sandbox, shows nothing unless `required` is set.
-    // Once waking starts (or immediately when `required`), failures surface an actionable retry card.
-    const fiber = Effect.runFork(
-      waitForSandbox(ensureOnce, () => {
-        showedStarting = true;
-        setSandboxState({ accountId, status: "starting" });
-      }).pipe(
-        Effect.tap((result) =>
-          Effect.sync(() => {
-            if (required && result.status === "unavailable") {
-              setSandboxState({ accountId, status: "unavailable" });
-              return;
-            }
-            setSandboxState(null);
-          }),
-        ),
-        Effect.catch(() =>
-          Effect.sync(() => {
-            if (showedStarting || required) {
-              setSandboxState({ accountId, status: "failed" });
-            }
-          }),
-        ),
-      ),
-    );
-    return () => fiber.interruptUnsafe();
-  }, [accountId, required, retryAttempt]);
-
-  if (accountId === null || sandboxState?.accountId !== accountId) return null;
-  if (sandboxState.status === "unavailable") {
+  if (ensureState._tag === "starting") {
     return (
-      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+      <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
         <p className="font-medium">
-          <T>Cloud workspaces are unavailable on this relay.</T>
+          <T>Waking your workspace…</T>
         </p>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            setSandboxState({ accountId, status: "starting" });
-            setRetryAttempt((attempt) => attempt + 1);
-          }}
-        >
-          <T>Retry</T>
-        </Button>
       </div>
     );
   }
-  if (sandboxState.status === "failed") {
+
+  if (ensureState._tag === "failed") {
     return (
       <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
         <p className="font-medium">
           <T>Could not prepare your workspace.</T>
         </p>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            setSandboxState({ accountId, status: "starting" });
-            setRetryAttempt((attempt) => attempt + 1);
-          }}
-        >
+        <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
           <T>Retry</T>
         </Button>
       </div>
     );
   }
-  return (
-    <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-      <p className="font-medium">
-        <T>Waking your workspace…</T>
-      </p>
-    </div>
-  );
+
+  if (ensureState._tag === "unavailable") {
+    if (!required) return null;
+    return (
+      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+        <p className="font-medium">
+          <T>Cloud workspaces are unavailable on this relay.</T>
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
+          <T>Retry</T>
+        </Button>
+      </div>
+    );
+  }
+
+  if (required && discoveryState.offline) {
+    return (
+      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+        <p className="font-medium">
+          <T>You are offline. Reconnect to open your workspace.</T>
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
+          <T>Retry</T>
+        </Button>
+      </div>
+    );
+  }
+
+  if (required && discoveryState.error._tag === "Some") {
+    return (
+      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+        <p className="font-medium">
+          <T>Could not reach the workspace relay.</T>
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
+          <T>Retry</T>
+        </Button>
+      </div>
+    );
+  }
+
+  return null;
 }
 
 function T3ConnectSteps() {

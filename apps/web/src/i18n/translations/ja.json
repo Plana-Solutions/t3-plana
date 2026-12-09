@@ -7007,11 +7007,31 @@
     " there first."
   ],
   "0e2f68b7c6915c72": "環境を開く",
+  "370aafde9ca4f083": "Sign-in is unavailable on this address",
+  "d6c46b326d81fb77": [
+    "Configure a development Clerk key and Relay URL to test ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "sign-in here, or open the hosted app on its production domain."
+  ],
+  "865dcc28f3457471": "Preparing your workspace",
+  "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
+  "100ae635775a379a": [
+    "Sign in to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
+  "6b4bbecf3df324fa": "サインインを再試行",
+  "ec21b232e0eacd4a": "サインイン",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "85f313cb85aaf771": "ワークスペースを起動しています…",
-  "6b4bbecf3df324fa": "サインインを再試行",
   "83be7aade7ff6360": "サインイン済み",
-  "ec21b232e0eacd4a": "サインイン",
   "665d27df5960e6b2": "コンピューターを待っています…",
   "c65de112b48a66ed": "ペアリングリンクを追加",
   "bc8ab792af1d656f": "コンピューターで実行:",

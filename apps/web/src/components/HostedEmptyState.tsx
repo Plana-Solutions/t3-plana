@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SandboxEnsureResult } from "@t3tools/contracts/sandbox";
+import { isManualPairingAllowed } from "@t3tools/shared/planaConfig";
 import { Link } from "@tanstack/react-router";
 import { T, Var } from "gt-react";
 import * as Effect from "effect/Effect";
@@ -30,7 +31,12 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 export function HostedEmptyState() {
   const cloudEnabled = hasCloudPublicConfig();
   const localEnvironmentOff = isLocalEnvironmentDisabled();
+  const manualPairingAllowed = isManualPairingAllowed();
   const appName = useAppName();
+
+  if (!localEnvironmentOff && !manualPairingAllowed) {
+    return <PlanaHostedSignInState appName={appName} cloudEnabled={cloudEnabled} />;
+  }
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -77,6 +83,98 @@ export function HostedEmptyState() {
         </Empty>
       </div>
     </SidebarInset>
+  );
+}
+
+function PlanaHostedSignInState({
+  appName,
+  cloudEnabled,
+}: {
+  readonly appName: string;
+  readonly cloudEnabled: boolean;
+}) {
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+        <WorkspacePageHeader electron={isElectron} className="border-b border-border">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium text-foreground md:text-muted-foreground/60">
+              {appName}
+            </span>
+          </div>
+        </WorkspacePageHeader>
+
+        <Empty className="flex-1">
+          {cloudEnabled ? (
+            <PlanaClerkSignInContent appName={appName} />
+          ) : (
+            <>
+              <EmptyHeader>
+                <EmptyTitle>
+                  <T>Sign-in is unavailable on this address</T>
+                </EmptyTitle>
+                <EmptyDescription>
+                  <T>
+                    Configure a development Clerk key and Relay URL to test <Var>{appName}</Var>{" "}
+                    sign-in here, or open the hosted app on its production domain.
+                  </T>
+                </EmptyDescription>
+              </EmptyHeader>
+            </>
+          )}
+        </Empty>
+      </div>
+    </SidebarInset>
+  );
+}
+
+function PlanaClerkSignInContent({ appName }: { readonly appName: string }) {
+  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const loadFailed = useClerkLoadFailed();
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+
+  if (isSignedIn) {
+    return (
+      <>
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>Preparing your workspace</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>Connecting to your cloud workspace…</T>
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <SandboxSetupCard />
+        </EmptyContent>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>
+            Sign in to <Var>{appName}</Var>
+          </T>
+        </EmptyTitle>
+        <EmptyDescription>
+          <T>Sign in with your organization account to open your workspace.</T>
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        {loadFailed ? (
+          <Button size="sm" onClick={retryClerkLoad}>
+            <T>Retry sign-in</T>
+          </Button>
+        ) : (
+          <Button size="sm" disabled={!isLoaded} onClick={openAuthPrompt}>
+            <T>Sign in</T>
+          </Button>
+        )}
+      </EmptyContent>
+    </>
   );
 }
 

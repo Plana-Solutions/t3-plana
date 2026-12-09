@@ -7229,11 +7229,31 @@
     " there first."
   ],
   "0e2f68b7c6915c72": "Open Environments",
+  "370aafde9ca4f083": "Sign-in is unavailable on this address",
+  "d6c46b326d81fb77": [
+    "Configure a development Clerk key and Relay URL to test ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "sign-in here, or open the hosted app on its production domain."
+  ],
+  "865dcc28f3457471": "Preparing your workspace",
+  "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
+  "100ae635775a379a": [
+    "Sign in to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
+  "6b4bbecf3df324fa": "Retry sign-in",
+  "ec21b232e0eacd4a": "Sign in",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "85f313cb85aaf771": "Waking your workspace…",
-  "6b4bbecf3df324fa": "Retry sign-in",
   "83be7aade7ff6360": "Signed in",
-  "ec21b232e0eacd4a": "Sign in",
   "665d27df5960e6b2": "Waiting for your computer…",
   "c65de112b48a66ed": "Add pairing link",
   "bc8ab792af1d656f": "Run on your computer:",

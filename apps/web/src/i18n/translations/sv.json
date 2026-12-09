@@ -7302,11 +7302,30 @@
     " där först."
   ],
   "0e2f68b7c6915c72": "Öppna Miljöer",
+  "370aafde9ca4f083": "Inloggning är inte tillgänglig på den här adressen",
+  "d6c46b326d81fb77": [
+    "Konfigurera en Clerk-utvecklingsnyckel och en Relay-URL för att testa inloggning i ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " här, eller öppna den värdbaserade appen på dess produktionsdomän."
+  ],
+  "865dcc28f3457471": "Förbereder din arbetsyta",
+  "b45fa730fb6cefa9": "Ansluter till din molnarbetsyta…",
+  "100ae635775a379a": [
+    "Logga in på ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1ae29c03bb6af521": "Logga in med ditt organisationskonto för att öppna din arbetsyta.",
+  "6b4bbecf3df324fa": "Försök logga in igen",
+  "ec21b232e0eacd4a": "Logga in",
   "53edae4e0e3f12ca": "Kunde inte förbereda din arbetsyta.",
   "85f313cb85aaf771": "Väcker din arbetsyta…",
-  "6b4bbecf3df324fa": "Försök logga in igen",
   "83be7aade7ff6360": "Inloggad",
-  "ec21b232e0eacd4a": "Logga in",
   "665d27df5960e6b2": "Väntar på din dator…",
   "c65de112b48a66ed": "Lägg till parkopplingslänk",
   "bc8ab792af1d656f": "Kör på din dator:",

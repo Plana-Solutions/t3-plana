@@ -69,7 +69,6 @@ import {
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { resolvePolicyApiUrl } from "../../plana/policyApiUrl";
 
 const SSH_PROTOCOL_NAME = "SSH";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
@@ -658,7 +657,7 @@ export function AddEnvironmentDialog({
     </div>
   );
 
-  const manualPairingAllowed = isManualPairingAllowed({ policyApiUrl: resolvePolicyApiUrl() });
+  const manualPairingAllowed = isManualPairingAllowed();
   if (!manualPairingAllowed && !desktopBridge) {
     return null;
   }

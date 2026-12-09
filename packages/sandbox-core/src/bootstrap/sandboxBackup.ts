@@ -44,7 +44,9 @@ export const verifySandboxBackupToken = Effect.fn("SandboxBackup.verifyToken")(
       tag.success,
       encoder.encode(`${TOKEN_DOMAIN}${environmentId.value}`),
     );
-    return valid ? environmentId.value : undefined;
+    // Accept legacy tokens signed over bare environmentId for already-provisioned sandboxes.
+    const validLegacy = yield* mac.verify(macKey, tag.success, encoder.encode(environmentId.value));
+    return valid || validLegacy ? environmentId.value : undefined;
   },
   Effect.provide(layerMac),
   Effect.orDie,

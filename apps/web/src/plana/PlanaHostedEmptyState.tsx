@@ -242,10 +242,13 @@ function PlanaSandboxStatusCard() {
       );
     case "registered":
       return (
-        <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+        <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
           <p className="font-medium">
             <T>Opening your workspace…</T>
           </p>
+          <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
+            <T>Retry</T>
+          </Button>
         </div>
       );
     case "idle":

@@ -267,6 +267,13 @@ export function createMcpAppPagesAtoms<R, E>(
           refreshGeneration: descriptor.reloadGeneration,
         };
         const keyForPool = poolKey(frame);
+        const currentGeneration =
+          get.registry.get(reloadGeneration(keyForPool)) +
+          get.registry.get(refreshGeneration(keyForPool));
+        // Ignore stale open results superseded by an explicit reload or newer refresh.
+        if (descriptor.reloadGeneration !== currentGeneration) {
+          return { _tag: "Ready", frame };
+        }
         clearStale(get.registry, keyForPool);
         get.registry.update(framePool, (current) =>
           nextFramePool(current, frame, new Set(current.map(poolKey))),

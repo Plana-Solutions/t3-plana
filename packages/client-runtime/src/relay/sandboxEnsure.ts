@@ -97,6 +97,7 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
   const registerSandbox = Effect.fn("SandboxEnsure.registerSandbox")(function* (
     environmentId: EnvironmentId,
     relayGeneration: number,
+    forceRegister: boolean,
   ) {
     const existing = yield* SubscriptionRef.get(registry.entries);
     if (existing.has(environmentId)) return;
@@ -105,7 +106,7 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
         new RelayConnectionRegistration({
           target: new RelayConnectionTarget({ environmentId, label: environmentId }),
         }),
-        { adopt: relayGeneration },
+        forceRegister ? undefined : { adopt: relayGeneration },
       )
       .pipe(
         Effect.mapError(
@@ -188,7 +189,7 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
           }
 
           if (!(yield* isCurrentGeneration(generation))) return;
-          yield* registerSandbox(result.environmentId, relayGeneration);
+          yield* registerSandbox(result.environmentId, relayGeneration, force);
           yield* setStateIfCurrent(generation, {
             _tag: "registered",
             environmentId: result.environmentId,

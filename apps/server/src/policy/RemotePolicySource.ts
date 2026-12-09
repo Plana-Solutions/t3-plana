@@ -57,6 +57,7 @@ const decodeRemoteDocumentJsonExit = Schema.decodeUnknownExit(
 
 const PersistedPolicyCacheSchema = Schema.fromJsonString(
   Schema.Struct({
+    url: Schema.String,
     etag: Schema.optionalKey(Schema.String),
     document: ManagedPolicyDocument,
   }),
@@ -75,13 +76,15 @@ export const isAllowedRemotePolicyUrl = (rawUrl: string): boolean => {
 
 function readPersistedCache(
   cachePath: string | undefined,
+  expectedUrl: string,
 ): { readonly etag?: string; readonly document: ManagedPolicyDocument } | undefined {
   if (cachePath === undefined) return undefined;
   try {
     if (!NodeFS.existsSync(cachePath)) return undefined;
     const raw = NodeFS.readFileSync(cachePath, "utf8");
     const decoded = decodePersistedCacheExit(raw);
-    return Exit.isSuccess(decoded) ? decoded.value : undefined;
+    if (!Exit.isSuccess(decoded) || decoded.value.url !== expectedUrl) return undefined;
+    return decoded.value;
   } catch {
     return undefined;
   }
@@ -89,13 +92,14 @@ function readPersistedCache(
 
 function writePersistedCache(
   cachePath: string | undefined,
-  entry: { readonly etag?: string; readonly document: ManagedPolicyDocument },
+  entry: { readonly url: string; readonly etag?: string; readonly document: ManagedPolicyDocument },
 ): void {
   if (cachePath === undefined) return;
   try {
     NodeFS.mkdirSync(NodePath.dirname(cachePath), { recursive: true, mode: 0o700 });
     const tmpPath = `${cachePath}.tmp.${process.pid}`;
     const payload = encodePersistedCacheSync({
+      url: entry.url,
       ...(entry.etag === undefined ? {} : { etag: entry.etag }),
       document: entry.document,
     });
@@ -220,6 +224,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         hasValidatedCache = true;
         hasCompletedInitialRead = true;
         writePersistedCache(options.cachePath, {
+          url: options.url,
           ...(outcome.etag === undefined ? {} : { etag: outcome.etag }),
           document: outcome.document,
         });
@@ -259,7 +264,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
             cause: outcome.cause,
           });
         }
-        const persisted = readPersistedCache(options.cachePath);
+        const persisted = readPersistedCache(options.cachePath, options.url);
         if (persisted !== undefined) {
           yield* Effect.logWarning(
             "Remote managed policy is unreachable at boot; falling back to persisted policy cache.",

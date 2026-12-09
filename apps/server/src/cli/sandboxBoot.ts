@@ -135,7 +135,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     if (needsRestore) {
       yield* reportPhase({ phase: "restoring" });
     }
-    backupTarget = yield* deps
+    const fetchResult = yield* deps
       .fetchBackupTarget(config.backupCredentialsUrl!, config.backupToken!)
       .pipe(
         Effect.tapError(() => (needsRestore ? reportPhase({ phase: "restoring" }) : Effect.void)),
@@ -143,14 +143,25 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
           schedule: Schedule.spaced("2 seconds"),
           times: BACKUP_CREDENTIALS_RETRIES,
         }),
-        Effect.tapError((error) =>
-          reportPhase({
-            phase: "failed",
-            reason: "backup_credentials_failed",
-            detail: error.detail,
-          }),
-        ),
+        Effect.result,
       );
+    if (fetchResult._tag === "Success") {
+      backupTarget = fetchResult.success;
+    } else if (needsRestore) {
+      // No local database exists yet: fail boot rather than starting an empty database over an unverified restore.
+      yield* reportPhase({
+        phase: "failed",
+        reason: "backup_credentials_failed",
+        detail: fetchResult.failure.detail,
+      });
+      return yield* fetchResult.failure;
+    } else {
+      // Existing local database is intact: degrade gracefully and keep the workspace available.
+      yield* Effect.logWarning(
+        "Backup credentials unavailable on boot; continuing with existing database without backups.",
+        { detail: fetchResult.failure.detail },
+      );
+    }
   }
 
   if (needsRestore && backupTarget !== undefined) {
@@ -225,7 +236,11 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
       let currentLitestream:
         | { readonly stop: Effect.Effect<void>; readonly exited: Effect.Effect<number> }
         | undefined;
+      let currentServer:
+        | { readonly stop: Effect.Effect<void>; readonly exited: Effect.Effect<number> }
+        | undefined;
 
+      // Register finalizers in reverse LIFO shutdown order: 1. stop t3 -> 2. sync files -> 3. stop Litestream.
       if (backupTarget !== undefined) {
         yield* Effect.addFinalizer(() =>
           Effect.suspend(() => {
@@ -235,6 +250,8 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
               : currentLitestream.stop.pipe(Effect.ignore);
           }),
         );
+        yield* Effect.addFinalizer(() => syncFiles.pipe(Effect.ignore));
+
         const startLitestream = deps.startLongLived({
           command: "litestream",
           args: ["replicate", dbPath, replicaUrl(backupTarget)],
@@ -255,22 +272,27 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
             currentLitestream = handle;
           }
         }).pipe(Effect.ignoreCause, Effect.forkScoped);
-      }
 
-      const serverHandle = yield* deps.startLongLived({
-        command: "t3",
-        args: config.serverArgs,
-      });
-      yield* Effect.addFinalizer(() => serverHandle.stop.pipe(Effect.ignore));
-
-      if (backupTarget !== undefined) {
         yield* Effect.sleep("60 seconds").pipe(
           Effect.andThen(syncFiles),
           Effect.forever,
           Effect.forkScoped,
         );
-        yield* Effect.addFinalizer(() => syncFiles.pipe(Effect.ignore));
       }
+
+      yield* Effect.addFinalizer(() =>
+        Effect.suspend(() => {
+          shuttingDown = true;
+          return currentServer === undefined ? Effect.void : currentServer.stop.pipe(Effect.ignore);
+        }),
+      );
+
+      const startServer = deps.startLongLived({
+        command: "t3",
+        args: config.serverArgs,
+      });
+      let serverHandle = yield* startServer;
+      currentServer = serverHandle;
 
       const readyCheck = yield* deps.probeServerReady(config.serverPort).pipe(
         Effect.repeat({
@@ -303,8 +325,31 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
         yield* reportPhase({ phase: "serving" });
       }
 
-      // Run until shutdown signal or server exit; scope finalizers stop server, flush files, and stop Litestream.
-      yield* Effect.raceFirst(deps.awaitShutdownSignal, serverHandle.exited.pipe(Effect.asVoid));
+      // Supervise t3 after readiness: unexpected runtime crashes restart until shutdown is requested.
+      const superviseServer = Effect.gen(function* () {
+        for (;;) {
+          const exitCode = yield* serverHandle.exited;
+          if (shuttingDown) break;
+          yield* Effect.logWarning("t3 server exited unexpectedly; restarting.", { exitCode });
+          yield* reportPhase({ phase: "starting" });
+          yield* Effect.sleep("2 seconds");
+          if (shuttingDown) break;
+          serverHandle = yield* startServer;
+          currentServer = serverHandle;
+          const recovered = yield* deps.probeServerReady(config.serverPort).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("250 millis"),
+              until: (ready) => ready,
+            }),
+            Effect.timeoutOption(SERVER_READY_TIMEOUT),
+          );
+          if (Option.isSome(recovered)) {
+            yield* reportPhase({ phase: "serving" });
+          }
+        }
+      });
+
+      yield* Effect.raceFirst(deps.awaitShutdownSignal, superviseServer);
     }),
   );
 });

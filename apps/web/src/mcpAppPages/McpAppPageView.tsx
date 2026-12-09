@@ -127,11 +127,6 @@ export function McpAppPageView(props: {
   const openArguments = row === null ? {} : row === undefined ? undefined : row.arguments;
   const openArgumentsJson = openArguments === undefined ? null : JSON.stringify(openArguments);
   const active = want === undefined ? undefined : pooled;
-  const visiblePool = nextFramePool(
-    pool,
-    active,
-    keepAliveKeys({ environmentId, connection, state, hidden, pool }),
-  );
   const activeArgumentsJson =
     active === undefined ? null : JSON.stringify(active.toolCall.arguments ?? {});
   const activeMatches =
@@ -153,6 +148,16 @@ export function McpAppPageView(props: {
   const openResult = useAtomValue(
     openKey === null ? mcpAppPages.idleOpenResultAtom : mcpAppPages.openedPage(openKey),
   );
+  const cachedReadyFrame =
+    openKey !== null && openResult._tag === "Success" && openResult.value._tag === "Ready"
+      ? openResult.value.frame
+      : undefined;
+  const displayActive = activeMatches ? active : (cachedReadyFrame ?? active);
+  const visiblePool = nextFramePool(
+    pool,
+    displayActive,
+    keepAliveKeys({ environmentId, connection, state, hidden, pool }),
+  );
   const failureMessage =
     openKey !== null && openResult._tag === "Success" && openResult.value._tag === "Failed"
       ? openResult.value.message
@@ -169,7 +174,7 @@ export function McpAppPageView(props: {
     rowTitle: row?.title,
   });
   // A row that failed to open hides the frame still showing the previous row.
-  const shown = active !== undefined && failureMessage === null;
+  const shown = displayActive !== undefined && failureMessage === null;
   const status = shown ? null : failureMessage !== null ? (
     <>
       <p>

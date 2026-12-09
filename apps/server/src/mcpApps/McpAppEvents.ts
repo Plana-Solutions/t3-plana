@@ -328,6 +328,11 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   const scheduleNextSync = Effect.fn("McpAppEvents.scheduleNextSync")(function* (delayMs: number) {
     yield* cancelRenewal;
     renewFiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          renewFiber = undefined;
+        }),
+      ),
       Effect.andThen(syncSubscription),
       Effect.ignoreCause,
       Effect.forkIn(serviceScope),

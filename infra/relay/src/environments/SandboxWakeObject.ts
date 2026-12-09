@@ -62,6 +62,7 @@ export const layer = SandboxWakeObject.make(
           client.restartSandbox({ userId }).pipe(Effect.mapError(stepFailed("restart"))),
         serverAnswers: (target) =>
           SandboxWake.serverAnswers(target).pipe(Effect.provide(FetchHttpClient.layer)),
+        probeBootPhase: (userId) => client.probeBootPhase(userId),
         restartAttemptedAt: {
           get: state.storage
             .get<number>(RESTART_ATTEMPTED_AT_KEY)

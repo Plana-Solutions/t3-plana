@@ -7411,6 +7411,7 @@
   "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
   "4ab74e5b04bcbbdb": "Sign in to T3 Connect before loading relay data.",
   "f50c2c167df8c59e": "Could not load T3 Connect data.",
+  "2f265aafcdfec00f": "Could not register your workspace.",
   "6beaa38a87b0ae29": "Workspace took too long to start.",
   "3d04fa76db44a4c8": ["This connection requires ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " is not connected."],

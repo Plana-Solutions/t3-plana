@@ -194,8 +194,8 @@ function PlanaClerkSignInContent({ appName }: { readonly appName: string }) {
 }
 
 /**
- * Pure projection over `sandboxEnsure` and `relayEnvironmentDiscovery`.
- * Shows a card while waking, or when sandbox ensure / relay discovery fails.
+ * Pure exhaustive projection over `sandboxEnsure` and `relayEnvironmentDiscovery`.
+ * Every state renders explicit status or recovery controls so no silent stall is representable.
  */
 function PlanaSandboxStatusCard() {
   const ensureState = useAtomValue(sandboxEnsure.stateValueAtom);
@@ -209,67 +209,80 @@ function PlanaSandboxStatusCard() {
     reportDefect: false,
   });
 
-  if (ensureState._tag === "starting") {
-    return (
-      <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>Waking your workspace…</T>
-        </p>
-      </div>
-    );
+  switch (ensureState._tag) {
+    case "provisioning":
+      return (
+        <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+          <p className="font-medium">
+            <T>Waking your workspace…</T>
+          </p>
+        </div>
+      );
+    case "failed":
+      return (
+        <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+          <p className="font-medium">
+            <T>Could not prepare your workspace.</T>
+          </p>
+          <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      );
+    case "unavailable":
+      return (
+        <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+          <p className="font-medium">
+            <T>Cloud workspaces are unavailable on this relay.</T>
+          </p>
+          <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      );
+    case "registered":
+      return (
+        <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+          <p className="font-medium">
+            <T>Opening your workspace…</T>
+          </p>
+        </div>
+      );
+    case "idle":
+      if (discoveryState.offline) {
+        return (
+          <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+            <p className="font-medium">
+              <T>You are offline. Reconnect to open your workspace.</T>
+            </p>
+            <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
+              <T>Retry</T>
+            </Button>
+          </div>
+        );
+      }
+      if (discoveryState.error._tag === "Some") {
+        return (
+          <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+            <p className="font-medium">
+              <T>Could not reach the workspace relay.</T>
+            </p>
+            <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
+              <T>Retry</T>
+            </Button>
+          </div>
+        );
+      }
+      return (
+        <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+          <p className="font-medium">
+            <T>Checking your workspace…</T>
+          </p>
+        </div>
+      );
+    default: {
+      const _exhaustive: never = ensureState;
+      return _exhaustive;
+    }
   }
-
-  if (ensureState._tag === "failed") {
-    return (
-      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>Could not prepare your workspace.</T>
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
-  }
-
-  if (ensureState._tag === "unavailable") {
-    return (
-      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>Cloud workspaces are unavailable on this relay.</T>
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
-  }
-
-  if (discoveryState.offline) {
-    return (
-      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>You are offline. Reconnect to open your workspace.</T>
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
-  }
-
-  if (discoveryState.error._tag === "Some") {
-    return (
-      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>Could not reach the workspace relay.</T>
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
-  }
-
-  return null;
 }

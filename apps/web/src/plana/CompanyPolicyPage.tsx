@@ -71,6 +71,18 @@ const SURFACE_LABELS = {
     title: msg("Settled threads shelf"),
     detail: msg("Settled threads stay searchable and can still be opened."),
   },
+  connect: {
+    title: msg("T3 Connect"),
+    detail: msg("Connect onboarding and account server management."),
+  },
+  t3Chat: {
+    title: msg("T3 Chat"),
+    detail: msg("The T3 Chat account link tab."),
+  },
+  mobileClients: {
+    title: msg("Mobile clients"),
+    detail: msg("The mobile clients tab in the account menu."),
+  },
 } satisfies Record<UiSurface, { readonly title: string; readonly detail: string }>;
 
 const UNSET = "__unset";

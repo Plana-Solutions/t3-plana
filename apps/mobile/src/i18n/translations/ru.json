@@ -8231,6 +8231,7 @@
   "92ec6fee3f2afee1": "Войдите в T3 Connect, прежде чем добавлять или отклонять компьютер.",
   "4ab74e5b04bcbbdb": "Войдите в T3 Connect, прежде чем загружать данные relay.",
   "f50c2c167df8c59e": "Не удалось загрузить данные T3 Connect.",
+  "2f265aafcdfec00f": "Could not register your workspace.",
   "6beaa38a87b0ae29": "Workspace took too long to start.",
   "3d04fa76db44a4c8": ["Для этого подключения требуется ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " не подключён."],

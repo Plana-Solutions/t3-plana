@@ -1,5 +1,5 @@
 import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
-import type { SandboxEnsureResult } from "@t3tools/contracts/sandbox";
+import type { SandboxBootPhase, SandboxEnsureResult } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -24,7 +24,10 @@ import type * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 export type SandboxReadiness =
   | { readonly status: "ready" }
   | { readonly status: "starting" }
-  | { readonly status: "failed"; readonly reason: "wake_failed" | "timed_out" };
+  | {
+      readonly status: "failed";
+      readonly reason: "wake_failed" | "timed_out" | "backup_restore_failed";
+    };
 
 export interface SandboxWakeTarget {
   readonly userId: string;
@@ -78,7 +81,10 @@ export const beforeConnect = Effect.fn("relay.sandbox_wake.before_connect")(func
   if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return;
   const readiness = yield* wake.awaitReady(target, CONNECT_WAKE_WAIT);
   yield* Effect.annotateCurrentSpan({ "relay.sandbox_wake.status": readiness.status });
-  if (readiness.status === "failed" && readiness.reason === "wake_failed") {
+  if (
+    readiness.status === "failed" &&
+    (readiness.reason === "wake_failed" || readiness.reason === "backup_restore_failed")
+  ) {
     return yield* new EnvironmentConnector.EnvironmentMintRequestFailed({
       environmentId: target.environmentId,
       operation: "connect",
@@ -126,6 +132,8 @@ export interface SandboxWakeOperations<R> {
   readonly restart: (userId: string) => Effect.Effect<void, SandboxWakeStepFailed, R>;
   /** One check of whether the sandbox's server answers. */
   readonly serverAnswers: (target: SandboxWakeTarget) => Effect.Effect<boolean, never, R>;
+  /** Optional boot-phase probe over Daytona exec; lets wake avoid rebooting mid-restore. */
+  readonly probeBootPhase?: (userId: string) => Effect.Effect<SandboxBootPhase | null, never, R>;
   /**
    * Epoch millis of the last restart that has not yet brought the server back. Kept durably with
    * a bounded cooldown (`RESTART_COOLDOWN`) so a server that stays down is not restarted on every
@@ -144,6 +152,10 @@ export interface SandboxWakeOperations<R> {
  * its one restart. A stopped sandbox reboots in about 4 s and its server listens about 10 s later.
  */
 export const SERVER_ANSWER_TIMEOUT = Duration.seconds(30);
+/** Extra wait budget when the sandbox reports an active backup restore (`restoring`). */
+export const RESTORE_WAIT_EXTENSION = Duration.seconds(60);
+/** Maximum age of a `restoring` heartbeat before it is considered stuck. */
+const RESTORE_HEARTBEAT_FRESHNESS_MS = 60_000;
 /** Bounded cooldown before a sandbox whose server stayed down after a restart may restart again. */
 export const RESTART_COOLDOWN = Duration.minutes(15);
 const SERVER_PROBE_INTERVAL = Duration.millis(250);
@@ -153,7 +165,9 @@ const READY_KEPT = Duration.seconds(10);
 
 const STARTING: SandboxReadiness = { status: "starting" };
 const READY: SandboxReadiness = { status: "ready" };
-const failed = (reason: "wake_failed" | "timed_out"): SandboxReadiness => ({
+const failed = (
+  reason: "wake_failed" | "timed_out" | "backup_restore_failed",
+): SandboxReadiness => ({
   status: "failed",
   reason,
 });
@@ -164,15 +178,24 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
   let inflightUnlinked: Deferred.Deferred<SandboxUnlinkedEnsureResult> | undefined;
   let readyCache: { readonly httpBaseUrl: string; readonly untilMillis: number } | undefined;
 
-  const untilServerAnswers = (target: SandboxWakeTarget) =>
+  const untilServerAnswers = (
+    target: SandboxWakeTarget,
+    timeout: Duration.Duration = SERVER_ANSWER_TIMEOUT,
+  ) =>
     operations.serverAnswers(target).pipe(
       Effect.repeat({
         schedule: Schedule.spaced(SERVER_PROBE_INTERVAL),
         until: (answers) => answers,
       }),
-      Effect.timeoutOption(SERVER_ANSWER_TIMEOUT),
+      Effect.timeoutOption(timeout),
       Effect.map(Option.isSome),
     );
+
+  const bootFailureReason = (boot: SandboxBootPhase): "backup_restore_failed" | "wake_failed" =>
+    boot.phase === "failed" &&
+    (boot.reason === "backup_restore_failed" || boot.reason === "backup_credentials_failed")
+      ? "backup_restore_failed"
+      : "wake_failed";
 
   const wake = Effect.fnUntraced(function* (target: SandboxWakeTarget) {
     const lastRestartAt = yield* operations.restartAttemptedAt.get;
@@ -184,6 +207,30 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     }
     if (yield* untilServerAnswers(target)) {
       return lastRestartAt !== undefined ? yield* answered : READY;
+    }
+    if (operations.probeBootPhase !== undefined) {
+      const boot = yield* operations.probeBootPhase(target.userId);
+      if (boot?.phase === "failed") {
+        yield* Effect.logWarning("Sandbox boot reported failure", {
+          reason: boot.reason,
+          detail: boot.detail,
+        });
+        return failed(bootFailureReason(boot));
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (
+        boot?.phase === "restoring" &&
+        nowMs - boot.updatedAtMs < RESTORE_HEARTBEAT_FRESHNESS_MS
+      ) {
+        // Never reboot mid-restore: extend the wait budget so backup restoration can finish.
+        if (yield* untilServerAnswers(target, RESTORE_WAIT_EXTENSION)) {
+          return lastRestartAt !== undefined ? yield* answered : READY;
+        }
+        const postRestoreBoot = yield* operations.probeBootPhase(target.userId);
+        if (postRestoreBoot?.phase === "failed") {
+          return failed(bootFailureReason(postRestoreBoot));
+        }
+      }
     }
     const now = yield* Clock.currentTimeMillis;
     if (lastRestartAt !== undefined && now - lastRestartAt < Duration.toMillis(RESTART_COOLDOWN)) {

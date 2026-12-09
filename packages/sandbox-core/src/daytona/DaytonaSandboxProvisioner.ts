@@ -8,6 +8,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { signSandboxBackupToken } from "../bootstrap/sandboxBackup.ts";
+import { buildBootPhaseProbeArgv, decodeSandboxBootPhase } from "../bootstrap/sandboxBootStatus.ts";
 import {
   buildServerAnswersProbeArgv,
   buildT3ConnectGrantArgv,
@@ -236,6 +237,15 @@ export const layerProvisioner = (options: {
         const found = yield* provide(client.find(input.environmentId));
         if (found?.status !== "running") return;
         yield* provide(found.sandbox.resetSandboxIdleTimer());
+      }),
+      probeBootPhase: Effect.fn("DaytonaSandboxProvisioner.probeBootPhase")(function* (input) {
+        const found = yield* provide(client.find(input.environmentId));
+        if (found?.status !== "running") return null;
+        const result = yield* provide(
+          found.sandbox.exec(buildBootPhaseProbeArgv(), { timeout: Duration.seconds(5) }),
+        ).pipe(Effect.option);
+        if (result._tag === "None" || result.value.exitCode !== 0) return null;
+        return decodeSandboxBootPhase(result.value.stdout);
       }),
     }),
   );

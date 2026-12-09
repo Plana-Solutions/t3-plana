@@ -7101,6 +7101,7 @@
   "92ec6fee3f2afee1": "マシンを追加または拒否する前に T3 Connect にサインインしてください。",
   "4ab74e5b04bcbbdb": "リレーのデータを読み込む前に T3 Connect にサインインしてください。",
   "f50c2c167df8c59e": "T3 Connect のデータを読み込めませんでした。",
+  "2f265aafcdfec00f": "Could not register your workspace.",
   "6beaa38a87b0ae29": "Workspace took too long to start.",
   "3d04fa76db44a4c8": ["この接続には ", ["scope"], " が必要です。"],
   "849d98121b8e81c5": [["host"], " は接続されていません。"],

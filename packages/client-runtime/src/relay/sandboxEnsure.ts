@@ -4,26 +4,31 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { RelayConnectionRegistration } from "../connection/catalog.ts";
 import * as Connectivity from "../connection/connectivity.ts";
 import { mapManagedRelayError } from "../connection/errors.ts";
-import { ConnectionTransientError, type ConnectionAttemptError } from "../connection/model.ts";
+import {
+  ConnectionTransientError,
+  RelayConnectionTarget,
+  type ConnectionAttemptError,
+} from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
-import * as RelayEnvironmentDiscovery from "./discovery.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 
 export type SandboxEnsureState =
   | { readonly _tag: "idle" }
-  | { readonly _tag: "checking" }
-  | { readonly _tag: "starting"; readonly environmentId?: EnvironmentId }
-  | { readonly _tag: "ready"; readonly environmentId: EnvironmentId }
+  | { readonly _tag: "provisioning"; readonly environmentId?: EnvironmentId }
+  | { readonly _tag: "registered"; readonly environmentId: EnvironmentId }
   | { readonly _tag: "unavailable" }
   | { readonly _tag: "failed"; readonly error: ConnectionAttemptError };
 
@@ -39,7 +44,7 @@ export class SandboxEnsure extends Context.Service<
 >()("@t3tools/client-runtime/relay/sandboxEnsure") {}
 
 const MAX_SANDBOX_STARTING_POLLS = 15;
-const MAX_DISCOVERY_FOLLOWUP_ATTEMPTS = 3;
+const SANDBOX_ENSURE_DEADLINE = "3 minutes";
 
 /** @public */
 export const make = Effect.fn("SandboxEnsure.make")(function* () {
@@ -47,7 +52,7 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
   const session = yield* ClientCapabilities.CloudSession;
   const connectivity = yield* Connectivity.Connectivity;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
-  const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const scope = yield* Effect.scope;
 
   const state = yield* SubscriptionRef.make<SandboxEnsureState>(IDLE_SANDBOX_ENSURE_STATE);
@@ -89,23 +94,30 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
     return yield* relay.ensureSandbox({ clerkToken }).pipe(Effect.mapError(mapManagedRelayError));
   });
 
-  const refreshDiscoveryForSandbox = Effect.fn("SandboxEnsure.refreshDiscoveryForSandbox")(
-    function* (generation: number, environmentId: EnvironmentId) {
-      for (let attempt = 0; attempt <= MAX_DISCOVERY_FOLLOWUP_ATTEMPTS; attempt += 1) {
-        if (attempt > 0) {
-          yield* Effect.sleep("2 seconds");
-        }
-        yield* waitWhileOffline;
-        if (!(yield* isCurrentGeneration(generation))) return;
-        yield* discovery.refresh;
-        if (!(yield* isCurrentGeneration(generation))) return;
-        const listed = (yield* SubscriptionRef.get(discovery.state)).environments.has(
-          environmentId,
-        );
-        if (listed) return;
-      }
-    },
-  );
+  const registerSandbox = Effect.fn("SandboxEnsure.registerSandbox")(function* (
+    environmentId: EnvironmentId,
+    relayGeneration: number,
+  ) {
+    const existing = yield* SubscriptionRef.get(registry.entries);
+    if (existing.has(environmentId)) return;
+    yield* registry
+      .register(
+        new RelayConnectionRegistration({
+          target: new RelayConnectionTarget({ environmentId, label: environmentId }),
+        }),
+        { adopt: relayGeneration },
+      )
+      .pipe(
+        Effect.mapError(
+          () =>
+            new ConnectionTransientError({
+              reason: "sandbox-waking",
+              hop: "relay",
+              ...translatableDetail(msg("Could not register your workspace.")),
+            }),
+        ),
+      );
+  });
 
   const runEnsure = (force: boolean) =>
     ensureLock.withPermits(1)(
@@ -113,13 +125,13 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
         yield* Ref.set(hasEnsured, true);
         if (!force) {
           const current = yield* SubscriptionRef.get(state);
-          if (current._tag === "ready" || current._tag === "unavailable") {
+          if (current._tag === "registered" || current._tag === "unavailable") {
             return;
           }
         }
 
         const generation = yield* Ref.get(accountGeneration);
-        const execute = Effect.gen(function* () {
+        const executeBody = Effect.gen(function* () {
           yield* waitWhileOffline;
           if (!(yield* isCurrentGeneration(generation))) return;
 
@@ -134,7 +146,8 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
             return yield* failure;
           }
 
-          if (!(yield* setStateIfCurrent(generation, { _tag: "checking" }))) return;
+          const relayGeneration = yield* registry.relayGeneration;
+          if (!(yield* setStateIfCurrent(generation, { _tag: "provisioning" }))) return;
 
           let result = yield* ensureOnce(generation).pipe(
             Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 2 }),
@@ -145,7 +158,7 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
           while (result.status === "starting") {
             if (
               !(yield* setStateIfCurrent(generation, {
-                _tag: "starting",
+                _tag: "provisioning",
                 environmentId: result.environmentId,
               }))
             ) {
@@ -174,16 +187,27 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
             return;
           }
 
-          if (
-            !(yield* setStateIfCurrent(generation, {
-              _tag: "ready",
-              environmentId: result.environmentId,
-            }))
-          ) {
-            return;
-          }
-          yield* refreshDiscoveryForSandbox(generation, result.environmentId);
-        }).pipe(
+          if (!(yield* isCurrentGeneration(generation))) return;
+          yield* registerSandbox(result.environmentId, relayGeneration);
+          yield* setStateIfCurrent(generation, {
+            _tag: "registered",
+            environmentId: result.environmentId,
+          });
+        });
+
+        const execute = executeBody.pipe(
+          Effect.timeoutOption(SANDBOX_ENSURE_DEADLINE),
+          Effect.flatMap((completed) =>
+            Option.isSome(completed)
+              ? Effect.void
+              : Effect.fail(
+                  new ConnectionTransientError({
+                    reason: "sandbox-waking",
+                    hop: "relay",
+                    ...translatableDetail(msg("Workspace took too long to start.")),
+                  }),
+                ),
+          ),
           Effect.catch((error) =>
             Effect.gen(function* () {
               if (error._tag === "ConnectionBlockedError" && error.reason === "authentication") {

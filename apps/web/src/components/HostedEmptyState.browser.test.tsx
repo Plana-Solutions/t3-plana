@@ -153,7 +153,7 @@ describe("HostedEmptyState", () => {
     resetHostedEmptyStateMocks();
     mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
     appAtomRegistry.set(sandboxStateAtom, {
-      _tag: "starting",
+      _tag: "provisioning",
       environmentId: EnvironmentId.make("sandbox-1"),
     });
 
@@ -161,6 +161,19 @@ describe("HostedEmptyState", () => {
 
     await expect.element(page.getByText("Preparing your workspace")).toBeVisible();
     await expect.element(page.getByText("Waking your workspace…")).toBeVisible();
+  });
+
+  it("shows opening workspace card when sandbox is registered", async () => {
+    resetHostedEmptyStateMocks();
+    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
+    appAtomRegistry.set(sandboxStateAtom, {
+      _tag: "registered",
+      environmentId: EnvironmentId.make("sandbox-1"),
+    });
+
+    await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
+
+    await expect.element(page.getByText("Opening your workspace…")).toBeVisible();
   });
 
   it("shows failed card with working Retry button when sandbox ensure fails", async () => {
@@ -219,7 +232,7 @@ describe("HostedEmptyState", () => {
     resetHostedEmptyStateMocks();
     mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: null });
     appAtomRegistry.set(sandboxStateAtom, {
-      _tag: "starting",
+      _tag: "provisioning",
       environmentId: EnvironmentId.make("sandbox-1"),
     });
 

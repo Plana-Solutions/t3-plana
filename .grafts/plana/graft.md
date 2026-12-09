@@ -82,8 +82,11 @@ directory with `vp test run <file>`.
   plana is unpublished, then adopts it once published"), `apps/web/src/themeBoot.test.ts` ("falls
   back cleanly when plana is not cached locally and paints it when cached as an environment theme"),
   `apps/web/src/hooks/useSettings.test.ts`.
-- **Policy hides surfaces; the shell alone hides nothing.** Command palette rows, thread actions
-  and keyboard shortcuts for hidden surfaces are dropped, submenus included.
+- **Policy hides surfaces; the shell alone hides nothing.** Command palette rows, thread actions,
+  keyboard shortcuts, account profile pages (`connect`, `t3Chat`, `mobileClients`), and
+  `ConnectOnboardingDialog` for hidden surfaces are dropped, submenus included; `STARTING_ORG_POLICY`
+  hides upstream Connect/Chat/Mobile surfaces and allow-lists Plana Settings sections, while Plana
+  builds stamp `STARTING_ORG_POLICY.ui.appName` and `logoUrl` into `index.html`.
   `apps/web/src/components/CommandPalette.logic.test.ts`,
   `apps/web/src/components/threadActionMenu.logic.test.ts`, `apps/web/src/state/server.test.ts`,
   `apps/web/src/uiSurfaces.logic.test.ts`.
@@ -215,6 +218,16 @@ directory with `vp test run <file>`.
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("knows an account's
   sandbox by its name, without waking it").
+- **Sandbox boot reports typed phases and never stalls or reboots mid-restore.** `SandboxEnsure`
+  registers linked sandboxes directly into `EnvironmentRegistry` under a service-level deadline
+  with an exhaustive UI projection (`idle | provisioning | registered | unavailable | failed`),
+  while `t3 sandbox-boot` replaces bash retry loops with bounded Effect retries and atomic
+  `SandboxBootPhase` writes (`restoring | starting | serving | failed`) probed by `SandboxWake`
+  so active restores extend the wait budget and fatal restore errors surface immediately.
+  `packages/client-runtime/src/relay/sandboxEnsure.test.ts`,
+  `apps/web/src/components/HostedEmptyState.browser.test.tsx`,
+  `apps/server/src/cli/sandboxBoot.test.ts`,
+  `infra/relay/src/environments/SandboxWake.test.ts`.
 - **One sandbox per account, by name.** The wake Worker gets the account's sandbox with
   Daytona's `getOrCreate`, named after its environment id, so concurrent first-time ensures make
   one sandbox. A restart looks up the existing sandbox with `find` (never creating an unlinked one),

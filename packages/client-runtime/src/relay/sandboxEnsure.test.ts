@@ -11,47 +11,35 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
+import type { ConnectionCatalogEntry, ConnectionRegistration } from "../connection/catalog.ts";
 import * as Connectivity from "../connection/connectivity.ts";
 import { ConnectionBlockedError, type NetworkStatus } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
-import * as RelayEnvironmentDiscovery from "./discovery.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as SandboxEnsure from "./sandboxEnsure.ts";
 
 const SANDBOX_ENV_ID = EnvironmentId.make("sandbox-env-1");
 
-const makeSandboxRecord = (environmentId: EnvironmentId) => ({
-  environment: {
-    environmentId,
-    label: "Sandbox",
-    endpoint: {
-      httpBaseUrl: "https://sandbox.example.test",
-      wsBaseUrl: "wss://sandbox.example.test",
-      providerKind: "cloudflare_tunnel" as const,
-    },
-    linkedAt: "2026-06-01T00:00:00.000Z",
-  },
-  availability: "online" as const,
-  status: Option.none(),
-  error: Option.none(),
-});
-
 const makeHarness = Effect.fn("SandboxEnsureTest.makeHarness")(function* (
   ensureHandler: (
     callIndex: number,
   ) => Effect.Effect<SandboxEnsureResult, ManagedRelay.ManagedRelayClientError>,
-  options: {
-    readonly listSandboxOnRefreshAttempt?: number;
-  } = {},
 ) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const clerkToken = yield* Ref.make<string | null>("clerk-token-1");
   const ensureCalls = yield* Ref.make(0);
-  const discoveryRefreshCalls = yield* Ref.make(0);
-  const discoveryState = yield* SubscriptionRef.make(
-    RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
-  );
+  const relayGeneration = yield* Ref.make(7);
+  const registryEntries = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+  >(new Map());
+  const registeredCalls = yield* Ref.make<
+    ReadonlyArray<{
+      readonly registration: ConnectionRegistration;
+      readonly adopt: number | undefined;
+    }>
+  >([]);
   const wakeups = yield* SubscriptionRef.make<{
     readonly sequence: number;
     readonly reason: ConnectionWakeups.ConnectionWakeup;
@@ -59,8 +47,6 @@ const makeHarness = Effect.fn("SandboxEnsureTest.makeHarness")(function* (
     sequence: 0,
     reason: "application-active",
   });
-
-  const listOnAttempt = options.listSandboxOnRefreshAttempt ?? 1;
 
   const client = ManagedRelay.ManagedRelayClient.of({
     relayUrl: "https://relay.example.test",
@@ -86,18 +72,15 @@ const makeHarness = Effect.fn("SandboxEnsureTest.makeHarness")(function* (
     resetTokenCache: Effect.void,
   });
 
-  const discovery = RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
-    state: discoveryState,
-    refresh: Effect.gen(function* () {
-      const attempt = yield* Ref.updateAndGet(discoveryRefreshCalls, (count) => count + 1);
-      if (attempt >= listOnAttempt) {
-        yield* SubscriptionRef.set(discoveryState, {
-          ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
-          listed: true,
-          environments: new Map([[SANDBOX_ENV_ID, makeSandboxRecord(SANDBOX_ENV_ID)]]),
-        });
-      }
-    }),
+  const registry = Layer.mock(EnvironmentRegistry.EnvironmentRegistry, {
+    entries: registryEntries,
+    networkStatus,
+    relayGeneration: Ref.get(relayGeneration),
+    register: (registration, options?) =>
+      Ref.update(registeredCalls, (calls) => [
+        ...calls,
+        { registration, adopt: options?.adopt },
+      ]).pipe(Effect.as(true)),
   });
 
   const session = ClientCapabilities.CloudSession.of({
@@ -132,7 +115,7 @@ const makeHarness = Effect.fn("SandboxEnsureTest.makeHarness")(function* (
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(ManagedRelay.ManagedRelayClient, client),
-        Layer.succeed(RelayEnvironmentDiscovery.RelayEnvironmentDiscovery, discovery),
+        registry,
         Layer.succeed(ClientCapabilities.CloudSession, session),
         Layer.succeed(Connectivity.Connectivity, connectivity),
         Layer.succeed(ConnectionWakeups.ConnectionWakeups, connectionWakeups),
@@ -151,7 +134,7 @@ const makeHarness = Effect.fn("SandboxEnsureTest.makeHarness")(function* (
     networkStatus,
     clerkToken,
     ensureCalls,
-    discoveryRefreshCalls,
+    registeredCalls,
     emitWakeup,
   };
 });
@@ -166,48 +149,73 @@ const waitForState = (
   );
 
 describe("SandboxEnsure", () => {
-  it.effect("polls while starting with backoff and refreshes discovery when ready", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness(
-        (call) =>
+  it.effect(
+    "polls while starting with backoff and registers directly into EnvironmentRegistry",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness((call) =>
           Effect.succeed(
             call < 3
               ? { status: "starting", environmentId: SANDBOX_ENV_ID }
               : { status: "ready", environmentId: SANDBOX_ENV_ID },
           ),
-        { listSandboxOnRefreshAttempt: 2 },
-      );
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* SandboxEnsure.SandboxEnsure;
+          const fiber = yield* Effect.forkChild(service.ensure);
+
+          yield* waitForState(service.state, "provisioning");
+          yield* Effect.yieldNow;
+          expect(yield* SubscriptionRef.get(service.state)).toEqual({
+            _tag: "provisioning",
+            environmentId: SANDBOX_ENV_ID,
+          });
+
+          // Poll 1 sleeps 4s, poll 2 sleeps 8s.
+          yield* TestClock.adjust("4 seconds");
+          expect(yield* SubscriptionRef.get(service.state)).toEqual({
+            _tag: "provisioning",
+            environmentId: SANDBOX_ENV_ID,
+          });
+
+          yield* TestClock.adjust("8 seconds");
+          yield* Fiber.join(fiber);
+
+          expect(yield* SubscriptionRef.get(service.state)).toEqual({
+            _tag: "registered",
+            environmentId: SANDBOX_ENV_ID,
+          });
+          expect(yield* Ref.get(harness.ensureCalls)).toBe(3);
+          const registered = yield* Ref.get(harness.registeredCalls);
+          expect(registered).toHaveLength(1);
+          expect(registered[0]?.adopt).toBe(7);
+          expect(registered[0]?.registration._tag).toBe("RelayConnectionRegistration");
+          if (registered[0]?.registration._tag === "RelayConnectionRegistration") {
+            expect(registered[0].registration.target.environmentId).toBe(SANDBOX_ENV_ID);
+          }
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect("fails with timeout when the service-level deadline expires on a hung ensure", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(() => Effect.never);
 
       yield* Effect.gen(function* () {
         const service = yield* SandboxEnsure.SandboxEnsure;
         const fiber = yield* Effect.forkChild(service.ensure);
 
-        yield* waitForState(service.state, "starting");
-        expect(yield* SubscriptionRef.get(service.state)).toEqual({
-          _tag: "starting",
-          environmentId: SANDBOX_ENV_ID,
-        });
-
-        // Poll 1 sleeps 4s, poll 2 sleeps 8s.
-        yield* TestClock.adjust("4 seconds");
-        expect(yield* SubscriptionRef.get(service.state)).toEqual({
-          _tag: "starting",
-          environmentId: SANDBOX_ENV_ID,
-        });
-
-        yield* TestClock.adjust("8 seconds");
-        expect(yield* SubscriptionRef.get(service.state)).toEqual({
-          _tag: "ready",
-          environmentId: SANDBOX_ENV_ID,
-        });
-        expect(yield* Ref.get(harness.discoveryRefreshCalls)).toBe(1);
-
-        // Sandbox wasn't listed on refresh 1; bounded follow-up runs after 2s.
-        yield* TestClock.adjust("2 seconds");
+        yield* waitForState(service.state, "provisioning");
+        yield* TestClock.adjust("3 minutes");
         yield* Fiber.join(fiber);
 
-        expect(yield* Ref.get(harness.ensureCalls)).toBe(3);
-        expect(yield* Ref.get(harness.discoveryRefreshCalls)).toBe(2);
+        const finalState = yield* SubscriptionRef.get(service.state);
+        expect(finalState._tag).toBe("failed");
+        if (finalState._tag === "failed") {
+          expect(finalState.error._tag).toBe("ConnectionTransientError");
+        }
+        expect(yield* Ref.get(harness.registeredCalls)).toHaveLength(0);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -258,7 +266,7 @@ describe("SandboxEnsure", () => {
         yield* Deferred.await(firstCallStarted);
         yield* Effect.yieldNow;
         expect(yield* SubscriptionRef.get(service.state)).toEqual({
-          _tag: "starting",
+          _tag: "provisioning",
           environmentId: SANDBOX_ENV_ID,
         });
 
@@ -270,6 +278,7 @@ describe("SandboxEnsure", () => {
 
         expect(yield* SubscriptionRef.get(service.state)).toEqual({ _tag: "idle" });
         expect(yield* Ref.get(harness.ensureCalls)).toBe(1);
+        expect(yield* Ref.get(harness.registeredCalls)).toHaveLength(0);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -283,7 +292,7 @@ describe("SandboxEnsure", () => {
         yield* service.ensure;
 
         expect(yield* SubscriptionRef.get(service.state)).toEqual({ _tag: "unavailable" });
-        expect(yield* Ref.get(harness.discoveryRefreshCalls)).toBe(0);
+        expect(yield* Ref.get(harness.registeredCalls)).toHaveLength(0);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -312,7 +321,7 @@ describe("SandboxEnsure", () => {
         const firstFiber = yield* Effect.forkChild(service.ensure);
 
         // Initial call + 2 retries spaced by 2s.
-        yield* waitForState(service.state, "checking");
+        yield* waitForState(service.state, "provisioning");
         yield* TestClock.adjust("2 seconds");
         yield* TestClock.adjust("2 seconds");
         yield* Fiber.join(firstFiber);
@@ -325,10 +334,10 @@ describe("SandboxEnsure", () => {
         yield* service.retry;
 
         expect(yield* SubscriptionRef.get(service.state)).toEqual({
-          _tag: "ready",
+          _tag: "registered",
           environmentId: SANDBOX_ENV_ID,
         });
-        expect(yield* Ref.get(harness.discoveryRefreshCalls)).toBe(1);
+        expect(yield* Ref.get(harness.registeredCalls)).toHaveLength(1);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -347,9 +356,10 @@ describe("SandboxEnsure", () => {
         const service = yield* SandboxEnsure.SandboxEnsure;
         const fiber = yield* Effect.forkChild(service.ensure);
 
-        yield* waitForState(service.state, "starting");
+        yield* waitForState(service.state, "provisioning");
+        yield* Effect.yieldNow;
         expect(yield* SubscriptionRef.get(service.state)).toEqual({
-          _tag: "starting",
+          _tag: "provisioning",
           environmentId: SANDBOX_ENV_ID,
         });
 
@@ -364,9 +374,10 @@ describe("SandboxEnsure", () => {
 
         expect(yield* Ref.get(harness.ensureCalls)).toBe(2);
         expect(yield* SubscriptionRef.get(service.state)).toEqual({
-          _tag: "ready",
+          _tag: "registered",
           environmentId: SANDBOX_ENV_ID,
         });
+        expect(yield* Ref.get(harness.registeredCalls)).toHaveLength(1);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

@@ -4,6 +4,8 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import {
   EnvironmentWakeRpcs,
   type EnvironmentWakeTarget,
+  type SandboxAccountRequest,
+  type SandboxBootPhase,
   SandboxEnsureRpcError,
   type SandboxDeleteRequest,
   type SandboxEnsureErrorReason,
@@ -73,6 +75,10 @@ export class SandboxProvisioner extends Context.Service<
     readonly restart: (input: SandboxTarget) => Effect.Effect<void, Error>;
     /** Restarts the idle clock of the account's sandbox while it runs. One that doesn't run is left alone. */
     readonly keepAwake: (input: SandboxTarget) => Effect.Effect<void, Error>;
+    /** Reads the sandbox's typed boot phase without waking it, or `null` if unavailable. */
+    readonly probeBootPhase?: (
+      input: SandboxTarget,
+    ) => Effect.Effect<SandboxBootPhase | null, Error>;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/SandboxProvisioner") {}
 
@@ -190,6 +196,17 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         yield* provisioner.value
           .keepAwake(target)
           .pipe(Effect.catch(failedFor(target.environmentId, "keep_awake_failed")));
+      }),
+      probeBootPhase: Effect.fn("SandboxWakeWorker.probeBootPhase")(function* (
+        request: SandboxAccountRequest,
+      ) {
+        if (Option.isNone(provisioner) || provisioner.value.probeBootPhase === undefined) {
+          return null;
+        }
+        const target = targetFor(request.userId);
+        return yield* provisioner.value
+          .probeBootPhase(target)
+          .pipe(Effect.orElseSucceed(() => null));
       }),
       retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
         target: EnvironmentWakeTarget,

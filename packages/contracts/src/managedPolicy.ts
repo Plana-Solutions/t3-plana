@@ -92,6 +92,9 @@ export const UiSurface = Schema.Literals([
   "workspaceDetails",
   "projectFilter",
   "settledShelf",
+  "connect",
+  "t3Chat",
+  "mobileClients",
 ]);
 export type UiSurface = typeof UiSurface.Type;
 

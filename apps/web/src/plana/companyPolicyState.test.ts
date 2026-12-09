@@ -100,14 +100,17 @@ describe("PolicyControlPlaneClient", () => {
           const url =
             typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
           if (new URL(url).pathname.endsWith("/policy") && init.method === "PUT") {
-            return Response.json({
-              orgId: baseConn.orgId,
-              version: 5,
-              etag: '"v5"',
-              document,
-              updatedBy: "admin",
-              updatedAt: "2026-01-01",
-            });
+            return Response.json(
+              {
+                orgId: baseConn.orgId,
+                version: 5,
+                etag: '"v5"',
+                document,
+                updatedBy: "admin",
+                updatedAt: "2026-01-01",
+              },
+              { headers: { etag: '"v5"', "x-policy-version": "5" } },
+            );
           }
           return new Response("audit unavailable", { status: 503 });
         };

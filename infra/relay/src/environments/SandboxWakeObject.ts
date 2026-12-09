@@ -23,17 +23,26 @@ export class SandboxWakeObject extends Cloudflare.DurableObject<
       orgId: string,
       linkGrant: string,
     ) => Call<SandboxWake.SandboxUnlinkedEnsureResult>;
+    readonly getSelectedOrgId: () => Call<string | null>;
     readonly clear: () => Call<void>;
   }
 >()("SandboxWakeObject") {}
 
 const RESTART_ATTEMPTED_AT_KEY = "restartAttemptedAt";
+const SELECTED_ORG_ID_KEY = "selectedOrgId";
 
 export const layer = SandboxWakeObject.make(
   Effect.gen(function* () {
     const state = yield* Cloudflare.DurableObjectState;
     const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
     return Effect.sync(() => {
+      const getSelectedOrgId = () =>
+        state.storage
+          .get<string>(SELECTED_ORG_ID_KEY)
+          .pipe(
+            Effect.map((value) => (typeof value === "string" && value.length > 0 ? value : null)),
+          );
+
       // Deploy may build this object without the binding (`RELAY_SANDBOX_WAKE_STACK` unset);
       // return safe no-op/unavailable handlers rather than throwing during DO construction.
       if (Option.isNone(binding)) {
@@ -45,6 +54,7 @@ export const layer = SandboxWakeObject.make(
             }),
           ensureUnlinked: () =>
             Effect.succeed<SandboxWake.SandboxUnlinkedEnsureResult>({ status: "unavailable" }),
+          getSelectedOrgId,
           clear: () => state.storage.deleteAll(),
         };
       }
@@ -83,12 +93,14 @@ export const layer = SandboxWakeObject.make(
             }),
           ),
         ensureUnlinked: (userId: string, orgId: string, linkGrant: string) =>
-          waker.ensureUnlinked(userId, orgId, linkGrant).pipe(
+          state.storage.put(SELECTED_ORG_ID_KEY, orgId).pipe(
+            Effect.andThen(waker.ensureUnlinked(userId, orgId, linkGrant)),
             Effect.withSpan("relay.sandbox_wake.ensure_unlinked", {
               root: true,
               attributes: { "relay.user_id": userId, "relay.org_id": orgId },
             }),
           ),
+        getSelectedOrgId,
         clear: () =>
           waker
             .clear()

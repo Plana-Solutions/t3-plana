@@ -123,7 +123,9 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
+  const manualPairingAllowed = isManualPairingAllowed();
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
+  const effectiveMode = !manualPairingAllowed ? "ssh" : savedBackendMode;
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
@@ -133,7 +135,7 @@ export function AddEnvironmentDialog({
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
-  const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
+  const isSshDiscoveryActive = desktopBridge !== undefined && open && effectiveMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
     isSshDiscoveryActive ? desktopSshHostsStateAtom : null,
     useMessages(),
@@ -208,7 +210,7 @@ export function AddEnvironmentDialog({
   };
 
   const handleAddSavedBackend = async () => {
-    if (savedBackendMode === "ssh") {
+    if (effectiveMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
         target = parseManualDesktopSshTarget({
@@ -386,7 +388,7 @@ export function AddEnvironmentDialog({
     readonly description: string;
     readonly icon?: ReactNode;
   }) => {
-    const selected = savedBackendMode === input.mode;
+    const selected = effectiveMode === input.mode;
     return (
       <button
         type="button"
@@ -657,11 +659,9 @@ export function AddEnvironmentDialog({
     </div>
   );
 
-  const manualPairingAllowed = isManualPairingAllowed();
   if (!manualPairingAllowed && !desktopBridge) {
     return null;
   }
-  const effectiveMode = !manualPairingAllowed ? "ssh" : savedBackendMode;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>

@@ -15,7 +15,6 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -219,74 +218,94 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
           })
           .pipe(Effect.ignore);
 
-  const litestreamHandle =
-    backupTarget === undefined
-      ? undefined
-      : yield* deps.startLongLived({
+  // Scoped supervision ensures every spawned child is stopped on readiness failure, crash, or shutdown.
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      let shuttingDown = false;
+      let currentLitestream:
+        | { readonly stop: Effect.Effect<void>; readonly exited: Effect.Effect<number> }
+        | undefined;
+
+      if (backupTarget !== undefined) {
+        yield* Effect.addFinalizer(() =>
+          Effect.suspend(() => {
+            shuttingDown = true;
+            return currentLitestream === undefined
+              ? Effect.void
+              : currentLitestream.stop.pipe(Effect.ignore);
+          }),
+        );
+        const startLitestream = deps.startLongLived({
           command: "litestream",
           args: ["replicate", dbPath, replicaUrl(backupTarget)],
           env: r2Env(config),
         });
+        const initialLitestream = yield* startLitestream;
+        currentLitestream = initialLitestream;
+        // Supervise Litestream so unexpected exits restart replication instead of silently dropping backups.
+        yield* Effect.gen(function* () {
+          let handle = initialLitestream;
+          for (;;) {
+            const exitCode = yield* handle.exited;
+            if (shuttingDown) break;
+            yield* Effect.logWarning("Litestream replication exited; restarting.", { exitCode });
+            yield* Effect.sleep("2 seconds");
+            if (shuttingDown) break;
+            handle = yield* startLitestream;
+            currentLitestream = handle;
+          }
+        }).pipe(Effect.ignoreCause, Effect.forkScoped);
+      }
 
-  const serverHandle = yield* deps.startLongLived({
-    command: "t3",
-    args: config.serverArgs,
-  });
+      const serverHandle = yield* deps.startLongLived({
+        command: "t3",
+        args: config.serverArgs,
+      });
+      yield* Effect.addFinalizer(() => serverHandle.stop.pipe(Effect.ignore));
 
-  const syncFiber =
-    backupTarget === undefined
-      ? undefined
-      : yield* Effect.sleep("60 seconds").pipe(
+      if (backupTarget !== undefined) {
+        yield* Effect.sleep("60 seconds").pipe(
           Effect.andThen(syncFiles),
           Effect.forever,
-          Effect.forkChild,
+          Effect.forkScoped,
         );
+        yield* Effect.addFinalizer(() => syncFiles.pipe(Effect.ignore));
+      }
 
-  const readyCheck = yield* deps.probeServerReady(config.serverPort).pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced("250 millis"),
-      until: (ready) => ready,
-    }),
-    Effect.timeoutOption(SERVER_READY_TIMEOUT),
-    Effect.raceFirst(
-      serverHandle.exited.pipe(
-        Effect.flatMap((code) =>
-          Effect.fail(
-            new SandboxBootStepError({
-              reason: "server_crashed",
-              detail: `t3 exited with code ${code} before serving`,
-            }),
+      const readyCheck = yield* deps.probeServerReady(config.serverPort).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("250 millis"),
+          until: (ready) => ready,
+        }),
+        Effect.timeoutOption(SERVER_READY_TIMEOUT),
+        Effect.raceFirst(
+          serverHandle.exited.pipe(
+            Effect.flatMap((code) =>
+              Effect.fail(
+                new SandboxBootStepError({
+                  reason: "server_crashed",
+                  detail: `t3 exited with code ${code} before serving`,
+                }),
+              ),
+            ),
           ),
         ),
-      ),
-    ),
-    Effect.tapError((error) =>
-      reportPhase({
-        phase: "failed",
-        reason: error.reason,
-        detail: error.detail,
-      }),
-    ),
-  );
+        Effect.tapError((error) =>
+          reportPhase({
+            phase: "failed",
+            reason: error.reason,
+            detail: error.detail,
+          }),
+        ),
+      );
 
-  if (Option.isSome(readyCheck)) {
-    yield* reportPhase({ phase: "serving" });
-  }
+      if (Option.isSome(readyCheck)) {
+        yield* reportPhase({ phase: "serving" });
+      }
 
-  // Run until shutdown signal or server exit, then flush backups cleanly.
-  yield* Effect.raceFirst(deps.awaitShutdownSignal, serverHandle.exited.pipe(Effect.asVoid)).pipe(
-    Effect.ensuring(
-      Effect.gen(function* () {
-        yield* serverHandle.stop;
-        if (syncFiber !== undefined) {
-          yield* Fiber.interrupt(syncFiber);
-        }
-        yield* syncFiles;
-        if (litestreamHandle !== undefined) {
-          yield* litestreamHandle.stop;
-        }
-      }),
-    ),
+      // Run until shutdown signal or server exit; scope finalizers stop server, flush files, and stop Litestream.
+      yield* Effect.raceFirst(deps.awaitShutdownSignal, serverHandle.exited.pipe(Effect.asVoid));
+    }),
   );
 });
 

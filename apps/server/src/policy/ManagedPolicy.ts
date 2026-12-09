@@ -62,6 +62,8 @@ export interface ManagedPolicySnapshot {
 export interface LoadedPolicySource {
   readonly path: string;
   readonly document: ManagedPolicyDocument | undefined;
+  /** True when the remote source deferred reading because credentials are not yet available. */
+  readonly deferred?: boolean;
 }
 
 /**
@@ -344,15 +346,10 @@ export const layerFromSource = Layer.effect(
     const source = yield* PolicySource;
     const platform = yield* HostProcess.Platform;
 
-    const loadSnapshot = source.read.pipe(
-      Effect.flatMap(({ path, document }) =>
-        snapshotFromDocument(path, document).pipe(
-          Effect.provideService(HostProcess.Platform, platform),
-        ),
-      ),
+    const initialRead = yield* source.read;
+    const initial = yield* snapshotFromDocument(initialRead.path, initialRead.document).pipe(
+      Effect.provideService(HostProcess.Platform, platform),
     );
-
-    const initial = yield* loadSnapshot;
     if (initial.summary !== undefined) {
       yield* Effect.logInfo("Managed policy applies.", {
         path: initial.path,
@@ -385,16 +382,17 @@ export const layerFromSource = Layer.effect(
       }
       return out as Partial<ManagedPolicyLimits>;
     };
-    const startupBootOnlyLimits = extractBootOnlyLimits(initial.document?.limits);
-    const hasStartupBootOnlyLimits = Object.keys(startupBootOnlyLimits).length > 0;
-    const startupLimitsOnly: ManagedPolicyDocument | undefined = hasStartupBootOnlyLimits
-      ? {
-          schemaVersion: 1,
-          organization: initial.document!.organization,
-          limits: startupBootOnlyLimits as ManagedPolicyLimits,
-        }
-      : undefined;
-    const startupBootLimitsSignature = encodeUnknownJson(startupBootOnlyLimits);
+    let bootOnlyLimitsLocked = initialRead.deferred !== true;
+    let startupBootOnlyLimits = extractBootOnlyLimits(initial.document?.limits);
+    let startupLimitsOnly: ManagedPolicyDocument | undefined =
+      Object.keys(startupBootOnlyLimits).length > 0
+        ? {
+            schemaVersion: 1,
+            organization: initial.document!.organization,
+            limits: startupBootOnlyLimits as ManagedPolicyLimits,
+          }
+        : undefined;
+    let startupBootLimitsSignature = encodeUnknownJson(startupBootOnlyLimits);
     let lastWarnedBootLimitsSignature = startupBootLimitsSignature;
     const reloadLock = yield* Semaphore.make(1);
     const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
@@ -415,10 +413,23 @@ export const layerFromSource = Layer.effect(
     };
     const reload = reloadLock.withPermits(1)(
       Effect.gen(function* () {
-        const { path, document } = yield* source.read;
-        const incomingBootLimitsSignature = encodeUnknownJson(
-          extractBootOnlyLimits(document?.limits),
-        );
+        const { path, document, deferred } = yield* source.read;
+        const incomingBootOnlyLimits = extractBootOnlyLimits(document?.limits);
+        const incomingBootLimitsSignature = encodeUnknownJson(incomingBootOnlyLimits);
+        if (!bootOnlyLimitsLocked && deferred !== true) {
+          bootOnlyLimitsLocked = true;
+          startupBootOnlyLimits = incomingBootOnlyLimits;
+          startupLimitsOnly =
+            document !== undefined && Object.keys(startupBootOnlyLimits).length > 0
+              ? {
+                  schemaVersion: 1,
+                  organization: document.organization,
+                  limits: startupBootOnlyLimits as ManagedPolicyLimits,
+                }
+              : undefined;
+          startupBootLimitsSignature = incomingBootLimitsSignature;
+          lastWarnedBootLimitsSignature = incomingBootLimitsSignature;
+        }
         const bootLimitsChanged = incomingBootLimitsSignature !== startupBootLimitsSignature;
         if (bootLimitsChanged && incomingBootLimitsSignature !== lastWarnedBootLimitsSignature) {
           lastWarnedBootLimitsSignature = incomingBootLimitsSignature;

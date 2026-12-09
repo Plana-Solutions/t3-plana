@@ -186,7 +186,18 @@ export const layerProvisioner = (options: {
   }) {
     const resolvedOrgId = input.orgId ?? options.orgId;
     if (resolvedOrgId === undefined) {
-      return yield* new DaytonaSandboxOrgRequired({ environmentId: input.environmentId });
+      // Linked sandboxes already exist in Daytona and can be woken without re-specifying orgId.
+      const found = yield* provide(client.find(input.environmentId));
+      if (found === undefined) {
+        return yield* new DaytonaSandboxOrgRequired({ environmentId: input.environmentId });
+      }
+      if (found.status !== "running") {
+        yield* provide(found.sandbox.startSandbox()).pipe(
+          Effect.catchTags({ Conflict: () => Effect.void }),
+        );
+        return yield* provide(client.waitUntilRunning(found.sandbox.sandboxId));
+      }
+      return found.sandbox;
     }
     const orgEnv =
       resolveOrgEnv === undefined

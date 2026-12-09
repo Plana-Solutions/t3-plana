@@ -239,12 +239,18 @@ function ClerkCompanyPolicyEditButton(props: { readonly apiUrl: string }): React
       if (switched) {
         await clerk.setActive({ organization: organization.id });
       }
-      try {
-        return (await clerk.session?.getToken(resolveRelayClerkTokenOptions())) ?? null;
-      } finally {
+      const restorePreviousOrg = async () => {
         if (switched && previousOrgId !== null && clerk.session) {
           await clerk.setActive({ organization: previousOrgId }).catch(() => undefined);
         }
+      };
+      try {
+        const token = (await clerk.session?.getToken(resolveRelayClerkTokenOptions())) ?? null;
+        await restorePreviousOrg();
+        return token;
+      } catch (error) {
+        await restorePreviousOrg();
+        throw error;
       }
     },
   });

@@ -78,6 +78,7 @@ const layerWakeBinding = Layer.effect(
  */
 export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLayer")(function* (
   runtimeContext: Alchemy.BaseRuntimeContext,
+  wakeObjects: Effect.Success<typeof SandboxWakeObject.SandboxWakeObject>,
 ) {
   const stack = yield* Config.option(Config.NonEmptyString("RELAY_POLICY_STACK"));
   const signingKey = Option.filter(
@@ -105,14 +106,26 @@ export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLay
     RelayPolicyProxy.RelayPolicyProxy,
     Effect.gen(function* () {
       const httpClient = yield* HttpClient.HttpClient;
+      const clerkOrgResolver = RelayPolicyProxy.makeClerkOrgResolver({
+        clerkSecretKey: secretKey,
+        httpClient,
+      });
       return RelayPolicyProxy.makeLive({
         policySigningKey: signingKey.value,
         policyBaseUrl: "http://plana-policy/",
         policyClient,
-        resolveOrgId: RelayPolicyProxy.makeClerkOrgResolver({
-          clerkSecretKey: secretKey,
-          httpClient,
-        }),
+        resolveOrgId: (userId) =>
+          wakeObjects
+            .getByName(userId)
+            .getSelectedOrgId()
+            .pipe(
+              Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+              Effect.orElseSucceed(() => null),
+              Effect.filterOrElse(
+                (selected): selected is string => selected !== null,
+                () => clerkOrgResolver(userId),
+              ),
+            ),
       });
     }),
   ).pipe(Layer.provide(FetchHttpClient.layer));
@@ -133,7 +146,7 @@ type EnsureQueueServices = Effect.Services<ReturnType<typeof SandboxEnsureQueue.
 export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRuntimeContext) {
   const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
   const wakeObjects = yield* SandboxWakeObject.SandboxWakeObject;
-  const policyProxyLayer = yield* makePolicyProxyLayer(runtimeContext);
+  const policyProxyLayer = yield* makePolicyProxyLayer(runtimeContext, wakeObjects);
   if (Option.isNone(binding)) {
     return {
       layer: Layer.mergeAll(

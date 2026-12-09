@@ -37,11 +37,14 @@ export interface RemotePolicySourceOptions {
 export interface RemotePolicyReadResult {
   readonly path: string;
   readonly document: ManagedPolicyDocument | undefined;
+  /** True when the source deferred reading because dynamic credentials are not yet available. */
+  readonly deferred?: boolean;
 }
 
 type FetchOutcome =
   | { readonly _tag: "Loaded"; readonly document: ManagedPolicyDocument; readonly etag?: string }
   | { readonly _tag: "NotModified" }
+  | { readonly _tag: "Deferred" }
   | { readonly _tag: "NoPolicy" }
   | { readonly _tag: "Unreachable"; readonly reason: string; readonly cause?: unknown };
 
@@ -128,7 +131,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     if (options.resolveHeaders !== undefined) {
       const extraHeaders = yield* options.resolveHeaders();
       if (extraHeaders === null) {
-        return { _tag: "NoPolicy" };
+        return { _tag: "Deferred" };
       }
       for (const [name, value] of Object.entries(extraHeaders)) {
         req = HttpClientRequest.setHeader(req, name, value);
@@ -231,6 +234,13 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         }
         hasCompletedInitialRead = true;
         return { path: options.url, document: cachedDocument } satisfies RemotePolicyReadResult;
+      }
+      case "Deferred": {
+        return {
+          path: options.url,
+          document: cachedDocument,
+          deferred: !hasValidatedCache,
+        } satisfies RemotePolicyReadResult;
       }
       case "NoPolicy": {
         // After a valid policy has been loaded, treat mid-run 404 as unavailable so active

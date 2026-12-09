@@ -1,5 +1,5 @@
 import { ManagedPolicyDocument } from "@t3tools/contracts";
-import { orgPolicyPath } from "@t3tools/shared/planaPolicyApi";
+import { orgPolicyPath } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

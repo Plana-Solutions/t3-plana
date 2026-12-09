@@ -83,6 +83,21 @@ export const SandboxBootPhase = Schema.Union([
 ]);
 export type SandboxBootPhase = typeof SandboxBootPhase.Type;
 
+/**
+ * AWS container-credentials payload plus R2 bucket/endpoint/prefix returned by `SandboxBackupApi`
+ * and consumed by `t3 sandbox-boot` / Litestream.
+ */
+export const SandboxBackupCredentials = Schema.Struct({
+  AccessKeyId: TrimmedNonEmptyString,
+  SecretAccessKey: TrimmedNonEmptyString,
+  Token: TrimmedNonEmptyString,
+  Expiration: TrimmedNonEmptyString,
+  Bucket: TrimmedNonEmptyString,
+  Endpoint: TrimmedNonEmptyString,
+  Prefix: TrimmedNonEmptyString,
+});
+export type SandboxBackupCredentials = typeof SandboxBackupCredentials.Type;
+
 export class SandboxEnsureRpcError extends Schema.TaggedError<SandboxEnsureRpcError>()(
   "SandboxEnsureRpcError",
   {

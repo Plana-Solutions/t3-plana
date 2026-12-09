@@ -24,7 +24,7 @@ import {
   PolicyReadAccess,
   PolicyRequestErrors,
   PolicyUnauthorized,
-} from "@t3tools/shared/planaPolicyApi";
+} from "@t3tools/contracts";
 import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import type { ClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PolicyCrypto from "./crypto.ts";

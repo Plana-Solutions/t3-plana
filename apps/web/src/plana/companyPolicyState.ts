@@ -3,7 +3,7 @@ import {
   createRuntimeCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import { ManagedPolicyDocument } from "@t3tools/contracts";
-import { PolicyBadRequest, PolicyHttpApi } from "@t3tools/shared/planaPolicyApi";
+import { PolicyBadRequest, PolicyHttpApi } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

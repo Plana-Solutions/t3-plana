@@ -1,4 +1,4 @@
-import { CLERK_ORG_ADMIN_ROLE } from "@t3tools/shared/planaPolicyApi";
+import { CLERK_ORG_ADMIN_ROLE } from "@t3tools/contracts";
 import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";

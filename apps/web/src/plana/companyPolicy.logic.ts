@@ -12,7 +12,7 @@ import {
   validateManagedClientSettings,
   validateManagedServerSettings,
 } from "@t3tools/shared/managedPolicySettings";
-import type { AuditLogEntry } from "@t3tools/shared/planaPolicyApi";
+import type { AuditLogEntry } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";

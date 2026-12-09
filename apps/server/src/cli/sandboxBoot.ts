@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 
 import {
   SANDBOX_BOOT_STATUS_PATH,
+  SandboxBackupCredentials,
   SandboxBootPhase,
   type SandboxBootFailureReason,
 } from "@t3tools/contracts/sandbox";
@@ -22,13 +23,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 const encodeBootPhase = Schema.encodeSync(Schema.fromJsonString(SandboxBootPhase));
 
-const BackupTargetSchema = Schema.fromJsonString(
-  Schema.Struct({
-    Bucket: Schema.String.check(Schema.isNonEmpty()),
-    Endpoint: Schema.String.check(Schema.isNonEmpty()),
-    Prefix: Schema.String.check(Schema.isNonEmpty()),
-  }),
-);
+const BackupTargetSchema = Schema.fromJsonString(SandboxBackupCredentials);
 const decodeBackupTarget = Schema.decodeUnknownOption(BackupTargetSchema);
 
 export interface SandboxBackupTarget {

@@ -347,6 +347,63 @@ describe("SandboxWake.makeSandboxWaker", () => {
         expect(restarts).toBe(0);
       }),
   );
+
+  it.effect(
+    "does not reboot when backup restore is still actively heartbeating after the wait extension",
+    () =>
+      Effect.gen(function* () {
+        let restarts = 0;
+        const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
+          run: () => Effect.void,
+          ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
+          restart: () => Effect.sync(() => void (restarts += 1)),
+          serverAnswers: () => Effect.succeed(false),
+          probeBootPhase: () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((updatedAtMs) => ({ phase: "restoring" as const, updatedAtMs })),
+            ),
+          restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
+          background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
+        });
+
+        const wake = yield* Effect.forkChild(waker.awaitReady(TARGET, Duration.minutes(3)));
+        yield* TestClock.adjust(SandboxWake.SERVER_ANSWER_TIMEOUT);
+        yield* TestClock.adjust(Duration.seconds(60));
+        expect(yield* Fiber.join(wake)).toEqual({ status: "failed", reason: "timed_out" });
+        expect(restarts).toBe(0);
+      }),
+  );
+
+  it.effect("restarts the sandbox when boot phase reports server_crashed", () =>
+    Effect.gen(function* () {
+      let restarts = 0;
+      let serverUp = false;
+      const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
+        run: () => Effect.void,
+        ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
+        restart: () =>
+          Effect.sync(() => {
+            restarts += 1;
+            serverUp = true;
+          }),
+        serverAnswers: () => Effect.sync(() => serverUp),
+        probeBootPhase: () =>
+          Effect.succeed({
+            phase: "failed" as const,
+            reason: "server_crashed" as const,
+            detail: "t3 exited 1",
+            updatedAtMs: 0,
+          }),
+        restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
+        background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
+      });
+
+      const wake = yield* Effect.forkChild(waker.awaitReady(TARGET, LONG_WAIT));
+      yield* TestClock.adjust(SandboxWake.SERVER_ANSWER_TIMEOUT);
+      expect(yield* Fiber.join(wake)).toEqual({ status: "ready" });
+      expect(restarts).toBe(1);
+    }),
+  );
 });
 
 describe("SandboxWake.serverAnswers", () => {

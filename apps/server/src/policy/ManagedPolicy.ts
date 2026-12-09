@@ -62,8 +62,6 @@ export interface ManagedPolicySnapshot {
 export interface LoadedPolicySource {
   readonly path: string;
   readonly document: ManagedPolicyDocument | undefined;
-  /** True when the remote source deferred reading because credentials are not yet available. */
-  readonly deferred?: boolean;
 }
 
 /**
@@ -382,9 +380,10 @@ export const layerFromSource = Layer.effect(
       }
       return out as Partial<ManagedPolicyLimits>;
     };
-    let bootOnlyLimitsLocked = initialRead.deferred !== true;
-    let startupBootOnlyLimits = extractBootOnlyLimits(initial.document?.limits);
-    let startupLimitsOnly: ManagedPolicyDocument | undefined =
+    // Boot-only limits stay strictly tied to what startup actually enforced so we never advertise
+    // a late-arriving startup-only restriction (like `telemetry: false`) while services still run unmanaged.
+    const startupBootOnlyLimits = extractBootOnlyLimits(initial.document?.limits);
+    const startupLimitsOnly: ManagedPolicyDocument | undefined =
       Object.keys(startupBootOnlyLimits).length > 0
         ? {
             schemaVersion: 1,
@@ -392,7 +391,7 @@ export const layerFromSource = Layer.effect(
             limits: startupBootOnlyLimits as ManagedPolicyLimits,
           }
         : undefined;
-    let startupBootLimitsSignature = encodeUnknownJson(startupBootOnlyLimits);
+    const startupBootLimitsSignature = encodeUnknownJson(startupBootOnlyLimits);
     let lastWarnedBootLimitsSignature = startupBootLimitsSignature;
     const reloadLock = yield* Semaphore.make(1);
     const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
@@ -413,23 +412,9 @@ export const layerFromSource = Layer.effect(
     };
     const reload = reloadLock.withPermits(1)(
       Effect.gen(function* () {
-        const { path, document, deferred } = yield* source.read;
+        const { path, document } = yield* source.read;
         const incomingBootOnlyLimits = extractBootOnlyLimits(document?.limits);
         const incomingBootLimitsSignature = encodeUnknownJson(incomingBootOnlyLimits);
-        if (!bootOnlyLimitsLocked && deferred !== true) {
-          bootOnlyLimitsLocked = true;
-          startupBootOnlyLimits = incomingBootOnlyLimits;
-          startupLimitsOnly =
-            document !== undefined && Object.keys(startupBootOnlyLimits).length > 0
-              ? {
-                  schemaVersion: 1,
-                  organization: document.organization,
-                  limits: startupBootOnlyLimits as ManagedPolicyLimits,
-                }
-              : undefined;
-          startupBootLimitsSignature = incomingBootLimitsSignature;
-          lastWarnedBootLimitsSignature = incomingBootLimitsSignature;
-        }
         const bootLimitsChanged = incomingBootLimitsSignature !== startupBootLimitsSignature;
         if (bootLimitsChanged && incomingBootLimitsSignature !== lastWarnedBootLimitsSignature) {
           lastWarnedBootLimitsSignature = incomingBootLimitsSignature;

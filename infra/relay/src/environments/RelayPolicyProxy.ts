@@ -31,6 +31,7 @@ export class RelayPolicyProxy extends Context.Service<
       readonly userId: string;
       readonly ifNoneMatch?: string | undefined;
     }) => Effect.Effect<RelayHostPolicyResult, RelayPolicyProxyError>;
+    readonly invalidate: (userId: string) => Effect.Effect<void>;
   }
 >()("t3code-relay/environments/RelayPolicyProxy") {}
 
@@ -40,6 +41,7 @@ export const layerNoop = Layer.succeed(
     getForUser: Effect.fn("RelayPolicyProxy.getForUser")(() =>
       Effect.succeed({ _tag: "NotFound" as const }),
     ),
+    invalidate: Effect.fn("RelayPolicyProxy.invalidate")(() => Effect.void),
   }),
 );
 
@@ -140,17 +142,22 @@ export const makeLive = (options: {
         ...(etag === undefined ? {} : { etag }),
       };
     }),
+    invalidate: Effect.fn("RelayPolicyProxy.invalidate")((userId: string) =>
+      Effect.sync(() => {
+        orgCache.delete(userId);
+      }),
+    ),
   });
 };
 
-/** Resolves a Clerk user's active organization id via Clerk's Backend API. */
-export const makeClerkOrgResolver = (input: {
+/** Fetches all current Clerk organization ids for a user via Clerk's Backend API. */
+export const makeClerkOrgMembershipsResolver = (input: {
   readonly clerkSecretKey: string;
   readonly httpClient: HttpClient.HttpClient;
-}): ((userId: string) => Effect.Effect<string | null, RelayPolicyProxyError>) =>
-  Effect.fn("RelayPolicyProxy.resolveClerkOrgId")(function* (userId: string) {
+}): ((userId: string) => Effect.Effect<ReadonlyArray<string>, RelayPolicyProxyError>) =>
+  Effect.fn("RelayPolicyProxy.resolveClerkOrgMemberships")(function* (userId: string) {
     const request = HttpClientRequest.get(
-      `https://api.clerk.com/v1/users/${encodeURIComponent(userId)}/organization_memberships?limit=1`,
+      `https://api.clerk.com/v1/users/${encodeURIComponent(userId)}/organization_memberships?limit=100`,
     ).pipe(
       HttpClientRequest.setHeader("accept", "application/json"),
       HttpClientRequest.bearerToken(input.clerkSecretKey),
@@ -163,7 +170,7 @@ export const makeClerkOrgResolver = (input: {
             new RelayPolicyProxyError({ reason: "clerk org membership lookup failed", cause }),
         ),
       );
-    if (response.status === 404) return null;
+    if (response.status === 404) return [];
     if (response.status < 200 || response.status >= 300) {
       return yield* new RelayPolicyProxyError({
         reason: `clerk org membership lookup returned HTTP ${response.status}`,
@@ -176,6 +183,18 @@ export const makeClerkOrgResolver = (input: {
       ),
     );
     const decoded = decodeClerkOrgMemberships(text);
-    if (Exit.isFailure(decoded)) return null;
-    return decoded.value.data[0]?.organization.id ?? null;
+    if (Exit.isFailure(decoded)) return [];
+    return decoded.value.data.map((entry) => entry.organization.id);
   });
+
+/** Resolves a Clerk user's active organization id via Clerk's Backend API. */
+export const makeClerkOrgResolver = (input: {
+  readonly clerkSecretKey: string;
+  readonly httpClient: HttpClient.HttpClient;
+}): ((userId: string) => Effect.Effect<string | null, RelayPolicyProxyError>) => {
+  const resolveMemberships = makeClerkOrgMembershipsResolver(input);
+  return Effect.fn("RelayPolicyProxy.resolveClerkOrgId")(function* (userId: string) {
+    const memberships = yield* resolveMemberships(userId);
+    return memberships[0] ?? null;
+  });
+};

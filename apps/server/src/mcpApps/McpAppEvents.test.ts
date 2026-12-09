@@ -5,12 +5,15 @@ import {
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -391,5 +394,102 @@ describe("McpAppEvents", () => {
       // Only attempted once; marked unsupported for this server fingerprint.
       assert.equal(calls, 1);
     }),
+  );
+
+  it.effect(
+    "Layer 2 consumes an open SSE subscribe reply without waiting for EOF and times out stalled bodies",
+    () =>
+      Effect.gen(function* () {
+        const fakePages = yield* makeFakeMcpAppPages();
+        const fakeSettings = yield* makeFakeServerSettings();
+        let attempt = 0;
+        let capturedSecret = "";
+
+        const http = HttpClient.make((request) =>
+          Effect.sync(() => {
+            attempt += 1;
+            const rawBody =
+              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+            const parsedBody = rawBody.length > 0 ? JSON.parse(rawBody) : {};
+
+            if (attempt === 1) {
+              // Stalled body after headers: never emits data or closes.
+              const stalledStream = new ReadableStream<Uint8Array>({
+                start() {},
+              });
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(stalledStream, {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                }),
+              );
+            }
+
+            capturedSecret = parsedBody.params?.delivery?.secret ?? "";
+            // Open SSE stream: emits JSON-RPC reply then stays open indefinitely.
+            const sseStream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                const payload = JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: parsedBody.id,
+                  result: { subscriptionId: "sub_sse" },
+                });
+                controller.enqueue(new TextEncoder().encode(`data: ${payload}\n\n`));
+              },
+            });
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(sseStream, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" },
+              }),
+            );
+          }),
+        );
+
+        const events = yield* makeMcpAppEvents({
+          resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
+        }).pipe(
+          Effect.provideService(McpAppPages, fakePages.service),
+          Effect.provideService(ServerSettingsService, fakeSettings.service),
+          Effect.provideService(HttpClient.HttpClient, http),
+        );
+
+        // First sync hits stalled body -> times out after 15s and releases syncLock cleanly.
+        yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+        const stalledFiber = yield* Effect.forkChild(events.syncSubscription);
+        yield* TestClock.adjust(Duration.seconds(15));
+        yield* Fiber.join(stalledFiber);
+        assert.isAtLeast(attempt, 1);
+
+        // Ensure an SSE subscribe completes immediately without waiting for EOF and activates the subscription.
+        const attemptsBeforeSse = attempt;
+        if (capturedSecret === "") {
+          yield* events.syncSubscription;
+          assert.equal(attempt, attemptsBeforeSse + 1);
+        }
+        assert.isTrue(capturedSecret.startsWith("whsec_"));
+
+        const ts = String(Math.floor((yield* Clock.currentTimeMillis) / 1000));
+        const eventBody = JSON.stringify({
+          type: "event",
+          name: "executor.app_event",
+          data: { app: "crm" },
+        });
+        const result = yield* events.handleWebhook({
+          rawBody: eventBody,
+          webhookId: "msg_sse_1",
+          webhookTimestamp: ts,
+          webhookSignature: signStandardWebhook({
+            secret: capturedSecret,
+            webhookId: "msg_sse_1",
+            webhookTimestamp: ts,
+            rawBody: eventBody,
+          }),
+        });
+        assert.deepEqual(result, { status: 200, body: { ok: true } });
+        assert.deepEqual(fakePages.notified, [{ app: "crm" }]);
+      }),
   );
 });

@@ -37,8 +37,6 @@ export interface RemotePolicySourceOptions {
 export interface RemotePolicyReadResult {
   readonly path: string;
   readonly document: ManagedPolicyDocument | undefined;
-  /** True when the source deferred reading because dynamic credentials are not yet available. */
-  readonly deferred?: boolean;
 }
 
 type FetchOutcome =
@@ -244,7 +242,6 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         return {
           path: options.url,
           document: cachedDocument,
-          deferred: !hasValidatedCache,
         } satisfies RemotePolicyReadResult;
       }
       case "NoPolicy": {

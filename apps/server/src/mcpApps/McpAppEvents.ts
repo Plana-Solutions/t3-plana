@@ -134,6 +134,12 @@ function extractAppFromEventPayload(payload: unknown): string | undefined {
   );
 }
 
+function isMatchingJsonRpcReply(value: unknown, id: number): boolean {
+  if (!Predicate.isObject(value)) return false;
+  if (!("result" in value) && !("error" in value)) return false;
+  return value.id === id || value.id === null || value.id === undefined;
+}
+
 function parseJsonRpcResponse(text: string): unknown {
   const trimmed = text.trim();
   if (trimmed.length === 0) return undefined;
@@ -147,6 +153,55 @@ function parseJsonRpcResponse(text: string): unknown {
   }
   return undefined;
 }
+
+const readJsonRpcSseBody = Effect.fn("McpAppEvents.readJsonRpcSseBody")(function* <E>(
+  stream: Stream.Stream<Uint8Array, E>,
+  id: number,
+) {
+  let dataLines: Array<string> = [];
+  let matched: unknown = undefined;
+  let found = false;
+
+  const tryFlush = () => {
+    if (dataLines.length === 0) return false;
+    const payload = dataLines.join("\n").trim();
+    dataLines = [];
+    const parsed = decodeUnknownJson(payload);
+    if (Option.isSome(parsed) && isMatchingJsonRpcReply(parsed.value, id)) {
+      matched = parsed.value;
+      found = true;
+      return true;
+    }
+    return false;
+  };
+
+  yield* stream.pipe(
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.takeUntil((line) => {
+      if (line === "") {
+        return tryFlush();
+      }
+      if (line.startsWith("data:")) {
+        const chunk = line.slice(5).trimStart();
+        const direct = decodeUnknownJson(chunk);
+        if (Option.isSome(direct) && isMatchingJsonRpcReply(direct.value, id)) {
+          matched = direct.value;
+          found = true;
+          return true;
+        }
+        dataLines.push(chunk);
+      }
+      return false;
+    }),
+    Stream.runDrain,
+  );
+
+  if (!found) {
+    tryFlush();
+  }
+  return matched;
+});
 
 function isUnsupportedSubscribeResponse(status: number, body: unknown): boolean {
   if (status === 400 || status === 404 || status === 405 || status === 501) return true;
@@ -298,13 +353,18 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       }),
       HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id, method, params }),
     );
-    const response = yield* http.execute(request).pipe(
+    return yield* Effect.gen(function* () {
+      const response = yield* http.execute(request);
+      const contentType = response.headers["content-type"]?.toLowerCase() ?? "";
+      const body = contentType.includes("text/event-stream")
+        ? yield* readJsonRpcSseBody(response.stream, id)
+        : parseJsonRpcResponse(yield* response.text);
+      return { status: response.status, body };
+    }).pipe(
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.timeout(timeout),
     );
-    const text = yield* response.text;
-    return { status: response.status, body: parseJsonRpcResponse(text) };
   });
 
   const unsubscribeCurrent = Effect.fn("McpAppEvents.unsubscribeCurrent")(function* () {

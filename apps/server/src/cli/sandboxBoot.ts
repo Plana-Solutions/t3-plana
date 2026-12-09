@@ -167,27 +167,35 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
   if (needsRestore && backupTarget !== undefined) {
     const target = backupTarget;
     const env = r2Env(config);
-    const restoreAttempt = Effect.gen(function* () {
-      yield* reportPhase({ phase: "restoring" });
-      yield* deps.runCommand({
-        command: "rclone",
-        args: ["copy", filesRemoteUrl(target), config.stateDir],
-        env,
-        umaskPrivate: true,
-      });
-      yield* deps.runCommand({
-        command: "litestream",
-        args: [
-          "restore",
-          "-if-db-not-exists",
-          "-if-replica-exists",
-          "-o",
-          dbPath,
-          replicaUrl(target),
-        ],
-        env,
-      });
-    });
+    const restoreAttempt = Effect.scoped(
+      Effect.gen(function* () {
+        yield* reportPhase({ phase: "restoring" });
+        // Keep the restoring heartbeat fresh while long rclone/Litestream restores run.
+        yield* Effect.sleep("15 seconds").pipe(
+          Effect.andThen(reportPhase({ phase: "restoring" })),
+          Effect.forever,
+          Effect.forkScoped,
+        );
+        yield* deps.runCommand({
+          command: "rclone",
+          args: ["copy", filesRemoteUrl(target), config.stateDir],
+          env,
+          umaskPrivate: true,
+        });
+        yield* deps.runCommand({
+          command: "litestream",
+          args: [
+            "restore",
+            "-if-db-not-exists",
+            "-if-replica-exists",
+            "-o",
+            dbPath,
+            replicaUrl(target),
+          ],
+          env,
+        });
+      }),
+    );
 
     yield* restoreAttempt.pipe(
       Effect.retry({
@@ -321,27 +329,39 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
         command: "t3",
         args: config.serverArgs,
       });
-      let serverHandle = yield* startServer;
-      currentServer = serverHandle;
 
-      const readyCheck = yield* deps.probeServerReady(config.serverPort).pipe(
-        Effect.repeat({
-          schedule: Schedule.spaced("250 millis"),
-          until: (ready) => ready,
-        }),
-        Effect.timeoutOption(SERVER_READY_TIMEOUT),
-        Effect.raceFirst(
-          serverHandle.exited.pipe(
-            Effect.flatMap((code) =>
-              Effect.fail(
-                new SandboxBootStepError({
-                  reason: "server_crashed",
-                  detail: `t3 exited with code ${code} before serving`,
-                }),
+      // Retry transient initial startup exits (e.g. policy-API outage) before reporting failure.
+      let serverHandle = yield* Effect.gen(function* () {
+        const handle = yield* startServer;
+        currentServer = handle;
+        const readyCheck = yield* deps.probeServerReady(config.serverPort).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("250 millis"),
+            until: (ready) => ready,
+          }),
+          Effect.timeoutOption(SERVER_READY_TIMEOUT),
+          Effect.raceFirst(
+            handle.exited.pipe(
+              Effect.flatMap((code) =>
+                Effect.fail(
+                  new SandboxBootStepError({
+                    reason: "server_crashed",
+                    detail: `t3 exited with code ${code} before serving`,
+                  }),
+                ),
               ),
             ),
           ),
-        ),
+        );
+        if (Option.isSome(readyCheck)) {
+          yield* reportPhase({ phase: "serving" });
+        }
+        return handle;
+      }).pipe(
+        Effect.retry({
+          schedule: Schedule.spaced("3 seconds"),
+          times: 3,
+        }),
         Effect.tapError((error) =>
           reportPhase({
             phase: "failed",
@@ -350,10 +370,6 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
           }),
         ),
       );
-
-      if (Option.isSome(readyCheck)) {
-        yield* reportPhase({ phase: "serving" });
-      }
 
       // Supervise t3 after readiness: unexpected runtime crashes restart until shutdown is requested.
       const superviseServer = Effect.gen(function* () {

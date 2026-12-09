@@ -84,6 +84,17 @@ describe("RelayPolicyProxy", () => {
         });
         expect(resolveCalls).toBe(2);
         expect(seenRequests[2]?.url).toBe("http://plana-policy/v1/orgs/org_beta/policy");
+        // Explicit invalidation forces immediate org re-resolution before TTL expiry.
+        orgForUser = "org_gamma";
+        yield* proxy.invalidate("user_1");
+        const fourth = yield* proxy.getForUser({ userId: "user_1" });
+        expect(fourth).toEqual({
+          _tag: "Loaded",
+          document: { schemaVersion: 1, organization: "org_gamma" },
+          etag: '"etag-v1"',
+        });
+        expect(resolveCalls).toBe(3);
+        expect(seenRequests[3]?.url).toBe("http://plana-policy/v1/orgs/org_gamma/policy");
       }),
   );
 

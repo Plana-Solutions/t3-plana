@@ -59,6 +59,8 @@ export class SandboxWake extends Context.Service<
       readonly orgId: string;
       readonly linkGrant: string;
     }) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError>;
+    /** Persists the user's currently selected organization id for policy resolution. */
+    readonly setSelectedOrgId?: (userId: string, orgId: string) => Effect.Effect<void>;
     /** Clears cached readiness and restart cooldown state for an account (e.g. on deletion). */
     readonly clear: (userId: string) => Effect.Effect<void>;
   }
@@ -110,6 +112,7 @@ export const layerNoop = Layer.succeed(
     ensureUnlinked: Effect.fn("SandboxWake.ensureUnlinked")(() =>
       Effect.succeed<SandboxEnsureResult>({ status: "unavailable" }),
     ),
+    setSelectedOrgId: Effect.fn("SandboxWake.setSelectedOrgId")(() => Effect.void),
     clear: Effect.fn("SandboxWake.clear")(() => Effect.void),
   }),
 );
@@ -191,11 +194,12 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
       Effect.map(Option.isSome),
     );
 
-  const bootFailureReason = (boot: SandboxBootPhase): "backup_restore_failed" | "wake_failed" =>
-    boot.phase === "failed" &&
-    (boot.reason === "backup_restore_failed" || boot.reason === "backup_credentials_failed")
-      ? "backup_restore_failed"
-      : "wake_failed";
+  const isTerminalBootFailure = (boot: SandboxBootPhase | null | undefined): boolean =>
+    boot?.phase === "failed" &&
+    (boot.reason === "backup_restore_failed" || boot.reason === "backup_credentials_failed");
+
+  const isFreshRestore = (boot: SandboxBootPhase | null | undefined, nowMs: number): boolean =>
+    boot?.phase === "restoring" && nowMs - boot.updatedAtMs < RESTORE_HEARTBEAT_FRESHNESS_MS;
 
   const wake = Effect.fnUntraced(function* (target: SandboxWakeTarget) {
     const lastRestartAt = yield* operations.restartAttemptedAt.get;
@@ -210,25 +214,26 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     }
     if (operations.probeBootPhase !== undefined) {
       const boot = yield* operations.probeBootPhase(target.userId);
-      if (boot?.phase === "failed") {
-        yield* Effect.logWarning("Sandbox boot reported failure", {
-          reason: boot.reason,
-          detail: boot.detail,
+      if (isTerminalBootFailure(boot)) {
+        yield* Effect.logWarning("Sandbox boot reported terminal backup failure", {
+          reason: boot?.phase === "failed" ? boot.reason : undefined,
+          detail: boot?.phase === "failed" ? boot.detail : undefined,
         });
-        return failed(bootFailureReason(boot));
+        return failed("backup_restore_failed");
       }
       const nowMs = yield* Clock.currentTimeMillis;
-      if (
-        boot?.phase === "restoring" &&
-        nowMs - boot.updatedAtMs < RESTORE_HEARTBEAT_FRESHNESS_MS
-      ) {
+      if (isFreshRestore(boot, nowMs)) {
         // Never reboot mid-restore: extend the wait budget so backup restoration can finish.
         if (yield* untilServerAnswers(target, RESTORE_WAIT_EXTENSION)) {
           return lastRestartAt !== undefined ? yield* answered : READY;
         }
         const postRestoreBoot = yield* operations.probeBootPhase(target.userId);
-        if (postRestoreBoot?.phase === "failed") {
-          return failed(bootFailureReason(postRestoreBoot));
+        if (isTerminalBootFailure(postRestoreBoot)) {
+          return failed("backup_restore_failed");
+        }
+        // If restore is still actively heartbeating, time out this poll without restarting the container.
+        if (isFreshRestore(postRestoreBoot, yield* Clock.currentTimeMillis)) {
+          return failed("timed_out");
         }
       }
     }

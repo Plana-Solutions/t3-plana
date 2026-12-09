@@ -24,6 +24,7 @@ export class SandboxWakeObject extends Cloudflare.DurableObject<
       linkGrant: string,
     ) => Call<SandboxWake.SandboxUnlinkedEnsureResult>;
     readonly getSelectedOrgId: () => Call<string | null>;
+    readonly setSelectedOrgId: (orgId: string) => Call<void>;
     readonly clear: () => Call<void>;
   }
 >()("SandboxWakeObject") {}
@@ -42,6 +43,7 @@ export const layer = SandboxWakeObject.make(
           .pipe(
             Effect.map((value) => (typeof value === "string" && value.length > 0 ? value : null)),
           );
+      const setSelectedOrgId = (orgId: string) => state.storage.put(SELECTED_ORG_ID_KEY, orgId);
 
       // Deploy may build this object without the binding (`RELAY_SANDBOX_WAKE_STACK` unset);
       // return safe no-op/unavailable handlers rather than throwing during DO construction.
@@ -55,6 +57,7 @@ export const layer = SandboxWakeObject.make(
           ensureUnlinked: () =>
             Effect.succeed<SandboxWake.SandboxUnlinkedEnsureResult>({ status: "unavailable" }),
           getSelectedOrgId,
+          setSelectedOrgId,
           clear: () => state.storage.deleteAll(),
         };
       }
@@ -101,6 +104,7 @@ export const layer = SandboxWakeObject.make(
             }),
           ),
         getSelectedOrgId,
+        setSelectedOrgId,
         clear: () =>
           waker
             .clear()

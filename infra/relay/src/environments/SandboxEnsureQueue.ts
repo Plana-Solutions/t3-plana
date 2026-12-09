@@ -19,6 +19,7 @@ import { relayAccountDeletions } from "../persistence/schema.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
+import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
 import * as SandboxWake from "./SandboxWake.ts";
 
 export const SandboxEnsureJob = Schema.Struct({
@@ -159,6 +160,15 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
       return yield* ensureUnlinkedSandbox(userId, orgId);
     }
     const wake = yield* SandboxWake.SandboxWake;
+    if (orgId !== undefined) {
+      if (wake.setSelectedOrgId !== undefined) {
+        yield* wake.setSelectedOrgId(userId, orgId);
+      }
+      const policyProxy = yield* Effect.serviceOption(RelayPolicyProxy.RelayPolicyProxy);
+      if (Option.isSome(policyProxy)) {
+        yield* policyProxy.value.invalidate(userId);
+      }
+    }
     const readiness = yield* wake.awaitReady(
       { userId, environmentId, httpBaseUrl: link.endpoint.httpBaseUrl },
       ENSURE_WAKE_WAIT,

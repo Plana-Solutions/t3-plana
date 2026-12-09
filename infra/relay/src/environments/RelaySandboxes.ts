@@ -106,7 +106,7 @@ export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLay
     RelayPolicyProxy.RelayPolicyProxy,
     Effect.gen(function* () {
       const httpClient = yield* HttpClient.HttpClient;
-      const clerkOrgResolver = RelayPolicyProxy.makeClerkOrgResolver({
+      const resolveMemberships = RelayPolicyProxy.makeClerkOrgMembershipsResolver({
         clerkSecretKey: secretKey,
         httpClient,
       });
@@ -114,18 +114,26 @@ export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLay
         policySigningKey: signingKey.value,
         policyBaseUrl: "http://plana-policy/",
         policyClient,
-        resolveOrgId: (userId) =>
-          wakeObjects
-            .getByName(userId)
-            .getSelectedOrgId()
-            .pipe(
-              Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-              Effect.orElseSucceed(() => null),
-              Effect.filterOrElse(
-                (selected): selected is string => selected !== null,
-                () => clerkOrgResolver(userId),
-              ),
-            ),
+        resolveOrgId: Effect.fn("RelaySandboxes.resolveOrgId")(function* (userId: string) {
+          // Always verify current Clerk memberships (30s cache in RelayPolicyProxy) so former
+          // members cannot keep reading policies via a stale selectedOrgId.
+          const [selected, memberships] = yield* Effect.all(
+            [
+              wakeObjects
+                .getByName(userId)
+                .getSelectedOrgId()
+                .pipe(
+                  Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+                  Effect.orElseSucceed(() => null),
+                ),
+              resolveMemberships(userId),
+            ],
+            { concurrency: 2 },
+          );
+          if (memberships.length === 0) return null;
+          if (selected !== null && memberships.includes(selected)) return selected;
+          return memberships[0] ?? null;
+        }),
       });
     }),
   ).pipe(Layer.provide(FetchHttpClient.layer));
@@ -202,6 +210,17 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
           return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: result.reason });
         }
         return result;
+      }),
+      setSelectedOrgId: Effect.fn("SandboxWake.setSelectedOrgId")(function (userId, orgId) {
+        return wakeObjects
+          .getByName(userId)
+          .setSelectedOrgId(orgId)
+          .pipe(
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Sandbox setSelectedOrgId failed", { cause }),
+            ),
+          );
       }),
       clear: Effect.fn("SandboxWake.clear")(function (userId) {
         return wakeObjects

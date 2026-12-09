@@ -111,7 +111,11 @@ export const layer = SandboxBackupApi.make(
             headers: { allow: "GET" },
           });
         }
-        if (new URL(request.url, "http://localhost").pathname !== "/") {
+        const pathname = new URL(request.url, "http://localhost").pathname;
+        if (pathname === "/health") {
+          return HttpServerResponse.text("ok");
+        }
+        if (pathname !== "/") {
           return HttpServerResponse.text("not found", { status: 404 });
         }
         if (Option.isNone(tokenKey)) {

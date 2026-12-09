@@ -33,6 +33,17 @@ export class DaytonaLinkError extends Schema.TaggedError<DaytonaLinkError>()("Da
   }
 }
 
+export class DaytonaSandboxOrgRequired extends Schema.TaggedError<DaytonaSandboxOrgRequired>()(
+  "DaytonaSandboxOrgRequired",
+  {
+    environmentId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Missing orgId for sandbox '${this.environmentId}' provisioning`;
+  }
+}
+
 export class DaytonaSandboxNotFound extends Schema.TaggedError<DaytonaSandboxNotFound>()(
   "DaytonaSandboxNotFound",
   {
@@ -151,20 +162,37 @@ const linkable = (
  */
 export const layerProvisioner = (options: {
   readonly sandboxes: DaytonaSandboxes;
-  readonly orgId: string;
+  /** Optional fallback org id when a caller omits `orgId` (e.g. legacy wake calls or tests). */
+  readonly orgId?: string;
   readonly relayUrl: string;
   readonly env?: Readonly<Record<string, string>>;
+  /** Per-sandbox env resolver (e.g. org-scoped policy URL + HMAC read token). */
+  readonly resolveOrgEnv?: (input: {
+    readonly orgId: string;
+    readonly userId: string;
+  }) => Effect.Effect<Readonly<Record<string, string>>>;
   /** Backs every new sandbox up through the credentials Worker at `credentialsUrl`. */
   readonly backup?: { readonly credentialsUrl: string; readonly key: Redacted.Redacted<string> };
 }) => {
   const { client, runtimeContext } = options.sandboxes;
-  const { backup } = options;
+  const { backup, resolveOrgEnv } = options;
   const provide = <A, E>(effect: Effect.Effect<A, E, Alchemy.RuntimeContext>) =>
     Effect.provideService(effect, Alchemy.RuntimeContext, runtimeContext);
   const getOrCreate = Effect.fn("DaytonaSandboxProvisioner.getOrCreate")(function* (input: {
     readonly userId: string;
     readonly environmentId: EnvironmentId;
+    readonly orgId?: string | undefined;
   }) {
+    const resolvedOrgId = input.orgId ?? options.orgId;
+    if (resolvedOrgId === undefined) {
+      return yield* new DaytonaSandboxOrgRequired({ environmentId: input.environmentId });
+    }
+    const orgEnv =
+      resolveOrgEnv === undefined
+        ? undefined
+        : yield* resolveOrgEnv({ orgId: resolvedOrgId, userId: input.userId });
+    const extraEnv =
+      options.env === undefined && orgEnv === undefined ? undefined : { ...options.env, ...orgEnv };
     const backupEnv =
       backup === undefined
         ? undefined
@@ -178,9 +206,9 @@ export const layerProvisioner = (options: {
         planaSandboxInput({
           environmentId: input.environmentId,
           ownerUserId: input.userId,
-          orgId: options.orgId,
+          orgId: resolvedOrgId,
           relayUrl: options.relayUrl,
-          ...(options.env === undefined ? {} : { extraEnv: options.env }),
+          ...(extraEnv === undefined ? {} : { extraEnv }),
           ...(backupEnv === undefined ? {} : { backup: backupEnv }),
         }),
       ),

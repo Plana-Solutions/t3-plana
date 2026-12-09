@@ -33,6 +33,7 @@ import { Toggle } from "../components/ui/toggle";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { useCompanyPolicy } from "./CompanyPolicyEditing";
 import {
+  toggleAllowedDriver,
   withLimits,
   withProviderInstance,
   withUi,
@@ -96,6 +97,7 @@ export function CompanyPolicyPage(): ReactNode {
       <LookSection document={document} update={update} />
       <HiddenSurfacesSection document={document} update={update} />
       <LimitsSection document={document} update={update} />
+      <AllowedProvidersSection document={document} update={update} />
       <ProviderPinsSection document={document} update={update} />
       <HistorySection entries={session.saved.auditEntries} />
     </SettingsPageContainer>
@@ -476,6 +478,43 @@ function LimitsSection(props: { document: ManagedPolicyDocument; update: Update 
         gt`Webhook tasks`,
         gt`Off stops scheduled tasks and workflows from taking webhooks.`,
       )}
+    </SettingsSection>
+  );
+}
+
+function AllowedProvidersSection(props: { document: ManagedPolicyDocument; update: Update }) {
+  const gt = useGT();
+  const allowedDrivers = props.document.limits?.providers?.allowedDrivers;
+  const allDrivers = providerClients.definitions.map((definition) => definition.driverKind);
+  return (
+    <SettingsSection
+      title={gt`Allowed providers`}
+      description={gt`Only enabled providers can run in this organization. Turn off providers you do not route through your gateway.`}
+    >
+      {providerClients.definitions.map((definition) => {
+        const allowed =
+          allowedDrivers === undefined || allowedDrivers.includes(definition.driverKind);
+        const isLastAllowed =
+          allowed && allowedDrivers !== undefined && allowedDrivers.length === 1;
+        return (
+          <SettingsRow
+            key={definition.driverKind}
+            title={definition.label}
+            control={
+              <Switch
+                aria-label={gt`Allow ${{ provider: definition.label }}`}
+                checked={allowed}
+                disabled={isLastAllowed}
+                onCheckedChange={(checked) =>
+                  props.update((doc) =>
+                    toggleAllowedDriver(doc, definition.driverKind, checked, allDrivers),
+                  )
+                }
+              />
+            }
+          />
+        );
+      })}
     </SettingsSection>
   );
 }

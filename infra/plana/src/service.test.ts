@@ -1,5 +1,6 @@
 import { it, assert } from "@effect/vitest";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -82,9 +83,11 @@ it.effect("validates org policies", () =>
 it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching ETag", () =>
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
+    const policySigningKey = Redacted.make("shared-policy-hmac-secret");
     const auth = {
       verifyClerkToken: () => Effect.fail(new ClerkTokenRejected({ cause: "test" })),
       readToken: Redacted.make("read-secret"),
+      policySigningKey,
       orgTokens: {
         acme: {
           read: Redacted.make("acme-read-secret"),
@@ -179,6 +182,31 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       headers: { authorization: "Bearer acme-read-secret" },
     });
     assert.equal(crossOrgDenied.status, 403);
+
+    // HMAC-signed per-sandbox policy token reads its own org, is denied on other orgs, and cannot write.
+    const hmacToken = yield* signPolicyReadToken(policySigningKey, {
+      orgId: "acme",
+      userId: "user_1",
+    });
+    const hmacOwnOrg = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: `Bearer ${hmacToken}` },
+    });
+    assert.equal(hmacOwnOrg.status, 200);
+    const hmacOtherOrg = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/other-org/policy",
+      headers: { authorization: `Bearer ${hmacToken}` },
+    });
+    assert.equal(hmacOtherOrg.status, 403);
+    const hmacWriteDenied = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: `Bearer ${hmacToken}` },
+      body: document,
+    });
+    assert.equal(hmacWriteDenied.status, 403);
 
     const malformedPath = yield* runRequest({
       method: "GET",

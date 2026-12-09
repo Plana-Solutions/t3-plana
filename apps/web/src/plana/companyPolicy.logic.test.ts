@@ -1,4 +1,5 @@
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
+import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -9,6 +10,7 @@ import {
 import {
   policyDocumentProblem,
   settingForKey,
+  toggleAllowedDriver,
   withLimits,
   withProviderInstance,
   withUi,
@@ -136,5 +138,31 @@ describe("editing the company policy from Settings rows", () => {
     const limited = withLimits(base, { telemetry: false });
     expect(limited.limits).toEqual({ telemetry: false });
     expect(withLimits(limited, { telemetry: undefined }).limits).toBeUndefined();
+  });
+
+  it("defaults STARTING_ORG_POLICY allowedDrivers to claudeAgent and toggles cleanly", () => {
+    expect(STARTING_ORG_POLICY.limits.providers.allowedDrivers).toEqual(["claudeAgent"]);
+    expect(policyDocumentProblem(STARTING_ORG_POLICY)).toBeUndefined();
+
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const codex = ProviderDriverKind.make("codex");
+    const cursor = ProviderDriverKind.make("cursor");
+    const all = [claude, codex, cursor];
+    const base: ManagedPolicyDocument = { schemaVersion: 1, organization: "Acme" };
+
+    // Disabling one from unrestricted sets explicit remaining drivers.
+    const withoutCodex = toggleAllowedDriver(base, codex, false, all);
+    expect(withoutCodex.limits?.providers?.allowedDrivers).toEqual(["claudeAgent", "cursor"]);
+
+    // Disabling down to one keeps that driver; trying to disable the last is a no-op.
+    const onlyClaude = toggleAllowedDriver(withoutCodex, cursor, false, all);
+    expect(onlyClaude.limits?.providers?.allowedDrivers).toEqual(["claudeAgent"]);
+    expect(toggleAllowedDriver(onlyClaude, claude, false, all)).toBe(onlyClaude);
+
+    // Re-enabling all known drivers clears allowedDrivers and compacts limits.
+    const withCodex = toggleAllowedDriver(onlyClaude, codex, true, all);
+    expect(withCodex.limits?.providers?.allowedDrivers).toEqual(["claudeAgent", "codex"]);
+    const allAgain = toggleAllowedDriver(withCodex, cursor, true, all);
+    expect(allAgain.limits).toBeUndefined();
   });
 });

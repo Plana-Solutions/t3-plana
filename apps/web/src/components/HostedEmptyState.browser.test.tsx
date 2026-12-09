@@ -13,6 +13,8 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 
 const {
   mockUseAuth,
+  mockUseOrganizationList,
+  mockSetActiveOrg,
   mockSignOut,
   mockOpenAuthPrompt,
   mockHasCloudPublicConfig,
@@ -21,7 +23,17 @@ const {
   mockRetrySandbox,
   mockRefreshDiscovery,
 } = vi.hoisted(() => ({
-  mockUseAuth: vi.fn<() => { isLoaded: boolean; isSignedIn: boolean }>(),
+  mockUseAuth: vi.fn<() => { isLoaded: boolean; isSignedIn: boolean; orgId?: string | null }>(),
+  mockUseOrganizationList: vi.fn<
+    () => {
+      isLoaded: boolean;
+      userMemberships: {
+        data?: ReadonlyArray<{ organization: { id: string; name: string } }>;
+      };
+      setActive: (input: { organization: string }) => Promise<void>;
+    }
+  >(),
+  mockSetActiveOrg: vi.fn<(input: { organization: string }) => Promise<void>>(),
   mockSignOut: vi.fn<(options?: { redirectUrl?: string }) => Promise<void>>(),
   mockOpenAuthPrompt: vi.fn<() => void>(),
   mockHasCloudPublicConfig: vi.fn<() => boolean>(),
@@ -41,6 +53,7 @@ const discoveryStateAtom = Atom.make<Discovery.RelayEnvironmentDiscoveryState>(
 vi.mock("@clerk/react", () => ({
   useAuth: () => mockUseAuth(),
   useClerk: () => ({ signOut: mockSignOut }),
+  useOrganizationList: () => mockUseOrganizationList(),
 }));
 
 vi.mock("./clerk/useT3ConnectAuthPrompt", () => ({
@@ -107,7 +120,13 @@ function HostedEmptyStateHarness() {
 
 function resetHostedEmptyStateMocks() {
   vi.clearAllMocks();
-  mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: false });
+  mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: false, orgId: null });
+  mockSetActiveOrg.mockResolvedValue(undefined);
+  mockUseOrganizationList.mockReturnValue({
+    isLoaded: true,
+    userMemberships: { data: [] },
+    setActive: mockSetActiveOrg,
+  });
   mockSignOut.mockResolvedValue(undefined);
   mockHasCloudPublicConfig.mockReturnValue(true);
   mockIsLocalEnvironmentDisabled.mockReturnValue(false);
@@ -132,7 +151,7 @@ describe("HostedEmptyState", () => {
 
   it("shows waking workspace card while sandbox ensure is starting", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true });
+    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
     appAtomRegistry.set(sandboxStateAtom, {
       _tag: "starting",
       environmentId: EnvironmentId.make("sandbox-1"),
@@ -146,7 +165,7 @@ describe("HostedEmptyState", () => {
 
   it("shows failed card with working Retry button when sandbox ensure fails", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true });
+    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
     appAtomRegistry.set(sandboxStateAtom, {
       _tag: "failed",
       error: new ConnectionTransientError({
@@ -164,7 +183,7 @@ describe("HostedEmptyState", () => {
 
   it("shows unavailable card with working Retry button when relay disables sandboxes", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true });
+    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
     appAtomRegistry.set(sandboxStateAtom, { _tag: "unavailable" });
 
     await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
@@ -178,7 +197,7 @@ describe("HostedEmptyState", () => {
 
   it("shows discovery error card with working Retry button when relay discovery fails", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true });
+    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
     appAtomRegistry.set(discoveryStateAtom, {
       ...Discovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
       error: Option.some(
@@ -196,6 +215,38 @@ describe("HostedEmptyState", () => {
     expect(mockRefreshDiscovery).toHaveBeenCalledTimes(1);
   });
 
+  it("shows waiting for organization invite when signed in with zero organizations", async () => {
+    resetHostedEmptyStateMocks();
+    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: null });
+    appAtomRegistry.set(sandboxStateAtom, {
+      _tag: "starting",
+      environmentId: EnvironmentId.make("sandbox-1"),
+    });
+
+    await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
+
+    await expect.element(page.getByText("Waiting for organization invite")).toBeVisible();
+    await expect.element(page.getByText("Waking your workspace…")).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("prompts to select an organization when signed in with memberships but no active org", async () => {
+    resetHostedEmptyStateMocks();
+    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: null });
+    mockUseOrganizationList.mockReturnValue({
+      isLoaded: true,
+      userMemberships: { data: [{ organization: { id: "org_acme", name: "Acme" } }] },
+      setActive: mockSetActiveOrg,
+    });
+
+    await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
+
+    await expect.element(page.getByText("Select your organization")).toBeVisible();
+    await page.getByRole("button", { name: "Acme" }).click();
+    expect(mockSetActiveOrg).toHaveBeenCalledWith({ organization: "org_acme" });
+  });
+
   it("fails loudly when cloud config is unavailable and never falls back to t3 pair", async () => {
     resetHostedEmptyStateMocks();
     mockHasCloudPublicConfig.mockReturnValue(false);
@@ -208,7 +259,7 @@ describe("HostedEmptyState", () => {
 
   it("signs out when clicking Sign out while signed in", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true });
+    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
 
     await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
 

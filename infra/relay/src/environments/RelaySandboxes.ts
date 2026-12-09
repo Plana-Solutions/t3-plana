@@ -112,10 +112,14 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
             ),
           );
       }),
-      ensureUnlinked: Effect.fn("SandboxWake.ensureUnlinked")(function* ({ userId, linkGrant }) {
+      ensureUnlinked: Effect.fn("SandboxWake.ensureUnlinked")(function* ({
+        userId,
+        orgId,
+        linkGrant,
+      }) {
         const result = yield* wakeObjects
           .getByName(userId)
-          .ensureUnlinked(userId, linkGrant)
+          .ensureUnlinked(userId, orgId, linkGrant)
           .pipe(
             Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
             Effect.catchCause((cause) =>

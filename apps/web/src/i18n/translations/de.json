@@ -9315,6 +9315,9 @@
   "2819e77e22af712b": "Off turns T3 Connect off and unlinks machines.",
   "3a76c05491ffa620": "Webhook tasks",
   "0f0b7398a705e465": "Off stops scheduled tasks and workflows from taking webhooks.",
+  "3bea49f0341b396d": "Allowed providers",
+  "8166dadaf05eea78": "Only enabled providers can run in this organization. Turn off providers you do not route through your gateway.",
+  "13d9dfd73637cf2f": ["Allow ", ["provider"]],
   "495257c36d63edf6": "Provider pins",
   "a51e86139453de15": "Environment variables and launch arguments every instance of a provider gets, such as an AI gateway or Braintrust tracing. Every user can read them: keep keys out.",
   "58d780877c412af9": "Pin a provider",
@@ -9369,9 +9372,14 @@
     " ",
     "sign-in here, or open the hosted app on its production domain."
   ],
-  "865dcc28f3457471": "Preparing your workspace",
-  "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
   "78a1a02732fc74e8": "Abmelden",
+  "865dcc28f3457471": "Preparing your workspace",
+  "9afd58a30ce73f1c": "Checking your organization membership…",
+  "4e81bb6f0a9af8a7": "Waiting for organization invite",
+  "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
+  "a93e693da4705cae": "Select your organization",
+  "4ab4e519510f20ee": "Choose an organization to open your workspace.",
+  "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
   "100ae635775a379a": [
     "Sign in to ",
     {

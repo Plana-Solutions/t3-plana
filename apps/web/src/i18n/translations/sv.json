@@ -9181,6 +9181,9 @@
   "2819e77e22af712b": "Av stänger av T3 Connect och kopplar bort maskiner.",
   "3a76c05491ffa620": "Webhook-uppgifter",
   "0f0b7398a705e465": "Av hindrar schemalagda uppgifter och arbetsflöden från att ta emot webhooks.",
+  "3bea49f0341b396d": "Tillåtna leverantörer",
+  "8166dadaf05eea78": "Endast aktiverade leverantörer kan köras i den här organisationen. Stäng av leverantörer du inte skickar via din gateway.",
+  "13d9dfd73637cf2f": ["Tillåt ", ["provider"]],
   "495257c36d63edf6": "Fästa leverantörer",
   "a51e86139453de15": "Miljövariabler och startargument som varje instans av en leverantör får, till exempel en AI-gateway eller spårning med Braintrust. Alla användare kan läsa dem: håll nycklar utanför.",
   "58d780877c412af9": "Fäst en leverantör",
@@ -9234,9 +9237,14 @@
     },
     " här, eller öppna den värdbaserade appen på dess produktionsdomän."
   ],
-  "865dcc28f3457471": "Förbereder din arbetsyta",
-  "b45fa730fb6cefa9": "Ansluter till din molnarbetsyta…",
   "78a1a02732fc74e8": "Logga ut",
+  "865dcc28f3457471": "Förbereder din arbetsyta",
+  "9afd58a30ce73f1c": "Kontrollerar ditt organisationsmedlemskap…",
+  "4e81bb6f0a9af8a7": "Väntar på organisationsinbjudan",
+  "7a6114928608ed06": "Ditt konto är inte medlem i någon organisation ännu. Be din administratör om en inbjudan eller logga in med ett annat konto.",
+  "a93e693da4705cae": "Välj din organisation",
+  "4ab4e519510f20ee": "Välj en organisation för att öppna din arbetsyta.",
+  "b45fa730fb6cefa9": "Ansluter till din molnarbetsyta…",
   "100ae635775a379a": [
     "Logga in på ",
     {

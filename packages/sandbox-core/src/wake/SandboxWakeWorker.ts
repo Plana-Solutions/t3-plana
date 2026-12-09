@@ -56,6 +56,7 @@ export interface RunningSandbox {
 interface SandboxTarget {
   readonly userId: string;
   readonly environmentId: EnvironmentId;
+  readonly orgId?: string | undefined;
 }
 
 /**
@@ -115,9 +116,10 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
     const provisioner = yield* Effect.serviceOption(SandboxProvisioner);
     // The environment id and the sandbox both come from the caller's account id, so no call
     // reaches another account's sandbox.
-    const targetFor = (userId: string) => ({
+    const targetFor = (userId: string, orgId?: string): SandboxTarget => ({
       userId,
       environmentId: sandboxEnvironmentIdForUser(userId),
+      ...(orgId === undefined ? {} : { orgId }),
     });
     // The relay gets the reason only; the provider's own error text stays in this Worker's log.
     const failedFor =
@@ -133,7 +135,7 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         if (Option.isNone(provisioner)) {
           return { status: "unavailable" as const };
         }
-        const target = targetFor(request.userId);
+        const target = targetFor(request.userId, request.orgId);
         const { environmentId } = target;
         const sandbox = yield* provisioner.value
           .ensure(target)

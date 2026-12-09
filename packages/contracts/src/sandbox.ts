@@ -20,9 +20,14 @@ const retainIdleTunnelRpc = Rpc.make("retainIdleTunnel", {
  * Otherwise `linkGrant` is a single-use grant the sandbox's server links the account with.
  */
 export const SandboxEnsureRequest = Schema.Union([
-  Schema.Struct({ userId: TrimmedNonEmptyString, linked: Schema.Literal(true) }),
   Schema.Struct({
     userId: TrimmedNonEmptyString,
+    orgId: Schema.optionalKey(TrimmedNonEmptyString),
+    linked: Schema.Literal(true),
+  }),
+  Schema.Struct({
+    userId: TrimmedNonEmptyString,
+    orgId: TrimmedNonEmptyString,
     linked: Schema.Literal(false),
     linkGrant: TrimmedNonEmptyString,
   }),

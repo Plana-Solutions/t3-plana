@@ -53,6 +53,7 @@ export class SandboxWake extends Context.Service<
     /** Single-flights an unlinked sandbox creation/link for one account inside its DO. */
     readonly ensureUnlinked: (request: {
       readonly userId: string;
+      readonly orgId: string;
       readonly linkGrant: string;
     }) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError>;
     /** Clears cached readiness and restart cooldown state for an account (e.g. on deletion). */
@@ -118,6 +119,7 @@ export interface SandboxWakeOperations<R> {
   /** Creates and links an unlinked sandbox with a single-use grant. */
   readonly ensureUnlinked: (
     userId: string,
+    orgId: string,
     linkGrant: string,
   ) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError, R>;
   /** Reboots a running sandbox, which reruns its server. */
@@ -242,7 +244,11 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     return started;
   }, Effect.uninterruptible);
 
-  const startUnlinkedEnsure = Effect.fnUntraced(function* (userId: string, linkGrant: string) {
+  const startUnlinkedEnsure = Effect.fnUntraced(function* (
+    userId: string,
+    orgId: string,
+    linkGrant: string,
+  ) {
     const started = Deferred.makeUnsafe<SandboxUnlinkedEnsureResult>();
     inflightUnlinked = started;
     const release = Effect.sync(() => {
@@ -250,7 +256,7 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     });
     yield* Effect.suspend(() =>
       operations.background(
-        operations.ensureUnlinked(userId, linkGrant).pipe(
+        operations.ensureUnlinked(userId, orgId, linkGrant).pipe(
           Effect.catch((error) =>
             Effect.succeed<SandboxUnlinkedEnsureResult>({
               status: "failed",
@@ -303,8 +309,12 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     );
   });
 
-  const ensureUnlinked = Effect.fnUntraced(function* (userId: string, linkGrant: string) {
-    const ensureResult = inflightUnlinked ?? (yield* startUnlinkedEnsure(userId, linkGrant));
+  const ensureUnlinked = Effect.fnUntraced(function* (
+    userId: string,
+    orgId: string,
+    linkGrant: string,
+  ) {
+    const ensureResult = inflightUnlinked ?? (yield* startUnlinkedEnsure(userId, orgId, linkGrant));
     return yield* Deferred.await(ensureResult);
   });
 

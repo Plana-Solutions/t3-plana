@@ -63,7 +63,7 @@ export function settingForKey(key: string): ManagedSettingRef | null {
   return SETTING_BY_KEY.get(key) ?? null;
 }
 
-export function compactSection<T extends Record<string, unknown>>(
+function compactSection<T extends Record<string, unknown>>(
   current: T | undefined,
   patch: FieldPatch<T>,
 ): T | undefined {
@@ -89,6 +89,45 @@ export function withLimits(
   const limits = compactSection(document.limits, patch);
   const { limits: _old, ...rest } = document;
   return limits === undefined ? rest : { ...rest, limits };
+}
+
+/** Restricts allowed provider drivers, or clears the restriction with `undefined`. */
+function withAllowedDrivers(
+  document: ManagedPolicyDocument,
+  allowedDrivers: readonly [ProviderDriverKind, ...ProviderDriverKind[]] | undefined,
+): ManagedPolicyDocument {
+  const { allowedDrivers: _old, ...providers } = document.limits?.providers ?? {};
+  const next = allowedDrivers === undefined ? providers : { ...providers, allowedDrivers };
+  return withLimits(document, {
+    providers: Object.keys(next).length === 0 ? undefined : next,
+  });
+}
+
+/**
+ * Toggles `driver` in `limits.providers.allowedDrivers`. Never removes the last allowed driver
+ * (the schema requires at least one), and clears `allowedDrivers` when every known driver is on.
+ */
+export function toggleAllowedDriver(
+  document: ManagedPolicyDocument,
+  driver: ProviderDriverKind,
+  allowed: boolean,
+  allDrivers: ReadonlyArray<ProviderDriverKind>,
+): ManagedPolicyDocument {
+  const current = document.limits?.providers?.allowedDrivers;
+  if (allowed) {
+    if (current === undefined) return document;
+    const next = current.includes(driver) ? current : ([...current, driver] as const);
+    const nextSet = new Set<ProviderDriverKind>(next);
+    if (allDrivers.length > 0 && allDrivers.every((candidate) => nextSet.has(candidate))) {
+      return withAllowedDrivers(document, undefined);
+    }
+    return withAllowedDrivers(document, [next[0], ...next.slice(1)]);
+  }
+  const base = current ?? allDrivers;
+  const remaining = base.filter((candidate) => candidate !== driver);
+  const first = remaining[0];
+  if (first === undefined) return document;
+  return withAllowedDrivers(document, [first, ...remaining.slice(1)]);
 }
 
 /** Pins `driver` to `instance`, or unpins it with `undefined`. */

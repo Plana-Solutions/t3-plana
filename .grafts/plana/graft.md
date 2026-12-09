@@ -92,9 +92,11 @@ directory with `vp test run <file>`.
   `apps/web/src/managedClientSettings.logic.test.ts` ("presets a policy's sidebar row layout over
   a decoded, untouched layout").
 - **A new organization starts from Plana's policy.** The first read of an organization's policy
-  creates it from the starting policy (Plana's hidden surfaces, locked `defaultTheme: "plana"`, and
-  client defaults including the row layout), once. `infra/plana/src/service.test.ts` ("HTTP handler
-  enforces auth").
+  creates it from the starting policy (Plana's hidden surfaces, locked `defaultTheme: "plana"`,
+  `limits.providers.allowedDrivers: ["claudeAgent"]`, and client defaults including the row layout),
+  once. `infra/plana/src/service.test.ts` ("HTTP handler enforces auth"),
+  `apps/web/src/plana/companyPolicy.logic.test.ts` ("defaults STARTING_ORG_POLICY allowedDrivers
+  to claudeAgent and toggles cleanly").
 - **Before sign-in, a Plana build looks like the starting policy.** With `VITE_PLANA_POLICY_URL`
   set and no environment connected, the web app takes the starting policy
   (`packages/shared/src/planaStartingPolicy.ts`) as its policy and adopts its `plana` theme from
@@ -166,12 +168,24 @@ directory with `vp test run <file>`.
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `apps/server/src/background/KeepAwake.test.ts` ("uses relay keep-awake for provisioned sandboxes
   and OS inhibitor only for local hosts").
-- **A new account's sandbox is made and linked before its first launch.** Where the relay runs
-  sandboxes, Clerk's `user.created` webhook queues an ensure that a queue consumer runs, with
-  retries and a dead-letter queue. Without a wake stack, `user.created` stays a no-op as
-  upstream's is. `infra/relay/src/accounts/AccountDeletion.test.ts` ("queues a new account's
-  sandbox, which the consumer ensures once", "records a deletion only for a signed user.deleted
-  event").
+- **A new account's sandbox is made and linked per organization.** Where the relay runs sandboxes,
+  Clerk's `user.created` webhook queues an ensure only when the user already has an organization
+  membership (otherwise on-demand ensure runs after invite acceptance); on-demand ensure resolves
+  `orgId` from the verified Clerk JWT and rejects tokens without one. `PlanaSandboxWake` injects
+  per-org `T3CODE_POLICY_URL` and an HMAC-signed read-only `T3CODE_POLICY_TOKEN` scoped to
+  `{ orgId, userId }` (verified by `PlanaPolicyApi` with tenant isolation), while the web empty
+  state guards 0-org users before calling ensure.
+  `packages/shared/src/planaPolicyToken.test.ts`,
+  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("injects per-org
+  resolveOrgEnv variables into the created sandbox"),
+  `infra/plana/src/service.test.ts` ("accepts HMAC-signed org-scoped policy tokens only for their
+  own org"),
+  `infra/relay/src/accounts/AccountDeletion.test.ts` ("queues a new account's sandbox, which the
+  consumer ensures once", "skips proactive sandbox provisioning when user.created has no
+  organization membership", "records a deletion only for a signed user.deleted event"),
+  `infra/relay/src/http/Api.test.ts` ("rejects an unlinked sandbox ensure when the token has no
+  orgId"),
+  `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
 - **A sandbox is born linked, with a grant instead of an approval.** The sandbox is the
   account's own, so the relay's ensure (in the queue and in the app alike) issues a single-use,
   five-minute link grant: upstream's link challenge with an `environmentId` claim, bound to the

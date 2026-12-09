@@ -20,6 +20,7 @@ export class SandboxWakeObject extends Cloudflare.DurableObject<
     ) => Call<SandboxWake.SandboxReadiness>;
     readonly ensureUnlinked: (
       userId: string,
+      orgId: string,
       linkGrant: string,
     ) => Call<SandboxWake.SandboxUnlinkedEnsureResult>;
     readonly clear: () => Call<void>;
@@ -55,8 +56,8 @@ export const layer = SandboxWakeObject.make(
           client
             .ensureSandbox({ userId, linked: true })
             .pipe(Effect.asVoid, Effect.mapError(stepFailed("run"))),
-        ensureUnlinked: (userId, linkGrant) =>
-          client.ensureSandbox({ userId, linked: false, linkGrant }),
+        ensureUnlinked: (userId, orgId, linkGrant) =>
+          client.ensureSandbox({ userId, orgId, linked: false, linkGrant }),
         restart: (userId) =>
           client.restartSandbox({ userId }).pipe(Effect.mapError(stepFailed("restart"))),
         serverAnswers: (target) =>
@@ -80,11 +81,11 @@ export const layer = SandboxWakeObject.make(
               attributes: { "relay.environment_id": target.environmentId },
             }),
           ),
-        ensureUnlinked: (userId: string, linkGrant: string) =>
-          waker.ensureUnlinked(userId, linkGrant).pipe(
+        ensureUnlinked: (userId: string, orgId: string, linkGrant: string) =>
+          waker.ensureUnlinked(userId, orgId, linkGrant).pipe(
             Effect.withSpan("relay.sandbox_wake.ensure_unlinked", {
               root: true,
-              attributes: { "relay.user_id": userId },
+              attributes: { "relay.user_id": userId, "relay.org_id": orgId },
             }),
           ),
         clear: () =>

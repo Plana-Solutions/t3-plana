@@ -91,6 +91,10 @@ export const layer = PolicyApi.make(
       yield* Config.option(Config.Redacted("PLANA_POLICY_READ_TOKEN")),
       (value) => Redacted.value(value).trim().length > 0,
     );
+    const policySigningKey = Option.filter(
+      yield* Config.option(Config.Redacted("PLANA_POLICY_SIGNING_KEY")),
+      (value) => Redacted.value(value).trim().length > 0,
+    );
     const orgTokensRaw = yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS"));
     const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
     const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
@@ -132,6 +136,7 @@ export const layer = PolicyApi.make(
     const fetch = PolicyHttp.layer({
       verifyClerkToken,
       readToken: Option.getOrUndefined(readToken),
+      policySigningKey: Option.getOrUndefined(policySigningKey),
       orgTokens: yield* parseOrgTokens(orgTokensRaw),
       overlayReadPolicy,
     }).pipe(

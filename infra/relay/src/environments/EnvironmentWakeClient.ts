@@ -25,6 +25,7 @@ export const SandboxEnsureErrorReason = Schema.Literals([
   "rpc_failed",
   "wake_failed",
   "deletion_lookup_failed",
+  "org_required",
 ]);
 export type SandboxEnsureErrorReason = typeof SandboxEnsureErrorReason.Type;
 

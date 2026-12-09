@@ -37,7 +37,7 @@ const makeSandbox = (options: {
         sandbox.runs += 1;
         if (sandbox.runGate !== undefined) yield* Deferred.await(sandbox.runGate);
       }),
-    ensureUnlinked: (_userId, linkGrant) =>
+    ensureUnlinked: (_userId, _orgId, linkGrant) =>
       Effect.gen(function* () {
         sandbox.unlinkedGrants.push(linkGrant);
         if (sandbox.unlinkedGate !== undefined) yield* Deferred.await(sandbox.unlinkedGate);
@@ -124,8 +124,8 @@ describe("SandboxWake.makeSandboxWaker", () => {
       const gate = yield* Deferred.make<void>();
       sandbox.unlinkedGate = gate;
 
-      const first = yield* Effect.forkChild(ensureUnlinked("user_1", "grant-1"));
-      const second = yield* Effect.forkChild(ensureUnlinked("user_1", "grant-2"));
+      const first = yield* Effect.forkChild(ensureUnlinked("user_1", "org_acme", "grant-1"));
+      const second = yield* Effect.forkChild(ensureUnlinked("user_1", "org_acme", "grant-2"));
       yield* Effect.yieldNow;
       yield* Deferred.succeed(gate, undefined);
 

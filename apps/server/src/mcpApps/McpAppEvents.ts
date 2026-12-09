@@ -507,22 +507,22 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
 
 export const layer = Layer.effect(McpAppEvents, makeMcpAppEvents());
 
-export const routeLayer = HttpRouter.add(
-  "POST",
-  MCP_APP_EVENTS_WEBHOOK_PATH,
-  Effect.gen(function* () {
-    const events = yield* Effect.serviceOption(McpAppEvents);
-    if (Option.isNone(events)) {
-      return yield* HttpServerResponse.json({ error: "Not configured" }, { status: 404 });
-    }
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const rawBody = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
-    const result = yield* events.value.handleWebhook({
-      rawBody,
-      webhookId: request.headers["webhook-id"],
-      webhookTimestamp: request.headers["webhook-timestamp"],
-      webhookSignature: request.headers["webhook-signature"],
-    });
-    return yield* HttpServerResponse.json(result.body, { status: result.status });
-  }).pipe(Effect.orDie),
+export const routeLayer = Layer.unwrap(
+  Effect.map(McpAppEvents, (events) =>
+    HttpRouter.add(
+      "POST",
+      MCP_APP_EVENTS_WEBHOOK_PATH,
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const rawBody = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+        const result = yield* events.handleWebhook({
+          rawBody,
+          webhookId: request.headers["webhook-id"],
+          webhookTimestamp: request.headers["webhook-timestamp"],
+          webhookSignature: request.headers["webhook-signature"],
+        });
+        return yield* HttpServerResponse.json(result.body, { status: result.status });
+      }).pipe(Effect.orDie),
+    ),
+  ),
 );

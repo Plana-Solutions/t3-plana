@@ -32,8 +32,7 @@ const SANDBOX_ENV_NAMES = [
 /**
  * Creates an account's sandbox on sign-in when `PLANA_SANDBOX_PROVISIONING` is `on` and
  * `T3CODE_RELAY_URL` names the relay the sandbox links to. Otherwise the worker creates and wakes
- * nothing. Every sandbox it creates polls `PLANA_SANDBOX_ORG_ID`'s policy from the PlanaPolicy
- * Worker of this stage, whose URL resolves at runtime.
+ * nothing. Sandboxes fetch their account's selected organization policy through the relay.
  */
 const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(function* (
   sandboxes: DaytonaSandboxProvisioner.DaytonaSandboxes,

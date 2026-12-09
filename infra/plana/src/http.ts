@@ -60,7 +60,15 @@ export interface PolicyHttpAuthConfig {
 const layerCors = HttpRouter.middleware(
   HttpMiddleware.cors({
     allowedMethods: ["GET", "PUT", "OPTIONS"],
-    allowedHeaders: ["authorization", "content-type", "if-match", "if-none-match", "x-actor"],
+    allowedHeaders: [
+      "authorization",
+      "b3",
+      "content-type",
+      "if-match",
+      "if-none-match",
+      "traceparent",
+      "x-actor",
+    ],
     exposedHeaders: ["etag", "x-policy-version"],
     maxAge: 86_400,
   }),

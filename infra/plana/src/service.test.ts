@@ -164,6 +164,23 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const etag = put.headers.get("etag");
     assert.isString(etag);
 
+    const preflight = yield* runRequest({
+      method: "OPTIONS",
+      url: "/v1/orgs/acme/policy",
+      headers: {
+        origin: "https://app.plana.se",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "authorization,b3,traceparent,x-actor",
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+    const allowedHeaders = (preflight.headers.get("access-control-allow-headers") ?? "")
+      .toLowerCase()
+      .split(",")
+      .map((header) => header.trim());
+    assert.includeMembers(allowedHeaders, ["authorization", "b3", "traceparent", "x-actor"]);
+
     const getFresh = yield* runRequest({
       method: "GET",
       url: "/v1/orgs/acme/policy",

@@ -21,10 +21,11 @@ companies: each user gets a Daytona sandbox, the organization sets policy centra
 Executor apps show up as pages in the sidebar. Upstream T3 is a local-first coding tool and
 has no reason to carry hosted, per-organization or Plana-branded behavior.
 
-The rule for the fork is to build on upstream, not around it. Use upstream's own features
-(managed policy, settings locks, the MCP app frame, the relay) wherever they exist. Where Plana
-needs more, change the fork's code directly rather than wrapping it in scripts. Mobile is out of
-scope: only shared code forces changes under `apps/mobile`.
+The rule for the fork is to build on upstream, not around it (see `PLANA.md`). Use upstream's own
+features (managed policy, settings locks, the MCP app frame, the relay) wherever they exist. Where
+Plana needs a missing capability, add a clean seam directly in upstream rather than wrapping it in
+scripts; keep Plana-specific UI and logic in fork-owned paths wired through those thin seams.
+Mobile is out of scope: only shared code forces changes under `apps/mobile`.
 
 What the fork adds:
 

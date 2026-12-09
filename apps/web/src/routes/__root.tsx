@@ -347,8 +347,9 @@ const MAX_ERROR_CAUSE_DEPTH = 5;
 
 // Use only pathname to keep query tokens off the clipboard.
 function errorReport(error: unknown, pathname: string): string {
+  const brandName = STARTING_LOOK?.policy.ui?.appName ?? APP_DISPLAY_NAME;
   const lines = [
-    `${APP_DISPLAY_NAME} ${APP_VERSION}`,
+    `${brandName} ${APP_VERSION}`,
     `Path: ${pathname}`,
     `Time: ${new Date().toISOString()}`,
     "",

@@ -296,8 +296,8 @@ keys; `vp run i18n:check` confirms the catalogs. `pnpm-lock.yaml` misses wheneve
 changes dependencies near the fork's. Don't resolve the lockfile by hand: take upstream's
 version and run `vp i`. Keep the fork's `pnpm-workspace.yaml` overrides of `alchemy`,
 `@alchemy.run/*` and `@distilled.cloud/*`, and its `@alchemy.run/sql` peer rule. The overrides point at
-tarballs in `packages/sandbox-core/deps`, packed from alchemy#3982 at f505005813 and its pinned
-distilled submodule (346a99ffbe), because npm's beta.88 speaks state store v9 and the shared
+tarballs in `packages/sandbox-core/deps`, packed from alchemy#3982 at f505005813 (`@alchemy.run/daytona`
+at 673cb4e624) and its pinned distilled submodule (346a99ffbe), because npm's beta.88 speaks state store v9 and the shared
 store runs v11. Drop them once alchemy publishes a release that speaks v11.
 
 ## History

@@ -206,8 +206,8 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
 
   yield* reportPhase({ phase: "starting" });
 
-  const syncFiles =
-    backupTarget === undefined
+  const syncFilesFor = (target: SandboxBackupTarget | undefined) =>
+    target === undefined
       ? Effect.void
       : deps
           .runCommand({
@@ -215,7 +215,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
             args: [
               "sync",
               config.stateDir,
-              filesRemoteUrl(backupTarget),
+              filesRemoteUrl(target),
               "--include",
               "/settings.json",
               "--include",
@@ -225,7 +225,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
               "--include",
               "/secrets/**",
             ],
-            env: r2Env(backupTarget ? config : config),
+            env: r2Env(config),
           })
           .pipe(Effect.ignore);
 
@@ -233,6 +233,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
   yield* Effect.scoped(
     Effect.gen(function* () {
       let shuttingDown = false;
+      let activeBackupTarget: SandboxBackupTarget | undefined = backupTarget;
       let currentLitestream:
         | { readonly stop: Effect.Effect<void>; readonly exited: Effect.Effect<number> }
         | undefined;
@@ -240,21 +241,13 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
         | { readonly stop: Effect.Effect<void>; readonly exited: Effect.Effect<number> }
         | undefined;
 
-      // Register finalizers in reverse LIFO shutdown order: 1. stop t3 -> 2. sync files -> 3. stop Litestream.
-      if (backupTarget !== undefined) {
-        yield* Effect.addFinalizer(() =>
-          Effect.suspend(() => {
-            shuttingDown = true;
-            return currentLitestream === undefined
-              ? Effect.void
-              : currentLitestream.stop.pipe(Effect.ignore);
-          }),
-        );
-        yield* Effect.addFinalizer(() => syncFiles.pipe(Effect.ignore));
-
+      const startBackupLoops = Effect.fn("SandboxBoot.startBackupLoops")(function* (
+        target: SandboxBackupTarget,
+      ) {
+        activeBackupTarget = target;
         const startLitestream = deps.startLongLived({
           command: "litestream",
-          args: ["replicate", dbPath, replicaUrl(backupTarget)],
+          args: ["replicate", dbPath, replicaUrl(target)],
           env: r2Env(config),
         });
         const initialLitestream = yield* startLitestream;
@@ -274,10 +267,47 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
         }).pipe(Effect.ignoreCause, Effect.forkScoped);
 
         yield* Effect.sleep("60 seconds").pipe(
-          Effect.andThen(syncFiles),
+          Effect.andThen(syncFilesFor(target)),
           Effect.forever,
           Effect.forkScoped,
         );
+      });
+
+      // Register finalizers in reverse LIFO shutdown order: 1. stop t3 -> 2. sync files -> 3. stop Litestream.
+      if (backupsEnabled) {
+        yield* Effect.addFinalizer(() =>
+          Effect.suspend(() => {
+            shuttingDown = true;
+            return currentLitestream === undefined
+              ? Effect.void
+              : currentLitestream.stop.pipe(Effect.ignore);
+          }),
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.suspend(() => syncFilesFor(activeBackupTarget).pipe(Effect.ignore)),
+        );
+
+        if (backupTarget !== undefined) {
+          yield* startBackupLoops(backupTarget);
+        } else {
+          // Existing DB booted while backup credentials were down: retry in the background until available.
+          yield* Effect.gen(function* () {
+            for (;;) {
+              yield* Effect.sleep("30 seconds");
+              if (shuttingDown) break;
+              const recovered = yield* deps
+                .fetchBackupTarget(config.backupCredentialsUrl!, config.backupToken!)
+                .pipe(Effect.option);
+              if (Option.isSome(recovered) && !shuttingDown) {
+                yield* Effect.logInfo(
+                  "Backup credentials recovered; starting Litestream and file sync.",
+                );
+                yield* startBackupLoops(recovered.value);
+                break;
+              }
+            }
+          }).pipe(Effect.ignoreCause, Effect.forkScoped);
+        }
       }
 
       yield* Effect.addFinalizer(() =>

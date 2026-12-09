@@ -2,6 +2,8 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { isManualPairingAllowed } from "@t3tools/shared/planaConfig";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 
+export { isManualPairingAllowed };
+
 export interface HostedPairingRequest {
   readonly host: string;
   readonly token: string;

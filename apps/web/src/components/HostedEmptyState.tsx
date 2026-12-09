@@ -1,7 +1,5 @@
-import { useAuth, useClerk } from "@clerk/react";
-import { useAtomValue } from "@effect/atom-react";
+import { useAuth } from "@clerk/react";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { isManualPairingAllowed } from "@t3tools/shared/planaConfig";
 import { Link } from "@tanstack/react-router";
 import { T, Var } from "gt-react";
 import { CheckIcon } from "lucide-react";
@@ -12,8 +10,8 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { useAppName } from "../hooks/useAppName";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
-import { relayEnvironmentDiscovery, sandboxEnsure } from "../state/relay";
-import { useAtomCommand } from "../state/use-atom-command";
+import { resolveCurrentHostedEmptyMode } from "../plana/hostedEmptyMode.logic";
+import { PlanaHostedEmptyState } from "../plana/PlanaHostedEmptyState";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
@@ -25,13 +23,14 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 /** Home screen for the hosted app before any computer is added. */
 export function HostedEmptyState() {
-  const cloudEnabled = hasCloudPublicConfig();
-  const localEnvironmentOff = isLocalEnvironmentDisabled();
-  const manualPairingAllowed = isManualPairingAllowed();
+  const mode = resolveCurrentHostedEmptyMode({
+    cloudEnabled: hasCloudPublicConfig(),
+    localEnvironmentOff: isLocalEnvironmentDisabled(),
+  });
   const appName = useAppName();
 
-  if (!localEnvironmentOff && !manualPairingAllowed) {
-    return <PlanaHostedSignInState appName={appName} cloudEnabled={cloudEnabled} />;
+  if (mode === "plana-hosted" || mode === "plana-unconfigured") {
+    return <PlanaHostedEmptyState appName={appName} mode={mode} />;
   }
 
   return (
@@ -48,12 +47,12 @@ export function HostedEmptyState() {
         <Empty className="flex-1">
           <EmptyHeader>
             <EmptyTitle>
-              {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
+              {mode === "local-off" ? <T>This computer is off</T> : <T>No computer connected</T>}
             </EmptyTitle>
             <EmptyDescription>
-              {localEnvironmentOff ? (
+              {mode === "local-off" ? (
                 <T>Turn it back on, or connect a different computer.</T>
-              ) : cloudEnabled ? (
+              ) : mode === "t3-connect" ? (
                 <T>Your agents run on your computer.</T>
               ) : (
                 <T>
@@ -63,205 +62,20 @@ export function HostedEmptyState() {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            {localEnvironmentOff ? (
+            {mode === "local-off" ? (
               <Button render={<Link to="/settings/connections" />} size="sm">
                 <T>Open Environments</T>
               </Button>
             ) : (
-              <>
-                {cloudEnabled ? <SandboxSetupCard /> : null}
-                <ol className="w-full space-y-4 text-left">
-                  {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
-                </ol>
-              </>
+              <ol className="w-full space-y-4 text-left">
+                {mode === "t3-connect" ? <T3ConnectSteps /> : <PairingSteps />}
+              </ol>
             )}
           </EmptyContent>
         </Empty>
       </div>
     </SidebarInset>
   );
-}
-
-function PlanaHostedSignInState({
-  appName,
-  cloudEnabled,
-}: {
-  readonly appName: string;
-  readonly cloudEnabled: boolean;
-}) {
-  return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-        <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-foreground md:text-muted-foreground/60">
-              {appName}
-            </span>
-          </div>
-        </WorkspacePageHeader>
-
-        <Empty className="flex-1">
-          {cloudEnabled ? (
-            <PlanaClerkSignInContent appName={appName} />
-          ) : (
-            <>
-              <EmptyHeader>
-                <EmptyTitle>
-                  <T>Sign-in is unavailable on this address</T>
-                </EmptyTitle>
-                <EmptyDescription>
-                  <T>
-                    Configure a development Clerk key and Relay URL to test <Var>{appName}</Var>{" "}
-                    sign-in here, or open the hosted app on its production domain.
-                  </T>
-                </EmptyDescription>
-              </EmptyHeader>
-            </>
-          )}
-        </Empty>
-      </div>
-    </SidebarInset>
-  );
-}
-
-function PlanaClerkSignInContent({ appName }: { readonly appName: string }) {
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const clerk = useClerk();
-  const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
-
-  if (isSignedIn) {
-    return (
-      <>
-        <EmptyHeader>
-          <EmptyTitle>
-            <T>Preparing your workspace</T>
-          </EmptyTitle>
-          <EmptyDescription>
-            <T>Connecting to your cloud workspace…</T>
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <SandboxSetupCard required />
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void clerk.signOut({ redirectUrl: window.location.href })}
-          >
-            <T>Sign out</T>
-          </Button>
-        </EmptyContent>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <EmptyHeader>
-        <EmptyTitle>
-          <T>
-            Sign in to <Var>{appName}</Var>
-          </T>
-        </EmptyTitle>
-        <EmptyDescription>
-          <T>Sign in with your organization account to open your workspace.</T>
-        </EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent>
-        {loadFailed ? (
-          <Button size="sm" onClick={retryClerkLoad}>
-            <T>Retry sign-in</T>
-          </Button>
-        ) : (
-          <Button size="sm" disabled={!isLoaded} onClick={openAuthPrompt}>
-            <T>Sign in</T>
-          </Button>
-        )}
-      </EmptyContent>
-    </>
-  );
-}
-
-/**
- * Pure projection over `sandboxEnsure` and `relayEnvironmentDiscovery`.
- * Shows a card while waking, or when sandbox ensure / relay discovery fails.
- */
-function SandboxSetupCard({ required = false }: { readonly required?: boolean }) {
-  const ensureState = useAtomValue(sandboxEnsure.stateValueAtom);
-  const discoveryState = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-  const retrySandbox = useAtomCommand(sandboxEnsure.retry, {
-    reportFailure: false,
-    reportDefect: false,
-  });
-  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
-    reportFailure: false,
-    reportDefect: false,
-  });
-
-  if (ensureState._tag === "starting") {
-    return (
-      <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>Waking your workspace…</T>
-        </p>
-      </div>
-    );
-  }
-
-  if (ensureState._tag === "failed") {
-    return (
-      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>Could not prepare your workspace.</T>
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
-  }
-
-  if (ensureState._tag === "unavailable") {
-    if (!required) return null;
-    return (
-      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>Cloud workspaces are unavailable on this relay.</T>
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
-  }
-
-  if (required && discoveryState.offline) {
-    return (
-      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>You are offline. Reconnect to open your workspace.</T>
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
-  }
-
-  if (required && discoveryState.error._tag === "Some") {
-    return (
-      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-        <p className="font-medium">
-          <T>Could not reach the workspace relay.</T>
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
-  }
-
-  return null;
 }
 
 function T3ConnectSteps() {

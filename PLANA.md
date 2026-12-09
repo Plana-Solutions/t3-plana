@@ -7,6 +7,8 @@ Plana runs T3 Code as a hosted product. Keep upstream merges cheap and the fork 
 1. **Reuse upstream first.** Build on upstream primitives (managed policy, settings locks, MCP app frame, relay, `vp`, `client-runtime`) instead of parallel implementations.
 2. **Extend upstream directly for missing capabilities.** When upstream lacks a hook, flag, or seam, add a clean, idiomatic extension directly in the fork rather than layering wrapper scripts or monkey-patches around it.
 3. **Isolate Plana product code.** Put Plana-specific UI, domain logic, and infrastructure in fork-owned paths (`apps/web/src/plana/`, `packages/sandbox-core/`, `packages/shared/src/plana*`, `infra/plana/`, `infra/executor/`) and wire them into upstream through the smallest possible seam. Files that exist only in the fork never conflict on sync.
+4. **No polling, retries, or timers in React components—put lifecycle orchestration in `packages/client-runtime`.**
+5. **A `t3code/no-unreasoned-state-sync` disable in fork code without a named runtime owner service is a smell.**
 
 ## Platform-native & single source of truth
 

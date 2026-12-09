@@ -1,5 +1,6 @@
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
+  EnvironmentTheme,
   ProviderDriverKind,
   UiSurface,
   type ManagedPolicyDocument,
@@ -7,6 +8,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
+import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -30,15 +32,30 @@ import {
 import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
 import { Toggle } from "../components/ui/toggle";
+import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
+import { serializeThemeFile, type ThemeDefinition } from "../themePalette";
 import { useCompanyPolicy } from "./CompanyPolicyEditing";
 import {
   toggleAllowedDriver,
   withLimits,
   withProviderInstance,
+  withPublishedTheme,
   withUi,
   type RemoteAuditRow,
 } from "./companyPolicy.logic";
+
+const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
+
+function toPolicyEnvironmentTheme(theme: ThemeDefinition): EnvironmentTheme | null {
+  try {
+    const parsed = JSON.parse(serializeThemeFile(theme)) as Record<string, unknown>;
+    const decoded = decodeEnvironmentTheme({ id: theme.id, ...parsed });
+    return decoded._tag === "Some" ? decoded.value : null;
+  } catch {
+    return null;
+  }
+}
 
 type Update = (change: (document: ManagedPolicyDocument) => ManagedPolicyDocument) => void;
 
@@ -170,6 +187,12 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
   const { document, update } = props;
   const ui = document.ui ?? {};
   const environmentThemes = useEnvironmentThemeDefinitions();
+  const customThemes = useCustomThemes();
+  const publishableThemes = [...customThemes, ...environmentThemes].filter(
+    (candidate, index, list) =>
+      list.findIndex((other) => other.id === candidate.id) === index &&
+      toPolicyEnvironmentTheme(candidate) !== null,
+  );
   const theme = policyEntry(document, { scope: "server", key: "defaultTheme" });
   const currentThemeId = typeof theme?.value === "string" ? theme.value : null;
   const seenThemeIds = new Set<string>();
@@ -331,6 +354,37 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
           </div>
         }
       />
+      {publishableThemes.length > 0 ? (
+        <SettingsRow
+          title={gt`Publish as company theme`}
+          description={gt`Embed a theme from the Theme Editor into the company policy and lock it as the default.`}
+          control={
+            <Select
+              value={null}
+              onValueChange={(themeId) => {
+                if (!themeId) return;
+                const selected = publishableThemes.find((candidate) => candidate.id === themeId);
+                if (selected === undefined) return;
+                const encoded = toPolicyEnvironmentTheme(selected);
+                if (encoded !== null) {
+                  update((doc) => withPublishedTheme(doc, encoded));
+                }
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Publish as company theme`}>
+                <SelectValue>{() => gt`Choose a theme…`}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {publishableThemes.map((candidate) => (
+                  <SelectItem key={candidate.id} value={candidate.id}>
+                    {candidate.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+      ) : null}
       <SettingsRow
         title={gt`Thread order`}
         description={

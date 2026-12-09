@@ -567,14 +567,12 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
   it.effect(
-    "starts unmanaged while remote policy is missing/unreachable and does not advertise recovered limits until restart",
+    "starts unmanaged on boot 404, reloads limits.providers and maxRuntimeMode live, and pins boot-only limits",
     () =>
       Effect.gen(function* () {
-        let reply: "unreachable" | "missing" | "outage" | ManagedPolicyDocument = "unreachable";
+        let reply: "missing" | ManagedPolicyDocument = "missing";
         const fetchStub: typeof globalThis.fetch = async () => {
-          if (reply === "unreachable") throw new TypeError("fetch failed");
           if (reply === "missing") return new Response(null, { status: 404 });
-          if (reply === "outage") return new Response("Bad gateway", { status: 502 });
           return Response.json(reply, { headers: { etag: '"v1"' } });
         };
         const remoteLayer = ManagedPolicy.layerFromSource.pipe(
@@ -589,26 +587,21 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchStub)),
         );
-        const remote = (startWith: typeof reply) => {
-          reply = startWith;
-          return Effect.service(ManagedPolicy.ManagedPolicy).pipe(Effect.provide(remoteLayer));
-        };
 
-        for (const startWith of ["missing", "outage"] as const) {
-          assert.strictEqual((yield* remote(startWith)).summary, undefined);
-        }
-
-        const policy = yield* remote("unreachable");
+        const policy = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(remoteLayer),
+        );
         assert.strictEqual(policy.summary, undefined);
 
-        // Recovering a policy after an unmanaged boot applies live UI/settings, but does not
-        // advertise startup-only limits until the server restarts with them wired at layer build.
+        // Recovering after a 404 boot applies live UI, settings, maxRuntimeMode, and providers,
+        // while boot-only limits (like telemetry) remain pinned until restart.
         reply = {
           schemaVersion: 1,
           organization: "Acme",
           ui: { shell: "plana", hidden: ["git"] },
           clientSettings: { language: { value: "sv", locked: true } },
           limits: {
+            telemetry: false,
             maxRuntimeMode: "approval-required",
             providers: {
               allowedDrivers: [ProviderDriverKind.make("claudeAgent")],
@@ -620,7 +613,109 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         assert.deepEqual(policy.summary?.clientSettings, {
           language: { value: "sv", locked: true },
         });
-        assert.strictEqual(policy.summary?.limits, undefined);
+        assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+        assert.deepEqual(policy.summary?.limits?.providers?.allowedDrivers, [
+          ProviderDriverKind.make("claudeAgent"),
+        ]);
+        assert.strictEqual(policy.document?.limits?.telemetry, undefined);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "falls back to persisted cache on boot outage and fails closed after bounded retries without cache",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const cachePath = `${dir}/managed-policy-cache.json`;
+
+        // First boot outage without cache: retries boundedly and fails cleanly.
+        let outageAttempts = 0;
+        const failingLayer = ManagedPolicy.layerFromSource.pipe(
+          Layer.provide(
+            Layer.effect(
+              ManagedPolicy.PolicySource,
+              ManagedPolicy.makeRemotePolicySource({
+                url: "https://policy.example/v1/orgs/acme/policy",
+                cachePath,
+                bootRetries: 2,
+                bootRetryDelay: 0,
+              }),
+            ),
+          ),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(
+            Layer.succeed(FetchHttpClient.Fetch, async () => {
+              outageAttempts += 1;
+              return new Response("Bad gateway", { status: 502 });
+            }),
+          ),
+        );
+        const bootError = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(failingLayer),
+          Effect.flip,
+        );
+        assert.strictEqual(outageAttempts, 3);
+        assert.include(bootError.reason, "HTTP 502");
+
+        // Successful load persists the cache to disk.
+        const initialDoc: ManagedPolicyDocument = {
+          schemaVersion: 1,
+          organization: "Acme",
+          limits: {
+            maxRuntimeMode: "auto-accept-edits",
+            providers: { allowedDrivers: [ProviderDriverKind.make("claudeAgent")] },
+          },
+        };
+        const seedLayer = ManagedPolicy.layerFromSource.pipe(
+          Layer.provide(
+            Layer.effect(
+              ManagedPolicy.PolicySource,
+              ManagedPolicy.makeRemotePolicySource({
+                url: "https://policy.example/v1/orgs/acme/policy",
+                cachePath,
+                bootRetries: 1,
+                bootRetryDelay: 0,
+              }),
+            ),
+          ),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(
+            Layer.succeed(FetchHttpClient.Fetch, async () =>
+              Response.json(initialDoc, { headers: { etag: '"v1"' } }),
+            ),
+          ),
+        );
+        const seeded = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(seedLayer),
+        );
+        assert.strictEqual(seeded.summary?.limits?.maxRuntimeMode, "auto-accept-edits");
+
+        // Subsequent boot during outage falls back to the persisted cache.
+        const fallbackLayer = ManagedPolicy.layerFromSource.pipe(
+          Layer.provide(
+            Layer.effect(
+              ManagedPolicy.PolicySource,
+              ManagedPolicy.makeRemotePolicySource({
+                url: "https://policy.example/v1/orgs/acme/policy",
+                cachePath,
+                bootRetries: 1,
+                bootRetryDelay: 0,
+              }),
+            ),
+          ),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(
+            Layer.succeed(FetchHttpClient.Fetch, async () => {
+              throw new TypeError("fetch failed");
+            }),
+          ),
+        );
+        const recovered = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(fallbackLayer),
+        );
+        assert.strictEqual(recovered.summary?.organization, "Acme");
+        assert.strictEqual(recovered.summary?.limits?.maxRuntimeMode, "auto-accept-edits");
       }).pipe(Effect.scoped),
   );
 

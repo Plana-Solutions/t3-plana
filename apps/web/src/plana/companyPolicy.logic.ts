@@ -1,6 +1,7 @@
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
 import {
+  EnvironmentTheme,
   ManagedPolicyDocument,
   ProviderDriverKind,
   type ManagedPolicyLimits,
@@ -128,6 +129,22 @@ export function toggleAllowedDriver(
   const first = remaining[0];
   if (first === undefined) return document;
   return withAllowedDrivers(document, [first, ...remaining.slice(1)]);
+}
+
+/** Upserts `theme` into `document.themes` (by id) and locks `defaultTheme` to it. */
+export function withPublishedTheme(
+  document: ManagedPolicyDocument,
+  theme: EnvironmentTheme,
+): ManagedPolicyDocument {
+  const others = (document.themes ?? []).filter((candidate) => candidate.id !== theme.id);
+  return {
+    ...document,
+    themes: [...others, theme],
+    settings: {
+      ...document.settings,
+      defaultTheme: { value: theme.id, locked: true },
+    },
+  };
 }
 
 /** Pins `driver` to `instance`, or unpins it with `undefined`. */

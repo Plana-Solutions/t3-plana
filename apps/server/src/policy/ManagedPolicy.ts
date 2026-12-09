@@ -3,8 +3,13 @@
  * Startup is fail-closed; live reloads keep the last valid policy on transient/validation errors.
  */
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
 
-import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t3tools/contracts";
+import {
+  ManagedPolicyDocument,
+  type ManagedPolicyLimits,
+  type ManagedPolicySummary,
+} from "@t3tools/contracts";
 import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -33,6 +38,7 @@ import {
   readManagedPolicyFile,
 } from "@t3tools/shared/managedPolicyFile";
 
+import { RELAY_ENVIRONMENT_CREDENTIAL_SECRET } from "../cloud/config.ts";
 import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
@@ -88,9 +94,10 @@ export class ManagedPolicy extends Context.Service<
 type LimitsSummary = NonNullable<ManagedPolicySummary["limits"]>;
 
 const encodeDocumentJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
+const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const snapshotSignature = (snapshot: ManagedPolicySnapshot): string =>
-  JSON.stringify({ path: snapshot.path, document: snapshot.document ?? null });
+  encodeUnknownJson({ path: snapshot.path, document: snapshot.document ?? null });
 
 /** What `t3 policy show` compares to tell whether a running server loaded the installed policy. */
 export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
@@ -135,7 +142,10 @@ const snapshotFromDocument = Effect.fn("ManagedPolicy.snapshotFromDocument")(fun
     };
   }
   const maxRuntimeMode = document.limits?.maxRuntimeMode;
-  const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode);
+  // Remote HTTPS policy overlays may inject server-owned MCP credentials (redacted on client reads).
+  const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode, {
+    allowOverlayCredentials: isAllowedRemotePolicyUrl(path),
+  });
   if (settings._tag === "Invalid") {
     return yield* new ManagedPolicyFileError({ path, reason: settings.reason });
   }
@@ -327,9 +337,6 @@ const makeOsPolicySource = Effect.fn("ManagedPolicy.makeOsPolicySource")(functio
 export const makeRemotePolicySource = (options: RemotePolicySourceOptions) =>
   makeRemotePolicySourceService(options).pipe(Effect.map((source) => PolicySource.of(source)));
 
-const limitsSignature = (document: ManagedPolicyDocument | undefined): string =>
-  JSON.stringify(document?.limits ?? null);
-
 /** Build `ManagedPolicy` from any injected `PolicySource` layer with live reload support. */
 export const layerFromSource = Layer.effect(
   ManagedPolicy,
@@ -356,44 +363,73 @@ export const layerFromSource = Layer.effect(
 
     let currentSnapshot = initial;
     let currentSignature = snapshotSignature(initial);
-    const startupLimits = initial.document?.limits;
-    const startupLimitsOnly: ManagedPolicyDocument | undefined =
-      initial.document?.limits === undefined
-        ? undefined
-        : {
-            schemaVersion: 1,
-            organization: initial.document.organization,
-            limits: initial.document.limits,
-          };
-    const startupLimitsSignature = limitsSignature(initial.document);
-    let lastWarnedLimitsSignature = startupLimitsSignature;
+    // Boot-only limit keys are wired into HTTP/WS/service layers at startup and require a restart
+    // to change; `providers` (AI Gateway pins, allowedDrivers) and `maxRuntimeMode` reload live.
+    const BOOT_ONLY_LIMIT_KEYS = [
+      "clients",
+      "connect",
+      "telemetry",
+      "updates",
+      "previewTunnel",
+      "worktreeLayoutCommands",
+      "webhookTasks",
+      "browserCookieImport",
+    ] as const satisfies ReadonlyArray<keyof ManagedPolicyLimits>;
+    const extractBootOnlyLimits = (
+      limits: ManagedPolicyLimits | undefined,
+    ): Partial<ManagedPolicyLimits> => {
+      if (limits === undefined) return {};
+      const out: Record<string, unknown> = {};
+      for (const key of BOOT_ONLY_LIMIT_KEYS) {
+        if (limits[key] !== undefined) out[key] = limits[key];
+      }
+      return out as Partial<ManagedPolicyLimits>;
+    };
+    const startupBootOnlyLimits = extractBootOnlyLimits(initial.document?.limits);
+    const hasStartupBootOnlyLimits = Object.keys(startupBootOnlyLimits).length > 0;
+    const startupLimitsOnly: ManagedPolicyDocument | undefined = hasStartupBootOnlyLimits
+      ? {
+          schemaVersion: 1,
+          organization: initial.document!.organization,
+          limits: startupBootOnlyLimits as ManagedPolicyLimits,
+        }
+      : undefined;
+    const startupBootLimitsSignature = encodeUnknownJson(startupBootOnlyLimits);
+    let lastWarnedBootLimitsSignature = startupBootLimitsSignature;
     const reloadLock = yield* Semaphore.make(1);
     const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
 
-    // Limits (clients, connect, providers, worktreeLayoutCommands, telemetry) are wired at startup;
-    // when limits change (including after an unmanaged boot), keep startup limits pinned until
-    // restart while still applying live settings and UI updates.
-    const withStartupLimits = (document: ManagedPolicyDocument | undefined) => {
+    const withStartupBootOnlyLimits = (document: ManagedPolicyDocument | undefined) => {
       if (document === undefined) return startupLimitsOnly;
+      const liveLimits: Record<string, unknown> = { ...startupBootOnlyLimits };
+      if (document.limits?.providers !== undefined) {
+        liveLimits.providers = document.limits.providers;
+      }
+      if (document.limits?.maxRuntimeMode !== undefined) {
+        liveLimits.maxRuntimeMode = document.limits.maxRuntimeMode;
+      }
       const { limits: _ignored, ...rest } = document;
-      return startupLimits === undefined ? rest : { ...rest, limits: startupLimits };
+      return Object.keys(liveLimits).length === 0
+        ? rest
+        : { ...rest, limits: liveLimits as ManagedPolicyLimits };
     };
     const reload = reloadLock.withPermits(1)(
       Effect.gen(function* () {
         const { path, document } = yield* source.read;
-        const incomingLimitsSignature = limitsSignature(document);
-        const limitsChanged = incomingLimitsSignature !== startupLimitsSignature;
-        if (limitsChanged && incomingLimitsSignature !== lastWarnedLimitsSignature) {
-          lastWarnedLimitsSignature = incomingLimitsSignature;
+        const incomingBootLimitsSignature = encodeUnknownJson(
+          extractBootOnlyLimits(document?.limits),
+        );
+        const bootLimitsChanged = incomingBootLimitsSignature !== startupBootLimitsSignature;
+        if (bootLimitsChanged && incomingBootLimitsSignature !== lastWarnedBootLimitsSignature) {
+          lastWarnedBootLimitsSignature = incomingBootLimitsSignature;
           yield* Effect.logWarning(
-            "Managed policy limits changed; restart T3 Code to apply updated limits (live settings and UI changes still apply).",
+            "Managed policy startup-only limits changed; restart T3 Code to apply them (settings, UI, providers, and maxRuntimeMode still apply live).",
             { path },
           );
         }
-        const next = yield* snapshotFromDocument(
-          path,
-          limitsChanged ? withStartupLimits(document) : document,
-        ).pipe(Effect.provideService(HostProcess.Platform, platform));
+        const next = yield* snapshotFromDocument(path, withStartupBootOnlyLimits(document)).pipe(
+          Effect.provideService(HostProcess.Platform, platform),
+        );
         const nextSignature = snapshotSignature(next);
         if (nextSignature === currentSignature) return currentSnapshot;
         currentSnapshot = next;
@@ -450,16 +486,24 @@ const defaultPolicySourceLayer = Layer.effect(
   PolicySource,
   Effect.gen(function* () {
     const osSource = yield* makeOsPolicySource();
-    const url = (yield* Config.String("T3CODE_POLICY_URL").pipe(
+    const explicitUrl = (yield* Config.String("T3CODE_POLICY_URL").pipe(
       Effect.orElseSucceed(() => ""),
     )).trim();
+    const relayPolicyFlag = (yield* Config.String("T3CODE_RELAY_POLICY").pipe(
+      Effect.orElseSucceed(() => ""),
+    )).trim();
+    const relayUrl = (yield* Config.String("T3CODE_RELAY_URL").pipe(
+      Effect.orElseSucceed(() => ""),
+    )).trim();
+    const useRelayPolicy = explicitUrl === "" && relayPolicyFlag === "1" && relayUrl !== "";
+    const url = useRelayPolicy ? new URL("/v1/host/policy", relayUrl).href : explicitUrl;
     if (url === "") return osSource;
     // OS MDM/file policy always takes precedence over environment variables so users cannot
     // override an administrator-installed machine policy by setting T3CODE_POLICY_URL.
     const existingOs = yield* osSource.read;
     if (existingOs.document !== undefined) {
       yield* Effect.logWarning(
-        "Ignoring T3CODE_POLICY_URL because an OS managed policy is installed.",
+        "Ignoring remote policy configuration because an OS managed policy is installed.",
         { path: existingOs.path },
       );
       return osSource;
@@ -480,10 +524,36 @@ const defaultPolicySourceLayer = Layer.effect(
       Option.isSome(pollSeconds) && Number.isFinite(pollSeconds.value)
         ? Math.max(5, pollSeconds.value)
         : 30;
+    const fs = yield* FileSystem.FileSystem;
+    const pathService = yield* Path.Path;
+    const homeDir = (yield* Config.String("T3CODE_HOME").pipe(
+      Effect.orElseSucceed(() => ""),
+    )).trim();
+    const secretsDir = pathService.join(
+      homeDir || pathService.join(NodeOS.homedir(), ".t3"),
+      "userdata",
+      "secrets",
+    );
+    const cachePath = pathService.join(secretsDir, "managed-policy-cache.json");
+    const credentialPath = pathService.join(
+      secretsDir,
+      `${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
+    );
     return yield* makeRemotePolicySource({
       url,
-      bearerToken: Option.getOrUndefined(token),
+      bearerToken: useRelayPolicy ? undefined : Option.getOrUndefined(token),
+      resolveHeaders: useRelayPolicy
+        ? () =>
+            fs.readFileString(credentialPath).pipe(
+              Effect.map((raw) => {
+                const credential = raw.trim();
+                return credential.length > 0 ? { authorization: `Bearer ${credential}` } : null;
+              }),
+              Effect.orElseSucceed(() => null),
+            )
+        : undefined,
       pollInterval: Duration.seconds(validatedPollSeconds),
+      cachePath,
     });
   }),
 ).pipe(Layer.provide(FetchHttpClient.layer));

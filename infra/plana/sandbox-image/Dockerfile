@@ -26,9 +26,8 @@ COPY t3.tgz /tmp/t3.tgz
 # Pinned, so an image rebuild never moves a provider CLI; bump these on purpose.
 RUN npm install -g /tmp/t3.tgz @anthropic-ai/claude-code@2.1.332 @openai/codex@0.174.0 \
   && rm -rf /tmp/t3.tgz /root/.npm
-COPY themes/ /usr/local/share/t3/themes/
 COPY start-t3.sh /usr/local/bin/start-t3
 RUN chmod +x /usr/local/bin/start-t3
 # Daytona runs this on every boot with the sandbox's env, which names everything per sandbox.
-# start-t3 seeds bundled themes, restores and backs up state, and restarts a crashed `t3`.
+# start-t3 hands off to `t3 sandbox-boot`, which restores/backs up state and supervises `t3`.
 CMD ["start-t3"]

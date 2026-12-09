@@ -15,8 +15,6 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { orgPolicyPath } from "@t3tools/shared/planaPolicyApi";
-import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { makeDeleteBackup } from "./sandboxBackupDeletion.ts";
 import { PlanaSandboxBackups, SandboxBackupApi } from "./sandboxBackup.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
@@ -27,8 +25,6 @@ const SANDBOX_ENV_NAMES = [
   "T3CODE_CLERK_JWT_TEMPLATE",
   "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
   "T3CODE_HOSTED_APP_URL",
-  "T3CODE_WORKSPACE_MCP_TOKEN",
-  "PLANA_EXECUTOR_MCP_URL",
   // The sandbox runs as root; Claude Code allows full-access mode there only with this set.
   "IS_SANDBOX",
 ] as const;
@@ -52,20 +48,6 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
       "PLANA_SANDBOX_PROVISIONING is on, so set T3CODE_RELAY_URL (the relay URL new sandboxes link to)",
     );
   }
-  // Shared HMAC key for minting per-sandbox, org-scoped read-only policy tokens.
-  const policySigningKey = Option.filter(
-    yield* Config.option(Config.Redacted("PLANA_POLICY_SIGNING_KEY")),
-    (value) => Redacted.value(value).trim().length > 0,
-  );
-  if (Option.isNone(policySigningKey)) {
-    return yield* Effect.die(
-      "PLANA_SANDBOX_PROVISIONING is on, so set PLANA_POLICY_SIGNING_KEY (shared HMAC secret with PlanaPolicyApi); without it new sandboxes would run unmanaged",
-    );
-  }
-  // Read when a request builds the provisioner: the plan phase has no deployed URL or name to give.
-  const policyApiUrl = yield* (yield* Cloudflare.Worker.ref("PlanaPolicyApi", {
-    stack: "PlanaPolicy",
-  })).url;
   const backupKey = Option.filter(
     yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY")),
     (value) => Redacted.value(value).trim().length > 0,
@@ -76,7 +58,11 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
     );
   }
   const backupApiUrl = yield* (yield* Cloudflare.Worker.ref(SandboxBackupApi)).url;
-  const env: Record<string, string> = {};
+  const env: Record<string, string> = {
+    // Sandboxes fetch org policy through the relay's GET /v1/host/policy using their existing
+    // relay credential, so org switches and secret rotations apply live without frozen env vars.
+    T3CODE_RELAY_POLICY: "1",
+  };
   for (const name of SANDBOX_ENV_NAMES) {
     const value = yield* Config.option(Config.Redacted(name));
     if (Option.isSome(value)) {
@@ -85,12 +71,6 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
   }
   return Layer.unwrap(
     Effect.gen(function* () {
-      const baseUrl = yield* policyApiUrl;
-      if (baseUrl === undefined) {
-        return yield* Effect.die(
-          "The PlanaPolicy Worker of this stage has no URL; deploy PlanaPolicy first",
-        );
-      }
       const credentialsUrl = yield* backupApiUrl;
       if (Option.isSome(backupKey) && credentialsUrl === undefined) {
         yield* Effect.logWarning(
@@ -101,13 +81,6 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
         sandboxes,
         relayUrl: relayUrl.value,
         env,
-        resolveOrgEnv: Effect.fn("SandboxWake.resolveOrgEnv")(function* ({ orgId, userId }) {
-          const token = yield* signPolicyReadToken(policySigningKey.value, { orgId, userId });
-          return {
-            T3CODE_POLICY_URL: new URL(orgPolicyPath(orgId), baseUrl).href,
-            T3CODE_POLICY_TOKEN: token,
-          };
-        }),
         ...(Option.isSome(backupKey) && credentialsUrl !== undefined
           ? { backup: { credentialsUrl, key: backupKey.value } }
           : {}),

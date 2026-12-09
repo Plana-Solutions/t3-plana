@@ -13,10 +13,12 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 const encodeBootPhase = Schema.encodeSync(Schema.fromJsonString(SandboxBootPhase));
 
@@ -293,7 +295,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
   );
 });
 
-function makeLiveDeps(): SandboxBootDeps {
+function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
   return {
     dbExists: (dbPath) => Effect.sync(() => NodeFS.existsSync(dbPath)),
     writeStatus: (statusPath, phase) =>
@@ -302,32 +304,54 @@ function makeLiveDeps(): SandboxBootDeps {
         NodeFS.writeFileSync(tmpPath, `${encodeBootPhase(phase)}\n`, { mode: 0o644 });
         NodeFS.renameSync(tmpPath, statusPath);
       }),
-    fetchBackupTarget: (url, token) =>
-      Effect.tryPromise({
-        try: async () => {
-          const response = await fetch(url, {
-            headers: { authorization: token },
-            signal: AbortSignal.timeout(15_000),
-          });
-          if (!response.ok) {
-            throw new Error(`backup credentials returned HTTP ${response.status}`);
-          }
-          const decoded = decodeBackupTarget(await response.text());
-          if (Option.isNone(decoded)) {
-            throw new Error("backup credentials payload was malformed");
-          }
-          return {
-            bucket: decoded.value.Bucket,
-            endpoint: decoded.value.Endpoint,
-            prefix: decoded.value.Prefix,
-          };
-        },
-        catch: (error) =>
-          new SandboxBootStepError({
-            reason: "backup_credentials_failed",
-            detail: error instanceof Error ? error.message : String(error),
-          }),
-      }),
+    fetchBackupTarget: Effect.fn("SandboxBoot.fetchBackupTarget")(function* (url, token) {
+      const request = HttpClientRequest.get(url).pipe(
+        HttpClientRequest.setHeader("authorization", token),
+      );
+      const response = yield* httpClient.execute(request).pipe(
+        Effect.timeoutOption("15 seconds"),
+        Effect.mapError(
+          (error) =>
+            new SandboxBootStepError({
+              reason: "backup_credentials_failed",
+              detail: String(error),
+            }),
+        ),
+      );
+      if (Option.isNone(response)) {
+        return yield* new SandboxBootStepError({
+          reason: "backup_credentials_failed",
+          detail: "backup credentials request timed out",
+        });
+      }
+      if (response.value.status < 200 || response.value.status >= 300) {
+        return yield* new SandboxBootStepError({
+          reason: "backup_credentials_failed",
+          detail: `backup credentials returned HTTP ${response.value.status}`,
+        });
+      }
+      const text = yield* response.value.text.pipe(
+        Effect.mapError(
+          (error) =>
+            new SandboxBootStepError({
+              reason: "backup_credentials_failed",
+              detail: String(error),
+            }),
+        ),
+      );
+      const decoded = decodeBackupTarget(text);
+      if (Option.isNone(decoded)) {
+        return yield* new SandboxBootStepError({
+          reason: "backup_credentials_failed",
+          detail: "backup credentials payload was malformed",
+        });
+      }
+      return {
+        bucket: decoded.value.Bucket,
+        endpoint: decoded.value.Endpoint,
+        prefix: decoded.value.Prefix,
+      };
+    }),
     runCommand: ({ command, args, env, umaskPrivate }) =>
       Effect.tryPromise({
         try: () =>
@@ -353,15 +377,18 @@ function makeLiveDeps(): SandboxBootDeps {
           }),
       }),
     probeServerReady: (port) =>
-      Effect.tryPromise({
-        try: async () => {
-          const response = await fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`, {
-            signal: AbortSignal.timeout(2_000),
-          });
-          return response.ok;
-        },
-        catch: () => false,
-      }).pipe(Effect.catch(() => Effect.succeed(false))),
+      httpClient
+        .execute(HttpClientRequest.get(`http://127.0.0.1:${port}/.well-known/t3/environment`))
+        .pipe(
+          Effect.timeoutOption("2 seconds"),
+          Effect.map(
+            (response) =>
+              Option.isSome(response) &&
+              response.value.status >= 200 &&
+              response.value.status < 300,
+          ),
+          Effect.orElseSucceed(() => false),
+        ),
     startLongLived: ({ command, args, env }) =>
       Effect.sync(() => {
         const exitedDeferred = Deferred.makeUnsafe<number>();
@@ -370,10 +397,10 @@ function makeLiveDeps(): SandboxBootDeps {
           stdio: "inherit",
         });
         child.once("exit", (code) => {
-          Deferred.doneUnsafe(exitedDeferred, Effect.exit(Effect.succeed(code ?? 0)));
+          Deferred.doneUnsafe(exitedDeferred, Exit.succeed(code ?? 0));
         });
         child.once("error", () => {
-          Deferred.doneUnsafe(exitedDeferred, Effect.exit(Effect.succeed(1)));
+          Deferred.doneUnsafe(exitedDeferred, Exit.succeed(1));
         });
         return {
           exited: Deferred.await(exitedDeferred),
@@ -411,7 +438,9 @@ export async function runSandboxBootCli(args: ReadonlyArray<string>): Promise<vo
     backupCredentialsUrl: process.env.PLANA_BACKUP_CREDENTIALS_URL,
   };
   await Effect.runPromise(
-    runSandboxBoot(config, makeLiveDeps()).pipe(
+    HttpClient.HttpClient.pipe(
+      Effect.flatMap((httpClient) => runSandboxBoot(config, makeLiveDeps(httpClient))),
+      Effect.provide(FetchHttpClient.layer),
       Effect.catch((error) =>
         Effect.sync(() => {
           process.stderr.write(`t3 sandbox-boot failed (${error.reason}): ${error.detail}\n`);

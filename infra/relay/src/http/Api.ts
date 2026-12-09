@@ -62,6 +62,7 @@ import {
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 
 import * as DeliveryAttempts from "../agentActivity/DeliveryAttempts.ts";
 import * as AgentActivityRows from "../agentActivity/AgentActivityRows.ts";
@@ -71,6 +72,7 @@ import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
+import * as RelayPolicyProxy from "../environments/RelayPolicyProxy.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
@@ -1775,6 +1777,59 @@ export const layerServerApi = HttpApiBuilder.group(
             environmentPublicKey: principal.environmentPublicKey,
           });
           return { pending };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "getHostPolicy",
+        Effect.fn("relay.api.server.getHostPolicy")(function* ({ headers }) {
+          const policyProxy = Option.getOrUndefined(
+            yield* Effect.serviceOption(RelayPolicyProxy.RelayPolicyProxy),
+          );
+          if (policyProxy === undefined) {
+            return yield* new HttpApiError.NotFound({});
+          }
+          const principal = yield* RelayEnvironmentPrincipal;
+          const links = yield* EnvironmentLinks.EnvironmentLinks;
+          const owners = yield* links.findActiveManagedForEnvironment({
+            environmentId: principal.environmentId,
+            environmentPublicKey: principal.environmentPublicKey,
+          });
+          const owner =
+            owners.find(
+              (link) => sandboxEnvironmentIdForUser(link.userId) === principal.environmentId,
+            ) ?? (owners.length === 1 ? owners[0] : undefined);
+          if (owner === undefined) {
+            return yield* new HttpApiError.NotFound({});
+          }
+          const result = yield* policyProxy
+            .getForUser({
+              userId: owner.userId,
+              ifNoneMatch: headers["if-none-match"],
+            })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Relay host policy proxy failed", { error }).pipe(
+                  Effect.andThen(relayInternalErrorResponse("upstream_unavailable")),
+                ),
+              ),
+            );
+          switch (result._tag) {
+            case "NotFound":
+              return yield* new HttpApiError.NotFound({});
+            case "NotModified":
+              return HttpServerResponse.empty({
+                status: 304,
+                headers: result.etag === undefined ? {} : { etag: result.etag },
+              });
+            case "Loaded":
+              return yield* HttpServerResponse.json(result.document, {
+                status: 200,
+                headers: {
+                  ...(result.etag === undefined ? {} : { etag: result.etag }),
+                  "cache-control": "private, no-store",
+                },
+              }).pipe(Effect.orDie);
+          }
         }, mapRelayCommonApiErrors("not_authorized")),
       );
   }),

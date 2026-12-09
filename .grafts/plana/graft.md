@@ -71,17 +71,17 @@ directory with `vp test run <file>`.
   wake Worker depend on this. `apps/server/src/environment/ServerEnvironment.test.ts`
   ("adopts T3CODE_ENVIRONMENT_ID on first start").
 - **Clients follow managed policy updates.** Updates are applied, deduplicated and cleared, and
-  the policy's default theme is adopted. Plana's theme ships as an upstream-format published
-  environment theme (`infra/plana/sandbox-image/themes/plana.json`, seeded into
-  `$T3CODE_HOME/userdata/themes/` on sandbox boot), while the fork retains status-color theme roles
-  (`success`, `info`, `attention`, `merged`, `guest`, `toolErrorIcon`, `scrollbar`) as a declared
-  theme-role extension; clients without `plana.json` locally fall back cleanly.
+  the policy's default theme is adopted. Plana's theme lives in `@t3tools/shared/planaTheme`
+  (injected via `PlanaPolicyApi`'s read overlay and merged in memory with disk themes by
+  `EnvironmentThemeService`, where policy wins by id), while the fork retains status-color theme
+  roles (`success`, `info`, `attention`, `merged`, `guest`, `toolErrorIcon`, `scrollbar`) as a
+  declared theme-role extension; clients without `plana` cached locally fall back cleanly.
   `packages/client-runtime/src/state/serverConfigProjection.test.ts`,
-  `apps/server/src/environmentTheme.test.ts` ("publishes the bundled plana.json theme file as an
-  environment theme"), `apps/web/src/hooks/useDefaultTheme.test.ts` ("stays clean when defaultTheme
-  plana is unpublished, then adopts it once published"), `apps/web/src/themeBoot.test.ts` ("falls
-  back cleanly when plana is not cached locally and paints it when cached as an environment theme"),
-  `apps/web/src/hooks/useSettings.test.ts`.
+  `apps/server/src/environmentTheme.test.ts` ("merges policy themes in memory with disk themes
+  (policy wins by id)"), `apps/web/src/hooks/useDefaultTheme.test.ts` ("stays clean when
+  defaultTheme plana is unpublished, then adopts it once published"),
+  `apps/web/src/themeBoot.test.ts` ("falls back cleanly when plana is not cached locally and paints
+  it when cached as an environment theme"), `apps/web/src/hooks/useSettings.test.ts`.
 - **Policy hides surfaces; the shell alone hides nothing.** Command palette rows, thread actions,
   keyboard shortcuts, account profile pages (`connect`, `t3Chat`, `mobileClients`), and
   `ConnectOnboardingDialog` for hidden surfaces are dropped, submenus included; `STARTING_ORG_POLICY`
@@ -174,20 +174,18 @@ directory with `vp test run <file>`.
 - **A new account's sandbox is made and linked per organization.** Where the relay runs sandboxes,
   Clerk's `user.created` webhook queues an ensure only when the user already has an organization
   membership (otherwise on-demand ensure runs after invite acceptance); on-demand ensure resolves
-  `orgId` from the verified Clerk JWT and rejects tokens without one. `PlanaSandboxWake` injects
-  per-org `T3CODE_POLICY_URL` and an HMAC-signed read-only `T3CODE_POLICY_TOKEN` scoped to
-  `{ orgId, userId }` (verified by `PlanaPolicyApi` with tenant isolation), while the web empty
-  state guards 0-org users before calling ensure.
+  `orgId` from the verified Clerk JWT and rejects tokens without one. Sandboxes fetch policy live
+  through the relay's host-authenticated `GET /v1/host/policy` (`RelayPolicyProxy` resolves
+  `userId -> orgId`, mints an HMAC-signed read token, and proxies to `PlanaPolicyApi` with
+  `ETag`/`304`, injecting `PLANA_ENVIRONMENT_THEME`, AI Gateway pins, and locked Executor MCP),
+  while `ManagedPolicy` reloads `limits.providers` and `maxRuntimeMode` live and persists a local
+  cache under `userdata/secrets/` for boot-outage fallback.
   `packages/shared/src/planaPolicyToken.test.ts`,
-  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("injects per-org
-  resolveOrgEnv variables into the created sandbox"),
-  `infra/plana/src/service.test.ts` ("accepts HMAC-signed org-scoped policy tokens only for their
-  own org"),
-  `infra/relay/src/accounts/AccountDeletion.test.ts` ("queues a new account's sandbox, which the
-  consumer ensures once", "skips proactive sandbox provisioning when user.created has no
-  organization membership", "records a deletion only for a signed user.deleted event"),
-  `infra/relay/src/http/Api.test.ts` ("rejects an unlinked sandbox ensure when the token has no
-  orgId"),
+  `infra/plana/src/service.test.ts`,
+  `infra/relay/src/environments/RelayPolicyProxy.test.ts`,
+  `apps/server/src/policy/ManagedPolicy.test.ts`,
+  `infra/relay/src/accounts/AccountDeletion.test.ts`,
+  `infra/relay/src/http/Api.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
 - **A sandbox is born linked, with a grant instead of an approval.** The sandbox is the
   account's own, so the relay's ensure (in the queue and in the app alike) issues a single-use,

@@ -13,6 +13,7 @@ import { ClerkTokenRejected } from "./clerkAuth.ts";
 import * as PolicyHttp from "./http.ts";
 import * as PolicyCrypto from "./crypto.ts";
 import { PolicyControlPlane, layerMemory } from "./service.ts";
+import { applyPlanaReadOverlay } from "./worker.ts";
 
 const makeTestLayer = () => ({
   layer: layerMemory.pipe(Layer.provideMerge(PolicyCrypto.layer())),
@@ -477,3 +478,26 @@ it.effect(
       assert.equal(adminWrite.status, 200);
     }),
 );
+
+it("applyPlanaReadOverlay injects the shared plana theme and locked Executor MCP", () => {
+  const overlaid = applyPlanaReadOverlay(STARTING_ORG_POLICY, {
+    executor: { url: "https://executor.example/mcp", token: "exec-secret" },
+  });
+  assert.isTrue((overlaid.themes ?? []).some((theme) => theme.id === "plana"));
+  assert.deepEqual(overlaid.settings?.["mcpAppPages.server"], {
+    value: "executor",
+    locked: true,
+  });
+  assert.deepEqual(overlaid.settings?.["mcpServers.executor"], {
+    value: {
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://executor.example/mcp",
+        headers: [{ name: "Authorization", value: "Bearer exec-secret", sensitive: true }],
+        alwaysLoad: true,
+      },
+    },
+    locked: true,
+  });
+});

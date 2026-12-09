@@ -6727,35 +6727,9 @@
     " there first."
   ],
   "0e2f68b7c6915c72": "打开环境设置",
-  "370aafde9ca4f083": "Sign-in is unavailable on this address",
-  "d6c46b326d81fb77": [
-    "Configure a development Clerk key and Relay URL to test ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "sign-in here, or open the hosted app on its production domain."
-  ],
-  "865dcc28f3457471": "Preparing your workspace",
-  "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
-  "78a1a02732fc74e8": "退出登录",
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "6b4bbecf3df324fa": "重试登录",
-  "ec21b232e0eacd4a": "登录",
-  "85f313cb85aaf771": "正在唤醒你的工作区…",
-  "53edae4e0e3f12ca": "Could not prepare your workspace.",
-  "85f6773617da0762": "Cloud workspaces are unavailable on this relay.",
-  "83b1fd87c572724d": "You are offline. Reconnect to open your workspace.",
-  "8329d03e9a26ff75": "Could not reach the workspace relay.",
   "83be7aade7ff6360": "已登录",
+  "ec21b232e0eacd4a": "登录",
   "665d27df5960e6b2": "正在等待你的电脑…",
   "c65de112b48a66ed": "添加配对链接",
   "bc8ab792af1d656f": "在你的电脑上运行：",
@@ -8325,7 +8299,6 @@
   "3c508acf751e65ff": "记录的内容（之后）",
   "d3d4906c67de01ee": "文件资源管理器",
   "3a046338454e5d36": "文件",
-  "98f327972bd9bd06": "The server answered without an app document.",
   "1a390a20ccdc9ed3": ["Reload ", ["page"]],
   "0116f07ca4cac356": [
     "Unable to open ",
@@ -8405,6 +8378,8 @@
   "9de7e13a8be95c82": "Scratch project",
   "3dd7d473c7744b71": "This environment has no project to start the thread in.",
   "ff6c392262a3629b": "Start thread",
+  "4a15c2fb7fc2a3c7": "Could not open app page.",
+  "98f327972bd9bd06": "The server answered without an app document.",
   "e376d83d89b035c0": "Could not load the company policy",
   "47e0b9a78694ec3c": "Policy not saved",
   "cc423ba542c74378": "重新加载",
@@ -8512,12 +8487,38 @@
       "v": "v"
     }
   ],
+  "370aafde9ca4f083": "Sign-in is unavailable on this address",
+  "d6c46b326d81fb77": [
+    "Configure a development Clerk key and Relay URL to test ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "sign-in here, or open the hosted app on its production domain."
+  ],
+  "865dcc28f3457471": "Preparing your workspace",
+  "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
+  "78a1a02732fc74e8": "退出登录",
+  "100ae635775a379a": [
+    "Sign in to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
+  "85f313cb85aaf771": "正在唤醒你的工作区…",
+  "53edae4e0e3f12ca": "Could not prepare your workspace.",
+  "85f6773617da0762": "Cloud workspaces are unavailable on this relay.",
+  "83b1fd87c572724d": "You are offline. Reconnect to open your workspace.",
+  "8329d03e9a26ff75": "Could not reach the workspace relay.",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
-  "7f29eb59d50e5246": "登录以管理此组织。",
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
   "311b5c588ed9a717": "你没有权限保存此组织的策略。",
   "665933dd233bc4e6": "请重新登录以保存此组织的策略。",
+  "7f29eb59d50e5246": "登录以管理此组织。",
   "76711c22a3f59fcb": "复制错误报告时剪贴板 API 不可用。",
   "7a679c7892b828b7": "无法将错误报告复制到剪贴板。",
   "207c38a9d85f6d9a": "发生意外的路由错误。",

@@ -3,8 +3,6 @@ import {
   ProviderDriverKind,
   UiSurface,
   type ManagedPolicyDocument,
-  type ManagedPolicyLimits,
-  type ManagedPolicyUi,
   type ManagedProviderInstance,
   type RuntimeMode,
 } from "@t3tools/contracts";
@@ -34,11 +32,14 @@ import { Textarea } from "../components/ui/textarea";
 import { Toggle } from "../components/ui/toggle";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { useCompanyPolicy } from "./CompanyPolicyEditing";
-import type { RemoteAuditRow } from "./companyPolicy.logic";
+import {
+  withLimits,
+  withProviderInstance,
+  withUi,
+  type RemoteAuditRow,
+} from "./companyPolicy.logic";
 
 type Update = (change: (document: ManagedPolicyDocument) => ManagedPolicyDocument) => void;
-/** A change to some fields, where `undefined` removes one. */
-type FieldPatch<A> = { readonly [K in keyof A]?: A[K] | undefined };
 
 const SURFACE_LABELS = {
   git: {
@@ -72,50 +73,6 @@ const SURFACE_LABELS = {
 } satisfies Record<UiSurface, { readonly title: string; readonly detail: string }>;
 
 const UNSET = "__unset";
-
-const compactSection = <T extends Record<string, unknown>>(
-  current: T | undefined,
-  patch: FieldPatch<T>,
-): T | undefined => {
-  const entries = Object.entries({ ...current, ...patch }).filter(
-    ([, value]) => value !== undefined,
-  );
-  return entries.length === 0 ? undefined : (Object.fromEntries(entries) as T);
-};
-
-const withUi = (
-  document: ManagedPolicyDocument,
-  patch: FieldPatch<ManagedPolicyUi>,
-): ManagedPolicyDocument => {
-  const ui = compactSection(document.ui, patch);
-  const { ui: _old, ...rest } = document;
-  return ui === undefined ? rest : { ...rest, ui };
-};
-
-const withLimits = (
-  document: ManagedPolicyDocument,
-  patch: FieldPatch<ManagedPolicyLimits>,
-): ManagedPolicyDocument => {
-  const limits = compactSection(document.limits, patch);
-  const { limits: _old, ...rest } = document;
-  return limits === undefined ? rest : { ...rest, limits };
-};
-
-/** Pins `driver` to `instance`, or unpins it with `undefined`. */
-const withProviderInstance = (
-  document: ManagedPolicyDocument,
-  driver: string,
-  instance: ManagedProviderInstance | undefined,
-) => {
-  const { [driver]: _removed, ...others }: Readonly<Record<string, ManagedProviderInstance>> =
-    document.limits?.providers?.instances ?? {};
-  const instances = instance === undefined ? others : { ...others, [driver]: instance };
-  const { instances: _old, ...providers } = document.limits?.providers ?? {};
-  const next = Object.keys(instances).length === 0 ? providers : { ...providers, instances };
-  return withLimits(document, {
-    providers: Object.keys(next).length === 0 ? undefined : next,
-  });
-};
 
 /** Policy parts with no upstream Settings row: look, limits, provider pins, history. */
 export function CompanyPolicyPage(): ReactNode {

@@ -117,6 +117,8 @@ directory with `vp test run <file>`.
   "opens a page into a content-addressed document"),
   `apps/web/src/mcpAppPages/framePool.test.ts` ("strips raw tool name prefixes from row headings
   and humanizes raw tool names"),
+  `apps/web/src/mcpAppPages/state.test.ts` ("pools a late answer after switching pages mid-open
+  without firing a duplicate tool call"),
   `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("hands its running app a new
   row's call without reloading"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").
@@ -219,9 +221,12 @@ directory with `vp test run <file>`.
   organization from the token and refuses members and other organizations. Policy edit mode manages
   `sidebarRowLayout` through its Settings row, renders the unmanageable font-size half of
   `Interface font` inert, and reports clear errors on 412/403/500 save failures.
-  `apps/web/src/plana/companyPolicy.logic.test.ts` ("control plane auth", "maps sidebarRowLayout as
-  a manageable Settings row and keeps fontSizeInterface unmapped", "returns clear failure messages
-  for 412, 403, and 500 policy saves"),
+  `apps/web/src/plana/companyPolicy.logic.test.ts` ("writes sidebarRowLayout into the policy and
+  leaves unmapped fontSizeInterface out"),
+  `apps/web/src/plana/companyPolicyState.test.ts` ("round-trips policy versions and encodes
+  conditional saves without content-type on GET", "atomically updates etag and version on save even
+  if the follow-up audit log fetch fails", "returns clear failure messages for 412, 403, and 500
+  policy saves"),
   `apps/web/src/components/settings/TypographySettings.browser.test.tsx` ("renders the interface
   font size half inert in policy edit mode while keeping family editable"),
   `infra/plana/src/clerkAuth.test.ts`.

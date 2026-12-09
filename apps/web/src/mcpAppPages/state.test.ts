@@ -1,163 +1,149 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  WS_METHODS,
-  type McpAppPagesState,
-  type ServerConfig,
-  type ServerSettings,
-} from "@t3tools/contracts";
-import { assert, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
+import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { EnvironmentId, type McpAppPageOpened, type ServerSettings } from "@t3tools/contracts";
+
+type McpAppOpenPageResult = McpAppPageOpened;
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Result from "effect/Result";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  AVAILABLE_CONNECTION_STATE,
-  EnvironmentRegistry,
-  EnvironmentSupervisor,
-  PrimaryConnectionTarget,
-  type PreparedConnection,
-  type SupervisorConnectionState,
-} from "@t3tools/client-runtime/connection";
-import type { RpcSession, WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
-import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
+import { poolKey } from "./framePool";
+import { createMcpAppPagesAtoms, encodeMcpAppPageOpenKey } from "./state";
 
-import { createMcpAppPagesAtoms } from "./state";
+const ENV_ID = EnvironmentId.make("env-1");
+const CONNECTION = JSON.stringify(["executor", null]);
 
-const ALPHA = EnvironmentId.make("alpha");
-const BETA = EnvironmentId.make("beta");
-
-const ready = (appId: string): McpAppPagesState => ({
-  _tag: "ready",
-  server: "executor",
-  apps: [{ id: appId, pages: [], rows: [] }],
-});
-
-/** Two environments whose servers share one Executor endpoint. */
-const makeHarness = Effect.fn("McpAppsTest.makeHarness")(function* (
-  answer: (environmentId: EnvironmentId, call: number) => Effect.Effect<McpAppPagesState>,
-) {
-  const calls = new Map<EnvironmentId, number>();
-  const supervisorFor = Effect.fn("McpAppsTest.supervisorFor")(function* (
-    environmentId: EnvironmentId,
-  ) {
-    const client = {
-      [WS_METHODS.mcpAppsListPages]: () =>
-        Effect.suspend(() => {
-          const call = (calls.get(environmentId) ?? 0) + 1;
-          calls.set(environmentId, call);
-          return answer(environmentId, call);
-        }),
-    } as unknown as WsRpcProtocolClient;
-    const session: RpcSession = {
-      client,
-      initialConfig: Effect.succeed({} as ServerConfig),
-      subscribeServerConfig: () => Stream.never,
-      ready: Effect.void,
-      probe: Effect.void,
-      inboundFrames: Effect.succeed(0),
-      awaitingReply: Effect.succeed(false),
-      closed: Effect.never,
-    };
-    return EnvironmentSupervisor.EnvironmentSupervisor.of({
-      target: new PrimaryConnectionTarget({
-        environmentId,
-        label: environmentId,
-        httpBaseUrl: "https://executor-host.example.test",
-        wsBaseUrl: "wss://executor-host.example.test",
-      }),
-      state: yield* SubscriptionRef.make<SupervisorConnectionState>({
-        ...AVAILABLE_CONNECTION_STATE,
-        phase: "connected",
-      }),
-      session: yield* SubscriptionRef.make(Option.some(session)),
-      prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-      connect: Effect.void,
-      disconnect: Effect.void,
-      retryNow: Effect.void,
-    });
-  });
-  const supervisors = new Map([
-    [ALPHA, yield* supervisorFor(ALPHA)],
-    [BETA, yield* supervisorFor(BETA)],
-  ]);
-  const environments = EnvironmentRegistry.EnvironmentRegistry.of({
-    run: (environmentId, effect) =>
-      Effect.provideService(
-        effect,
-        EnvironmentSupervisor.EnvironmentSupervisor,
-        supervisors.get(environmentId)!,
-      ),
-    followStream: (environmentId, stream) =>
-      Stream.provideService(
-        stream,
-        EnvironmentSupervisor.EnvironmentSupervisor,
-        supervisors.get(environmentId)!,
-      ),
-  } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-  const runtime = Atom.runtime(
-    Layer.mergeAll(
-      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-      Layer.succeed(EnvironmentQueryStore, null),
-    ),
-  );
-  const settings = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<ServerSettings | null>(DEFAULT_SERVER_SETTINGS).pipe(Atom.keepAlive),
-  );
-  const atoms = createMcpAppPagesAtoms(runtime, settings);
-  const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-    Effect.sync(() => registry.dispose()),
-  );
-  const pages = (environmentId: EnvironmentId) => atoms.pages({ environmentId, input: {} });
-  const appChanged = (environmentId: EnvironmentId) =>
-    registry.update(atoms.appChanges(environmentId), (count) => count + 1);
+function makeOpenResult(pageTool: string, attachmentId: string): McpAppOpenPageResult {
   return {
-    registry,
-    settings,
-    pages,
-    appChanged,
-    calls: (id: EnvironmentId) => calls.get(id) ?? 0,
+    document: {
+      attachmentId,
+      server: "executor",
+      tool: pageTool,
+      resourceUri: `ui://${pageTool}`,
+    },
+    toolCall: {
+      arguments: {},
+      result: { content: [], isError: false },
+    },
   };
-});
+}
 
-const settled = (
-  registry: AtomRegistry.AtomRegistry,
-  atom: Atom.Atom<AsyncResult.AsyncResult<McpAppPagesState, unknown>>,
-) =>
-  AtomRegistry.toStream(registry, atom).pipe(
-    Stream.filterMap((result) =>
-      AsyncResult.isSuccess(result) && !result.waiting
-        ? Result.succeed(result.value)
-        : Result.failVoid,
-    ),
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-  );
-
-it.effect("re-lists an environment's pages after its settings or one of its apps change", () =>
-  Effect.gen(function* () {
-    const harness = yield* makeHarness((environmentId, call) =>
-      Effect.succeed(ready(`${environmentId}-${call}`)),
+describe("createMcpAppPagesAtoms openedPage & framePool", () => {
+  it("pools a late answer after switching pages mid-open without firing a duplicate tool call", async () => {
+    let resolvePageA!: (value: AsyncResult.AsyncResult<McpAppOpenPageResult, unknown>) => void;
+    const executeOpenPage = vi.fn(
+      (
+        _registry: AtomRegistry.AtomRegistry,
+        request: {
+          readonly environmentId: EnvironmentId;
+          readonly input: {
+            readonly pageTool: string;
+            readonly arguments: Readonly<Record<string, unknown>>;
+          };
+        },
+      ) => {
+        if (request.input.pageTool === "linear.issues") {
+          return new Promise<AsyncResult.AsyncResult<McpAppOpenPageResult, unknown>>((resolve) => {
+            resolvePageA = resolve;
+          });
+        }
+        return Promise.resolve(
+          AsyncResult.success(makeOpenResult(request.input.pageTool, "att-b")),
+        );
+      },
     );
-    const unmount = harness.registry.mount(harness.pages(ALPHA));
-    const listed = () => settled(harness.registry, harness.pages(ALPHA));
-    assert.deepStrictEqual(yield* listed(), ready("alpha-1"));
-    harness.registry.set(harness.settings(ALPHA), {
-      ...DEFAULT_SERVER_SETTINGS,
-      mcpAppPages: { server: "executor", hidden: ["old-app"] },
+
+    const runtime = Atom.runtime(
+      Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
+      executeOpenPage,
     });
-    assert.deepStrictEqual(yield* listed(), ready("alpha-2"));
-    harness.appChanged(ALPHA);
-    assert.deepStrictEqual(yield* listed(), ready("alpha-3"));
-    // Another environment's change does not re-list this one: the next answer is ALPHA's own.
-    harness.appChanged(BETA);
-    harness.appChanged(ALPHA);
-    assert.deepStrictEqual(yield* listed(), ready("alpha-4"));
-    assert.strictEqual(harness.calls(ALPHA), 4);
-    unmount();
-  }).pipe(Effect.scoped),
-);
+    const registry = AtomRegistry.make();
+
+    const keyA = encodeMcpAppPageOpenKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "linear.issues",
+      rowId: null,
+      arguments: {},
+      reloadGeneration: 0,
+    });
+    const keyB = encodeMcpAppPageOpenKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "notion.docs",
+      rowId: null,
+      arguments: {},
+      reloadGeneration: 0,
+    });
+
+    // Subscribe to Page A (starts open), then switch away to Page B before Page A finishes.
+    const unsubA = registry.subscribe(atoms.openedPage(keyA), () => {});
+    unsubA();
+    const unsubB = registry.subscribe(atoms.openedPage(keyB), () => {});
+
+    // Page A finishes late while the user is on Page B.
+    resolvePageA(AsyncResult.success(makeOpenResult("linear.issues", "att-a")));
+    await vi.waitFor(() => {
+      const pool = registry.get(atoms.framePool);
+      expect(pool.map((entry) => entry.pageTool).sort()).toEqual(["linear.issues", "notion.docs"]);
+    });
+
+    // Returning to Page A reuses the cached atom/pooled frame without a duplicate tool call.
+    const unsubA2 = registry.subscribe(atoms.openedPage(keyA), () => {});
+    expect(executeOpenPage).toHaveBeenCalledTimes(2);
+
+    // Explicit reopen drops Page A from the pool and bumps its reload generation.
+    const poolKeyA = poolKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "linear.issues",
+    });
+    atoms.reopen(registry, poolKeyA);
+    expect(registry.get(atoms.framePool).map((entry) => entry.pageTool)).toEqual(["notion.docs"]);
+    expect(registry.get(atoms.reloadGeneration(poolKeyA))).toBe(1);
+
+    unsubB();
+    unsubA2();
+    registry.dispose();
+  });
+
+  it("reports a Failed outcome without pooling when the RPC fails", async () => {
+    const executeOpenPage = vi.fn(() =>
+      Promise.resolve(
+        AsyncResult.fail(new Error("boom")) as AsyncResult.AsyncResult<
+          McpAppOpenPageResult,
+          unknown
+        >,
+      ),
+    );
+    const runtime = Atom.runtime(
+      Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
+      executeOpenPage,
+    });
+    const registry = AtomRegistry.make();
+    const key = encodeMcpAppPageOpenKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "linear.issues",
+      rowId: null,
+      arguments: {},
+      reloadGeneration: 0,
+    });
+
+    const unsub = registry.subscribe(atoms.openedPage(key), () => {});
+    await vi.waitFor(() => {
+      const result = registry.get(atoms.openedPage(key));
+      expect(result._tag).toBe("Success");
+      if (result._tag === "Success") {
+        expect(result.value).toEqual({ _tag: "Failed", message: "boom" });
+      }
+    });
+    expect(registry.get(atoms.framePool)).toEqual([]);
+
+    unsub();
+    registry.dispose();
+  });
+});

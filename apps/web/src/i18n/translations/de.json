@@ -7433,35 +7433,9 @@
     "."
   ],
   "0e2f68b7c6915c72": "Umgebungen öffnen",
-  "370aafde9ca4f083": "Sign-in is unavailable on this address",
-  "d6c46b326d81fb77": [
-    "Configure a development Clerk key and Relay URL to test ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "sign-in here, or open the hosted app on its production domain."
-  ],
-  "865dcc28f3457471": "Preparing your workspace",
-  "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
-  "78a1a02732fc74e8": "Abmelden",
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "6b4bbecf3df324fa": "Anmeldung wiederholen",
-  "ec21b232e0eacd4a": "Anmelden",
-  "85f313cb85aaf771": "Dein Workspace wird geweckt…",
-  "53edae4e0e3f12ca": "Could not prepare your workspace.",
-  "85f6773617da0762": "Cloud workspaces are unavailable on this relay.",
-  "83b1fd87c572724d": "You are offline. Reconnect to open your workspace.",
-  "8329d03e9a26ff75": "Could not reach the workspace relay.",
   "83be7aade7ff6360": "Angemeldet",
+  "ec21b232e0eacd4a": "Anmelden",
   "665d27df5960e6b2": "Warte auf deinen Computer…",
   "c65de112b48a66ed": "Kopplungslink hinzufügen",
   "bc8ab792af1d656f": "Auf deinem Computer ausführen:",
@@ -9197,7 +9171,6 @@
   "3c508acf751e65ff": "Aufgezeichneter Inhalt nachher",
   "d3d4906c67de01ee": "Explorer",
   "3a046338454e5d36": "Dateien",
-  "98f327972bd9bd06": "The server answered without an app document.",
   "1a390a20ccdc9ed3": ["Reload ", ["page"]],
   "0116f07ca4cac356": [
     "Unable to open ",
@@ -9277,6 +9250,8 @@
   "9de7e13a8be95c82": "Scratch project",
   "3dd7d473c7744b71": "This environment has no project to start the thread in.",
   "ff6c392262a3629b": "Start thread",
+  "4a15c2fb7fc2a3c7": "Could not open app page.",
+  "98f327972bd9bd06": "The server answered without an app document.",
   "e376d83d89b035c0": "Could not load the company policy",
   "47e0b9a78694ec3c": "Policy not saved",
   "cc423ba542c74378": "Neu laden",
@@ -9384,12 +9359,38 @@
       "v": "v"
     }
   ],
+  "370aafde9ca4f083": "Sign-in is unavailable on this address",
+  "d6c46b326d81fb77": [
+    "Configure a development Clerk key and Relay URL to test ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "sign-in here, or open the hosted app on its production domain."
+  ],
+  "865dcc28f3457471": "Preparing your workspace",
+  "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
+  "78a1a02732fc74e8": "Abmelden",
+  "100ae635775a379a": [
+    "Sign in to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
+  "85f313cb85aaf771": "Dein Workspace wird geweckt…",
+  "53edae4e0e3f12ca": "Could not prepare your workspace.",
+  "85f6773617da0762": "Cloud workspaces are unavailable on this relay.",
+  "83b1fd87c572724d": "You are offline. Reconnect to open your workspace.",
+  "8329d03e9a26ff75": "Could not reach the workspace relay.",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
-  "7f29eb59d50e5246": "Melde dich an, um diese Organisation zu verwalten.",
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
   "311b5c588ed9a717": "Du hast keine Berechtigung, die Richtlinie dieser Organisation zu speichern.",
   "665933dd233bc4e6": "Melde dich erneut an, um die Richtlinie dieser Organisation zu speichern.",
+  "7f29eb59d50e5246": "Melde dich an, um diese Organisation zu verwalten.",
   "76711c22a3f59fcb": "Die Zwischenablage-API ist beim Kopieren des Fehlerberichts nicht verfügbar.",
   "7a679c7892b828b7": "Der Fehlerbericht konnte nicht in die Zwischenablage kopiert werden.",
   "207c38a9d85f6d9a": "Ein unerwarteter Router-Fehler ist aufgetreten.",

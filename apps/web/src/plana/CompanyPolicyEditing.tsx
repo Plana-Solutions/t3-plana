@@ -1,3 +1,4 @@
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
@@ -17,19 +18,16 @@ import {
 } from "../components/settings/managedPolicyEdit.logic";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
+import { useAtomCommand } from "../state/use-atom-command";
 import {
   policyDocumentProblem,
   type CompanyPolicyState,
   type ControlPlaneConnection,
 } from "./companyPolicy.logic";
-import {
-  fetchCompanyPolicy,
-  PolicyControlPlaneError,
-  saveCompanyPolicy,
-} from "./companyPolicyState";
+import { companyPolicyCommands, PolicyControlPlaneError } from "./companyPolicyState";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 
-export interface AdminOrganization {
+interface AdminOrganization {
   readonly id: string;
   readonly name: string;
 }
@@ -56,22 +54,17 @@ interface CompanyPolicyController {
 const CompanyPolicyContext = createContext<CompanyPolicyController | null>(null);
 const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
 
-function useCompanyPolicy(): CompanyPolicyController {
+export function useCompanyPolicy(): CompanyPolicyController {
   const controller = useContext(CompanyPolicyContext);
   if (controller === null) throw new Error("useCompanyPolicy needs CompanyPolicyEditingProvider");
   return controller;
-}
-
-/** The edit-mode controller, or null outside `CompanyPolicyEditingProvider`. */
-export function useOptionalCompanyPolicy(): CompanyPolicyController | null {
-  return useContext(CompanyPolicyContext);
 }
 
 function isCompanyPolicyDirty(session: CompanyPolicySession): boolean {
   return JSON.stringify(session.document) !== JSON.stringify(session.saved.document);
 }
 
-export const reportPolicyError = (
+const reportError = (
   title: string,
   description: string,
   action?: { readonly label: string; readonly onClick: () => void },
@@ -95,24 +88,37 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
   const [session, setSession] = useState<CompanyPolicySession | null>(null);
   const [busy, setBusy] = useState(false);
   const requestGeneration = useRef(0);
+  const fetchPolicy = useAtomCommand(companyPolicyCommands.fetchCompanyPolicy, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const savePolicy = useAtomCommand(companyPolicyCommands.saveCompanyPolicy, {
+    reportFailure: false,
+    reportDefect: false,
+  });
 
   const load = async (organization: AdminOrganization, conn: ControlPlaneConnection) => {
     const generation = requestGeneration.current + 1;
     requestGeneration.current = generation;
     setBusy(true);
-    try {
-      const saved = await fetchCompanyPolicy(conn);
-      if (requestGeneration.current !== generation) return;
-      setBusy(false);
-      setSession({ organization, conn, saved, document: saved.document });
-    } catch (error) {
-      if (requestGeneration.current !== generation) return;
-      setBusy(false);
-      reportPolicyError(
+    const result = await fetchPolicy(conn);
+    if (requestGeneration.current !== generation) return false;
+    setBusy(false);
+    if (result._tag !== "Success") {
+      const error = squashAtomCommandFailure(result);
+      reportError(
         gt`Could not load the company policy`,
         error instanceof Error ? error.message : String(error),
       );
+      return false;
     }
+    setSession({
+      organization,
+      conn,
+      saved: result.value,
+      document: result.value.document,
+    });
+    return true;
   };
 
   // A save reloads the draft when it ends, so edits made meanwhile would be lost.
@@ -129,7 +135,9 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
     session,
     problem,
     busy,
-    open: load,
+    open: async (organization, conn) => {
+      await load(organization, conn);
+    },
     close: () => {
       requestGeneration.current += 1;
       setBusy(false);
@@ -142,32 +150,36 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
       requestGeneration.current = generation;
       setBusy(true);
       const { organization, conn, saved, document } = session;
-      try {
-        const nextSaved = await saveCompanyPolicy({
-          conn,
-          document,
-          etag: saved.etag,
-          previousAuditEntries: saved.auditEntries,
-        });
-        if (requestGeneration.current !== generation) return;
-        setBusy(false);
-        setSession({ organization, conn, saved: nextSaved, document: nextSaved.document });
-        toastManager.add({
-          type: "success",
-          title: gt`Saved the policy for ${{ organization: organization.name }}`,
-        });
-      } catch (error) {
-        if (requestGeneration.current !== generation) return;
-        setBusy(false);
+      const result = await savePolicy({
+        conn,
+        document,
+        etag: saved.etag,
+        previousAuditEntries: saved.auditEntries,
+      });
+      if (requestGeneration.current !== generation) return;
+      setBusy(false);
+      if (result._tag !== "Success") {
+        const error = squashAtomCommandFailure(result);
         const conflict = isPolicyControlPlaneError(error) && error.conflict === true;
-        reportPolicyError(
+        reportError(
           gt`Policy not saved`,
           error instanceof Error ? error.message : String(error),
           conflict
             ? { label: gt`Reload`, onClick: () => void load(organization, conn) }
             : undefined,
         );
+        return;
       }
+      setSession({
+        organization,
+        conn,
+        saved: result.value,
+        document: result.value.document,
+      });
+      toastManager.add({
+        type: "success",
+        title: gt`Saved the policy for ${{ organization: organization.name }}`,
+      });
     },
   };
 
@@ -200,7 +212,7 @@ const isAdminRole = (role: string | undefined) =>
   role?.split(",").some((part) => part.trim() === "owner" || part.trim() === "admin") === true;
 
 /** The signed-in user's organization when they administer it, and its policy service connection. */
-export function useAdminOrganization(apiUrl: string) {
+function useAdminOrganization(apiUrl: string) {
   const activeOrganization = authClient.useActiveOrganization();
   const activeMember = authClient.useActiveMember();
   const organization: AdminOrganization | null =

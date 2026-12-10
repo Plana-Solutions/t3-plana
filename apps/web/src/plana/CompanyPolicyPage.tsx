@@ -11,9 +11,8 @@ import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
-import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { runtimeModeConfig, runtimeModeOptions } from "../components/chat/runtimeModeConfig";
 import {
   SettingsPageContainer,
@@ -29,16 +28,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
-import { Spinner } from "../components/ui/spinner";
 import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
-import { toastManager } from "../components/ui/toast";
 import { Toggle } from "../components/ui/toggle";
 import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { serializeThemeFile, type ThemeDefinition } from "../themePalette";
+import { useCompanyPolicy } from "./CompanyPolicyEditing";
 import {
-  policyDocumentProblem,
   policyEntry,
   toggleAllowedDriver,
   withLimits,
@@ -46,32 +43,9 @@ import {
   withProviderInstance,
   withPublishedTheme,
   withUi,
-  type CompanyPolicyState,
-  type ControlPlaneConnection,
   type RemoteAuditRow,
 } from "./companyPolicy.logic";
-import {
-  fetchCompanyPolicy,
-  PolicyControlPlaneError,
-  saveCompanyPolicy,
-} from "./companyPolicyState";
-import {
-  reportPolicyError,
-  useAdminOrganization,
-  useOptionalCompanyPolicy,
-  type AdminOrganization,
-} from "./CompanyPolicyEditing";
 import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
-import { resolvePolicyApiUrl } from "./policyApiUrl";
-
-interface CompanyPolicySession {
-  readonly organization: AdminOrganization;
-  readonly conn: ControlPlaneConnection;
-  readonly saved: CompanyPolicyState;
-  readonly document: ManagedPolicyDocument;
-}
-
-const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
 
 const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
 
@@ -132,227 +106,34 @@ const SURFACE_LABELS = {
 
 const UNSET = "__unset";
 
-/** Policy management page consolidated at `/settings/organization`. */
+/** Policy parts with no upstream Settings row: look, limits, provider pins, history. */
 export function CompanyPolicyPage(): ReactNode {
-  const apiUrl = resolvePolicyApiUrl();
-  const editing = useOptionalCompanyPolicy();
-  // While Settings edits the policy, this page edits the same draft and the header saves it.
-  if (editing?.session) {
-    return (
-      <SettingsPageContainer>
-        <PolicySections
-          document={editing.session.document}
-          update={editing.update}
-          auditEntries={editing.session.saved.auditEntries}
-        />
-      </SettingsPageContainer>
-    );
-  }
-  if (apiUrl === null || !hasCloudPublicConfig()) {
-    return (
-      <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">
-          <T>This page is not available.</T>
-        </p>
-      </SettingsPageContainer>
-    );
-  }
-  return <PlanaCompanyPolicyPage apiUrl={apiUrl} />;
-}
-
-function PlanaCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
-  const gt = useGT();
-  const { organization: selectedOrg, connect } = useAdminOrganization(props.apiUrl);
-
-  const [session, setSession] = useState<CompanyPolicySession | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const requestGeneration = useRef(0);
-  const attemptedOrgId = useRef<string | null>(null);
-
-  const load = async (organization: AdminOrganization) => {
-    const generation = requestGeneration.current + 1;
-    requestGeneration.current = generation;
-    const conn = connect(organization);
-    setBusy(true);
-    setLoadError(null);
-    try {
-      const saved = await fetchCompanyPolicy(conn);
-      if (requestGeneration.current !== generation) return;
-      setBusy(false);
-      setSession({
-        organization,
-        conn,
-        saved,
-        document: saved.document,
-      });
-    } catch (error) {
-      if (requestGeneration.current !== generation) return;
-      const message = error instanceof Error ? error.message : String(error);
-      setBusy(false);
-      setLoadError(message);
-      reportPolicyError(gt`Could not load the company policy`, message);
-    }
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the selected organization's policy from the control plane
-  useEffect(() => {
-    if (selectedOrg === null) return;
-    if (attemptedOrgId.current === selectedOrg.id) return;
-    attemptedOrgId.current = selectedOrg.id;
-    void load(selectedOrg);
-  });
-
-  if (selectedOrg === null) {
+  const { session, update } = useCompanyPolicy();
+  if (session === null) {
     return (
       <SettingsPageContainer>
         <PlanaOrganizationMembers />
         <p className="text-sm text-muted-foreground">
-          <T>Your organization has not made any settings pages available here.</T>
+          <T>
+            Organization admins manage their organization here after choosing Edit company policy at
+            the top of Settings.
+          </T>
         </p>
       </SettingsPageContainer>
     );
   }
-
-  if (session === null) {
-    return (
-      <SettingsPageContainer>
-        {loadError !== null ? (
-          <div className="flex items-center gap-3">
-            <p className="text-sm text-destructive-foreground">{loadError}</p>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => selectedOrg && void load(selectedOrg)}
-            >
-              <T>Try again</T>
-            </Button>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner className="size-4" />
-            <T>Loading…</T>
-          </div>
-        )}
-      </SettingsPageContainer>
-    );
-  }
-
-  const update: Update = (change) => {
-    if (busy) return;
-    setSession((current) =>
-      current === null ? null : { ...current, document: change(current.document) },
-    );
-  };
-
-  const dirty = JSON.stringify(session.document) !== JSON.stringify(session.saved.document);
-  const problem = policyDocumentProblem(session.document);
-
-  const save = async () => {
-    const generation = requestGeneration.current + 1;
-    requestGeneration.current = generation;
-    setBusy(true);
-    const { organization, conn, saved, document } = session;
-    try {
-      const nextSaved = await saveCompanyPolicy({
-        conn,
-        document,
-        etag: saved.etag,
-        previousAuditEntries: saved.auditEntries,
-      });
-      if (requestGeneration.current !== generation) return;
-      setBusy(false);
-      setSession({
-        organization,
-        conn,
-        saved: nextSaved,
-        document: nextSaved.document,
-      });
-      toastManager.add({
-        type: "success",
-        title: gt`Saved the policy for ${{ organization: organization.name }}`,
-      });
-    } catch (error) {
-      if (requestGeneration.current !== generation) return;
-      setBusy(false);
-      const conflict = isPolicyControlPlaneError(error) && error.conflict === true;
-      reportPolicyError(
-        gt`Policy not saved`,
-        error instanceof Error ? error.message : String(error),
-        conflict ? { label: gt`Reload`, onClick: () => void load(organization) } : undefined,
-      );
-    }
-  };
-
+  const { document } = session;
   return (
     <SettingsPageContainer>
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card/50 px-3 py-2">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-medium">{session.organization.name}</span>
-          <span className="text-xs text-muted-foreground">v{session.saved.version}</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {dirty ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={() =>
-                setSession((current) =>
-                  current === null ? null : { ...current, document: current.saved.document },
-                )
-              }
-            >
-              {gt`Discard changes`}
-            </Button>
-          ) : (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void load(session.organization)}
-            >
-              {gt`Reload`}
-            </Button>
-          )}
-          <Button
-            size="xs"
-            disabled={busy || !dirty || problem !== undefined}
-            onClick={() => void save()}
-          >
-            <T>Save policy</T>
-          </Button>
-        </div>
-      </div>
-      {problem !== undefined ? (
-        <p className="text-sm text-destructive-foreground">{problem}</p>
-      ) : null}
-      <PolicySections
-        document={session.document}
-        update={update}
-        auditEntries={session.saved.auditEntries}
-      />
-      <PlanaOrganizationMembers />
-    </SettingsPageContainer>
-  );
-}
-
-function PolicySections(props: {
-  document: ManagedPolicyDocument;
-  update: Update;
-  auditEntries: ReadonlyArray<RemoteAuditRow>;
-}) {
-  const { document, update } = props;
-  return (
-    <>
       <OrganizationSection document={document} update={update} />
       <LookSection document={document} update={update} />
       <HiddenSurfacesSection document={document} update={update} />
       <LimitsSection document={document} update={update} />
       <AllowedProvidersSection document={document} update={update} />
       <ProviderPinsSection document={document} update={update} />
-      <HistorySection entries={props.auditEntries} />
-    </>
+      <HistorySection entries={session.saved.auditEntries} />
+      <PlanaOrganizationMembers />
+    </SettingsPageContainer>
   );
 }
 

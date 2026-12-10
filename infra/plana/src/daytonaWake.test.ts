@@ -5,10 +5,12 @@ import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentI
 import * as Alchemy from "alchemy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -60,6 +62,10 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
       ["sbx_other", "env-other"],
     ]),
     found: "running" as string | undefined,
+    foundSequence: [] as Array<string | undefined>,
+    searchStatuses: new Map<string, string>(),
+    searchPageSize: undefined as number | undefined,
+    searchCalls: 0,
     findFails: false,
     idleResets: 0,
     bootStatusFile: undefined as string | undefined,
@@ -140,22 +146,34 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
         state.status = "running";
         return sandbox;
       }),
-    search: (input: { readonly labels: Record<string, string> }) =>
+    search: (input: { readonly labels: Record<string, string>; readonly cursor?: string }) =>
       Effect.gen(function* () {
         expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
+        state.searchCalls += 1;
+        const all = [...state.named]
+          .filter(([, name]) => name === input.labels.name)
+          .map(([id, name]) => ({
+            id,
+            name,
+            ...(state.searchStatuses.has(id) ? { status: state.searchStatuses.get(id) } : {}),
+          }));
+        if (state.searchPageSize === undefined) {
+          return { sandboxes: all };
+        }
+        const offset = input.cursor === undefined ? 0 : Number.parseInt(input.cursor, 10);
+        const sandboxes = all.slice(offset, offset + state.searchPageSize);
+        const nextOffset = offset + sandboxes.length;
         return {
-          sandboxes: [...state.named]
-            .filter(([, name]) => name === input.labels.name)
-            .map(([id]) => ({ id })),
+          sandboxes,
+          ...(nextOffset < all.length ? { next_cursor: String(nextOffset) } : {}),
         };
       }),
     find: (name: string) =>
       Effect.gen(function* () {
         expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
         if (state.findFails) return yield* new DaytonaUnavailable();
-        return name === ENVIRONMENT_ID && state.found !== undefined
-          ? { status: state.found, sandbox }
-          : undefined;
+        const status = state.foundSequence.length > 0 ? state.foundSequence.shift() : state.found;
+        return name === ENVIRONMENT_ID && status !== undefined ? { status, sandbox } : undefined;
       }),
     delete: (sandboxId: string) =>
       Effect.gen(function* () {
@@ -172,7 +190,11 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
       Effect.gen(function* () {
         expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
         state.backupDeleteCalls += 1;
-        expect([...state.named.keys()]).toEqual(["sbx_other"]);
+        const remainingLive = [...state.named.keys()].filter(
+          (id) =>
+            state.searchStatuses.get(id) !== "deleted" && state.searchStatuses.get(id) !== "lost",
+        );
+        expect(remainingLive).toEqual(["sbx_other"]);
         if (state.backupDeleteFails) return yield* new BackupUnavailable();
         for (const key of state.backups) {
           if (key.startsWith(`${environmentId}/`)) state.backups.delete(key);
@@ -326,6 +348,101 @@ describe("daytonaWake", () => {
         expect(state.resumes).toBe(1);
         expect(state.starts).toBe(1);
         expect(state.waitedRunning).toEqual(["sbx_acme_1", "sbx_acme_1"]);
+
+        // Transitional pausing/stopping settles before calling resumeSandbox/startSandbox.
+        state.foundSequence = ["pausing", "paused"];
+        const pausingFiber = yield* Effect.forkChild(
+          rpc.ensureSandbox({ userId: USER_ID, linked: true }),
+        );
+        yield* TestClock.adjust(Duration.millis(500));
+        expect(yield* Fiber.join(pausingFiber)).toEqual({
+          status: "ready",
+          environmentId: ENVIRONMENT_ID,
+        });
+        expect(state.resumes).toBe(2);
+
+        state.foundSequence = ["stopping", "stopped"];
+        const stoppingFiber = yield* Effect.forkChild(
+          rpc.ensureSandbox({ userId: USER_ID, linked: true }),
+        );
+        yield* TestClock.adjust(Duration.millis(500));
+        expect(yield* Fiber.join(stoppingFiber)).toEqual({
+          status: "ready",
+          environmentId: ENVIRONMENT_ID,
+        });
+        expect(state.starts).toBe(2);
+      }).pipe(Effect.provide(handlers), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "deleteSandbox ignores terminal deleted/lost rows from Daytona's lagging search index",
+    () => {
+      const { state, handlers } = makeDaytona();
+      return Effect.gen(function* () {
+        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+        state.named = new Map([
+          ["sbx_gone_1", ENVIRONMENT_ID],
+          ["sbx_gone_2", ENVIRONMENT_ID],
+          ["sbx_other", "env-other"],
+        ]);
+        state.searchStatuses.set("sbx_gone_1", "deleted");
+        state.searchStatuses.set("sbx_gone_2", "lost");
+        // Keep the terminal rows in search results (simulating index lag) without blocking backup deletion.
+        state.deletionPending = true;
+        yield* rpc.deleteSandbox({ userId: USER_ID });
+        expect(state.deleted).toEqual([]);
+        expect(state.backupDeleteCalls).toBe(1);
+      }).pipe(Effect.provide(handlers), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "deleteSandbox paginates past terminal rows, checks later pages after delete, and stops at the page limit",
+    () => {
+      const { state, handlers } = makeDaytona();
+      return Effect.gen(function* () {
+        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+        state.searchPageSize = 1;
+        state.named = new Map([
+          ["sbx_gone_1", ENVIRONMENT_ID],
+          ["sbx_live_2", ENVIRONMENT_ID],
+          ["sbx_other", "env-other"],
+        ]);
+        state.searchStatuses.set("sbx_gone_1", "deleted");
+
+        // Page 1 is terminal and page 2 is live; post-delete check still sees page 2 as live.
+        state.deletionPending = true;
+        const pending = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID }));
+        expect(Result.isFailure(pending) && pending.failure).toMatchObject({
+          _tag: "SandboxEnsureRpcError",
+          reason: "delete_pending",
+        });
+        expect(state.deleted).toEqual(["sbx_live_2"]);
+        expect(state.backupDeleteCalls).toBe(0);
+
+        // Once the live row disappears on page 2, backups are deleted.
+        state.deletionPending = false;
+        yield* rpc.deleteSandbox({ userId: USER_ID });
+        expect(state.deleted).toEqual(["sbx_live_2", "sbx_live_2"]);
+        expect(state.backupDeleteCalls).toBe(1);
+
+        // More than 20 pages stops at the cap and returns delete_pending without deleting backups.
+        state.named = new Map([
+          ...Array.from({ length: 25 }, (_, i) => [`sbx_gone_${i}`, ENVIRONMENT_ID] as const),
+          ["sbx_other", "env-other"],
+        ]);
+        for (let i = 0; i < 25; i += 1) {
+          state.searchStatuses.set(`sbx_gone_${i}`, "deleted");
+        }
+        state.searchCalls = 0;
+        const capped = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID }));
+        expect(Result.isFailure(capped) && capped.failure).toMatchObject({
+          _tag: "SandboxEnsureRpcError",
+          reason: "delete_pending",
+        });
+        expect(state.searchCalls).toBe(20);
+        expect(state.backupDeleteCalls).toBe(1);
       }).pipe(Effect.provide(handlers), Effect.scoped);
     },
   );

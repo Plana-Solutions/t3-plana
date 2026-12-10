@@ -49,10 +49,35 @@ const policyStorage = Layer.succeed(
   PolicyStorage,
   PolicyStorage.of({
     getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
-    writePolicyAndAudit: ({ orgId, policy }) =>
+    writePolicyAndAudit: ({
+      orgId,
+      expectedEtag,
+      startingEtag,
+      etag,
+      document,
+      actor,
+      timestamp,
+    }) =>
       Effect.sync(() => {
-        policies.set(orgId, policy);
-        return "ok" as const;
+        const existing = policies.get(orgId) ?? null;
+        if (expectedEtag === "*") {
+          if (existing === null) return { _tag: "conflict" as const };
+        } else if (expectedEtag === null) {
+          if (existing !== null) return { _tag: "conflict" as const };
+        } else if (typeof expectedEtag === "string") {
+          const currentEtag = existing === null ? startingEtag : existing.etag;
+          if (currentEtag !== expectedEtag) return { _tag: "conflict" as const };
+        }
+        const nextPolicy: StoredOrgPolicy = {
+          orgId,
+          version: (existing?.version ?? 0) + 1,
+          etag,
+          document,
+          updatedBy: actor,
+          updatedAt: timestamp,
+        };
+        policies.set(orgId, nextPolicy);
+        return { _tag: "ok" as const, policy: nextPolicy };
       }),
     listAuditLog: () => Effect.succeed([]),
   }),

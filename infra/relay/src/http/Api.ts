@@ -61,6 +61,7 @@ import {
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 
 import * as DeliveryAttempts from "../agentActivity/DeliveryAttempts.ts";
 import * as AgentActivityRows from "../agentActivity/AgentActivityRows.ts";
@@ -71,7 +72,8 @@ import * as PlanaTokens from "../auth/PlanaTokens.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
-import * as RelaySandboxes from "../environments/RelaySandboxes.ts";
+import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
+import * as RelayPolicyProxy from "../environments/RelayPolicyProxy.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
@@ -80,6 +82,7 @@ import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
+import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
@@ -178,6 +181,15 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
+/** A first ensure creates the sandbox: the wake Worker call may take its full 60 s. */
+const RELAY_SANDBOX_ENSURE_DEADLINE_MS = 65_000;
+export const isSandboxEnsurePath = (url: string) => {
+  try {
+    return /^\/v1\/sandbox\/ensure\/?$/i.test(new URL(url, "http://relay").pathname);
+  } catch {
+    return false;
+  }
+};
 
 const relayRequestDeadline = <E, R>(
   httpEffect: Effect.Effect<
@@ -259,7 +271,11 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
       Effect.andThen(
         relayRequestDeadline(
           httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
-          isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
+          isHook
+            ? RELAY_HOOK_REQUEST_DEADLINE_MS
+            : isSandboxEnsurePath(request.url)
+              ? RELAY_SANDBOX_ENSURE_DEADLINE_MS
+              : RELAY_REQUEST_DEADLINE_MS,
         ),
       ),
     ),
@@ -1067,10 +1083,11 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
                 },
               );
             }
-            const result = yield* linker.linkWithGrant({ request: payload });
+            const userId = yield* SandboxEnsureQueue.linkGrantAccount(payload.proof);
+            const result = yield* linker.link({ userId, request: payload });
             return {
               ok: true,
-              cloudUserId: result.cloudUserId,
+              cloudUserId: userId,
               environmentId: result.environmentId,
               endpoint: result.endpoint,
               endpointRuntime: result.endpointRuntime,
@@ -1101,7 +1118,9 @@ export const layerClientApi = HttpApiBuilder.group(
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
     const sandboxServices =
-      yield* Effect.context<Effect.Services<ReturnType<typeof RelaySandboxes.ensureForAccount>>>();
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof SandboxEnsureQueue.ensureForAccount>>
+      >();
     const hostRequests = yield* HostRequests.HostRequests;
     return handlers
       .handle(
@@ -1109,7 +1128,7 @@ export const layerClientApi = HttpApiBuilder.group(
         Effect.fn("relay.api.client.ensureSandbox")(
           function* () {
             const { userId, orgId } = yield* RelayClientPrincipal;
-            return yield* RelaySandboxes.ensureForAccount({ userId, orgId }).pipe(
+            return yield* SandboxEnsureQueue.ensureForAccount({ userId, orgId }).pipe(
               Effect.provide(sandboxServices),
             );
           },
@@ -1736,10 +1755,18 @@ export const layerServerApi = HttpApiBuilder.group(
         Effect.fn("relay.api.server.keepAwake")(function* ({ params }) {
           yield* requireOwnEnvironment(params.environmentId);
           const principal = yield* RelayEnvironmentPrincipal;
-          yield* RelaySandboxes.keepAwake({
+          const links = yield* EnvironmentLinks.EnvironmentLinks;
+          const wake = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+          const owners = yield* links.findActiveManagedForEnvironment({
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
           });
+          yield* Effect.forEach(
+            owners,
+            (link) =>
+              wake.keepSandboxAwake({ userId: link.userId, environmentId: params.environmentId }),
+            { discard: true },
+          );
           return { ok: true };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -1758,19 +1785,37 @@ export const layerServerApi = HttpApiBuilder.group(
       .handle(
         "getHostPolicy",
         Effect.fn("relay.api.server.getHostPolicy")(function* ({ headers }) {
+          const policyProxy = Option.getOrUndefined(
+            yield* Effect.serviceOption(RelayPolicyProxy.RelayPolicyProxy),
+          );
+          if (policyProxy === undefined) {
+            return yield* new HttpApiError.NotFound({});
+          }
           const principal = yield* RelayEnvironmentPrincipal;
-          const result = yield* RelaySandboxes.getHostPolicy({
+          const links = yield* EnvironmentLinks.EnvironmentLinks;
+          const owners = yield* links.findActiveManagedForEnvironment({
             environmentId: principal.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
-            ifNoneMatch: headers["if-none-match"],
-          }).pipe(
-            Effect.catchTags({
-              RelayPolicyProxyError: (error) =>
+          });
+          const owner =
+            owners.find(
+              (link) => sandboxEnvironmentIdForUser(link.userId) === principal.environmentId,
+            ) ?? (owners.length === 1 ? owners[0] : undefined);
+          if (owner === undefined) {
+            return yield* new HttpApiError.NotFound({});
+          }
+          const result = yield* policyProxy
+            .getForUser({
+              userId: owner.userId,
+              ifNoneMatch: headers["if-none-match"],
+            })
+            .pipe(
+              Effect.catch((error) =>
                 Effect.logWarning("Relay host policy proxy failed", { error }).pipe(
                   Effect.andThen(relayInternalErrorResponse("upstream_unavailable")),
                 ),
-            }),
-          );
+              ),
+            );
           switch (result._tag) {
             case "NotFound":
               return yield* new HttpApiError.NotFound({});
@@ -1780,14 +1825,13 @@ export const layerServerApi = HttpApiBuilder.group(
                 headers: result.etag === undefined ? {} : { etag: result.etag },
               });
             case "Loaded":
-              return HttpServerResponse.text(result.body, {
-                status: result.status,
-                contentType: "application/json",
+              return yield* HttpServerResponse.json(result.document, {
+                status: 200,
                 headers: {
                   ...(result.etag === undefined ? {} : { etag: result.etag }),
                   "cache-control": "private, no-store",
                 },
-              });
+              }).pipe(Effect.orDie);
           }
         }, mapRelayCommonApiErrors("not_authorized")),
       );

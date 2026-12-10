@@ -158,9 +158,7 @@ export const layer = PolicyApi.make(
       }),
       setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
-    const primaryInternalToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_INTERNAL_TOKEN");
-    const signingKeyFallback = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
-    const internalToken = Option.orElse(primaryInternalToken, () => signingKeyFallback);
+    const policySigningKey = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
     const readToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_READ_TOKEN");
     const orgTokens = yield* parseOrgTokens(
       yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS")),
@@ -188,11 +186,18 @@ export const layer = PolicyApi.make(
         }
       : undefined;
 
-    const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
-    const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
-    const aiGatewayAccountId = yield* aiGateway.accountId;
-    const aiGatewayId = yield* aiGateway.gatewayId;
-    const aiGatewayToken = yield* aiGatewayRunToken.value;
+    const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
+    const aiGatewayBindings = enabledAiGatewayProviders.includes("anthropic")
+      ? yield* Effect.gen(function* () {
+          const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
+          const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
+          return {
+            accountId: yield* aiGateway.accountId,
+            gatewayId: yield* aiGateway.gatewayId,
+            token: yield* aiGatewayRunToken.value,
+          };
+        })
+      : undefined;
 
     const appLayer = PolicyControlPlane.layer.pipe(
       Layer.provide(OrgPolicyObject.layerPolicyStorage(orgPolicyObjects, runtimeContext)),
@@ -206,10 +211,13 @@ export const layer = PolicyApi.make(
         input.document,
         executorOverlay === undefined ? {} : { executor: executorOverlay },
       );
+      if (aiGatewayBindings === undefined) {
+        return withOverlay;
+      }
       const [accountId, gatewayId, token] = yield* Effect.all([
-        aiGatewayAccountId,
-        aiGatewayId,
-        aiGatewayToken,
+        aiGatewayBindings.accountId,
+        aiGatewayBindings.gatewayId,
+        aiGatewayBindings.token,
       ]).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
       return PlanaAiGateway.applyAiGatewayPolicy(withOverlay, {
         accountId,
@@ -246,7 +254,7 @@ export const layer = PolicyApi.make(
     const policyFetch = PolicyHttp.layer({
       verifyPlanaToken,
       listUserOrganizations,
-      internalToken: Option.getOrUndefined(internalToken),
+      policySigningKey: Option.getOrUndefined(policySigningKey),
       readToken: Option.getOrUndefined(readToken),
       orgTokens,
       overlayReadPolicy,

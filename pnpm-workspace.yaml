@@ -31,6 +31,7 @@ allowBuilds:
 
 catalog:
   "@alchemy.run/axiom": 2.0.0-beta.88
+  "@alchemy.run/better-auth": 2.0.0-beta.88
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/drizzle": 2.0.0-beta.88
   "@alchemy.run/hetzner": 2.0.0-beta.88

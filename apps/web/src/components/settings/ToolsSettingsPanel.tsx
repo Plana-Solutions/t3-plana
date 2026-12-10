@@ -16,6 +16,10 @@ import { BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import {
+  McpAppPagesServerBadge,
+  McpAppPagesServerMenuItem,
+} from "../../mcpAppPages/McpAppPagesServerControls";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -533,6 +537,11 @@ function McpGatewayServerRow({
             <MenuItem onClick={() => onEdit(server.name, config)}>
               <T>Edit</T>
             </MenuItem>
+            <McpAppPagesServerMenuItem
+              environmentId={environmentId}
+              server={server.name}
+              config={config}
+            />
             <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
               <T>Remove</T>
             </MenuItem>
@@ -575,6 +584,7 @@ function McpGatewayServerRow({
               <BuildingIcon aria-hidden className="size-3.5" />
             </SharedTooltipTrigger>
           )}
+          <McpAppPagesServerBadge environmentId={environmentId} server={server.name} />
           {note === null ? null : (
             <span className="inline-flex shrink-0 @min-[42rem]/tools-table:hidden">
               <McpServerNoteBadge note={note} />

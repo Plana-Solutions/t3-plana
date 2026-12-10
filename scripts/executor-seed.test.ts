@@ -91,7 +91,7 @@ function fakeExecutor(options: {
 
   const spawner = ChildProcessSpawner.make((command) => {
     if (!ChildProcess.isStandardCommand(command)) return Effect.die("expected one command");
-    const argv = command.args.map(String);
+    const argv = command.args.slice(1).map(String);
     calls.push(argv);
     return reply(argv, command.options.env ?? {}).pipe(
       Effect.orDie,

@@ -86,6 +86,16 @@ export interface SeedOptions {
   readonly rememberedHostFile: string;
 }
 
+/** The catalog-pinned `executor` launcher, run with this Node so no global install is needed. */
+const executorCommand = Effect.fn("executor-seed.executorCommand")(function* (
+  args: ReadonlyArray<string>,
+  options: ChildProcess.CommandOptions,
+) {
+  const path = yield* Path.Path;
+  const launcher = yield* path.fromFileUrl(new URL(import.meta.resolve("executor/bin.mjs")));
+  return ChildProcess.make(process.execPath, [launcher, ...args], options);
+});
+
 const executor = Effect.fn("executor-seed.executor")(function* (
   args: ReadonlyArray<string>,
   env: Record<string, string> = {},
@@ -93,7 +103,7 @@ const executor = Effect.fn("executor-seed.executor")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const command = args.slice(0, 2).join(" ");
   const child = yield* spawner.spawn(
-    ChildProcess.make("executor", args, { env, extendEnv: true, stdin: "ignore" }),
+    yield* executorCommand(args, { env, extendEnv: true, stdin: "ignore" }),
   );
   const text = <E>(stream: Stream.Stream<Uint8Array, E>) =>
     stream.pipe(Stream.decodeText(), Stream.mkString);
@@ -138,24 +148,21 @@ const signIn = Effect.fn("executor-seed.signIn")(function* (options: SeedOptions
     ? Option.some(yield* fs.readFileString(options.rememberedHostFile))
     : Option.none<string>();
   yield* Console.error(`Sign in to ${options.sourceHost} to copy its apps.`);
-  const exitCode = yield* spawner
-    .spawn(
-      ChildProcess.make("executor", ["login", "--host", options.sourceHost], {
-        stdin: "inherit",
-        stdout: "ignore",
-        stderr: "inherit",
-      }),
-    )
-    .pipe(
-      Effect.flatMap((child) => child.exitCode),
-      Effect.scoped,
-      Effect.ensuring(
-        Option.match(previous, {
-          onNone: () => fs.remove(options.rememberedHostFile, { force: true }),
-          onSome: (text) => fs.writeFileString(options.rememberedHostFile, text),
-        }).pipe(Effect.orDie),
-      ),
-    );
+  const login = yield* executorCommand(["login", "--host", options.sourceHost], {
+    stdin: "inherit",
+    stdout: "ignore",
+    stderr: "inherit",
+  });
+  const exitCode = yield* spawner.spawn(login).pipe(
+    Effect.flatMap((child) => child.exitCode),
+    Effect.scoped,
+    Effect.ensuring(
+      Option.match(previous, {
+        onNone: () => fs.remove(options.rememberedHostFile, { force: true }),
+        onSome: (text) => fs.writeFileString(options.rememberedHostFile, text),
+      }).pipe(Effect.orDie),
+    ),
+  );
   if (exitCode !== 0) {
     return yield* new ExecutorCommandError({ command: "login", exitCode, stderr: "" });
   }

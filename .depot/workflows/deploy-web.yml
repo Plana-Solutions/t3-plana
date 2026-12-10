@@ -104,8 +104,7 @@ jobs:
             --data-urlencode environment=prod \
             --data-urlencode secretPath=/ \
             --data-urlencode expandSecretReferences=true)
-          for name in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID \
-            T3CODE_RELAY_URL CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
+          for name in T3CODE_RELAY_URL CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
             value=$(jq -r --arg k "$name" '.secrets[] | select(.secretKey == $k) | .secretValue' <<<"$secrets")
             # An unresolved Infisical reference comes back as literal `${...}` text.
             if [[ -z "$value" || "$value" == *$'\n'* || "$value" == *'${'* ]]; then
@@ -121,6 +120,9 @@ jobs:
           done
 
       - name: Build
+        env:
+          # The plana Worker serves sign-in on the dashboard's own host (infra/plana/src/worker.ts).
+          VITE_PLANA_AUTH_URL: https://dashboard.planasolutions.ai
         run: |
           vp run --filter @t3tools/web build
           node scripts/apply-web-brand-assets.ts --channel latest

@@ -1,10 +1,11 @@
-import { useAuth } from "@clerk/react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, Var } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { usePlanaAuth } from "../auth/planaAuthClient";
+import { openSignIn } from "../auth/signInRedirect";
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
 import { isManualPairingAllowed } from "~/hostedPairing";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -13,8 +14,6 @@ import { useAppName } from "../hooks/useAppName";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { PlanaHostedEmptyState } from "../plana/PlanaHostedEmptyState";
 import { InstallT3Commands } from "./InstallT3Commands";
-import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
-import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -99,26 +98,20 @@ export function HostedEmptyState() {
 }
 
 function T3ConnectSteps() {
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const { isLoaded, isSignedIn } = usePlanaAuth();
   // The connection runtime adds compatible computers by itself, which unmounts this screen.
   // A checkbox adds one it left out: a computer removed on this device earlier.
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
   return (
     <>
       <SetupStep number={1}>
-        {loadFailed ? (
-          <Button size="sm" onClick={retryClerkLoad}>
-            <T>Retry sign-in</T>
-          </Button>
-        ) : isSignedIn ? (
+        {isSignedIn ? (
           <p className="flex items-center gap-1.5 text-muted-foreground">
             <CheckIcon className="size-4" />
             <T>Signed in</T>
           </p>
         ) : (
-          <Button size="sm" disabled={!isLoaded} onClick={openAuthPrompt}>
+          <Button size="sm" disabled={!isLoaded} onClick={openSignIn}>
             <T>Sign in</T>
           </Button>
         )}

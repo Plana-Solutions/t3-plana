@@ -13,8 +13,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
-import { Button, InlineButton } from "../ui/button";
-import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
+import { Button } from "../ui/button";
 
 export function RemoveT3ConnectEnvironmentDialog({
   environmentLabel,
@@ -27,7 +26,6 @@ export function RemoveT3ConnectEnvironmentDialog({
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
-  const accountPage = useT3ConnectAccountPage();
   const gt = useGT();
   const discovery = useRelayEnvironmentDiscovery();
   const registration = environmentId
@@ -40,19 +38,7 @@ export function RemoveT3ConnectEnvironmentDialog({
   ) {
     setShown({ label: environmentLabel, registration });
   }
-  const openAccountPage = accountPage.open;
-  const accountPageLink = openAccountPage ? (
-    <InlineButton
-      onClick={() => {
-        onCancel();
-        openAccountPage();
-      }}
-    >
-      <T>T3 Connect settings</T>
-    </InlineButton>
-  ) : (
-    gt`T3 Connect settings`
-  );
+  const accountPageLink = gt`T3 Connect settings`;
 
   return (
     <>
@@ -98,7 +84,6 @@ export function RemoveT3ConnectEnvironmentDialog({
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
-      {accountPage.portals}
     </>
   );
 }

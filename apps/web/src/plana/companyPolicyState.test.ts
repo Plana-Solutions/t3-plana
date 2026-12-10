@@ -14,7 +14,7 @@ describe("companyPolicyState", () => {
   const baseConn = {
     apiUrl: "https://policy.plana.test",
     orgId: "org_genova",
-    getBearerToken: () => Promise.resolve("clerk-jwt"),
+    getBearerToken: () => Promise.resolve("plana-jwt"),
   };
 
   const httpLayer = (fetchStub: typeof globalThis.fetch) =>
@@ -72,7 +72,7 @@ describe("companyPolicyState", () => {
 
         for (const { url, init } of requests) {
           expect(url).toContain("/v1/orgs/org%2Fwith%20space/");
-          expect(new Headers(init.headers).get("authorization")).toBe("Bearer clerk-jwt");
+          expect(new Headers(init.headers).get("authorization")).toBe("Bearer plana-jwt");
           expect(new Headers(init.headers).get("x-actor")).toBe("plana-admin-ui");
           expect(init.redirect).toBe("error");
         }

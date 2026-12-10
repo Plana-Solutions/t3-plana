@@ -141,9 +141,9 @@ export type RemoteAuditRow = AuditLogEntry;
 export interface ControlPlaneConnection {
   /** The policy service origin, from `resolvePolicyApiUrl`. */
   readonly apiUrl: string;
-  /** The Clerk organization id; the policy service only accepts a token for this organization. */
+  /** The Plana organization id; the policy service only accepts a token for this organization. */
   readonly orgId: string;
-  /** The signed-in admin's Clerk token for `orgId`, or null when nobody is signed in. */
+  /** The signed-in admin's Plana token for `orgId`, or null when nobody is signed in. */
   readonly getBearerToken: () => Promise<string | null>;
 }
 

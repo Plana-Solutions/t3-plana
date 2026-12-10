@@ -1,11 +1,11 @@
-import { CLERK_ORG_ADMIN_ROLE, type ManagedPolicyDocument } from "@t3tools/contracts";
-import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
+import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { ShieldCheckIcon } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
-import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
+import { authClient, getPlanaToken } from "../auth/planaAuthClient";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import {
   ManagedPolicyEditorProvider,
   type ManagedPolicyEditor,
@@ -16,7 +16,6 @@ import {
   settingForRow,
 } from "../components/settings/managedPolicyEdit.logic";
 import { Button } from "../components/ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
 import { toastManager } from "../components/ui/toast";
 import {
   policyDocumentProblem,
@@ -194,76 +193,46 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
 export function CompanyPolicyEditButton(): ReactNode {
   const apiUrl = resolvePolicyApiUrl();
   if (apiUrl === null || !hasCloudPublicConfig()) return null;
-  return <ClerkCompanyPolicyEditButton apiUrl={apiUrl} />;
+  return <PlanaCompanyPolicyEditButton apiUrl={apiUrl} />;
 }
 
-/** The organizations the signed-in user administers, and a policy service connection for each. */
-export function useAdminOrganizations(apiUrl: string) {
-  const clerk = useClerk();
-  const { isLoaded, isSignedIn, orgId: activeOrgId } = useAuth();
-  const { userMemberships } = useOrganizationList({
-    userMemberships: { infinite: true, pageSize: 100 },
-  });
-  const { hasNextPage, isFetching, fetchNext } = userMemberships;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages through Clerk's membership list until every organization is loaded
-  useEffect(() => {
-    if (hasNextPage && !isFetching) fetchNext?.();
-  }, [hasNextPage, isFetching, fetchNext]);
+const isAdminRole = (role: string | undefined) =>
+  role?.split(",").some((part) => part.trim() === "owner" || part.trim() === "admin") === true;
 
-  const organizations: ReadonlyArray<AdminOrganization> =
-    isLoaded && isSignedIn
-      ? (userMemberships.data ?? [])
-          .filter((membership) => membership.role === CLERK_ORG_ADMIN_ROLE)
-          .map((membership) => ({
-            id: membership.organization.id,
-            name: membership.organization.name,
-          }))
-      : [];
+/** The signed-in user's organization when they administer it, and its policy service connection. */
+export function useAdminOrganization(apiUrl: string) {
+  const activeOrganization = authClient.useActiveOrganization();
+  const activeMember = authClient.useActiveMember();
+  const organization: AdminOrganization | null =
+    activeOrganization.data && isAdminRole(activeMember.data?.role)
+      ? { id: activeOrganization.data.id, name: activeOrganization.data.name }
+      : null;
 
-  const connect = (organization: AdminOrganization): ControlPlaneConnection => ({
+  // The token carries the session's organization, the one the policy service checks.
+  const connect = (target: AdminOrganization): ControlPlaneConnection => ({
     apiUrl,
-    orgId: organization.id,
-    getBearerToken: async () => {
-      if (!clerk.session) return null;
-      const previousOrgId = clerk.organization?.id ?? null;
-      // Clerk JS ignores `organizationId` for template tokens, so temporarily activate `organization`.
-      const switched = previousOrgId !== organization.id;
-      if (switched) {
-        await clerk.setActive({ organization: organization.id });
-      }
-      const restorePreviousOrg = async () => {
-        if (switched && previousOrgId !== null && clerk.session) {
-          await clerk.setActive({ organization: previousOrgId }).catch(() => undefined);
-        }
-      };
-      try {
-        const token = (await clerk.session?.getToken(resolveRelayClerkTokenOptions())) ?? null;
-        await restorePreviousOrg();
-        return token;
-      } catch (error) {
-        await restorePreviousOrg();
-        throw error;
-      }
-    },
+    orgId: target.id,
+    getBearerToken: getPlanaToken,
   });
 
-  return { organizations, activeOrgId, connect };
+  return { organization, connect };
 }
 
-function ClerkCompanyPolicyEditButton(props: { readonly apiUrl: string }): ReactNode {
+function PlanaCompanyPolicyEditButton(props: { readonly apiUrl: string }): ReactNode {
   const gt = useGT();
   const controller = useCompanyPolicy();
-  const { organizations, activeOrgId, connect } = useAdminOrganizations(props.apiUrl);
-  if (organizations.length === 0) return null;
-
-  const open = (organization: AdminOrganization) =>
-    void controller.open(organization, connect(organization));
+  const { organization, connect } = useAdminOrganization(props.apiUrl);
+  if (organization === null) return null;
 
   const { session, problem, busy } = controller;
   if (session === null) {
-    const organization = organizations.find((org) => org.id === activeOrgId) ?? organizations[0]!;
     return (
-      <Button size="xs" variant="outline" disabled={busy} onClick={() => open(organization)}>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={busy}
+        onClick={() => void controller.open(organization, connect(organization))}
+      >
         <ShieldCheckIcon className="size-3.5" />
         <span className="max-sm:sr-only">
           <T>Edit company policy</T>
@@ -275,27 +244,6 @@ function ClerkCompanyPolicyEditButton(props: { readonly apiUrl: string }): React
   const dirty = isCompanyPolicyDirty(session);
   return (
     <div className="flex items-center gap-1.5">
-      {organizations.length > 1 ? (
-        <Select
-          disabled={busy || dirty}
-          value={session.organization.id}
-          onValueChange={(id) => {
-            const organization = organizations.find((org) => org.id === id);
-            if (organization) open(organization);
-          }}
-        >
-          <SelectTrigger size="xs" aria-label={gt`Organization`}>
-            <span>{session.organization.name}</span>
-          </SelectTrigger>
-          <SelectPopup>
-            {organizations.map((org) => (
-              <SelectItem key={org.id} value={org.id}>
-                {org.name}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      ) : null}
       <Button size="xs" variant="ghost" disabled={busy} onClick={controller.close}>
         {dirty ? gt`Discard changes` : gt`Done`}
       </Button>

@@ -57,10 +57,11 @@ import {
 } from "./companyPolicyState";
 import {
   reportPolicyError,
-  useAdminOrganizations,
+  useAdminOrganization,
   useOptionalCompanyPolicy,
   type AdminOrganization,
 } from "./CompanyPolicyEditing";
+import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 
 interface CompanyPolicySession {
@@ -156,24 +157,18 @@ export function CompanyPolicyPage(): ReactNode {
       </SettingsPageContainer>
     );
   }
-  return <ClerkCompanyPolicyPage apiUrl={apiUrl} />;
+  return <PlanaCompanyPolicyPage apiUrl={apiUrl} />;
 }
 
-function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
+function PlanaCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
   const gt = useGT();
-  const { organizations, activeOrgId, connect } = useAdminOrganizations(props.apiUrl);
+  const { organization: selectedOrg, connect } = useAdminOrganization(props.apiUrl);
 
-  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
   const [session, setSession] = useState<CompanyPolicySession | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const requestGeneration = useRef(0);
   const attemptedOrgId = useRef<string | null>(null);
-
-  const selectedOrg =
-    organizations.find((org) => org.id === selectedOrgId) ??
-    organizations.find((org) => org.id === activeOrgId) ??
-    organizations[0];
 
   const load = async (organization: AdminOrganization) => {
     const generation = requestGeneration.current + 1;
@@ -202,15 +197,16 @@ function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the selected organization's policy from the control plane
   useEffect(() => {
-    if (selectedOrg === undefined) return;
+    if (selectedOrg === null) return;
     if (attemptedOrgId.current === selectedOrg.id) return;
     attemptedOrgId.current = selectedOrg.id;
     void load(selectedOrg);
   });
 
-  if (organizations.length === 0) {
+  if (selectedOrg === null) {
     return (
       <SettingsPageContainer>
+        <PlanaOrganizationMembers />
         <p className="text-sm text-muted-foreground">
           <T>Your organization has not made any settings pages available here.</T>
         </p>
@@ -292,33 +288,7 @@ function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
     <SettingsPageContainer>
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card/50 px-3 py-2">
         <div className="flex items-center gap-2">
-          {organizations.length > 1 ? (
-            <Select
-              disabled={busy || dirty}
-              value={session.organization.id}
-              onValueChange={(id) => {
-                const organization = organizations.find((org) => org.id === id);
-                if (organization) {
-                  setSelectedOrgId(organization.id);
-                  attemptedOrgId.current = organization.id;
-                  void load(organization);
-                }
-              }}
-            >
-              <SelectTrigger size="xs" aria-label={gt`Organization`}>
-                <span>{session.organization.name}</span>
-              </SelectTrigger>
-              <SelectPopup>
-                {organizations.map((org) => (
-                  <SelectItem key={org.id} value={org.id}>
-                    {org.name}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : (
-            <span className="text-sm font-medium">{session.organization.name}</span>
-          )}
+          <span className="text-sm font-medium">{session.organization.name}</span>
           <span className="text-xs text-muted-foreground">v{session.saved.version}</span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -362,6 +332,7 @@ function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
         update={update}
         auditEntries={session.saved.auditEntries}
       />
+      <PlanaOrganizationMembers />
     </SettingsPageContainer>
   );
 }

@@ -1,7 +1,6 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import {
-  CLERK_ORG_ADMIN_ROLE,
   PolicyAccessLevel,
   PolicyActor,
   PolicyAdminAccess,
@@ -27,7 +26,8 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
-import type { ClerkTokenVerifier } from "./clerkAuth.ts";
+import type { PlanaTokenVerifier } from "./auth/planaToken.ts";
+import { isOrgAdminRole } from "./auth/roles.ts";
 import { mintSandboxBackupCredentials, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
@@ -47,8 +47,12 @@ export interface OrgScopedTokens {
 }
 
 export interface PolicyHttpAuthConfig {
-  /** Verifies a signed-in user's Clerk token; an organization admin may manage that organization. */
-  readonly verifyClerkToken: ClerkTokenVerifier;
+  /** Verifies a signed-in user's Plana token; an organization admin may manage that organization. */
+  readonly verifyPlanaToken: PlanaTokenVerifier;
+  /** The organizations a user belongs to, for the relay's `internalToken`. */
+  readonly listUserOrganizations?:
+    | ((userId: string) => Effect.Effect<ReadonlyArray<string>>)
+    | undefined;
   /** Shared secret for read-only org policy fetches over the private Worker service binding. */
   readonly internalToken?: Redacted.Redacted<string> | undefined;
   /** Static token with read access to every organization's policy (`PLANA_POLICY_READ_TOKEN`). */
@@ -109,7 +113,7 @@ const layerNotFoundRoute = HttpRouter.add(
 );
 
 interface AuthPrincipal {
-  /** "none": a real Clerk user who is not an admin of the organization in their token. */
+  /** "none": a real user who is not an admin of the organization in their token. */
   readonly level: "none" | "read" | "admin";
   readonly scopedOrgId: string | null;
   readonly identity: string;
@@ -138,13 +142,13 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
     }
   }
   const claims = yield* auth
-    .verifyClerkToken(token)
-    .pipe(Effect.catchTags({ ClerkTokenRejected: () => Effect.succeed(null) }));
+    .verifyPlanaToken(token)
+    .pipe(Effect.catchTags({ PlanaTokenRejected: () => Effect.succeed(null) }));
   if (claims === null) return null;
-  const identity = `clerk:${claims.userId}`;
+  const identity = `user:${claims.userId}`;
   // The organization comes from the token, never from the request, so an admin of one
   // organization cannot reach another by changing the URL.
-  return claims.orgId !== null && claims.orgRole === CLERK_ORG_ADMIN_ROLE
+  return claims.orgId !== null && isOrgAdminRole(claims.orgRole)
     ? { level: "admin", scopedOrgId: claims.orgId, identity }
     : { level: "none", scopedOrgId: claims.orgId, identity };
 });
@@ -325,6 +329,34 @@ const layerSandboxBackupCredentialsRoute = (backup: PolicyHttpBackupConfig | und
     }),
   );
 
+/** Lets the relay check a user's current organizations when it vouches for their sandbox. */
+const layerUserOrganizationsRoute = (auth: PolicyHttpAuthConfig) =>
+  HttpRouter.add(
+    "GET",
+    "/v1/internal/users/:userId/organizations",
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const token = request.headers.authorization?.replace(/^Bearer\s+/i, "").trim() ?? "";
+      if (
+        auth.internalToken === undefined ||
+        token.length === 0 ||
+        !(yield* tokensEqual(token, Redacted.value(auth.internalToken)))
+      ) {
+        return HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401 });
+      }
+      if (auth.listUserOrganizations === undefined) {
+        return HttpServerResponse.jsonUnsafe({ error: "Not found" }, { status: 404 });
+      }
+      const { params } = yield* HttpRouter.RouteContext;
+      const userId = params.userId ?? "";
+      const organizationIds = yield* auth.listUserOrganizations(userId);
+      return HttpServerResponse.jsonUnsafe(
+        { organizationIds },
+        { headers: { "cache-control": "private, no-store" } },
+      );
+    }),
+  );
+
 /** The policy service's routes, CORS, and fallback 404, ready for `HttpRouter.toHttpEffect`. */
 export const layer = (auth: PolicyHttpAuthConfig) =>
   Layer.mergeAll(
@@ -338,5 +370,6 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       Layer.provide([Http.Platform, layerCors]),
     ),
     layerSandboxBackupCredentialsRoute(auth.backup),
+    layerUserOrganizationsRoute(auth),
     layerNotFoundRoute,
   );

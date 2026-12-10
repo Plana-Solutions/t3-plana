@@ -9,7 +9,8 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
 import { applyAiGatewayPolicy } from "./aiGateway.ts";
-import { ClerkTokenRejected } from "./clerkAuth.ts";
+import { PlanaTokenRejected } from "./auth/planaToken.ts";
+import type { OrgRole } from "./auth/roles.ts";
 import * as PolicyHttp from "./http.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
 import {
@@ -54,13 +55,13 @@ const makeTestLayer = () => {
   };
 };
 
-const makeClerkVerifier =
-  (tokens: Record<string, { userId: string; orgId: string | null; orgRole: string | null }>) =>
+const makePlanaVerifier =
+  (tokens: Record<string, { userId: string; orgId: string | null; orgRole: OrgRole | null }>) =>
   (token: string) => {
     const claims = tokens[token];
     return claims !== undefined
       ? Effect.succeed(claims)
-      : Effect.fail(new ClerkTokenRejected({ cause: "test" }));
+      : Effect.fail(new PlanaTokenRejected({ cause: "test" }));
   };
 
 it.effect("validates org policies", () =>
@@ -133,12 +134,12 @@ it.effect(
       const internalToken = Redacted.make("internal-relay-secret");
       const backupKey = Redacted.make("backup-hmac-secret");
       const auth: PolicyHttp.PolicyHttpAuthConfig = {
-        verifyClerkToken: makeClerkVerifier({
-          "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "org:admin" },
+        verifyPlanaToken: makePlanaVerifier({
+          "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "admin" },
           "missing-admin-jwt": {
             userId: "user_missing",
             orgId: "missing-org",
-            orgRole: "org:admin",
+            orgRole: "admin",
           },
         }),
         internalToken,
@@ -458,7 +459,7 @@ it.effect("returns 503 for /v1/sandbox-backup-credentials when backups are not c
       Effect.sync(() =>
         HttpRouter.toWebHandler(
           PolicyHttp.layer({
-            verifyClerkToken: makeClerkVerifier({}),
+            verifyPlanaToken: makePlanaVerifier({}),
           }).pipe(Layer.provide([layer, HttpServer.layerServices])),
           { disableLogger: true },
         ),
@@ -479,8 +480,8 @@ it.effect(
       const { layer } = makeTestLayer();
       let gatewayToken = "cf-aig-token-v1";
       const auth: PolicyHttp.PolicyHttpAuthConfig = {
-        verifyClerkToken: makeClerkVerifier({
-          "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "org:admin" },
+        verifyPlanaToken: makePlanaVerifier({
+          "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "admin" },
         }),
         internalToken: Redacted.make("internal-relay-secret"),
         overlayReadPolicy: ({ orgId, document }) =>
@@ -619,7 +620,7 @@ it.effect("static read token reads any org; org tokens are scoped to their org",
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
     const auth: PolicyHttp.PolicyHttpAuthConfig = {
-      verifyClerkToken: makeClerkVerifier({}),
+      verifyPlanaToken: makePlanaVerifier({}),
       readToken: Redacted.make("read-secret"),
       orgTokens: {
         acme: {
@@ -661,5 +662,43 @@ it.effect("static read token reads any org; org tokens are scoped to their org",
       (yield* request("PUT", "acme", "acme-read-secret", { schemaVersion: 1 })).status,
       403,
     );
+  }),
+);
+
+it.effect("lists a user's organizations only for the relay's internal token", () =>
+  Effect.gen(function* () {
+    const { layer } = makeTestLayer();
+    const { handler } = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          PolicyHttp.layer({
+            verifyPlanaToken: makePlanaVerifier({
+              "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "admin" },
+            }),
+            internalToken: Redacted.make("internal-relay-secret"),
+            listUserOrganizations: (userId) =>
+              Effect.succeed(userId === "user_acme" ? ["acme"] : []),
+          }).pipe(Layer.provide([layer, HttpServer.layerServices])),
+          { disableLogger: true },
+        ),
+      ),
+      ({ dispose }) => Effect.promise(dispose),
+    );
+    const get = (userId: string, token?: string) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`https://policy.plana.local/v1/internal/users/${userId}/organizations`, {
+            headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+          }),
+        ),
+      );
+
+    const listed = yield* get("user_acme", "internal-relay-secret");
+    assert.equal(listed.status, 200);
+    assert.deepEqual(yield* Effect.promise(() => listed.json()), { organizationIds: ["acme"] });
+    const none = yield* get("user_other", "internal-relay-secret");
+    assert.deepEqual(yield* Effect.promise(() => none.json()), { organizationIds: [] });
+    assert.equal((yield* get("user_acme")).status, 401);
+    assert.equal((yield* get("user_acme", "acme-admin-jwt")).status, 401);
   }),
 );

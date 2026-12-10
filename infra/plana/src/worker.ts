@@ -1,3 +1,4 @@
+import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
@@ -10,14 +11,22 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as PlanaAiGateway from "./aiGateway.ts";
-import { makeClerkTokenVerifier } from "./clerkAuth.ts";
+import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
+import { makeInfraEmailSender } from "./auth/email.ts";
+import * as PlanaAuth from "./auth/planaAuth.ts";
+import { makePlanaTokenVerifier } from "./auth/planaToken.ts";
 import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
+const DASHBOARD_ZONE = "planasolutions.ai";
+
+/** BetterAuth's users, sessions and organizations; kept in the EU like the rest of Plana's data. */
+export const PlanaAuthDb = Cloudflare.D1.Database("PlanaAuthDb", { jurisdiction: "eu" });
 // Keep console/exception logs without recording per-request invocation URLs/headers.
 const POLICY_WORKER_OBSERVABILITY = {
   enabled: true,
@@ -121,25 +130,33 @@ export const layer = PolicyApi.make(
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
       observability: POLICY_WORKER_OBSERVABILITY,
-      ...(stage === "prod" ? { domain: POLICY_PROD_DOMAIN, workersDev: false } : {}),
+      ...(stage === "prod"
+        ? {
+            domain: POLICY_PROD_DOMAIN,
+            workersDev: false,
+            // Sign-in is served from the dashboard host too, so its cookie is first-party there.
+            routes: [
+              { pattern: `dashboard.${DASHBOARD_ZONE}/api/auth/*`, zoneName: DASHBOARD_ZONE },
+            ],
+          }
+        : {}),
     })),
   ),
   Effect.gen(function* () {
     const orgPolicyObjects = yield* OrgPolicyObject.OrgPolicyObject;
-    // The relay's Clerk values: admins send the same JWT-template token the relay accepts.
-    const verifyClerkToken = makeClerkTokenVerifier({
-      key: yield* Config.schema(
-        Schema.RedactedFromValue(Schema.NonEmptyString),
-        "CLERK_SECRET_KEY",
-      ).pipe(
-        Config.map((secretKey) => ({ secretKey })),
-        Config.orElse(() =>
-          Config.schema(Schema.RedactedFromValue(Schema.NonEmptyString), "CLERK_JWT_KEY").pipe(
-            Config.map((jwtKey) => ({ jwtKey })),
-          ),
+    const authBaseUrl = (yield* Config.NonEmptyString("PLANA_AUTH_BASE_URL")).replace(/\/+$/, "");
+    const authAudience = yield* Config.NonEmptyString("PLANA_AUTH_AUDIENCE");
+    const auth = yield* PlanaAuth.make({
+      baseURL: authBaseUrl,
+      audience: authAudience,
+      sendEmail: makeInfraEmailSender(yield* Config.Redacted("BETTER_AUTH_API_KEY")),
+      sendAccountEvent: makeAccountWebhookSender({
+        relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
+        secret: Option.getOrUndefined(
+          yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET"),
         ),
-      ),
-      audience: yield* Config.NonEmptyString("CLERK_JWT_AUDIENCE"),
+      }),
+      setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
     const primaryInternalToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_INTERNAL_TOKEN");
     const signingKeyFallback = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
@@ -202,8 +219,33 @@ export const layer = PolicyApi.make(
       });
     });
 
-    const fetch = PolicyHttp.layer({
-      verifyClerkToken,
+    const verifyPlanaToken = yield* makePlanaTokenVerifier({
+      issuer: authBaseUrl,
+      audience: authAudience,
+    }).pipe(
+      Effect.provideService(PlanaAuth.PlanaAuth, auth),
+      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+    );
+    const listUserOrganizations = Effect.fn("PolicyWorker.listUserOrganizations")(
+      function* (userId: string) {
+        const context = yield* auth.auth.pipe(
+          Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
+        );
+        const members = yield* Effect.promise(() =>
+          context.adapter.findMany<{ organizationId: string }>({
+            model: "member",
+            where: [{ field: "userId", value: userId }],
+          }),
+        );
+        return members.map((member) => member.organizationId);
+      },
+      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+      Effect.scoped,
+    );
+
+    const policyFetch = PolicyHttp.layer({
+      verifyPlanaToken,
+      listUserOrganizations,
       internalToken: Option.getOrUndefined(internalToken),
       readToken: Option.getOrUndefined(readToken),
       orgTokens,
@@ -216,8 +258,16 @@ export const layer = PolicyApi.make(
       Effect.provideService(HttpRouter.RouterConfig, { maxParamLength: 512 }),
     );
 
+    const fetch = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const { pathname } = new URL(request.url, "https://policy.plana.local");
+      return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
+        ? yield* auth.fetch
+        : yield* policyFetch;
+    });
+
     return { fetch };
-  }).pipe(Effect.provide(OrgPolicyObject.layerObject)),
+  }).pipe(Effect.provide([OrgPolicyObject.layerObject, CloudflareD1(PlanaAuthDb)])),
 );
 
 export default layer;

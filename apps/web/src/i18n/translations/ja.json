@@ -7009,7 +7009,6 @@
     " there first."
   ],
   "0e2f68b7c6915c72": "環境を開く",
-  "6b4bbecf3df324fa": "サインインを再試行",
   "83be7aade7ff6360": "サインイン済み",
   "ec21b232e0eacd4a": "サインイン",
   "665d27df5960e6b2": "コンピューターを待っています…",
@@ -8797,22 +8796,18 @@
     }
   ],
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
-  "d6c46b326d81fb77": [
-    "Configure a development Clerk key and Relay URL to test ",
+  "a043cfb1e87a4e45": [
+    "Configure a Plana auth URL and Relay URL to test ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "sign-in here, or open the hosted app on its production domain."
+    " sign-in here, or open the hosted app on its production domain."
   ],
   "78a1a02732fc74e8": "サインアウト",
   "865dcc28f3457471": "Preparing your workspace",
-  "9afd58a30ce73f1c": "Checking your organization membership…",
   "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
-  "a93e693da4705cae": "Select your organization",
-  "4ab4e519510f20ee": "Choose an organization to open your workspace.",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
   "100ae635775a379a": [
     "Sign in to ",
@@ -8829,6 +8824,9 @@
   "83b1fd87c572724d": "You are offline. Reconnect to open your workspace.",
   "8329d03e9a26ff75": "Could not reach the workspace relay.",
   "3878b9dab0426262": "Checking your workspace…",
+  "82e51b23022c7c0d": "Owner",
+  "b8e65c5c5f2f4c05": "Admin",
+  "cf96c16d2ed21fcc": "Member",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
@@ -8958,8 +8956,6 @@
   "f3232d0fa98c4014": "このページを閉じて、エージェントからもう一度サインインを開始してください。",
   "47ab21883dc618d5": "このページを別のウィンドウで開いてください",
   "9da717fbc5b08a6d": "安全のため、エージェントのサインインは他のサイト内では承認できません。",
-  "292e4d639a9c548c": "サインインを読み込めませんでした",
-  "a8a2b3f10923f3d5": "T3 Connect のサインインが読み込まれませんでした。接続を確認してから、もう一度お試しください。",
   "8083855caa76e0e9": "エージェントのサインイン",
   "d932b7ebd3eaf0d5": "T3 Connect に接続しています",
   "c676da8becd21c5a": "アカウントを読み込んでいます。しばらくお待ちください。",
@@ -9107,6 +9103,21 @@
   "984c25ffcae69300": "バックエンドを追加",
   "08570ee0982df89d": "ペアリングしています...",
   "3bbae7c96b6cbfc3": "アプリを開く",
+  "505a2a9deaa8fa0e": "Sign out",
+  "ff278ba98140f462": "This link is not valid",
+  "8e25846ef1467593": "The link to set your password is incomplete or has expired.",
+  "ee4bdfdba1b3ce56": ["Use at least ", ["count"], " characters."],
+  "cf4ef527badd9595": "The passwords do not match.",
+  "d0e0067176e6464f": "This link has expired. Ask for a new one from the sign-in page.",
+  "ccfb46babf2b4886": "Set your password",
+  "ab2e01047bd1a3d0": "Choose a password, then sign in with it.",
+  "8c78114ce662b7b0": "Back to sign in",
+  "2e882ab3c4a64456": "New password",
+  "94683892c81eb643": "Repeat password",
+  "1c6343ca3d77ac41": "Set password",
+  "3f64f4c4ff3fc55e": "Wrong email or password.",
+  "ea6eb8c01db5d4c6": "Enter your email first.",
+  "6957edaae8fbf802": "Could not send the email. Try again.",
   "4ece402ab42212cd": [["seconds"], "秒"],
   "8e4c1631604e90ae": [["minutes"], "分", ["seconds"], "秒"],
   "bd43ef78050fc7b2": [["hours"], "時間", ["minutes"], "分"],
@@ -11397,27 +11408,8 @@
   "fdf333d770d205eb": "この応答をフォークできませんでした。",
   "9c6f5ea8d239c0b5": "フォークは作成されましたが、スレッドのデータがこのクライアントに届きませんでした。再接続してから、サイドバーで開いてみてください。",
   "073385b60f0e5c2c": "このプロバイダーでは使用量の上限を利用できません",
-  "4640f697bfdc6447": "承認",
-  "cba84391fe8c5d31": "入力のリクエスト",
-  "ff97ee611373f57a": "完了",
-  "637fd187f565bc6f": "失敗",
-  "2c0e14bf17abcc78": "このデバイスではプッシュ通知が無効になっています。",
-  "d9d8a9c7240fe119": [["alerts"], " の通知が有効です。"],
-  "78ebe2cc42dcb3fa": "プッシュ通知は有効ですが、通知の種類が選択されていません。",
-  "3577f8e035557271": "更新日時は不明です",
-  "330a7924408d8b10": [["date"], " に更新"],
-  "ee856ecaee625d1e": [["label"], ": オン"],
-  "beda20172c27fcda": [["label"], ": オフ"],
-  "d00ce5f6ca7e5cb0": "プッシュ通知",
-  "6c0a71b163b635a6": "ライブアクティビティ",
-  "acde508d4b005bc8": "モバイルクライアントを読み込んでいます",
-  "e3fdf96d0915cc82": "環境から通知を受け取るモバイルデバイスです。",
-  "fe4e834cd36123fe": "モバイルクライアントはありません",
-  "3260726e13a6882b": "プッシュ通知とライブアクティビティを受け取るには、スマートフォンに T3 Code をインストールして T3 Connect にサインインしてください。",
-  "de111af2fe5653a6": "モバイルクライアントを読み込めませんでした",
   "789f6d23627d33da": "T3 Connect の設定",
   "095fd3460c161958": "T3 Connect アカウントにはもう登録されていません。",
-  "fba00de8e861f8c1": "T3 Connect の設定",
   "9bcc27e193d36027": [
     {
       "i": 1,
@@ -11445,99 +11437,9 @@
     " を使用してください。"
   ],
   "3bd17825c03a079e": "このデバイスから削除",
-  "16a86ee8ddca9ea4": [
-    "有料の T3 Chat アカウントをリンクすると、T3 Connect トンネルを増やせます (Pro で最大 ",
-    ["pro"],
-    " 個、Premier で最大 ",
-    ["premier"],
-    " 個)。"
-  ],
-  "b585750ca136f35d": "リンクされていません",
-  "9a17753b519411c1": "リンクは t3.chat で確認します。",
-  "1cfb37b6d2f91c9e": "リンクを解除しています…",
-  "924e0352121dc0b3": "リンクを解除",
-  "e544353b2d8a5979": "開いています…",
-  "7a4db055ee56bc24": "T3 Chat をリンク",
-  "047c980f665d118c": [
-    "Premier · 最大 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 個のトンネル"
-  ],
-  "4b8588ed7561704f": [
-    "Pro · 最大 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 個のトンネル。",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "T3 Chat でアップグレード"
-    },
-    " ",
-    "すると、Premier で ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " 個になります。"
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "T3 Chat でアップグレード"
-    },
-    " ",
-    "してトンネルを増やす"
-  ],
-  "c62b030942233a2e": "T3 Chat のリンクを読み込めませんでした",
-  "2b1386a3500f4e07": "この T3 Connect サーバーは T3 Chat のリンクをサポートしていません。",
-  "ac298836b1483a1a": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "t3.chat"
-    },
-    " で確認してから、[更新] を選択してください。"
-  ],
-  "cf09d31e268af127": "T3 Connect を再試行",
   "6fa695d3a822bb9e": "T3 Connect にサインイン",
-  "e6c774f715d65012": "リンク日は不明です",
-  "94faa9bf76c95da8": [["date"], " にリンク"],
-  "d72c13c30407b66f": "マネージドトンネル",
-  "e05efae41456075d": "アクティビティの公開のみ",
-  "0f5ad7a7eada5770": [["environment"], " の登録解除を確認"],
-  "531e92cd18322177": "登録を解除しています…",
-  "69ab232e17f6e4b2": "登録を解除",
-  "5edb5dd2581f34f0": "サーバーの登録を解除しました",
-  "e9942aa9c39c7e16": "T3 Connect のアクセスが取り消され、ホストの枠が 1 つ空きました。",
-  "899d14ca4313cbfc": "サーバーの登録を解除できませんでした。",
-  "c99e8d1021a90ea8": "サーバーの登録を解除できませんでした",
-  "e8205a3b0f0edb04": "あなたのアカウントに登録されている環境です。このデバイスの接続は設定で管理します。",
-  "1ff145de35f3d3d2": "登録を解除",
-  "f46ef5a6005bb954": "サーバーの登録を解除",
-  "1e7a0f55656d5f9e": [
-    "「",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "」はこのアカウントから削除されます。"
-  ],
-  "f5dfd8cd69fc27fd": "T3 Connect のアクセスが取り消され、マネージドトンネルは削除され、ホストの枠が 1 つ空きます。デバイスのローカル接続は変更されません。",
   "7364ee75aca1673d": "T3 Chat でアップグレード",
   "aba7671e39196e96": "T3 Connect の環境を読み込めませんでした",
-  "6e9c36110fff2893": "環境を読み込んでいます…",
-  "9a436356fa2081b5": "T3 Connect の環境はありません",
-  "a781423e2493c002": "環境のローカルの設定からリンクすると、T3 Connect 経由で利用できるようになります。",
-  "48beca36dbecf6fa": "リンクを開始できませんでした",
-  "242daa80a976a113": "T3 Chat のリンクを解除できませんでした",
   "afae21a9147c094f": "T3 Connect のルートを追加しました",
   "3012aa4f77a3c1cb": "環境を追加しました",
   "156c6b6e6375a621": [
@@ -11585,46 +11487,6 @@
   "caaf2ca5395728f5": "今後表示しない",
   "fb4516dffeebe159": "完了",
   "a4461ecfdea68985": "あなたのアカウントに公開されている他の環境はまだありません。別のデバイスから公開すると、ここに表示されます。",
-  "f86e7e678621647e": "マシンを追加できませんでした",
-  "8b883c038d6b98a6": "マシンを拒否できませんでした",
-  "d87189f4efe88d9a": "しばらくしてからもう一度お試しください。",
-  "cd54512f1e4f9f95": "参加を待っているマシン",
-  "d0f0ffdbc8828415": [
-    "申告: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "、T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "接続元: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "リクエスト ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "拒否",
-  "826346d0d6895dd7": "マシンを追加",
-  "60886391b6fa0380": "このリクエストのキーが一致しません。拒否してください。",
-  "53d86c6c1d6bd54c": "マシンにこのコードが表示されている場合のみ追加してください。",
-  "ed5a32eddd489a9d": "マシンの接続を待っています",
   "1a8f76b3aee18b3c": "現在のインストールを確認しています",
   "eff1b91c43c2b398": "インストーラーを待っています",
   "5e9af86ca862bfd6": "リレークライアントをダウンロードしています",
@@ -11649,25 +11511,6 @@
     " をローカルにダウンロードしてインストールします。"
   ],
   "f042fc0f38af7e57": "ダウンロードしてインストール",
-  "07aba5247a9f1d38": [
-    "T3 Chat Pro をリンクすると最大 ",
-    ["pro"],
-    " 個、Premier では最大 ",
-    ["premier"],
-    " 個のトンネルを使えます。"
-  ],
-  "7904c3b668421c07": [
-    "T3 Chat Pro にアップグレードすると最大 ",
-    ["pro"],
-    " 個、Premier では最大 ",
-    ["premier"],
-    " 個のトンネルを使えます。"
-  ],
-  "7fec460e56c58317": [
-    "T3 Chat Premier にアップグレードすると最大 ",
-    ["premier"],
-    " 個のトンネルを使えます。"
-  ],
   "72ed38b42795f9db": [["limit"], " 個中 ", ["used"], " 個のトンネルを使用中"],
   "40dbbd6107c419b3": "使用中の T3 Connect トンネル",
   "be7772d0ebb06b2d": "Tailscale に切り替えるか、T3 Chat のサブスクリプションをリンクしてトンネルを増やしてください (ごめんなさい!)",
@@ -12420,6 +12263,17 @@
   "5b1c5de444b1e917": "ファイルをダウンロードできませんでした",
   "d498e8e9a32fe62b": "サーバーに接続できませんでした。",
   "0f6d03b1323bca27": "問題が発生しました。もう一度お試しください。",
+  "22c89f1e1c1eed9b": [
+    "Invite people to ",
+    ["organization"],
+    ", change their role or remove them."
+  ],
+  "4bff4d804ee7bfa2": ["People in ", ["organization"], ". Only admins can change this list."],
+  "efbf95a12ca865cd": ["Role of ", ["name"]],
+  "b0bb4c7714aa0594": "Email to invite",
+  "eab4b565ce5804ac": "name@company.com",
+  "ba8341d11497781a": "Role",
+  "77778bad196b035f": "Members",
   "7227c80299491e90": "送信済み",
   "480022a9b9a61408": "このリンクは終了したか、無効です",
   "514428a5026a2e75": "所有者に新しいリンクを依頼してください。各リンクは 1 つのブラウザーでのみ使用できます。",
@@ -12863,6 +12717,11 @@
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["オンにする: ", ["agent"]],
   "d2c60c72dce56502": "サインイン",
+  "258213cfac7fd2eb": "Use the email address you were invited with.",
+  "effdcd633af15789": "Email",
+  "81f4dd9973774d67": "Password",
+  "8d282963cc9f9e9f": "If this email has an account, a link to set a new password is on its way.",
+  "a5f8b0972e2c403e": "Forgot password?",
   "c3d8d2c3bec5635f": "セットアップ",
   "5efc72c86adec3f5": "この接続ではターミナルを操作できません。",
   "441292fac46ad155": "この接続ではエージェントを管理できません。",
@@ -17373,6 +17232,7 @@
   "6d08f0285e2bbf34": "フォルダーを追加",
   "b7820a37d8ff1918": "このフォルダー内のリポジトリは、そこに置かれた時点でプロジェクトの一部になります。別の場所にあるリポジトリを取り込むには、フォルダーを追加してください。",
   "111a44209dc6e701": "削除",
+  "13901e4578d36cdc": "Send invitation",
   "daafb41c2b3c066f": "ワークスペースファイルに記載",
   "2c5c798252f91fdc": "追加",
   "7e4d1ce9725c2327": "このプロジェクトのマシン上の任意の場所にあるリポジトリまたはフォルダーを追跡します。",
@@ -18208,7 +18068,6 @@
   "579a261154e2db62": "MCP URL をコピー",
   "4a1e6124e121d54f": "トレース ID をコピー",
   "ffd3cdd328e21c9d": "コピー",
-  "8693499e957364d1": "トンネルを追加で入手",
   "903d91cbbe864b52": "保存されたリモート環境はありません",
   "b7ea7dfbb8ca647c": "日",
   "eaa3e59bdbab5a0c": "月",

@@ -6728,7 +6728,6 @@
     " there first."
   ],
   "0e2f68b7c6915c72": "打开环境设置",
-  "6b4bbecf3df324fa": "重试登录",
   "83be7aade7ff6360": "已登录",
   "ec21b232e0eacd4a": "登录",
   "665d27df5960e6b2": "正在等待你的电脑…",
@@ -8499,22 +8498,18 @@
     }
   ],
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
-  "d6c46b326d81fb77": [
-    "Configure a development Clerk key and Relay URL to test ",
+  "a043cfb1e87a4e45": [
+    "Configure a Plana auth URL and Relay URL to test ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "sign-in here, or open the hosted app on its production domain."
+    " sign-in here, or open the hosted app on its production domain."
   ],
   "78a1a02732fc74e8": "退出登录",
   "865dcc28f3457471": "Preparing your workspace",
-  "9afd58a30ce73f1c": "Checking your organization membership…",
   "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
-  "a93e693da4705cae": "Select your organization",
-  "4ab4e519510f20ee": "Choose an organization to open your workspace.",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
   "100ae635775a379a": [
     "Sign in to ",
@@ -8531,6 +8526,9 @@
   "83b1fd87c572724d": "You are offline. Reconnect to open your workspace.",
   "8329d03e9a26ff75": "Could not reach the workspace relay.",
   "3878b9dab0426262": "Checking your workspace…",
+  "82e51b23022c7c0d": "Owner",
+  "b8e65c5c5f2f4c05": "Admin",
+  "cf96c16d2ed21fcc": "Member",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
@@ -8644,8 +8642,6 @@
   "f3232d0fa98c4014": "请关闭此页面，然后从你的智能体重新发起登录。",
   "47ab21883dc618d5": "请在单独的窗口中打开此页面",
   "9da717fbc5b08a6d": "为了安全，不能在其他网站内批准智能体登录。",
-  "292e4d639a9c548c": "无法加载登录页面",
-  "a8a2b3f10923f3d5": "T3 Connect 登录页面未能加载。请检查连接后重试。",
   "8083855caa76e0e9": "智能体登录",
   "d932b7ebd3eaf0d5": "正在连接 T3 Connect",
   "c676da8becd21c5a": "正在加载你的账号，请稍候。",
@@ -8790,6 +8786,21 @@
   "984c25ffcae69300": "添加后端",
   "08570ee0982df89d": "正在配对…",
   "3bbae7c96b6cbfc3": "打开应用",
+  "505a2a9deaa8fa0e": "Sign out",
+  "ff278ba98140f462": "This link is not valid",
+  "8e25846ef1467593": "The link to set your password is incomplete or has expired.",
+  "ee4bdfdba1b3ce56": ["Use at least ", ["count"], " characters."],
+  "cf4ef527badd9595": "The passwords do not match.",
+  "d0e0067176e6464f": "This link has expired. Ask for a new one from the sign-in page.",
+  "ccfb46babf2b4886": "Set your password",
+  "ab2e01047bd1a3d0": "Choose a password, then sign in with it.",
+  "8c78114ce662b7b0": "Back to sign in",
+  "2e882ab3c4a64456": "New password",
+  "94683892c81eb643": "Repeat password",
+  "1c6343ca3d77ac41": "Set password",
+  "3f64f4c4ff3fc55e": "Wrong email or password.",
+  "ea6eb8c01db5d4c6": "Enter your email first.",
+  "6957edaae8fbf802": "Could not send the email. Try again.",
   "4ece402ab42212cd": [["seconds"], " 秒"],
   "8e4c1631604e90ae": [["minutes"], " 分 ", ["seconds"], " 秒"],
   "bd43ef78050fc7b2": [["hours"], " 小时 ", ["minutes"], " 分钟"],
@@ -11003,27 +11014,8 @@
   "fdf333d770d205eb": "无法从这条回复分叉。",
   "9c6f5ea8d239c0b5": "分叉已创建，但会话数据没有同步到此客户端。请重新连接，然后从侧边栏打开。",
   "073385b60f0e5c2c": "这个提供方无法查看用量限制",
-  "4640f697bfdc6447": "审批",
-  "cba84391fe8c5d31": "输入请求",
-  "ff97ee611373f57a": "任务完成",
-  "637fd187f565bc6f": "任务失败",
-  "2c0e14bf17abcc78": "此设备已关闭推送通知。",
-  "d9d8a9c7240fe119": ["已为 ", ["alerts"], " 启用提醒。"],
-  "78ebe2cc42dcb3fa": "推送通知已开启，但未选择任何提醒类型。",
-  "3577f8e035557271": "更新时间不可用",
-  "330a7924408d8b10": ["更新于 ", ["date"]],
-  "ee856ecaee625d1e": [["label"], "：开启"],
-  "beda20172c27fcda": [["label"], "：关闭"],
-  "d00ce5f6ca7e5cb0": "推送通知",
-  "6c0a71b163b635a6": "实时活动",
-  "acde508d4b005bc8": "正在加载移动客户端",
-  "e3fdf96d0915cc82": "从你的环境接收通知的移动设备。",
-  "fe4e834cd36123fe": "没有移动客户端",
-  "3260726e13a6882b": "在手机上安装 T3 Code 并登录 T3 Connect，即可收到推送通知和实时活动。",
-  "de111af2fe5653a6": "无法加载移动客户端",
   "789f6d23627d33da": "T3 Connect 设置",
   "095fd3460c161958": "它已不在你的 T3 Connect 账户中。",
-  "fba00de8e861f8c1": "T3 Connect 设置",
   "9bcc27e193d36027": [
     "从此设备中移除 ",
     {
@@ -11052,101 +11044,9 @@
     "。"
   ],
   "3bd17825c03a079e": "从此设备移除",
-  "16a86ee8ddca9ea4": [
-    "关联付费 T3 Chat 账户可获得更多 T3 Connect 隧道：Pro 最多 ",
-    ["pro"],
-    " 条，Premier 最多 ",
-    ["premier"],
-    " 条。"
-  ],
-  "b585750ca136f35d": "未关联",
-  "9a17753b519411c1": "你需要在 t3.chat 上确认关联。",
-  "1cfb37b6d2f91c9e": "正在取消关联…",
-  "924e0352121dc0b3": "取消关联",
-  "e544353b2d8a5979": "正在打开…",
-  "7a4db055ee56bc24": "关联 T3 Chat",
-  "047c980f665d118c": [
-    "Premier · 最多 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 个隧道"
-  ],
-  "4b8588ed7561704f": [
-    "Pro · 最多 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 个隧道。",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "在 T3 Chat 上升级"
-    },
-    " ",
-    "到 Premier 可获得 ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " 个。"
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "在 T3 Chat 上升级"
-    },
-    " ",
-    "以获得更多隧道"
-  ],
-  "c62b030942233a2e": "无法加载 T3 Chat 关联",
-  "2b1386a3500f4e07": "此 T3 Connect 服务器不支持关联 T3 Chat。",
-  "ac298836b1483a1a": [
-    "请在",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "t3.chat"
-    },
-    " 上确认，然后选择“刷新”。"
-  ],
-  "cf09d31e268af127": "重试 T3 Connect",
   "6fa695d3a822bb9e": "登录 T3 Connect",
-  "e6c774f715d65012": "关联日期不可用",
-  "94faa9bf76c95da8": ["关联于 ", ["date"]],
-  "d72c13c30407b66f": "托管隧道",
-  "e05efae41456075d": "仅发布活动",
-  "0f5ad7a7eada5770": ["确认注销 ", ["environment"]],
-  "531e92cd18322177": "正在注销…",
-  "69ab232e17f6e4b2": "注销",
-  "5edb5dd2581f34f0": "已注销服务器",
-  "e9942aa9c39c7e16": "已撤销 T3 Connect 访问权限，并释放了一个主机名额。",
-  "899d14ca4313cbfc": "无法注销服务器。",
-  "c99e8d1021a90ea8": "无法注销服务器",
-  "e8205a3b0f0edb04": "已注册到你账户的环境。此设备上的连接请在“设置”中管理。",
-  "1ff145de35f3d3d2": "注销",
-  "f46ef5a6005bb954": "注销服务器",
-  "1e7a0f55656d5f9e": [
-    "“",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”将从此账户中移除。"
-  ],
-  "f5dfd8cd69fc27fd": "将撤销 T3 Connect 访问权限、移除托管隧道，并释放一个主机名额。你设备上的本地连接不受影响。",
   "7364ee75aca1673d": "在 T3 Chat 升级",
   "aba7671e39196e96": "无法加载 T3 Connect 环境",
-  "6e9c36110fff2893": "正在加载环境…",
-  "9a436356fa2081b5": "没有 T3 Connect 环境",
-  "a781423e2493c002": "在环境本地的“设置”中关联它，即可通过 T3 Connect 访问。",
-  "48beca36dbecf6fa": "无法开始关联",
-  "242daa80a976a113": "无法取消关联 T3 Chat",
   "afae21a9147c094f": "已添加 T3 Connect 线路",
   "3012aa4f77a3c1cb": "已添加环境",
   "156c6b6e6375a621": ["当其他线路无法访问时，", ["environment"], " 会改用 T3 Connect。"],
@@ -11191,46 +11091,6 @@
   "caaf2ca5395728f5": "不再显示",
   "fb4516dffeebe159": "完成",
   "a4461ecfdea68985": "你的账户中还没有其他已发布的环境。在其他设备上发布后，它会显示在这里。",
-  "f86e7e678621647e": "无法添加机器",
-  "8b883c038d6b98a6": "无法拒绝机器",
-  "d87189f4efe88d9a": "请稍后重试。",
-  "cd54512f1e4f9f95": "等待加入的机器",
-  "d0f0ffdbc8828415": [
-    "自报：",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "，T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "来源：",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "请求于 ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "拒绝",
-  "826346d0d6895dd7": "添加机器",
-  "60886391b6fa0380": "此请求的密钥不匹配。请拒绝它。",
-  "53d86c6c1d6bd54c": "仅当机器显示此代码时才添加。",
-  "ed5a32eddd489a9d": "正在等待机器连接",
   "1a8f76b3aee18b3c": "正在检查当前安装",
   "eff1b91c43c2b398": "正在等待安装程序",
   "5e9af86ca862bfd6": "正在下载中继客户端",
@@ -11255,21 +11115,6 @@
     "。"
   ],
   "f042fc0f38af7e57": "下载并安装",
-  "07aba5247a9f1d38": [
-    "关联 T3 Chat Pro 最多可用 ",
-    ["pro"],
-    " 条隧道，Premier 最多 ",
-    ["premier"],
-    " 条。"
-  ],
-  "7904c3b668421c07": [
-    "升级到 T3 Chat Pro 最多可用 ",
-    ["pro"],
-    " 条隧道，Premier 最多 ",
-    ["premier"],
-    " 条。"
-  ],
-  "7fec460e56c58317": ["升级到 T3 Chat Premier 最多可用 ", ["premier"], " 条隧道。"],
   "72ed38b42795f9db": ["已使用 ", ["used"], "/", ["limit"], " 条隧道"],
   "40dbbd6107c419b3": "已使用的 T3 Connect 隧道",
   "be7772d0ebb06b2d": "可以改用 Tailscale，或关联你的 T3 Chat 订阅来获取更多隧道（抱歉！）",
@@ -12002,6 +11847,17 @@
   "5b1c5de444b1e917": "无法下载文件",
   "d498e8e9a32fe62b": "无法连接到服务器。",
   "0f6d03b1323bca27": "出了点问题。请重试。",
+  "22c89f1e1c1eed9b": [
+    "Invite people to ",
+    ["organization"],
+    ", change their role or remove them."
+  ],
+  "4bff4d804ee7bfa2": ["People in ", ["organization"], ". Only admins can change this list."],
+  "efbf95a12ca865cd": ["Role of ", ["name"]],
+  "b0bb4c7714aa0594": "Email to invite",
+  "eab4b565ce5804ac": "name@company.com",
+  "ba8341d11497781a": "Role",
+  "77778bad196b035f": "Members",
   "7227c80299491e90": "已发送",
   "480022a9b9a61408": "此链接已结束或无效",
   "514428a5026a2e75": "请向所有者索取新链接。每个链接只能在一个浏览器中使用。",
@@ -12425,6 +12281,11 @@
   "3389f948f6b748a9": [["action"], "：", ["agent"]],
   "1f0fe4c400e5f57d": ["开启：", ["agent"]],
   "d2c60c72dce56502": "登录",
+  "258213cfac7fd2eb": "Use the email address you were invited with.",
+  "effdcd633af15789": "Email",
+  "81f4dd9973774d67": "Password",
+  "8d282963cc9f9e9f": "If this email has an account, a link to set a new password is on its way.",
+  "a5f8b0972e2c403e": "Forgot password?",
   "c3d8d2c3bec5635f": "设置",
   "5efc72c86adec3f5": "此连接无法控制终端。",
   "441292fac46ad155": "此连接无法管理智能体。",
@@ -16968,6 +16829,7 @@
   "6d08f0285e2bbf34": "添加文件夹",
   "b7820a37d8ff1918": "此文件夹内的仓库一旦存在即属于该项目。添加文件夹可引入其他位置的仓库。",
   "111a44209dc6e701": "移除",
+  "13901e4578d36cdc": "Send invitation",
   "daafb41c2b3c066f": "在工作区文件中",
   "2c5c798252f91fdc": "添加",
   "7e4d1ce9725c2327": "跟踪此项目所在机器上任意位置的仓库或文件夹。",
@@ -17779,7 +17641,6 @@
   "579a261154e2db62": "复制 MCP URL",
   "4a1e6124e121d54f": "复制追踪 ID",
   "ffd3cdd328e21c9d": "复制",
-  "8693499e957364d1": "获取更多隧道",
   "903d91cbbe864b52": "没有已保存的远程环境",
   "b7ea7dfbb8ca647c": "日",
   "eaa3e59bdbab5a0c": "一",

@@ -40,3 +40,11 @@ export const makeInfraEmailSender =
       },
       catch: (cause) => new EmailSendError({ template: email.template, cause }),
     }).pipe(Effect.withSpan("PlanaAuth.sendEmail"));
+
+/** Non-prod fallback when `BETTER_AUTH_API_KEY` is unset: logs metadata only, never links/tokens. */
+export const makeLogEmailSender = (): SendPlanaEmail => (email) =>
+  Effect.logWarning("Skipping email delivery because BETTER_AUTH_API_KEY is unset outside prod", {
+    template: email.template,
+    to: email.to,
+    subject: email.subject,
+  }).pipe(Effect.withSpan("PlanaAuth.sendEmail.noop"));

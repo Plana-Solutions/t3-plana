@@ -1,8 +1,8 @@
 name: Deploy
 
 # Auto-deploys affected stacks after CI passes on main:
-# - executor -> prod
-# - plana-policy -> prod
+# - executor -> prod (single Hetzner VM; no separate dev server)
+# - plana-policy -> dev (prod requires manual workflow_dispatch from main)
 # - relay -> dev (prod requires manual workflow_dispatch from main)
 # - sandbox-wake -> dev (prod requires manual workflow_dispatch from main)
 on:
@@ -23,7 +23,7 @@ on:
           - sandbox-wake
         default: all
       stage:
-        description: Target Alchemy stage (default uses prod for executor/plana-policy and dev for relay/sandbox-wake).
+        description: Target Alchemy stage (default uses prod for executor and dev for plana-policy/relay/sandbox-wake).
         type: choice
         options:
           - default
@@ -95,7 +95,7 @@ jobs:
 
           if [[ "$STAGE_INPUT" == "default" ]]; then
             executor_stage=prod
-            plana_policy_stage=prod
+            plana_policy_stage=dev
             relay_stage=dev
             sandbox_wake_stage=dev
           else
@@ -194,6 +194,19 @@ jobs:
           audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
       - name: Deploy Plana Executor stack
         run: vp run --filter t3code-plana-executor deploy --stage ${{ needs.detect.outputs.executor_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
+      - name: Smoke check Executor OAuth metadata
+        env:
+          STAGE: ${{ needs.detect.outputs.executor_stage }}
+        run: |
+          set -euo pipefail
+          if [[ "$STAGE" == "prod" ]]; then
+            url="https://executor-next.planasolutions.ai/oauth/client-metadata.json"
+          else
+            slug=$(echo "$STAGE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+            url="https://executor-${slug}-dev.planasolutions.ai/oauth/client-metadata.json"
+          fi
+          curl -fsS --retry 5 --retry-delay 2 "$url" | jq -e 'type == "object"' >/dev/null
+          echo "Executor smoke check passed at $url"
 
   deploy_plana_policy:
     name: Deploy Plana Policy (${{ needs.detect.outputs.plana_policy_stage }})
@@ -226,7 +239,31 @@ jobs:
         with:
           audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
       - name: Deploy Plana Policy stack
-        run: vp run --filter t3code-plana-policy deploy --stage ${{ needs.detect.outputs.plana_policy_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
+        run: |
+          set -euo pipefail
+          vp run --filter t3code-plana-policy deploy --stage ${{ needs.detect.outputs.plana_policy_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }} | tee "$RUNNER_TEMP/plana-policy-deploy.log"
+      - name: Smoke check Plana Policy /health and BetterAuth JWKS
+        env:
+          STAGE: ${{ needs.detect.outputs.plana_policy_stage }}
+        run: |
+          set -euo pipefail
+          if [[ "$STAGE" == "prod" ]]; then
+            policy_url="https://policy.planasolutions.ai"
+            jwks_url="https://dashboard.planasolutions.ai/api/plana-auth/jwks"
+          else
+            policy_url=$(sed -nE 's/.*[[:space:]"'"'"']url[[:space:]"'"'"']*:?[[:space:]]*"?(https:\/\/[^[:space:]",]+)"?.*/\1/p' "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
+            if [[ -z "$policy_url" ]]; then
+              policy_url=$(grep -Eo 'https://[^[:space:]"]+workers\.dev' "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
+            fi
+            if [[ -z "$policy_url" ]]; then
+              echo "Could not determine Plana Policy Worker URL from Alchemy output for stage $STAGE." >&2
+              exit 1
+            fi
+            jwks_url="${policy_url%/}/api/plana-auth/jwks"
+          fi
+          curl -fsS --retry 5 --retry-delay 2 "${policy_url%/}/health" | grep -q '"ok"'
+          curl -fsS --retry 5 --retry-delay 2 "$jwks_url" | jq -e '.keys | type == "array" and length > 0' >/dev/null
+          echo "Plana Policy smoke checks passed at ${policy_url%/}/health and $jwks_url"
 
   deploy_relay:
     name: Deploy T3 Code Relay (${{ needs.detect.outputs.relay_stage }})
@@ -308,4 +345,5 @@ jobs:
       - name: Pack sandbox t3 tarball
         run: node infra/plana/scripts/pack-sandbox-t3.ts
       - name: Deploy PlanaSandboxWake stack
+        # SandboxWakeWorker sets workersDev: false (private RPC service binding only), so it has no public /health URL to curl.
         run: vp run --filter t3code-plana-policy deploy sandboxWake.run.ts --stage ${{ needs.detect.outputs.sandbox_wake_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}

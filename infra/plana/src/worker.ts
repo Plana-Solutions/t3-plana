@@ -15,7 +15,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
-import { makeInfraEmailSender } from "./auth/email.ts";
+import { makeInfraEmailSender, makeLogEmailSender } from "./auth/email.ts";
 import * as PlanaAuth from "./auth/planaAuth.ts";
 import { makePlanaTokenVerifier } from "./auth/planaToken.ts";
 import { PLANA_AUTH_RATE_LIMIT, guardAuthRateLimit } from "./auth/rateLimit.ts";
@@ -144,13 +144,45 @@ export const layer = PolicyApi.make(
     })),
   ),
   Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
+    const isProd = stage === "prod";
     const orgPolicyObjects = yield* OrgPolicyObject.OrgPolicyObject;
-    const authBaseUrl = (yield* Config.NonEmptyString("PLANA_AUTH_BASE_URL")).replace(/\/+$/, "");
-    const authAudience = yield* Config.NonEmptyString("PLANA_AUTH_AUDIENCE");
+    const configuredAuthBaseUrl = yield* nonEmptyStringConfig("PLANA_AUTH_BASE_URL");
+    const configuredAuthAudience = yield* nonEmptyStringConfig("PLANA_AUTH_AUDIENCE");
+    const betterAuthApiKey = yield* nonEmptyRedactedConfig("BETTER_AUTH_API_KEY");
+    if (isProd && Option.isNone(configuredAuthBaseUrl)) {
+      return yield* Effect.die("PLANA_AUTH_BASE_URL is required and must be non-empty in prod");
+    }
+    if (isProd && Option.isNone(configuredAuthAudience)) {
+      return yield* Effect.die("PLANA_AUTH_AUDIENCE is required and must be non-empty in prod");
+    }
+    if (isProd && Option.isNone(betterAuthApiKey)) {
+      return yield* Effect.die("BETTER_AUTH_API_KEY is required and must be non-empty in prod");
+    }
+    // Emails link to `<baseURL>/set-password`, which only the dashboard host serves.
+    if (Option.isSome(betterAuthApiKey) && Option.isNone(configuredAuthBaseUrl)) {
+      return yield* Effect.die(
+        "PLANA_AUTH_BASE_URL must be set to the dashboard origin when BETTER_AUTH_API_KEY is configured",
+      );
+    }
+    const authBaseUrl = Option.getOrElse(
+      configuredAuthBaseUrl,
+      () => `https://plana-policy-api-${stage}.planasolutions.workers.dev`,
+    )
+      .trim()
+      .replace(/\/+$/, "");
+    const defaultAuthAudience =
+      stage === "staging"
+        ? "https://relay-staging.planasolutions.ai"
+        : "https://relay-dev.planasolutions.ai";
+    const authAudience = Option.getOrElse(configuredAuthAudience, () => defaultAuthAudience).trim();
     const auth = yield* PlanaAuth.make({
       baseURL: authBaseUrl,
       audience: authAudience,
-      sendEmail: makeInfraEmailSender(yield* Config.Redacted("BETTER_AUTH_API_KEY")),
+      sendEmail: Option.match(betterAuthApiKey, {
+        onSome: makeInfraEmailSender,
+        onNone: makeLogEmailSender,
+      }),
       sendAccountEvent: makeAccountWebhookSender({
         relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
         secret: Option.getOrUndefined(

@@ -175,8 +175,36 @@ export const layer = Api.make(
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
 
-    const planaAuthIssuer = yield* Config.String("PLANA_AUTH_ISSUER");
-    const planaAuthAudience = yield* Config.String("PLANA_AUTH_AUDIENCE");
+    const isProd = stage === "prod";
+    // Staging pairs with staging policy/relay; dev and ephemeral PR relay previews share dev auth.
+    const pairedPolicyStage = stage === "staging" ? "staging" : "dev";
+    const defaultPlanaAuthIssuer = `https://plana-policy-api-${pairedPolicyStage}.planasolutions.workers.dev`;
+    const defaultPlanaAuthAudience =
+      stage === "staging"
+        ? "https://relay-staging.planasolutions.ai"
+        : "https://relay-dev.planasolutions.ai";
+    const configuredPlanaAuthIssuer = Option.filter(
+      yield* Config.option(Config.String("PLANA_AUTH_ISSUER")),
+      (value) => value.trim().length > 0,
+    );
+    const configuredPlanaAuthAudience = Option.filter(
+      yield* Config.option(Config.String("PLANA_AUTH_AUDIENCE")),
+      (value) => value.trim().length > 0,
+    );
+    if (isProd && Option.isNone(configuredPlanaAuthIssuer)) {
+      return yield* Effect.die("PLANA_AUTH_ISSUER is required and must be non-empty in prod");
+    }
+    if (isProd && Option.isNone(configuredPlanaAuthAudience)) {
+      return yield* Effect.die("PLANA_AUTH_AUDIENCE is required and must be non-empty in prod");
+    }
+    const planaAuthIssuer = Option.getOrElse(
+      configuredPlanaAuthIssuer,
+      () => defaultPlanaAuthIssuer,
+    ).trim();
+    const planaAuthAudience = Option.getOrElse(
+      configuredPlanaAuthAudience,
+      () => defaultPlanaAuthAudience,
+    ).trim();
     const planaAccountWebhookSecret = Option.getOrUndefined(
       Option.filter(
         yield* Config.option(Config.Redacted("PLANA_ACCOUNT_WEBHOOK_SECRET")),

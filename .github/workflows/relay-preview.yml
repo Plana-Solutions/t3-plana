@@ -34,8 +34,7 @@ jobs:
       RELAY_API_ZONE_NAME: ${{ vars.RELAY_API_ZONE_NAME }}
       RELAY_TUNNEL_ZONE_NAME: ${{ vars.RELAY_TUNNEL_ZONE_NAME }}
       CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
-      PLANA_AUTH_ISSUER: ${{ vars.PLANA_AUTH_ISSUER }}
-      PLANA_AUTH_AUDIENCE: ${{ vars.PLANA_AUTH_AUDIENCE }}
+      CLERK_JWT_AUDIENCE: ${{ vars.CLERK_JWT_AUDIENCE }}
       # Previews take no alert notifier, no tunnel cleanup, and no custom
       # domain, so they stay silent and reap nothing outside their own stage.
       APNS_ENABLED: "false"
@@ -80,7 +79,7 @@ jobs:
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
           AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
-          # Shared with the Plana policy Worker; unset leaves the account webhook route off.
-          PLANA_ACCOUNT_WEBHOOK_SECRET: ${{ secrets.PLANA_ACCOUNT_WEBHOOK_SECRET }}
+          # Unset leaves the Clerk account-deletion webhook route off.
+          CLERK_WEBHOOK_SIGNING_SECRET: ${{ secrets.CLERK_WEBHOOK_SIGNING_SECRET }}
           # Unset by default, so previews keep the T3 Chat link off.
           T3CHAT_LINK_SECRET: ${{ secrets.T3CHAT_LINK_SECRET }}

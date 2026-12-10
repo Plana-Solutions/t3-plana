@@ -264,6 +264,9 @@ directory with `vp test run <file>`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
   folders. `node scripts/release-smoke.ts` from the repo root.
+- **Depot CI mirrors upstream `.github/` CI without drift.** Upstream `.github/workflows/{ci,agent-context-budget}.yml`
+  and `.github/actions/{ci-changes,setup-apt-mirrors,setup-ci-deps}/action.yml` stay mirrored into
+  `.depot/` with Depot runner/cache/graft deltas intact. `scripts/depot-ci-parity.test.ts`.
 - **Executor backups are object-locked and freshness-monitored.** The `executor-backups` R2 bucket
   carries a 30-day `Age` object lock rule so a compromised upload token cannot delete or overwrite
   recent backups, and a scheduled Cloudflare Worker (`ExecutorBackupMonitor`) alerts via
@@ -335,6 +338,10 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   where each manageable row gets Default and Lock controls.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
   strings next to upstream's.
+- **Depot CI & deploys.** `.depot/workflows/{ci,agent-context-budget}.yml` and `.depot/actions/*`
+  mirror upstream `.github/` CI for Depot runners; `.depot/workflows/{deploy,deploy-web,alchemy-plan}.yml`
+  replace upstream's `deploy-relay.yml` and `release.yml` web deploy steps for Plana's 4 Alchemy
+  stacks and Cloudflare web Worker.
 - **Terms.** Plana's domain terms are in the Terms section of
   `docs/operations/06_plana-auth.md`. Upstream's glossary stays unchanged.
 
@@ -344,6 +351,10 @@ The variant is the whole fork: the diff from upstream at `verified` to this chec
 (`@worktree` against `@verified`). Every hunk of that diff is an anchor. There are about 1,280,
 in about 250 files. Most are in `apps/web`, then `apps/server`, `infra/relay` and
 `packages/client-runtime`. Files that exist only in the fork can't miss.
+
+Fork-only `.depot/` mirrors of `.github/` workflows and actions can't produce anchor misses either,
+so `scripts/depot-ci-parity.test.ts` pins upstream `.github/` hashes and asserts required Depot
+deltas.
 
 Some fork lists match upstream ids as plain strings: `COMMAND_PALETTE_SURFACES` in
 `apps/web/src/components/CommandPalette.logic.ts` and `KEYBINDING_SURFACE_PREFIXES` in

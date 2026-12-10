@@ -27,6 +27,26 @@ type ProvisionContext = InviteContext & {
 };
 
 /**
+ * The organization has no owner yet, or this person is it. A re-run after a failed first run (the
+ * email bounced, say) must not demote the owner to admin.
+ */
+const ownedBy = async (context: ProvisionContext, organizationId: string, email: string) => {
+  const owner = await context.adapter.findOne<{ userId: string }>({
+    model: "member",
+    where: [
+      { field: "organizationId", value: organizationId },
+      { field: "role", value: "owner" },
+    ],
+  });
+  if (owner === null) return true;
+  const user = await context.adapter.findOne<{ email: string }>({
+    model: "user",
+    where: [{ field: "id", value: owner.userId }],
+  });
+  return user?.email.toLowerCase() === email.trim().toLowerCase();
+};
+
+/**
  * Creates a customer organization (its first admin becomes the owner) and invites that admin.
  * Safe to run again: an existing organization is kept, and the admin gets a fresh link only if
  * they have not set a password yet. Without `apply` nothing is written or sent.
@@ -59,7 +79,7 @@ export const provisionCustomer = async (
     await inviteMember(context, deps, {
       organizationId: organization.id,
       email: input.adminEmail,
-      role: created ? "owner" : "admin",
+      role: (await ownedBy(context, organization.id, input.adminEmail)) ? "owner" : "admin",
       inviter: input.inviter,
     });
   } catch (error) {

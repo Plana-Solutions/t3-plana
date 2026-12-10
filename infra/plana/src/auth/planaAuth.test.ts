@@ -470,6 +470,17 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         created: false,
         invited: true,
       });
+      // A second run (after a failed email, say) keeps the first admin as owner.
+      const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
+      const context = yield* Effect.promise(() => raw.$context);
+      const ownerId = yield* userIdOf("owner@dryrun.test");
+      const membership = yield* Effect.promise(() =>
+        context.adapter.findOne<{ role: string }>({
+          model: "member",
+          where: [{ field: "userId", value: ownerId }],
+        }),
+      );
+      assert.equal(membership?.role, "owner");
       yield* acceptInvitation("owner@dryrun.test");
       assert.deepEqual(yield* readJson(yield* provisionAs(true)), {
         organizationId: orgId,

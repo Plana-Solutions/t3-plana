@@ -18,6 +18,7 @@ import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
 import { makeInfraEmailSender } from "./auth/email.ts";
 import * as PlanaAuth from "./auth/planaAuth.ts";
 import { makePlanaTokenVerifier } from "./auth/planaToken.ts";
+import { PLANA_AUTH_RATE_LIMIT, guardAuthRateLimit } from "./auth/rateLimit.ts";
 import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import * as PolicyControlPlane from "./service.ts";
@@ -172,7 +173,25 @@ export const layer = PolicyApi.make(
       ? { url: executorMcpUrl.trim(), token: Redacted.value(executorMcpToken.value).trim() }
       : undefined;
 
+    const authRateLimit = yield* Cloudflare.RateLimit("PLANA_AUTH_RATE_LIMIT", {
+      namespaceId: 2001,
+      simple: {
+        limit: PLANA_AUTH_RATE_LIMIT.limit,
+        period: PLANA_AUTH_RATE_LIMIT.periodSeconds,
+      },
+    });
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
+    // Fails open: a Cloudflare rate limiter outage must not lock out sign-ins; BetterAuth's DB limiter still runs.
+    const allowAuthRequest = (key: string): Effect.Effect<boolean> =>
+      authRateLimit.limit({ key }).pipe(
+        Effect.map((result) => result.success),
+        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+        Effect.catch((error) =>
+          Effect.logWarning("Plana auth rate limiter unavailable", { error: error.message }).pipe(
+            Effect.as(true),
+          ),
+        ),
+      );
     const backupTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
     const backupConfig: PolicyHttp.PolicyHttpBackupConfig | undefined = Option.isSome(
       backupTokenKey,
@@ -270,12 +289,21 @@ export const layer = PolicyApi.make(
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { pathname } = new URL(request.url, "https://policy.plana.local");
       return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
-        ? yield* auth.fetch
+        ? yield* guardAuthRateLimit(request, pathname, {
+            allow: allowAuthRequest,
+            onAllow: auth.fetch,
+          })
         : yield* policyFetch;
     });
 
     return { fetch };
-  }).pipe(Effect.provide([OrgPolicyObject.layerObject, CloudflareD1(PlanaAuthDb)])),
+  }).pipe(
+    Effect.provide([
+      OrgPolicyObject.layerObject,
+      CloudflareD1(PlanaAuthDb),
+      Cloudflare.Workers.RateLimitBinding,
+    ]),
+  ),
 );
 
 export default layer;

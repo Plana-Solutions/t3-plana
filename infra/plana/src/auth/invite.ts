@@ -95,7 +95,11 @@ export const inviteMember = async (
   if (organization === null) throw new InviteError({ reason: "organization_not_found" });
 
   const { user, accounts } = await ensureInvitedUser(context, email);
-  const memberships = await context.adapter.findMany<{ id: string; organizationId: string }>({
+  const memberships = await context.adapter.findMany<{
+    id: string;
+    organizationId: string;
+    role: string;
+  }>({
     model: "member",
     where: [{ field: "userId", value: user.id }],
   });
@@ -108,6 +112,8 @@ export const inviteMember = async (
     (account) => account.providerId === "credential" && account.password,
   );
   if (current !== undefined && hasPassword) throw new InviteError({ reason: "already_member" });
+  // Resending an invitation never demotes an owner who has not set a password yet.
+  const role = current?.role === "owner" ? "owner" : input.role;
 
   if (current === undefined) {
     await context.adapter.create({
@@ -115,7 +121,7 @@ export const inviteMember = async (
       data: {
         organizationId: organization.id,
         userId: user.id,
-        role: input.role,
+        role,
         createdAt: DateTime.toDate(DateTime.nowUnsafe()),
       },
     });
@@ -124,7 +130,7 @@ export const inviteMember = async (
     await context.adapter.update({
       model: "member",
       where: [{ field: "id", value: current.id }],
-      update: { role: input.role },
+      update: { role },
     });
   }
 
@@ -145,7 +151,7 @@ export const inviteMember = async (
         inviterName: input.inviter.name,
         inviterEmail: input.inviter.email,
         organizationName: organization.name,
-        role: ROLE_LABELS[input.role],
+        role: ROLE_LABELS[role],
         appName: "Plana",
         expirationDays: String(INVITE_LINK_DAYS),
       },

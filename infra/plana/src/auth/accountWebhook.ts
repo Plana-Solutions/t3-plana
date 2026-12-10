@@ -24,8 +24,15 @@ export type AccountEvent = typeof AccountEvent.Type;
 
 const encodeAccountEvent = Schema.encodeEffect(Schema.fromJsonString(AccountEvent));
 
-/** Never fails: the relay is told on a best-effort basis, so account changes never wait on it. */
-export type SendAccountEvent = (event: AccountEvent) => Effect.Effect<void>;
+export class AccountEventNotDelivered extends Schema.TaggedError<AccountEventNotDelivered>()(
+  "AccountEventNotDelivered",
+  { type: Schema.String, cause: Schema.Defect() },
+) {}
+
+/** Fails when the relay did not accept the event; callers decide whether that blocks them. */
+export type SendAccountEvent = (
+  event: AccountEvent,
+) => Effect.Effect<void, AccountEventNotDelivered>;
 
 export const ACCOUNT_WEBHOOK_PATH = "/v1/webhooks/plana";
 
@@ -94,10 +101,11 @@ export const makeAccountWebhookSender = (config: {
     (effect, event) =>
       effect.pipe(
         Effect.provide(senderLayer),
-        Effect.catchCause((cause) =>
+        Effect.mapError((cause) => new AccountEventNotDelivered({ type: event.type, cause })),
+        Effect.tapError((error) =>
           Effect.logWarning("Could not send an account event to the relay", {
             type: event.type,
-            cause,
+            cause: error.cause,
           }),
         ),
       ),

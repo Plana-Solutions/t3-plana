@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 
 import * as PolicyHttp from "../http.ts";
 import { PolicyStorage, layer as policyLayer } from "../service.ts";
-import type { AccountEvent } from "./accountWebhook.ts";
+import { AccountEventNotDelivered, type AccountEvent } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
 import * as PlanaAuth from "./planaAuth.ts";
 import { makePlanaTokenVerifier } from "./planaToken.ts";
@@ -30,12 +30,16 @@ const SETUP_TOKEN = "plana-setup-token";
 
 const sentEmails: PlanaEmail[] = [];
 const accountEvents: AccountEvent[] = [];
+let relayDown = false;
 
 const settings: PlanaAuth.PlanaAuthSettings = {
   baseURL: AUTH_URL,
   audience: AUDIENCE,
   sendEmail: (email) => Effect.sync(() => void sentEmails.push(email)),
-  sendAccountEvent: (event) => Effect.sync(() => void accountEvents.push(event)),
+  sendAccountEvent: (event) =>
+    relayDown
+      ? Effect.fail(new AccountEventNotDelivered({ type: event.type, cause: "relay down" }))
+      : Effect.sync(() => void accountEvents.push(event)),
   setupToken: Redacted.make(SETUP_TOKEN),
   secret: Redacted.make("plana-auth-test-secret-with-enough-entropy"),
 };
@@ -486,6 +490,56 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         organizationId: orgId,
         created: false,
         invited: false,
+      });
+    }),
+  );
+
+  it.effect("keeps a pending owner as owner when an admin invites them again", () =>
+    Effect.gen(function* () {
+      yield* provision("keepowner", "owner@keepowner.test");
+      yield* provision("keepowner", "admin@keepowner.test");
+      const admin = yield* acceptInvitation("admin@keepowner.test");
+      const resent = yield* inviteMemberAs(admin.cookie, {
+        email: "owner@keepowner.test",
+        role: "member",
+      });
+      assert.equal(resent.status, 200);
+      const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
+      const context = yield* Effect.promise(() => raw.$context);
+      const ownerId = yield* userIdOf("owner@keepowner.test");
+      const membership = yield* Effect.promise(() =>
+        context.adapter.findOne<{ role: string }>({
+          model: "member",
+          where: [{ field: "userId", value: ownerId }],
+        }),
+      );
+      assert.equal(membership?.role, "owner");
+    }),
+  );
+
+  it.effect("deletes a user only once the relay has recorded it", () =>
+    Effect.gen(function* () {
+      yield* provision("deleteme", "owner@deleteme.test");
+      const userId = yield* userIdOf("owner@deleteme.test");
+      const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
+      const context = yield* Effect.promise(() => raw.$context);
+
+      relayDown = true;
+      const refused = yield* Effect.promise(() =>
+        context.internalAdapter.deleteUser(userId).then(
+          () => "deleted",
+          () => "refused",
+        ),
+      );
+      relayDown = false;
+      assert.equal(refused, "refused");
+      assert.isNotNull(yield* Effect.promise(() => context.internalAdapter.findUserById(userId)));
+
+      yield* Effect.promise(() => context.internalAdapter.deleteUser(userId));
+      assert.isNull(yield* Effect.promise(() => context.internalAdapter.findUserById(userId)));
+      assert.deepInclude(accountEvents, {
+        type: "user.deleted",
+        data: { id: userId, email: "owner@deleteme.test" },
       });
     }),
   );

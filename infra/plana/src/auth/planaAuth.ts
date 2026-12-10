@@ -71,12 +71,12 @@ export const make = (settings: PlanaAuthSettings) => {
   const inviteDeps: InviteDeps = {
     sendEmail: settings.sendEmail,
     setPasswordLink: (token) => setPasswordLink(baseURL, token),
+    // Best effort: without it, the app's own ensure makes the sandbox on first launch.
     onMemberAdded: ({ userId, organizationId }) =>
       Effect.runPromise(
-        settings.sendAccountEvent({
-          type: "user.created",
-          data: { id: userId, orgId: organizationId },
-        }),
+        settings
+          .sendAccountEvent({ type: "user.created", data: { id: userId, orgId: organizationId } })
+          .pipe(Effect.ignore),
       ),
   };
   return BetterAuth({
@@ -115,13 +115,16 @@ export const make = (settings: PlanaAuthSettings) => {
     databaseHooks: {
       user: {
         delete: {
-          after: (user) =>
-            Effect.runPromise(
+          // The relay must record the deletion first; if it can't, the user stays and the
+          // deletion can be retried, so the relay's cleanup is never skipped.
+          before: async (user) => {
+            await Effect.runPromise(
               settings.sendAccountEvent({
                 type: "user.deleted",
                 data: { id: user.id, email: user.email },
               }),
-            ),
+            );
+          },
         },
       },
       session: {

@@ -29,7 +29,7 @@ Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 
 `PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `PLANA_RELAY_URL`, a new member gets their sandbox when the app first asks for it. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
 
-Delete the old Clerk values: `CLERK_JWT_AUDIENCE`, `CLERK_WEBHOOK_SIGNING_SECRET` and the web build's `VITE_CLERK_*`. The relay's optional `CLERK_SECRET_KEY` and `CLERK_PUBLISHABLE_KEY` stay only if the manual `t3 connect` CLI login or T3 Chat linking is in use.
+Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE` and `CLERK_WEBHOOK_SIGNING_SECRET` (`/` and `/relay`), `CLERK_SECRET_KEY` in `/`, every `T3CODE_CLERK_*` (`/`, `/relay`, `/sandbox-wake`), and the whole `/clerk-prod-staging` folder. The relay's optional `CLERK_SECRET_KEY` and `CLERK_PUBLISHABLE_KEY` stay only if the manual `t3 connect` CLI login or T3 Chat linking is in use.
 
 ## Deploy order
 

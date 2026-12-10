@@ -6,6 +6,8 @@ import { SIGN_IN_PATH } from "./signInRedirect";
 
 export const authClient = createAuthClient({
   baseURL: resolvePlanaAuthUrl() ?? undefined,
+  // T3's own server already owns `/api/auth/*` on any origin it serves.
+  basePath: "/api/plana-auth",
   fetchOptions: { credentials: "include" },
   plugins: [organizationClient(), jwtClient()],
 });

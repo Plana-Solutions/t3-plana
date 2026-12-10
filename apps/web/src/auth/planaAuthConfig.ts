@@ -1,4 +1,4 @@
-/** The auth origin (the Worker is routed at `<origin>/api/auth`), or null when sign-in is not set up. */
+/** The auth origin (the Worker is routed at `<origin>/api/plana-auth`), or null when sign-in is not set up. */
 export function resolvePlanaAuthUrl(): string | null {
   const url = (import.meta.env.VITE_PLANA_AUTH_URL as string | undefined)
     ?.trim()

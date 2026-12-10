@@ -60,7 +60,7 @@ export class RelayConfiguration extends Context.Service<
     readonly relayIssuer: string;
     readonly apns: ApnsCredentials | null;
     readonly fcmServiceAccount?: Redacted.Redacted<string>;
-    /** The Plana auth origin; its `/api/auth/jwks` verifies web session tokens. */
+    /** The Plana auth origin; its `/api/plana-auth/jwks` verifies web session tokens. */
     readonly planaAuthIssuer: string;
     readonly planaAuthAudience: string;
     /** Verifies Plana account webhooks; unset leaves the webhook route disabled. */

@@ -104,29 +104,22 @@ const lastEmailTo = (to: string, template: PlanaEmail["template"]) => {
   return email!;
 };
 
-/** Follows the emailed link like a browser would, and returns the token it lands on. */
-const tokenFromEmailedLink = Effect.fn("test.tokenFromEmailedLink")(function* (
-  email: PlanaEmail,
-  clientIp: string,
-) {
+/** The emailed link opens the web app's set-password page, never a `?token=` T3 reads as pairing. */
+const tokenFromEmailedLink = (email: PlanaEmail) => {
   const link = new URL(
     email.template === "invitation" ? email.variables.inviteLink : email.variables.resetLink,
   );
-  const landed = yield* callAuth(`${link.pathname}${link.search}`, {
-    headers: { "x-forwarded-for": clientIp },
-  });
-  assert.equal(landed.status, 302);
-  const location = new URL(landed.headers.get("location") ?? "");
-  assert.equal(location.origin + location.pathname, `${AUTH_URL}/set-password`);
-  const token = location.searchParams.get("token");
+  assert.equal(link.origin + link.pathname, `${AUTH_URL}/set-password`);
+  assert.isFalse(link.searchParams.has("token"));
+  const token = link.searchParams.get("reset");
   assert.isNotNull(token);
   return token!;
-});
+};
 
 const signIn = Effect.fn("test.signIn")(function* (email: string, password: string) {
   const clientIp = newClient();
   const response = yield* callAuth(
-    "/api/auth/sign-in/email",
+    "/api/plana-auth/sign-in/email",
     postJson({ email, password }, clientIp),
   );
   const cookie = response.headers
@@ -139,9 +132,9 @@ const signIn = Effect.fn("test.signIn")(function* (email: string, password: stri
 /** An invited person sets their password from the emailed link, then signs in. */
 const acceptInvitation = Effect.fn("test.acceptInvitation")(function* (email: string) {
   const clientIp = newClient();
-  const token = yield* tokenFromEmailedLink(lastEmailTo(email, "invitation"), clientIp);
+  const token = tokenFromEmailedLink(lastEmailTo(email, "invitation"));
   const reset = yield* callAuth(
-    "/api/auth/reset-password",
+    "/api/plana-auth/reset-password",
     postJson({ newPassword: PASSWORD, token }, clientIp),
   );
   assert.equal(reset.status, 200);
@@ -151,7 +144,7 @@ const acceptInvitation = Effect.fn("test.acceptInvitation")(function* (email: st
 });
 
 const tokenFor = Effect.fn("test.tokenFor")(function* (cookie: string) {
-  const response = yield* callAuth("/api/auth/token", {
+  const response = yield* callAuth("/api/plana-auth/token", {
     headers: { cookie, "x-forwarded-for": newClient() },
   });
   assert.equal(response.status, 200);
@@ -162,7 +155,10 @@ const inviteMemberAs = Effect.fn("test.inviteMemberAs")(function* (
   cookie: string,
   body: { email: string; role: "admin" | "member" },
 ) {
-  return yield* callAuth("/api/auth/plana/invite-member", postJson(body, newClient(), cookie));
+  return yield* callAuth(
+    "/api/plana-auth/plana/invite-member",
+    postJson(body, newClient(), cookie),
+  );
 });
 
 const provisionRequest = (body: Record<string, unknown>, token = SETUP_TOKEN): RequestInit => ({
@@ -177,7 +173,7 @@ const provision = Effect.fn("test.provision")(function* (
   name = slug,
 ) {
   const response = yield* callAuth(
-    "/api/auth/plana/provision-customer",
+    "/api/plana-auth/plana/provision-customer",
     provisionRequest({ slug, name, adminEmail, inviterEmail: "noreply@plana.test", apply: true }),
   );
   assert.equal(response.status, 200);
@@ -235,7 +231,7 @@ const verifyFromJwks = Effect.fn("test.verifyFromJwks")(function* (
   audience: string,
 ) {
   // What the relay does: fetch the published keys and check issuer, audience and signature.
-  const jwks = yield* callAuth("/api/auth/jwks");
+  const jwks = yield* callAuth("/api/plana-auth/jwks");
   const keySet = yield* decodeKeySet(yield* readJson(jwks));
   return yield* Jwt.verifyWithKeySet(Claims, token, {
     issuer: AUTH_URL,
@@ -263,7 +259,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         assert.equal(verified.claims.org_role, "owner");
 
         const reused = yield* callAuth(
-          "/api/auth/reset-password",
+          "/api/plana-auth/reset-password",
           postJson({ newPassword: PASSWORD, token: "reused-or-forged" }, newClient()),
         );
         assert.equal(reused.status, 400);
@@ -275,7 +271,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       yield* provision("forgetful", "fia@forgetful.test");
       yield* acceptInvitation("fia@forgetful.test");
       const requested = yield* callAuth(
-        "/api/auth/request-password-reset",
+        "/api/plana-auth/request-password-reset",
         postJson(
           { email: "fia@forgetful.test", redirectTo: `${AUTH_URL}/set-password` },
           newClient(),
@@ -284,6 +280,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal(requested.status, 200);
       const reset = lastEmailTo("fia@forgetful.test", "reset-password");
       assert.equal(reset.subject, "Återställ ditt lösenord för Plana");
+      tokenFromEmailedLink(reset);
     }),
   );
 
@@ -356,7 +353,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       const owner = yield* acceptInvitation("owner@initech.test");
 
       const signUp = yield* callAuth(
-        "/api/auth/sign-up/email",
+        "/api/plana-auth/sign-up/email",
         postJson(
           { email: "walk-in@elsewhere.test", password: PASSWORD, name: "Walk In" },
           newClient(),
@@ -366,25 +363,25 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal((yield* signIn("walk-in@elsewhere.test", PASSWORD)).status, 401);
 
       const created = yield* callAuth(
-        "/api/auth/organization/create",
+        "/api/plana-auth/organization/create",
         postJson({ name: "Globex", slug: "globex" }, newClient(), owner.cookie),
       );
       assert.equal(created.status, 403);
 
       const renamed = yield* callAuth(
-        "/api/auth/organization/update",
+        "/api/plana-auth/organization/update",
         postJson({ data: { slug: "globex" } }, newClient(), owner.cookie),
       );
       assert.equal(renamed.status, 400);
 
       const deleted = yield* callAuth(
-        "/api/auth/organization/delete",
+        "/api/plana-auth/organization/delete",
         postJson({ organizationId: "anything" }, newClient(), owner.cookie),
       );
       assert.equal(deleted.status, 404);
 
       const invitedByStandardRoute = yield* callAuth(
-        "/api/auth/organization/invite-member",
+        "/api/plana-auth/organization/invite-member",
         postJson({ email: "x@y.test", role: "member" }, newClient(), owner.cookie),
       );
       assert.equal(invitedByStandardRoute.status, 404);
@@ -405,7 +402,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal(wrongAudience._tag, "Failure");
       assert.equal((yield* callPolicy("PUT", orgId, token)).status, 200);
 
-      const members = yield* callAuth("/api/auth/organization/get-full-organization", {
+      const members = yield* callAuth("/api/plana-auth/organization/get-full-organization", {
         headers: { cookie: owner.cookie, "x-forwarded-for": newClient() },
       });
       const full = (yield* readJson(members)) as {
@@ -414,12 +411,12 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       const tempMember = full.members.find((entry) => entry.user.email === "temp@umbrella.test");
       assert.isDefined(tempMember);
       const removed = yield* callAuth(
-        "/api/auth/organization/remove-member",
+        "/api/plana-auth/organization/remove-member",
         postJson({ memberIdOrEmail: tempMember!.id }, newClient(), owner.cookie),
       );
       assert.equal(removed.status, 200);
 
-      const afterRemoval = yield* callAuth("/api/auth/token", {
+      const afterRemoval = yield* callAuth("/api/plana-auth/token", {
         headers: { cookie: temp.cookie, "x-forwarded-for": newClient() },
       });
       assert.equal(afterRemoval.status, 401);
@@ -452,7 +449,10 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         inviterEmail: "noreply@plana.test",
       };
       const provisionAs = (apply: boolean, token?: string) =>
-        callAuth("/api/auth/plana/provision-customer", provisionRequest({ ...body, apply }, token));
+        callAuth(
+          "/api/plana-auth/plana/provision-customer",
+          provisionRequest({ ...body, apply }, token),
+        );
 
       assert.equal((yield* provisionAs(true, "wrong-token")).status, 404);
       const dry = yield* provisionAs(false);

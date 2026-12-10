@@ -27,8 +27,8 @@ export type InviteRole = keyof typeof ROLE_LABELS;
 
 export interface InviteDeps {
   readonly sendEmail: SendPlanaEmail;
-  /** Where the invitation link lands once the token is checked: the web app's set-password page. */
-  readonly redirectTo: string;
+  /** Builds the emailed link to the web app's set-password page for a reset token. */
+  readonly setPasswordLink: (token: string) => string;
   /** Called once a person joins an organization; must not reject. */
   readonly onMemberAdded?: (member: {
     readonly userId: string;
@@ -134,7 +134,7 @@ export const inviteMember = async (
     identifier: `reset-password:${token}`,
     expiresAt: DateTime.toDate(DateTime.add(DateTime.nowUnsafe(), { days: INVITE_LINK_DAYS })),
   });
-  const inviteLink = `${context.baseURL}/reset-password/${token}?callbackURL=${encodeURIComponent(deps.redirectTo)}`;
+  const inviteLink = deps.setPasswordLink(token);
   const sent = await Effect.runPromiseExit(
     deps.sendEmail({
       template: "invitation",

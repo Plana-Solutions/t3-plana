@@ -11,10 +11,10 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 
 ## How it fits together
 
-- **Where it lives.** The policy Worker serves `/api/auth/*` on `dashboard.planasolutions.ai`, the web app's host, so the session cookie is first-party. That route must win over the `plana-dashboard-web` custom domain on the same host.
+- **Where it lives.** The policy Worker serves `/api/plana-auth/*` on `dashboard.planasolutions.ai`, the web app's host, so the session cookie is first-party. That route must win over the `plana-dashboard-web` custom domain on the same host.
 - **Data.** Users, sessions and organizations are in the `PlanaAuthDb` D1 database, created with `jurisdiction: "eu"`. The deploy creates BetterAuth's tables. Changing the jurisdiction replaces the database and loses every account.
 - **Signing secret.** Alchemy provisions BetterAuth's secret on the first deploy and keeps it. Rotating it signs everyone out.
-- **Tokens.** The web app gets an EdDSA token from `/api/auth/token` carrying `org_id` and `org_role`. The relay and the policy API verify it against `/api/auth/jwks`. Owners and admins manage their organization's policy and members.
+- **Tokens.** The web app gets an EdDSA token from `/api/plana-auth/token` carrying `org_id` and `org_role`. The relay and the policy API verify it against `/api/plana-auth/jwks`. Owners and admins manage their organization's policy and members.
 - **Relay.** The relay asks the policy Worker for a user's current organizations (`GET /v1/internal/users/:userId/organizations`, with the relay's internal policy token), so a removed member's sandbox stops getting the policy. The policy Worker tells the relay at `/v1/webhooks/plana` when an invite adds someone to an organization (the relay then makes and links their sandbox before first launch) and when a user is deleted.
 
 ## Configuration
@@ -34,7 +34,7 @@ Delete the old Clerk values: `CLERK_JWT_AUDIENCE`, `CLERK_WEBHOOK_SIGNING_SECRET
 ## Deploy order
 
 1. The relay.
-2. The policy Worker: `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/auth/*` route.
+2. The policy Worker: `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
 3. The sandbox wake Worker: `alchemy deploy sandboxWake.run.ts --stage prod` in `infra/plana`.
 4. The web app.
 
@@ -63,4 +63,4 @@ The policy service creates a new organization's policy from [`packages/shared/sr
 
 ## Check
 
-Open the invitation in a private window, set a password, and sign in on `dashboard.planasolutions.ai`. **Settings → Organization** lists the members. A member gets `Forbidden` when publishing a policy. `https://dashboard.planasolutions.ai/api/auth/jwks` returns a key set.
+Open the invitation in a private window, set a password, and sign in on `dashboard.planasolutions.ai`. **Settings → Organization** lists the members. A member gets `Forbidden` when publishing a policy. `https://dashboard.planasolutions.ai/api/plana-auth/jwks` returns a key set.

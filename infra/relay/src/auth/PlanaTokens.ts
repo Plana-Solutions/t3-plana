@@ -30,7 +30,7 @@ const Claims = Schema.Struct({
   org_role: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-export const jwksUrl = (issuer: string) => `${issuer.replace(/\/+$/, "")}/api/auth/jwks`;
+export const jwksUrl = (issuer: string) => `${issuer.replace(/\/+$/, "")}/api/plana-auth/jwks`;
 
 export class PlanaTokens extends Context.Service<
   PlanaTokens,

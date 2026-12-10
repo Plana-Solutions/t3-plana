@@ -13,10 +13,17 @@ import type { SendPlanaEmail } from "./email.ts";
 import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
 import { primaryRole } from "./roles.ts";
 
-export const PLANA_AUTH_BASE_PATH = "/api/auth";
+export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
+
+/**
+ * Links straight to the web page. Not `?token=`, which T3's client reads as a pairing token and
+ * strips before the page can use it.
+ */
+export const setPasswordLink = (baseURL: string, token: string) =>
+  `${baseURL}/set-password?reset=${encodeURIComponent(token)}`;
 
 export interface PlanaAuthSettings {
-  /** Public origin of the dashboard, which also serves `/api/auth/*`. */
+  /** Public origin of the dashboard, which also serves `/api/plana-auth/*`. */
   readonly baseURL: string;
   /** `aud` of the JWTs `/token` issues: what the relay and the policy API check. */
   readonly audience: string;
@@ -63,7 +70,7 @@ export const make = (settings: PlanaAuthSettings) => {
   const baseURL = settings.baseURL.replace(/\/+$/, "");
   const inviteDeps: InviteDeps = {
     sendEmail: settings.sendEmail,
-    redirectTo: `${baseURL}/set-password`,
+    setPasswordLink: (token) => setPasswordLink(baseURL, token),
     onMemberAdded: ({ userId, organizationId }) =>
       Effect.runPromise(
         settings.sendAccountEvent({
@@ -81,14 +88,14 @@ export const make = (settings: PlanaAuthSettings) => {
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
-      sendResetPassword: ({ user, url }) =>
+      sendResetPassword: ({ user, token }) =>
         Effect.runPromise(
           settings.sendEmail({
             template: "reset-password",
             to: user.email,
             subject: RESET_EMAIL_SUBJECT,
             variables: {
-              resetLink: url,
+              resetLink: setPasswordLink(baseURL, token),
               userEmail: user.email,
               userName: user.name,
               appName: "Plana",

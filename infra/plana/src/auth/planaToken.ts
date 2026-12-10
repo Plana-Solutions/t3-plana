@@ -38,7 +38,7 @@ const cryptoLayer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.lay
 
 /**
  * Verifies a token issued by this auth instance against the instance's own key set, so the Worker
- * never fetches its own `/api/auth/jwks` over the network. Relay and other services verify the
+ * never fetches its own `/api/plana-auth/jwks` over the network. Relay and other services verify the
  * same token from the published JWKS.
  */
 export const makePlanaTokenVerifier = Effect.fn("PlanaToken.makeVerifier")(function* (config: {

@@ -147,7 +147,7 @@ The `production` GitHub environment must define these Actions variables:
   creates no monitors or health dashboard. See
   [Relay alerts](../../docs/operations/05_relay-observability.md#alerts).
 - `RELAY_WARNING_NOTIFIER_ID`, optional, the Axiom notifier for relay warnings
-- `PLANA_AUTH_ISSUER`, the BetterAuth origin whose `/api/auth/jwks` verifies web session tokens
+- `PLANA_AUTH_ISSUER`, the BetterAuth origin whose `/api/plana-auth/jwks` verifies web session tokens
 - `PLANA_AUTH_AUDIENCE`, the `aud` of the relay token
 - `CLERK_PUBLISHABLE_KEY`, optional, only for Clerk OAuth CLI/server bearer tokens
 - `APNS_ENVIRONMENT`

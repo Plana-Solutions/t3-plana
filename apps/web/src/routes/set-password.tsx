@@ -4,12 +4,12 @@ import { SetPasswordSurface } from "../components/auth/SetPasswordSurface";
 
 export const Route = createFileRoute("/set-password")({
   validateSearch: (search: Record<string, unknown>) => ({
-    token: typeof search.token === "string" ? search.token : undefined,
+    reset: typeof search.reset === "string" ? search.reset : undefined,
   }),
   component: SetPasswordRouteView,
 });
 
 function SetPasswordRouteView() {
-  const { token } = Route.useSearch();
-  return <SetPasswordSurface token={token} />;
+  const { reset } = Route.useSearch();
+  return <SetPasswordSurface token={reset} />;
 }

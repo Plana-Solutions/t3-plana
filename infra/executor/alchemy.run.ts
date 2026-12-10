@@ -16,8 +16,6 @@ import executorPackage from "executor/package.json" with { type: "json" };
 import BackupMonitorLayer, { BackupMonitor } from "./src/backupMonitorWorker.ts";
 import { ExecutorBackups, executorName } from "./src/backups.ts";
 
-// Upstream's published self-host image, run as upstream documents it. Its tag follows the
-// `executor` CLI in the pnpm catalog, so bump the version there to upgrade both.
 const EXECUTOR_IMAGE = `ghcr.io/usefulsoftwareco/executor-selfhost:${executorPackage.version}`;
 const CLOUDFLARED_IMAGE = "cloudflare/cloudflared:2026.11.0";
 const PORT = 4400;

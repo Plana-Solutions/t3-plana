@@ -86,7 +86,6 @@ export interface SeedOptions {
   readonly rememberedHostFile: string;
 }
 
-/** The catalog-pinned `executor` launcher, run with this Node so no global install is needed. */
 const executorCommand = Effect.fn("executor-seed.executorCommand")(function* (
   args: ReadonlyArray<string>,
   options: ChildProcess.CommandOptions,
@@ -98,7 +97,7 @@ const executorCommand = Effect.fn("executor-seed.executorCommand")(function* (
 
 const executor = Effect.fn("executor-seed.executor")(function* (
   args: ReadonlyArray<string>,
-  env: Record<string, string> = {},
+  env: ChildProcess.CommandOptions["env"] = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const command = args.slice(0, 2).join(" ");
@@ -126,7 +125,7 @@ const executor = Effect.fn("executor-seed.executor")(function* (
 const executorJson = <A>(
   schema: Schema.Codec<A>,
   args: ReadonlyArray<string>,
-  env?: Record<string, string>,
+  env?: ChildProcess.CommandOptions["env"],
 ) => executor(args, env).pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(schema))));
 
 const readJsonFile = Effect.fn("executor-seed.readJsonFile")(function* <A>(
@@ -221,6 +220,7 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
   const localApps = <A>(schema: Schema.Codec<A>, args: ReadonlyArray<string>) =>
     executorJson(schema, ["apps", ...args, "--host", local.url], {
       EXECUTOR_API_KEY: local.password,
+      EXECUTOR_ACCESS_TOKEN: undefined,
     });
 
   const apps = yield* executorJson(Apps, source(["list"])).pipe(
@@ -241,7 +241,9 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
   const saved = Option.getOrElse(yield* readJsonFile(SeedState, stateFile), (): SeedState => ({}));
   const work = yield* fs.makeTempDirectoryScoped({ prefix: "executor-seed-" });
   // A run stopped between `create` and saving state leaves an app this run must adopt.
-  const localBySlug = new Map((yield* localApps(Apps, ["list"])).map((app) => [app.slug, app.id]));
+  const localAppList = yield* localApps(Apps, ["list"]);
+  const localBySlug = new Map(localAppList.map((app) => [app.slug, app.id]));
+  const localIds = new Set(localAppList.map((app) => app.id));
 
   const copy = Effect.fn("executor-seed.copy")(function* (state: SeedState, app: App) {
     const out = path.join(work, app.id);
@@ -249,7 +251,8 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
       AppSource,
       source(["source", "--app", app.id, "--out", out]),
     )).revision;
-    const seeded = state[app.id];
+    const savedApp = state[app.id];
+    const seeded = savedApp && localIds.has(savedApp.local) ? savedApp : undefined;
     if (seeded?.commit === commit) {
       yield* Console.error(`${app.slug}: up to date (${commit})`);
       return state;

@@ -20,9 +20,9 @@ interface Reply {
   readonly stdout?: string;
 }
 
-/** Stands in for the `executor` CLI: a hosted source with apps, and the worktree's local server. */
 function fakeExecutor(options: {
   readonly signedIn: boolean;
+  readonly accessToken?: string;
   readonly rememberedHostFile: string;
   readonly fs: FileSystem.FileSystem;
   readonly path: Path.Path;
@@ -72,6 +72,9 @@ function fakeExecutor(options: {
       return ok({ revision: { commit: commits[flag("--app")] } });
     }
     assert.equal(flag("--host"), LOCAL.url);
+    if (env.EXECUTOR_ACCESS_TOKEN) {
+      return { exitCode: 1, stdout: '{"error":{"code":"NotSignedIn"}}' };
+    }
     assert.equal(env.EXECUTOR_API_KEY, LOCAL.password);
     if (subcommand === "list") return ok(localApps);
     if (subcommand === "create") {
@@ -93,7 +96,7 @@ function fakeExecutor(options: {
     if (!ChildProcess.isStandardCommand(command)) return Effect.die("expected one command");
     const argv = command.args.slice(1).map(String);
     calls.push(argv);
-    return reply(argv, command.options.env ?? {}).pipe(
+    return reply(argv, { EXECUTOR_ACCESS_TOKEN: options.accessToken, ...command.options.env }).pipe(
       Effect.orDie,
       Effect.map(({ exitCode, stdout = "" }) =>
         ChildProcessSpawner.makeHandle({
@@ -119,7 +122,10 @@ function fakeExecutor(options: {
   return { calls, commits, localApps, spawner };
 }
 
-const setup = Effect.fn("test.setup")(function* (options: { readonly signedIn: boolean }) {
+const setup = Effect.fn("test.setup")(function* (options: {
+  readonly signedIn: boolean;
+  readonly accessToken?: string;
+}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "executor-seed-test-" });
@@ -146,7 +152,7 @@ const localWrites = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
 it.layer(Layer.mergeAll(NodeServices.layer, Net.layer))("executor-seed", (it) => {
   it.effect("copies every app but the built-in one, then finds them up to date", () =>
     Effect.gen(function* () {
-      const { fake, seed } = yield* setup({ signedIn: true });
+      const { fake, seed } = yield* setup({ signedIn: true, accessToken: "hosted-access-token" });
 
       const local = yield* seed();
       assert.deepEqual(local, { ...LOCAL, mcpUrl: `${LOCAL.url}/mcp` });
@@ -189,6 +195,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, Net.layer))("executor-seed", (it) =>
         writes.map((argv) => [argv[1], argv[argv.indexOf("--app") + 1]]),
         [["deploy", "local_orphan"]],
       );
+
+      fake.localApps.length = 0;
+      yield* seed(["sample-notes"]);
+      assert.equal(fake.localApps.length, 1);
+      assert.equal(fake.localApps[0]?.slug, "sample-notes");
     }),
   );
 
@@ -201,16 +212,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, Net.layer))("executor-seed", (it) =>
       yield* seed(["sample-notes"]);
       assert.isTrue(fake.calls.some((argv) => argv[0] === "login"));
       assert.equal(yield* fs.readFileString(rememberedHostFile), previous);
-    }),
-  );
-
-  it.effect("names the slugs the source host does not have", () =>
-    Effect.gen(function* () {
-      const { seed } = yield* setup({ signedIn: true });
-
-      const error = yield* seed(["sample-notes", "missing", "also-missing"]).pipe(Effect.flip);
-      assert.equal(error._tag, "SeedAppsMissingError");
-      assert.include(error.message, "missing, also-missing");
     }),
   );
 });

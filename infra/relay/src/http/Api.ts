@@ -66,7 +66,6 @@ import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentI
 import * as DeliveryAttempts from "../agentActivity/DeliveryAttempts.ts";
 import * as AgentActivityRows from "../agentActivity/AgentActivityRows.ts";
 import * as Devices from "../agentActivity/Devices.ts";
-import * as ClerkOAuthBearer from "../auth/ClerkOAuthBearer.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as PlanaTokens from "../auth/PlanaTokens.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
@@ -329,12 +328,11 @@ export const withoutCapturedParentSpan = <A, E, R>(
 export const layerClientAuth = Layer.effect(
   RelayClientAuth,
   Effect.gen(function* () {
-    const config = yield* RelayConfiguration.RelayConfiguration;
     const planaTokens = yield* PlanaTokens.PlanaTokens;
     return {
       clientBearer: Effect.fn("relay.auth.client.bearer")(function* (httpEffect, { credential }) {
         const token = readHttpAuthorizationCredential(credential);
-        const verified = yield* verifyRelayClientBearerToken(planaTokens, config, token).pipe(
+        const verified = yield* verifyRelayClientBearerToken(planaTokens, token).pipe(
           Effect.tapError((error) =>
             Effect.annotateCurrentSpan(
               "relay.auth.verification_failure",
@@ -359,12 +357,8 @@ export const layerClientAuth = Layer.effect(
           Effect.provideService(RelayClientPrincipal, {
             userId: verified.sub,
             token,
-            ...("orgId" in verified && verified.orgId !== undefined
-              ? { orgId: verified.orgId }
-              : {}),
-            ...("email" in verified && verified.email !== undefined
-              ? { email: verified.email }
-              : {}),
+            ...(verified.orgId !== undefined ? { orgId: verified.orgId } : {}),
+            ...(verified.email !== undefined ? { email: verified.email } : {}),
           }),
         );
       }),
@@ -2045,7 +2039,6 @@ function verificationFailureReason(cause: unknown): string {
 
 export function verifyRelayClientBearerToken(
   planaTokens: PlanaTokens.PlanaTokens["Service"],
-  config: RelayConfiguration.RelayConfiguration["Service"],
   token: string,
 ) {
   return planaTokens.verify(token).pipe(
@@ -2055,11 +2048,6 @@ export function verifyRelayClientBearerToken(
       ...(verified.orgId === null ? {} : { orgId: verified.orgId }),
       ...(verified.email === null ? {} : { email: verified.email }),
     })),
-    Effect.catch(() =>
-      ClerkOAuthBearer.verifyClerkOAuthBearerToken(config, token).pipe(
-        Effect.map((verified) => ({ ...verified, mode: "clerk_oauth_bearer" as const })),
-      ),
-    ),
   );
 }
 

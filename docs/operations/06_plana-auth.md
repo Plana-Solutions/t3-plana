@@ -1,0 +1,66 @@
+# Plana: sign-in and the organization admin
+
+Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana`). Sign-up is off: people exist only because an organization admin invited them. Desktop, mobile and the manual `t3 connect` CLI login still use upstream's [Clerk setup](./02_connect-setup.md#clerk-setup); Plana doesn't configure it.
+
+## Terms
+
+- **Organization**: a customer company, one BetterAuth organization. Its id is the policy service's `orgId`. It is the unit of the company policy and of shared Executor access.
+- **Sandbox**: one persistent Daytona container per user, which hosts their own T3 Code environment.
+- **Company policy**: upstream's managed policy document, served per organization. It sets defaults, locks settings, pins provider environment and arguments, sets branding, and hides named UI areas.
+- **Executor**: Plana's self-hosted MCP gateway, which gives sandboxes customer apps and scoped integrations.
+
+## How it fits together
+
+- **Where it lives.** The policy Worker serves `/api/auth/*` on `dashboard.planasolutions.ai`, the web app's host, so the session cookie is first-party. That route must win over the `plana-dashboard-web` custom domain on the same host.
+- **Data.** Users, sessions and organizations are in the `PlanaAuthDb` D1 database, created with `jurisdiction: "eu"`. The deploy creates BetterAuth's tables. Changing the jurisdiction replaces the database and loses every account.
+- **Signing secret.** Alchemy provisions BetterAuth's secret on the first deploy and keeps it. Rotating it signs everyone out.
+- **Tokens.** The web app gets an EdDSA token from `/api/auth/token` carrying `org_id` and `org_role`. The relay and the policy API verify it against `/api/auth/jwks`. Owners and admins manage their organization's policy and members.
+- **Relay.** The relay asks the policy Worker for a user's current organizations (`GET /v1/internal/users/:userId/organizations`, with the relay's internal policy token), so a removed member's sandbox stops getting the policy. The policy Worker tells the relay at `/v1/webhooks/plana` when an invite adds someone to an organization (the relay then makes and links their sandbox before first launch) and when a user is deleted.
+
+## Configuration
+
+Secrets are in Infisical project `plana-policy-d-yib`, per stage.
+
+| Deployable                    | Where                           | Keys                                                                                                                                                                                                  |
+| ----------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `BETTER_AUTH_API_KEY` (sends mail), `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN` |
+| Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value)                                                           |
+| Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                          |
+
+`PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `PLANA_RELAY_URL`, a new member gets their sandbox when the app first asks for it. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
+
+Delete the old Clerk values: `CLERK_JWT_AUDIENCE`, `CLERK_WEBHOOK_SIGNING_SECRET` and the web build's `VITE_CLERK_*`. The relay's optional `CLERK_SECRET_KEY` and `CLERK_PUBLISHABLE_KEY` stay only if the manual `t3 connect` CLI login or T3 Chat linking is in use.
+
+## Deploy order
+
+1. The relay.
+2. The policy Worker: `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/auth/*` route.
+3. The sandbox wake Worker: `alchemy deploy sandboxWake.run.ts --stage prod` in `infra/plana`.
+4. The web app.
+
+## Create a customer
+
+Run from `infra/plana` with `PLANA_AUTH_BASE_URL` and `PLANA_AUTH_SETUP_TOKEN` exported from Infisical. Never put them on a command line or in a file in the repo.
+
+```sh
+node scripts/auth-setup.ts --customer genova=Genova --admin admin@example.com
+node scripts/auth-setup.ts --customer genova=Genova --admin admin@example.com --apply
+```
+
+The script calls the deployed Worker, which writes the database and sends the mail. The first run is a dry run. `--apply` creates the organization, prints its id, and emails the admin an invitation to set a password; the first admin becomes the owner. Re-running changes nothing that exists and doesn't re-invite someone who has a password. Admins invite the rest of their organization from **Settings → Organization**.
+
+## Cutover from Clerk
+
+Nothing carries over from Clerk: everyone is invited again and sets a new password. Policies stored under a Clerk `org_…` id aren't found under the new organization id; re-publish each from the policy editor. Sandboxes were linked to Clerk user ids, so each user gets a new sandbox.
+
+## Editing the company policy
+
+**Edit company policy** at the top of Settings shows for owners and admins. It sends the signed-in user's Plana token to the policy service, which takes the organization from the token and refuses members and other organizations. The web build needs `VITE_PLANA_POLICY_URL`: `https://policy.planasolutions.ai` in production, or the `plana-policy-api-dev` workers.dev address for dev. The policy service answers any origin, because every route needs a bearer token, and desktop strips its `Origin` on remote requests.
+
+## The starting policy
+
+The policy service creates a new organization's policy from [`packages/shared/src/planaStartingPolicy.ts`](../../packages/shared/src/planaStartingPolicy.ts) the first time it is read. It is Plana's look as ordinary policy entries: the name and logo, the hidden surfaces, `defaultTheme` locked to the published `plana` theme, and client defaults such as Swedish and one-line sidebar rows. An admin changes or removes them under **Edit company policy** like any other entry. A web build with `VITE_PLANA_POLICY_URL` shows the same policy before anyone signs in, until the organization's own policy arrives.
+
+## Check
+
+Open the invitation in a private window, set a password, and sign in on `dashboard.planasolutions.ai`. **Settings → Organization** lists the members. A member gets `Forbidden` when publishing a policy. `https://dashboard.planasolutions.ai/api/auth/jwks` returns a key set.

@@ -5,11 +5,12 @@ import {
   type RelayClientDeviceRecord,
 } from "@t3tools/contracts/relay";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
+import * as PlanaTokens from "../auth/PlanaTokens.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as Devices from "../agentActivity/Devices.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
-import { createClerkClient, verifyToken } from "@clerk/backend";
+import { createClerkClient } from "@clerk/backend";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
@@ -52,7 +53,6 @@ import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(),
-  verifyToken: vi.fn(),
 }));
 
 const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
@@ -66,7 +66,8 @@ const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
   },
   clerkSecretKey: Redacted.make("clerk-secret-key"),
   clerkPublishableKey: "pk_test_test",
-  clerkJwtAudience: "t3-code-relay",
+  planaAuthIssuer: "https://dashboard.plana.test",
+  planaAuthAudience: "t3-code-relay",
   apnsDeliveryJobSigningSecret: Redacted.make("apns-delivery-secret"),
   cloudMintPrivateKey: Redacted.make("cloud-mint-private-key"),
   cloudMintPublicKey: "cloud-mint-public-key",
@@ -611,35 +612,35 @@ describe("Cloudflare rate-limit retry hint", () => {
 });
 
 describe("relay client authentication", () => {
-  it.effect("preserves the existing Clerk session JWT path", () =>
-    Effect.gen(function* () {
-      vi.mocked(verifyToken).mockResolvedValue({
-        sub: "user_session",
-        aud: relaySettings.clerkJwtAudience,
-      } as never);
+  const sessionTokens = PlanaTokens.PlanaTokens.of({
+    verify: (token) =>
+      token === "session-token"
+        ? Effect.succeed({
+            userId: "user_session",
+            orgId: "org_1",
+            orgRole: "admin",
+            email: "a@example.com",
+          })
+        : Effect.fail(new PlanaTokens.PlanaTokenRejected({ cause: "not a session JWT" })),
+  });
+  const resetClerk = Effect.sync(() => vi.mocked(createClerkClient).mockReset());
 
-      expect(yield* verifyRelayClientBearerToken(relaySettings, "session-token")).toEqual({
+  it.effect("accepts a Plana session token without consulting Clerk", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* verifyRelayClientBearerToken(sessionTokens, relaySettings, "session-token"),
+      ).toEqual({
         sub: "user_session",
-        mode: "clerk_session_bearer",
-      });
-      expect(verifyToken).toHaveBeenCalledWith("session-token", {
-        secretKey: "clerk-secret-key",
-        audience: relaySettings.clerkJwtAudience,
+        mode: "plana_session_bearer",
+        orgId: "org_1",
+        email: "a@example.com",
       });
       expect(createClerkClient).not.toHaveBeenCalled();
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          vi.mocked(verifyToken).mockReset();
-          vi.mocked(createClerkClient).mockReset();
-        }),
-      ),
-    ),
+    }).pipe(Effect.ensuring(resetClerk)),
   );
 
   it.effect("falls back to Clerk OAuth token verification for the headless CLI", () =>
     Effect.gen(function* () {
-      vi.mocked(verifyToken).mockRejectedValue(new Error("not a session JWT"));
       vi.mocked(createClerkClient).mockReturnValue({
         authenticateRequest: vi.fn().mockResolvedValue({
           isAuthenticated: true,
@@ -647,22 +648,27 @@ describe("relay client authentication", () => {
         }),
       } as never);
 
-      expect(yield* verifyRelayClientBearerToken(relaySettings, "oauth-token")).toEqual({
-        sub: "user_oauth",
-        mode: "clerk_oauth_bearer",
-      });
+      expect(
+        yield* verifyRelayClientBearerToken(sessionTokens, relaySettings, "oauth-token"),
+      ).toEqual({ sub: "user_oauth", mode: "clerk_oauth_bearer" });
       expect(createClerkClient).toHaveBeenCalledWith({
         secretKey: "clerk-secret-key",
         publishableKey: "pk_test_test",
       });
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          vi.mocked(verifyToken).mockReset();
-          vi.mocked(createClerkClient).mockReset();
-        }),
-      ),
-    ),
+    }).pipe(Effect.ensuring(resetClerk)),
+  );
+
+  it.effect("rejects a token neither Plana nor Clerk accepts when Clerk is not configured", () =>
+    Effect.gen(function* () {
+      const { clerkSecretKey: _secret, clerkPublishableKey: _key, ...withoutClerk } = relaySettings;
+      const error = yield* verifyRelayClientBearerToken(
+        sessionTokens,
+        withoutClerk,
+        "oauth-token",
+      ).pipe(Effect.flip);
+      expect(error._tag).toBe("ClerkOAuthBearerRejected");
+      expect(createClerkClient).not.toHaveBeenCalled();
+    }).pipe(Effect.ensuring(resetClerk)),
   );
 });
 

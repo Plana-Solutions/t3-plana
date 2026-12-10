@@ -9,9 +9,6 @@ import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 
 import { ManagedPolicyDocument } from "./managedPolicy.ts";
 
-/** Clerk's built-in organization admin role key. */
-export const CLERK_ORG_ADMIN_ROLE = "org:admin";
-
 export class PolicyBadRequest extends Schema.Error<PolicyBadRequest>("PolicyBadRequest")(
   { error: Schema.String },
   { httpApiStatus: 400 },
@@ -51,13 +48,13 @@ const orgAccess = {
   security: { bearer: HttpApiSecurity.bearer },
 } as const;
 
-/** The read token, this org's scoped tokens, or a Clerk admin of this org. */
+/** The read token, this org's scoped tokens, or a Plana admin of this org. */
 export class PolicyReadAccess extends HttpApiMiddleware.Service<
   PolicyReadAccess,
   { provides: PolicyActor | PolicyAccessLevel }
 >()("PolicyReadAccess", orgAccess) {}
 
-/** This org's scoped admin token, or a Clerk admin of this org. */
+/** This org's scoped admin token, or a Plana admin of this org. */
 export class PolicyAdminAccess extends HttpApiMiddleware.Service<
   PolicyAdminAccess,
   { provides: PolicyActor | PolicyAccessLevel }

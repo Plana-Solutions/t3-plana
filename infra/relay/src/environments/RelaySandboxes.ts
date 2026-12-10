@@ -362,11 +362,7 @@ export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLay
     (value) => Redacted.value(value).trim().length > 0,
   );
   const policyToken = Option.orElse(internalToken, () => signingKey);
-  const clerkSecretKey = Option.filter(
-    yield* Config.option(Config.Redacted("CLERK_SECRET_KEY")),
-    (value) => Redacted.value(value).trim().length > 0,
-  );
-  if (Option.isNone(stack) || Option.isNone(policyToken) || Option.isNone(clerkSecretKey)) {
+  if (Option.isNone(stack) || Option.isNone(policyToken)) {
     return RelayPolicyProxy.layerNoop;
   }
   const fetchPolicyWorker = yield* Cloudflare.Workers.Fetch(
@@ -378,32 +374,27 @@ export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLay
       Effect.mapError((reason) => new HttpClientError.HttpClientError({ reason })),
     ),
   );
-  const secretKey = Redacted.value(clerkSecretKey.value);
-  return Layer.effect(
+  const policyBaseUrl = "http://plana-policy/";
+  const resolveMemberships = RelayPolicyProxy.makeOrgMembershipsResolver({
+    policyToken: policyToken.value,
+    policyBaseUrl,
+    policyClient,
+  });
+  return Layer.succeed(
     RelayPolicyProxy.RelayPolicyProxy,
-    Effect.gen(function* () {
-      const httpClient = yield* HttpClient.HttpClient;
-      const resolveMemberships = RelayPolicyProxy.makeClerkOrgMembershipsResolver({
-        clerkSecretKey: secretKey,
-        httpClient,
-      });
-      return RelayPolicyProxy.makeLive({
-        policyToken: policyToken.value,
-        policyBaseUrl: "http://plana-policy/",
-        policyClient,
-        resolveOrgId: Effect.fn("RelaySandboxes.resolveOrgId")(function* ({
-          userId,
-          selectedOrgId,
-        }) {
-          // Verify current Clerk memberships so former members cannot read via a stale selectedOrgId.
-          const memberships = yield* resolveMemberships(userId);
-          if (memberships.length === 0) return null;
-          if (selectedOrgId != null && memberships.includes(selectedOrgId)) return selectedOrgId;
-          return memberships[0] ?? null;
-        }),
-      });
+    RelayPolicyProxy.makeLive({
+      policyToken: policyToken.value,
+      policyBaseUrl,
+      policyClient,
+      resolveOrgId: Effect.fn("RelaySandboxes.resolveOrgId")(function* ({ userId, selectedOrgId }) {
+        // Check current memberships so former members cannot read via a stale selectedOrgId.
+        const memberships = yield* resolveMemberships(userId);
+        if (memberships.length === 0) return null;
+        if (selectedOrgId != null && memberships.includes(selectedOrgId)) return selectedOrgId;
+        return memberships[0] ?? null;
+      }),
     }),
-  ).pipe(Layer.provide(FetchHttpClient.layer));
+  );
 });
 
 export const layerBindings = Cloudflare.Workers.FetchBinding;

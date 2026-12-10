@@ -37,19 +37,8 @@ export const layerNoop = Layer.succeed(SandboxEnsureQueue, {
   send: Effect.fn("SandboxEnsureQueue.send")(() => Effect.void),
 });
 
-const decodeClerkCreatedUser = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    id: Schema.String.check(Schema.isNonEmpty()),
-    organization_memberships: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          organization: Schema.Struct({
-            id: Schema.String.check(Schema.isNonEmpty()),
-          }),
-        }),
-      ),
-    ),
-  }),
+const decodeCreatedUser = Schema.decodeUnknownEffect(
+  Schema.Struct({ id: TrimmedNonEmptyString, orgId: TrimmedNonEmptyString }),
 );
 
 /** Creates a new account's sandbox before its first launch, where the relay runs sandboxes. */
@@ -57,21 +46,12 @@ export const handleUserCreated = Effect.fn("relay.sandbox_ensure.user_created")(
   data: unknown,
 ) {
   const ensures = yield* SandboxEnsureQueue;
-  const user = yield* decodeClerkCreatedUser(data).pipe(Effect.option);
+  const user = yield* decodeCreatedUser(data).pipe(Effect.option);
   if (user._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
-  const orgId = user.value.organization_memberships?.[0]?.organization.id;
-  if (orgId === undefined) {
-    // Users created before accepting an organization invite have no org yet; skip proactive
-    // pre-provisioning and let on-demand POST /v1/sandbox/ensure run once they join an org.
-    yield* Effect.logDebug("Skipping sandbox pre-provisioning for user without an organization", {
-      userId: user.value.id,
-    });
-    return HttpServerResponse.empty({ status: 200 });
-  }
-  // Clerk retries only if queueing fails; the app's own ensure stays the fallback.
-  return yield* ensures.send({ userId: user.value.id, orgId }).pipe(
+  // The sender retries only if queueing fails; the app's own ensure stays the fallback.
+  return yield* ensures.send({ userId: user.value.id, orgId: user.value.orgId }).pipe(
     Effect.as(HttpServerResponse.empty({ status: 200 })),
     Effect.catch((error) =>
       Effect.logError("Could not queue a new account's sandbox", { cause: error }).pipe(

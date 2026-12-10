@@ -26,18 +26,18 @@ import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 import * as AccountDeletion from "./AccountDeletion.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 
-const signingKey = new TextEncoder().encode("clerk-webhook-test-signing-key");
+const signingKey = new TextEncoder().encode("plana-webhook-test-signing-key");
 const signingSecret = `whsec_${Base64.encode(signingKey)}`;
 
 const config = {
-  clerkWebhookSigningSecret: Redacted.make(signingSecret),
+  planaAccountWebhookSecret: Redacted.make(signingSecret),
   managedEndpointNamespace: "dev",
 } as unknown as RelayConfiguration.RelayConfiguration["Service"];
 
 const SIGNED_AT_SECONDS = 1_800_000_000;
 const OWN_TUNNEL = "t3coderelay-managedendpoint-dev-0123456789abcdef";
 
-const clerkRequest = Effect.fn(function* (
+const webhookRequest = Effect.fn(function* (
   event: unknown,
   options: { readonly key?: Uint8Array } = {},
 ) {
@@ -48,57 +48,47 @@ const clerkRequest = Effect.fn(function* (
   const key = yield* Mac.key(Mac.hmacSha256, options.key ?? signingKey);
   const signature = yield* mac.sign(key, new TextEncoder().encode(`${id}.${timestamp}.${body}`));
   return HttpServerRequest.fromWeb(
-    new Request("https://relay.test/v1/webhooks/clerk", {
+    new Request("https://relay.test/v1/webhooks/plana", {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "svix-id": id,
-        "svix-timestamp": timestamp,
-        "svix-signature": `v1,${Base64.encode(signature)}`,
+        "webhook-id": id,
+        "webhook-timestamp": timestamp,
+        "webhook-signature": `v1,${Base64.encode(signature)}`,
       },
       body,
     }),
   );
 });
 
-describe("Clerk webhook", () => {
+describe("Plana account webhook", () => {
   it.effect("records a deletion only for a signed user.deleted event", () => {
     const requested: Array<string> = [];
-    const respond = (request: ReturnType<typeof clerkRequest>) =>
+    const respond = (request: ReturnType<typeof webhookRequest>) =>
       request.pipe(
-        Effect.flatMap(AccountDeletion.handleClerkWebhook),
+        Effect.flatMap(AccountDeletion.handleAccountWebhook),
         Effect.map((response) => response.status),
       );
     return Effect.gen(function* () {
       yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
-      const userDeleted = { type: "user.deleted", data: { id: "user_1", deleted: true } };
+      const userDeleted = { type: "user.deleted", data: { id: "user_1" } };
       expect(
         yield* respond(
-          clerkRequest(userDeleted, { key: new TextEncoder().encode("some-other-signing-key") }),
+          webhookRequest(userDeleted, { key: new TextEncoder().encode("some-other-signing-key") }),
         ),
       ).toBe(401);
-      expect(yield* respond(clerkRequest({ type: "user.created", data: { id: "user_2" } }))).toBe(
-        200,
-      );
+      expect(
+        yield* respond(
+          webhookRequest({ type: "user.created", data: { id: "user_2", orgId: "org_1" } }),
+        ),
+      ).toBe(200);
       expect(requested).toEqual([]);
-      expect(yield* respond(clerkRequest(userDeleted))).toBe(200);
+      expect(yield* respond(webhookRequest(userDeleted))).toBe(200);
       const withUser = {
         type: "user.deleted",
-        data: {
-          id: "user_3",
-          deleted: true,
-          object: "user",
-          user: {
-            id: "user_3",
-            primary_email_address_id: "idn_primary",
-            email_addresses: [
-              { id: "idn_other", email_address: "other@example.com" },
-              { id: "idn_primary", email_address: "primary@example.com" },
-            ],
-          },
-        },
+        data: { id: "user_3", email: "primary@example.com" },
       };
-      expect(yield* respond(clerkRequest(withUser))).toBe(200);
+      expect(yield* respond(webhookRequest(withUser))).toBe(200);
       expect(requested).toEqual(["user_1", "user_3 primary@example.com"]);
     }).pipe(
       Effect.provideService(RelayConfiguration.RelayConfiguration, config),
@@ -118,7 +108,7 @@ describe("Clerk webhook", () => {
   });
 });
 
-describe("Clerk webhook on a relay that runs sandboxes", () => {
+describe("Plana account webhook on a relay that runs sandboxes", () => {
   it.effect("queues a new account's sandbox, which the consumer ensures once", () => {
     const queued: Array<unknown> = [];
     const ensured: Array<unknown> = [];
@@ -135,25 +125,18 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
     const consume = (body: unknown) => SandboxEnsureQueue.processMessage(message(body));
     return Effect.gen(function* () {
       yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
-      // A user created without an organization skips proactive pre-provisioning cleanly.
-      const withoutOrg = { type: "user.created", data: { id: "user_no_org", object: "user" } };
-      const noOrgStatus = yield* clerkRequest(withoutOrg).pipe(
-        Effect.flatMap(AccountDeletion.handleClerkWebhook),
+      // Every Plana account belongs to an organization, so an event without one is malformed.
+      const withoutOrg = { type: "user.created", data: { id: "user_no_org" } };
+      const noOrgStatus = yield* webhookRequest(withoutOrg).pipe(
+        Effect.flatMap(AccountDeletion.handleAccountWebhook),
         Effect.map((response) => response.status),
       );
-      expect(noOrgStatus).toBe(200);
+      expect(noOrgStatus).toBe(400);
       expect(queued).toEqual([]);
 
-      const created = {
-        type: "user.created",
-        data: {
-          id: "user_new",
-          object: "user",
-          organization_memberships: [{ organization: { id: "org_acme" } }],
-        },
-      };
-      const status = yield* clerkRequest(created).pipe(
-        Effect.flatMap(AccountDeletion.handleClerkWebhook),
+      const created = { type: "user.created", data: { id: "user_new", orgId: "org_acme" } };
+      const status = yield* webhookRequest(created).pipe(
+        Effect.flatMap(AccountDeletion.handleAccountWebhook),
         Effect.map((response) => response.status),
       );
       expect(status).toBe(200);

@@ -31,6 +31,17 @@ function fakeExecutor(options: {
   const { fs, path } = options;
   const calls: Array<ReadonlyArray<string>> = [];
   const commits: Record<string, string> = { app_notes: "c1", app_executor: "e1" };
+  const sources = new Map([
+    [
+      SOURCE,
+      [
+        { id: "app_executor", slug: "executor", name: "Executor" },
+        { id: "app_notes", slug: "sample-notes", name: "Sample Notes" },
+      ],
+    ],
+  ]);
+  const createdFiles = new Map<string, string>();
+  const deployedSources = new Map<string, string>();
   let signedIn = options.signedIn;
   const settings: { port?: number; env?: Record<string, string> } = {};
   const localApps: Array<{ id: string; slug: string; name: string }> = [];
@@ -64,7 +75,8 @@ function fakeExecutor(options: {
       }
       return ok();
     }
-    if (flag("--host") === SOURCE) {
+    const sourceApps = sources.get(flag("--host"));
+    if (sourceApps !== undefined) {
       if (
         env.EXECUTOR_ACCESS_TOKEN
           ? !options.signedIn || !argv.includes("--organization")
@@ -72,14 +84,12 @@ function fakeExecutor(options: {
       ) {
         return { exitCode: 1, stdout: '{"error":{"code":"NotSignedIn"}}' };
       }
-      if (subcommand === "list") {
-        return ok([
-          { id: "app_executor", slug: "executor", name: "Executor" },
-          { id: "app_notes", slug: "sample-notes", name: "Sample Notes" },
-        ]);
-      }
+      if (subcommand === "list") return ok(sourceApps);
       yield* fs.makeDirectory(flag("--out"), { recursive: true });
-      yield* fs.writeFileString(path.join(flag("--out"), "index.ts"), "export {};\n");
+      yield* fs.writeFileString(
+        path.join(flag("--out"), "index.ts"),
+        JSON.stringify({ commit: commits[flag("--app")] }),
+      );
       return ok({ revision: { commit: commits[flag("--app")] } });
     }
     assert.equal(flag("--host"), LOCAL.url);
@@ -96,9 +106,13 @@ function fakeExecutor(options: {
         name,
       };
       localApps.push(app);
+      createdFiles.set(app.id, flag("--files"));
       return ok(app);
     }
     if (subcommand === "source") return ok({ revision: { commit: "head" } });
+    const files = argv.includes("--files") ? flag("--files") : createdFiles.get(flag("--app"));
+    assert(files !== undefined);
+    deployedSources.set(flag("--app"), yield* fs.readFileString(path.join(files, "index.ts")));
     const id = `dpl_${calls.length}`;
     return ok({ app: { activeDeployment: id }, deployment: { id } });
   });
@@ -139,7 +153,7 @@ function fakeExecutor(options: {
       ),
     );
   });
-  return { calls, commits, localApps, spawner };
+  return { calls, commits, sources, localApps, deployedSources, spawner };
 }
 
 const setup = Effect.fn("test.setup")(function* (options: {
@@ -151,9 +165,9 @@ const setup = Effect.fn("test.setup")(function* (options: {
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "executor-seed-test-" });
   const rememberedHostFile = path.join(root, "host.json");
   const fake = fakeExecutor({ ...options, rememberedHostFile, fs, path });
-  const seed = (slugs: ReadonlyArray<string> = []) =>
+  const seed = (slugs: ReadonlyArray<string> = [], sourceHost = SOURCE) =>
     seedExecutor({
-      sourceHost: SOURCE,
+      sourceHost,
       organization: options.accessToken === undefined ? Option.none() : Option.some("source-org"),
       slugs,
       dataDir: path.join(root, "executor"),
@@ -196,7 +210,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, Net.layer))("executor-seed", (it) =>
     }),
   );
 
-  it.effect("redeploys an app whose source commit changed", () =>
+  it.effect("redeploys changed source and restores it after switching hosts", () =>
     Effect.gen(function* () {
       const { fake, seed } = yield* setup({ signedIn: true });
       yield* seed(["sample-notes"]);
@@ -209,6 +223,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, Net.layer))("executor-seed", (it) =>
         writes.map((argv) => [argv[1], argv[argv.indexOf("--app") + 1], argv.includes("--files")]),
         [["deploy", "local_1", true]],
       );
+
+      const otherHost = "https://other.example";
+      fake.sources.set(otherHost, [
+        { id: "app_other_notes", slug: "sample-notes", name: "Sample Notes" },
+      ]);
+      fake.commits.app_other_notes = "other-c1";
+      yield* seed(["sample-notes"], otherHost);
+      assert.equal(fake.deployedSources.get("local_1"), '{"commit":"other-c1"}');
+
+      yield* seed(["sample-notes"]);
+      assert.equal(fake.localApps.length, 1);
+      assert.equal(fake.deployedSources.get("local_1"), '{"commit":"c2"}');
+
+      fake.calls.length = 0;
+      yield* seed(["sample-notes"]);
+      assert.deepEqual(localWrites(fake.calls), []);
     }),
   );
 

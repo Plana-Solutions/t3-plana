@@ -48,6 +48,7 @@ export const setupExecutor = Effect.fn("setup-executor.setupExecutor")(function*
   return yield* Effect.gen(function* () {
     const seeded = yield* seedExecutor({
       sourceHost,
+      share: true,
       organization,
       slugs: slugs
         .split(",")
@@ -56,7 +57,7 @@ export const setupExecutor = Effect.fn("setup-executor.setupExecutor")(function*
       dataDir,
       rememberedHostFile: path.join(NodeOS.homedir(), ".local/state/executor/auth/host.json"),
     });
-    yield* Console.error(`Worktree Executor ready at ${seeded.url}`);
+    yield* Console.error("Worktree Executor ready. Choose Pair Executor in T3 to sign in.");
     return seeded;
   }).pipe(Effect.onError(() => stopLocalExecutor(dataDir).pipe(Effect.ignore)));
 }, Effect.scoped);
@@ -69,7 +70,7 @@ export const connectExecutor = Effect.fn("setup-executor.connectExecutor")(funct
   const dataDir = path.join(options.root, ".local", "executor");
   yield* acquireExecutorSetupLock(options.root);
   return yield* Effect.gen(function* () {
-    const seeded = yield* startLocalExecutor(dataDir);
+    const seeded = yield* startLocalExecutor(dataDir, true);
     const dir = path.join(options.root, ".t3", "userdata");
     const file = path.join(dir, "settings.json");
     const settings = (yield* fs.exists(file))
@@ -107,7 +108,7 @@ export const connectExecutor = Effect.fn("setup-executor.connectExecutor")(funct
     yield* fs.chmod(temp, 0o600);
     yield* fs.writeFileString(temp, yield* encodeSettings(next));
     yield* fs.rename(temp, file);
-    yield* Console.error(`Worktree Executor connected at ${seeded.url}`);
+    yield* Console.error("Worktree Executor connected. Choose Pair Executor in T3 to sign in.");
     return seeded;
   }).pipe(Effect.onError(() => stopLocalExecutor(dataDir).pipe(Effect.ignore)));
 }, Effect.scoped);

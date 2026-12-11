@@ -28,6 +28,11 @@
       "stopOnSettle": true
     },
     {
+      "name": "Pair Executor",
+      "command": "vp run executor:seed --pair",
+      "icon": "play"
+    },
+    {
       "name": "Stop Executor",
       "command": "vp run executor:seed --stop",
       "icon": "configure",

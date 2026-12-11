@@ -5,7 +5,7 @@ import type {
   IssueTrackerConnection,
   IssueTrackerConnectionList,
 } from "@t3tools/contracts";
-import { part, plural, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -15,11 +15,12 @@ import { Button } from "../components/ui/button";
 import { Collapsible, CollapsibleContent } from "../components/ui/collapsible";
 import { cn } from "../lib/utils";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
+import { useAtomCommand } from "../state/use-atom-command";
 
 /**
  * Settings row for a tracker the server reaches over a connection it already has, such as
  * Executor: upstream's tracker row without the credential. `children` is upstream's project
- * picker, shown once the connection works.
+ * picker. It stays while the connection is down, so a linked project can still be unlinked.
  */
 export function KeylessTrackerRow({
   environmentId,
@@ -35,8 +36,18 @@ export function KeylessTrackerRow({
   const gt = useGT();
   const { Icon } = issueTrackerPresentation(tracker.tracker);
   const canEdit = useAtomValue(issueTrackerEnvironment.connect.permissionAtom(environmentId));
+  const connect = useAtomCommand(issueTrackerEnvironment.connect, {
+    label: `check ${tracker.displayName}`,
+  });
   const [isExpanded, setIsExpanded] = useState(false);
+  const [checking, setChecking] = useState(false);
   const usable = tracker.account !== null;
+  // Connecting a keyless tracker stores nothing: the server reads its status again.
+  const recheck = async () => {
+    setChecking(true);
+    await connect({ environmentId, input: { tracker: tracker.tracker, token: null } });
+    setChecking(false);
+  };
   const linked = Object.values(bindings).filter(
     (binding) => boundIssueTrackerScopes(tracker, binding).length > 0,
   ).length;
@@ -97,8 +108,20 @@ export function KeylessTrackerRow({
                     ? gt`Uses the app server from Settings → Tools, so there is no key to add here.`
                     : summary
                 }
+                control={
+                  usable ? undefined : (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={checking}
+                      onClick={() => void recheck()}
+                    >
+                      <T>Retry</T>
+                    </Button>
+                  )
+                }
               />
-              {usable ? children : null}
+              {children}
             </div>
           </fieldset>
         </CollapsibleContent>

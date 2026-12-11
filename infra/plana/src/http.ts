@@ -50,6 +50,14 @@ export interface OrgScopedTokens {
 export interface PolicyHttpAuthConfig {
   /** Verifies a signed-in user's Plana token; an organization admin may manage that organization. */
   readonly verifyPlanaToken: PlanaTokenVerifier;
+  /**
+   * Live membership role lookup for `(userId, orgId)`. When provided, Plana JWTs are checked
+   * against current membership so a demoted or removed admin loses policy access immediately
+   * instead of keeping admin access until the JWT expires.
+   */
+  readonly resolveUserOrgRole?:
+    | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
+    | undefined;
   /** The organizations a user belongs to, for the relay's `policySigningKey`. */
   readonly listUserOrganizations?:
     | ((userId: string) => Effect.Effect<ReadonlyArray<string>>)
@@ -152,8 +160,13 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   if (claims === null) return null;
   const identity = `user:${claims.userId}`;
   // The organization comes from the token, never from the request, so an admin of one
-  // organization cannot reach another by changing the URL.
-  return claims.orgId !== null && isOrgAdminRole(claims.orgRole)
+  // organization cannot reach another by changing the URL. When live membership lookup is
+  // wired, verify the current role in D1 so a demoted or removed admin is rejected immediately.
+  const orgRole =
+    claims.orgId !== null && auth.resolveUserOrgRole !== undefined
+      ? yield* auth.resolveUserOrgRole({ userId: claims.userId, orgId: claims.orgId })
+      : claims.orgRole;
+  return claims.orgId !== null && isOrgAdminRole(orgRole)
     ? { level: "admin", scopedOrgId: claims.orgId, identity }
     : { level: "none", scopedOrgId: claims.orgId, identity };
 });

@@ -66,15 +66,22 @@ const newToken = (): string =>
 export const ensureInvitedUser = async (context: InviteContext, email: string) => {
   const existing = await context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
   if (existing !== null) return existing;
-  const user = await context.internalAdapter.createUser(
-    {
-      email,
-      name: email.split("@")[0] ?? email,
-      emailVerified: false,
-    },
-    { method: "plana-invite" },
-  );
-  return { user, accounts: [] };
+  try {
+    const user = await context.internalAdapter.createUser(
+      {
+        email,
+        name: email.split("@")[0] ?? email,
+        emailVerified: false,
+      },
+      { method: "plana-invite" },
+    );
+    return { user, accounts: [] };
+  } catch (error) {
+    // A concurrent invite for the same email may have won the unique-email insert.
+    const winner = await context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
+    if (winner !== null) return winner;
+    throw error;
+  }
 };
 
 /**
@@ -113,19 +120,49 @@ export const inviteMember = async (
   );
   if (current !== undefined && hasPassword) throw new InviteError({ reason: "already_member" });
   // Resending an invitation never demotes an owner who has not set a password yet.
-  const role = current?.role === "owner" ? "owner" : input.role;
+  let role: InviteRole = current?.role === "owner" ? "owner" : input.role;
 
   if (current === undefined) {
-    await context.adapter.create({
-      model: "member",
-      data: {
-        organizationId: organization.id,
-        userId: user.id,
-        role,
-        createdAt: DateTime.toDate(DateTime.nowUnsafe()),
-      },
-    });
-    await deps.onMemberAdded?.({ userId: user.id, organizationId: organization.id });
+    let created = false;
+    let winner: { id: string; organizationId: string; role: string } | undefined;
+    try {
+      await context.adapter.create({
+        model: "member",
+        data: {
+          organizationId: organization.id,
+          userId: user.id,
+          role,
+          createdAt: DateTime.toDate(DateTime.nowUnsafe()),
+        },
+      });
+      created = true;
+    } catch (error) {
+      // `plana_member_userId_unique` enforces one membership per user; re-read the winning row.
+      const raced = await context.adapter.findMany<{
+        id: string;
+        organizationId: string;
+        role: string;
+      }>({
+        model: "member",
+        where: [{ field: "userId", value: user.id }],
+      });
+      if (raced.length === 0) throw error;
+      if (raced.some((member) => member.organizationId !== organization.id)) {
+        throw new InviteError({ reason: "in_other_organization" });
+      }
+      winner = raced[0];
+    }
+    if (created) {
+      await deps.onMemberAdded?.({ userId: user.id, organizationId: organization.id });
+    } else if (winner !== undefined) {
+      if (hasPassword) throw new InviteError({ reason: "already_member" });
+      role = winner.role === "owner" ? "owner" : input.role;
+      await context.adapter.update({
+        model: "member",
+        where: [{ field: "id", value: winner.id }],
+        update: { role },
+      });
+    }
   } else {
     await context.adapter.update({
       model: "member",
@@ -178,6 +215,14 @@ const REFUSALS = {
 export const planaInvitePlugin = (deps: InviteDeps) =>
   ({
     id: "plana-invite",
+    // Enforce Plana's single-organization invariant at the D1 level so concurrent invites cannot
+    // attach one user to two organizations or create duplicate memberships.
+    schema: {
+      member: {
+        fields: {},
+        indexes: [{ name: "plana_member_userId_unique", fields: ["userId"], unique: true }],
+      },
+    },
     endpoints: {
       inviteMember: createAuthEndpoint(
         "/plana/invite-member",

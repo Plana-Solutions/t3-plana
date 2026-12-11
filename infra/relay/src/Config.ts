@@ -65,7 +65,7 @@ export class RelayConfiguration extends Context.Service<
     readonly planaAuthAudience: string;
     /** Verifies Plana account webhooks; unset leaves the webhook route disabled. */
     readonly planaAccountWebhookSecret?: Redacted.Redacted<string>;
-    /** Still needed for Clerk OAuth CLI/server bearers and T3 Chat email lookup; unset disables both. */
+    /** Optional: only used for T3 Chat email lookup; unset disables that lookup. */
     readonly clerkSecretKey?: Redacted.Redacted<string>;
     readonly clerkPublishableKey?: string;
     readonly apnsDeliveryJobSigningSecret: Redacted.Redacted<string>;

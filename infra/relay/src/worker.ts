@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { Jwks } from "effect/jose";
 import * as Etag from "effect/http/Etag";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -223,15 +224,30 @@ export const layer = Api.make(
         (value) => value.trim().length > 0,
       ),
     );
+    const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
+    const sandboxes = yield* RelaySandboxes.make(alchemyRuntimeContext);
+    const configuredPlanaAuthJwksUrl = Option.filter(
+      yield* Config.option(Config.String("PLANA_AUTH_JWKS_URL")),
+      (value) => value.trim().length > 0,
+    );
+    const planaAuthJwksUrl = Option.getOrElse(configuredPlanaAuthJwksUrl, () =>
+      PlanaTokens.jwksUrl(planaAuthIssuer),
+    ).trim();
     // `fetch` rebuilds its layers per request; the key set cache must outlive one.
-    const planaJwks = yield* Jwks.makeRemote({ url: PlanaTokens.jwksUrl(planaAuthIssuer) }).pipe(
-      Effect.provide(
+    // Prefer the `PlanaPolicyApi` service binding when configured: a same-zone `fetch()` from
+    // `relay.*` to a Worker Route on `dashboard.*` bypasses the route and hits the web Worker.
+    const jwksHttpClientLayer = Option.match(sandboxes.policyClient, {
+      onSome: (policyClient) => Layer.succeed(HttpClient.HttpClient, policyClient),
+      onNone: () =>
         FetchHttpClient.layer.pipe(
           Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
         ),
-      ),
-      Effect.orDie,
-    );
+    });
+    const planaJwks = yield* Jwks.makeRemote({
+      url: Option.isSome(sandboxes.policyClient)
+        ? PlanaTokens.jwksUrl(planaAuthIssuer)
+        : planaAuthJwksUrl,
+    }).pipe(Effect.provide(jwksHttpClientLayer), Effect.orDie);
     const t3ChatLinkSecret = Option.getOrUndefined(
       Option.filter(
         yield* Config.option(Config.Redacted("T3CHAT_LINK_SECRET")),
@@ -294,9 +310,6 @@ export const layer = Api.make(
         },
       },
     );
-
-    const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
-    const sandboxes = yield* RelaySandboxes.make(alchemyRuntimeContext);
 
     // Every stage sends from the production subdomain; only production owns it.
     const accountEmailSender = AccountEmails.accountEmailSender(relayApiZoneName);

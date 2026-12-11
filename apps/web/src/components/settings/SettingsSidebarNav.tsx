@@ -31,6 +31,7 @@ import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
+import { isPlanaAuthConfigured } from "../../auth/planaAuthConfig";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -138,6 +139,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const { settingsSectionVisible } = usePrimaryUiSurfaces();
   const policyEditing = useManagedPolicyEditor() !== null;
+  const planaAuthConfigured = isPlanaAuthConfigured();
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(
@@ -148,7 +150,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       ...group,
       paths: group.paths.filter(
         (path) =>
-          policyEditing || (settingsSectionVisible(path) && path !== "/settings/organization"),
+          policyEditing ||
+          (settingsSectionVisible(path) &&
+            (path !== "/settings/organization" || planaAuthConfigured)),
       ),
     }))
     .filter((group) => group.paths.length > 0);

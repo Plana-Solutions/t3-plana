@@ -6,6 +6,10 @@ describe("signInRedirect", () => {
   it.each([
     "https://evil.test",
     "//evil.test",
+    "///evil.test",
+    "//[",
+    "//:80",
+    "/\\[",
     "/\\evil.test",
     "/\t/evil.test",
     "/\n/evil.test",

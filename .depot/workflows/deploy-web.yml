@@ -169,5 +169,12 @@ jobs:
             echo "main is at $main, not $TARGET_SHA; leaving version $VERSION_ID staged."
             exit 0
           fi
+          # The web bundle gates every route behind BetterAuth at dashboard.planasolutions.ai/api/plana-auth/*.
+          # Keep the build staged until prod plana-policy is deployed and serving live JWKS there.
+          if ! curl -fsS --retry 3 --retry-delay 2 https://dashboard.planasolutions.ai/api/plana-auth/jwks \
+            | jq -e '.keys | type == "array" and length > 0' >/dev/null 2>&1; then
+            echo "Production BetterAuth JWKS is not live at https://dashboard.planasolutions.ai/api/plana-auth/jwks; leaving version $VERSION_ID staged."
+            exit 0
+          fi
           vp dlx "wrangler@$WRANGLER_VERSION" versions deploy "$VERSION_ID@100%" --yes \
             --message "${TARGET_SHA::12}"

@@ -49,7 +49,8 @@ const endSessionsOnMembershipChange = {
       {
         matcher: (context) =>
           context.path === "/organization/update-member-role" ||
-          context.path === "/organization/remove-member",
+          context.path === "/organization/remove-member" ||
+          context.path === "/organization/leave",
         handler: createAuthMiddleware(async (ctx) => {
           const returned: unknown = ctx.context.returned;
           if (returned === null || typeof returned !== "object" || isAPIError(returned)) return;
@@ -84,6 +85,11 @@ export const make = (settings: PlanaAuthSettings) => {
     baseURL,
     trustedOrigins: [baseURL],
     ...(settings.secret === undefined ? {} : { secret: settings.secret }),
+    advanced: {
+      // Cloudflare sets `cf-connecting-ip` on every edge request; without this BetterAuth reads
+      // `x-forwarded-for` and collapses multi-hop requests into a single shared rate-limit bucket.
+      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+    },
     // Nobody signs themselves up: people exist because an organization admin invited them.
     emailAndPassword: {
       enabled: true,
@@ -105,28 +111,20 @@ export const make = (settings: PlanaAuthSettings) => {
         ),
     },
     rateLimit: { enabled: true, storage: "database" },
-    // Invitations are Plana's own endpoint, which keeps a person in a single organization.
-    disabledPaths: ["/organization/invite-member", "/organization/accept-invitation"],
+    // Invitations are Plana's own endpoint (single-org invariant), org memberships are admin-managed,
+    // and user deletion must notify the relay via `PlanaAuth.deleteUser` before touching D1 rows.
+    disabledPaths: [
+      "/organization/invite-member",
+      "/organization/accept-invitation",
+      "/organization/leave",
+      "/delete-user",
+    ],
     session: {
       additionalFields: {
         activeOrganizationRole: { type: "string", required: false, input: false },
       },
     },
     databaseHooks: {
-      user: {
-        delete: {
-          // The relay must record the deletion first; if it can't, the user stays and the
-          // deletion can be retried, so the relay's cleanup is never skipped.
-          before: async (user) => {
-            await Effect.runPromise(
-              settings.sendAccountEvent({
-                type: "user.deleted",
-                data: { id: user.id, email: user.email },
-              }),
-            );
-          },
-        },
-      },
       session: {
         create: {
           before: async (session, ctx) => {
@@ -178,7 +176,28 @@ export const make = (settings: PlanaAuthSettings) => {
       planaProvisionPlugin({ ...inviteDeps, setupToken: settings.setupToken }),
       endSessionsOnMembershipChange,
     ],
-  });
+  }).pipe(
+    Effect.map((instance) => ({
+      ...instance,
+      /**
+       * Deletes a user only after the relay has accepted the `user.deleted` account event.
+       * BetterAuth's `internalAdapter.deleteUser` deletes sessions and credential accounts before
+       * running `databaseHooks.user.delete.before`, so notifying the relay first keeps the user's
+       * password and sign-in intact whenever the relay refuses or is unreachable.
+       */
+      deleteUser: Effect.fn("PlanaAuth.deleteUser")(function* (userId: string) {
+        const raw = yield* instance.auth;
+        const context = yield* Effect.promise(() => raw.$context);
+        const user = yield* Effect.promise(() => context.internalAdapter.findUserById(userId));
+        if (user === null) return;
+        yield* settings.sendAccountEvent({
+          type: "user.deleted",
+          data: { id: user.id, email: user.email },
+        });
+        yield* Effect.promise(() => context.internalAdapter.deleteUser(userId));
+      }),
+    })),
+  );
 };
 
 export type PlanaAuthInstance = Effect.Success<ReturnType<typeof make>>;

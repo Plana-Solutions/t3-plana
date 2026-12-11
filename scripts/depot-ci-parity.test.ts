@@ -53,6 +53,23 @@ const EXACT_MIRRORED_ACTIONS: ReadonlyArray<{
   },
 ];
 
+const extractWorkflowJobNames = (yaml: string): ReadonlyArray<string> => {
+  const jobsStart = yaml.match(/^jobs:\s*$/m);
+  if (jobsStart?.index === undefined) return [];
+  const afterJobs = yaml.slice(jobsStart.index + jobsStart[0].length);
+  const jobNames: Array<string> = [];
+  for (const line of afterJobs.split(/\r?\n/)) {
+    if (/^\S/.test(line) && !line.startsWith("#")) break;
+    const match = line.match(/^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$/);
+    if (match?.[1] !== undefined) {
+      jobNames.push(match[1]);
+    }
+  }
+  return jobNames.toSorted();
+};
+
+const DOCUMENTED_DEPOT_CI_OMITTED_JOBS = new Set<string>(["mobile_native_static_analysis"]);
+
 describe("Depot CI parity with upstream .github/", () => {
   it.each(EXACT_MIRRORED_ACTIONS)(
     "keeps $depot byte-identical to $upstream",
@@ -75,6 +92,14 @@ describe("Depot CI parity with upstream .github/", () => {
       ).toBe(expectedHash);
     },
   );
+
+  it("keeps the same CI job set in .depot/workflows/ci.yml (minus documented macOS omissions)", () => {
+    const upstreamJobs = extractWorkflowJobNames(readRepoFile(".github/workflows/ci.yml")).filter(
+      (job) => !DOCUMENTED_DEPOT_CI_OMITTED_JOBS.has(job),
+    );
+    const depotJobs = extractWorkflowJobNames(readRepoFile(".depot/workflows/ci.yml"));
+    expect(depotJobs).toEqual(upstreamJobs);
+  });
 
   it("preserves required Depot adjustments in .depot/workflows/ci.yml", () => {
     const ci = readRepoFile(".depot/workflows/ci.yml");

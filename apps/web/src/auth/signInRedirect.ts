@@ -6,8 +6,17 @@ export function sanitizeReturnTo(value: unknown): string {
   if (typeof value !== "string" || !value.startsWith("/")) return "/";
   // Resolve it the way the browser will: URL parsing drops tabs and newlines and reads `\` as `/`.
   const base = "https://return-to.invalid";
-  const resolved = new URL(value, base);
-  return resolved.origin === base ? `${resolved.pathname}${resolved.search}${resolved.hash}` : "/";
+  try {
+    const resolved = new URL(value, base);
+    if (resolved.origin !== base || resolved.pathname.startsWith("//")) return "/";
+    const candidate = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    // Re-parse the serialized target so `location.assign(candidate)` cannot resolve to another origin.
+    const reparsed = new URL(candidate, base);
+    if (reparsed.origin !== base || reparsed.pathname.startsWith("//")) return "/";
+    return candidate;
+  } catch {
+    return "/";
+  }
 }
 
 export function signInUrl(returnTo: string): string {

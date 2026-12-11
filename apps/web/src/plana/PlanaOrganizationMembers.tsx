@@ -2,6 +2,7 @@ import { T, useGT } from "gt-react";
 import { useState, type ReactNode, type SubmitEvent } from "react";
 
 import { authClient } from "../auth/planaAuthClient";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -15,6 +16,11 @@ const isAssignableRole = (value: unknown): value is AssignableRole =>
 
 /** People in the signed-in user's organization: admins manage them, members only see them. */
 export function PlanaOrganizationMembers(): ReactNode {
+  if (!isPlanaAuthConfigured()) return null;
+  return <PlanaOrganizationMembersContent />;
+}
+
+function PlanaOrganizationMembersContent(): ReactNode {
   const gt = useGT();
   const organization = authClient.useActiveOrganization();
   const activeMember = authClient.useActiveMember();
@@ -34,11 +40,17 @@ export function PlanaOrganizationMembers(): ReactNode {
   ) => {
     setBusy(true);
     setError(null);
-    const result = await action();
-    if (result.error) setError(result.error.message ?? gt`Something went wrong. Try again.`);
-    await organization.refetch();
-    setBusy(false);
-    return result.error === null;
+    try {
+      const result = await action();
+      if (result.error) setError(result.error.message ?? gt`Something went wrong. Try again.`);
+      await organization.refetch();
+      return result.error === null;
+    } catch {
+      setError(gt`Something went wrong. Try again.`);
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
 
   const invite = async (event: SubmitEvent<HTMLFormElement>) => {

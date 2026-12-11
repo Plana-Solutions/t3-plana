@@ -72,30 +72,47 @@ const layerWakeBinding = Layer.effect(
 );
 
 /**
- * Binds `PlanaPolicyApi` via Worker service binding when `RELAY_POLICY_STACK` and
- * `PLANA_POLICY_SIGNING_KEY` are set, enabling relay-vouched `GET /v1/host/policy`.
+ * Binds `PlanaPolicyApi` via Worker service binding when `RELAY_POLICY_STACK` is set.
+ * Shared by BetterAuth JWKS fetching (avoids Cloudflare same-zone subrequest routing) and
+ * relay-vouched `GET /v1/host/policy`.
  */
-export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLayer")(function* (
+const makePolicyClient = Effect.fn("RelaySandboxes.makePolicyClient")(function* (
   runtimeContext: Alchemy.BaseRuntimeContext,
-  wakeObjects: Effect.Success<typeof SandboxWakeObject.SandboxWakeObject>,
 ) {
   const stack = yield* Config.option(Config.NonEmptyString("RELAY_POLICY_STACK"));
-  const signingKey = Option.filter(
-    yield* Config.option(Config.Redacted("PLANA_POLICY_SIGNING_KEY")),
-    (value) => Redacted.value(value).trim().length > 0,
-  );
-  if (Option.isNone(stack) || Option.isNone(signingKey)) {
-    return RelayPolicyProxy.layerNoop;
+  if (Option.isNone(stack)) {
+    return Option.none<HttpClient.HttpClient>();
   }
   const fetchPolicyWorker = yield* Cloudflare.Workers.Fetch(
     yield* Cloudflare.Worker.ref("PlanaPolicyApi", { stack: stack.value }),
   );
-  const policyClient = HttpClient.make((request) =>
-    fetchPolicyWorker(request).pipe(
-      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-      Effect.mapError((reason) => new HttpClientError.HttpClientError({ reason })),
+  return Option.some(
+    HttpClient.make((request) =>
+      fetchPolicyWorker(request).pipe(
+        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+        Effect.mapError((reason) => new HttpClientError.HttpClientError({ reason })),
+      ),
     ),
   );
+});
+
+/**
+ * Enables relay-vouched `GET /v1/host/policy` when both the `PlanaPolicyApi` service binding
+ * and `PLANA_POLICY_SIGNING_KEY` are configured.
+ */
+export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLayer")(function* (
+  runtimeContext: Alchemy.BaseRuntimeContext,
+  wakeObjects: Effect.Success<typeof SandboxWakeObject.SandboxWakeObject>,
+  policyClientOption: Option.Option<HttpClient.HttpClient>,
+) {
+  const signingKey = Option.filter(
+    yield* Config.option(Config.Redacted("PLANA_POLICY_SIGNING_KEY")),
+    (value) => Redacted.value(value).trim().length > 0,
+  );
+  if (Option.isNone(policyClientOption) || Option.isNone(signingKey)) {
+    return RelayPolicyProxy.layerNoop;
+  }
+  const policyClient = policyClientOption.value;
   const policyBaseUrl = "http://plana-policy/";
   const resolveMemberships = RelayPolicyProxy.makeOrgMembershipsResolver({
     policyToken: signingKey.value,
@@ -147,7 +164,8 @@ type EnsureQueueServices = Effect.Services<ReturnType<typeof SandboxEnsureQueue.
 export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRuntimeContext) {
   const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
   const wakeObjects = yield* SandboxWakeObject.SandboxWakeObject;
-  const policyProxyLayer = yield* makePolicyProxyLayer(runtimeContext, wakeObjects);
+  const policyClient = yield* makePolicyClient(runtimeContext);
+  const policyProxyLayer = yield* makePolicyProxyLayer(runtimeContext, wakeObjects, policyClient);
   if (Option.isNone(binding)) {
     return {
       layer: Layer.mergeAll(
@@ -156,6 +174,7 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
         SandboxEnsureQueue.layerNoop,
         policyProxyLayer,
       ),
+      policyClient,
       consumeEnsureQueue: <E, R>(_services: Layer.Layer<EnsureQueueServices, E, R>) => Effect.void,
     };
   }
@@ -257,5 +276,5 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
         ),
     );
 
-  return { layer, consumeEnsureQueue };
+  return { layer, policyClient, consumeEnsureQueue };
 });

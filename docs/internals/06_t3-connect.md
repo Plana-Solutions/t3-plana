@@ -82,10 +82,11 @@ slots.
 ## OAuth traps
 
 - Interactive clients use Plana session JWTs (EdDSA, verified against the auth origin's
-  `/api/auth/jwks`, carrying `org_id` and `email`); the headless CLI uses a public Clerk PKCE OAuth
-  client with no secret. The relay must accept both.
+  `/api/plana-auth/jwks` — fetched via the `PlanaPolicyApi` service binding when bound — carrying
+  `org_id` and `email`). Plana ships only the hosted web app and Daytona sandboxes (which link via
+  relay link grants), so the relay verifies Plana session JWTs exclusively on client bearer routes.
 - The relay trusts a Plana token's `email` as verified: Plana accounts exist only through an emailed
-  invite. Host requests match on it, so a Clerk OAuth or DPoP bearer owns no host requests.
+  invite. Host requests match on it, so a DPoP bearer owns no host requests.
 - Loopback CLI login starts on the hosted `/connect` page so sign-in finishes before Clerk's
   authorize endpoint (going straight to authorize drops parameters across sign-in redirects).
 - SSH and headless sessions use Clerk's OAuth device authorization grant directly against Clerk's

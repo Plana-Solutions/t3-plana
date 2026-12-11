@@ -2,9 +2,12 @@ import { Memory } from "@alchemy.run/better-auth";
 import { assert, it } from "@effect/vitest";
 import type { StoredOrgPolicy } from "@t3tools/contracts";
 import { RuntimeContext } from "alchemy";
+import { getSchema } from "better-auth/db";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -19,6 +22,7 @@ import * as PolicyHttp from "../http.ts";
 import { PolicyStorage, layer as policyLayer } from "../service.ts";
 import { AccountEventNotDelivered, type AccountEvent } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
+import { inviteMember, isInviteError, type InviteContext } from "./invite.ts";
 import * as PlanaAuth from "./planaAuth.ts";
 import { makePlanaTokenVerifier } from "./planaToken.ts";
 
@@ -115,6 +119,7 @@ const newClient = () => `203.0.113.${nextClient++}`;
 const authHeaders = (clientIp: string, cookie?: string) => ({
   "content-type": "application/json",
   origin: AUTH_URL,
+  "cf-connecting-ip": clientIp,
   "x-forwarded-for": clientIp,
   ...(cookie === undefined ? {} : { cookie }),
 });
@@ -173,8 +178,9 @@ const acceptInvitation = Effect.fn("test.acceptInvitation")(function* (email: st
 });
 
 const tokenFor = Effect.fn("test.tokenFor")(function* (cookie: string) {
+  const clientIp = newClient();
   const response = yield* callAuth("/api/plana-auth/token", {
-    headers: { cookie, "x-forwarded-for": newClient() },
+    headers: { cookie, "cf-connecting-ip": clientIp, "x-forwarded-for": clientIp },
   });
   assert.equal(response.status, 200);
   return ((yield* readJson(response)) as { token: string }).token;
@@ -222,9 +228,31 @@ const callPolicy = Effect.fn("test.callPolicy")(function* (
   orgId: string,
   token?: string,
 ) {
+  const auth = yield* PlanaAuth.PlanaAuth;
   const verifyPlanaToken = yield* makePlanaTokenVerifier({ issuer: AUTH_URL, audience: AUDIENCE });
+  const resolveUserOrgRole = ({
+    userId,
+    orgId: targetOrgId,
+  }: {
+    readonly userId: string;
+    readonly orgId: string;
+  }) =>
+    Effect.gen(function* () {
+      const raw = yield* auth.auth;
+      const context = yield* Effect.promise(() => raw.$context);
+      const member = yield* Effect.promise(() =>
+        context.adapter.findOne<{ role: string }>({
+          model: "member",
+          where: [
+            { field: "userId", value: userId },
+            { field: "organizationId", value: targetOrgId },
+          ],
+        }),
+      );
+      return member?.role ?? null;
+    }).pipe(Effect.provideService(RuntimeContext, requestRuntime), Effect.scoped);
   const { handler, dispose } = HttpRouter.toWebHandler(
-    PolicyHttp.layer({ verifyPlanaToken }).pipe(
+    PolicyHttp.layer({ verifyPlanaToken, resolveUserOrgRole }).pipe(
       Layer.provide([policyLayer.pipe(Layer.provide(policyStorage)), HttpServer.layerServices]),
     ),
     { disableLogger: true },
@@ -445,10 +473,73 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       );
       assert.equal(removed.status, 200);
 
+      const clientIp = newClient();
       const afterRemoval = yield* callAuth("/api/plana-auth/token", {
-        headers: { cookie: temp.cookie, "x-forwarded-for": newClient() },
+        headers: { cookie: temp.cookie, "cf-connecting-ip": clientIp, "x-forwarded-for": clientIp },
       });
       assert.equal(afterRemoval.status, 401);
+    }),
+  );
+
+  it.effect("immediately rejects a pre-issued admin JWT after demotion or removal", () =>
+    Effect.gen(function* () {
+      const orgId = yield* provision("revokejwt", "owner@revokejwt.test");
+      const owner = yield* acceptInvitation("owner@revokejwt.test");
+      assert.equal(
+        (yield* inviteMemberAs(owner.cookie, { email: "admin@revokejwt.test", role: "admin" }))
+          .status,
+        200,
+      );
+      const admin = yield* acceptInvitation("admin@revokejwt.test");
+      const preChangeJwt = yield* tokenFor(admin.cookie);
+      assert.equal((yield* callPolicy("PUT", orgId, preChangeJwt)).status, 200);
+
+      const list = yield* callAuth("/api/plana-auth/organization/list-members", {
+        headers: authHeaders(newClient(), owner.cookie),
+      });
+      const members = (
+        (yield* readJson(list)) as { members: { id: string; user: { email: string } }[] }
+      ).members;
+      const adminMember = members.find((entry) => entry.user.email === "admin@revokejwt.test");
+      assert.isDefined(adminMember);
+
+      // Demoting to member invalidates the already-issued admin JWT immediately.
+      const demoted = yield* callAuth(
+        "/api/plana-auth/organization/update-member-role",
+        postJson({ memberId: adminMember!.id, role: "member" }, newClient(), owner.cookie),
+      );
+      assert.equal(demoted.status, 200);
+      assert.equal((yield* callPolicy("PUT", orgId, preChangeJwt)).status, 403);
+
+      // Re-promote, mint a fresh admin JWT, then remove the member and confirm immediate 403.
+      const promoted = yield* callAuth(
+        "/api/plana-auth/organization/update-member-role",
+        postJson({ memberId: adminMember!.id, role: "admin" }, newClient(), owner.cookie),
+      );
+      assert.equal(promoted.status, 200);
+      const adminAgain = yield* signIn("admin@revokejwt.test", PASSWORD);
+      assert.equal(adminAgain.status, 200);
+      const preRemovalJwt = yield* tokenFor(adminAgain.cookie);
+      assert.equal((yield* callPolicy("PUT", orgId, preRemovalJwt)).status, 200);
+
+      const removed = yield* callAuth(
+        "/api/plana-auth/organization/remove-member",
+        postJson({ memberIdOrEmail: adminMember!.id }, newClient(), owner.cookie),
+      );
+      assert.equal(removed.status, 200);
+      assert.equal((yield* callPolicy("PUT", orgId, preRemovalJwt)).status, 403);
+    }),
+  );
+
+  it.effect("disables self-service /organization/leave", () =>
+    Effect.gen(function* () {
+      const orgId = yield* provision("noleave", "owner@noleave.test");
+      const owner = yield* acceptInvitation("owner@noleave.test");
+      const left = yield* callAuth(
+        "/api/plana-auth/organization/leave",
+        postJson({ organizationId: orgId }, newClient(), owner.cookie),
+      );
+      assert.equal(left.status, 404);
     }),
   );
 
@@ -542,30 +633,116 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
     }),
   );
 
-  it.effect("deletes a user only once the relay has recorded it", () =>
-    Effect.gen(function* () {
-      yield* provision("deleteme", "owner@deleteme.test");
-      const userId = yield* userIdOf("owner@deleteme.test");
-      const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
-      const context = yield* Effect.promise(() => raw.$context);
+  it.effect(
+    "enforces a unique member.userId index and recovers from concurrent invite conflicts",
+    () =>
+      Effect.gen(function* () {
+        const orgA = yield* provision("racea", "owner@racea.test");
+        const orgB = yield* provision("raceb", "owner@raceb.test");
+        const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
+        const context = yield* Effect.promise(() => raw.$context);
 
-      relayDown = true;
-      const refused = yield* Effect.promise(() =>
-        context.internalAdapter.deleteUser(userId).then(
-          () => "deleted",
-          () => "refused",
-        ),
-      );
-      relayDown = false;
-      assert.equal(refused, "refused");
-      assert.isNotNull(yield* Effect.promise(() => context.internalAdapter.findUserById(userId)));
+        // Verify the BetterAuth migration schema declares a unique index on member(userId).
+        const schema = getSchema(context.options);
+        const uniqueIndex = schema.member?.indexes?.find(
+          (index) =>
+            index.unique === true && index.columns.length === 1 && index.columns[0] === "userId",
+        );
+        assert.isDefined(uniqueIndex);
 
-      yield* Effect.promise(() => context.internalAdapter.deleteUser(userId));
-      assert.isNull(yield* Effect.promise(() => context.internalAdapter.findUserById(userId)));
-      assert.deepInclude(accountEvents, {
-        type: "user.deleted",
-        data: { id: userId, email: "owner@deleteme.test" },
-      });
-    }),
+        // Simulate a unique-constraint collision where orgB inserted the membership first.
+        const racedEmail = "contested@race.test";
+        const createdUser = yield* Effect.promise(() =>
+          context.internalAdapter.createUser(
+            { email: racedEmail, name: "contested", emailVerified: false },
+            { method: "plana-invite" },
+          ),
+        );
+        let firstRead = true;
+        const racingContext: InviteContext = {
+          baseURL: context.baseURL,
+          internalAdapter: context.internalAdapter,
+          adapter: {
+            findOne: context.adapter.findOne.bind(context.adapter),
+            update: context.adapter.update.bind(context.adapter),
+            findMany: async <T>(query: Parameters<InviteContext["adapter"]["findMany"]>[0]) => {
+              if (query.model === "member" && firstRead) {
+                firstRead = false;
+                return [] as T[];
+              }
+              return context.adapter.findMany<T>(query);
+            },
+            create: async <T extends Record<string, unknown>, R = T>(
+              input: Parameters<InviteContext["adapter"]["create"]>[0],
+            ): Promise<R> => {
+              if (input.model === "member") {
+                await context.adapter.create({
+                  model: "member",
+                  data: {
+                    organizationId: orgB,
+                    userId: createdUser.id,
+                    role: "member",
+                    createdAt: DateTime.toDate(DateTime.nowUnsafe()),
+                  },
+                });
+                throw new Error("UNIQUE constraint failed: member.userId");
+              }
+              return context.adapter.create(input) as Promise<R>;
+            },
+          },
+        };
+
+        const conflictResult = yield* Effect.promise(() =>
+          inviteMember(
+            racingContext,
+            {
+              sendEmail: settings.sendEmail,
+              setPasswordLink: (token) => PlanaAuth.setPasswordLink(AUTH_URL, token),
+            },
+            {
+              organizationId: orgA,
+              email: racedEmail,
+              role: "admin",
+              inviter: { name: "Owner", email: "owner@racea.test" },
+            },
+          ).then(
+            () => null,
+            (error: unknown) => error,
+          ),
+        );
+        if (!isInviteError(conflictResult)) {
+          assert.fail(`Expected InviteError, received ${String(conflictResult)}`);
+        }
+        assert.equal(conflictResult.reason, "in_other_organization");
+      }),
+  );
+
+  it.effect(
+    "deletes a user only once the relay has recorded it, preserving sign-in on failure",
+    () =>
+      Effect.gen(function* () {
+        yield* provision("deleteme", "owner@deleteme.test");
+        yield* acceptInvitation("owner@deleteme.test");
+        const userId = yield* userIdOf("owner@deleteme.test");
+        const auth = yield* PlanaAuth.PlanaAuth;
+        const raw = yield* auth.auth;
+        const context = yield* Effect.promise(() => raw.$context);
+
+        relayDown = true;
+        const failedExit = yield* Effect.exit(auth.deleteUser(userId));
+        relayDown = false;
+        assert.isTrue(Exit.isFailure(failedExit));
+        assert.isNotNull(yield* Effect.promise(() => context.internalAdapter.findUserById(userId)));
+        // Because the relay was notified before BetterAuth removed sessions or credential accounts,
+        // the user's password is still intact and sign-in continues to work.
+        assert.equal((yield* signIn("owner@deleteme.test", PASSWORD)).status, 200);
+
+        yield* auth.deleteUser(userId);
+        assert.isNull(yield* Effect.promise(() => context.internalAdapter.findUserById(userId)));
+        assert.deepInclude(accountEvents, {
+          type: "user.deleted",
+          data: { id: userId, email: "owner@deleteme.test" },
+        });
+      }),
   );
 });

@@ -302,8 +302,29 @@ export const layer = PolicyApi.make(
       Effect.scoped,
     );
 
+    const resolveUserOrgRole = Effect.fn("PolicyWorker.resolveUserOrgRole")(
+      function* ({ userId, orgId }: { readonly userId: string; readonly orgId: string }) {
+        const context = yield* auth.auth.pipe(
+          Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
+        );
+        const member = yield* Effect.promise(() =>
+          context.adapter.findOne<{ role: string }>({
+            model: "member",
+            where: [
+              { field: "userId", value: userId },
+              { field: "organizationId", value: orgId },
+            ],
+          }),
+        );
+        return member?.role ?? null;
+      },
+      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+      Effect.scoped,
+    );
+
     const policyFetch = PolicyHttp.layer({
       verifyPlanaToken,
+      resolveUserOrgRole,
       listUserOrganizations,
       policySigningKey: Option.getOrUndefined(policySigningKey),
       readToken: Option.getOrUndefined(readToken),

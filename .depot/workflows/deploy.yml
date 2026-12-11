@@ -251,12 +251,17 @@ jobs:
             policy_url="https://policy.planasolutions.ai"
             jwks_url="https://dashboard.planasolutions.ai/api/plana-auth/jwks"
           else
-            policy_url=$(sed -nE 's/.*[[:space:]"'"'"']url[[:space:]"'"'"']*:?[[:space:]]*"?(https:\/\/[^[:space:]",]+)"?.*/\1/p' "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
+            policy_url=$(sed -nE "s/.*[[:space:]\"']url[[:space:]\"']*:?[[:space:]]*[\"']?(https:\/\/[^[:space:]\"',}]+)[\"']?.*/\1/p" "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
             if [[ -z "$policy_url" ]]; then
-              policy_url=$(grep -Eo 'https://[^[:space:]"]+workers\.dev' "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
+              policy_url=$(grep -Eo "https://[^[:space:]\"',}]+workers\.dev" "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
             fi
             if [[ -z "$policy_url" ]]; then
               echo "Could not determine Plana Policy Worker URL from Alchemy output for stage $STAGE." >&2
+              exit 1
+            fi
+            expected_nonprod_url="https://plana-policy-api-${STAGE}.planasolutions.workers.dev"
+            if [[ "${policy_url%/}" != "$expected_nonprod_url" ]]; then
+              echo "Deployed Plana Policy URL (${policy_url%/}) does not match default non-prod issuer ($expected_nonprod_url)." >&2
               exit 1
             fi
             jwks_url="${policy_url%/}/api/plana-auth/jwks"

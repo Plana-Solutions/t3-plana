@@ -21,11 +21,11 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 
 Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 
-| Deployable                    | Where                           | Keys                                                                                                                                                                                                  |
-| ----------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `BETTER_AUTH_API_KEY` (sends mail), `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN` |
-| Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value)                                                           |
-| Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                          |
+| Deployable                    | Where                           | Keys                                                                                                                                                                                                                                                               |
+| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `BETTER_AUTH_API_KEY` (sends mail), `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`                                                              |
+| Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy; or explicit `PLANA_AUTH_JWKS_URL`), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value) |
+| Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                                                                                       |
 
 `PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `PLANA_RELAY_URL`, a new member gets their sandbox when the app first asks for it. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
 
@@ -33,10 +33,12 @@ Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_
 
 ## Deploy order
 
-1. The relay.
-2. The policy Worker: `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
+1. The policy Worker: `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
+2. The relay (`alchemy deploy --stage prod` in `infra/relay`, with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups go over the `PlanaPolicyApi` service binding).
 3. The sandbox wake Worker: `alchemy deploy sandboxWake.run.ts --stage prod` in `infra/plana`.
-4. The web app.
+4. Verify a BetterAuth token against both the prod policy Worker and the prod relay's sandbox path, then promote the staged web build via `Deploy Web` (`workflow_dispatch` with `promote_betterauth: true`) and set repo variable `PLANA_AUTH_PROD_READY=true` to re-enable automatic `main` web promotion.
+
+> Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
 
 ## Create a customer
 

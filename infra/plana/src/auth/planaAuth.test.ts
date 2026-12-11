@@ -459,8 +459,13 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal(wrongAudience._tag, "Failure");
       assert.equal((yield* callPolicy("PUT", orgId, token)).status, 200);
 
+      const membersClientIp = newClient();
       const members = yield* callAuth("/api/plana-auth/organization/get-full-organization", {
-        headers: { cookie: owner.cookie, "x-forwarded-for": newClient() },
+        headers: {
+          cookie: owner.cookie,
+          "cf-connecting-ip": membersClientIp,
+          "x-forwarded-for": membersClientIp,
+        },
       });
       const full = (yield* readJson(members)) as {
         members: ReadonlyArray<{ id: string; user: { email: string } }>;
@@ -511,12 +516,20 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal(demoted.status, 200);
       assert.equal((yield* callPolicy("PUT", orgId, preChangeJwt)).status, 403);
 
-      // Re-promote, mint a fresh admin JWT, then remove the member and confirm immediate 403.
+      // Sign in as a member, mint a member JWT, then promote: the pre-promotion member JWT must
+      // stay denied (both signed role and live role must grant admin access).
+      const asMember = yield* signIn("admin@revokejwt.test", PASSWORD);
+      assert.equal(asMember.status, 200);
+      const prePromotionMemberJwt = yield* tokenFor(asMember.cookie);
+      assert.equal((yield* callPolicy("PUT", orgId, prePromotionMemberJwt)).status, 403);
+
       const promoted = yield* callAuth(
         "/api/plana-auth/organization/update-member-role",
         postJson({ memberId: adminMember!.id, role: "admin" }, newClient(), owner.cookie),
       );
       assert.equal(promoted.status, 200);
+      assert.equal((yield* callPolicy("PUT", orgId, prePromotionMemberJwt)).status, 403);
+
       const adminAgain = yield* signIn("admin@revokejwt.test", PASSWORD);
       assert.equal(adminAgain.status, 200);
       const preRemovalJwt = yield* tokenFor(adminAgain.cookie);

@@ -230,6 +230,15 @@ export const layer = Api.make(
       yield* Config.option(Config.String("PLANA_AUTH_JWKS_URL")),
       (value) => value.trim().length > 0,
     );
+    if (
+      isProd &&
+      Option.isNone(sandboxes.policyClient) &&
+      Option.isNone(configuredPlanaAuthJwksUrl)
+    ) {
+      return yield* Effect.die(
+        "RELAY_POLICY_STACK (or explicit PLANA_AUTH_JWKS_URL) is required in prod to avoid Cloudflare same-zone JWKS routing bypass",
+      );
+    }
     const planaAuthJwksUrl = Option.getOrElse(configuredPlanaAuthJwksUrl, () =>
       PlanaTokens.jwksUrl(planaAuthIssuer),
     ).trim();

@@ -160,13 +160,17 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   if (claims === null) return null;
   const identity = `user:${claims.userId}`;
   // The organization comes from the token, never from the request, so an admin of one
-  // organization cannot reach another by changing the URL. When live membership lookup is
-  // wired, verify the current role in D1 so a demoted or removed admin is rejected immediately.
-  const orgRole =
-    claims.orgId !== null && auth.resolveUserOrgRole !== undefined
+  // organization cannot reach another by changing the URL. Require both the signed JWT role
+  // (so a pre-promotion member JWT is never elevated) and the live D1 membership role when
+  // wired (so a demoted or removed admin is rejected immediately).
+  if (claims.orgId === null || !isOrgAdminRole(claims.orgRole)) {
+    return { level: "none", scopedOrgId: claims.orgId, identity };
+  }
+  const liveRole =
+    auth.resolveUserOrgRole !== undefined
       ? yield* auth.resolveUserOrgRole({ userId: claims.userId, orgId: claims.orgId })
       : claims.orgRole;
-  return claims.orgId !== null && isOrgAdminRole(orgRole)
+  return isOrgAdminRole(liveRole)
     ? { level: "admin", scopedOrgId: claims.orgId, identity }
     : { level: "none", scopedOrgId: claims.orgId, identity };
 });

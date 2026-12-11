@@ -87,7 +87,9 @@ slots.
   relay link grants), so the relay verifies Plana session JWTs exclusively on client bearer routes.
 - The relay trusts a Plana token's `email` as verified: Plana accounts exist only through an emailed
   invite. Host requests match on it, so a DPoP bearer owns no host requests.
-- Loopback CLI login starts on the hosted `/connect` page so sign-in finishes before Clerk's
-  authorize endpoint (going straight to authorize drops parameters across sign-in redirects).
-- SSH and headless sessions use Clerk's OAuth device authorization grant directly against Clerk's
-  token endpoint, which must stay enabled on the CLI OAuth application.
+- Upstream CLI only (unused by Plana): loopback CLI login starts on the hosted `/connect` page so
+  sign-in finishes before Clerk's authorize endpoint (going straight to authorize drops parameters
+  across sign-in redirects).
+- Upstream CLI only (unused by Plana): SSH and headless sessions use Clerk's OAuth device
+  authorization grant directly against Clerk's token endpoint, which must stay enabled on the CLI
+  OAuth application.

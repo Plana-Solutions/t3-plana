@@ -149,6 +149,7 @@ describe("IssueTrackerConnections", () => {
   it.effect("reads a keyless tracker without a stored credential, and stores none", () => {
     const EXECUTOR = IssueTrackerKind.make("executor");
     const secrets = new Map<string, Uint8Array>();
+    const refreshes: Array<boolean | undefined> = [];
     const tracker = {
       kind: EXECUTOR,
       standalone: {
@@ -157,10 +158,13 @@ describe("IssueTrackerConnections", () => {
         credential: { label: "Executor sign-in", helpUrl: null },
         keyless: true,
       },
-      probeCredential: () =>
-        Effect.succeed({
-          account: "executor.test",
-          scopes: [{ key: "plana-property/general", name: "General" }],
+      probeCredential: (_: unknown, options?: { readonly refresh?: boolean }) =>
+        Effect.sync(() => {
+          refreshes.push(options?.refresh);
+          return {
+            account: "executor.test",
+            scopes: [{ key: "plana-property/general", name: "General" }],
+          };
         }),
     } as unknown as StandaloneIssueTrackerApi;
     const layer = IssueTrackerConnections.layer.pipe(
@@ -196,6 +200,8 @@ describe("IssueTrackerConnections", () => {
         usable,
       );
       expect(secrets.size).toBe(0);
+      // A listing reads what the tracker already found; connecting is the recheck.
+      expect(refreshes).toEqual([false, true]);
     }).pipe(Effect.provide(layer));
   });
 });

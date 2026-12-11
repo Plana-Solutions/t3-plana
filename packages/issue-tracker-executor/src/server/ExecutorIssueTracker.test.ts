@@ -43,9 +43,15 @@ const aDetail = (key: string, overrides: Record<string, unknown> = {}) =>
 /** Answers `search`, `describe` and `call` over a set of apps, the way Executor's endpoint does. */
 function fakeExecutor(
   apps: Record<string, FakeApp>,
-  server: { readonly hidden?: ReadonlyArray<string>; readonly off?: boolean } = {},
+  server: {
+    readonly hidden?: ReadonlyArray<string>;
+    readonly off?: boolean;
+    /** Apps whose tools Executor fails to describe. */
+    readonly undescribable?: ReadonlyArray<string>;
+  } = {},
 ) {
   const calls: Array<{ readonly path: string; readonly input: Record<string, unknown> }> = [];
+  const state = { fingerprint: "first", searches: 0 };
   const prefixOf = (slug: string) => `tools["${slug}"].`;
   const paths = Object.entries(apps).flatMap(([slug, app]) =>
     Object.keys(app.tools).map((tool) => prefixOf(slug) + tool),
@@ -54,24 +60,31 @@ function fakeExecutor(
   const executor = ExecutorMcp.of({
     server: server.off
       ? Effect.fail(off)
-      : Effect.succeed({
+      : Effect.sync(() => ({
           origin: "https://executor.test",
+          fingerprint: state.fingerprint,
           hiddenApps: new Set(server.hidden ?? []),
-        }),
+        })),
     callTool: (name, args) =>
-      Effect.sync(() => {
+      Effect.suspend((): Effect.Effect<unknown, ExecutorMcpError> => {
         if (name === "search") {
-          return {
+          state.searches += 1;
+          return Effect.succeed({
             items: paths.map((path) => ({ path })),
             namespaces: Object.entries(apps).map(([slug, app]) => ({
               path: `tools["${slug}"]`,
               app: app.name,
             })),
-          };
+          });
         }
         if (name === "describe") {
           const asked = args["paths"] as ReadonlyArray<string>;
-          return { items: asked.filter((path) => paths.includes(path)).map((path) => ({ path })) };
+          if (server.undescribable?.some((slug) => asked[0]?.startsWith(prefixOf(slug)))) {
+            return Effect.fail(new ExecutorMcpError({ reason: "failed", detail: "Timed out." }));
+          }
+          return Effect.succeed({
+            items: asked.filter((path) => paths.includes(path)).map((path) => ({ path })),
+          });
         }
         const { path, input } = args["calls"] as {
           path: string;
@@ -81,16 +94,19 @@ function fakeExecutor(
         const [slug, app] = Object.entries(apps).find(([id]) => path.startsWith(prefixOf(id)))!;
         try {
           const value = app.tools[path.slice(prefixOf(slug).length)]!(input);
-          return { status: "completed", execution: { ok: true, value: { path, ok: true, value } } };
+          return Effect.succeed({
+            status: "completed",
+            execution: { ok: true, value: { path, ok: true, value } },
+          });
         } catch (error) {
           const message = `The app threw Error: ${(error as Error).message}`;
-          return {
+          return Effect.succeed({
             status: "completed",
             execution: {
               ok: true,
               value: { path, ok: false, error: { kind: "ToolFailure", response: { message } } },
             },
-          };
+          });
         }
       }),
   });
@@ -98,7 +114,7 @@ function fakeExecutor(
     Effect.map((api) => api as Required<StandaloneIssueTrackerApi>),
     Effect.provideService(ExecutorMcp, executor),
   );
-  return { tracker, calls };
+  return { tracker, calls, state };
 }
 
 const fullApp = (overrides: Record<string, Handler> = {}): FakeApp => ({
@@ -148,6 +164,51 @@ describe("ExecutorIssueTracker", () => {
           { key: "support/inbox", name: "Inbox (Support)" },
         ],
       });
+    }),
+  );
+
+  it.effect("keeps the apps it can describe when another cannot be described", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeExecutor(
+        { "plana-property": fullApp(), broken: fullApp() },
+        { undescribable: ["broken"] },
+      );
+      const probe = yield* (yield* tracker).probeCredential(credential);
+      expect(probe.scopes).toEqual([{ key: "plana-property/general", name: "General" }]);
+    }),
+  );
+
+  it.effect("fails the probe only when no app can list its desks", () =>
+    Effect.gen(function* () {
+      const noDesks = fullApp({
+        "desks.list": () => {
+          throw new Error("Desks are down.");
+        },
+      });
+      const partly = fakeExecutor({ "plana-property": fullApp(), support: noDesks });
+      const probe = yield* (yield* partly.tracker).probeCredential(credential);
+      expect(probe.scopes).toEqual([
+        { key: "plana-property/general", name: "General (Plana Property)" },
+      ]);
+
+      const wholly = fakeExecutor({ "plana-property": noDesks, support: noDesks });
+      const error = yield* (yield* wholly.tracker).probeCredential(credential).pipe(Effect.flip);
+      expect(error.detail).toBe("Desks are down.");
+    }),
+  );
+
+  it.effect("finds apps again on a refresh or a changed server, not on every probe", () =>
+    Effect.gen(function* () {
+      const { tracker: make, state } = fakeExecutor({ "plana-property": fullApp() });
+      const tracker = yield* make;
+      yield* tracker.probeCredential(credential);
+      yield* tracker.probeCredential(credential);
+      expect(state.searches).toBe(1);
+      yield* tracker.probeCredential(credential, { refresh: true });
+      expect(state.searches).toBe(2);
+      state.fingerprint = "signed in again";
+      yield* tracker.probeCredential(credential);
+      expect(state.searches).toBe(3);
     }),
   );
 

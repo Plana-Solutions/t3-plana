@@ -95,9 +95,13 @@ export class McpAppPages extends Context.Service<
     readonly activeSubscriberChanges: Stream.Stream<number>;
     /** Resolved HTTP endpoint & auth headers of the configured pages server, if any. */
     readonly resolveActiveServer: Effect.Effect<McpAppPagesResolvedServer | undefined>;
-    /** The configured server's address and the apps hidden from T3, without connecting to it. */
+    /**
+     * The configured server's address, the apps hidden from T3, and the fingerprint that changes
+     * with its entry or credential, without connecting to it.
+     */
     readonly activeServer: Effect.Effect<
-      { readonly url: string; readonly hidden: ReadonlySet<string> } | undefined
+      | { readonly url: string; readonly fingerprint: string; readonly hidden: ReadonlySet<string> }
+      | undefined
     >;
     /**
      * Calls a tool the server lists for T3 itself, with no page or thread behind it. Leaving
@@ -700,6 +704,7 @@ const make = Effect.gen(function* () {
     const { ready } = yield* expandServerTransport(server.name, server.config.transport);
     return {
       url: ready?.transport.type === "http" ? ready.transport.url : server.config.transport.url,
+      fingerprint: server.fingerprint,
       hidden: server.hidden,
     };
   });

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -37,7 +38,14 @@ import { ManageAppsButton } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
 import { mcpAppPages } from "../mcpAppPages/state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
+import {
+  useAnyEnvironmentHiding,
+  useEnvironmentThreadRefs,
+  useHiddenThreadKeys,
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigs,
+} from "../state/entities";
 import { issueEnvironment } from "../state/issues";
 import { useEnvironmentQuery } from "../state/query";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
@@ -537,6 +545,9 @@ function ProjectView(props: {
       : null,
   ).data;
   const shells = useQuietThreadShells();
+  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
+  const hiddenKeys = useHiddenThreadKeys();
+  const hidingAnywhere = useAnyEnvironmentHiding();
   const chats =
     key === null
       ? []
@@ -544,7 +555,13 @@ function ProjectView(props: {
           shells,
           environmentId,
           key,
-          linked: linked?.threads ?? NO_LINKED_THREADS,
+          linked: visibleLinkedThreads(
+            linked?.threads ?? NO_LINKED_THREADS,
+            environmentId,
+            loadedThreadRefs,
+            hiddenKeys,
+            hidingAnywhere,
+          ),
         });
   const files = useAppItems(
     target,

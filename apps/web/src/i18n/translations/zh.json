@@ -8504,6 +8504,27 @@
       "v": "v"
     }
   ],
+  "d8845dd7a67b22d2": "Not connected.",
+  "f8ea31b057ce7ef8": [
+    "Connected to ",
+    ["account"],
+    " · no projects linked yet. Link one to a ",
+    ["scope"],
+    " to list its issues."
+  ],
+  "fae3efc9e2c50283": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Connected to ", ["account"], " · ", ["count"], " project linked"],
+        "other": ["Connected to ", ["account"], " · ", ["count"], " projects linked"]
+      }
+    ]
+  ],
+  "0d38cd39d91bbb34": ["切换 ", ["tracker"], " 详情"],
+  "4b600395ccdec9fc": "Connection",
+  "bb528d9a061e2be4": "Uses the app server from Settings → Tools, so there is no key to add here.",
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
   "a043cfb1e87a4e45": [
     "Configure a Plana auth URL and Relay URL to test ",
@@ -16238,7 +16259,6 @@
   "a7c420e54506ca34": "issue 跟踪器",
   "6098c24bf1ab71d1": "无法加载 issue 跟踪器",
   "81166a3a6d78cf1e": ["请先输入", ["field"], "。"],
-  "0d38cd39d91bbb34": ["切换 ", ["tracker"], " 详情"],
   "97b38194c60f3fc7": ["断开 ", ["tracker"], " 连接"],
   "0aa4351f9b03a0f4": [
     "为每个项目选择一个或多个 ",

@@ -413,7 +413,7 @@ const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.laye
   ),
 );
 
-const layerMcpAppPages = McpAppPages.layer.pipe(Layer.provide(FetchHttpClient.layer));
+export const layerMcpAppPages = McpAppPages.layer.pipe(Layer.provide(FetchHttpClient.layer));
 
 const layerMcpAppRequestsProvided = McpAppRequests.layer.pipe(
   Layer.provide(

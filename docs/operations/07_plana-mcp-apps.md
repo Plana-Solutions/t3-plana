@@ -42,3 +42,17 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 
 - **In-app clicks and agent edits work automatically:** non-read-only `tools/call` calls from the page and `mcp__executor__*` tool calls made by agents in chat automatically refresh `<app-slug>.list_items` and push fresh `ui/notifications/tool-result` data to active/revisited pages.
 - **External changes (webhooks, cron jobs, teammates):** declare and emit an `McpServer.event` inside your app's write transaction. While a user has Plana open, T3 subscribes to Executor's `executor.app_event` webhook (`events/subscribe`) and triggers the same sidebar + in-place page refresh automatically (and unsubscribes when no clients are connected so paused sandboxes stay idle).
+
+## 5. Keep cases that T3 lists as issues
+
+T3's Issues page reads cases from any Executor app that has the tools below, through the same Executor connection the sidebar uses. Nothing is registered: T3 finds the app by its tool names, so the names and shapes are the contract. The reader is [ExecutorIssueTracker.ts](../../packages/issue-tracker-executor/src/server/ExecutorIssueTracker.ts); its schemas are the exact fields.
+
+- **Required:** `desks.list` (the desks a project can be linked to, `{ items: [{ key, name }] }`), `cases.list` and `cases.get`. An app without all three is not a tracker.
+- **Optional, each gating its own action:** `cases.create`, `cases.update`, `cases.setState`, `cases.comment`, `cases.candidates` (labels and assignee names to offer).
+- A case names its `desk`, its `state` (`{ name, category: "open" | "closed", closeReason? }`) and people as plain names. `cases.get` also returns `states` (every state it can move to, in order), all `comments`, and `events`.
+- Keep `key` a string and give dates as ISO 8601. An optional field may be left out or `null`.
+- These tools work in today's app format (`defineApp`) as well as apps 2. T3 calls them through Executor's `call` tool, not by name.
+
+A user links a project to a desk under Settings → Source control & issues → Executor. There is no key to enter. An app the user hid from the sidebar is not read.
+
+Executor does not tell an app who is calling, so a case filed or commented on from T3's Issues page has no author unless the tool input carries one. Agents pass their user's name as `actor`.

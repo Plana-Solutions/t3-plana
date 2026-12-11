@@ -487,6 +487,8 @@ const layerPullRequestService = PullRequestService.layer.pipe(
 // instance the listing reads through.
 const layerIssueService = Layer.merge(IssueService.layer, IssueTrackerConnections.layer).pipe(
   Layer.provide(Layer.merge(IssueTrackerRegistry.layer, IssueTrackerBindings.layer)),
+  // The Executor tracker reads cases over the connection app pages already keep.
+  Layer.provide(RuntimeLayer.layerMcpAppPages),
 );
 
 // One instance serves MCP link calls and refreshes snapshots on thread events.

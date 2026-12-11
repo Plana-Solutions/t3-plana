@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { IssueTrackerKind } from "@t3tools/contracts";
+import * as ExecutorDriver from "@t3tools/issue-tracker-executor/server/driver";
 import * as JiraDriver from "@t3tools/issue-tracker-jira/server/driver";
 import * as LinearDriver from "@t3tools/issue-tracker-linear/server/driver";
 import {
@@ -10,6 +11,7 @@ import {
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
+import * as ExecutorMcpLive from "../mcpApps/ExecutorMcpLive.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
 
@@ -36,8 +38,11 @@ export function fromTrackers(
   };
 }
 
-/** Trackers that are not a git host's own. Each signs requests with a credential from Settings. */
-const STANDALONE_TRACKERS = [LinearDriver.make, JiraDriver.make];
+/**
+ * Trackers that are not a git host's own. Each signs requests with a credential from Settings,
+ * except Executor's, which rides the server's own Executor connection.
+ */
+const STANDALONE_TRACKERS = [LinearDriver.make, JiraDriver.make, ExecutorDriver.make];
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
@@ -46,5 +51,7 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(IssueTrackerRegistry, make).pipe(
-  Layer.provide(Layer.merge(BuiltInDrivers.layer, IssueTrackerHostLive.layer)),
+  Layer.provide(
+    Layer.mergeAll(BuiltInDrivers.layer, IssueTrackerHostLive.layer, ExecutorMcpLive.layer),
+  ),
 );

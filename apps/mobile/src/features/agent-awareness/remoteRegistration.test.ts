@@ -723,7 +723,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           getT3ChatLink: unexpected,
           createT3ChatLinkRequest: unexpected,
           unlinkT3Chat: unexpected,
-          ensureSandbox: unexpected,
           listHostRequests: unexpected,
           approveHostRequest: unexpected,
           rejectHostRequest: unexpected,

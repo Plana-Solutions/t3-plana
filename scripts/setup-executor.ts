@@ -6,6 +6,8 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { McpAppPagesSettings, McpServers } from "@t3tools/contracts";
 import * as Net from "@t3tools/shared/Net";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { readMcpServerSnippets } from "@t3tools/shared/serverSettings";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -21,17 +23,16 @@ import {
   stopLocalExecutor,
 } from "./executor-seed.ts";
 
-const SettingsJson = Schema.fromJsonString(
-  Schema.StructWithRest(
-    Schema.Struct({
-      mcpServers: Schema.optionalKey(McpServers),
-      mcpAppPages: Schema.optionalKey(McpAppPagesSettings),
-    }),
-    [Schema.Record(Schema.String, Schema.Unknown)],
-  ),
+const Settings = Schema.StructWithRest(
+  Schema.Struct({
+    mcpServers: Schema.optionalKey(McpServers),
+    mcpAppPages: Schema.optionalKey(McpAppPagesSettings),
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
 );
-const decodeSettings = Schema.decodeEffect(SettingsJson);
-const encodeSettings = Schema.encodeEffect(SettingsJson);
+const parseSettings = Schema.decodeEffect(fromLenientJson(Schema.Unknown));
+const decodeSettings = Schema.decodeUnknownEffect(Settings);
+const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(Settings));
 
 export const setupExecutor = Effect.fn("setup-executor.setupExecutor")(function* (options: {
   readonly root: string;
@@ -42,7 +43,10 @@ export const setupExecutor = Effect.fn("setup-executor.setupExecutor")(function*
   const dir = path.join(options.root, ".t3", "userdata");
   const file = path.join(dir, "settings.json");
   const settings = (yield* fs.exists(file))
-    ? yield* decodeSettings(yield* fs.readFileString(file))
+    ? yield* parseSettings(yield* fs.readFileString(file)).pipe(
+        Effect.map(readMcpServerSnippets),
+        Effect.flatMap(decodeSettings),
+      )
     : {};
   const dataDir = path.join(options.root, ".local", "executor");
   const sourceHost = yield* Config.String("EXECUTOR_SEED_SOURCE_HOST").pipe(

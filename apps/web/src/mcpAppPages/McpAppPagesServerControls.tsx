@@ -16,6 +16,15 @@ function usePagesServer(environmentId: EnvironmentId): string {
   return useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpAppPages.server ?? "";
 }
 
+/** Whether the user can toggle this server as the sidebar's app pages source. */
+export function useCanSelectMcpAppPagesServer(
+  environmentId: EnvironmentId,
+  config: McpServerConfig | undefined,
+): boolean {
+  const policy = useManagedPolicy(environmentId);
+  return config?.transport.type === "http" && !isManagedSettingPath(policy, "mcpAppPages.server");
+}
+
 /** Marks the Settings → Tools row of the server whose apps the sidebar shows. */
 export function McpAppPagesServerBadge(props: {
   readonly environmentId: EnvironmentId;

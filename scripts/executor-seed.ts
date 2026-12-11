@@ -306,7 +306,12 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
       Object.entries(state).filter(([, entry]) => entry.local !== localId),
     );
     const next = { ...retained, [app.id]: { local: localId, commit, slug: app.slug } };
-    yield* fs.writeFileString(stateFile, yield* encodeSeedState(next));
+    const temporaryState = yield* fs.makeTempFileScoped({
+      directory: options.dataDir,
+      prefix: ".seed-state-",
+    });
+    yield* fs.writeFileString(temporaryState, yield* encodeSeedState(next));
+    yield* fs.rename(temporaryState, stateFile);
     yield* Console.error(`${app.slug}: deployed ${commit} as ${localId}`);
     return next;
   });

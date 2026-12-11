@@ -402,7 +402,10 @@ function RootView(props: {
   const handleNewThread = useNewThreadHandler();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
-  const chats = looseChats(useQuietThreadShells(), environmentId).slice(0, LOOSE_CHAT_LIMIT);
+  const chats = looseChats(useQuietThreadShells(), environmentId, app.id).slice(
+    0,
+    LOOSE_CHAT_LIMIT,
+  );
   const [showClosed, setShowClosed] = useState(false);
 
   const openProject = (project: ProjectCase) => {

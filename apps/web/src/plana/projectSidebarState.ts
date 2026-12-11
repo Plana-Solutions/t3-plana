@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   createEnvironmentRpcCommand,
+  environmentSessionGenerationAtom,
   runAtomCommand,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -211,6 +212,7 @@ const appToolResult = Atom.family((key: string) =>
     ];
     get(mcpAppPages.appChanges(environmentId));
     get(pagesConnection(environmentId));
+    get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId));
     return Effect.promise(async (): Promise<unknown> => {
       const result = await runAtomCommand(
         get.registry,

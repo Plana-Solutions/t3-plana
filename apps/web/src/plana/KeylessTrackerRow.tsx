@@ -45,9 +45,11 @@ export function KeylessTrackerRow({
   // Connecting a keyless tracker stores nothing: the server reads its status again.
   const recheck = () => {
     setChecking(true);
-    void connect({ environmentId, input: { tracker: tracker.tracker, token: null } }).finally(() => {
-      setChecking(false);
-    });
+    void connect({ environmentId, input: { tracker: tracker.tracker, token: null } }).finally(
+      () => {
+        setChecking(false);
+      },
+    );
   };
   const linked = Object.values(bindings).filter(
     (binding) => boundIssueTrackerScopes(tracker, binding).length > 0,

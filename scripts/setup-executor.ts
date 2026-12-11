@@ -14,9 +14,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
+import { Command } from "effect/cli";
 
 import {
+  acquireExecutorSetupLock,
   DEFAULT_SOURCE_HOST,
   seedExecutor,
   startLocalExecutor,
@@ -36,38 +37,47 @@ const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(Settings));
 
 export const setupExecutor = Effect.fn("setup-executor.setupExecutor")(function* (options: {
   readonly root: string;
-  readonly startOnly: boolean;
 }) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dir = path.join(options.root, ".t3", "userdata");
-  const file = path.join(dir, "settings.json");
-  const settings = (yield* fs.exists(file))
-    ? yield* parseSettings(yield* fs.readFileString(file)).pipe(
-        Effect.map(readMcpServerSnippets),
-        Effect.flatMap(decodeSettings),
-      )
-    : {};
   const dataDir = path.join(options.root, ".local", "executor");
   const sourceHost = yield* Config.String("EXECUTOR_SEED_SOURCE_HOST").pipe(
     Config.withDefault(DEFAULT_SOURCE_HOST),
   );
   const organization = yield* Config.option(Config.String("EXECUTOR_SEED_ORGANIZATION"));
   const slugs = yield* Config.String("EXECUTOR_SEED_SLUGS").pipe(Config.withDefault(""));
-
   return yield* Effect.gen(function* () {
-    const seeded = yield* options.startOnly
-      ? startLocalExecutor(dataDir)
-      : seedExecutor({
-          sourceHost,
-          organization,
-          slugs: slugs
-            .split(",")
-            .map((slug) => slug.trim())
-            .filter(Boolean),
-          dataDir,
-          rememberedHostFile: path.join(NodeOS.homedir(), ".local/state/executor/auth/host.json"),
-        });
+    const seeded = yield* seedExecutor({
+      sourceHost,
+      organization,
+      slugs: slugs
+        .split(",")
+        .map((slug) => slug.trim())
+        .filter(Boolean),
+      dataDir,
+      rememberedHostFile: path.join(NodeOS.homedir(), ".local/state/executor/auth/host.json"),
+    });
+    yield* Console.error(`Worktree Executor ready at ${seeded.url}`);
+    return seeded;
+  }).pipe(Effect.onError(() => stopLocalExecutor(dataDir).pipe(Effect.ignore)));
+}, Effect.scoped);
+
+export const connectExecutor = Effect.fn("setup-executor.connectExecutor")(function* (options: {
+  readonly root: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dataDir = path.join(options.root, ".local", "executor");
+  yield* acquireExecutorSetupLock(options.root);
+  return yield* Effect.gen(function* () {
+    const seeded = yield* startLocalExecutor(dataDir);
+    const dir = path.join(options.root, ".t3", "userdata");
+    const file = path.join(dir, "settings.json");
+    const settings = (yield* fs.exists(file))
+      ? yield* parseSettings(yield* fs.readFileString(file)).pipe(
+          Effect.map(readMcpServerSnippets),
+          Effect.flatMap(decodeSettings),
+        )
+      : {};
     const existing = settings.mcpServers?.executor;
     const transport = existing?.transport.type === "http" ? existing.transport : undefined;
     const next = {
@@ -97,19 +107,16 @@ export const setupExecutor = Effect.fn("setup-executor.setupExecutor")(function*
     yield* fs.chmod(temp, 0o600);
     yield* fs.writeFileString(temp, yield* encodeSettings(next));
     yield* fs.rename(temp, file);
-    yield* Console.error(`Worktree Executor ready at ${seeded.url}`);
+    yield* Console.error(`Worktree Executor connected at ${seeded.url}`);
     return seeded;
   }).pipe(Effect.onError(() => stopLocalExecutor(dataDir).pipe(Effect.ignore)));
 }, Effect.scoped);
 
-const command = Command.make(
-  "setup-executor",
-  { startOnly: Flag.Boolean("start-only").pipe(Flag.withDefault(false)) },
-  ({ startOnly }) =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      yield* setupExecutor({ root: path.dirname(import.meta.dirname), startOnly });
-    }),
+const command = Command.make("setup-executor", {}, () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    yield* setupExecutor({ root: path.dirname(import.meta.dirname) });
+  }),
 );
 
 if (import.meta.main) {

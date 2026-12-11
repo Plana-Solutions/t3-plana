@@ -24,6 +24,7 @@ import { defaultDevMemoryLimitBytes, enforceDevMemoryLimit } from "./lib/dev-mem
 import { acquireDevRunnerLock } from "./lib/dev-runner-lock.ts";
 import { type DevShareError, shareDevServer, unshareDevServer } from "./lib/dev-share.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
+import { connectExecutor } from "./setup-executor.ts";
 
 Object.assign(process.env, loadRepoEnv());
 
@@ -705,11 +706,12 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
   if (
     input.worktreeHome !== undefined &&
     input.mode !== "dev:web" &&
-    (yield* exists(
-      path.join(path.dirname(input.worktreeHome), ".local", "executor", "service.json"),
-    ))
+    ((yield* exists(path.join(input.worktreeHome, "executor-setup.sqlite"))) ||
+      (yield* exists(
+        path.join(path.dirname(input.worktreeHome), ".local", "executor", "service.json"),
+      )))
   ) {
-    yield* runRepoScript("scripts/setup-executor.ts", ["--start-only"], input.env);
+    yield* connectExecutor({ root: path.dirname(input.worktreeHome) });
   }
 
   const repoRoot = path.dirname(import.meta.dirname);

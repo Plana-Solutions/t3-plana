@@ -16,6 +16,8 @@ import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { openExecutorSetupLock } from "./lib/executor-setup-lock.ts";
+
 export const DEFAULT_SOURCE_HOST = "https://executor-next.planasolutions.ai";
 // Every Executor ships its own `executor` app, so copying it would only add a duplicate.
 const BUILT_IN_APP = "executor";
@@ -90,6 +92,15 @@ export class SeedOrganizationRequiredError extends Schema.TaggedError<SeedOrgani
 ) {
   override get message(): string {
     return "--organization is required with EXECUTOR_ACCESS_TOKEN. Unset the token to sign in interactively.";
+  }
+}
+
+class ExecutorSetupLockError extends Schema.TaggedError<ExecutorSetupLockError>()(
+  "ExecutorSetupLockError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not wait for this worktree's Executor setup to finish.";
   }
 }
 
@@ -327,6 +338,26 @@ export const stopLocalExecutor = Effect.fn("executor-seed.stopLocalExecutor")(fu
   yield* executor(["service", "stop"], localServiceEnv(dataDir));
 });
 
+export const acquireExecutorSetupLock = Effect.fn("executor-seed.acquireExecutorSetupLock")(
+  function* (root: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const markerDir = path.join(root, ".t3");
+    yield* fs.makeDirectory(markerDir, { recursive: true });
+    yield* Effect.acquireRelease(
+      Effect.try({
+        try: () =>
+          openExecutorSetupLock({
+            file: path.join(markerDir, "executor-setup.sqlite"),
+            timeout: 30_000,
+          }),
+        catch: (cause) => new ExecutorSetupLockError({ cause }),
+      }),
+      (db) => Effect.sync(() => db.close()),
+    );
+  },
+);
+
 const command = Command.make(
   "executor-seed",
   {
@@ -350,7 +381,9 @@ const command = Command.make(
   ({ slugs, sourceHost, organization, stop }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const dataDir = path.join(path.dirname(import.meta.dirname), ".local", "executor");
+      const root = path.dirname(import.meta.dirname);
+      const dataDir = path.join(root, ".local", "executor");
+      yield* acquireExecutorSetupLock(root);
       if (stop) {
         yield* stopLocalExecutor(dataDir);
         yield* Console.error("Stopped this worktree's Executor.");
@@ -365,7 +398,7 @@ const command = Command.make(
       });
       yield* Console.log(yield* encodeLocalExecutor(seeded));
       yield* Console.error("Stop this worktree's Executor with vp run executor:seed --stop.");
-    }),
+    }).pipe(Effect.scoped),
 ).pipe(
   Command.withDescription(
     "Give this worktree its own Executor and copy apps into it from a hosted one. " +

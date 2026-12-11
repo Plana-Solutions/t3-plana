@@ -3,6 +3,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { openExecutorSetupLock } from "./lib/executor-setup-lock.ts";
+
 const ENV_FILES = [".env", NodePath.join("infra", "relay", ".env")];
 
 const worktree = NodePath.dirname(import.meta.dirname);
@@ -14,9 +16,13 @@ const markerDir = NodePath.join(worktree, ".t3");
 const runningMarker = NodePath.join(markerDir, "setup-running");
 const doneMarker = NodePath.join(markerDir, "setup-done");
 const failedMarker = NodePath.join(markerDir, "setup-failed");
+NodeFS.mkdirSync(markerDir, { recursive: true });
+const setupLock = openExecutorSetupLock({
+  file: NodePath.join(markerDir, "executor-setup.sqlite"),
+  timeout: 0,
+});
 NodeFS.rmSync(doneMarker, { force: true });
 NodeFS.rmSync(failedMarker, { force: true });
-NodeFS.mkdirSync(markerDir, { recursive: true });
 NodeFS.writeFileSync(runningMarker, `${process.pid}\n`);
 let failureDetail = "";
 process.on("uncaughtExceptionMonitor", (error) => {
@@ -26,6 +32,7 @@ process.on("exit", (code) => {
   if (code === 0) NodeFS.writeFileSync(doneMarker, "");
   else NodeFS.writeFileSync(failedMarker, `Setup exited with code ${code}.\n${failureDetail}\n`);
   NodeFS.rmSync(runningMarker, { force: true });
+  setupLock.close();
 });
 // A cancelled setup must still leave a marker, or agents would wait forever.
 let cancelSignal: NodeJS.Signals | undefined;

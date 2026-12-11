@@ -20,6 +20,23 @@ export function PlanaOrganizationMembers(): ReactNode {
   return <PlanaOrganizationMembersContent />;
 }
 
+// Kept outside the component so React Compiler does not have to lower a try/finally inside render scope.
+async function runOrganizationAction(
+  action: () => Promise<{ readonly error: { readonly message?: string | undefined } | null }>,
+  refetch: () => Promise<unknown>,
+  fallbackError: string,
+): Promise<{ readonly ok: boolean; readonly error: string | null }> {
+  try {
+    const result = await action();
+    await refetch();
+    return result.error
+      ? { ok: false, error: result.error.message ?? fallbackError }
+      : { ok: true, error: null };
+  } catch {
+    return { ok: false, error: fallbackError };
+  }
+}
+
 function PlanaOrganizationMembersContent(): ReactNode {
   const gt = useGT();
   const organization = authClient.useActiveOrganization();
@@ -40,17 +57,14 @@ function PlanaOrganizationMembersContent(): ReactNode {
   ) => {
     setBusy(true);
     setError(null);
-    try {
-      const result = await action();
-      if (result.error) setError(result.error.message ?? gt`Something went wrong. Try again.`);
-      await organization.refetch();
-      return result.error === null;
-    } catch {
-      setError(gt`Something went wrong. Try again.`);
-      return false;
-    } finally {
-      setBusy(false);
-    }
+    const outcome = await runOrganizationAction(
+      action,
+      () => organization.refetch(),
+      gt`Something went wrong. Try again.`,
+    );
+    if (outcome.error !== null) setError(outcome.error);
+    setBusy(false);
+    return outcome.ok;
   };
 
   const invite = async (event: SubmitEvent<HTMLFormElement>) => {

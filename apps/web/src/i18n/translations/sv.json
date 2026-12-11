@@ -9242,6 +9242,27 @@
       "v": "v"
     }
   ],
+  "d8845dd7a67b22d2": "Inte ansluten.",
+  "f8ea31b057ce7ef8": [
+    "Ansluten till ",
+    ["account"],
+    " · inga projekt länkade än. Länka ett till en ",
+    ["scope"],
+    " för att lista dess ärenden."
+  ],
+  "fae3efc9e2c50283": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ansluten till ", ["account"], " · ", ["count"], " projekt länkat"],
+        "other": ["Ansluten till ", ["account"], " · ", ["count"], " projekt länkade"]
+      }
+    ]
+  ],
+  "0d38cd39d91bbb34": ["Visa/dölj detaljer för ", ["tracker"]],
+  "4b600395ccdec9fc": "Anslutning",
+  "bb528d9a061e2be4": "Använder appservern från Inställningar → Verktyg, så ingen nyckel behöver läggas till här.",
   "370aafde9ca4f083": "Inloggning är inte tillgänglig på den här adressen",
   "a043cfb1e87a4e45": [
     "Konfigurera en Plana-inloggnings-URL och en Relay-URL för att testa inloggning i ",
@@ -17391,7 +17412,6 @@
   "a7c420e54506ca34": "Ärendehanterare",
   "6098c24bf1ab71d1": "Kunde inte läsa in ärendehanterare",
   "81166a3a6d78cf1e": ["Ange ", ["field"], " först."],
-  "0d38cd39d91bbb34": ["Visa/dölj detaljer för ", ["tracker"]],
   "97b38194c60f3fc7": ["Koppla från ", ["tracker"]],
   "0aa4351f9b03a0f4": [
     "Välj en eller flera ",

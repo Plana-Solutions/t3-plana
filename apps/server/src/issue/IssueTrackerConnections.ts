@@ -149,14 +149,16 @@ const make = Effect.gen(function* () {
     );
 
   const current = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
-    secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
-      Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
-      Effect.flatMap((stored) =>
-        Option.isNone(stored)
-          ? Effect.succeed(disconnected(api, accountId))
-          : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
-      ),
-    );
+    api.standalone.keyless === true
+      ? status(api, accountId, { token: "", fields: {} })
+      : secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
+          Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
+          Effect.flatMap((stored) =>
+            Option.isNone(stored)
+              ? Effect.succeed(disconnected(api, accountId))
+              : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
+          ),
+        );
 
   const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
     trackers: Effect.forEach(registry.standalone, (api) => current(api, null), { concurrency: 4 }),
@@ -234,6 +236,8 @@ const make = Effect.gen(function* () {
     "IssueTrackerConnections.connect",
   )(function* (input) {
     const api = yield* requireTracker(input.tracker);
+    // Nothing to store or remove: the connection is the server's own.
+    if (api.standalone.keyless === true) return yield* current(api, null);
     const addAccount = input.addAccount === true;
     const token = input.token;
     if (token === null) {

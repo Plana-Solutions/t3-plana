@@ -65,6 +65,8 @@ function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TES
       activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
       activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),
       resolveActiveServer: Effect.succeed(server),
+      activeServer: Effect.die("unused"),
+      callServerTool: () => Effect.die("unused"),
     };
 
     return { service, notified, activeSubscribers };

@@ -10239,6 +10239,27 @@
       "v": "v"
     }
   ],
+  "d8845dd7a67b22d2": "Not connected.",
+  "f8ea31b057ce7ef8": [
+    "Connected to ",
+    ["account"],
+    " · no projects linked yet. Link one to a ",
+    ["scope"],
+    " to list its issues."
+  ],
+  "fae3efc9e2c50283": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Connected to ", ["account"], " · ", ["count"], " project linked"],
+        "other": ["Connected to ", ["account"], " · ", ["count"], " projects linked"]
+      }
+    ]
+  ],
+  "0d38cd39d91bbb34": ["Przełącz szczegóły: ", ["tracker"]],
+  "4b600395ccdec9fc": "Connection",
+  "bb528d9a061e2be4": "Uses the app server from Settings → Tools, so there is no key to add here.",
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
   "a043cfb1e87a4e45": [
     "Configure a Plana auth URL and Relay URL to test ",
@@ -18904,7 +18925,6 @@
   "a7c420e54506ca34": "Trackery zgłoszeń",
   "6098c24bf1ab71d1": "Nie udało się wczytać trackerów zgłoszeń",
   "81166a3a6d78cf1e": ["Najpierw wpisz ", ["field"], "."],
-  "0d38cd39d91bbb34": ["Przełącz szczegóły: ", ["tracker"]],
   "97b38194c60f3fc7": ["Odłącz ", ["tracker"]],
   "0aa4351f9b03a0f4": [
     "Wybierz jeden lub więcej ",

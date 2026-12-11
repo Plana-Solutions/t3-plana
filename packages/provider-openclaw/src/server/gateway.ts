@@ -17,7 +17,52 @@ export class GatewayRefusal extends Schema.TaggedError<
   GatewayRefusal,
   { readonly brand: unique symbol }
 >()("GatewayRefusal", {}) {}
+type PendingAbort = {
+  sessionKey: string;
+  runId: string;
+  inFlight: boolean;
+  delay: number;
+  timer: ReturnType<typeof setTimeout> | undefined;
+};
+const isRefusal = Schema.is(GatewayRefusal);
 export class Gateway {
+  private readonly cancellations = new Map<string, PendingAbort>();
+  // The local turn may already be terminal. Keep its remote cancellation with the
+  // provider instance until the Gateway acknowledges it or the instance closes.
+  queueAbort(sessionKey: string, runId: string) {
+    if (this.closed || this.cancellations.has(runId)) return;
+    const pending: PendingAbort = {
+      sessionKey,
+      runId,
+      inFlight: false,
+      delay: 1000,
+      timer: undefined,
+    };
+    this.cancellations.set(runId, pending);
+    void this.tryAbort(pending);
+  }
+  private async tryAbort(pending: PendingAbort) {
+    if (this.closed || pending.inFlight) return;
+    clearTimeout(pending.timer);
+    pending.inFlight = true;
+    const { sessionKey, runId } = pending;
+    try {
+      const reply = await this.call("chat.abort", { sessionKey, runId });
+      // An acknowledged no-op means the run already ended.
+      if (reply.aborted === true || (reply.ok === true && reply.aborted === false)) {
+        this.cancellations.delete(runId);
+        return;
+      }
+    } catch (cause) {
+      // A refused operation must wait for a new authenticated connection.
+      if (isRefusal(cause)) return;
+    } finally {
+      pending.inFlight = false;
+    }
+    if (this.closed) return;
+    pending.timer = setTimeout(() => void this.tryAbort(pending), pending.delay);
+    pending.delay = Math.min(30000, pending.delay * 2);
+  }
   private socket: WebSocket | undefined;
   private ready: Promise<string> | undefined;
   private closed = false;
@@ -39,6 +84,8 @@ export class Gateway {
   }
   close() {
     this.closed = true;
+    for (const pending of this.cancellations.values()) clearTimeout(pending.timer);
+    this.cancellations.clear();
     this.socket?.close();
   }
   connect() {
@@ -107,6 +154,7 @@ export class Gateway {
           }).then((hello) => {
             clearTimeout(timer);
             resolve(String(record(hello.server).version ?? ""));
+            for (const pending of this.cancellations.values()) void this.tryAbort(pending);
           }, disconnect);
         } else if (typeof frame.event === "string" && typeof payload.runId === "string") {
           this.listeners.get(payload.runId)?.(frame.event, payload);

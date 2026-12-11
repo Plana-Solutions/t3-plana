@@ -29,6 +29,16 @@ const unsupported = () =>
   Effect.fail(error("This operation is unavailable on the OpenClaw Gateway"));
 const selectedAgent = (selection: ModelSelection) =>
   getModelSelectionStringOptionValue(selection, "agent")?.toLowerCase();
+function gatewayMessage({ appContext, message }: A.ProviderAdapterV2TurnInput) {
+  if (!appContext?.length) return message.text;
+  const notes = appContext.map(({ key, text, updatedAt }) => {
+    const timestamp = updatedAt === undefined ? "" : ` updated_at="${updatedAt}"`;
+    const content = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    return `<external_${key}${timestamp}>${content}</external_${key}>`;
+  });
+  return [...notes, message.text].join("\n\n");
+}
+
 function reply(payload: RecordValue) {
   const content = record(payload.message).content;
   return typeof content === "string"
@@ -41,7 +51,7 @@ function reply(payload: RecordValue) {
 
 export function makeAdapter(
   instanceId: ProviderInstanceId,
-  gateway: Pick<Gateway, "call" | "listen">,
+  gateway: Pick<Gateway, "call" | "listen" | "queueAbort">,
   ids: IdAllocatorV2["Service"],
   resolvePath: (attachment: ChatAttachment) => string | null,
   resolveDefaultAgent: () => Promise<string>,
@@ -88,9 +98,7 @@ export function makeAdapter(
         Effect.sync(() => {
           if (active) {
             active.dispose();
-            void gateway
-              .call("chat.abort", { sessionKey: active.key, runId: active.id })
-              .catch(() => undefined);
+            gateway.queueAbort(active.key, active.id);
           }
           Queue.endUnsafe(queue);
         }),
@@ -243,7 +251,7 @@ export function makeAdapter(
                   try {
                     const result = await gateway.call("chat.send", {
                       sessionKey: key,
-                      message: message.text,
+                      message: gatewayMessage(turn),
                       deliver: false,
                       idempotencyKey: id,
                       thinking: getModelSelectionStringOptionValue(modelSelection, "thinking"),
@@ -281,7 +289,7 @@ function trackTurn(
   turn: A.ProviderAdapterV2TurnInput,
   key: string,
   id: string,
-  gateway: Pick<Gateway, "listen" | "call">,
+  gateway: Pick<Gateway, "listen" | "queueAbort">,
   ids: IdAllocatorV2["Service"],
   emit: (event: A.ProviderAdapterV2Event) => void,
   onSettled: () => void,
@@ -415,11 +423,8 @@ function trackTurn(
       });
     }
   }
-  let abortRequested = false;
   function abortRemote() {
-    if (abortRequested) return;
-    abortRequested = true;
-    void gateway.call("chat.abort", { sessionKey: key, runId: id }).catch(() => undefined);
+    gateway.queueAbort(key, id);
   }
   function finish(status: "completed" | "interrupted" | "failed", promptDropped = false) {
     if (settled) return;

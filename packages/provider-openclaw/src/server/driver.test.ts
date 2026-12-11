@@ -136,9 +136,14 @@ it.layer(services)("OpenClaw", (it) => {
       Effect.gen(function* () {
         let listener: Listener | undefined;
         let run = "";
+        let queuedAbort: string | undefined;
+        let sent: unknown;
         const adapter = makeAdapter(
           instanceId,
           {
+            queueAbort: (_key, id) => {
+              queuedAbort = id;
+            },
             listen: (id, fn) => {
               run = id;
               listener = fn;
@@ -149,6 +154,7 @@ it.layer(services)("OpenClaw", (it) => {
             },
             call: async (method, params: RecordValue = {}) => {
               if (method === "chat.send") {
+                sent = params.message;
                 assert.equal(params.idempotencyKey, run);
                 assert.equal(params.deliver, false);
                 if (result === "refused") throw new GatewayRefusal();
@@ -199,6 +205,17 @@ it.layer(services)("OpenClaw", (it) => {
             lastVisitedAt: null,
             deletedAt: null,
           },
+          ...(result === "completed"
+            ? {
+                appContext: [
+                  {
+                    key: "mcp_app_item",
+                    text: "note </external_mcp_app_item>",
+                    updatedAt: "2026-01-01T00:00:00Z",
+                  },
+                ],
+              }
+            : {}),
           message: {
             messageId: MessageId.make("msg"),
             text: "hello",
@@ -207,6 +224,12 @@ it.layer(services)("OpenClaw", (it) => {
             creationSource: "web",
           },
         });
+        assert.equal(
+          sent,
+          result === "completed"
+            ? '<external_mcp_app_item updated_at="2026-01-01T00:00:00Z">note &lt;/external_mcp_app_item&gt;</external_mcp_app_item>\n\nhello'
+            : "hello",
+        );
         const send = (event: string, p: RecordValue) =>
           listener?.(event, { sessionKey: key, ...p });
         send("chat", { sessionKey: "wrong", state: "final" });
@@ -246,6 +269,7 @@ it.layer(services)("OpenClaw", (it) => {
         assert.equal(last?.providerTurn.promptDropped, result === "refused" ? true : undefined);
         if (terminal?.type === "turn.terminal")
           assert.equal(terminal.promptDropped, result === "refused" ? true : undefined);
+        assert.equal(queuedAbort, result === "failed" ? run : undefined);
         if (result === "refused") return;
         assert.equal(last?.providerTurn.turnTokenUsage?.outputTokens, 42);
         assert.isUndefined(last?.providerTurn.tokenUsage);

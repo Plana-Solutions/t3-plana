@@ -42,6 +42,7 @@
         "e2e.config.ts",
         "prove-scenario.ts",
         "scenarios/*.ts",
+        "setup-executor.ts",
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",

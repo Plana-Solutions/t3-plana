@@ -137,7 +137,9 @@ const make = Effect.gen(function* () {
   });
 
   /** The bound MCP operations of either target; a page's refuses hidden apps and other apps. */
-  const resolve = (target: McpAppTarget) =>
+  const resolve = (
+    target: McpAppTarget,
+  ): Effect.Effect<McpAppPages.McpAppSource, McpAppRequestError> =>
     isMcpAppPageTarget(target) ? pages.source(target.pageTool) : resolveThread(target);
 
   const findTool = (source: McpAppPages.McpAppSource, name: string) =>

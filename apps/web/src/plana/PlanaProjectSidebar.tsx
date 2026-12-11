@@ -407,8 +407,8 @@ function RootView(props: {
 
   const openProject = (project: ProjectCase) => {
     appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
-    props.onNavigate();
     if (!canOperate) return;
+    props.onNavigate();
     void router.navigate({
       to: "/$environmentId/pages/$pageTool",
       params: { environmentId, pageTool: app.showCaseTool },

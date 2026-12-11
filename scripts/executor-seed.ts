@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
@@ -349,11 +350,16 @@ export const acquireExecutorSetupLock = Effect.fn("executor-seed.acquireExecutor
         try: () =>
           openExecutorSetupLock({
             file: path.join(markerDir, "executor-setup.sqlite"),
-            timeout: 30_000,
+            timeout: 0,
           }),
         catch: (cause) => new ExecutorSetupLockError({ cause }),
       }),
       (db) => Effect.sync(() => db.close()),
+    ).pipe(
+      Effect.retry({
+        schedule: Schedule.spaced("100 millis"),
+        while: ({ cause }) => cause instanceof Error && "errcode" in cause && cause.errcode === 5,
+      }),
     );
   },
 );

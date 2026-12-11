@@ -1,17 +1,14 @@
 import { useAuth } from "@clerk/react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, Var } from "gt-react";
+import { T } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { DESKTOP_DOWNLOAD_URL } from "~/branding";
-import { isManualPairingAllowed } from "~/hostedPairing";
+import { APP_DISPLAY_NAME, DESKTOP_DOWNLOAD_URL } from "~/branding";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
-import { useAppName } from "../hooks/useAppName";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
-import { PlanaHostedEmptyState } from "../plana/PlanaHostedEmptyState";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
@@ -21,37 +18,10 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { SidebarInset } from "./ui/sidebar";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
-type HostedEmptyMode =
-  | "local-off"
-  | "plana-unconfigured"
-  | "plana-hosted"
-  | "t3-connect"
-  | "manual-pairing";
-
-export function resolveHostedEmptyMode(input: {
-  readonly cloudEnabled: boolean;
-  readonly localEnvironmentOff: boolean;
-  readonly manualPairingAllowed: boolean;
-}): HostedEmptyMode {
-  if (input.localEnvironmentOff) return "local-off";
-  if (!input.manualPairingAllowed) {
-    return input.cloudEnabled ? "plana-hosted" : "plana-unconfigured";
-  }
-  return input.cloudEnabled ? "t3-connect" : "manual-pairing";
-}
-
 /** Home screen for the hosted app before any computer is added. */
 export function HostedEmptyState() {
-  const mode = resolveHostedEmptyMode({
-    cloudEnabled: hasCloudPublicConfig(),
-    localEnvironmentOff: isLocalEnvironmentDisabled(),
-    manualPairingAllowed: isManualPairingAllowed(),
-  });
-  const appName = useAppName();
-
-  if (mode === "plana-hosted" || mode === "plana-unconfigured") {
-    return <PlanaHostedEmptyState appName={appName} mode={mode} />;
-  }
+  const cloudEnabled = hasCloudPublicConfig();
+  const localEnvironmentOff = isLocalEnvironmentDisabled();
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -59,7 +29,7 @@ export function HostedEmptyState() {
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-foreground md:text-muted-foreground/60">
-              {appName}
+              {APP_DISPLAY_NAME}
             </span>
           </div>
         </WorkspacePageHeader>
@@ -67,28 +37,26 @@ export function HostedEmptyState() {
         <Empty className="flex-1">
           <EmptyHeader>
             <EmptyTitle>
-              {mode === "local-off" ? <T>This computer is off</T> : <T>No computer connected</T>}
+              {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
             </EmptyTitle>
             <EmptyDescription>
-              {mode === "local-off" ? (
+              {localEnvironmentOff ? (
                 <T>Turn it back on, or connect a different computer.</T>
-              ) : mode === "t3-connect" ? (
+              ) : cloudEnabled ? (
                 <T>Your agents run on your computer.</T>
               ) : (
-                <T>
-                  Your agents run on your computer. Start <Var>{appName}</Var> there first.
-                </T>
+                <T>Your agents run on your computer. Start T3 Code there first.</T>
               )}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            {mode === "local-off" ? (
+            {localEnvironmentOff ? (
               <Button render={<Link to="/settings/connections" />} size="sm">
                 <T>Open Environments</T>
               </Button>
             ) : (
               <ol className="w-full space-y-4 text-left">
-                {mode === "t3-connect" ? <T3ConnectSteps /> : <PairingSteps />}
+                {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
               </ol>
             )}
           </EmptyContent>

@@ -5,7 +5,6 @@ import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-re
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { isManualPairingAllowed } from "~/hostedPairing";
 import {
   type DesktopDiscoveredSshHost,
   type DesktopSshEnvironmentTarget,
@@ -123,9 +122,7 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
-  const manualPairingAllowed = isManualPairingAllowed();
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
-  const effectiveMode = !manualPairingAllowed ? "ssh" : savedBackendMode;
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
@@ -135,7 +132,7 @@ export function AddEnvironmentDialog({
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
-  const isSshDiscoveryActive = desktopBridge !== undefined && open && effectiveMode === "ssh";
+  const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
     isSshDiscoveryActive ? desktopSshHostsStateAtom : null,
     useMessages(),
@@ -210,7 +207,7 @@ export function AddEnvironmentDialog({
   };
 
   const handleAddSavedBackend = async () => {
-    if (effectiveMode === "ssh") {
+    if (savedBackendMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
         target = parseManualDesktopSshTarget({
@@ -388,7 +385,7 @@ export function AddEnvironmentDialog({
     readonly description: string;
     readonly icon?: ReactNode;
   }) => {
-    const selected = effectiveMode === input.mode;
+    const selected = savedBackendMode === input.mode;
     return (
       <button
         type="button"
@@ -659,10 +656,6 @@ export function AddEnvironmentDialog({
     </div>
   );
 
-  if (!manualPairingAllowed && !desktopBridge) {
-    return null;
-  }
-
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <SharedTooltipTrigger
@@ -704,14 +697,12 @@ export function AddEnvironmentDialog({
         <DialogPanel>
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
-              {manualPairingAllowed
-                ? renderConnectionModeCard({
-                    mode: "remote",
-                    title: gt`Remote link`,
-                    description: gt`Enter a backend host and pairing code.`,
-                    icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
-                  })
-                : null}
+              {renderConnectionModeCard({
+                mode: "remote",
+                title: gt`Remote link`,
+                description: gt`Enter a backend host and pairing code.`,
+                icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
+              })}
               {desktopBridge
                 ? renderConnectionModeCard({
                     mode: "ssh",
@@ -722,7 +713,7 @@ export function AddEnvironmentDialog({
                 : null}
             </div>
             <AnimatedHeight>
-              {effectiveMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
+              {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
             </AnimatedHeight>
           </div>
         </DialogPanel>

@@ -46,7 +46,6 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
-import { useAppName } from "../../hooks/useAppName";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
@@ -925,7 +924,6 @@ function FindProjectsSection({
   readonly onFind: () => void;
 }) {
   const gt = useGT();
-  const appName = useAppName();
   const { label: importSourcesLabel, count: importSourceCount } =
     useImportSourcesLabel(environmentId);
   const { providers, serverConfig } = useWelcomeAgents(environmentId);
@@ -967,8 +965,8 @@ function FindProjectsSection({
           </span>
           <span className="block text-xs text-muted-foreground">
             <T>
-              <Var>{appName}</Var> can read your <Var>{importSourcesLabel}</Var> session history to
-              find the folders you worked in, and their git remotes.
+              T3 Code can read your <Var>{importSourcesLabel}</Var> session history to find the
+              folders you worked in, and their git remotes.
             </T>
           </span>
         </span>

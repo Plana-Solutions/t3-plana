@@ -5,7 +5,6 @@ import {
   EnvironmentHttpApi,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
-import { directWebUiRedirectUrl, isDirectWebUiAllowed } from "@t3tools/shared/planaConfig";
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
@@ -27,7 +26,6 @@ import {
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -54,9 +52,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
-import { explicitHostedAppUrlConfig } from "./cloud/publicConfig.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
-import * as McpAppPages from "./mcpApps/McpAppPages.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -697,15 +693,6 @@ export const withRootRequestSpans = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
     ),
   );
 
-/** A page document stops being served once its app is hidden or its server changes. */
-const pageDocumentServable = Effect.fn("http.pageDocumentServable")(function* (filePath: string) {
-  const path = yield* Path.Path;
-  const name = path.basename(filePath, ".html");
-  if (!name.startsWith(McpAppPages.PAGE_DOCUMENT_PREFIX)) return true;
-  const pages = yield* Effect.serviceOption(McpAppPages.McpAppPages);
-  return Option.isSome(pages) && (yield* pages.value.documentAllowed(name));
-});
-
 export const layerAssetRoute = HttpRouter.add(
   "GET",
   `${ASSET_ROUTE_PREFIX}/*`,
@@ -768,9 +755,6 @@ export const layerAssetRoute = HttpRouter.add(
           }),
         ),
       );
-    }
-    if (!(yield* pageDocumentServable(asset.path))) {
-      return HttpServerResponse.text("Not Found", { status: 404 });
     }
     return yield* assetFileResponse(
       { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
@@ -919,23 +903,6 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       return HttpServerResponse.redirect(resolveDevRedirectUrl(config.devUrl, url.value), {
         status: 302,
       });
-    }
-
-    const provisionedEnvironmentId = Option.getOrUndefined(
-      yield* ServerEnvironment.readProvisionedEnvironmentId.pipe(
-        Effect.orElseSucceed(() => Option.none()),
-      ),
-    );
-    const hostedAppUrl = Option.getOrUndefined(
-      yield* Config.option(explicitHostedAppUrlConfig).pipe(
-        Effect.orElseSucceed(() => Option.none()),
-      ),
-    );
-    if (!isDirectWebUiAllowed({ provisionedEnvironmentId, hostedAppUrl })) {
-      const redirectUrl = directWebUiRedirectUrl({ hostedAppUrl });
-      return redirectUrl !== null
-        ? HttpServerResponse.redirect(redirectUrl, { status: 302 })
-        : HttpServerResponse.text("Not Found", { status: 404 });
     }
 
     const staticDir =

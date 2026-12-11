@@ -311,7 +311,6 @@ function Panel({
         gitCwd={state.folder}
         workspaceMutationId={null}
         isGitRepo={isGitRepo}
-        showGit
         offersWorkspaceModes={offersWorkspaceModes}
         forceNewWorktree={forceNewWorktree}
         envLocked={draftEnvMode === undefined}

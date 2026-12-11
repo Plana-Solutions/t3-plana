@@ -3,7 +3,6 @@ import { T, useMessages } from "gt-react";
 import { LogInIcon, RotateCwIcon } from "lucide-react";
 
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
-import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
 import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
@@ -23,12 +22,9 @@ export function T3ConnectSidebarAvatar() {
 
 function ConfiguredT3ConnectSidebarAvatar() {
   const { isLoaded, isSignedIn } = useAuth();
-  const { visible } = usePrimaryUiSurfaces();
   const m = useMessages();
 
   if (!isLoaded || !isSignedIn) return null;
-
-  const accountPages = T3_CONNECT_ACCOUNT_PAGES.filter((page) => visible(page.surface));
 
   return (
     <UserButton
@@ -40,7 +36,7 @@ function ConfiguredT3ConnectSidebarAvatar() {
         },
       }}
     >
-      {accountPages.map((page) => (
+      {T3_CONNECT_ACCOUNT_PAGES.map((page) => (
         <UserButton.UserProfilePage
           key={page.url}
           label={m(page.label)}
@@ -56,11 +52,8 @@ function ConfiguredT3ConnectSidebarAvatar() {
 
 function ConfiguredT3ConnectSidebarSignIn() {
   const { isLoaded, isSignedIn } = useAuth();
-  const { visible } = usePrimaryUiSurfaces();
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
-
-  if (!visible("connect")) return null;
 
   if (loadFailed) {
     return (

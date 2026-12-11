@@ -1,4 +1,3 @@
-import { EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -11,7 +10,6 @@ import {
   MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
   managedEndpointTunnelNamePrefix,
 } from "../deploymentConfig.ts";
-import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 
@@ -49,7 +47,6 @@ export interface ManagedEndpointSweepResult {
   readonly skippedOrphan: number;
   readonly skippedReplaced: number;
   readonly skippedUnrecorded: number;
-  readonly skippedRetained: number;
   readonly totalDown: number | null;
   readonly totalInactive: number | null;
   readonly failed: number;
@@ -147,7 +144,6 @@ const emptyResult = (
   skippedOrphan: 0,
   skippedReplaced: 0,
   skippedUnrecorded: 0,
-  skippedRetained: 0,
   totalDown: null,
   totalInactive: null,
   failed: 0,
@@ -159,7 +155,6 @@ const make = Effect.gen(function* () {
   const tunnels = yield* ManagedEndpointProvider.ManagedEndpointTunnelClient;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-  const wakeClient = yield* EnvironmentWakeClient.EnvironmentWakeClient;
 
   const sweep = Effect.gen(function* () {
     const mode = config.managedEndpointCleanupMode ?? "off";
@@ -282,7 +277,6 @@ const make = Effect.gen(function* () {
     let skippedOrphan = 0;
     let skippedReplaced = 0;
     let skippedUnrecorded = 0;
-    let skippedRetained = 0;
     let failed = 0;
 
     for (const { tunnel, status, cutoff } of uniqueExpired) {
@@ -351,16 +345,6 @@ const make = Effect.gen(function* () {
             truncated = true;
             return;
           }
-          // A pauseable sandbox keeps its tunnel across idle sleep, so resume needs no new tunnel.
-          if (
-            yield* wakeClient.retainIdleTunnel({
-              userId: candidate.owner.userId,
-              environmentId: EnvironmentId.make(candidate.owner.environmentId),
-            })
-          ) {
-            skippedRetained += 1;
-            return;
-          }
           attempted += 1;
           const result = yield* provider
             .release({
@@ -415,7 +399,6 @@ const make = Effect.gen(function* () {
       skippedOrphan,
       skippedReplaced,
       skippedUnrecorded,
-      skippedRetained,
       totalDown: totals.down,
       totalInactive: totals.inactive,
       failed,

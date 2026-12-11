@@ -418,25 +418,25 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(AccountDeletion, make);
 
-// Svix, which signs Clerk webhooks, rejects timestamps more than five minutes off.
-const SVIX_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
+// Standard Webhooks receivers reject timestamps more than five minutes off.
+const WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
 
-/** Verifies Svix's `v1` HMAC-SHA256 signature over `<id>.<timestamp>.<body>`. */
-const verifyClerkSignature = Effect.fn("relay.account_deletion.verify_clerk_signature")(
+/** Verifies a Standard Webhooks `v1` HMAC-SHA256 signature over `<id>.<timestamp>.<body>`. */
+const verifyWebhookSignature = Effect.fn("relay.account_webhook.verify_signature")(
   function* (
     signingSecret: Redacted.Redacted<string>,
     headers: HttpServerRequest.HttpServerRequest["headers"],
     body: string,
   ) {
-    const id = headers["svix-id"];
-    const timestamp = headers["svix-timestamp"];
-    const signatures = headers["svix-signature"];
+    const id = headers["webhook-id"];
+    const timestamp = headers["webhook-timestamp"];
+    const signatures = headers["webhook-signature"];
     if (!id || !timestamp || !signatures) return false;
     const signedAtSeconds = Number(timestamp);
     const nowSeconds = (yield* Clock.currentTimeMillis) / 1_000;
     if (
       !Number.isInteger(signedAtSeconds) ||
-      Math.abs(nowSeconds - signedAtSeconds) > SVIX_TIMESTAMP_TOLERANCE_SECONDS
+      Math.abs(nowSeconds - signedAtSeconds) > WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS
     ) {
       return false;
     }
@@ -457,29 +457,22 @@ const verifyClerkSignature = Effect.fn("relay.account_deletion.verify_clerk_sign
   Effect.orElseSucceed(() => false),
 );
 
-const ClerkEvent = Schema.fromJsonString(
+const AccountEvent = Schema.fromJsonString(
   Schema.Struct({ type: Schema.String, data: Schema.Unknown }),
 );
-const decodeClerkEvent = Schema.decodeUnknownEffect(ClerkEvent);
-// Clerk added the full user under `data.user` in November 2026; older deliveries carry only the id.
-const ClerkDeletedUser = Schema.Struct({
+const decodeAccountEvent = Schema.decodeUnknownEffect(AccountEvent);
+const DeletedUser = Schema.Struct({
   id: Schema.String.check(Schema.isNonEmpty()),
-  user: Schema.optional(
-    Schema.Struct({
-      primary_email_address_id: Schema.optional(Schema.NullOr(Schema.String)),
-      email_addresses: Schema.optional(
-        Schema.Array(Schema.Struct({ id: Schema.String, email_address: Schema.String })),
-      ),
-    }),
-  ),
+  email: Schema.optional(Schema.String),
 });
-const decodeClerkDeletedUser = Schema.decodeUnknownEffect(ClerkDeletedUser);
+const decodeDeletedUser = Schema.decodeUnknownEffect(DeletedUser);
 
-export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhook")(function* (
+/** Account lifecycle events the Plana policy Worker sends when it creates or deletes a user. */
+export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(function* (
   request: HttpServerRequest.HttpServerRequest,
 ) {
   const config = yield* RelayConfiguration.RelayConfiguration;
-  const signingSecret = config.clerkWebhookSigningSecret;
+  const signingSecret = config.planaAccountWebhookSecret;
   if (signingSecret === undefined) {
     return HttpServerResponse.empty({ status: 404 });
   }
@@ -487,32 +480,28 @@ export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhoo
   if (body === null) {
     return HttpServerResponse.empty({ status: 400 });
   }
-  if (!(yield* verifyClerkSignature(signingSecret, request.headers, body))) {
-    yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.rejected": true });
+  if (!(yield* verifyWebhookSignature(signingSecret, request.headers, body))) {
+    yield* Effect.annotateCurrentSpan({ "relay.account_webhook.rejected": true });
     return HttpServerResponse.empty({ status: 401 });
   }
-  const event = yield* decodeClerkEvent(body).pipe(Effect.option);
+  const event = yield* decodeAccountEvent(body).pipe(Effect.option);
   if (event._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
-  yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.type": event.value.type });
+  yield* Effect.annotateCurrentSpan({ "relay.account_webhook.type": event.value.type });
   if (event.value.type === "user.created") {
     return yield* SandboxEnsureQueue.handleUserCreated(event.value.data);
   }
   if (event.value.type !== "user.deleted") {
     return HttpServerResponse.empty({ status: 204 });
   }
-  const user = yield* decodeClerkDeletedUser(event.value.data).pipe(Effect.option);
+  const user = yield* decodeDeletedUser(event.value.data).pipe(Effect.option);
   if (user._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
-  const { id, user: deletedUser } = user.value;
-  const notifyEmail = deletedUser?.email_addresses?.find(
-    (address) => address.id === deletedUser.primary_email_address_id,
-  )?.email_address;
   const accounts = yield* AccountDeletion;
-  // Once recorded, the deletion is ours to retry. Clerk retries only if recording fails.
-  return yield* accounts.request({ userId: id, notifyEmail }).pipe(
+  // Once recorded, the deletion is ours to retry. The sender retries only if recording fails.
+  return yield* accounts.request({ userId: user.value.id, notifyEmail: user.value.email }).pipe(
     Effect.as(HttpServerResponse.empty({ status: 200 })),
     Effect.catch((error) =>
       Effect.logError("Could not record account deletion", { cause: error.cause }).pipe(
@@ -530,8 +519,8 @@ export const layerApi = HttpApiBuilder.group(
     const accounts = yield* AccountDeletion;
     const mac = yield* Mac.Mac;
     const ensures = yield* SandboxEnsureQueue.SandboxEnsureQueue;
-    return handlers.handleRaw("clerk", ({ request }) =>
-      handleClerkWebhook(request).pipe(
+    return handlers.handleRaw("plana", ({ request }) =>
+      handleAccountWebhook(request).pipe(
         Effect.provideService(RelayConfiguration.RelayConfiguration, config),
         Effect.provideService(AccountDeletion, accounts),
         Effect.provideService(Mac.Mac, mac),

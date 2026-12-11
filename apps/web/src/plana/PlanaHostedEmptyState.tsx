@@ -1,10 +1,9 @@
-import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 
+import { signOutOfPlana, usePlanaAuth } from "../auth/planaAuthClient";
+import { openSignIn } from "../auth/signInRedirect";
 import { isElectron } from "../env";
-import { retryClerkLoad, useClerkLoadFailed } from "../components/clerk/clerkLoadFailure";
-import { useT3ConnectAuthPrompt } from "../components/clerk/useT3ConnectAuthPrompt";
 import { Button } from "../components/ui/button";
 import {
   Empty,
@@ -38,7 +37,7 @@ export function PlanaHostedEmptyState({
 
         <Empty className="flex-1">
           {mode === "plana-hosted" ? (
-            <PlanaClerkSignInContent appName={appName} />
+            <PlanaSignInContent appName={appName} />
           ) : (
             <EmptyHeader>
               <EmptyTitle>
@@ -46,8 +45,8 @@ export function PlanaHostedEmptyState({
               </EmptyTitle>
               <EmptyDescription>
                 <T>
-                  Configure a development Clerk key and Relay URL to test <Var>{appName}</Var>{" "}
-                  sign-in here, or open the hosted app on its production domain.
+                  Configure a Plana auth URL and Relay URL to test <Var>{appName}</Var> sign-in
+                  here, or open the hosted app on its production domain.
                 </T>
               </EmptyDescription>
             </EmptyHeader>
@@ -58,92 +57,31 @@ export function PlanaHostedEmptyState({
   );
 }
 
-function PlanaClerkSignInContent({ appName }: { readonly appName: string }) {
-  const { isLoaded, isSignedIn, orgId } = useAuth({ treatPendingAsSignedOut: false });
-  const clerk = useClerk();
-  const {
-    isLoaded: orgListLoaded,
-    userMemberships,
-    setActive,
-  } = useOrganizationList({
-    userMemberships: { pageSize: 20 },
-  });
-  const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+function PlanaSignInContent({ appName }: { readonly appName: string }) {
+  const { isLoaded, isSignedIn, orgId } = usePlanaAuth();
 
   const signOutButton = (
-    <Button
-      size="sm"
-      variant="ghost"
-      onClick={() => void clerk.signOut({ redirectUrl: window.location.href })}
-    >
+    <Button size="sm" variant="ghost" onClick={() => void signOutOfPlana()}>
       <T>Sign out</T>
     </Button>
   );
 
   if (isSignedIn) {
     if (!orgId) {
-      if (!orgListLoaded) {
-        return (
-          <>
-            <EmptyHeader>
-              <EmptyTitle>
-                <T>Preparing your workspace</T>
-              </EmptyTitle>
-              <EmptyDescription>
-                <T>Checking your organization membership…</T>
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>{signOutButton}</EmptyContent>
-          </>
-        );
-      }
-
-      const memberships = userMemberships.data ?? [];
-      if (memberships.length === 0) {
-        return (
-          <>
-            <EmptyHeader>
-              <EmptyTitle>
-                <T>Waiting for organization invite</T>
-              </EmptyTitle>
-              <EmptyDescription>
-                <T>
-                  Your account is not a member of an organization yet. Ask your administrator for an
-                  invite, or sign in with another account.
-                </T>
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>{signOutButton}</EmptyContent>
-          </>
-        );
-      }
-
       return (
         <>
           <EmptyHeader>
             <EmptyTitle>
-              <T>Select your organization</T>
+              <T>Waiting for organization invite</T>
             </EmptyTitle>
             <EmptyDescription>
-              <T>Choose an organization to open your workspace.</T>
+              <T>
+                Your account is not a member of an organization yet. Ask your administrator for an
+                invite, or sign in with another account.
+              </T>
             </EmptyDescription>
           </EmptyHeader>
-          <EmptyContent>
-            <div className="flex w-full flex-col gap-2">
-              {memberships.map((membership) => (
-                <Button
-                  key={membership.organization.id}
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void setActive?.({ organization: membership.organization.id })}
-                >
-                  {membership.organization.name}
-                </Button>
-              ))}
-            </div>
-            {signOutButton}
-          </EmptyContent>
+          <EmptyContent>{signOutButton}</EmptyContent>
         </>
       );
     }
@@ -179,15 +117,9 @@ function PlanaClerkSignInContent({ appName }: { readonly appName: string }) {
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        {loadFailed ? (
-          <Button size="sm" onClick={retryClerkLoad}>
-            <T>Retry sign-in</T>
-          </Button>
-        ) : (
-          <Button size="sm" disabled={!isLoaded} onClick={openAuthPrompt}>
-            <T>Sign in</T>
-          </Button>
-        )}
+        <Button size="sm" disabled={!isLoaded} onClick={openSignIn}>
+          <T>Sign in</T>
+        </Button>
       </EmptyContent>
     </>
   );

@@ -686,6 +686,8 @@ export class RelayClientPrincipal extends Context.Service<
     readonly userId: string;
     readonly token: string;
     readonly orgId?: string;
+    /** The Plana session token's address; unset for other bearers. */
+    readonly email?: string;
     readonly proofKeyThumbprint?: string;
     readonly dpopScopes?: ReadonlyArray<RelayDpopAccessTokenScope>;
   }
@@ -700,10 +702,7 @@ export class RelayEnvironmentPrincipal extends Context.Service<
 >()("@t3tools/contracts/relay/RelayEnvironmentPrincipal") {}
 
 const RelayClientBearerAuthorization = HttpApiSecurity.http({ scheme: "bearer" }).pipe(
-  HttpApiSecurity.annotate(
-    OpenApi.Description,
-    "Clerk session or OAuth bearer token for the signed-in T3 Connect user.",
-  ),
+  HttpApiSecurity.annotate(OpenApi.Description, "Plana session JWT."),
 );
 
 export class RelayClientAuth extends HttpApiMiddleware.Service<
@@ -798,7 +797,7 @@ export const RelayWebClientId = "t3-web" as const;
 export const RelayDpopAccessTokenRequest = Schema.Struct({
   grant_type: Schema.Literal(RelayDpopTokenExchangeGrantType),
   subject_token: TrimmedNonEmptyString.annotate({
-    description: "Clerk bearer token for the signed-in cloud user.",
+    description: "Plana session token for the signed-in cloud user.",
   }),
   subject_token_type: Schema.Literal(RelayJwtSubjectTokenType),
   requested_token_type: Schema.Literal(RelayAccessTokenType),
@@ -1227,10 +1226,10 @@ export const RelayExchangeDpopAccessTokenEndpoint = HttpApiEndpoint.post(
     error: RelayAuthAndInternalErrors,
   },
 )
-  .annotate(OpenApi.Summary, "Exchange a Clerk token for a DPoP access token")
+  .annotate(OpenApi.Summary, "Exchange a Plana token for a DPoP access token")
   .annotate(
     OpenApi.Description,
-    "Bootstrap endpoint. Send the DPoP proof JWT in the dpop header and the Clerk token in subject_token. The returned access token is bound to the proof key.",
+    "Bootstrap endpoint. Send the DPoP proof JWT in the dpop header and the Plana session token in subject_token. The returned access token is bound to the proof key.",
   );
 
 const RelayTokenGroup = HttpApiGroup.make("token")
@@ -1451,10 +1450,10 @@ const RelayMobileTelemetryGroup = HttpApiGroup.make("mobileTelemetry")
   )
   .annotate(OpenApi.Description, "Receive mobile app telemetry from expo-observe.");
 
-// Clerk signs with Svix headers; the handler reads raw bytes to verify the signature.
+// Signed with Standard Webhooks headers; the handler reads raw bytes to verify the signature.
 const RelayAccountWebhooksGroup = HttpApiGroup.make("accountWebhooks")
-  .add(HttpApiEndpoint.post("clerk", "/v1/webhooks/clerk"))
-  .annotate(OpenApi.Description, "Receive Clerk account lifecycle events.");
+  .add(HttpApiEndpoint.post("plana", "/v1/webhooks/plana"))
+  .annotate(OpenApi.Description, "Receive Plana account lifecycle events.");
 
 export const RelayApi = HttpApi.make("RelayApi")
   .add(

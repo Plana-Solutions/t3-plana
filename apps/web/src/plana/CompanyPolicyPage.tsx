@@ -45,6 +45,7 @@ import {
   withUi,
   type RemoteAuditRow,
 } from "./companyPolicy.logic";
+import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
 
 const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
 
@@ -111,6 +112,7 @@ export function CompanyPolicyPage(): ReactNode {
   if (session === null) {
     return (
       <SettingsPageContainer>
+        <PlanaOrganizationMembers />
         <p className="text-sm text-muted-foreground">
           <T>
             Organization admins manage their organization here after choosing Edit company policy at
@@ -130,6 +132,7 @@ export function CompanyPolicyPage(): ReactNode {
       <AllowedProvidersSection document={document} update={update} />
       <ProviderPinsSection document={document} update={update} />
       <HistorySection entries={session.saved.auditEntries} />
+      <PlanaOrganizationMembers />
     </SettingsPageContainer>
   );
 }

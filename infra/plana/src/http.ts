@@ -1,7 +1,6 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import {
-  CLERK_ORG_ADMIN_ROLE,
   PolicyAccessLevel,
   PolicyActor,
   PolicyAdminAccess,
@@ -28,7 +27,8 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
-import type { ClerkTokenVerifier } from "./clerkAuth.ts";
+import type { PlanaTokenVerifier } from "./auth/planaToken.ts";
+import { isOrgAdminRole } from "./auth/roles.ts";
 import { mintSandboxBackupCredentials, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
@@ -48,8 +48,20 @@ export interface OrgScopedTokens {
 }
 
 export interface PolicyHttpAuthConfig {
-  /** Verifies a signed-in user's Clerk token; an organization admin may manage that organization. */
-  readonly verifyClerkToken: ClerkTokenVerifier;
+  /** Verifies a signed-in user's Plana token; an organization admin may manage that organization. */
+  readonly verifyPlanaToken: PlanaTokenVerifier;
+  /**
+   * Live membership role lookup for `(userId, orgId)`. When provided, Plana JWTs are checked
+   * against current membership so a demoted or removed admin loses policy access immediately
+   * instead of keeping admin access until the JWT expires.
+   */
+  readonly resolveUserOrgRole?:
+    | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
+    | undefined;
+  /** The organizations a user belongs to, for the relay's `policySigningKey`. */
+  readonly listUserOrganizations?:
+    | ((userId: string) => Effect.Effect<ReadonlyArray<string>>)
+    | undefined;
   /** Shared HMAC key for verifying per-org/per-user sandbox policy tokens minted by the relay. */
   readonly policySigningKey?: Redacted.Redacted<string> | undefined;
   /** Static token with read access to every organization's policy (`PLANA_POLICY_READ_TOKEN`). */
@@ -110,7 +122,7 @@ const layerNotFoundRoute = HttpRouter.add(
 );
 
 interface AuthPrincipal {
-  /** "none": a real Clerk user who is not an admin of the organization in their token. */
+  /** "none": a real user who is not an admin of the organization in their token. */
   readonly level: "none" | "read" | "admin";
   readonly scopedOrgId: string | null;
   readonly identity: string;
@@ -142,20 +154,23 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
       return { level: "read", scopedOrgId: orgId, identity: `org-read:${orgId}` };
     }
   }
-  const claims = yield* auth.verifyClerkToken(token).pipe(
-    Effect.catchTags({
-      ClerkTokenRejected: (error) =>
-        (error.cause === "verify_token_timed_out"
-          ? Effect.logWarning("Clerk token verification timed out")
-          : Effect.void
-        ).pipe(Effect.as(null)),
-    }),
-  );
+  const claims = yield* auth
+    .verifyPlanaToken(token)
+    .pipe(Effect.catchTags({ PlanaTokenRejected: () => Effect.succeed(null) }));
   if (claims === null) return null;
-  const identity = `clerk:${claims.userId}`;
+  const identity = `user:${claims.userId}`;
   // The organization comes from the token, never from the request, so an admin of one
-  // organization cannot reach another by changing the URL.
-  return claims.orgId !== null && claims.orgRole === CLERK_ORG_ADMIN_ROLE
+  // organization cannot reach another by changing the URL. Require both the signed JWT role
+  // (so a pre-promotion member JWT is never elevated) and the live D1 membership role when
+  // wired (so a demoted or removed admin is rejected immediately).
+  if (claims.orgId === null || !isOrgAdminRole(claims.orgRole)) {
+    return { level: "none", scopedOrgId: claims.orgId, identity };
+  }
+  const liveRole =
+    auth.resolveUserOrgRole !== undefined
+      ? yield* auth.resolveUserOrgRole({ userId: claims.userId, orgId: claims.orgId })
+      : claims.orgRole;
+  return isOrgAdminRole(liveRole)
     ? { level: "admin", scopedOrgId: claims.orgId, identity }
     : { level: "none", scopedOrgId: claims.orgId, identity };
 });
@@ -336,6 +351,34 @@ const layerSandboxBackupCredentialsRoute = (backup: PolicyHttpBackupConfig | und
     }),
   );
 
+/** Lets the relay check a user's current organizations when it vouches for their sandbox. */
+const layerUserOrganizationsRoute = (auth: PolicyHttpAuthConfig) =>
+  HttpRouter.add(
+    "GET",
+    "/v1/internal/users/:userId/organizations",
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const token = request.headers.authorization?.replace(/^Bearer\s+/i, "").trim() ?? "";
+      if (
+        auth.policySigningKey === undefined ||
+        token.length === 0 ||
+        !(yield* tokensEqual(token, Redacted.value(auth.policySigningKey)))
+      ) {
+        return HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401 });
+      }
+      if (auth.listUserOrganizations === undefined) {
+        return HttpServerResponse.jsonUnsafe({ error: "Not found" }, { status: 404 });
+      }
+      const { params } = yield* HttpRouter.RouteContext;
+      const userId = params.userId ?? "";
+      const organizationIds = yield* auth.listUserOrganizations(userId);
+      return HttpServerResponse.jsonUnsafe(
+        { organizationIds },
+        { headers: { "cache-control": "private, no-store" } },
+      );
+    }),
+  );
+
 /** The policy service's routes, CORS, and fallback 404, ready for `HttpRouter.toHttpEffect`. */
 export const layer = (auth: PolicyHttpAuthConfig) =>
   Layer.mergeAll(
@@ -349,5 +392,6 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       Layer.provide([Http.Platform, layerCors]),
     ),
     layerSandboxBackupCredentialsRoute(auth.backup),
+    layerUserOrganizationsRoute(auth),
     layerNotFoundRoute,
   );

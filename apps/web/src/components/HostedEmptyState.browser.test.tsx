@@ -12,30 +12,18 @@ import { render } from "../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 
 const {
-  mockUseAuth,
-  mockUseOrganizationList,
-  mockSetActiveOrg,
+  mockUsePlanaAuth,
   mockSignOut,
-  mockOpenAuthPrompt,
+  mockOpenSignIn,
   mockHasCloudPublicConfig,
   mockIsLocalEnvironmentDisabled,
   mockIsManualPairingAllowed,
   mockRetrySandbox,
   mockRefreshDiscovery,
 } = vi.hoisted(() => ({
-  mockUseAuth: vi.fn<() => { isLoaded: boolean; isSignedIn: boolean; orgId?: string | null }>(),
-  mockUseOrganizationList: vi.fn<
-    () => {
-      isLoaded: boolean;
-      userMemberships: {
-        data?: ReadonlyArray<{ organization: { id: string; name: string } }>;
-      };
-      setActive: (input: { organization: string }) => Promise<void>;
-    }
-  >(),
-  mockSetActiveOrg: vi.fn<(input: { organization: string }) => Promise<void>>(),
-  mockSignOut: vi.fn<(options?: { redirectUrl?: string }) => Promise<void>>(),
-  mockOpenAuthPrompt: vi.fn<() => void>(),
+  mockUsePlanaAuth: vi.fn<() => { isLoaded: boolean; isSignedIn: boolean; orgId: string | null }>(),
+  mockSignOut: vi.fn<() => Promise<void>>(),
+  mockOpenSignIn: vi.fn<() => void>(),
   mockHasCloudPublicConfig: vi.fn<() => boolean>(),
   mockIsLocalEnvironmentDisabled: vi.fn<() => boolean>(),
   mockIsManualPairingAllowed: vi.fn<() => boolean>(),
@@ -50,19 +38,14 @@ const discoveryStateAtom = Atom.make<Discovery.RelayEnvironmentDiscoveryState>(
   Discovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
 );
 
-vi.mock("@clerk/react", () => ({
-  useAuth: () => mockUseAuth(),
-  useClerk: () => ({ signOut: mockSignOut }),
-  useOrganizationList: () => mockUseOrganizationList(),
+vi.mock("../auth/planaAuthClient", () => ({
+  usePlanaAuth: () => mockUsePlanaAuth(),
+  signOutOfPlana: () => mockSignOut(),
 }));
 
-vi.mock("./clerk/useT3ConnectAuthPrompt", () => ({
-  useT3ConnectAuthPrompt: () => ({ openAuthPrompt: mockOpenAuthPrompt }),
-}));
-
-vi.mock("./clerk/clerkLoadFailure", () => ({
-  useClerkLoadFailed: () => false,
-  retryClerkLoad: vi.fn(),
+vi.mock("../auth/signInRedirect", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/signInRedirect")>()),
+  openSignIn: () => mockOpenSignIn(),
 }));
 
 vi.mock("~/cloud/publicConfig", async (importOriginal) => ({
@@ -120,13 +103,7 @@ function HostedEmptyStateHarness() {
 
 function resetHostedEmptyStateMocks() {
   vi.clearAllMocks();
-  mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: false, orgId: null });
-  mockSetActiveOrg.mockResolvedValue(undefined);
-  mockUseOrganizationList.mockReturnValue({
-    isLoaded: true,
-    userMemberships: { data: [] },
-    setActive: mockSetActiveOrg,
-  });
+  mockUsePlanaAuth.mockReturnValue({ isLoaded: true, isSignedIn: false, orgId: null });
   mockSignOut.mockResolvedValue(undefined);
   mockHasCloudPublicConfig.mockReturnValue(true);
   mockIsLocalEnvironmentDisabled.mockReturnValue(false);
@@ -146,12 +123,12 @@ describe("HostedEmptyState", () => {
     await expect.element(page.getByText("t3 pair")).not.toBeInTheDocument();
 
     await page.getByRole("button", { name: "Sign in" }).click();
-    expect(mockOpenAuthPrompt).toHaveBeenCalledTimes(1);
+    expect(mockOpenSignIn).toHaveBeenCalledTimes(1);
   });
 
   it("shows waking workspace card while sandbox ensure is starting", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
+    mockUsePlanaAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org-acme" });
     appAtomRegistry.set(sandboxStateAtom, {
       _tag: "provisioning",
       environmentId: EnvironmentId.make("sandbox-1"),
@@ -165,7 +142,7 @@ describe("HostedEmptyState", () => {
 
   it("shows opening workspace card when sandbox is registered", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
+    mockUsePlanaAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org-acme" });
     appAtomRegistry.set(sandboxStateAtom, {
       _tag: "registered",
       environmentId: EnvironmentId.make("sandbox-1"),
@@ -178,7 +155,7 @@ describe("HostedEmptyState", () => {
 
   it("shows failed card with working Retry button when sandbox ensure fails", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
+    mockUsePlanaAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org-acme" });
     appAtomRegistry.set(sandboxStateAtom, {
       _tag: "failed",
       error: new ConnectionTransientError({
@@ -196,7 +173,7 @@ describe("HostedEmptyState", () => {
 
   it("shows unavailable card with working Retry button when relay disables sandboxes", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
+    mockUsePlanaAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org-acme" });
     appAtomRegistry.set(sandboxStateAtom, { _tag: "unavailable" });
 
     await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
@@ -210,7 +187,7 @@ describe("HostedEmptyState", () => {
 
   it("shows discovery error card with working Retry button when relay discovery fails", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
+    mockUsePlanaAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org-acme" });
     appAtomRegistry.set(discoveryStateAtom, {
       ...Discovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
       error: Option.some(
@@ -230,7 +207,7 @@ describe("HostedEmptyState", () => {
 
   it("shows waiting for organization invite when signed in with zero organizations", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: null });
+    mockUsePlanaAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: null });
     appAtomRegistry.set(sandboxStateAtom, {
       _tag: "provisioning",
       environmentId: EnvironmentId.make("sandbox-1"),
@@ -242,22 +219,6 @@ describe("HostedEmptyState", () => {
     await expect.element(page.getByText("Waking your workspace…")).not.toBeInTheDocument();
     await page.getByRole("button", { name: "Sign out" }).click();
     expect(mockSignOut).toHaveBeenCalledTimes(1);
-  });
-
-  it("prompts to select an organization when signed in with memberships but no active org", async () => {
-    resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: null });
-    mockUseOrganizationList.mockReturnValue({
-      isLoaded: true,
-      userMemberships: { data: [{ organization: { id: "org_acme", name: "Acme" } }] },
-      setActive: mockSetActiveOrg,
-    });
-
-    await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
-
-    await expect.element(page.getByText("Select your organization")).toBeVisible();
-    await page.getByRole("button", { name: "Acme" }).click();
-    expect(mockSetActiveOrg).toHaveBeenCalledWith({ organization: "org_acme" });
   });
 
   it("fails loudly when cloud config is unavailable and never falls back to t3 pair", async () => {
@@ -272,7 +233,7 @@ describe("HostedEmptyState", () => {
 
   it("signs out when clicking Sign out while signed in", async () => {
     resetHostedEmptyStateMocks();
-    mockUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org_acme" });
+    mockUsePlanaAuth.mockReturnValue({ isLoaded: true, isSignedIn: true, orgId: "org-acme" });
 
     await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
 

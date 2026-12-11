@@ -1,12 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-  type ComponentType,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import {
   ArchiveIcon,
   Building2Icon,
@@ -39,6 +31,7 @@ import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
+import { isPlanaAuthConfigured } from "../../auth/planaAuthConfig";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -70,6 +63,7 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { PlanaSidebarAccount } from "../auth/PlanaSidebarAccount";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { useManagedPolicyEditor } from "./managedPolicyEdit";
 
@@ -84,17 +78,6 @@ const SnapShotIcon = createLucideIcon("snap-shot", [
   ["rect", { width: "10", height: "8", x: "7", y: "8", rx: "2", key: "window" }],
   ["circle", { cx: "12", cy: "12", r: "1.5", key: "lens" }],
 ]);
-
-const T3ConnectSidebarSignIn = lazy(() =>
-  import("../clerk/T3ConnectSidebarSignIn").then((module) => ({
-    default: module.T3ConnectSidebarSignIn,
-  })),
-);
-const T3ConnectSidebarAvatar = lazy(() =>
-  import("../clerk/T3ConnectSidebarSignIn").then((module) => ({
-    default: module.T3ConnectSidebarAvatar,
-  })),
-);
 
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
@@ -156,6 +139,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const { settingsSectionVisible } = usePrimaryUiSurfaces();
   const policyEditing = useManagedPolicyEditor() !== null;
+  const planaAuthConfigured = isPlanaAuthConfigured();
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(
@@ -166,7 +150,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       ...group,
       paths: group.paths.filter(
         (path) =>
-          policyEditing || (settingsSectionVisible(path) && path !== "/settings/organization"),
+          policyEditing ||
+          (settingsSectionVisible(path) &&
+            (path !== "/settings/organization" || planaAuthConfigured)),
       ),
     }))
     .filter((group) => group.paths.length > 0);
@@ -483,12 +469,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter className="max-md:hidden">
-        <Suspense fallback={null}>
-          <T3ConnectSidebarSignIn />
-        </Suspense>
-        <Suspense fallback={null}>
-          <T3ConnectSidebarAvatar />
-        </Suspense>
+        <PlanaSidebarAccount />
       </SidebarFooter>
     </nav>
   );

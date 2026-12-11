@@ -19,9 +19,6 @@ import { PlanaSandboxImage } from "./sandboxImage.ts";
 
 /** Set in a new sandbox's env when set here. Values are never logged. */
 const SANDBOX_ENV_NAMES = [
-  "T3CODE_CLERK_PUBLISHABLE_KEY",
-  "T3CODE_CLERK_JWT_TEMPLATE",
-  "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
   "T3CODE_HOSTED_APP_URL",
   // The sandbox runs as root; Claude Code allows full-access mode there only with this set.
   "IS_SANDBOX",

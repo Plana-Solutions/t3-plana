@@ -178,9 +178,9 @@ directory with `vp test run <file>`.
   `apps/server/src/background/KeepAwake.test.ts` ("uses relay keep-awake for provisioned sandboxes
   and OS inhibitor only for local hosts").
 - **A new account's sandbox is made and linked per organization.** Where the relay runs sandboxes,
-  Clerk's `user.created` webhook queues an ensure only when the user already has an organization
-  membership (otherwise on-demand ensure runs after invite acceptance); on-demand ensure resolves
-  `orgId` from the verified Clerk JWT and rejects tokens without one. Sandboxes fetch policy live
+  the policy Worker's signed `user.created` event (`/v1/webhooks/plana`) queues an ensure when an
+  invite adds someone to an organization; on-demand ensure resolves `orgId` from the verified Plana
+  token and rejects tokens without one. Sandboxes fetch policy live
   through the relay's host-authenticated `GET /v1/host/policy` (`RelayPolicyProxy` resolves
   `userId -> orgId`, mints an HMAC-signed read token, and proxies to `PlanaPolicyApi` with
   `ETag`/`304`, injecting `PLANA_ENVIRONMENT_THEME`, AI Gateway pins, and locked Executor MCP),
@@ -248,7 +248,7 @@ directory with `vp test run <file>`.
   `packages/sandbox-core/src/bootstrap/sandboxBlueprint.test.ts` ("bakes in the cloudflared
   release the server pins"), `packages/shared/src/relayClient.test.ts`.
 - **Only an organization's admins manage it.** Settings' company policy edit mode sends the
-  signed-in admin's Clerk token for the organization it edits, made active first. The policy service takes the
+  signed-in admin's Plana token, whose `org_id` is their one organization. The policy service takes the
   organization from the token and refuses members and other organizations. Policy edit mode manages
   `sidebarRowLayout` through its Settings row, renders the unmanageable font-size half of
   `Interface font` inert, and reports clear errors on 412/403/500 save failures.
@@ -260,10 +260,13 @@ directory with `vp test run <file>`.
   policy saves"),
   `apps/web/src/components/settings/TypographySettings.browser.test.tsx` ("renders the interface
   font size half inert in policy edit mode while keeping family editable"),
-  `infra/plana/src/clerkAuth.test.ts`.
+  `infra/plana/src/auth/planaAuth.test.ts`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
   folders. `node scripts/release-smoke.ts` from the repo root.
+- **Depot CI mirrors upstream `.github/` CI without drift.** Upstream `.github/workflows/{ci,agent-context-budget}.yml`
+  and `.github/actions/{ci-changes,setup-apt-mirrors,setup-ci-deps}/action.yml` stay mirrored into
+  `.depot/` with Depot runner/cache/graft deltas intact. `scripts/depot-ci-parity.test.ts`.
 - **Executor backups are object-locked and freshness-monitored.** The `executor-backups` R2 bucket
   carries a 30-day `Age` object lock rule so a compromised upload token cannot delete or overwrite
   recent backups, and a scheduled Cloudflare Worker (`ExecutorBackupMonitor`) alerts via
@@ -326,15 +329,21 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
 - **Keep awake.** Upstream's server keep-awake service, which holds a sleep inhibitor while runs
   are active. The fork holds a relay keep-awake call next to it, served by a route in the relay
   HTTP API's environment group and by the wake client.
-- **Clerk sign-in.** The web's cloud public config, the Clerk sign-in prompt and the relay
-  token options. Editing the company policy signs in through them.
+- **Plana sign-in.** The web replaces upstream's Clerk sign-in, account pages and relay token
+  source with BetterAuth (`apps/web/src/auth`); the relay verifies Plana tokens in place of Clerk
+  client bearer tokens. Upstream changes to Clerk code in the web app or the relay's client auth
+  need porting by hand.
 - **Company policy edit mode.** Upstream's Settings layout, its row component and the scoped
   settings hook. The fork lets an admin switch Settings into editing the organization's policy,
   where each manageable row gets Default and Lock controls.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
   strings next to upstream's.
+- **Depot CI & deploys.** `.depot/workflows/{ci,agent-context-budget}.yml` and `.depot/actions/*`
+  mirror upstream `.github/` CI for Depot runners; `.depot/workflows/{deploy,deploy-web,alchemy-plan}.yml`
+  replace upstream's `deploy-relay.yml` and `release.yml` web deploy steps for Plana's 4 Alchemy
+  stacks and Cloudflare web Worker.
 - **Terms.** Plana's domain terms are in the Terms section of
-  `docs/operations/06_plana-clerk.md`. Upstream's glossary stays unchanged.
+  `docs/operations/06_plana-auth.md`. Upstream's glossary stays unchanged.
 
 ## Anchors
 
@@ -342,6 +351,10 @@ The variant is the whole fork: the diff from upstream at `verified` to this chec
 (`@worktree` against `@verified`). Every hunk of that diff is an anchor. There are about 1,280,
 in about 250 files. Most are in `apps/web`, then `apps/server`, `infra/relay` and
 `packages/client-runtime`. Files that exist only in the fork can't miss.
+
+Fork-only `.depot/` mirrors of `.github/` workflows and actions can't produce anchor misses either,
+so `scripts/depot-ci-parity.test.ts` pins upstream `.github/` hashes and asserts required Depot
+deltas.
 
 Some fork lists match upstream ids as plain strings: `COMMAND_PALETTE_SURFACES` in
 `apps/web/src/components/CommandPalette.logic.ts` and `KEYBINDING_SURFACE_PREFIXES` in

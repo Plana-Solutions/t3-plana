@@ -123,10 +123,13 @@ function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicCo
       "VITE_CLERK_CLI_OAUTH_CLIENT_ID",
     ),
     relayUrl: firstNonEmpty(sources, "T3CODE_RELAY_URL", "VITE_T3CODE_RELAY_URL"),
-    // BetterAuth serves the web client from the origin the policy worker is configured with.
+    // Hosted builds serve BetterAuth from the policy worker's origin. Local dev keeps its
+    // single-origin proxy, so a localhost PLANA_AUTH_BASE_URL never lands in its bundle.
     planaAuthUrl:
       firstNonEmpty(sources, "VITE_PLANA_AUTH_URL") ??
-      firstNonEmpty(sources, "PLANA_AUTH_BASE_URL"),
+      (firstNonEmpty(sources, "VITE_HOSTED_APP_CHANNEL")
+        ? firstNonEmpty(sources, "PLANA_AUTH_BASE_URL")
+        : undefined),
     mobileOtlpTracesUrl: firstNonEmpty(
       sources,
       "T3CODE_MOBILE_OTLP_TRACES_URL",

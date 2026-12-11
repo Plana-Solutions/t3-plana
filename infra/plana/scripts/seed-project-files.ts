@@ -2,7 +2,7 @@
 // Uploads local files and folders to a Plana project's `files/` in R2, keeping each folder's
 // relative paths. Re-runs overwrite the same keys with the same bytes.
 //   infisical run --env=dev --path=/sandbox-wake -- node infra/plana/scripts/seed-project-files.ts \
-//     --org <orgId> --project helgafjall --bucket <PlanaProjectFiles bucket> "Genova - Piloter" a.pdf
+//     --org <orgId> --project case-1 --bucket <PlanaProjectFiles bucket> "Genova - Piloter" a.pdf
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectSlug } from "@t3tools/contracts/sandbox";
@@ -57,6 +57,26 @@ export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function*
   return files.toSorted((a, b) => a.relativePath.localeCompare(b.relativePath));
 });
 
+const contentTypes: Readonly<Record<string, string>> = {
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".json": "application/json",
+  ".csv": "text/csv; charset=utf-8",
+};
+
+/** R2 replays the stored type on presigned GETs, so PDFs and images open inline in a browser. */
+export const contentTypeFor = (relativePath: string): string => {
+  const dot = relativePath.lastIndexOf(".");
+  const extension = dot === -1 ? "" : relativePath.slice(dot).toLowerCase();
+  return contentTypes[extension] ?? "application/octet-stream";
+};
+
 export interface SeedTarget {
   readonly orgId: string;
   readonly slug: ProjectSlug;
@@ -80,7 +100,10 @@ export const seedProjectFiles = Effect.fn("SeedProjectFiles.seed")(function* (
       ).pipe(
         HttpClientRequest.bearerToken(Redacted.value(target.apiToken)),
         HttpClientRequest.setHeader("cf-r2-jurisdiction", "eu"),
-        HttpClientRequest.bodyUint8Array(yield* fs.readFile(file.path), "application/octet-stream"),
+        HttpClientRequest.bodyUint8Array(
+          yield* fs.readFile(file.path),
+          contentTypeFor(file.relativePath),
+        ),
         client.execute,
       );
       if (response.status < 200 || response.status >= 300) {

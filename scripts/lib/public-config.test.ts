@@ -52,9 +52,19 @@ describe("loadRepoEnv", () => {
     });
   });
 
-  it("points the web client at PLANA_AUTH_BASE_URL unless VITE_PLANA_AUTH_URL is set anywhere", () => {
+  it("ignores PLANA_AUTH_BASE_URL outside hosted builds", () => {
     const repoRoot = makeTemporaryDirectory();
-    const baseEnv = { PLANA_AUTH_BASE_URL: "https://auth.example.test" };
+    const baseEnv = { PLANA_AUTH_BASE_URL: "http://localhost:8787" };
+
+    expect(loadRepoEnv({ baseEnv, repoRoot }).VITE_PLANA_AUTH_URL).toBeUndefined();
+  });
+
+  it("points hosted builds at PLANA_AUTH_BASE_URL unless VITE_PLANA_AUTH_URL is set anywhere", () => {
+    const repoRoot = makeTemporaryDirectory();
+    const baseEnv = {
+      PLANA_AUTH_BASE_URL: "https://auth.example.test",
+      VITE_HOSTED_APP_CHANNEL: "latest",
+    };
 
     expect(loadRepoEnv({ baseEnv, repoRoot }).VITE_PLANA_AUTH_URL).toBe(
       "https://auth.example.test",

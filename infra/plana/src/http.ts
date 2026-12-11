@@ -427,6 +427,7 @@ const layerProjectFilesRoutes = (auth: PolicyHttpAuthConfig) =>
       auth.resolveUserOrgRole,
       (orgId) => ({ prefix: orgProjectsPrefix(orgId), scope: "object-read-only" }),
     ),
+    // Any member of the org may write any of its projects' `outputs/`; `files/` stays read-only.
     projectFilesCredentialsRoute(
       "/v1/project-files/:slug/outputs/r2-credentials",
       auth.projectFiles,

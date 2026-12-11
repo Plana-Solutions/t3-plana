@@ -706,7 +706,7 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
     input.worktreeHome !== undefined &&
     input.mode !== "dev:web" &&
     (yield* exists(
-      path.join(path.dirname(input.worktreeHome), ".local", "executor", "seed-state.json"),
+      path.join(path.dirname(input.worktreeHome), ".local", "executor", "service.json"),
     ))
   ) {
     yield* runRepoScript("scripts/setup-executor.ts", ["--start-only"], input.env);

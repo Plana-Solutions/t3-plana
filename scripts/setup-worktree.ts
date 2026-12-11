@@ -28,15 +28,12 @@ process.on("exit", (code) => {
   NodeFS.rmSync(runningMarker, { force: true });
 });
 // A cancelled setup must still leave a marker, or agents would wait forever.
-// During install, the signal goes on to the installer and setup exits when the
-// install output closes. Any child the shell leaves behind holds that output
-// open, so no marker appears while `vp i` can still write node_modules.
 let cancelSignal: NodeJS.Signals | undefined;
-let activeInstall: NodeChildProcess.ChildProcess | undefined;
+let activeChild: NodeChildProcess.ChildProcess | undefined;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
     cancelSignal = signal;
-    if (activeInstall) activeInstall.kill(signal);
+    if (activeChild) activeChild.kill(signal === "SIGHUP" ? "SIGTERM" : signal);
     else process.exit(1);
   });
 }
@@ -54,7 +51,7 @@ const install = NodeChildProcess.spawn("vp i --frozen-lockfile -- --yes", {
   shell: true,
   stdio: ["ignore", "pipe", "pipe"],
 });
-activeInstall = install;
+activeChild = install;
 let installOutput = "";
 for (const [source, target] of [
   [install.stdout, process.stdout],
@@ -67,7 +64,7 @@ for (const [source, target] of [
   });
 }
 const installStatus = await new Promise<number | null>((resolve) => install.on("close", resolve));
-activeInstall = undefined;
+activeChild = undefined;
 if (installStatus !== 0 || cancelSignal) {
   failureDetail = cancelSignal
     ? `Cancelled by ${cancelSignal}.`
@@ -119,11 +116,11 @@ const setupExecutor = NodeChildProcess.spawn(process.execPath, ["scripts/setup-e
   cwd: worktree,
   stdio: "inherit",
 });
-activeInstall = setupExecutor;
+activeChild = setupExecutor;
 const executorStatus = await new Promise<number | null>((resolve) =>
   setupExecutor.on("close", resolve),
 );
-activeInstall = undefined;
+activeChild = undefined;
 if (executorStatus !== 0 || cancelSignal) {
   failureDetail = cancelSignal ? `Cancelled by ${cancelSignal}.` : "Executor setup failed.";
   process.exit(executorStatus || 1);

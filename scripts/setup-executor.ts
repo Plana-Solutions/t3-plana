@@ -72,7 +72,7 @@ export const setupExecutor = Effect.fn("setup-executor.setupExecutor")(function*
         ...settings.mcpServers,
         executor: {
           ...existing,
-          enabled: true,
+          enabled: existing?.enabled ?? true,
           transport: {
             ...transport,
             type: "http" as const,
@@ -86,7 +86,7 @@ export const setupExecutor = Effect.fn("setup-executor.setupExecutor")(function*
           },
         },
       },
-      mcpAppPages: { hidden: [], ...settings.mcpAppPages, server: "executor" },
+      mcpAppPages: { server: "executor", hidden: [], ...settings.mcpAppPages },
     };
     yield* fs.makeDirectory(dir, { recursive: true });
     const temp = yield* fs.makeTempFileScoped({ directory: dir, prefix: ".settings-" });

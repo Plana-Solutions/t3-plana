@@ -55,7 +55,14 @@ export function resolveCompatibleRuntimeMode(
     supportedRuntimeModes && supportedRuntimeModes.length > 0
       ? runtimeModeOptions.filter((mode) => supportedRuntimeModes.includes(mode))
       : runtimeModeOptions;
-  return { modes, mode: modes.includes(runtimeMode) ? runtimeMode : (modes[0] ?? runtimeMode) };
+  return {
+    modes,
+    mode: modes.includes(runtimeMode)
+      ? runtimeMode
+      : modes.includes("approval-required")
+        ? ("approval-required" as const)
+        : runtimeMode,
+  };
 }
 
 /**

@@ -22,6 +22,7 @@ import { fxClient } from "@t3tools/provider-fx/client";
 import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
+import { openClawClient } from "@t3tools/provider-openclaw/client";
 import { piClient } from "@t3tools/provider-pi/client";
 import {
   readSecretFieldValues,
@@ -42,6 +43,7 @@ const providerSecretFields = new Map([
     kiroClient,
     museClient,
     openCodeClient,
+    openClawClient,
     piClient,
     acpRegistryClient,
   ].map(
@@ -306,6 +308,7 @@ const destination = (url: unknown) => {
 
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
+  [openClawClient.driverKind, ["token", "gatewayUrl"]],
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
 ]);
 

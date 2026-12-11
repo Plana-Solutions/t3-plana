@@ -14,13 +14,15 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   Building2Icon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   FileIcon,
   FolderIcon,
   LayoutDashboardIcon,
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -31,6 +33,7 @@ import {
   SidebarMenuItem,
 } from "../components/ui/sidebar";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { ManageAppsButton } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
 import { mcpAppPages } from "../mcpAppPages/state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -42,6 +45,7 @@ import { useEnvironmentScope } from "../state/session";
 import {
   caseDisplayKey,
   caseIssueKey,
+  decodeProjectCase,
   decodeProjectCases,
   decodeProjectFiles,
   decodeProperties,
@@ -61,11 +65,16 @@ const NO_SETTINGS = Atom.make<ServerSettings | null>(null).pipe(
 );
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
 const LOOSE_CHAT_LIMIT = 20;
+const CLOSED_PROJECT_LIMIT = 50;
 
 interface PlanaSidebarTarget {
   readonly environmentId: EnvironmentId;
   readonly app: PropertyApp;
   readonly otherApps: ReadonlyArray<McpAppPagesApp>;
+  /** Every app of the pages server, hidden ones included, for the Manage apps switches. */
+  readonly apps: ReadonlyArray<McpAppPagesApp>;
+  readonly hidden: ReadonlyArray<string>;
+  readonly server: string;
   /** The T3 project chats run in. Customers never see it. */
   readonly projectRef: ScopedProjectRef;
 }
@@ -99,6 +108,9 @@ export function usePlanaSidebar(
     environmentId,
     app,
     otherApps: shown.filter((other) => other.id !== app.id),
+    apps: pages.apps,
+    hidden,
+    server: pages.server,
     projectRef: scopeProjectRef(environmentId, projectId),
   };
 }
@@ -194,11 +206,17 @@ function ActionRow(props: {
   readonly icon: ReactNode;
   readonly label: string;
   readonly disabled?: boolean;
+  readonly expanded?: boolean;
   readonly onClick: () => void;
 }) {
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton size="sm" disabled={props.disabled} onClick={props.onClick}>
+      <SidebarMenuButton
+        size="sm"
+        disabled={props.disabled}
+        aria-expanded={props.expanded}
+        onClick={props.onClick}
+      >
         {props.icon}
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{props.label}</span>
       </SidebarMenuButton>
@@ -207,27 +225,70 @@ function ActionRow(props: {
 }
 
 function AppsSection(props: {
-  readonly environmentId: EnvironmentId;
-  readonly apps: ReadonlyArray<McpAppPagesApp>;
+  readonly target: PlanaSidebarTarget;
   readonly onNavigate: () => void;
 }) {
-  const pages = props.apps.flatMap((app) => app.pages.filter((page) => page.sidebar));
-  if (pages.length === 0) return null;
+  const { environmentId } = props.target;
+  const matchRoute = useMatchRoute();
+  const openRow = useSearch({ strict: false }).row ?? null;
+  const isRowOpen = (pageTool: string, rowId: string) =>
+    openRow === rowId &&
+    matchRoute({ to: "/$environmentId/pages/$pageTool", params: { environmentId, pageTool } }) !==
+      false;
   return (
     <SidebarGroup>
-      <SectionLabel>
+      <SectionLabel
+        action={
+          <ManageAppsButton
+            environmentId={environmentId}
+            server={props.target.server}
+            apps={props.target.apps}
+            hidden={props.target.hidden}
+          />
+        }
+      >
         <T>Apps</T>
       </SectionLabel>
       <SidebarMenu>
-        {pages.map((page) => (
-          <PageRow
-            key={page.pageTool}
-            environmentId={props.environmentId}
-            pageTool={page.pageTool}
-            icon={<AppWindowIcon className="size-4" />}
-            label={formatAppPageTitle(page.title, page.pageTool)}
-            onClick={props.onNavigate}
-          />
+        {props.target.otherApps.map((app) => (
+          <Fragment key={app.id}>
+            {app.pages
+              .filter((page) => page.sidebar)
+              .map((page) => (
+                <PageRow
+                  key={page.pageTool}
+                  environmentId={environmentId}
+                  pageTool={page.pageTool}
+                  icon={<AppWindowIcon className="size-4" />}
+                  label={formatAppPageTitle(page.title, page.pageTool)}
+                  onClick={props.onNavigate}
+                />
+              ))}
+            {app.rows.map((row) => (
+              <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
+                <SidebarMenuButton
+                  size="sm"
+                  isActive={isRowOpen(row.pageTool, row.id)}
+                  render={
+                    <Link
+                      to="/$environmentId/pages/$pageTool"
+                      params={{ environmentId, pageTool: row.pageTool }}
+                      search={{ row: row.id }}
+                      onClick={props.onNavigate}
+                    />
+                  }
+                >
+                  <AppWindowIcon className="size-4" />
+                  <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                  {row.subtitle === undefined ? null : (
+                    <span className="shrink-0 truncate text-muted-foreground text-xs">
+                      {row.subtitle}
+                    </span>
+                  )}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
+          </Fragment>
         ))}
       </SidebarMenu>
     </SidebarGroup>
@@ -247,6 +308,72 @@ function useAppItems<A>(
   };
 }
 
+function ProjectRow(props: {
+  readonly project: ProjectCase;
+  readonly onOpen: (project: ProjectCase) => void;
+}) {
+  const { project } = props;
+  const gt = useGT();
+  const count = project.properties?.length ?? 0;
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton size="sm" onClick={() => props.onOpen(project)}>
+        <FolderIcon className="size-4" />
+        <span className="min-w-0 flex-1 truncate">{project.title}</span>
+        <span aria-hidden className="shrink-0 text-muted-foreground text-xs">
+          {count}
+        </span>
+        <span className="sr-only">
+          {gt`${plural(
+            { count },
+            {
+              one: part`${{ count }} property`,
+              other: part`${{ count }} properties`,
+            },
+          )}`}
+        </span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
+/** Asked for only once opened, so the root view costs one list call. */
+function ClosedProjects(props: {
+  readonly target: PlanaSidebarTarget;
+  readonly onOpen: (project: ProjectCase) => void;
+}) {
+  const closed = useAppItems(
+    props.target,
+    `${props.target.app.id}.cases.list`,
+    { state: "closed", limit: CLOSED_PROJECT_LIMIT },
+    decodeProjectCases,
+  );
+  return (
+    <>
+      {closed.items.map((project) => (
+        <ProjectRow key={project.key} project={project} onOpen={props.onOpen} />
+      ))}
+      {closed.items.length === 0 && !closed.loading ? (
+        <EmptyRow>
+          <T>No closed projects.</T>
+        </EmptyRow>
+      ) : null}
+    </>
+  );
+}
+
+/** A chat in no project. The handler may reuse a draft opened in a project, so its case is dropped. */
+export async function startLooseChat(
+  handleNewThread: ReturnType<typeof useNewThreadHandler>,
+  target: PlanaSidebarTarget,
+  options?: Parameters<ReturnType<typeof useNewThreadHandler>>[1],
+) {
+  const started = await handleNewThread(target.projectRef, options);
+  if (started !== null) {
+    caseLinks.clear(appAtomRegistry, scopeThreadRef(target.environmentId, started.threadId));
+  }
+}
+
 function RootView(props: {
   readonly target: PlanaSidebarTarget;
   readonly cases: ReadonlyArray<ProjectCase>;
@@ -261,6 +388,7 @@ function RootView(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
   const chats = looseChats(useQuietThreadShells(), environmentId).slice(0, LOOSE_CHAT_LIMIT);
+  const [showClosed, setShowClosed] = useState(false);
 
   const openProject = (project: ProjectCase) => {
     appAtomRegistry.set(planaSidebarView, openProjectView(project));
@@ -273,7 +401,7 @@ function RootView(props: {
   };
   const newProject = () => {
     props.onNavigate();
-    void handleNewThread(target.projectRef, { prompt: gt`New project: ` });
+    void startLooseChat(handleNewThread, target, { prompt: gt`New project: ` });
   };
 
   return (
@@ -296,30 +424,26 @@ function RootView(props: {
         </SectionLabel>
         <SidebarMenu>
           {props.cases.map((project) => (
-            <SidebarMenuItem key={project.key}>
-              <SidebarMenuButton size="sm" onClick={() => openProject(project)}>
-                <FolderIcon className="size-4" />
-                <span className="min-w-0 flex-1 truncate">{project.title}</span>
-                <span aria-hidden className="shrink-0 text-muted-foreground text-xs">
-                  {project.properties?.length ?? 0}
-                </span>
-                <span className="sr-only">
-                  {gt`${plural(
-                    { count: project.properties?.length ?? 0 },
-                    {
-                      one: part`${{ count: project.properties?.length ?? 0 }} property`,
-                      other: part`${{ count: project.properties?.length ?? 0 }} properties`,
-                    },
-                  )}`}
-                </span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            <ProjectRow key={project.key} project={project} onOpen={openProject} />
           ))}
           {props.cases.length === 0 && !props.casesLoading ? (
             <EmptyRow>
               <T>No open projects.</T>
             </EmptyRow>
           ) : null}
+          <ActionRow
+            icon={
+              showClosed ? (
+                <ChevronDownIcon className="size-4" />
+              ) : (
+                <ChevronRightIcon className="size-4" />
+              )
+            }
+            label={gt({ context: "projects that are closed" })`Closed`}
+            expanded={showClosed}
+            onClick={() => setShowClosed(!showClosed)}
+          />
+          {showClosed ? <ClosedProjects target={target} onOpen={openProject} /> : null}
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>
@@ -346,11 +470,7 @@ function RootView(props: {
           ) : null}
         </SidebarMenu>
       </SidebarGroup>
-      <AppsSection
-        environmentId={environmentId}
-        apps={target.otherApps}
-        onNavigate={props.onNavigate}
-      />
+      <AppsSection target={target} onNavigate={props.onNavigate} />
       <SidebarGroup>
         <SectionLabel>
           <T>Chats</T>
@@ -567,12 +687,32 @@ function ProjectView(props: {
           </SidebarMenu>
         </SidebarGroup>
       )}
-      <AppsSection
-        environmentId={environmentId}
-        apps={target.otherApps}
-        onNavigate={props.onNavigate}
-      />
+      <AppsSection target={target} onNavigate={props.onNavigate} />
     </>
+  );
+}
+
+/** A project gone from the open list, closed or past its limit, read on its own. */
+function ClosedProjectView(props: {
+  readonly target: PlanaSidebarTarget;
+  readonly caseKey: string;
+  readonly title: string;
+  readonly onNavigate: () => void;
+}) {
+  const found = useAppItems(
+    props.target,
+    `${props.target.app.id}.cases.get`,
+    { key: props.caseKey },
+    decodeProjectCase,
+  );
+  return (
+    <ProjectView
+      target={props.target}
+      caseKey={props.caseKey}
+      title={props.title}
+      project={found.items[0]}
+      onNavigate={props.onNavigate}
+    />
   );
 }
 
@@ -592,12 +732,20 @@ export function PlanaProjectSidebar(props: {
     decodeProjectCases,
   );
   if (view._tag === "project") {
-    return (
+    const open = cases.items.find((project) => project.key === view.caseKey);
+    return open === undefined && !cases.loading ? (
+      <ClosedProjectView
+        target={target}
+        caseKey={view.caseKey}
+        title={view.title}
+        onNavigate={props.onNavigate}
+      />
+    ) : (
       <ProjectView
         target={target}
         caseKey={view.caseKey}
         title={view.title}
-        project={cases.items.find((project) => project.key === view.caseKey)}
+        project={open}
         onNavigate={props.onNavigate}
       />
     );

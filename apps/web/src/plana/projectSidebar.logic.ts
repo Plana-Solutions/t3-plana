@@ -67,6 +67,10 @@ const decodeItems = <A>(item: Schema.Codec<A, unknown>) => {
 };
 
 export const decodeProjectCases = decodeItems(ProjectCase);
+const decodeOneCase = Schema.decodeUnknownOption(ProjectCase);
+/** `cases.get` answers with the case itself, read as a list so it decodes like `cases.list`. */
+export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCase> =>
+  Option.toArray(decodeOneCase(structured));
 export const decodeProperties = decodeItems(Property);
 
 /** Customer uploads live under `files/`, agent deliverables under `outputs/`. */

@@ -87,25 +87,40 @@ export function createCaseLinkAtoms(options: {
     change: (current: StoredCaseLinks) => StoredCaseLinks,
   ) => registry.set(pending, change(registry.get(pending)));
 
+  /** Drops the case a draft would have joined, so a draft reused outside its project starts loose. */
+  const clear = (registry: AtomRegistry.AtomRegistry, threadRef: ScopedThreadRef) => {
+    const id = scopedThreadKey(threadRef);
+    const current = registry.get(pending);
+    if (current.some((entry) => linkId(entry.link) === id)) {
+      registry.set(
+        pending,
+        current.filter((entry) => linkId(entry.link) !== id),
+      );
+    }
+  };
+
   // A draft becomes a thread on its first send, so the link waits for the thread's shell.
   const linkWhenCreated = Atom.family((encoded: string) =>
     Atom.make((get) => {
       const link = JSON.parse(encoded) as PendingCaseLink;
-      let sent = false;
+      let inFlight = false;
       get.subscribe(
         options.threadShellAtom(link.threadRef),
         (shell) => {
-          if (sent || shell === null) return;
-          sent = true;
-          const done = () =>
-            update(get.registry, (current) =>
-              current.filter((entry) => linkId(entry.link) !== linkId(link)),
-            );
+          const stillPending = get.registry
+            .get(pending)
+            .some((entry) => JSON.stringify(entry.link) === encoded);
+          if (inFlight || shell === null || !stillPending) return;
           if ((shell.issues ?? []).some((existing) => threadIssueKeysEqual(existing, link.key))) {
-            done();
+            clear(get.registry, link.threadRef);
             return;
           }
-          void options.linkCase(get.registry, link).then(done);
+          inFlight = true;
+          // A failed link stays pending; the thread's next shell update tries again.
+          void options.linkCase(get.registry, link).then((result) => {
+            inFlight = false;
+            if (result._tag === "Success") clear(get.registry, link.threadRef);
+          });
         },
         { immediate: true },
       );
@@ -125,7 +140,7 @@ export function createCaseLinkAtoms(options: {
       { link, requestedAt: now() },
     ]);
 
-  return { pending, watcher, request };
+  return { pending, watcher, request, clear };
 }
 
 const linkIssue = threadEnvironment.linkIssue;

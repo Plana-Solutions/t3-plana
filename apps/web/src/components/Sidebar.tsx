@@ -272,7 +272,7 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
-import { PlanaProjectSidebar, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
+import { PlanaProjectSidebar, startLooseChat, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -3530,7 +3530,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ? handleNewThreadClick
                   : () => {
                       if (isMobile) setOpenMobile(false);
-                      void handleNewThread(plana.projectRef);
+                      void startLooseChat(handleNewThread, plana);
                     }
               }
               newThreadDisabled={projects.length === 0}

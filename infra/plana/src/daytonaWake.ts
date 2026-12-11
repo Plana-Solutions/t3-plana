@@ -165,8 +165,9 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
         projectFilesInput = {
           url: new URL(credentialsUrl).origin,
           token: yield* signProjectFilesToken(provisioning.backup.key, {
-            orgId: input.orgId,
             environmentId: input.environmentId,
+            orgId: input.orgId,
+            userId: input.userId,
           }),
         };
       } else {

@@ -62,7 +62,8 @@ export interface PolicyHttpAuthConfig {
   /**
    * Live membership role lookup for `(userId, orgId)`. When provided, Plana JWTs are checked
    * against current membership so a demoted or removed admin loses policy access immediately
-   * instead of keeping admin access until the JWT expires.
+   * instead of keeping admin access until the JWT expires. Project-files tokens are checked the
+   * same way, so a removed member's sandbox stops minting R2 credentials.
    */
   readonly resolveUserOrgRole?:
     | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
@@ -376,6 +377,7 @@ const decodeProjectSlug = Schema.decodeUnknownOption(ProjectSlug);
 const projectFilesCredentialsRoute = (
   path: HttpRouter.PathInput,
   config: PolicyHttpR2Config | undefined,
+  resolveUserOrgRole: PolicyHttpAuthConfig["resolveUserOrgRole"],
   grant: (
     orgId: string,
     params: Readonly<Record<string, string | undefined>>,
@@ -397,6 +399,12 @@ const projectFilesCredentialsRoute = (
       if (identity === undefined) {
         return HttpServerResponse.text("unknown sandbox", { status: 401 });
       }
+      if (
+        resolveUserOrgRole !== undefined &&
+        (yield* resolveUserOrgRole({ userId: identity.userId, orgId: identity.orgId })) === null
+      ) {
+        return HttpServerResponse.text("not a member of this organization", { status: 403 });
+      }
       const { params } = yield* HttpRouter.RouteContext;
       const granted = grant(identity.orgId, params);
       if (granted === undefined) {
@@ -411,15 +419,18 @@ const projectFilesCredentialsRoute = (
     }),
   );
 
-const layerProjectFilesRoutes = (config: PolicyHttpR2Config | undefined) =>
+const layerProjectFilesRoutes = (auth: PolicyHttpAuthConfig) =>
   Layer.mergeAll(
-    projectFilesCredentialsRoute("/v1/project-files/r2-credentials", config, (orgId) => ({
-      prefix: orgProjectsPrefix(orgId),
-      scope: "object-read-only",
-    })),
+    projectFilesCredentialsRoute(
+      "/v1/project-files/r2-credentials",
+      auth.projectFiles,
+      auth.resolveUserOrgRole,
+      (orgId) => ({ prefix: orgProjectsPrefix(orgId), scope: "object-read-only" }),
+    ),
     projectFilesCredentialsRoute(
       "/v1/project-files/:slug/outputs/r2-credentials",
-      config,
+      auth.projectFiles,
+      auth.resolveUserOrgRole,
       (orgId, params) =>
         Option.match(decodeProjectSlug(params.slug), {
           onNone: () => undefined,
@@ -472,7 +483,7 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       Layer.provide([Http.Platform, layerCors]),
     ),
     layerSandboxBackupCredentialsRoute(auth.backup),
-    layerProjectFilesRoutes(auth.projectFiles),
+    layerProjectFilesRoutes(auth),
     layerUserOrganizationsRoute(auth),
     layerNotFoundRoute,
   );

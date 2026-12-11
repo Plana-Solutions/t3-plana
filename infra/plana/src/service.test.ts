@@ -530,39 +530,52 @@ it.effect("returns 503 for /v1/sandbox-backup-credentials when backups are not c
   }),
 );
 
+const projectFilesTokenKey = Redacted.make("backup-hmac-secret");
+const projectFilesToken = signProjectFilesToken(projectFilesTokenKey, {
+  environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
+  orgId: "acme",
+  userId: "user_acme",
+});
+
+const makeProjectFilesClient = Effect.fn(function* (
+  resolveUserOrgRole?: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
+) {
+  const { layer } = makeTestLayer();
+  const { handler } = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      HttpRouter.toWebHandler(
+        PolicyHttp.layer({
+          verifyPlanaToken: makePlanaVerifier({}),
+          resolveUserOrgRole,
+          projectFiles: {
+            tokenKey: projectFilesTokenKey,
+            getParentCredentials: Effect.succeed({
+              endpoint: "https://acct.eu.r2.cloudflarestorage.com",
+              bucketName: "plana-project-files",
+              region: "auto",
+              accessKeyId: "r2-key-id",
+              secretAccessKey: "r2-secret",
+            }),
+          },
+        }).pipe(Layer.provide([layer, HttpServer.layerServices])),
+        { disableLogger: true },
+      ),
+    ),
+    ({ dispose }) => Effect.promise(dispose),
+  );
+  return (path: string, authorization?: string) =>
+    Effect.promise(() =>
+      handler(
+        new Request(`https://policy.plana.local${path}`, {
+          headers: authorization === undefined ? {} : { authorization },
+        }),
+      ),
+    );
+});
+
 it.effect("scopes /v1/project-files credentials to the token's org and project outputs", () =>
   Effect.gen(function* () {
-    const { layer } = makeTestLayer();
-    const tokenKey = Redacted.make("backup-hmac-secret");
-    const { handler } = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        HttpRouter.toWebHandler(
-          PolicyHttp.layer({
-            verifyPlanaToken: makePlanaVerifier({}),
-            projectFiles: {
-              tokenKey,
-              getParentCredentials: Effect.succeed({
-                endpoint: "https://acct.eu.r2.cloudflarestorage.com",
-                bucketName: "plana-project-files",
-                region: "auto",
-                accessKeyId: "r2-key-id",
-                secretAccessKey: "r2-secret",
-              }),
-            },
-          }).pipe(Layer.provide([layer, HttpServer.layerServices])),
-          { disableLogger: true },
-        ),
-      ),
-      ({ dispose }) => Effect.promise(dispose),
-    );
-    const get = (path: string, authorization?: string) =>
-      Effect.promise(() =>
-        handler(
-          new Request(`https://policy.plana.local${path}`, {
-            headers: authorization === undefined ? {} : { authorization },
-          }),
-        ),
-      );
+    const get = yield* makeProjectFilesClient();
     const grantOf = (response: Response) =>
       Effect.promise(async () => {
         const creds = (await response.json()) as Record<string, string>;
@@ -573,10 +586,7 @@ it.effect("scopes /v1/project-files credentials to the token's org and project o
         return { bucket: creds.Bucket, prefix: creds.Prefix, scope: claims.scope, claims };
       });
 
-    const token = yield* signProjectFilesToken(tokenKey, {
-      orgId: "acme",
-      environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
-    });
+    const token = yield* projectFilesToken;
     assert.equal((yield* get("/v1/project-files/r2-credentials")).status, 401);
     assert.equal((yield* get("/v1/project-files/r2-credentials", "Bearer forged")).status, 401);
 
@@ -602,6 +612,35 @@ it.effect("scopes /v1/project-files credentials to the token's org and project o
       (yield* get("/v1/project-files/Not_A_Slug/outputs/r2-credentials", token)).status,
       400,
     );
+  }),
+);
+
+it.effect("denies /v1/project-files credentials once the sandbox owner leaves the org", () =>
+  Effect.gen(function* () {
+    const members = new Set(["user_acme:acme"]);
+    const lookups: Array<string> = [];
+    const get = yield* makeProjectFilesClient(({ userId, orgId }) =>
+      Effect.sync(() => {
+        lookups.push(`${userId}:${orgId}`);
+        return members.has(`${userId}:${orgId}`) ? "member" : null;
+      }),
+    );
+    const token = yield* projectFilesToken;
+    const paths = [
+      "/v1/project-files/r2-credentials",
+      "/v1/project-files/helgafjall/outputs/r2-credentials",
+    ];
+
+    for (const path of paths) {
+      assert.equal((yield* get(path, token)).status, 200);
+    }
+    members.delete("user_acme:acme");
+    for (const path of paths) {
+      const denied = yield* get(path, token);
+      assert.equal(denied.status, 403);
+      assert.equal(yield* Effect.promise(() => denied.text()), "not a member of this organization");
+    }
+    assert.deepEqual(lookups, Array(4).fill("user_acme:acme"));
   }),
 );
 

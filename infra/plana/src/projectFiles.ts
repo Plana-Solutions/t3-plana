@@ -44,19 +44,23 @@ export const projectOutputKey = (orgId: string, slug: ProjectSlug, relativePath:
   underPrefix(projectOutputsPrefix(orgId, slug), relativePath);
 
 export interface ProjectFilesIdentity {
-  readonly orgId: string;
   readonly environmentId: EnvironmentId;
+  readonly orgId: string;
+  /** The sandbox owner; the policy Worker re-checks their org membership on every request. */
+  readonly userId: string;
 }
 
 const TOKEN_DOMAIN = "project-files-v1:";
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
 const tokenBody = (identity: ProjectFilesIdentity) =>
-  `${Base64Url.encode(identity.environmentId)}.${Base64Url.encode(identity.orgId)}`;
+  [identity.environmentId, identity.orgId, identity.userId]
+    .map((part) => Base64Url.encode(part))
+    .join(".");
 
 /**
- * Names the sandbox and the org whose project files it may reach:
- * `<b64url environmentId>.<b64url orgId>.<HMAC>`. Deterministic, like the backup token.
+ * Names the sandbox, its org, and its owner:
+ * `<b64url environmentId>.<b64url orgId>.<b64url userId>.<HMAC>`. Deterministic, like the backup token.
  */
 export const signProjectFilesToken = Effect.fn("ProjectFiles.signToken")(function* (
   key: Redacted.Redacted<string>,
@@ -73,22 +77,35 @@ export const verifyProjectFilesToken = Effect.fn("ProjectFiles.verifyToken")(fun
   token: string,
 ): Effect.fn.Return<ProjectFilesIdentity | undefined> {
   const parts = token.split(".");
-  if (parts.length !== 3) return undefined;
-  const [envPart, orgPart, tagPart] = parts as [string, string, string];
+  if (parts.length !== 4) return undefined;
+  const [envPart, orgPart, userPart, tagPart] = parts as [string, string, string, string];
   const tag = Hex.decode(tagPart);
   const environment = Base64Url.decodeString(envPart);
   const org = Base64Url.decodeString(orgPart);
-  if (Result.isFailure(tag) || Result.isFailure(environment) || Result.isFailure(org)) {
+  const user = Base64Url.decodeString(userPart);
+  if (
+    Result.isFailure(tag) ||
+    Result.isFailure(environment) ||
+    Result.isFailure(org) ||
+    Result.isFailure(user)
+  ) {
     return undefined;
   }
   const environmentId = decodeEnvironmentId(environment.success);
-  if (Option.isNone(environmentId) || org.success.trim().length === 0) return undefined;
-  const identity = { orgId: org.success, environmentId: environmentId.value };
-  if (tokenBody(identity) !== `${envPart}.${orgPart}`) return undefined;
-  const valid = yield* hmacVerify(
-    Redacted.value(key),
-    tag.success,
-    `${TOKEN_DOMAIN}${envPart}.${orgPart}`,
-  );
+  if (
+    Option.isNone(environmentId) ||
+    org.success.trim().length === 0 ||
+    user.success.trim().length === 0
+  ) {
+    return undefined;
+  }
+  const identity = {
+    environmentId: environmentId.value,
+    orgId: org.success,
+    userId: user.success,
+  };
+  const body = `${envPart}.${orgPart}.${userPart}`;
+  if (tokenBody(identity) !== body) return undefined;
+  const valid = yield* hmacVerify(Redacted.value(key), tag.success, `${TOKEN_DOMAIN}${body}`);
   return valid ? identity : undefined;
 });

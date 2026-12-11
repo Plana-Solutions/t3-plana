@@ -1,77 +1,141 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalFetch:off - Standalone operational script.
 // Uploads local files and folders to a Plana project's `files/` in R2, keeping each folder's
 // relative paths. Re-runs overwrite the same keys with the same bytes.
 //   infisical run --env=dev --path=/sandbox-wake -- node infra/plana/scripts/seed-project-files.ts \
 //     --org <orgId> --project helgafjall --bucket <PlanaProjectFiles bucket> "Genova - Piloter" a.pdf
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-import * as NodeUtil from "node:util";
-
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectSlug } from "@t3tools/contracts/sandbox";
+import * as Config from "effect/Config";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { Argument, Command, Flag } from "effect/cli";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { projectFileKey, projectFilesPrefix } from "../src/projectFiles.ts";
 
-const { values: flags, positionals: inputs } = NodeUtil.parseArgs({
-  allowPositionals: true,
-  options: {
-    org: { type: "string" },
-    project: { type: "string" },
-    bucket: { type: "string" },
-  },
+export class SeedUploadError extends Schema.TaggedError<SeedUploadError>()("SeedUploadError", {
+  key: Schema.String,
+  status: Schema.Number,
+  body: Schema.String,
+}) {
+  override get message(): string {
+    return `PUT ${this.key}: HTTP ${this.status} ${this.body}`;
+  }
+}
+
+export interface SeedFile {
+  readonly path: string;
+  /** `/`-separated and NFC, so a macOS (NFD) `å` lands on the same key as everywhere else. */
+  readonly relativePath: string;
+}
+
+/** A file keeps its name; a folder keeps its own name and every path below it, minus dotfiles. */
+export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function* (input: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = path.resolve(input);
+  const name = path.basename(root);
+  if ((yield* fs.stat(root)).type !== "Directory") {
+    return [{ path: root, relativePath: name.normalize("NFC") }];
+  }
+  const files: Array<SeedFile> = [];
+  for (const entry of yield* fs.readDirectory(root, { recursive: true })) {
+    const segments = entry.split(path.sep);
+    if (segments.some((segment) => segment.startsWith("."))) continue;
+    const file = path.join(root, entry);
+    if ((yield* fs.stat(file)).type !== "File") continue;
+    files.push({ path: file, relativePath: [name, ...segments].join("/").normalize("NFC") });
+  }
+  return files.toSorted((a, b) => a.relativePath.localeCompare(b.relativePath));
 });
-const { org, project, bucket } = flags;
-if (!org || !project || !bucket || inputs.length === 0) {
-  throw new Error("usage: --org <orgId> --project <slug> --bucket <name> <files or folders...>");
-}
-const slug = Schema.decodeSync(ProjectSlug)(project);
-const accountId = requiredEnv("CLOUDFLARE_ACCOUNT_ID");
-const apiToken = requiredEnv("CLOUDFLARE_API_TOKEN");
 
-function requiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is not set`);
-  return value;
+export interface SeedTarget {
+  readonly orgId: string;
+  readonly slug: ProjectSlug;
+  readonly bucket: string;
+  readonly accountId: string;
+  readonly apiToken: Redacted.Redacted<string>;
 }
 
-/** A file keeps its name; a folder keeps its own name and every path below it. */
-function* uploads(input: string): Generator<{ path: string; relativePath: string }> {
-  const root = NodePath.resolve(input);
-  if (!NodeFS.statSync(root).isDirectory()) {
-    yield { path: root, relativePath: NodePath.basename(root) };
-    return;
-  }
-  const base = NodePath.dirname(root);
-  for (const entry of NodeFS.readdirSync(root, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || entry.name.startsWith(".")) continue;
-    const path = NodePath.join(entry.parentPath, entry.name);
-    yield { path, relativePath: NodePath.relative(base, path).split(NodePath.sep).join("/") };
-  }
-}
-
-let count = 0;
-for (const input of inputs) {
-  for (const { path, relativePath } of uploads(input)) {
-    // macOS hands out decomposed (NFD) names; keys stay composed so `å` is one key everywhere.
-    const key = projectFileKey(org, slug, relativePath.normalize("NFC"));
-    const response = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(key)}`,
-      {
-        method: "PUT",
-        headers: {
-          authorization: `Bearer ${apiToken}`,
-          "cf-r2-jurisdiction": "eu",
-          "content-type": "application/octet-stream",
-        },
-        body: NodeFS.readFileSync(path),
-      },
-    );
-    if (!response.ok) {
-      throw new Error(`PUT ${key}: HTTP ${response.status} ${await response.text()}`);
+export const seedProjectFiles = Effect.fn("SeedProjectFiles.seed")(function* (
+  target: SeedTarget,
+  inputs: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const client = yield* HttpClient.HttpClient;
+  let count = 0;
+  for (const input of inputs) {
+    for (const file of yield* collectFiles(input)) {
+      const key = projectFileKey(target.orgId, target.slug, file.relativePath);
+      const response = yield* HttpClientRequest.put(
+        `https://api.cloudflare.com/client/v4/accounts/${target.accountId}/r2/buckets/${target.bucket}/objects/${encodeURIComponent(key)}`,
+      ).pipe(
+        HttpClientRequest.bearerToken(Redacted.value(target.apiToken)),
+        HttpClientRequest.setHeader("cf-r2-jurisdiction", "eu"),
+        HttpClientRequest.bodyUint8Array(yield* fs.readFile(file.path), "application/octet-stream"),
+        client.execute,
+      );
+      if (response.status < 200 || response.status >= 300) {
+        return yield* new SeedUploadError({
+          key,
+          status: response.status,
+          body: yield* response.text,
+        });
+      }
+      count += 1;
+      yield* Console.log(`uploaded ${file.path} -> ${key}`);
     }
-    count += 1;
-    console.log(`uploaded ${path} -> ${key}`);
   }
+  yield* Console.log(
+    `${count} file(s) in ${target.bucket}/${projectFilesPrefix(target.orgId, target.slug)}`,
+  );
+  return count;
+});
+
+const command = Command.make(
+  "seed-project-files",
+  {
+    org: Flag.String("org").pipe(
+      Flag.withDescription("The organization id that owns the project."),
+    ),
+    project: Flag.String("project").pipe(
+      Flag.withSchema(ProjectSlug),
+      Flag.withDescription("The project slug."),
+    ),
+    bucket: Flag.String("bucket").pipe(
+      Flag.withDescription("The deployed PlanaProjectFiles bucket name."),
+    ),
+    inputs: Argument.String("inputs").pipe(
+      Argument.atLeast(1),
+      Argument.withDescription("Files or folders to upload."),
+    ),
+  },
+  ({ org, project, bucket, inputs }) =>
+    Effect.gen(function* () {
+      yield* seedProjectFiles(
+        {
+          orgId: org,
+          slug: project,
+          bucket,
+          accountId: yield* Config.NonEmptyString("CLOUDFLARE_ACCOUNT_ID"),
+          apiToken: yield* Config.Redacted("CLOUDFLARE_API_TOKEN"),
+        },
+        inputs,
+      );
+    }),
+);
+
+if (import.meta.main) {
+  Command.run(command, { version: "0.0.0" }).pipe(
+    Effect.provide(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer)),
+    NodeRuntime.runMain,
+  );
 }
-console.log(`${count} file(s) in ${bucket}/${projectFilesPrefix(org, slug)}`);

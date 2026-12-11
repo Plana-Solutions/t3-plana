@@ -17,7 +17,7 @@ import { signSandboxBackupToken } from "./sandboxBackup.ts";
 
 const key = Redacted.make("backup-key");
 const environmentId = EnvironmentId.make("env-0123456789abcdef01234567");
-const acme = { orgId: "org_2AcmeAcmeAcme", environmentId };
+const acme = { environmentId, orgId: "org_2AcmeAcmeAcme", userId: "user_acme" };
 const slug = ProjectSlug.make("helgafjall");
 
 describe("project file paths", () => {
@@ -46,7 +46,7 @@ describe("project file paths", () => {
 });
 
 describe("project files token", () => {
-  it.effect("names the sandbox and org it was signed for", () =>
+  it.effect("names the sandbox, org, and owner it was signed for", () =>
     Effect.gen(function* () {
       const token = yield* signProjectFilesToken(key, acme);
       expect(yield* verifyProjectFilesToken(key, token)).toEqual(acme);
@@ -54,19 +54,31 @@ describe("project files token", () => {
     }),
   );
 
-  it.effect("rejects a swapped org, another key, a backup token and malformed tokens", () =>
-    Effect.gen(function* () {
-      const token = yield* signProjectFilesToken(key, acme);
-      const [env, , mac] = token.split(".");
-      const other = yield* signProjectFilesToken(key, { ...acme, orgId: "org_other" });
-      const otherOrg = other.split(".")[1];
-      expect(yield* verifyProjectFilesToken(key, `${env}.${otherOrg}.${mac}`)).toBeUndefined();
-      expect(yield* verifyProjectFilesToken(Redacted.make("other-key"), token)).toBeUndefined();
-      const backupToken = yield* signSandboxBackupToken(key, environmentId);
-      expect(yield* verifyProjectFilesToken(key, backupToken)).toBeUndefined();
-      for (const malformed of ["", token.slice(0, -2), `${token}.x`, `${env}.${mac}`]) {
-        expect(yield* verifyProjectFilesToken(key, malformed)).toBeUndefined();
-      }
-    }),
+  it.effect(
+    "rejects a swapped org or owner, another key, a backup token and malformed tokens",
+    () =>
+      Effect.gen(function* () {
+        const token = yield* signProjectFilesToken(key, acme);
+        const [env, org, user, mac] = token.split(".");
+        const otherOrg = (yield* signProjectFilesToken(key, { ...acme, orgId: "org_other" })).split(
+          ".",
+        )[1];
+        const otherUser = (yield* signProjectFilesToken(key, {
+          ...acme,
+          userId: "user_other",
+        })).split(".")[2];
+        expect(
+          yield* verifyProjectFilesToken(key, `${env}.${otherOrg}.${user}.${mac}`),
+        ).toBeUndefined();
+        expect(
+          yield* verifyProjectFilesToken(key, `${env}.${org}.${otherUser}.${mac}`),
+        ).toBeUndefined();
+        expect(yield* verifyProjectFilesToken(Redacted.make("other-key"), token)).toBeUndefined();
+        const backupToken = yield* signSandboxBackupToken(key, environmentId);
+        expect(yield* verifyProjectFilesToken(key, backupToken)).toBeUndefined();
+        for (const malformed of ["", token.slice(0, -2), `${token}.x`, `${env}.${org}.${mac}`]) {
+          expect(yield* verifyProjectFilesToken(key, malformed)).toBeUndefined();
+        }
+      }),
   );
 });

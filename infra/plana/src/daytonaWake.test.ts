@@ -20,6 +20,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcTest from "effect/rpc/RpcTest";
 
 import { makeDaytonaWakeHandlers, makeSandboxWakeHttpEffect } from "./daytonaWake.ts";
+import { verifyProjectFilesToken } from "./projectFiles.ts";
 import { verifySandboxBackupToken } from "./sandboxBackup.ts";
 
 class BackupUnavailable extends Schema.TaggedError<BackupUnavailable>()("BackupUnavailable", {}) {}
@@ -310,6 +311,15 @@ describe("daytonaWake", () => {
         });
         const token = state.getOrCreates[0]!.input!.env!.PLANA_BACKUP_TOKEN!;
         expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toBe(ENVIRONMENT_ID);
+        expect(state.getOrCreates[0]!.input!.env!.PLANA_PROJECT_FILES_URL).toBe(
+          "https://policy.example.com",
+        );
+        expect(
+          yield* verifyProjectFilesToken(
+            BACKUP_KEY,
+            state.getOrCreates[0]!.input!.env!.PLANA_PROJECT_FILES_TOKEN!,
+          ),
+        ).toEqual({ environmentId: ENVIRONMENT_ID, orgId: "org_acme", userId: USER_ID });
         expect(state.execs[0]).toEqual([
           "t3",
           "connect",

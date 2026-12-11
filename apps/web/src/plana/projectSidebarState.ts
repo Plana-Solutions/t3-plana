@@ -20,7 +20,8 @@ import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
-import { mcpAppPages } from "../mcpAppPages/state";
+import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
+import { serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { decodePresignedUrl, ROOT_VIEW, type PlanaSidebarView } from "./projectSidebar.logic";
 
@@ -44,6 +45,8 @@ const decodeStoredCaseLinks = Schema.decodeUnknownOption(Schema.fromJsonString(S
 export const PENDING_CASE_LINKS_STORAGE_KEY = "plana:case-links:pending:v1";
 /** A draft left unsent this long has been abandoned; its link is dropped. */
 export const PENDING_CASE_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Failed tries per link before it waits for a reload or a new request. */
+export const MAX_CASE_LINK_ATTEMPTS = 3;
 
 type LinkCase = (
   registry: AtomRegistry.AtomRegistry,
@@ -64,6 +67,7 @@ export function createCaseLinkAtoms(options: {
     options.storage ??
     resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
   const now = options.now ?? Date.now;
+  const failures = new Map<string, number>();
 
   // Stored so a reload between opening the draft and its first send keeps the link.
   const pending = Atom.writable(
@@ -111,16 +115,22 @@ export function createCaseLinkAtoms(options: {
             .get(pending)
             .some((entry) => JSON.stringify(entry.link) === encoded);
           if (inFlight || shell === null || !stillPending) return;
+          if ((failures.get(encoded) ?? 0) >= MAX_CASE_LINK_ATTEMPTS) return;
           if ((shell.issues ?? []).some((existing) => threadIssueKeysEqual(existing, link.key))) {
             clear(get.registry, link.threadRef);
             return;
           }
           inFlight = true;
-          // A failed link stays pending; the thread's next shell update tries again.
-          void options.linkCase(get.registry, link).then((result) => {
+          // A failed or rejected link stays pending; the thread's next shell update tries again.
+          const settle = (linked: boolean) => {
             inFlight = false;
-            if (result._tag === "Success") clear(get.registry, link.threadRef);
-          });
+            if (linked) clear(get.registry, link.threadRef);
+            else failures.set(encoded, (failures.get(encoded) ?? 0) + 1);
+          };
+          void options.linkCase(get.registry, link).then(
+            (result) => settle(result._tag === "Success"),
+            () => settle(false),
+          );
         },
         { immediate: true },
       );
@@ -134,11 +144,13 @@ export function createCaseLinkAtoms(options: {
     return null;
   }).pipe(Atom.withLabel("plana:case-links:watcher"));
 
-  const request = (registry: AtomRegistry.AtomRegistry, link: PendingCaseLink) =>
+  const request = (registry: AtomRegistry.AtomRegistry, link: PendingCaseLink) => {
+    failures.delete(JSON.stringify(link));
     update(registry, (current) => [
       ...current.filter((entry) => linkId(entry.link) !== linkId(link)),
       { link, requestedAt: now() },
     ]);
+  };
 
   return { pending, watcher, request, clear };
 }
@@ -162,9 +174,22 @@ export const caseLinks = createCaseLinkAtoms({
     }),
 });
 
-export const planaSidebarView = Atom.make<PlanaSidebarView>(ROOT_VIEW).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("plana:sidebar-view"),
+const sidebarViews = Atom.family((scope: string) =>
+  Atom.make<PlanaSidebarView>(ROOT_VIEW).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`plana:sidebar-view:${scope}`),
+  ),
+);
+
+/** Per environment and app, so a drilled-in case never carries into another. */
+export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
+  sidebarViews(`${environmentId}:${appId}`);
+
+const pagesConnection = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const settings = get(serverEnvironment.settingsValueAtom(environmentId));
+    return settings === null ? null : mcpAppPagesConnectionKey(settings);
+  }).pipe(Atom.withLabel(`plana:pages-connection:${environmentId}`)),
 );
 
 const callTool = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -185,6 +210,7 @@ const appToolResult = Atom.family((key: string) =>
       Readonly<Record<string, unknown>>,
     ];
     get(mcpAppPages.appChanges(environmentId));
+    get(pagesConnection(environmentId));
     return Effect.promise(async (): Promise<unknown> => {
       const result = await runAtomCommand(
         get.registry,

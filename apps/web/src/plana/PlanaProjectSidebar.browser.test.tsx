@@ -24,7 +24,13 @@ import { useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
 import { PlanaProjectSidebar } from "./PlanaProjectSidebar";
 import { findPropertyApp, ROOT_VIEW } from "./projectSidebar.logic";
-import { appTool, caseLinks, planaSidebarView, type PendingCaseLink } from "./projectSidebarState";
+import {
+  appTool,
+  caseLinks,
+  planaSidebarView,
+  presignProjectFile,
+  type PendingCaseLink,
+} from "./projectSidebarState";
 
 const hoisted = vi.hoisted(() => ({
   linkCase: vi.fn(),
@@ -56,6 +62,7 @@ vi.mock(import("./projectSidebarState"), async (original) => {
   return {
     ...actual,
     appTool: vi.fn(),
+    presignProjectFile: vi.fn(),
     caseLinks: actual.createCaseLinkAtoms({
       threadShellAtom: () => shell,
       linkCase: hoisted.linkCase,
@@ -238,7 +245,7 @@ const shells = [
 describe("PlanaProjectSidebar in Chromium", () => {
   it("drills into a project, starts a linked chat there, and returns to every project", async () => {
     using stack = new DisposableStack();
-    stack.defer(() => appAtomRegistry.set(planaSidebarView, ROOT_VIEW));
+    stack.defer(() => appAtomRegistry.set(planaSidebarView(environmentId, APP_ID), ROOT_VIEW));
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
@@ -365,14 +372,36 @@ describe("PlanaProjectSidebar in Chromium", () => {
           .getByText("Agent", { exact: true }),
       )
       .toBeVisible();
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    // Signed on every click, never from the list's URL, and only an https: URL is opened.
+    const openedTab = () => ({
+      opener: window as Window | null,
+      location: { href: "" },
+      close: vi.fn(),
+    });
+    const tabs = [openedTab(), openedTab()];
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValueOnce(tabs[0] as unknown as Window)
+      .mockReturnValueOnce(tabs[1] as unknown as Window);
     stack.defer(() => open.mockRestore());
+    vi.mocked(presignProjectFile)
+      .mockResolvedValueOnce("https://r2.example/geo.pdf?sig=fresh")
+      .mockResolvedValueOnce("javascript:alert(1)");
     await userEvent.click(upload);
-    expect(open).toHaveBeenCalledExactlyOnceWith(
-      files[0]!.presignedUrl,
-      "_blank",
-      "noopener,noreferrer",
+    expect(open).toHaveBeenCalledExactlyOnceWith("", "_blank");
+    expect(presignProjectFile).toHaveBeenCalledExactlyOnceWith(appAtomRegistry, {
+      environmentId,
+      pageTool: app.showCaseTool,
+      name: `${APP_ID}.files.presign`,
+      key: files[0]!.key,
+    });
+    await vi.waitFor(() =>
+      expect(tabs[0]!.location.href).toBe("https://r2.example/geo.pdf?sig=fresh"),
     );
+    expect(tabs[0]!.opener).toBeNull();
+    await userEvent.click(upload);
+    await vi.waitFor(() => expect(tabs[1]!.close).toHaveBeenCalledOnce());
+    expect(tabs[1]!.location.href).toBe("");
     expect(appTool).toHaveBeenCalledWith(environmentId, app.showCaseTool, `${APP_ID}.files.list`, {
       caseKey: "1",
     });
@@ -411,5 +440,44 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(screen.getByText("Alla projekt")).toBeVisible();
     await expect.element(screen.getByText("Avslutad", { exact: true })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Ny chatt" })).toBeEnabled();
+  });
+
+  it("keeps pages shut without permission to operate", async () => {
+    vi.mocked(appTool).mockImplementation(fakeAppTool);
+    vi.mocked(useQuietThreadShells).mockReturnValue(shells);
+    vi.mocked(useEnvironmentScope).mockReturnValue(false);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map() as unknown as ReturnType<typeof useServerConfigs>,
+    );
+    vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
+    const app = findPropertyApp(apps)!;
+    const target = {
+      environmentId,
+      app,
+      otherApps: apps.filter((other) => other.id !== app.id),
+      apps,
+      hidden: [],
+      server: "executor",
+      projectRef: scopeProjectRef(environmentId, hiddenProjectId),
+    };
+
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <PlanaProjectSidebar target={target} onNavigate={vi.fn()} />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+      { locale: "sv" },
+    );
+
+    for (const name of [
+      /^Gustavshem 6\s?Stockholm$/,
+      /^Bygglovschecklista$/,
+      /^Viby etapp 2\s?3 kvar$/,
+    ]) {
+      await expect.element(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    const links = screen.getByRole("link").elements();
+    expect(links.filter((link) => link.getAttribute("href")?.includes("/pages/"))).toEqual([]);
   });
 });

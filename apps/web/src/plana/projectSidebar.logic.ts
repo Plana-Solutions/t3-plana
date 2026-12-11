@@ -52,7 +52,6 @@ const ProjectFile = Schema.Struct({
   key: Schema.String,
   name: Schema.String,
   source: Schema.Literals(["files", "outputs", "r2_upload", "agent_output"]),
-  presignedUrl: Text,
 });
 const decodeItems = <A>(item: Schema.Codec<A, unknown>) => {
   const decodePage = Schema.decodeUnknownOption(
@@ -73,6 +72,16 @@ export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCas
   Option.toArray(decodeOneCase(structured));
 export const decodeProperties = decodeItems(Property);
 
+/** The URL when it is `https:`, so an app's answer can never navigate to `javascript:` or `data:`. */
+export function safeHttpsUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  try {
+    return new URL(raw).protocol === "https:" ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Customer uploads live under `files/`, agent deliverables under `outputs/`. */
 export type ProjectFileSource = "files" | "outputs";
 
@@ -80,7 +89,6 @@ export interface ProjectFileRow {
   readonly key: string;
   readonly name: string;
   readonly source: ProjectFileSource;
-  readonly presignedUrl: string | null;
 }
 
 export function decodeProjectFiles(structured: unknown): ReadonlyArray<ProjectFileRow> {
@@ -88,7 +96,6 @@ export function decodeProjectFiles(structured: unknown): ReadonlyArray<ProjectFi
     key: file.key,
     name: file.name,
     source: file.source === "outputs" || file.source === "agent_output" ? "outputs" : "files",
-    presignedUrl: file.presignedUrl ?? null,
   }));
 }
 
@@ -99,7 +106,7 @@ const decodePresignResult = Schema.decodeUnknownOption(
 export const decodePresignedUrl = (structured: unknown): string | null =>
   Option.match(decodePresignResult(structured), {
     onNone: () => null,
-    onSome: (result) => result.presignedUrl ?? result.url ?? null,
+    onSome: (result) => safeHttpsUrl(result.presignedUrl ?? result.url) ?? null,
   });
 
 /** Where a project's chats are linked: the case as PR #55's Executor tracker addresses it. */
@@ -167,7 +174,11 @@ export function projectChats(input: {
         (shell.issues ?? []).some((link) => threadIssueKeysEqual(link, input.key)),
     )
     .toSorted(newestFirst);
-  const known = new Set(input.shells.map((shell) => shell.id));
+  const known = new Set(
+    input.shells
+      .filter((shell) => shell.environmentId === input.environmentId)
+      .map((shell) => shell.id),
+  );
   const remote = input.linked.filter(
     (thread) => thread.archivedAt === null && !known.has(thread.id),
   );

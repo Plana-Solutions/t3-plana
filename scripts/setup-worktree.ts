@@ -114,3 +114,17 @@ for (const file of ENV_FILES) {
   if (existing) NodeFS.rmSync(target);
   NodeFS.symlinkSync(source, target);
 }
+
+const setupExecutor = NodeChildProcess.spawn(process.execPath, ["scripts/setup-executor.ts"], {
+  cwd: worktree,
+  stdio: "inherit",
+});
+activeInstall = setupExecutor;
+const executorStatus = await new Promise<number | null>((resolve) =>
+  setupExecutor.on("close", resolve),
+);
+activeInstall = undefined;
+if (executorStatus !== 0 || cancelSignal) {
+  failureDetail = cancelSignal ? `Cancelled by ${cancelSignal}.` : "Executor setup failed.";
+  process.exit(executorStatus || 1);
+}

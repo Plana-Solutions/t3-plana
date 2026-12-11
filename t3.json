@@ -25,6 +25,12 @@
       "command": "node scripts/setup-worktree.ts",
       "icon": "configure",
       "runOnWorktreeCreate": true
+    },
+    {
+      "name": "Stop Executor",
+      "command": "vp run executor:seed --stop",
+      "icon": "configure",
+      "runOnSettle": true
     }
   ]
 }

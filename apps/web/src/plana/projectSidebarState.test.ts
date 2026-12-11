@@ -1,5 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ProjectId, ThreadId, type ThreadIssueLink } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -84,6 +86,56 @@ describe("Plana project sidebar", () => {
 
     registry.set(shell, { issues: [] });
     expect(linkCase).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("keeps a link whose command failed and links on the chat's next update", async () => {
+    const shell = newChatShell();
+    const linkCase = vi
+      .fn(
+        (
+          _registry: AtomRegistry.AtomRegistry,
+          _link: PendingCaseLink,
+        ): Promise<AtomCommandResult<unknown, unknown>> =>
+          Promise.resolve(AsyncResult.success(undefined)),
+      )
+      .mockImplementationOnce(() => Promise.resolve(AsyncResult.failure(Cause.fail("offline"))));
+    const links = createCaseLinkAtoms({
+      threadShellAtom: () => shell,
+      linkCase,
+      storage: createMemoryStorage(),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(links.watcher);
+    links.request(registry, link);
+
+    registry.set(shell, { issues: [] });
+    await linkCase.mock.results[0]?.value;
+    expect(registry.get(links.pending).map((entry) => entry.link)).toEqual([link]);
+
+    registry.set(shell, { issues: [] });
+    expect(linkCase).toHaveBeenCalledTimes(2);
+    await linkCase.mock.results[1]?.value;
+    expect(registry.get(links.pending)).toEqual([]);
+    unmount();
+  });
+
+  it("forgets a project's case when its draft is reused for a chat outside any project", () => {
+    const shell = newChatShell();
+    const linkCase = succeed();
+    const links = createCaseLinkAtoms({
+      threadShellAtom: () => shell,
+      linkCase,
+      storage: createMemoryStorage(),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(links.watcher);
+    links.request(registry, link);
+
+    links.clear(registry, threadRef);
+    expect(registry.get(links.pending)).toEqual([]);
+    registry.set(shell, { issues: [] });
+    expect(linkCase).not.toHaveBeenCalled();
     unmount();
   });
 

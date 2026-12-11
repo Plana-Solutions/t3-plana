@@ -102,7 +102,15 @@ const apps: ReadonlyArray<McpAppPagesApp> = [
         sidebar: true,
       },
     ],
-    rows: [],
+    rows: [
+      {
+        id: "row-viby",
+        title: "Viby etapp 2",
+        subtitle: "3 kvar",
+        pageTool: "zz-addon-spike.checklist",
+        arguments: {},
+      },
+    ],
   },
 ];
 
@@ -130,6 +138,16 @@ const cases = [
   },
 ];
 
+const closedCase = {
+  key: "9",
+  displayKey: "#9",
+  title: "#9 Hagby – rivningslov",
+  desk: "general",
+  url: null,
+  state: { name: "Avslutad", category: "closed" },
+  properties: [],
+};
+
 const properties = [
   { id: "prop-gustavshem-6", title: "Gustavshem 6", subtitle: "Stockholm" },
   { id: "prop-viby-19-3", title: "Viby 19:3", subtitle: "Örebro" },
@@ -151,17 +169,31 @@ const files = [
   },
 ];
 
-const toolData: Record<string, unknown> = {
-  [`${APP_ID}.cases.list`]: { items: cases },
-  [`${APP_ID}.properties.list`]: { items: properties },
-  [`${APP_ID}.files.list`]: { items: files },
+const toolData = (name: string, args: Record<string, unknown>): unknown => {
+  switch (name) {
+    case `${APP_ID}.cases.list`:
+      return { items: args["state"] === "closed" ? [closedCase] : cases };
+    case `${APP_ID}.cases.get`:
+      return args["key"] === closedCase.key ? closedCase : null;
+    case `${APP_ID}.properties.list`:
+      return { items: properties };
+    case `${APP_ID}.files.list`:
+      return { items: files };
+    default:
+      return null;
+  }
 };
 const toolAtoms = new Map<string, Atom.Atom<AsyncResult.AsyncResult<unknown, never>>>();
-const fakeAppTool = (_env: EnvironmentId, _pageTool: string, name: string, args = {}) => {
+const fakeAppTool = (
+  _env: EnvironmentId,
+  _pageTool: string,
+  name: string,
+  args: Record<string, unknown> = {},
+) => {
   const key = JSON.stringify([name, args]);
   let atom = toolAtoms.get(key);
   if (atom === undefined) {
-    atom = Atom.make(AsyncResult.success(toolData[name] ?? null));
+    atom = Atom.make(AsyncResult.success(toolData(name, args)));
     toolAtoms.set(key, atom);
   }
   return atom;
@@ -262,6 +294,9 @@ describe("PlanaProjectSidebar in Chromium", () => {
       environmentId,
       app,
       otherApps: apps.filter((other) => other.id !== app.id),
+      apps,
+      hidden: [],
+      server: "executor",
       projectRef: scopeProjectRef(environmentId, hiddenProjectId),
     };
     const onNavigate = vi.fn();
@@ -293,6 +328,10 @@ describe("PlanaProjectSidebar in Chromium", () => {
       await expect.element(screen.getByText(property.title, { exact: true })).toBeVisible();
     }
     await expect.element(screen.getByText("Bygglovschecklista", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Viby etapp 2 3 kvar" }))
+      .toHaveAttribute("href", expect.stringContaining("row=row-viby"));
+    await expect.element(screen.getByRole("button", { name: "Hantera appar" })).toBeVisible();
     expect(screen.getByText("Fastighetsöversikt").elements()).toHaveLength(0);
     await expect.element(screen.getByText("Snabbfråga om taxering")).toBeVisible();
     expect(screen.getByText("Geoteknik för Gustavshem 6").elements()).toHaveLength(0);
@@ -365,5 +404,12 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(screen.getByText("Snabbfråga om taxering")).toBeVisible();
     expect(screen.getByText("Alla projekt").elements()).toHaveLength(0);
     expect(screen.getByText("Filer").elements()).toHaveLength(0);
+
+    expect(screen.getByText(closedCase.title).elements()).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Avslutade" }));
+    await userEvent.click(screen.getByText(closedCase.title));
+    await expect.element(screen.getByText("Alla projekt")).toBeVisible();
+    await expect.element(screen.getByText("Avslutad", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Ny chatt" })).toBeEnabled();
   });
 });

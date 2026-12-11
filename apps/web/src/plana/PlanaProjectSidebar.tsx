@@ -54,6 +54,7 @@ import {
   openProjectView,
   projectChats,
   ROOT_VIEW,
+  safeHttpsUrl,
   type ProjectCase,
   type ProjectFileRow,
   type PropertyApp,
@@ -140,25 +141,33 @@ function PageRow(props: {
   readonly onClick?: () => void;
 }) {
   const matchRoute = useMatchRoute();
-  const openArgs = useSearch({ strict: false }).args;
+  const { args: openArgs, row: openRow } = useSearch({ strict: false });
+  const canOpenPages = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const isActive =
+    (openRow ?? null) === null &&
     matchRoute({
       to: "/$environmentId/pages/$pageTool",
       params: { environmentId: props.environmentId, pageTool: props.pageTool },
-    }) !== false && JSON.stringify(openArgs ?? {}) === JSON.stringify(props.args ?? {});
+    }) !== false &&
+    JSON.stringify(openArgs ?? {}) === JSON.stringify(props.args ?? {});
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         size="sm"
+        disabled={!canOpenPages}
         isActive={isActive}
-        render={
-          <Link
-            to="/$environmentId/pages/$pageTool"
-            params={{ environmentId: props.environmentId, pageTool: props.pageTool }}
-            search={props.args === undefined ? {} : { args: props.args }}
-            onClick={props.onClick}
-          />
-        }
+        {...(canOpenPages
+          ? {
+              render: (
+                <Link
+                  to="/$environmentId/pages/$pageTool"
+                  params={{ environmentId: props.environmentId, pageTool: props.pageTool }}
+                  search={props.args === undefined ? {} : { args: props.args }}
+                  onClick={props.onClick}
+                />
+              ),
+            }
+          : {})}
       >
         {props.icon}
         <span className="min-w-0 flex-1 truncate">{props.label}</span>
@@ -230,6 +239,7 @@ function AppsSection(props: {
 }) {
   const { environmentId } = props.target;
   const matchRoute = useMatchRoute();
+  const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openRow = useSearch({ strict: false }).row ?? null;
   const isRowOpen = (pageTool: string, rowId: string) =>
     openRow === rowId &&
@@ -268,15 +278,20 @@ function AppsSection(props: {
               <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
                 <SidebarMenuButton
                   size="sm"
+                  disabled={!canOpenPages}
                   isActive={isRowOpen(row.pageTool, row.id)}
-                  render={
-                    <Link
-                      to="/$environmentId/pages/$pageTool"
-                      params={{ environmentId, pageTool: row.pageTool }}
-                      search={{ row: row.id }}
-                      onClick={props.onNavigate}
-                    />
-                  }
+                  {...(canOpenPages
+                    ? {
+                        render: (
+                          <Link
+                            to="/$environmentId/pages/$pageTool"
+                            params={{ environmentId, pageTool: row.pageTool }}
+                            search={{ row: row.id }}
+                            onClick={props.onNavigate}
+                          />
+                        ),
+                      }
+                    : {})}
                 >
                   <AppWindowIcon className="size-4" />
                   <span className="min-w-0 flex-1 truncate">{row.title}</span>
@@ -391,7 +406,7 @@ function RootView(props: {
   const [showClosed, setShowClosed] = useState(false);
 
   const openProject = (project: ProjectCase) => {
-    appAtomRegistry.set(planaSidebarView, openProjectView(project));
+    appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
     props.onNavigate();
     void router.navigate({
       to: "/$environmentId/pages/$pageTool",
@@ -535,11 +550,8 @@ function ProjectView(props: {
   );
   const properties = project?.properties ?? [];
 
+  // Signed on every click: a URL from `files.list` expires after 15 minutes.
   const openFile = (file: ProjectFileRow) => {
-    if (file.presignedUrl !== null) {
-      window.open(file.presignedUrl, "_blank", "noopener,noreferrer");
-      return;
-    }
     // Opened before the await so the popup blocker still sees the click.
     const tab = window.open("", "_blank");
     if (tab === null) return;
@@ -550,8 +562,9 @@ function ProjectView(props: {
       name: `${app.id}.files.presign`,
       key: file.key,
     }).then((url) => {
-      if (url === null) tab.close();
-      else tab.location.href = url;
+      const safe = safeHttpsUrl(url);
+      if (safe === undefined) tab.close();
+      else tab.location.href = safe;
     });
   };
 
@@ -587,7 +600,7 @@ function ProjectView(props: {
           <ActionRow
             icon={<ArrowLeftIcon className="size-4" />}
             label={gt`All projects`}
-            onClick={() => appAtomRegistry.set(planaSidebarView, ROOT_VIEW)}
+            onClick={() => appAtomRegistry.set(planaSidebarView(environmentId, app.id), ROOT_VIEW)}
           />
         </SidebarMenu>
         <div className="flex flex-col items-start gap-1 px-2 pt-1.5 pb-2">
@@ -724,7 +737,7 @@ export function PlanaProjectSidebar(props: {
   const { target } = props;
   useAtomValue(mcpAppPages.pagesChangedListener(target.environmentId));
   useAtomValue(caseLinks.watcher);
-  const view = useAtomValue(planaSidebarView);
+  const view = useAtomValue(planaSidebarView(target.environmentId, target.app.id));
   const cases = useAppItems(
     target,
     `${target.app.id}.cases.list`,

@@ -15,6 +15,7 @@ import {
 import { createMemoryStorage } from "../lib/storage";
 import {
   createCaseLinkAtoms,
+  MAX_CASE_LINK_ATTEMPTS,
   PENDING_CASE_LINK_TTL_MS,
   planaSidebarView,
   type PendingCaseLink,
@@ -46,16 +47,17 @@ const succeed = () =>
   );
 
 describe("Plana project sidebar", () => {
-  it("drills into a project and back to every project", () => {
+  it("drills into a project and back, without carrying the case to another environment or app", () => {
     const registry = AtomRegistry.make();
-    registry.set(planaSidebarView, openProjectView(project));
-    expect(registry.get(planaSidebarView)).toEqual({
-      _tag: "project",
-      caseKey: "2",
-      title: project.title,
-    });
-    registry.set(planaSidebarView, ROOT_VIEW);
-    expect(registry.get(planaSidebarView)).toEqual({ _tag: "root" });
+    const view = planaSidebarView(environmentId, "property-base");
+    registry.set(view, openProjectView(project));
+    expect(registry.get(view)).toEqual({ _tag: "project", caseKey: "2", title: project.title });
+    expect(registry.get(planaSidebarView(EnvironmentId.make("env-2"), "property-base"))).toEqual(
+      ROOT_VIEW,
+    );
+    expect(registry.get(planaSidebarView(environmentId, "other-app"))).toEqual(ROOT_VIEW);
+    registry.set(view, ROOT_VIEW);
+    expect(registry.get(view)).toEqual({ _tag: "root" });
   });
 
   it("links a chat started in a project to its case once the chat exists, and only once", async () => {
@@ -117,6 +119,37 @@ describe("Plana project sidebar", () => {
     expect(linkCase).toHaveBeenCalledTimes(2);
     await linkCase.mock.results[1]?.value;
     expect(registry.get(links.pending)).toEqual([]);
+    unmount();
+  });
+
+  it("stops retrying a link after repeated failures until it is requested again", async () => {
+    const shell = newChatShell();
+    const linkCase = vi.fn(
+      (
+        _registry: AtomRegistry.AtomRegistry,
+        _link: PendingCaseLink,
+      ): Promise<AtomCommandResult<unknown, unknown>> => Promise.reject(new Error("offline")),
+    );
+    const links = createCaseLinkAtoms({
+      threadShellAtom: () => shell,
+      linkCase,
+      storage: createMemoryStorage(),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(links.watcher);
+    links.request(registry, link);
+
+    for (let attempt = 0; attempt < MAX_CASE_LINK_ATTEMPTS + 2; attempt++) {
+      registry.set(shell, { issues: [] });
+      await linkCase.mock.results.at(-1)?.value.catch(() => undefined);
+    }
+    expect(linkCase).toHaveBeenCalledTimes(MAX_CASE_LINK_ATTEMPTS);
+    expect(registry.get(links.pending)).toHaveLength(1);
+
+    linkCase.mockResolvedValue(AsyncResult.success(undefined));
+    links.request(registry, link);
+    registry.set(shell, { issues: [] });
+    expect(linkCase).toHaveBeenCalledTimes(MAX_CASE_LINK_ATTEMPTS + 1);
     unmount();
   });
 

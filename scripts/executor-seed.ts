@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-const DEFAULT_SOURCE_HOST = "https://executor-next.planasolutions.ai";
+export const DEFAULT_SOURCE_HOST = "https://executor-next.planasolutions.ai";
 // Every Executor ships its own `executor` app, so copying it would only add a duplicate.
 const BUILT_IN_APP = "executor";
 const SERVICE_ENV = {
@@ -186,7 +186,7 @@ const signIn = Effect.fn("executor-seed.signIn")(function* (options: SeedOptions
   }
 });
 
-const startLocalExecutor = Effect.fn("executor-seed.startLocalExecutor")(function* (
+export const startLocalExecutor = Effect.fn("executor-seed.startLocalExecutor")(function* (
   dataDir: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -321,6 +321,12 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
   return { url: local.url, password: local.password, mcpUrl: `${local.url}/mcp` };
 }, Effect.scoped);
 
+export const stopLocalExecutor = Effect.fn("executor-seed.stopLocalExecutor")(function* (
+  dataDir: string,
+) {
+  yield* executor(["service", "stop"], localServiceEnv(dataDir));
+});
+
 const command = Command.make(
   "executor-seed",
   {
@@ -346,7 +352,7 @@ const command = Command.make(
       const path = yield* Path.Path;
       const dataDir = path.join(path.dirname(import.meta.dirname), ".local", "executor");
       if (stop) {
-        yield* executor(["service", "stop"], localServiceEnv(dataDir));
+        yield* stopLocalExecutor(dataDir);
         yield* Console.error("Stopped this worktree's Executor.");
         return;
       }

@@ -702,6 +702,16 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
     }
   }
 
+  if (
+    input.worktreeHome !== undefined &&
+    input.mode !== "dev:web" &&
+    (yield* exists(
+      path.join(path.dirname(input.worktreeHome), ".local", "executor", "seed-state.json"),
+    ))
+  ) {
+    yield* runRepoScript("scripts/setup-executor.ts", ["--start-only"], input.env);
+  }
+
   const repoRoot = path.dirname(import.meta.dirname);
   // Dev backends load the monitor from its Cargo output, which a fresh
   // checkout or worktree does not have yet.

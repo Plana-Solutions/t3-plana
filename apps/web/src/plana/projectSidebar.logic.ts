@@ -132,17 +132,21 @@ const isListedChat = (shell: EnvironmentThreadShell) =>
 const newestFirst = (left: EnvironmentThreadShell, right: EnvironmentThreadShell) =>
   right.updatedAt.localeCompare(left.updatedAt);
 
-/** Chats linked to no Executor case, newest first. */
+/** Chats not linked to any case in this property app, newest first. */
 export function looseChats(
   shells: ReadonlyArray<EnvironmentThreadShell>,
   environmentId: EnvironmentThreadShell["environmentId"],
+  appId: string,
 ): ReadonlyArray<EnvironmentThreadShell> {
+  const appPrefix = `${appId}/`;
   return shells
     .filter(
       (shell) =>
         shell.environmentId === environmentId &&
         isListedChat(shell) &&
-        !(shell.issues ?? []).some((link) => link.tracker === EXECUTOR_TRACKER),
+        !(shell.issues ?? []).some(
+          (link) => link.tracker === EXECUTOR_TRACKER && link.scope.startsWith(appPrefix),
+        ),
     )
     .toSorted(newestFirst);
 }

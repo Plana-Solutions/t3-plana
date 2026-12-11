@@ -56,6 +56,8 @@ export interface McpAppSource {
   readonly readResource: (
     uri: string,
   ) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, McpAppRequestError>;
+  /** True when `name` is an unlisted app tool reachable through Executor's gateway `call` tool. */
+  readonly gatewayCallable?: (name: string) => boolean;
 }
 
 export interface McpAppPagesResolvedServer {
@@ -692,19 +694,22 @@ const make = Effect.gen(function* () {
         }),
       );
       appPageUris.add(resourceUri);
+      const gateway = namespaced
+        ? tools.find((candidate) => candidate.name === GATEWAY_TOOL)
+        : undefined;
+      const gatewayCallable = (name: string) =>
+        gateway !== undefined && inApp(name) && gatewayPathOf(appId, name) !== undefined;
       return {
         // RPCs carry the tool as JSON, and McpClient's tools are class instances.
         listTools: Effect.succeed(
           tools.filter((tool) => inApp(tool.name)).map((tool) => encodeTool(tool)),
         ),
+        gatewayCallable,
         callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
           if (!inApp(name)) return yield* fail("tool-not-callable");
           const tool = tools.find((candidate) => candidate.name === name);
           if (tool !== undefined) return toCallResult(yield* callTool(server, tool, args));
           // Executor lists only page tools; an app's data tools run through its gateway.
-          const gateway = namespaced
-            ? tools.find((candidate) => candidate.name === GATEWAY_TOOL)
-            : undefined;
           const path = gatewayPathOf(appId, name);
           if (gateway === undefined || path === undefined) return yield* fail("tool-not-callable");
           return fromGateway(

@@ -144,7 +144,11 @@ const make = Effect.gen(function* () {
     source.listTools.pipe(Effect.map((tools) => tools.find((tool) => tool.name === name)));
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
-    const tool = yield* findTool(yield* resolve(input), input.name);
+    const source = yield* resolve(input);
+    const tool = yield* findTool(source, input.name);
+    if (tool === undefined && source.gatewayCallable?.(input.name) === true) {
+      return { callable: true, readOnly: false } satisfies McpAppToolInfo;
+    }
     const title = tool === undefined ? undefined : toolTitle(tool);
     return {
       callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
@@ -158,7 +162,11 @@ const make = Effect.gen(function* () {
     const source = yield* resolve(input);
     // Enforce hidden-tool restrictions server-side; client checks cannot enforce the spec.
     const tool = yield* findTool(source, input.name);
-    if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
+    const allowed =
+      tool !== undefined
+        ? mcpAppToolCallableByApp(tool._meta)
+        : source.gatewayCallable?.(input.name) === true;
+    if (!allowed) {
       return yield* fail(
         isMcpAppPageTarget(input) ? undefined : input.threadId,
         "tool-not-callable",

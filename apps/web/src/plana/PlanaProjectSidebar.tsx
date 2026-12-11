@@ -408,6 +408,7 @@ function RootView(props: {
   const openProject = (project: ProjectCase) => {
     appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
     props.onNavigate();
+    if (!canOperate) return;
     void router.navigate({
       to: "/$environmentId/pages/$pageTool",
       params: { environmentId, pageTool: app.showCaseTool },
@@ -552,10 +553,10 @@ function ProjectView(props: {
 
   // Signed on every click: a URL from `files.list` expires after 15 minutes.
   const openFile = (file: ProjectFileRow) => {
-    // Opened before the await so the popup blocker still sees the click.
-    const tab = window.open("", "_blank");
-    if (tab === null) return;
-    tab.opener = null;
+    // Web pre-opens a blank tab during the click so popup blockers allow navigation after await;
+    // Electron denies blank popups and forwards only real https URLs to the system browser.
+    const tab = typeof window.desktopBridge === "undefined" ? window.open("", "_blank") : null;
+    if (tab !== null) tab.opener = null;
     void presignProjectFile(appAtomRegistry, {
       environmentId,
       pageTool: app.showCaseTool,
@@ -563,8 +564,12 @@ function ProjectView(props: {
       key: file.key,
     }).then((url) => {
       const safe = safeHttpsUrl(url);
-      if (safe === undefined) tab.close();
-      else tab.location.href = safe;
+      if (safe === undefined) {
+        tab?.close();
+        return;
+      }
+      if (tab !== null) tab.location.href = safe;
+      else window.open(safe, "_blank", "noopener,noreferrer");
     });
   };
 

@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Net from "@t3tools/shared/Net";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,6 +25,15 @@ const SERVICE_ENV = {
   EXECUTOR_KEY_STORAGE: "file",
   EXECUTOR_APPS_PLATFORM: "true",
 };
+
+const localServiceEnv = (dataDir: string) => ({
+  EXECUTOR_DATA_DIR: dataDir,
+  ...SERVICE_ENV,
+  EXECUTOR_ACCESS_TOKEN: undefined,
+  EXECUTOR_API_KEY: undefined,
+  EXECUTOR_ENCRYPTION_KEY: undefined,
+  EXECUTOR_PORT: undefined,
+});
 
 const Apps = Schema.Array(
   Schema.Struct({ id: Schema.String, slug: Schema.String, name: Schema.String }),
@@ -71,6 +81,15 @@ export class SeedAppsMissingError extends Schema.TaggedError<SeedAppsMissingErro
 ) {
   override get message(): string {
     return `Not on ${this.host}: ${this.slugs.join(", ")}`;
+  }
+}
+
+export class SeedOrganizationRequiredError extends Schema.TaggedError<SeedOrganizationRequiredError>()(
+  "SeedOrganizationRequiredError",
+  {},
+) {
+  override get message(): string {
+    return "--organization is required with EXECUTOR_ACCESS_TOKEN. Unset the token to sign in interactively.";
   }
 }
 
@@ -173,7 +192,7 @@ const startLocalExecutor = Effect.fn("executor-seed.startLocalExecutor")(functio
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const net = yield* Net.NetService;
-  const env = { EXECUTOR_DATA_DIR: dataDir, ...SERVICE_ENV };
+  const env = localServiceEnv(dataDir);
   yield* fs.makeDirectory(dataDir, { recursive: true });
   // The data directory holds keys and the server password.
   yield* fs.writeFileString(path.join(dataDir, ".gitignore"), "*\n");
@@ -204,6 +223,10 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const accessToken = yield* Config.option(Config.Redacted("EXECUTOR_ACCESS_TOKEN"));
+  if (Option.isSome(accessToken) && Option.isNone(options.organization)) {
+    return yield* new SeedOrganizationRequiredError({});
+  }
   const source = (args: ReadonlyArray<string>) => [
     "apps",
     ...args,
@@ -225,7 +248,10 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
 
   const apps = yield* executorJson(Apps, source(["list"])).pipe(
     Effect.catchIf(
-      (error) => error._tag === "ExecutorCommandError" && error.code === "NotSignedIn",
+      (error) =>
+        Option.isNone(accessToken) &&
+        error._tag === "ExecutorCommandError" &&
+        error.code === "NotSignedIn",
       () => signIn(options).pipe(Effect.andThen(executorJson(Apps, source(["list"])))),
     ),
   );
@@ -276,7 +302,10 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
         `Seed from ${options.sourceHost} ${commit}`,
       ]);
     }
-    const next = { ...state, [app.id]: { local: localId, commit, slug: app.slug } };
+    const retained = Object.fromEntries(
+      Object.entries(state).filter(([, entry]) => entry.local !== localId),
+    );
+    const next = { ...retained, [app.id]: { local: localId, commit, slug: app.slug } };
     yield* fs.writeFileString(stateFile, yield* encodeSeedState(next));
     yield* Console.error(`${app.slug}: deployed ${commit} as ${localId}`);
     return next;
@@ -302,18 +331,29 @@ const command = Command.make(
       Flag.withDescription("Source organization. Required with EXECUTOR_ACCESS_TOKEN."),
       Flag.optional,
     ),
+    stop: Flag.Boolean("stop").pipe(
+      Flag.withDescription("Stop this worktree's Executor instead of seeding it."),
+      Flag.withDefault(false),
+    ),
   },
-  ({ slugs, sourceHost, organization }) =>
+  ({ slugs, sourceHost, organization, stop }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
+      const dataDir = path.join(path.dirname(import.meta.dirname), ".local", "executor");
+      if (stop) {
+        yield* executor(["service", "stop"], localServiceEnv(dataDir));
+        yield* Console.error("Stopped this worktree's Executor.");
+        return;
+      }
       const seeded = yield* seedExecutor({
         sourceHost,
         organization,
         slugs,
-        dataDir: path.join(path.dirname(import.meta.dirname), ".local", "executor"),
+        dataDir,
         rememberedHostFile: path.join(NodeOS.homedir(), ".local/state/executor/auth/host.json"),
       });
       yield* Console.log(yield* encodeLocalExecutor(seeded));
+      yield* Console.error("Stop this worktree's Executor with vp run executor:seed --stop.");
     }),
 ).pipe(
   Command.withDescription(

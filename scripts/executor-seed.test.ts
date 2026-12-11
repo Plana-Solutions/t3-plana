@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Net from "@t3tools/shared/Net";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -54,13 +55,23 @@ function fakeExecutor(options: {
         settings.env = { ...settings.env, [argv[3] ?? ""]: argv[4] ?? "" };
       }
       if (subcommand === "start") {
+        if (env.EXECUTOR_API_KEY && env.EXECUTOR_ENCRYPTION_KEY) {
+          return { exitCode: 1, stdout: '{"error":{"code":"IncompatibleKeyStorage"}}' };
+        }
         const serverFile = path.join(String(env.EXECUTOR_DATA_DIR), "server.json");
-        yield* fs.writeFileString(serverFile, JSON.stringify(LOCAL));
+        const url = env.EXECUTOR_PORT ? `http://127.0.0.1:${env.EXECUTOR_PORT}` : LOCAL.url;
+        yield* fs.writeFileString(serverFile, JSON.stringify({ ...LOCAL, url }));
       }
       return ok();
     }
     if (flag("--host") === SOURCE) {
-      if (!signedIn) return { exitCode: 1, stdout: '{"error":{"code":"NotSignedIn"}}' };
+      if (
+        env.EXECUTOR_ACCESS_TOKEN
+          ? !options.signedIn || !argv.includes("--organization")
+          : !signedIn
+      ) {
+        return { exitCode: 1, stdout: '{"error":{"code":"NotSignedIn"}}' };
+      }
       if (subcommand === "list") {
         return ok([
           { id: "app_executor", slug: "executor", name: "Executor" },
@@ -96,7 +107,16 @@ function fakeExecutor(options: {
     if (!ChildProcess.isStandardCommand(command)) return Effect.die("expected one command");
     const argv = command.args.slice(1).map(String);
     calls.push(argv);
-    return reply(argv, { EXECUTOR_ACCESS_TOKEN: options.accessToken, ...command.options.env }).pipe(
+    const inherited =
+      options.accessToken === undefined
+        ? {}
+        : {
+            EXECUTOR_ACCESS_TOKEN: options.accessToken,
+            EXECUTOR_PORT: "4400",
+            EXECUTOR_API_KEY: "hosted-api-key",
+            EXECUTOR_ENCRYPTION_KEY: "hosted-encryption-key",
+          };
+    return reply(argv, { ...inherited, ...command.options.env }).pipe(
       Effect.orDie,
       Effect.map(({ exitCode, stdout = "" }) =>
         ChildProcessSpawner.makeHandle({
@@ -134,11 +154,19 @@ const setup = Effect.fn("test.setup")(function* (options: {
   const seed = (slugs: ReadonlyArray<string> = []) =>
     seedExecutor({
       sourceHost: SOURCE,
-      organization: Option.none(),
+      organization: options.accessToken === undefined ? Option.none() : Option.some("source-org"),
       slugs,
       dataDir: path.join(root, "executor"),
       rememberedHostFile,
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+    }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          EXECUTOR_ACCESS_TOKEN: options.accessToken,
+        }),
+      ),
+    );
   return { fake, fs, seed, rememberedHostFile };
 });
 
@@ -212,6 +240,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, Net.layer))("executor-seed", (it) =>
       yield* seed(["sample-notes"]);
       assert.isTrue(fake.calls.some((argv) => argv[0] === "login"));
       assert.equal(yield* fs.readFileString(rememberedHostFile), previous);
+
+      const invalid = yield* setup({ signedIn: false, accessToken: "expired-token" });
+      const error = yield* invalid.seed().pipe(Effect.flip);
+      assert.equal(error._tag, "ExecutorCommandError");
+      assert.isFalse(invalid.fake.calls.some((argv) => argv[0] === "login"));
     }),
   );
 });

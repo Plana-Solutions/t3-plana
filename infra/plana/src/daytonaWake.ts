@@ -21,6 +21,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schema from "effect/Schema";
 
+import { signProjectFilesToken } from "./projectFiles.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
 import {
   buildServerAnswersProbeArgv,
@@ -153,12 +154,20 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
     }
 
     let backupInput: { readonly credentialsUrl: string; readonly token: string } | undefined;
+    let projectFilesInput: { readonly url: string; readonly token: string } | undefined;
     if (provisioning.backup !== undefined) {
       const credentialsUrl = yield* provisioning.backup.getCredentialsUrl;
       if (credentialsUrl !== undefined) {
         backupInput = {
           credentialsUrl,
           token: yield* signSandboxBackupToken(provisioning.backup.key, input.environmentId),
+        };
+        projectFilesInput = {
+          url: new URL(credentialsUrl).origin,
+          token: yield* signProjectFilesToken(provisioning.backup.key, {
+            orgId: input.orgId,
+            environmentId: input.environmentId,
+          }),
         };
       } else {
         yield* Effect.logWarning("PlanaPolicyApi has no URL, so new sandboxes are not backed up");
@@ -181,6 +190,7 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
         relayUrl: provisioning.relayUrl,
         ...(provisioning.env === undefined ? {} : { extraEnv: provisioning.env }),
         ...(backupInput === undefined ? {} : { backup: backupInput }),
+        ...(projectFilesInput === undefined ? {} : { projectFiles: projectFilesInput }),
       }),
     );
   });

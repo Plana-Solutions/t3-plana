@@ -9,6 +9,7 @@ export interface T3CodePublicConfig {
   readonly clerkJwtTemplate: string | undefined;
   readonly clerkCliOAuthClientId: string | undefined;
   readonly relayUrl: string | undefined;
+  readonly planaAuthUrl: string | undefined;
   readonly mobileOtlpTracesUrl: string | undefined;
   readonly mobileOtlpTracesDataset: string | undefined;
   readonly mobileOtlpTracesToken: string | undefined;
@@ -62,6 +63,7 @@ export function loadRepoEnv({
           VITE_T3CODE_RELAY_URL: config.relayUrl,
         }
       : {}),
+    ...(config.planaAuthUrl ? { VITE_PLANA_AUTH_URL: config.planaAuthUrl } : {}),
     ...(config.mobileOtlpTracesUrl
       ? {
           T3CODE_MOBILE_OTLP_TRACES_URL: config.mobileOtlpTracesUrl,
@@ -121,6 +123,10 @@ function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicCo
       "VITE_CLERK_CLI_OAUTH_CLIENT_ID",
     ),
     relayUrl: firstNonEmpty(sources, "T3CODE_RELAY_URL", "VITE_T3CODE_RELAY_URL"),
+    // BetterAuth serves the web client from the origin the policy worker is configured with.
+    planaAuthUrl:
+      firstNonEmpty(sources, "VITE_PLANA_AUTH_URL") ??
+      firstNonEmpty(sources, "PLANA_AUTH_BASE_URL"),
     mobileOtlpTracesUrl: firstNonEmpty(
       sources,
       "T3CODE_MOBILE_OTLP_TRACES_URL",

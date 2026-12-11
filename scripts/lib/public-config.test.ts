@@ -51,6 +51,23 @@ describe("loadRepoEnv", () => {
       VITE_T3CODE_RELAY_URL: "https://ci.example.test",
     });
   });
+
+  it("points the web client at PLANA_AUTH_BASE_URL unless VITE_PLANA_AUTH_URL is set anywhere", () => {
+    const repoRoot = makeTemporaryDirectory();
+    const baseEnv = { PLANA_AUTH_BASE_URL: "https://auth.example.test" };
+
+    expect(loadRepoEnv({ baseEnv, repoRoot }).VITE_PLANA_AUTH_URL).toBe(
+      "https://auth.example.test",
+    );
+
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env.local"),
+      "VITE_PLANA_AUTH_URL=https://explicit.example.test\n",
+    );
+    expect(loadRepoEnv({ baseEnv, repoRoot }).VITE_PLANA_AUTH_URL).toBe(
+      "https://explicit.example.test",
+    );
+  });
 });
 
 function makeTemporaryDirectory() {

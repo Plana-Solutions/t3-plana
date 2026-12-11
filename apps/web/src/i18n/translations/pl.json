@@ -10084,7 +10084,6 @@
   "004b2b37fbbf025e": ["Zarządzane przez ", ["organization"], "."],
   "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
   "64bbefb21de3ee07": "Manage apps",
-  "58bd53673434bd5b": "Apps",
   "4e727df66fe44a33": [
     "Apps from ",
     {
@@ -10092,6 +10091,7 @@
       "v": "v"
     }
   ],
+  "58bd53673434bd5b": "Apps",
   "8875f4caf9cd538b": "Apps could not be loaded.",
   "36cdd5ed71d319af": [
     {
@@ -10125,7 +10125,6 @@
   "47e0b9a78694ec3c": "Policy not saved",
   "cc423ba542c74378": "Przeładuj",
   "c99ddd7befe319d0": ["Saved the policy for ", ["organization"]],
-  "479399190a553894": "Organizacja",
   "a96c8598ac960564": "Odrzuć zmiany",
   "205893bb09e22321": "Edit company policy",
   "0846be9859422699": "Save policy",
@@ -10143,6 +10142,7 @@
     },
     "). Saved changes reach everyone in the organization. Rows the policy can't set are dimmed."
   ],
+  "479399190a553894": "Organizacja",
   "1381f649a54865d2": "Nazwa",
   "0df7409935f71813": "Shown on every setting the policy locks.",
   "da4322cd004fd20e": "Organization name",
@@ -10270,9 +10270,9 @@
     " sign-in here, or open the hosted app on its production domain."
   ],
   "78a1a02732fc74e8": "Wyloguj się",
-  "865dcc28f3457471": "Preparing your workspace",
   "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
+  "865dcc28f3457471": "Preparing your workspace",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
   "100ae635775a379a": [
     "Sign in to ",
@@ -10292,6 +10292,54 @@
   "82e51b23022c7c0d": "Owner",
   "b8e65c5c5f2f4c05": "Admin",
   "cf96c16d2ed21fcc": "Member",
+  "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
+  "22c89f1e1c1eed9b": [
+    "Invite people to ",
+    ["organization"],
+    ", change their role or remove them."
+  ],
+  "4bff4d804ee7bfa2": ["People in ", ["organization"], ". Only admins can change this list."],
+  "efbf95a12ca865cd": ["Role of ", ["name"]],
+  "b0bb4c7714aa0594": "Email to invite",
+  "eab4b565ce5804ac": "name@company.com",
+  "ba8341d11497781a": "Role",
+  "77778bad196b035f": "Members",
+  "111a44209dc6e701": "Usuń",
+  "13901e4578d36cdc": "Send invitation",
+  "ec8c6dbd7de6f75d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " property"],
+        "other": [["count"], " properties"]
+      }
+    ]
+  ],
+  "e1fa7276ee293c14": "New project: ",
+  "1e445ea0e5cf4731": "Zamknięte",
+  "dcb73339f63e8aab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Project · ", ["count"], " property"],
+        "other": ["Project · ", ["count"], " properties"]
+      }
+    ]
+  ],
+  "d87f14c8d9a1e099": "Overview",
+  "a959d634705a5dc5": "New chat",
+  "04906a897e88bcf0": "Agent",
+  "0cffcc566d1579f2": "Upload",
+  "c4d9890249b60534": "Brak zamkniętych projektów.",
+  "3a16e63273d7d383": "Projects",
+  "2a63e8ae6c452300": "No open projects.",
+  "f2308757ebc94c9d": "Properties",
+  "98a7c1a47c931ca6": "No properties yet.",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
+  "c574f729548f136b": "No linked properties.",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
@@ -10585,6 +10633,12 @@
   "3f64f4c4ff3fc55e": "Wrong email or password.",
   "ea6eb8c01db5d4c6": "Enter your email first.",
   "6957edaae8fbf802": "Could not send the email. Try again.",
+  "d2c60c72dce56502": "Zaloguj się",
+  "258213cfac7fd2eb": "Use the email address you were invited with.",
+  "effdcd633af15789": "Email",
+  "81f4dd9973774d67": "Password",
+  "8d282963cc9f9e9f": "If this email has an account, a link to set a new password is on its way.",
+  "a5f8b0972e2c403e": "Forgot password?",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
@@ -13022,39 +13076,6 @@
   "fdf333d770d205eb": "Nie udało się sforkować tej odpowiedzi.",
   "9c6f5ea8d239c0b5": "Fork został utworzony, ale jego dane wątku nie dotarły do tego klienta. Połącz się ponownie i spróbuj otworzyć go z paska bocznego.",
   "073385b60f0e5c2c": "Limity użycia są niedostępne dla tego dostawcy",
-  "789f6d23627d33da": "Ustawienia T3 Connect",
-  "095fd3460c161958": "Nie ma go już na Twoim koncie T3 Connect.",
-  "9bcc27e193d36027": [
-    "Usunąć ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " z tego urządzenia?"
-  ],
-  "e4881cc289fa945c": "To usuwa tutaj jego parowanie, poświadczenia i zbuforowane wątki.",
-  "eb464eca3db75e1b": [
-    "Pozostaje na Twoim koncie T3 Connect i zachowuje swoje miejsce hosta. Wyrejestruj go w",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " aby go zwolnić."
-  ],
-  "2addce828118b02b": [
-    "To nie zmienia Twojego konta T3 Connect. Aby wyrejestrować go tam, użyj",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Usuń z tego urządzenia",
-  "6fa695d3a822bb9e": "Zaloguj się do T3 Connect",
-  "7364ee75aca1673d": "Ulepsz w T3 Chat",
-  "aba7671e39196e96": "Nie udało się wczytać środowisk T3 Connect",
   "afae21a9147c094f": "Trasa T3 Connect dodana",
   "3012aa4f77a3c1cb": "Środowisko dodane",
   "156c6b6e6375a621": [
@@ -13077,6 +13098,7 @@
   "26f1c8878ff5e122": "Dodawanie…",
   "b7839c9072cf0aa7": "Dodaj trasę",
   "b807c0ec8ad11835": "Dodaj",
+  "aba7671e39196e96": "Nie udało się wczytać środowisk T3 Connect",
   "c246e33dafd359cc": "Dodaj",
   "6e9c8c936d00accd": "Prośba o autoryzację",
   "574d77de110f6229": "Ten link połączenia jest niekompletny",
@@ -13132,6 +13154,7 @@
   "a774184c3c531c9b": "Przejdź na Tailscale albo zdobądź więcej tuneli, ulepszając swoją subskrypcję T3 Chat (przepraszamy!)",
   "a9a310f1ecb28055": "Przejdź na Tailscale albo wyrejestruj środowisko, z którego już nie korzystasz (przepraszamy!)",
   "2e8204f5adb9ab51": "Powiąż T3 Chat",
+  "7364ee75aca1673d": "Ulepsz w T3 Chat",
   "15d0b952ce2b6cf7": "Zarządzaj tunelami",
   "2851d4a61427a90d": "Skończyły Ci się tunele (kosztują nas pieniądze).",
   "923433741e1c10a2": "Połączono",
@@ -13922,18 +13945,6 @@
   "889dc706634b035f": "Nie udało się wczytać folderu.",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
   "d498e8e9a32fe62b": "Nie udało się połączyć z serwerem.",
-  "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
-  "22c89f1e1c1eed9b": [
-    "Invite people to ",
-    ["organization"],
-    ", change their role or remove them."
-  ],
-  "4bff4d804ee7bfa2": ["People in ", ["organization"], ". Only admins can change this list."],
-  "efbf95a12ca865cd": ["Role of ", ["name"]],
-  "b0bb4c7714aa0594": "Email to invite",
-  "eab4b565ce5804ac": "name@company.com",
-  "ba8341d11497781a": "Role",
-  "77778bad196b035f": "Members",
   "7227c80299491e90": "Wysłano",
   "480022a9b9a61408": "Ten link wygasł lub jest nieprawidłowy",
   "514428a5026a2e75": "Poproś właściciela o nowy link. Każdy link działa w jednej przeglądarce.",
@@ -14181,6 +14192,7 @@
   "af036929f69c9eca": ["Powiązane: ", ["environments"]],
   "9ec433045537acfc": "Sprawdź ponownie",
   "88f60e3d23ebcdd8": "Sprawdzanie T3 Connect…",
+  "6fa695d3a822bb9e": "Zaloguj się do T3 Connect",
   "5492129175e04f8d": "Konto T3 Connect wykorzystało już wszystkie tunele.",
   "303d2bfe3f92dfd1": [
     "Zrestartuj T3 Code w ",
@@ -14393,12 +14405,6 @@
   "1c91c20dd24869e1": ["Nie udało się włączyć: ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Włącz: ", ["agent"]],
-  "d2c60c72dce56502": "Zaloguj się",
-  "258213cfac7fd2eb": "Use the email address you were invited with.",
-  "effdcd633af15789": "Email",
-  "81f4dd9973774d67": "Password",
-  "8d282963cc9f9e9f": "If this email has an account, a link to set a new password is on its way.",
-  "a5f8b0972e2c403e": "Forgot password?",
   "c3d8d2c3bec5635f": "Skonfiguruj",
   "5efc72c86adec3f5": "To połączenie nie może sterować terminalami.",
   "441292fac46ad155": "To połączenie nie może zarządzać agentami.",
@@ -19548,8 +19554,6 @@
   "ef0e6fc93fbefb08": ["Dodaj ", ["name"], " do projektu"],
   "6d08f0285e2bbf34": "Dodaj folder",
   "b7820a37d8ff1918": "Repozytoria w tym folderze są częścią projektu, gdy tylko się w nim znajdą. Dodaj folder, aby sprowadzić jeden z innego miejsca.",
-  "111a44209dc6e701": "Usuń",
-  "13901e4578d36cdc": "Send invitation",
   "daafb41c2b3c066f": "W pliku workspace",
   "2c5c798252f91fdc": "Dodaj",
   "7e4d1ce9725c2327": "Śledź repozytorium lub folder w dowolnym miejscu na komputerze tego projektu.",
@@ -20146,6 +20150,36 @@
   "6793112a0a873441": "Zarządzaj kluczem",
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
+  "789f6d23627d33da": "Ustawienia T3 Connect",
+  "095fd3460c161958": "Nie ma go już na Twoim koncie T3 Connect.",
+  "9bcc27e193d36027": [
+    "Usunąć ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " z tego urządzenia?"
+  ],
+  "e4881cc289fa945c": "To usuwa tutaj jego parowanie, poświadczenia i zbuforowane wątki.",
+  "eb464eca3db75e1b": [
+    "Pozostaje na Twoim koncie T3 Connect i zachowuje swoje miejsce hosta. Wyrejestruj go w",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aby go zwolnić."
+  ],
+  "2addce828118b02b": [
+    "To nie zmienia Twojego konta T3 Connect. Aby wyrejestrować go tam, użyj",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "3bd17825c03a079e": "Usuń z tego urządzenia",
   "add9fe899cdbb545": "Połącz się z tym środowiskiem, aby zmienić jego nazwę.",
   "b628f596e7e9e45d": "Zaktualizuj T3 Code w tym środowisku, aby zmienić jego nazwę.",
   "d9b307729a2ddeaf": "Nazwa komputera",

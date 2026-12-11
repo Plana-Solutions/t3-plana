@@ -56,6 +56,8 @@ export interface McpAppSource {
   readonly readResource: (
     uri: string,
   ) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, McpAppRequestError>;
+  /** True when `name` is an unlisted app tool reachable through Executor's gateway `call` tool. */
+  readonly gatewayCallable?: (name: string) => boolean;
 }
 
 export interface McpAppPagesResolvedServer {
@@ -263,6 +265,68 @@ const toCallResult = (
   ...(result.isError === undefined ? {} : { isError: result.isError }),
   ...(result._meta === undefined ? {} : { _meta: result._meta }),
 });
+
+/** Executor's gateway tool: it reaches app tools that `tools/list` leaves out. */
+const GATEWAY_TOOL = "call";
+const APP_SLUG = /^[A-Za-z0-9][\w-]*$/u;
+const TOOL_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/u;
+
+/** The `call` path for `<appId>.<tool>`, or nothing when either part could escape the app. */
+const gatewayPathOf = (appId: string, name: string) => {
+  const rest = name.slice(appId.length + 1);
+  return APP_SLUG.test(appId) && TOOL_PATH.test(rest)
+    ? `tools[${JSON.stringify(appId)}].${rest}`
+    : undefined;
+};
+
+/** Executor's `call` answer for one call: how the run went, then how the tool went. */
+const decodeGatewayAnswer = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.String,
+    execution: Schema.optional(
+      Schema.Struct({
+        value: Schema.optional(
+          Schema.Struct({
+            ok: Schema.Boolean,
+            value: Schema.optional(Schema.Unknown),
+            error: Schema.optional(Schema.Unknown),
+          }),
+        ),
+      }),
+    ),
+  }),
+);
+
+const gatewayRefusal = (text: string): ProviderAdapter.ProviderAdapterV2McpCallToolResult => ({
+  content: [{ type: "text", text }],
+  isError: true,
+});
+
+/** Unwraps `call`'s answer into the result the app's own tool would have given. */
+const fromGateway = (
+  name: string,
+  result: McpSchema.CallToolResult,
+): ProviderAdapter.ProviderAdapterV2McpCallToolResult => {
+  if (result.isError === true) return toCallResult(result);
+  const answer = Option.getOrUndefined(decodeGatewayAnswer(result.structuredContent));
+  const run = answer?.execution?.value;
+  if (answer === undefined || answer.status !== "completed" || run === undefined) {
+    return gatewayRefusal(
+      `Executor did not finish ${name} (${answer?.status ?? "unreadable"}). If it waits for approval, allow the tool in Executor.`,
+    );
+  }
+  if (!run.ok) {
+    const message = Predicate.isObject(run.error) ? run.error["message"] : undefined;
+    return gatewayRefusal(
+      typeof message === "string" ? message : `Executor could not run ${name}.`,
+    );
+  }
+  return {
+    content: run.value === undefined ? [] : [{ type: "text", text: encodeJson(run.value) }],
+    ...(run.value === undefined ? {} : { structuredContent: run.value }),
+    isError: false,
+  };
+};
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -634,15 +698,28 @@ const make = Effect.gen(function* () {
         }),
       );
       appPageUris.add(resourceUri);
+      const gateway = namespaced
+        ? tools.find((candidate) => candidate.name === GATEWAY_TOOL)
+        : undefined;
+      const gatewayCallable = (name: string) =>
+        gateway !== undefined && inApp(name) && gatewayPathOf(appId, name) !== undefined;
       return {
         // RPCs carry the tool as JSON, and McpClient's tools are class instances.
         listTools: Effect.succeed(
           tools.filter((tool) => inApp(tool.name)).map((tool) => encodeTool(tool)),
         ),
+        gatewayCallable,
         callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
-          const tool = tools.find((candidate) => candidate.name === name && inApp(name));
-          if (tool === undefined) return yield* fail("tool-not-callable");
-          return toCallResult(yield* callTool(server, tool, args));
+          if (!inApp(name)) return yield* fail("tool-not-callable");
+          const tool = tools.find((candidate) => candidate.name === name);
+          if (tool !== undefined) return toCallResult(yield* callTool(server, tool, args));
+          // Executor lists only page tools; an app's data tools run through its gateway.
+          const path = gatewayPathOf(appId, name);
+          if (gateway === undefined || path === undefined) return yield* fail("tool-not-callable");
+          return fromGateway(
+            name,
+            yield* callTool(server, gateway, { calls: { path, input: args } }),
+          );
         }),
         readResource: (uri) =>
           appPageUris.has(uri) ||

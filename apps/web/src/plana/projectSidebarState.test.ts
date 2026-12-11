@@ -1,0 +1,214 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId, ProjectId, ThreadId, type ThreadIssueLink } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  caseDisplayKey,
+  caseIssueKey,
+  openProjectView,
+  ROOT_VIEW,
+  type ProjectCase,
+} from "./projectSidebar.logic";
+import { createMemoryStorage } from "../lib/storage";
+import {
+  createCaseLinkAtoms,
+  MAX_CASE_LINK_ATTEMPTS,
+  PENDING_CASE_LINK_TTL_MS,
+  planaSidebarView,
+  type PendingCaseLink,
+} from "./projectSidebarState";
+
+const environmentId = EnvironmentId.make("env-1");
+const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread-1"));
+const project: ProjectCase = {
+  key: "2",
+  title: "Viby – detaljplan etapp 2",
+  desk: "general",
+  state: { name: "Open", category: "open" },
+  properties: [{ id: "p1", title: "Viby 19:3" }],
+};
+const link: PendingCaseLink = {
+  threadRef,
+  projectId: ProjectId.make("hidden-project"),
+  key: caseIssueKey("property-base", project),
+  url: "https://app.example/env-1/pages/property-base.show_case",
+  displayKey: caseDisplayKey(project),
+  title: project.title,
+};
+
+const newChatShell = () =>
+  Atom.make<{ readonly issues?: ReadonlyArray<ThreadIssueLink> } | null>(null).pipe(Atom.keepAlive);
+const succeed = () =>
+  vi.fn((_registry: AtomRegistry.AtomRegistry, _link: PendingCaseLink) =>
+    Promise.resolve(AsyncResult.success(undefined)),
+  );
+
+describe("Plana project sidebar", () => {
+  it("drills into a project and back, without carrying the case to another environment or app", () => {
+    const registry = AtomRegistry.make();
+    const view = planaSidebarView(environmentId, "property-base");
+    registry.set(view, openProjectView(project));
+    expect(registry.get(view)).toEqual({ _tag: "project", caseKey: "2", title: project.title });
+    expect(registry.get(planaSidebarView(EnvironmentId.make("env-2"), "property-base"))).toEqual(
+      ROOT_VIEW,
+    );
+    expect(registry.get(planaSidebarView(environmentId, "other-app"))).toEqual(ROOT_VIEW);
+    registry.set(view, ROOT_VIEW);
+    expect(registry.get(view)).toEqual({ _tag: "root" });
+  });
+
+  it("links a chat started in a project to its case once the chat exists, and only once", async () => {
+    const shell = newChatShell();
+    const linkCase = succeed();
+    const links = createCaseLinkAtoms({
+      threadShellAtom: () => shell,
+      linkCase,
+      storage: createMemoryStorage(),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(links.watcher);
+
+    links.request(registry, link);
+    expect(linkCase).not.toHaveBeenCalled();
+
+    registry.set(shell, { issues: [] });
+    expect(linkCase).toHaveBeenCalledTimes(1);
+    await linkCase.mock.results[0]?.value;
+    expect(linkCase.mock.calls[0]?.[1]).toEqual(link);
+    expect(link.key).toEqual({
+      tracker: "executor",
+      host: "executor",
+      scope: "property-base/general",
+      key: "2",
+    });
+    expect(registry.get(links.pending)).toEqual([]);
+
+    registry.set(shell, { issues: [] });
+    expect(linkCase).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("keeps a link whose command failed and links on the chat's next update", async () => {
+    const shell = newChatShell();
+    const linkCase = vi
+      .fn(
+        (
+          _registry: AtomRegistry.AtomRegistry,
+          _link: PendingCaseLink,
+        ): Promise<AtomCommandResult<unknown, unknown>> =>
+          Promise.resolve(AsyncResult.success(undefined)),
+      )
+      .mockImplementationOnce(() => Promise.resolve(AsyncResult.failure(Cause.fail("offline"))));
+    const links = createCaseLinkAtoms({
+      threadShellAtom: () => shell,
+      linkCase,
+      storage: createMemoryStorage(),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(links.watcher);
+    links.request(registry, link);
+
+    registry.set(shell, { issues: [] });
+    await linkCase.mock.results[0]?.value;
+    expect(registry.get(links.pending).map((entry) => entry.link)).toEqual([link]);
+
+    registry.set(shell, { issues: [] });
+    expect(linkCase).toHaveBeenCalledTimes(2);
+    await linkCase.mock.results[1]?.value;
+    expect(registry.get(links.pending)).toEqual([]);
+    unmount();
+  });
+
+  it("stops retrying a link after repeated failures until it is requested again", async () => {
+    const shell = newChatShell();
+    const linkCase = vi.fn(
+      (
+        _registry: AtomRegistry.AtomRegistry,
+        _link: PendingCaseLink,
+      ): Promise<AtomCommandResult<unknown, unknown>> => Promise.reject(new Error("offline")),
+    );
+    const links = createCaseLinkAtoms({
+      threadShellAtom: () => shell,
+      linkCase,
+      storage: createMemoryStorage(),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(links.watcher);
+    links.request(registry, link);
+
+    for (let attempt = 0; attempt < MAX_CASE_LINK_ATTEMPTS + 2; attempt++) {
+      registry.set(shell, { issues: [] });
+      await linkCase.mock.results.at(-1)?.value.catch(() => undefined);
+    }
+    expect(linkCase).toHaveBeenCalledTimes(MAX_CASE_LINK_ATTEMPTS);
+    expect(registry.get(links.pending)).toHaveLength(1);
+
+    linkCase.mockResolvedValue(AsyncResult.success(undefined));
+    links.request(registry, link);
+    registry.set(shell, { issues: [] });
+    expect(linkCase).toHaveBeenCalledTimes(MAX_CASE_LINK_ATTEMPTS + 1);
+    unmount();
+  });
+
+  it("forgets a project's case when its draft is reused for a chat outside any project", () => {
+    const shell = newChatShell();
+    const linkCase = succeed();
+    const links = createCaseLinkAtoms({
+      threadShellAtom: () => shell,
+      linkCase,
+      storage: createMemoryStorage(),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(links.watcher);
+    links.request(registry, link);
+
+    links.clear(registry, threadRef);
+    expect(registry.get(links.pending)).toEqual([]);
+    registry.set(shell, { issues: [] });
+    expect(linkCase).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("keeps a pending link across a reload until the chat exists", async () => {
+    const storage = createMemoryStorage();
+    let now = 1_000;
+    const beforeReload = createCaseLinkAtoms({
+      threadShellAtom: newChatShell,
+      linkCase: succeed(),
+      storage,
+      now: () => now,
+    });
+    beforeReload.request(AtomRegistry.make(), link);
+
+    const shell = newChatShell();
+    const linkCase = succeed();
+    const afterReload = createCaseLinkAtoms({
+      threadShellAtom: () => shell,
+      linkCase,
+      storage,
+      now: () => now,
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(afterReload.watcher);
+    expect(registry.get(afterReload.pending)).toHaveLength(1);
+
+    registry.set(shell, { issues: [] });
+    expect(linkCase).toHaveBeenCalledExactlyOnceWith(registry, link);
+    await linkCase.mock.results[0]?.value;
+    expect(registry.get(afterReload.pending)).toEqual([]);
+    unmount();
+
+    beforeReload.request(AtomRegistry.make(), link);
+    now += PENDING_CASE_LINK_TTL_MS + 1;
+    const expired = createCaseLinkAtoms({
+      threadShellAtom: newChatShell,
+      linkCase: succeed(),
+      storage,
+      now: () => now,
+    });
+    expect(AtomRegistry.make().get(expired.pending)).toEqual([]);
+  });
+});

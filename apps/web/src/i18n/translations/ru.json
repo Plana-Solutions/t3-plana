@@ -10002,7 +10002,6 @@
   "004b2b37fbbf025e": ["Управляется ", ["organization"], "."],
   "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
   "64bbefb21de3ee07": "Manage apps",
-  "58bd53673434bd5b": "Apps",
   "4e727df66fe44a33": [
     "Apps from ",
     {
@@ -10010,6 +10009,7 @@
       "v": "v"
     }
   ],
+  "58bd53673434bd5b": "Apps",
   "8875f4caf9cd538b": "Apps could not be loaded.",
   "36cdd5ed71d319af": [
     {
@@ -10043,7 +10043,6 @@
   "47e0b9a78694ec3c": "Policy not saved",
   "cc423ba542c74378": "Перезагрузить",
   "c99ddd7befe319d0": ["Saved the policy for ", ["organization"]],
-  "479399190a553894": "Организация",
   "a96c8598ac960564": "Отменить изменения",
   "205893bb09e22321": "Edit company policy",
   "0846be9859422699": "Save policy",
@@ -10061,6 +10060,7 @@
     },
     "). Saved changes reach everyone in the organization. Rows the policy can't set are dimmed."
   ],
+  "479399190a553894": "Организация",
   "1381f649a54865d2": "Название",
   "0df7409935f71813": "Shown on every setting the policy locks.",
   "da4322cd004fd20e": "Organization name",
@@ -10188,9 +10188,9 @@
     " sign-in here, or open the hosted app on its production domain."
   ],
   "78a1a02732fc74e8": "Выйти",
-  "865dcc28f3457471": "Preparing your workspace",
   "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
+  "865dcc28f3457471": "Preparing your workspace",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
   "100ae635775a379a": [
     "Sign in to ",
@@ -10210,6 +10210,54 @@
   "82e51b23022c7c0d": "Owner",
   "b8e65c5c5f2f4c05": "Admin",
   "cf96c16d2ed21fcc": "Member",
+  "0f6d03b1323bca27": "Что-то пошло не так. Повторите попытку.",
+  "22c89f1e1c1eed9b": [
+    "Invite people to ",
+    ["organization"],
+    ", change their role or remove them."
+  ],
+  "4bff4d804ee7bfa2": ["People in ", ["organization"], ". Only admins can change this list."],
+  "efbf95a12ca865cd": ["Role of ", ["name"]],
+  "b0bb4c7714aa0594": "Email to invite",
+  "eab4b565ce5804ac": "name@company.com",
+  "ba8341d11497781a": "Role",
+  "77778bad196b035f": "Members",
+  "111a44209dc6e701": "Удалить",
+  "13901e4578d36cdc": "Send invitation",
+  "ec8c6dbd7de6f75d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " property"],
+        "other": [["count"], " properties"]
+      }
+    ]
+  ],
+  "e1fa7276ee293c14": "New project: ",
+  "1e445ea0e5cf4731": "Закрытые",
+  "dcb73339f63e8aab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Project · ", ["count"], " property"],
+        "other": ["Project · ", ["count"], " properties"]
+      }
+    ]
+  ],
+  "d87f14c8d9a1e099": "Overview",
+  "a959d634705a5dc5": "New chat",
+  "04906a897e88bcf0": "Agent",
+  "0cffcc566d1579f2": "Upload",
+  "c4d9890249b60534": "Нет закрытых проектов.",
+  "3a16e63273d7d383": "Projects",
+  "2a63e8ae6c452300": "No open projects.",
+  "f2308757ebc94c9d": "Properties",
+  "98a7c1a47c931ca6": "No properties yet.",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
+  "c574f729548f136b": "No linked properties.",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
@@ -10505,6 +10553,12 @@
   "3f64f4c4ff3fc55e": "Wrong email or password.",
   "ea6eb8c01db5d4c6": "Enter your email first.",
   "6957edaae8fbf802": "Could not send the email. Try again.",
+  "d2c60c72dce56502": "Войти",
+  "258213cfac7fd2eb": "Use the email address you were invited with.",
+  "effdcd633af15789": "Email",
+  "81f4dd9973774d67": "Password",
+  "8d282963cc9f9e9f": "If this email has an account, a link to set a new password is on its way.",
+  "a5f8b0972e2c403e": "Forgot password?",
   "4ece402ab42212cd": [["seconds"], " с"],
   "8e4c1631604e90ae": [["minutes"], " мин ", ["seconds"], " с"],
   "bd43ef78050fc7b2": [["hours"], " ч ", ["minutes"], " мин"],
@@ -12946,39 +13000,6 @@
   "fdf333d770d205eb": "Не удалось ответвить этот ответ.",
   "9c6f5ea8d239c0b5": "Ответвление создано, но данные его треда не дошли до этого клиента. Переподключитесь и попробуйте открыть его с боковой панели.",
   "073385b60f0e5c2c": "Лимиты использования недоступны для этого провайдера",
-  "789f6d23627d33da": "Настройки T3 Connect",
-  "095fd3460c161958": "Его больше нет в вашем аккаунте T3 Connect.",
-  "9bcc27e193d36027": [
-    "Удалить ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " с этого устройства?"
-  ],
-  "e4881cc289fa945c": "Здесь будут забыты его сопряжение, учётные данные и кешированные треды.",
-  "eb464eca3db75e1b": [
-    "Оно останется в вашем аккаунте T3 Connect и сохранит место хоста. Отмените регистрацию в",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", чтобы освободить его."
-  ],
-  "2addce828118b02b": [
-    "Ваш аккаунт T3 Connect не изменится. Чтобы отменить регистрацию там, используйте",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Удалить с этого устройства",
-  "6fa695d3a822bb9e": "Войти в T3 Connect",
-  "7364ee75aca1673d": "Улучшить тариф в T3 Chat",
-  "aba7671e39196e96": "Не удалось загрузить окружения T3 Connect",
   "afae21a9147c094f": "Маршрут T3 Connect добавлен",
   "3012aa4f77a3c1cb": "Окружение добавлено",
   "156c6b6e6375a621": [
@@ -13001,6 +13022,7 @@
   "26f1c8878ff5e122": "Добавление…",
   "b7839c9072cf0aa7": "Добавить маршрут",
   "b807c0ec8ad11835": "Добавить",
+  "aba7671e39196e96": "Не удалось загрузить окружения T3 Connect",
   "c246e33dafd359cc": "Добавить",
   "6e9c8c936d00accd": "Запрос авторизации",
   "574d77de110f6229": "Ссылка для подключения неполная",
@@ -13056,6 +13078,7 @@
   "a774184c3c531c9b": "Переключитесь на Tailscale или получите больше туннелей, улучшив подписку T3 Chat (простите!)",
   "a9a310f1ecb28055": "Переключитесь на Tailscale или отмените регистрацию неиспользуемого окружения (простите!)",
   "2e8204f5adb9ab51": "Привязать T3 Chat",
+  "7364ee75aca1673d": "Улучшить тариф в T3 Chat",
   "15d0b952ce2b6cf7": "Управлять туннелями",
   "2851d4a61427a90d": "Туннели закончились (они стоят нам денег).",
   "923433741e1c10a2": "Подключено",
@@ -13827,18 +13850,6 @@
   "889dc706634b035f": "Не удалось загрузить папку.",
   "5b1c5de444b1e917": "Не удалось скачать файл",
   "d498e8e9a32fe62b": "Не удалось связаться с сервером.",
-  "0f6d03b1323bca27": "Что-то пошло не так. Повторите попытку.",
-  "22c89f1e1c1eed9b": [
-    "Invite people to ",
-    ["organization"],
-    ", change their role or remove them."
-  ],
-  "4bff4d804ee7bfa2": ["People in ", ["organization"], ". Only admins can change this list."],
-  "efbf95a12ca865cd": ["Role of ", ["name"]],
-  "b0bb4c7714aa0594": "Email to invite",
-  "eab4b565ce5804ac": "name@company.com",
-  "ba8341d11497781a": "Role",
-  "77778bad196b035f": "Members",
   "7227c80299491e90": "Отправлено",
   "480022a9b9a61408": "Срок действия ссылки истёк или она недействительна",
   "514428a5026a2e75": "Попросите владельца прислать новую ссылку. Каждая ссылка работает в одном браузере.",
@@ -14087,6 +14098,7 @@
   "af036929f69c9eca": ["Привязано: ", ["environments"]],
   "9ec433045537acfc": "Проверить снова",
   "88f60e3d23ebcdd8": "Проверка T3 Connect…",
+  "6fa695d3a822bb9e": "Войти в T3 Connect",
   "5492129175e04f8d": "В вашем аккаунте T3 Connect закончились туннели.",
   "303d2bfe3f92dfd1": [
     "Перезапустите T3 Code на ",
@@ -14299,12 +14311,6 @@
   "1c91c20dd24869e1": ["Не удалось включить ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Включить: ", ["agent"]],
-  "d2c60c72dce56502": "Войти",
-  "258213cfac7fd2eb": "Use the email address you were invited with.",
-  "effdcd633af15789": "Email",
-  "81f4dd9973774d67": "Password",
-  "8d282963cc9f9e9f": "If this email has an account, a link to set a new password is on its way.",
-  "a5f8b0972e2c403e": "Forgot password?",
   "c3d8d2c3bec5635f": "Настроить",
   "5efc72c86adec3f5": "Это подключение не может управлять терминалами.",
   "441292fac46ad155": "Это подключение не может управлять агентами.",
@@ -19344,8 +19350,6 @@
   "ef0e6fc93fbefb08": ["Добавить ", ["name"], " в проект"],
   "6d08f0285e2bbf34": "Добавить папку",
   "b7820a37d8ff1918": "Репозитории внутри этой папки становятся частью проекта, как только появляются в ней. Добавьте папку, чтобы подключить репозиторий из другого места.",
-  "111a44209dc6e701": "Удалить",
-  "13901e4578d36cdc": "Send invitation",
   "daafb41c2b3c066f": "В файле рабочей области",
   "2c5c798252f91fdc": "Добавить",
   "7e4d1ce9725c2327": "Отслеживайте репозиторий или папку в любом месте на машине этого проекта.",
@@ -19960,6 +19964,36 @@
   "6793112a0a873441": "Управление ключом",
   "172bd168010e1783": "Нет подходящих моделей речи.",
   "15cf1e5f6faf65ee": "Нет подходящих голосов.",
+  "789f6d23627d33da": "Настройки T3 Connect",
+  "095fd3460c161958": "Его больше нет в вашем аккаунте T3 Connect.",
+  "9bcc27e193d36027": [
+    "Удалить ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " с этого устройства?"
+  ],
+  "e4881cc289fa945c": "Здесь будут забыты его сопряжение, учётные данные и кешированные треды.",
+  "eb464eca3db75e1b": [
+    "Оно останется в вашем аккаунте T3 Connect и сохранит место хоста. Отмените регистрацию в",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", чтобы освободить его."
+  ],
+  "2addce828118b02b": [
+    "Ваш аккаунт T3 Connect не изменится. Чтобы отменить регистрацию там, используйте",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "3bd17825c03a079e": "Удалить с этого устройства",
   "add9fe899cdbb545": "Подключитесь к этому окружению, чтобы переименовать его.",
   "b628f596e7e9e45d": "Обновите T3 Code в этом окружении, чтобы переименовать его.",
   "d9b307729a2ddeaf": "Имя компьютера",

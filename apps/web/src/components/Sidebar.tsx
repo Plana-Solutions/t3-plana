@@ -272,6 +272,7 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
+import { PlanaProjectSidebar, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1043,6 +1044,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
+  const plana = usePlanaSidebar(newThreadContext.defaultProjectRef);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -3283,7 +3285,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
-              hasProjects={projectFilterVisible && projectGroups.length > 0}
+              hasProjects={plana === null && projectFilterVisible && projectGroups.length > 0}
               projectScope={
                 <Combobox
                   items={projectScopeItems}
@@ -3523,7 +3525,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </ComboboxPopup>
                 </Combobox>
               }
-              onNewThread={handleNewThreadClick}
+              onNewThread={
+                plana === null
+                  ? handleNewThreadClick
+                  : () => {
+                      if (isMobile) setOpenMobile(false);
+                      void handleNewThread(plana.projectRef);
+                    }
+              }
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
@@ -3550,12 +3559,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        <McpAppPagesSidebarGroup
-          onNavigate={() => {
-            if (isMobile) setOpenMobile(false);
-          }}
-        />
-        <SidebarGroup className="flex-1" role="presentation">
+        {plana === null ? (
+          <McpAppPagesSidebarGroup
+            onNavigate={() => {
+              if (isMobile) setOpenMobile(false);
+            }}
+          />
+        ) : isSearchingThreads ? null : (
+          <PlanaProjectSidebar
+            target={plana}
+            onNavigate={() => {
+              if (isMobile) setOpenMobile(false);
+            }}
+          />
+        )}
+        <SidebarGroup
+          className={plana !== null && !isSearchingThreads ? "hidden" : "flex-1"}
+          role="presentation"
+        >
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext

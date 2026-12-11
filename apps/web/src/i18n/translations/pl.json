@@ -24812,5 +24812,59 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "e1fa7276ee293c14": "New project: ",
+  "ec8c6dbd7de6f75d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " property"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " properties"
+        ]
+      }
+    ]
+  ],
+  "dcb73339f63e8aab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Project · ",
+          [
+            "count"
+          ],
+          " property"
+        ],
+        "other": [
+          "Project · ",
+          [
+            "count"
+          ],
+          " properties"
+        ]
+      }
+    ]
+  ],
+  "d87f14c8d9a1e099": "Overview",
+  "a959d634705a5dc5": "New chat",
+  "04906a897e88bcf0": "Agent",
+  "0cffcc566d1579f2": "Upload",
+  "3a16e63273d7d383": "Projects",
+  "2a63e8ae6c452300": "No open projects.",
+  "f2308757ebc94c9d": "Properties",
+  "98a7c1a47c931ca6": "No properties yet.",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
+  "c574f729548f136b": "No linked properties."
 }

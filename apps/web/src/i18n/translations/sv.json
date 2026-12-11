@@ -23020,5 +23020,59 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "e1fa7276ee293c14": "Nytt projekt: ",
+  "ec8c6dbd7de6f75d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " fastighet"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " fastigheter"
+        ]
+      }
+    ]
+  ],
+  "dcb73339f63e8aab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Projekt · ",
+          [
+            "count"
+          ],
+          " fastighet"
+        ],
+        "other": [
+          "Projekt · ",
+          [
+            "count"
+          ],
+          " fastigheter"
+        ]
+      }
+    ]
+  ],
+  "d87f14c8d9a1e099": "Översikt",
+  "a959d634705a5dc5": "Ny chatt",
+  "04906a897e88bcf0": "Agent",
+  "0cffcc566d1579f2": "Underlag",
+  "3a16e63273d7d383": "Projekt",
+  "2a63e8ae6c452300": "Inga öppna projekt.",
+  "f2308757ebc94c9d": "Fastigheter",
+  "98a7c1a47c931ca6": "Inga fastigheter än.",
+  "8c832a04815bdfdd": "Chattar",
+  "40dd8ed894fb6039": "Inga chattar utanför projekt.",
+  "c574f729548f136b": "Inga kopplade fastigheter."
 }

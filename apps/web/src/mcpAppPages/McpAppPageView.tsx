@@ -89,6 +89,8 @@ export function McpAppPageView(props: {
   readonly pageTool: string;
   /** A sidebar row of this page: the page opens with the row's arguments. */
   readonly rowId: string | null;
+  /** What the page opens with when no row names its arguments. */
+  readonly args?: Readonly<Record<string, unknown>> | null;
 }): ReactNode {
   const { environmentId, pageTool, rowId } = props;
   const gt = useGT();
@@ -124,7 +126,8 @@ export function McpAppPageView(props: {
   const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
   const wantKey = want === undefined ? null : targetKey;
   useAtomValue(mcpAppPages.activePageTracker(wantKey ?? ""));
-  const openArguments = row === null ? {} : row === undefined ? undefined : row.arguments;
+  const openArguments =
+    row === null ? (props.args ?? {}) : row === undefined ? undefined : row.arguments;
   const openArgumentsJson = openArguments === undefined ? null : JSON.stringify(openArguments);
   const active = want === undefined ? undefined : pooled;
   const activeArgumentsJson =

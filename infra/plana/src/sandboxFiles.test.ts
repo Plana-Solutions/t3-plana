@@ -92,8 +92,9 @@ describe("superviseSandboxFilesMount", () => {
       yield* TestClock.adjust(2 * 60_000);
       expect(harness.events.slice(1)).toEqual([
         "mount /mnt/plana/outputs read-write orgs/org-1/outputs/ c1",
-        "unmount c0",
       ]);
+      yield* TestClock.adjust(2 * 60_000);
+      expect(harness.events.at(-1)).toBe("unmount c0");
       yield* Fiber.interrupt(fiber);
       expect(harness.events.at(-1)).toBe("unmount c1");
     }),

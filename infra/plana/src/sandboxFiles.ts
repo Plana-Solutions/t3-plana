@@ -190,7 +190,14 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
             renewAt: renewAtMs(fetched.success),
             expiresAt: Date.parse(fetched.success.Expiration),
           };
-          if (previous) yield* Scope.close(previous.scope, Exit.void).pipe(Effect.uninterruptible);
+          if (previous) {
+            // Existing file handles still write to the old mount. Leave time for large uploads
+            // on renewal, but interrupt the wait on shutdown and always close both scopes.
+            const drainUntil = Math.min(now + 2 * 60_000, previous.expiresAt, held.renewAt);
+            yield* Effect.sleep(Math.max(0, drainUntil - now)).pipe(
+              Effect.ensuring(Scope.close(previous.scope, Exit.void)),
+            );
+          }
         }
       }
     }

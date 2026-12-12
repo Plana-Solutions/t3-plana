@@ -75,7 +75,17 @@ const program = Effect.gen(function* () {
     yield* Effect.acquireRelease(fs.symlink(target, link), () =>
       fs.remove(link, { force: true }).pipe(Effect.ignore),
     );
-    yield* Effect.acquireRelease(fs.rename(link, path), () =>
+    // Previous images mounted directly on this directory. Never replace local files.
+    const existing = yield* fs.lstat(path).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
+    if (existing?.type === "Directory") yield* fs.remove(path);
+    const publish =
+      existing?.type === "SymbolicLink" ? fs.rename(link, path) : fs.symlink(target, path);
+    yield* Effect.acquireRelease(publish, () =>
       Effect.gen(function* () {
         const current = yield* fs.readLink(path).pipe(Effect.orElseSucceed(() => ""));
         if (current === target) yield* fs.remove(path).pipe(Effect.ignore);

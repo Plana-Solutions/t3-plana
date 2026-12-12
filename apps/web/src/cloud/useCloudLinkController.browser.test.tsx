@@ -47,15 +47,9 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
     ),
   })) as never,
 }));
-vi.mock(import("../auth/planaAuthClient"), async (original) => ({
+vi.mock(import("@clerk/react"), async (original) => ({
   ...(await original()),
-  getPlanaToken: testState.getToken as never,
-  usePlanaAuth: (() => ({
-    isLoaded: true,
-    isSignedIn: true,
-    userId: "account-1",
-    email: null,
-  })) as never,
+  useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
 }));
 vi.mock(import("../components/ui/toast"), async (original) => {
   const actual = await original();
@@ -96,6 +90,10 @@ vi.mock(import("./cloudLinkState"), async (original) => ({
     isPending: false,
     refresh: testState.refreshLink,
   })) as never,
+}));
+vi.mock(import("./publicConfig"), async (original) => ({
+  ...(await original()),
+  resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
 import { CloudEnvironmentLinkError } from "./linkEnvironment";
@@ -155,7 +153,7 @@ function setup() {
   testState.snapshot = linkedState;
   testState.renderedSnapshot = linkedState;
   testState.relayProviderKind = null;
-  testState.getToken.mockReset().mockResolvedValue("plana-token");
+  testState.getToken.mockReset().mockResolvedValue("clerk-token");
   for (const command of [
     testState.link,
     testState.unlink,

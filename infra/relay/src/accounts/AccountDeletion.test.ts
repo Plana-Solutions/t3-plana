@@ -1,11 +1,8 @@
-import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { describe, expect, it } from "@effect/vitest";
-import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { getTableName, type SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
@@ -13,32 +10,28 @@ import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
-import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
-import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
-import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
-import * as SandboxWake from "../environments/SandboxWake.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 import * as AccountDeletion from "./AccountDeletion.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 
-const signingKey = new TextEncoder().encode("plana-webhook-test-signing-key");
+const signingKey = new TextEncoder().encode("clerk-webhook-test-signing-key");
 const signingSecret = `whsec_${Base64.encode(signingKey)}`;
 
 const config = {
-  planaAccountWebhookSecret: Redacted.make(signingSecret),
+  clerkWebhookSigningSecret: Redacted.make(signingSecret),
   managedEndpointNamespace: "dev",
 } as unknown as RelayConfiguration.RelayConfiguration["Service"];
 
 const SIGNED_AT_SECONDS = 1_800_000_000;
 const OWN_TUNNEL = "t3coderelay-managedendpoint-dev-0123456789abcdef";
 
-const webhookRequest = Effect.fn(function* (
+const clerkRequest = Effect.fn(function* (
   event: unknown,
   options: { readonly key?: Uint8Array } = {},
 ) {
@@ -49,47 +42,57 @@ const webhookRequest = Effect.fn(function* (
   const key = yield* Mac.key(Mac.hmacSha256, options.key ?? signingKey);
   const signature = yield* mac.sign(key, new TextEncoder().encode(`${id}.${timestamp}.${body}`));
   return HttpServerRequest.fromWeb(
-    new Request("https://relay.test/v1/webhooks/plana", {
+    new Request("https://relay.test/v1/webhooks/clerk", {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "webhook-id": id,
-        "webhook-timestamp": timestamp,
-        "webhook-signature": `v1,${Base64.encode(signature)}`,
+        "svix-id": id,
+        "svix-timestamp": timestamp,
+        "svix-signature": `v1,${Base64.encode(signature)}`,
       },
       body,
     }),
   );
 });
 
-describe("Plana account webhook", () => {
+describe("Clerk webhook", () => {
   it.effect("records a deletion only for a signed user.deleted event", () => {
     const requested: Array<string> = [];
-    const respond = (request: ReturnType<typeof webhookRequest>) =>
+    const respond = (request: ReturnType<typeof clerkRequest>) =>
       request.pipe(
-        Effect.flatMap(AccountDeletion.handleAccountWebhook),
+        Effect.flatMap(AccountDeletion.handleClerkWebhook),
         Effect.map((response) => response.status),
       );
     return Effect.gen(function* () {
       yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
-      const userDeleted = { type: "user.deleted", data: { id: "user_1" } };
+      const userDeleted = { type: "user.deleted", data: { id: "user_1", deleted: true } };
       expect(
         yield* respond(
-          webhookRequest(userDeleted, { key: new TextEncoder().encode("some-other-signing-key") }),
+          clerkRequest(userDeleted, { key: new TextEncoder().encode("some-other-signing-key") }),
         ),
       ).toBe(401);
-      expect(
-        yield* respond(
-          webhookRequest({ type: "user.created", data: { id: "user_2", orgId: "org_1" } }),
-        ),
-      ).toBe(200);
+      expect(yield* respond(clerkRequest({ type: "user.created", data: { id: "user_2" } }))).toBe(
+        204,
+      );
       expect(requested).toEqual([]);
-      expect(yield* respond(webhookRequest(userDeleted))).toBe(200);
+      expect(yield* respond(clerkRequest(userDeleted))).toBe(200);
       const withUser = {
         type: "user.deleted",
-        data: { id: "user_3", email: "primary@example.com" },
+        data: {
+          id: "user_3",
+          deleted: true,
+          object: "user",
+          user: {
+            id: "user_3",
+            primary_email_address_id: "idn_primary",
+            email_addresses: [
+              { id: "idn_other", email_address: "other@example.com" },
+              { id: "idn_primary", email_address: "primary@example.com" },
+            ],
+          },
+        },
       };
-      expect(yield* respond(webhookRequest(withUser))).toBe(200);
+      expect(yield* respond(clerkRequest(withUser))).toBe(200);
       expect(requested).toEqual(["user_1", "user_3 primary@example.com"]);
     }).pipe(
       Effect.provideService(RelayConfiguration.RelayConfiguration, config),
@@ -102,126 +105,6 @@ describe("Plana account webhook", () => {
               ),
           }),
           Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
-          SandboxEnsureQueue.layerNoop,
-        ),
-      ),
-    );
-  });
-});
-
-describe("Plana account webhook on a relay that runs sandboxes", () => {
-  it.effect("queues a new account's sandbox, which the consumer ensures once", () => {
-    const queued: Array<unknown> = [];
-    const ensured: Array<unknown> = [];
-    const outcomes: Array<string> = [];
-    const state = { linked: false, ensureFails: false, deleted: false };
-    const message = (body: unknown): Cloudflare.Queues.Message<unknown> => ({
-      id: `msg_${outcomes.length}`,
-      body,
-      timestamp: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-      attempts: 1,
-      ack: () => void outcomes.push("ack"),
-      retry: () => void outcomes.push("retry"),
-    });
-    const consume = (body: unknown) => SandboxEnsureQueue.processMessage(message(body));
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
-      // Every Plana account belongs to an organization, so an event without one is malformed.
-      const withoutOrg = { type: "user.created", data: { id: "user_no_org" } };
-      const noOrgStatus = yield* webhookRequest(withoutOrg).pipe(
-        Effect.flatMap(AccountDeletion.handleAccountWebhook),
-        Effect.map((response) => response.status),
-      );
-      expect(noOrgStatus).toBe(400);
-      expect(queued).toEqual([]);
-
-      const created = { type: "user.created", data: { id: "user_new", orgId: "org_acme" } };
-      const status = yield* webhookRequest(created).pipe(
-        Effect.flatMap(AccountDeletion.handleAccountWebhook),
-        Effect.map((response) => response.status),
-      );
-      expect(status).toBe(200);
-      expect(queued).toEqual([{ userId: "user_new", orgId: "org_acme" }]);
-
-      // The sandbox is the account's own, so it links with a grant for its environment alone.
-      yield* consume(queued[0]);
-      expect(ensured).toEqual([
-        {
-          userId: "user_new",
-          orgId: "org_acme",
-          linkGrant: `grant:user_new:${sandboxEnvironmentIdForUser("user_new")}`,
-        },
-      ]);
-      expect(outcomes).toEqual(["ack"]);
-
-      // A failed ensure goes back to the queue, which retries it and then dead-letters it.
-      state.ensureFails = true;
-      yield* consume(queued[0]);
-      expect(outcomes).toEqual(["ack", "retry"]);
-
-      // Once the app has linked the sandbox, a late delivery has nothing to do.
-      state.linked = true;
-      yield* consume(queued[0]);
-      expect(ensured).toHaveLength(2);
-      expect(outcomes).toEqual(["ack", "retry", "ack"]);
-
-      // A job that outlives its account's deletion creates nothing.
-      state.linked = false;
-      state.deleted = true;
-      yield* consume(queued[0]);
-      expect(ensured).toHaveLength(2);
-      expect(outcomes).toEqual(["ack", "retry", "ack", "ack"]);
-
-      // A body that never decodes is dropped, not retried.
-      yield* consume({ userId: "" });
-      expect(ensured).toHaveLength(2);
-      expect(outcomes).toEqual(["ack", "retry", "ack", "ack", "ack"]);
-    }).pipe(
-      Effect.provideService(RelayConfiguration.RelayConfiguration, config),
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(AccountDeletion.AccountDeletion, {}),
-          Layer.succeed(RelayDb.RelayDb, {
-            select: () => ({
-              from: () => ({
-                where: () => ({
-                  limit: () => Effect.sync(() => (state.deleted ? [{ userId: "user_new" }] : [])),
-                }),
-              }),
-            }),
-          } as unknown as RelayDb.RelayDb["Service"]),
-          Layer.succeed(SandboxEnsureQueue.SandboxEnsureQueue, {
-            send: (job) => Effect.sync(() => void queued.push(job)),
-          }),
-          Layer.mock(EnvironmentLinks.EnvironmentLinks, {
-            getForUser: ({ userId, environmentId }) =>
-              Effect.sync(() => {
-                expect(environmentId).toBe(sandboxEnvironmentIdForUser(userId));
-                return state.linked
-                  ? ({ environmentId } as EnvironmentLinks.RelayLinkedEnvironmentRecord)
-                  : null;
-              }),
-          }),
-          Layer.mock(RelayTokens.RelayTokens, {
-            resolveDpopAccessTokenScopes: () => null,
-            issueLinkChallenge: ({ userId, environmentId }) =>
-              Effect.succeed(`grant:${userId}:${environmentId}`),
-          }),
-          Layer.mock(SandboxWake.SandboxWake, {
-            ensureUnlinked: (request) =>
-              Effect.suspend(() => {
-                ensured.push(request);
-                return state.ensureFails
-                  ? Effect.fail(
-                      new EnvironmentWakeClient.SandboxEnsureError({ reason: "timed_out" }),
-                    )
-                  : Effect.succeed({
-                      status: "starting" as const,
-                      environmentId: sandboxEnvironmentIdForUser("user_new"),
-                    });
-              }),
-          }),
-          Mac.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
         ),
       ),
     );
@@ -258,17 +141,6 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
           getForUser: () => Effect.succeed(null),
         }),
         Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
-        Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
-          deleteSandbox: ({ userId }) =>
-            userId === "user_pending" || userId === "user_stuck"
-              ? Effect.fail(
-                  new EnvironmentWakeClient.SandboxEnsureError({ reason: "delete_pending" }),
-                )
-              : Effect.sync(() => void calls.push(`delete-sandbox ${userId}`)),
-        }),
-        Layer.mock(SandboxWake.SandboxWake, {
-          clear: (userId) => Effect.sync(() => void calls.push(`clear-sandbox-wake ${userId}`)),
-        }),
         Layer.mock(HookInbox.HookInbox, {
           clear: ({ endpointKey }) => Effect.sync(() => void calls.push(`clear ${endpointKey}`)),
         }),
@@ -290,7 +162,7 @@ const params = (condition: SQL | undefined) =>
 
 describe("AccountDeletion", () => {
   it.effect(
-    "tears down tunnels, locks each environment identity before deleting its rows, then deletes the sandbox",
+    "tears down tunnels, then locks each environment identity before deleting its rows",
     () => {
       const calls: Array<string> = [];
       let linksAtDelete: ReadonlyArray<{ environmentId: string; environmentPublicKey: string }> =
@@ -360,8 +232,6 @@ describe("AccountDeletion", () => {
           "delete relay_delivery_attempts user_1",
           "delete relay_managed_tunnel_limits user_1",
           "unlink-t3chat user_1",
-          "delete-sandbox user_1",
-          "clear-sandbox-wake user_1",
         ]);
 
         // A link with a new key committed after the identities were read: the pass rolls back
@@ -386,8 +256,6 @@ describe("AccountDeletion", () => {
       { userId: "user_settled", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 0 },
       { userId: "user_fresh", requestedAt: "2026-11-24T11:59:00.000Z", attempts: 0 },
       { userId: "user_broken", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 2 },
-      { userId: "user_pending", requestedAt: "2026-11-24T11:59:00.000Z", attempts: 0 },
-      { userId: "user_stuck", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 0 },
     ];
     // processPending selects the pending deletions, then the notices to send.
     const selected = [pending, []];
@@ -427,12 +295,11 @@ describe("AccountDeletion", () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-24T12:00:00.000Z"));
       const accounts = yield* AccountDeletion.AccountDeletion;
-      expect(yield* accounts.processPending).toEqual({ completed: 1, failed: 2 });
+      expect(yield* accounts.processPending).toEqual({ completed: 1, failed: 1 });
       expect(calls).toContain("delete relay_mobile_devices user_fresh");
       expect(calls.filter((call) => call.includes("relay_account_deletions"))).toEqual([
         "complete relay_account_deletions user_settled",
         "retry relay_account_deletions user_broken",
-        "retry relay_account_deletions user_stuck",
       ]);
     }).pipe(Effect.provide(layerAccountDeletionTest(fakeDb, calls)));
   });

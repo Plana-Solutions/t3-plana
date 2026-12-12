@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   managedCapabilityDenial,
@@ -20,8 +21,6 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { usePlanaAuth } from "../../auth/planaAuthClient";
-import { openSignIn } from "../../auth/signInRedirect";
 import { m } from "~/i18n/messages";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
@@ -53,6 +52,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { useEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { CommandBlock } from "../CommandBlock";
 import { AccessOption, accessConfig } from "../auth/ConnectAgentSurface";
 import { useAccessEnvironment } from "../settings/useAccessEnvironment";
@@ -256,7 +256,7 @@ function useGrantableLevels(environment: EnvironmentPresentation) {
 
 function useGate(environment: EnvironmentPresentation) {
   const environmentId = environment.environmentId;
-  const { isSignedIn } = usePlanaAuth();
+  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const controller = useCloudLinkController(environmentId);
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const thisMachine =
@@ -391,6 +391,7 @@ function GateScreen({
   const name = environment.label;
   const gt = useGT();
   const turnOnHere = useT3ConnectTurnOn(environment.environmentId);
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
   const retry = (onClick: () => void) => (
     <Button variant="outline" onClick={onClick}>
       <T>Check again</T>
@@ -416,11 +417,11 @@ function GateScreen({
             gt`T3 Connect gives ${{ environment: name }} that address. Each app still needs your approval.`,
           ]}
         >
-          {/* Sign-in leaves this page, so the dialog closes first. */}
+          {/* Clerk's sign-in is its own modal, so this dialog closes first. */}
           <Button
             onClick={() => {
               close();
-              openSignIn();
+              openAuthPrompt();
             }}
           >
             <T>Sign in to T3 Connect</T>

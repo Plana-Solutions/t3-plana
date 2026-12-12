@@ -67,13 +67,17 @@ vi.mock(import("../../cloud/publicConfig"), async (original) => ({
   ...(await original()),
   hasCloudPublicConfig: () => state.cloud,
 }));
-vi.mock(import("../../auth/planaAuthClient"), async (original) => ({
+vi.mock(import("@clerk/react"), async (original) => ({
   ...(await original()),
-  usePlanaAuth: (() => state.auth) as never,
+  useAuth: (() => state.auth) as never,
 }));
-vi.mock(import("../../auth/signInRedirect"), async (original) => ({
+vi.mock(import("../clerk/clerkLoadFailure"), async (original) => ({
   ...(await original()),
-  openSignIn: () => {},
+  useClerkLoadFailed: () => false,
+}));
+vi.mock(import("../clerk/useT3ConnectAuthPrompt"), async (original) => ({
+  ...(await original()),
+  useT3ConnectAuthPrompt: (() => ({ openAuthPrompt: () => {} })) as never,
 }));
 vi.mock(import("../../cloud/cloudLinkState"), async (original) => {
   const { useAtomValue } = await import("@effect/atom-react");

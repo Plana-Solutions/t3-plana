@@ -15,7 +15,6 @@
     "@alchemy.run/axiom": "catalog:",
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/drizzle": "catalog:",
-    "@alchemy.run/infisical": "catalog:",
     "@alchemy.run/planetscale": "catalog:",
     "@clerk/backend": "catalog:",
     "@distilled.cloud/cloudflare": "catalog:",
@@ -32,7 +31,7 @@
   },
   "devDependencies": {
     "@alchemy.run/test": "catalog:",
-    "@cloudflare/workers-types": "5.20261117.1",
+    "@cloudflare/workers-types": "^4.20260601.1",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "0.3.15",

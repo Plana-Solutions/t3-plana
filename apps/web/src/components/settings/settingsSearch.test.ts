@@ -3,7 +3,6 @@ import { mFallback, type Msg } from "gt-react";
 
 import {
   filterAvailableSettingsSearchItems,
-  firstOpenableSettingsSection,
   searchSettings,
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
@@ -153,14 +152,5 @@ describe("searchSettings", () => {
       id: "keybinding-thread.copyReference",
       to: "/settings/keybindings",
     });
-  });
-});
-
-describe("firstOpenableSettingsSection", () => {
-  it("finds no page when the allowlist names only pages that cannot open", () => {
-    expect(firstOpenableSettingsSection(["/settings/secrets", "/settings/nope"], false)).toBeNull();
-    expect(firstOpenableSettingsSection(["/settings/secrets", "/settings/appearance"], false)).toBe(
-      "/settings/appearance",
-    );
   });
 });

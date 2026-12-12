@@ -1,3 +1,4 @@
+import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import {
@@ -12,9 +13,10 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 
 import { m } from "../../i18n/messages";
 
-import { signOutOfPlana, usePlanaAuth } from "../../auth/planaAuthClient";
-import { openSignIn } from "../../auth/signInRedirect";
+import { isElectron } from "../../env";
 import { runConnectMcpApproval } from "../../state/connectMcpApproval";
+import { resolveClerkSignInProps } from "../clerk/authRedirect";
+import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
@@ -87,13 +89,17 @@ export function ApproveAgentSurface() {
   const [transport] = useState(() =>
     environmentId === null ? null : connectTransport(environmentId, setEnvironment),
   );
-  const { isLoaded, isSignedIn } = usePlanaAuth();
+  const clerk = useClerk();
+  const { isLoaded, isSignedIn } = useAuth();
+  const loadFailed = useClerkLoadFailed();
   const session = useAtomValue(managedRelaySessionAtom);
   const signInOpened = useRef(false);
 
+  const openSignIn = () =>
+    clerk.openSignIn(resolveClerkSignInProps(window.location.href, isElectron));
   const openSignInOnLoad = useEffectEvent(openSignIn);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the sign-in page once the session has loaded and nobody is signed in
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens Clerk sign-in once Clerk has loaded and nobody is signed in
   useEffect(() => {
     if (!isLoaded || isSignedIn || signInOpened.current || framed) return;
     signInOpened.current = true;
@@ -115,6 +121,21 @@ export function ApproveAgentSurface() {
         title={gt`Open this page in its own window`}
         description={gt`For your safety, agent sign-ins cannot be approved inside another site.`}
       />
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <Message
+        title={gt`Could not load sign-in`}
+        description={gt`T3 Connect sign-in did not load. Check your connection, then try again.`}
+      >
+        <div className="mt-6">
+          <Button type="button" onClick={retryClerkLoad}>
+            <T>Retry sign-in</T>
+          </Button>
+        </div>
+      </Message>
     );
   }
 
@@ -167,7 +188,12 @@ export function ApproveAgentSurface() {
               <T>Use a sign-in code instead</T>
             </Button>
           ) : null}
-          <Button size="sm" variant="link" onClick={() => void signOutOfPlana()} type="button">
+          <Button
+            size="sm"
+            variant="link"
+            onClick={() => void clerk.signOut({ redirectUrl: window.location.href })}
+            type="button"
+          >
             <T>Use another account</T>
           </Button>
         </div>

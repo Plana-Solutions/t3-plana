@@ -1,7 +1,6 @@
 # T3 Connect
 
-In Plana, T3 Connect uses BetterAuth (served by the policy Worker) for cloud identity; the CLI
-login for linking your own server still uses Clerk OAuth. The relay manages environment links, bootstrap
+T3 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
 credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
 clients to the environment's tunnel hostname—the relay Worker is not in the data path.
 
@@ -81,15 +80,9 @@ slots.
 
 ## OAuth traps
 
-- Interactive clients use Plana session JWTs (EdDSA, verified against the auth origin's
-  `/api/plana-auth/jwks` — fetched via the `PlanaPolicyApi` service binding when bound — carrying
-  `org_id` and `email`). Plana ships only the hosted web app and Daytona sandboxes (which link via
-  relay link grants), so the relay verifies Plana session JWTs exclusively on client bearer routes.
-- The relay trusts a Plana token's `email` as verified: Plana accounts exist only through an emailed
-  invite. Host requests match on it, so a DPoP bearer owns no host requests.
-- Upstream CLI only (unused by Plana): loopback CLI login starts on the hosted `/connect` page so
-  sign-in finishes before Clerk's authorize endpoint (going straight to authorize drops parameters
-  across sign-in redirects).
-- Upstream CLI only (unused by Plana): SSH and headless sessions use Clerk's OAuth device
-  authorization grant directly against Clerk's token endpoint, which must stay enabled on the CLI
-  OAuth application.
+- Interactive clients use Clerk session-template JWTs; the headless CLI uses a public PKCE OAuth
+  client with no secret. The relay must accept both.
+- Loopback CLI login starts on the hosted `/connect` page so sign-in finishes before Clerk's
+  authorize endpoint (going straight to authorize drops parameters across sign-in redirects).
+- SSH and headless sessions use Clerk's OAuth device authorization grant directly against Clerk's
+  token endpoint, which must stay enabled on the CLI OAuth application.

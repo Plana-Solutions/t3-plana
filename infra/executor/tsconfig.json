@@ -1,9 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "target": "ES2023",
-    "lib": ["ES2023"],
-    "types": ["node"]
-  },
-  "include": ["alchemy.run.ts", "src/**/*.ts"]
-}

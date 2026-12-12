@@ -23,14 +23,6 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
-  McpAppListPagesInput,
-  McpAppOpenPageInput,
-  McpAppPageOpened,
-  McpAppPagesChangedEvent,
-  McpAppPagesState,
-  McpAppSubscribePagesChangedInput,
-} from "./mcpAppPages.ts";
-import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -558,9 +550,6 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
-  mcpAppsListPages: "mcpApps.listPages",
-  mcpAppsOpenPage: "mcpApps.openPage",
-  mcpAppsPagesChanged: "mcpApps.pagesChanged",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -1962,25 +1951,6 @@ const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
-const WsMcpAppsListPagesRpc = Rpc.make(WS_METHODS.mcpAppsListPages, {
-  payload: McpAppListPagesInput,
-  success: McpAppPagesState,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
-  payload: McpAppOpenPageInput,
-  success: McpAppPageOpened,
-  error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsMcpAppsPagesChangedRpc = Rpc.make(WS_METHODS.mcpAppsPagesChanged, {
-  payload: McpAppSubscribePagesChangedInput,
-  success: McpAppPagesChangedEvent,
-  error: EnvironmentAuthorizationError,
-  stream: true,
-});
-
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
   success: ProviderUploadFeedbackResult,
@@ -2543,8 +2513,6 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     providerCatalogDigests: Schema.optional(Schema.Boolean),
     /** Send provider changes as `providerStatusDeltas`; older clients reject the event type. */
     providerStatusDeltas: Schema.optional(Schema.Boolean),
-    /** Opt-in for live `managedPolicyUpdated` events; older clients reject unknown event types. */
-    managedPolicyUpdates: Schema.optional(Schema.Boolean),
     /**
      * Send model option descriptors that repeat once, in `modelCapabilityProfiles`, with the models
      * pointing at them by `optionProfileId`. A snapshot that uses it arrives as `compactSnapshot`.
@@ -2908,9 +2876,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
-  WsMcpAppsListPagesRpc,
-  WsMcpAppsOpenPageRpc,
-  WsMcpAppsPagesChangedRpc,
   WsMcpAppsUpdateModelContextRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,

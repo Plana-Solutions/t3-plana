@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { getPlanaToken, usePlanaAuth } from "../auth/planaAuthClient";
+import { useAuth } from "@clerk/react";
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthRelayReadScope, AuthRelayWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
@@ -31,6 +31,7 @@ import {
   updateEnvironmentPreferences as updateEnvironmentPreferencesAtom,
 } from "./linkEnvironmentAtoms";
 import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
+import { resolveRelayClerkTokenOptions } from "./publicConfig";
 import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState";
 
 export interface CloudLinkDesiredState {
@@ -53,7 +54,7 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
 }
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
-  const { isLoaded, isSignedIn } = usePlanaAuth();
+  const { getToken, isSignedIn } = useAuth();
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -147,7 +148,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     if (!canManageLink()) return false;
     const wantsLink = desired.managedTunnel || desired.publish;
     if (wantsLink && readLinkState() === null) return false;
-    const tokenResult = await settlePromise(() => getPlanaToken());
+    const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
     if (!canManageLink()) return false;
 
     // A failed mutation may have partially applied, so refresh server state on every exit.
@@ -249,8 +250,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   };
 
   return {
-    // Undefined until the session has loaded.
-    isSignedIn: isLoaded ? isSignedIn : undefined,
+    isSignedIn,
     linkState: cloudLinkState,
     linked,
     linkRevoked,

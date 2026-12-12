@@ -406,7 +406,9 @@ const make = Effect.gen(function* () {
         ...(colleagues ? { colleagues } : {}),
       })
       .pipe(
-        Effect.onError(() => (plana ? plana.remove(shareId).pipe(Effect.ignore) : Effect.void)),
+        Effect.onError(() =>
+          plana ? PlanaShare.remove(shareId).pipe(Effect.ignore) : Effect.void,
+        ),
         Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })),
       );
     const { thread } = yield* orchestrator

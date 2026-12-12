@@ -1,4 +1,5 @@
-import * as NodeCrypto from "node:crypto";
+import * as Mac from "effect/crypto/Mac";
+import * as Hex from "effect/encoding/Hex";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Clock from "effect/Clock";
@@ -203,15 +204,18 @@ it.effect(
       assert.equal((yield* Effect.flip(guestShares.create({ threadId }))).reason, "membership");
       const { share } = yield* guestShares.create({ threadId, colleagues: [viewer] });
       const now = yield* Clock.currentTimeMillis;
-      const proof = (author: string, time = now) => {
+      const encoder = new TextEncoder();
+      const key = yield* Mac.key(Mac.hmacSha256, encoder.encode(secret));
+      const mac = yield* Mac.Mac;
+      const proof = Effect.fnUntraced(function* (author: string, time = now) {
         const claims = `org-chat-v1:${share.id}:${time}:${author}`;
-        return claims + ":" + NodeCrypto.createHmac("sha256", secret).update(claims).digest("hex");
-      };
-      const session = proof(viewer);
+        return claims + ":" + Hex.encode(yield* mac.sign(key, encoder.encode(claims)));
+      });
+      const session = yield* proof(viewer);
       for (const invalid of [
         "",
-        proof("other@example.invalid"),
-        proof(viewer, now - 31000),
+        yield* proof("other@example.invalid"),
+        yield* proof(viewer, now - 31000),
         session.replace(viewer, "stranger@example.invalid"),
       ]) {
         assert.isTrue(yield* Effect.isFailure(guestShares.check(invalid)));
@@ -246,15 +250,14 @@ it.effect(
       assert.deepEqual(directory, ["POST", "DELETE " + share.id]);
     }).pipe(
       Effect.provide(layerTest),
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({
-            env: {
-              PLANA_PROJECT_FILES_URL: "https://policy.example.invalid",
-              PLANA_PROJECT_FILES_TOKEN: secret,
-            },
-          }),
-        ),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnv({
+          env: {
+            PLANA_PROJECT_FILES_URL: "https://policy.example.invalid",
+            PLANA_PROJECT_FILES_TOKEN: secret,
+          },
+        }),
       ),
       Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
         const request = new Request(input, init);

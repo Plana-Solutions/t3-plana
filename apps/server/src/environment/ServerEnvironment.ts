@@ -26,6 +26,7 @@ import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
+import * as PlanaShare from "../guest/planaShare.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -231,6 +232,7 @@ export const make = Effect.gen(function* () {
     serverConfig.desktopTelemetryControlFd !== undefined;
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
+  const organizationChatSharing = yield* PlanaShare.configured;
   const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
     serverVersion: packageJson.version,
@@ -248,9 +250,7 @@ export const make = Effect.gen(function* () {
       issues: true,
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
-      ...(process.env.PLANA_PROJECT_FILES_TOKEN && process.env.PLANA_PROJECT_FILES_URL
-        ? { organizationChatSharing: true }
-        : {}),
+      ...(organizationChatSharing ? { organizationChatSharing: true } : {}),
       issueTrackerAccounts: true,
       sideChats: true,
       vcsBranchStatus: true,

@@ -694,8 +694,7 @@ export const layerExecutor: Layer.Layer<
             );
           case "guest-share.cleanup": {
             const { shareId } = effect.request;
-            return PlanaShare.make.pipe(
-              Effect.flatMap((plana) => (plana ? plana.remove(shareId) : Effect.void)),
+            return PlanaShare.remove(shareId).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({

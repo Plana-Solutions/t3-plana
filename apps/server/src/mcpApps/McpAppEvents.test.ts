@@ -378,11 +378,16 @@ describe("McpAppEvents", () => {
         assert.deepEqual(eventResult, { status: 200, body: { ok: true } });
         assert.deepEqual(fakePages.notified, [{ app: "linear" }]);
 
-        // Scope close sends events/unsubscribe cleanly.
+        const firstSecret = capturedSecret;
+        yield* TestClock.adjust(Duration.minutes(59));
+        assert.isTrue(capturedSecret !== firstSecret);
         yield* Scope.close(serviceScope, Exit.void);
-        assert.equal(rpcCalls.length, 2);
-        assert.equal(rpcCalls[1]?.method, "events/unsubscribe");
+        assert.deepEqual(
+          rpcCalls.map((call) => call.method),
+          ["events/subscribe", "events/unsubscribe", "events/subscribe", "events/unsubscribe"],
+        );
         assert.equal(rpcCalls[1]?.params.subscriptionId, "sub_123");
+        assert.equal(rpcCalls[3]?.params.subscriptionId, "sub_123");
       }),
   );
 

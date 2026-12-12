@@ -8772,6 +8772,7 @@
   "77778bad196b035f": "Members",
   "111a44209dc6e701": "제거",
   "13901e4578d36cdc": "Send invitation",
+  "c269e209043238c5": "더 보기",
   "ec8c6dbd7de6f75d": [
     [
       "count",
@@ -8782,8 +8783,8 @@
       }
     ]
   ],
-  "e1fa7276ee293c14": "New project: ",
   "1e445ea0e5cf4731": "종료됨",
+  "cc8f4a7f200b121b": "파일을 열 수 없습니다.",
   "dcb73339f63e8aab": [
     [
       "count",
@@ -8803,6 +8804,9 @@
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
   "c4d9890249b60534": "종료된 프로젝트가 없습니다.",
+  "ce9a4284583ec40b": "새 프로젝트",
+  "12d42d168d61430a": "프로젝트를 만들 수 없습니다.",
+  "baaf07d893736ec8": "만들기",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
@@ -8810,6 +8814,10 @@
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
+  "5a0125dd9241cdec": "불러오는 중…",
+  "958b7d1b19df19af": "파일을 불러올 수 없습니다.",
+  "f71561a253a324a3": "파일 저장소가 연결되지 않았습니다.",
+  "adf6fa8c7d5efbc7": "아직 파일이 없습니다.",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
@@ -9899,7 +9907,6 @@
   "3b205a1c17c06fbd": "즐겨찾기",
   "d567966a45ff32be": "서브에이전트 작업",
   "4740c38b2edd194d": "읽기 전용입니다. 이 서브에이전트는 메시지를 받을 수 없습니다.",
-  "5a0125dd9241cdec": "불러오는 중…",
   "292cccd1075abd6e": "제공자에 이 호출이 시작한 서브에이전트 기록이 없습니다.",
   "893bb44a7b9c9094": "새로 고침",
   "9c1ae7fa9c9b2d0d": "이전 단계는 표시되지 않습니다.",
@@ -15024,7 +15031,6 @@
   "6b2748dff14da0f2": "제공자 인스턴스 추가됨",
   "2d287723ff1c491a": [["provider"], " 인스턴스 '", ["instanceId"], "'이(가) 추가되었습니다."],
   "df0b1926f0b24578": "제공자 추가",
-  "c269e209043238c5": "더 보기",
   "f26ff5861e819ae9": "제공자 더 보기",
   "b52d5696e3dd83ca": "직접 입력",
   "c3f9fa259cdecbbd": [["environment"], "에 설치된 ACP 실행 파일을 실행합니다."],

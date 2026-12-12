@@ -18,14 +18,19 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
 import { serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
-import { decodePresignedUrl, ROOT_VIEW, type PlanaSidebarView } from "./projectSidebar.logic";
+import {
+  decodeProjectCase,
+  decodePresignedUrl,
+  ROOT_VIEW,
+  type PlanaSidebarView,
+} from "./projectSidebar.logic";
 
 /** A new chat waiting to exist on the server before it can carry its project's case. */
 const PendingCaseLink = Schema.Struct({
@@ -252,12 +257,81 @@ const appToolResult = Atom.family((key: string) =>
   }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${key}`)),
 );
 
+const pageLimits = Atom.family((key: string) =>
+  Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key}`)),
+);
+
+const pagedTool = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const [environmentId, pageTool, name, args] = JSON.parse(key) as [
+      EnvironmentId,
+      string,
+      string,
+      Record<string, unknown>,
+    ];
+    const limit = get(pageLimits(key));
+    let result = get(appToolResult(key));
+    const seen = new Set<string>();
+    const items: unknown[] = [];
+    for (;;) {
+      if (result._tag !== "Success") return result;
+      const page = result.value;
+      if (!page || typeof page !== "object" || !("items" in page) || !Array.isArray(page.items)) {
+        return result;
+      }
+      items.push(...page.items);
+      const cursor = "nextCursor" in page ? page.nextCursor : null;
+      const more = typeof cursor === "string" && cursor.length > 0 && !seen.has(cursor);
+      if (!more || seen.size + 1 >= limit) {
+        return AsyncResult.success({ ...page, items, nextCursor: more ? cursor : null });
+      }
+      seen.add(cursor);
+      result = get(
+        appToolResult(JSON.stringify([environmentId, pageTool, name, { ...args, cursor }])),
+      );
+    }
+  }).pipe(Atom.withLabel(`plana:pages:${key}`)),
+);
+
 export const appTool = (
   environmentId: EnvironmentId,
   pageTool: string,
   name: string,
   args: Readonly<Record<string, unknown>> = {},
-) => appToolResult(JSON.stringify([environmentId, pageTool, name, args]));
+) => pagedTool(JSON.stringify([environmentId, pageTool, name, args]));
+
+export function showMoreItems(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  pageTool: string,
+  name: string,
+  args: Readonly<Record<string, unknown>>,
+) {
+  registry.update(
+    pageLimits(JSON.stringify([environmentId, pageTool, name, args])),
+    (count) => count + 1,
+  );
+}
+
+export async function createBlankProject(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: { readonly id: string; readonly showCaseTool: string },
+  title: string,
+) {
+  const result = await runAtomCommand(
+    registry,
+    callTool,
+    {
+      environmentId,
+      input: { pageTool: app.showCaseTool, name: `${app.id}.cases.create`, arguments: { title } },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success" || result.value.isError) return null;
+  mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
+  return decodeProjectCase(result.value.structuredContent)[0] ?? null;
+}
 
 /** A fresh presigned URL for one project file, or null when the app cannot sign it. */
 export async function presignProjectFile(
@@ -266,6 +340,8 @@ export async function presignProjectFile(
     readonly environmentId: EnvironmentId;
     readonly pageTool: string;
     readonly name: string;
+    readonly desk: string;
+    readonly caseKey: string;
     readonly key: string;
   },
 ): Promise<string | null> {
@@ -274,7 +350,11 @@ export async function presignProjectFile(
     callTool,
     {
       environmentId: input.environmentId,
-      input: { pageTool: input.pageTool, name: input.name, arguments: { key: input.key } },
+      input: {
+        pageTool: input.pageTool,
+        name: input.name,
+        arguments: { desk: input.desk, caseKey: input.caseKey, key: input.key },
+      },
     },
     { reportFailure: false },
   );

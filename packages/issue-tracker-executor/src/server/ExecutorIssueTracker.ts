@@ -438,17 +438,22 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       );
     };
 
-    /** The case, refused unless it sits on the bound desk: a key resolves across an app's desks. */
     const readCase = Effect.fn("ExecutorIssueTracker.readCase")(function* (
       operation: string,
       input: { readonly scope: string; readonly key: string },
     ) {
       const { app, desk, origin } = yield* requireDesk(operation, input.scope);
-      const found = yield* callApp(operation, app, "cases.get", { key: input.key }, decodeCase);
-      if (found.desk !== desk) {
+      const found = yield* callApp(
+        operation,
+        app,
+        "cases.get",
+        { desk, key: input.key },
+        decodeCase,
+      );
+      if (found.desk !== desk || found.key !== input.key) {
         return yield* failure(operation, "not-found", "This desk has no case by that key.");
       }
-      return { app, found, origin };
+      return { app, desk, found, origin };
     });
 
     const api: StandaloneIssueTrackerApi = {
@@ -577,23 +582,24 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       }),
 
       comment: Effect.fn("ExecutorIssueTracker.comment")(function* (input) {
-        const { app } = yield* readCase("comment", input);
+        const { app, desk } = yield* readCase("comment", input);
         yield* callApp(
           "comment",
           app,
           "cases.comment",
-          { key: input.key, body: input.body },
+          { desk, key: input.key, body: input.body },
           Option.some,
         );
       }),
 
       update: Effect.fn("ExecutorIssueTracker.update")(function* (input) {
-        const { app } = yield* readCase("update", input);
+        const { app, desk } = yield* readCase("update", input);
         yield* callApp(
           "update",
           app,
           "cases.update",
           {
+            desk,
             key: input.key,
             ...(input.title === undefined ? {} : { title: input.title }),
             ...(input.body === undefined ? {} : { body: input.body }),
@@ -605,12 +611,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       }),
 
       setState: Effect.fn("ExecutorIssueTracker.setState")(function* (input) {
-        const { app } = yield* readCase("setState", input);
+        const { app, desk } = yield* readCase("setState", input);
         yield* callApp(
           "setState",
           app,
           "cases.setState",
-          { key: input.key, state: input.state },
+          { desk, key: input.key, state: input.state },
           Option.some,
         );
       }),

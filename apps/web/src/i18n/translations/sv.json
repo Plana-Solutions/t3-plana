@@ -9312,6 +9312,7 @@
   "77778bad196b035f": "Medlemmar",
   "111a44209dc6e701": "Ta bort",
   "13901e4578d36cdc": "Skicka inbjudan",
+  "c269e209043238c5": "Visa mer",
   "ec8c6dbd7de6f75d": [
     [
       "count",
@@ -9322,8 +9323,8 @@
       }
     ]
   ],
-  "e1fa7276ee293c14": "Nytt projekt: ",
   "1e445ea0e5cf4731": "Avslutade",
+  "cc8f4a7f200b121b": "Kunde inte öppna filen.",
   "dcb73339f63e8aab": [
     [
       "count",
@@ -9343,6 +9344,9 @@
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Underlag",
   "c4d9890249b60534": "Inga avslutade projekt.",
+  "ce9a4284583ec40b": "Nytt projekt",
+  "12d42d168d61430a": "Kunde inte skapa projektet.",
+  "baaf07d893736ec8": "Skapa",
   "3a16e63273d7d383": "Projekt",
   "2a63e8ae6c452300": "Inga öppna projekt.",
   "f2308757ebc94c9d": "Fastigheter",
@@ -9350,6 +9354,10 @@
   "8c832a04815bdfdd": "Chattar",
   "40dd8ed894fb6039": "Inga chattar utanför projekt.",
   "c574f729548f136b": "Inga kopplade fastigheter.",
+  "5a0125dd9241cdec": "Läser in…",
+  "958b7d1b19df19af": "Kunde inte läsa in filerna.",
+  "f71561a253a324a3": "Fillagring är inte ansluten.",
+  "adf6fa8c7d5efbc7": "Inga filer ännu.",
   "51516c84ee7fc8a8": "Policyn har ett värde som inte är giltigt.",
   "5b5b6558fc0e40ab": ["Policytjänsten svarade HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Någon sparade policyn efter att du öppnade den. Läs in igen för att se deras version.",
@@ -10467,7 +10475,6 @@
   "3b205a1c17c06fbd": "Favoriter",
   "d567966a45ff32be": "Subagentarbete",
   "4740c38b2edd194d": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
-  "5a0125dd9241cdec": "Läser in…",
   "292cccd1075abd6e": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
   "893bb44a7b9c9094": "Uppdatera",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
@@ -15840,7 +15847,6 @@
   "6b2748dff14da0f2": "Leverantörsinstansen lades till",
   "2d287723ff1c491a": [["provider"], "-instansen '", ["instanceId"], "' lades till."],
   "df0b1926f0b24578": "Lägg till leverantör",
-  "c269e209043238c5": "Visa mer",
   "f26ff5861e819ae9": "Fler leverantörer",
   "b52d5696e3dd83ca": "Ange manuellt",
   "c3f9fa259cdecbbd": ["Kör en installerad ACP-fil på ", ["environment"], "."],

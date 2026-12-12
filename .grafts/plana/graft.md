@@ -137,8 +137,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   row's call without reloading"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").
 - **Project chats follow the case.** Opening a Plana project shows its linked chats and hides
-  unrelated chats. Starting a chat there uses the desk's bound T3 workspace and links the
-  chat to the Executor app, desk and case key from the first turn. A standalone MCP page can
+  unrelated chats. Starting a chat there uses a bound workspace when available, or
+  the environment’s scratch workspace when unbound. The first turn carries the Executor app, desk
+  and case key. A standalone MCP page can
   supply a named selection for a new scratch chat. T3 keeps the chip's reopening arguments
   locally and projects the app's selection through the shared composer path.
   Returning to all projects shows unlinked chats again. Reusing a draft outside a project

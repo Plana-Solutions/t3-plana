@@ -9415,6 +9415,7 @@
   "77778bad196b035f": "Members",
   "111a44209dc6e701": "Supprimer",
   "13901e4578d36cdc": "Send invitation",
+  "c269e209043238c5": "Afficher plus",
   "ec8c6dbd7de6f75d": [
     [
       "count",
@@ -9425,8 +9426,8 @@
       }
     ]
   ],
-  "e1fa7276ee293c14": "New project: ",
   "1e445ea0e5cf4731": "Clôturés",
+  "cc8f4a7f200b121b": "Impossible d’ouvrir le fichier.",
   "dcb73339f63e8aab": [
     [
       "count",
@@ -9446,6 +9447,9 @@
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
   "c4d9890249b60534": "Aucun projet clôturé.",
+  "ce9a4284583ec40b": "Nouveau projet",
+  "12d42d168d61430a": "Impossible de créer le projet.",
+  "baaf07d893736ec8": "Créer",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
@@ -9453,6 +9457,10 @@
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
+  "5a0125dd9241cdec": "Chargement…",
+  "958b7d1b19df19af": "Impossible de charger les fichiers.",
+  "f71561a253a324a3": "Le stockage de fichiers n’est pas connecté.",
+  "adf6fa8c7d5efbc7": "Aucun fichier pour le moment.",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
@@ -10577,7 +10585,6 @@
   "3b205a1c17c06fbd": "Favoris",
   "d567966a45ff32be": "Travail des sous-agents",
   "4740c38b2edd194d": "Lecture seule. Ces sous-agents ne peuvent pas recevoir de messages.",
-  "5a0125dd9241cdec": "Chargement…",
   "292cccd1075abd6e": "Le fournisseur n’a aucune trace des sous-agents lancés par cet appel.",
   "893bb44a7b9c9094": "Actualiser",
   "9c1ae7fa9c9b2d0d": "Les étapes précédentes ne sont pas affichées.",
@@ -15991,7 +15998,6 @@
   "6b2748dff14da0f2": "Instance du fournisseur ajoutée",
   "2d287723ff1c491a": ["L’instance ", ["provider"], " '", ["instanceId"], "' a été ajoutée."],
   "df0b1926f0b24578": "Ajouter un fournisseur",
-  "c269e209043238c5": "Afficher plus",
   "f26ff5861e819ae9": "Plus de fournisseurs",
   "b52d5696e3dd83ca": "Saisir manuellement",
   "c3f9fa259cdecbbd": ["Exécuter un exécutable ACP installé sur ", ["environment"], "."],

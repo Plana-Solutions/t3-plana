@@ -101,6 +101,7 @@ const apps: ReadonlyArray<McpAppPagesApp> = [
   },
   {
     id: "zz-addon-spike",
+    projectTool: "zz-addon-spike.checklist",
     pages: [
       {
         pageTool: "zz-addon-spike.checklist",
@@ -300,7 +301,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     const target = {
       environmentId,
       app,
-      otherApps: apps.filter((other) => other.id !== app.id),
+      sidebarApps: apps.filter((other) => other.id !== app.id),
       apps,
       hidden: [],
       server: "executor",
@@ -395,6 +396,8 @@ describe("PlanaProjectSidebar in Chromium", () => {
       environmentId,
       pageTool: app.showCaseTool,
       name: `${APP_ID}.files.presign`,
+      desk: "general",
+      caseKey: "1",
       key: files[0]!.key,
     });
     await vi.waitFor(() =>
@@ -405,6 +408,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await vi.waitFor(() => expect(tabs[1]!.close).toHaveBeenCalledOnce());
     expect(tabs[1]!.location.href).toBe("");
     expect(appTool).toHaveBeenCalledWith(environmentId, app.showCaseTool, `${APP_ID}.files.list`, {
+      desk: "general",
       caseKey: "1",
     });
 
@@ -458,7 +462,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     const target = {
       environmentId,
       app,
-      otherApps: apps.filter((other) => other.id !== app.id),
+      sidebarApps: apps.filter((other) => other.id !== app.id),
       apps,
       hidden: [],
       server: "executor",

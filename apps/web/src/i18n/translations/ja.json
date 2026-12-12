@@ -8872,6 +8872,7 @@
   "77778bad196b035f": "Members",
   "111a44209dc6e701": "削除",
   "13901e4578d36cdc": "Send invitation",
+  "c269e209043238c5": "さらに表示",
   "ec8c6dbd7de6f75d": [
     [
       "count",
@@ -8882,8 +8883,8 @@
       }
     ]
   ],
-  "e1fa7276ee293c14": "New project: ",
   "1e445ea0e5cf4731": "終了済み",
+  "cc8f4a7f200b121b": "ファイルを開けませんでした。",
   "dcb73339f63e8aab": [
     [
       "count",
@@ -8903,6 +8904,9 @@
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
   "c4d9890249b60534": "終了したプロジェクトはありません。",
+  "ce9a4284583ec40b": "新規プロジェクト",
+  "12d42d168d61430a": "プロジェクトを作成できませんでした。",
+  "baaf07d893736ec8": "作成",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
@@ -8910,6 +8914,10 @@
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
+  "5a0125dd9241cdec": "読み込んでいます…",
+  "958b7d1b19df19af": "ファイルを読み込めませんでした。",
+  "f71561a253a324a3": "ファイルストレージが接続されていません。",
+  "adf6fa8c7d5efbc7": "ファイルはまだありません。",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
@@ -10011,7 +10019,6 @@
   "3b205a1c17c06fbd": "お気に入り",
   "d567966a45ff32be": "サブエージェントの作業",
   "4740c38b2edd194d": "読み取り専用です。これらのサブエージェントはメッセージを受け付けません。",
-  "5a0125dd9241cdec": "読み込んでいます…",
   "292cccd1075abd6e": "この呼び出しで開始されたサブエージェントの記録がプロバイダーにありません。",
   "893bb44a7b9c9094": "更新",
   "9c1ae7fa9c9b2d0d": "以前のステップは表示されていません。",
@@ -15101,7 +15108,6 @@
   "6b2748dff14da0f2": "プロバイダーのインスタンスを追加しました",
   "2d287723ff1c491a": [["provider"], " のインスタンス '", ["instanceId"], "' を追加しました。"],
   "df0b1926f0b24578": "プロバイダーを追加",
-  "c269e209043238c5": "さらに表示",
   "f26ff5861e819ae9": "その他のプロバイダー",
   "b52d5696e3dd83ca": "手動で入力",
   "c3f9fa259cdecbbd": [

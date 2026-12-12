@@ -8574,6 +8574,7 @@
   "77778bad196b035f": "Members",
   "111a44209dc6e701": "移除",
   "13901e4578d36cdc": "Send invitation",
+  "c269e209043238c5": "显示更多",
   "ec8c6dbd7de6f75d": [
     [
       "count",
@@ -8584,8 +8585,8 @@
       }
     ]
   ],
-  "e1fa7276ee293c14": "New project: ",
   "1e445ea0e5cf4731": "已关闭",
+  "cc8f4a7f200b121b": "无法打开文件。",
   "dcb73339f63e8aab": [
     [
       "count",
@@ -8601,6 +8602,9 @@
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
   "c4d9890249b60534": "没有已关闭的项目。",
+  "ce9a4284583ec40b": "新建项目",
+  "12d42d168d61430a": "无法创建项目。",
+  "baaf07d893736ec8": "创建",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
@@ -8608,6 +8612,10 @@
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
+  "5a0125dd9241cdec": "加载中…",
+  "958b7d1b19df19af": "无法加载文件。",
+  "f71561a253a324a3": "文件存储未连接。",
+  "adf6fa8c7d5efbc7": "暂无文件。",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
@@ -9675,7 +9683,6 @@
   "3b205a1c17c06fbd": "收藏",
   "d567966a45ff32be": "子智能体工作",
   "4740c38b2edd194d": "只读。这些子智能体无法接收消息。",
-  "5a0125dd9241cdec": "加载中…",
   "292cccd1075abd6e": "提供方没有记录这次调用启动了哪些子智能体。",
   "893bb44a7b9c9094": "刷新",
   "9c1ae7fa9c9b2d0d": "更早的步骤未显示。",
@@ -14741,7 +14748,6 @@
   "6b2748dff14da0f2": "已添加提供方实例",
   "2d287723ff1c491a": ["已添加 ", ["provider"], " 实例 '", ["instanceId"], "'。"],
   "df0b1926f0b24578": "添加提供方",
-  "c269e209043238c5": "显示更多",
   "f26ff5861e819ae9": "更多提供方",
   "b52d5696e3dd83ca": "手动输入",
   "c3f9fa259cdecbbd": ["在 ", ["environment"], " 上运行已安装的 ACP 可执行文件。"],

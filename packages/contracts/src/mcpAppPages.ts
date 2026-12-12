@@ -31,6 +31,7 @@ export const McpAppPagesApp = Schema.Struct({
   /** Tool-name prefix before the first "." (Executor's slug): the unit of hiding and call scoping. */
   id: TrimmedNonEmptyString,
   pages: Schema.Array(McpAppPage),
+  projectTool: Schema.optionalKey(TrimmedNonEmptyString),
   /** Empty for hidden apps. */
   rows: Schema.Array(McpAppPageRow),
 });

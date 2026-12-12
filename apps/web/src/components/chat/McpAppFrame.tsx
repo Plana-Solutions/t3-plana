@@ -148,7 +148,10 @@ export function McpAppFrame(props: {
         input: {
           threadId: props.threadId,
           itemId: props.itemId,
-          ...context,
+          ...(context.content === undefined ? {} : { content: context.content }),
+          ...(context.structuredContent === undefined
+            ? {}
+            : { structuredContent: context.structuredContent }),
           conversationThreadId: props.conversationThreadId,
         },
       });

@@ -177,6 +177,8 @@
         "scripts/pack-sandbox-t3.ts",
         // Run by hand to create a customer organization and invite its first admin.
         "scripts/auth-setup.ts",
+        // Run by hand to upload local documents to a project's `files/` in R2.
+        "scripts/seed-project-files.ts",
         "src/worker.ts!",
         "src/sandboxWake.ts!",
       ],

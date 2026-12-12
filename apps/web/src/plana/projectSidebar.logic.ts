@@ -1,6 +1,7 @@
 import {
   isListedThreadLineage,
   IssueTrackerKind,
+  McpAppContextObject,
   threadIssueKeysEqual,
   type McpAppPagesApp,
   type ThreadIssueKey,
@@ -36,7 +37,12 @@ export function findPropertyApp(apps: ReadonlyArray<McpAppPagesApp>): PropertyAp
 }
 
 const Text = Schema.optional(Schema.NullOr(Schema.String));
-const PropertyRef = Schema.Struct({ id: Schema.String, title: Schema.String });
+const PropertyRef = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  modelContext: Schema.optionalKey(McpAppContextObject),
+});
+export type PropertySelection = typeof PropertyRef.Type;
 const ProjectCase = Schema.Struct({
   key: Schema.String,
   displayKey: Text,
@@ -47,7 +53,7 @@ const ProjectCase = Schema.Struct({
   properties: Schema.optional(Schema.Array(PropertyRef)),
 });
 export type ProjectCase = typeof ProjectCase.Type;
-const Property = Schema.Struct({ id: Schema.String, title: Schema.String, subtitle: Text });
+const Property = Schema.Struct({ ...PropertyRef.fields, subtitle: Text });
 const ProjectFile = Schema.Struct({
   key: Schema.String,
   name: Schema.String,
@@ -192,12 +198,18 @@ export function projectChats(input: {
 /** Which sidebar the customer sees: every project, or one project drilled into. */
 export type PlanaSidebarView =
   | { readonly _tag: "root" }
-  | { readonly _tag: "project"; readonly caseKey: string; readonly title: string };
+  | {
+      readonly _tag: "project";
+      readonly desk: string;
+      readonly caseKey: string;
+      readonly title: string;
+    };
 
 export const ROOT_VIEW: PlanaSidebarView = { _tag: "root" };
 
 export const openProjectView = (project: ProjectCase): PlanaSidebarView => ({
   _tag: "project",
+  desk: project.desk,
   caseKey: project.key,
   title: project.title,
 });

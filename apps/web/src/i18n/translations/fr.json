@@ -6676,6 +6676,7 @@
       }
     ]
   ],
+  "a959d634705a5dc5": "New chat",
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
   "4cf9f622f256004d": "Dossier de travail introuvable",
   "4a57287a5c4bd4c6": "Préparation de la machine",
@@ -7473,6 +7474,7 @@
     "."
   ],
   "d71a78d5a0b8045d": "Obtenir de l’aide",
+  "795f6b613f378165": "Retirer",
   "b9e49ec03efc8383": "Aucun fil actif",
   "fc7b51a6f2a86236": "Choisissez un fil pour continuer",
   "7543807a82fa9ccd": "Sélectionnez un fil existant ou créez-en un pour commencer.",
@@ -9140,6 +9142,7 @@
   "3c508acf751e65ff": "Contenu enregistré après",
   "d3d4906c67de01ee": "Explorateur de fichiers",
   "3a046338454e5d36": "Fichiers",
+  "ea58c6b8f7d16051": ["Discuter de ", ["name"]],
   "1a390a20ccdc9ed3": ["Reload ", ["page"]],
   "0116f07ca4cac356": [
     "Unable to open ",
@@ -9435,7 +9438,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "a959d634705a5dc5": "New chat",
+  "519f848cafcb935d": [
+    "Associez ",
+    ["desk"],
+    " à un seul espace de travail dans les paramètres pour démarrer une discussion."
+  ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
   "c4d9890249b60534": "Aucun projet clôturé.",
@@ -11883,6 +11890,7 @@
   "5646c41fc4410bc4": "Non connecté : message non envoyé",
   "9bdfe3b2dfeb36f3": "Reconnexion à l’environnement. Réessayez une fois la connexion établie.",
   "13e193600720c760": "Discussion annexe non démarrée",
+  "690e334360769c27": "Retirez la ressource d’application jointe ou revenez à son environnement.",
   "730c223883093527": "Le fil joint se trouve sur une autre machine",
   "062584d739230c90": [
     "L’agent de cette machine ne peut pas lire « ",

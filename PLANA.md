@@ -1,6 +1,34 @@
 # Plana Fork
 
-Plana runs T3 Code as a hosted product. Keep upstream merges cheap and the fork idiomatic by following these rules.
+Plana runs T3 Code as a hosted product for working on projects through chats, files and apps. Executor owns the organization's records and relationships. T3 owns conversations, navigation and agent execution.
+
+## Product model
+
+Use the [Plana glossary](docs/internals/00_glossary.md#plana) when explaining the product. The [fork invariants](.grafts/plana/graft.md#invariants) identify tested behavior.
+
+- **Creating a project.** Start with a blank project. Users do not choose a project type or template.
+- **Project access.** For now, every member of an organization can see all its projects from creation. Executor records and project files share that boundary. There is no per-project sharing choice.
+- **Chat privacy.** Chats are private by default, including chats inside a project. Colleagues can see a chat only when its owner explicitly shares it.
+- **Shared chats.** Extend [T3 guest links](docs/user/guest-links.md) so invited colleagues have persistent access through their organization accounts and can find the chat in the sidebar. Keep one live conversation in the owner's sandbox. Guests see the history and live agent activity, including displayed reasoning and command output. The owner approves or dismisses each proposed message before it runs.
+- **File visibility.** Everyone in the organization can read project files, including outputs an agent saves to a project from a private chat. A file attached only to a private chat stays private.
+- **Projects and chats.** Starting a chat inside a project links the chat to that project. Outside a project you can ask about any accessible property. A heating project can span Fålhagen 12:3 and Kungsängen 25:1, so its chats belong to the project even when a question concerns only one property.
+- **Properties.** Opening a property keeps the current sidebar. Its standalone MCP page shows details, files and linked projects without a separate chat history. Adding a property to a message supplies context for that question.
+- **Workspaces.** Each person has a [separate sandbox](docs/operations/06_plana-auth.md#terms). Keep T3 workspaces hidden. A linked workspace can provide skills and instructions without asking the user to classify their project. Creating a project or property never requires creating a workspace for that record.
+- **Project identity.** Within an organization, the Executor app, desk and case key together identify a Plana project. Bygglov and Förvärv can each have a case numbered 7.
+
+## Product boundaries
+
+- **Context.** A project chat identifies its project from the first turn. Never guess from recent activity. For an explicit attachment, the MCP app defines the selection's meaning. T3 shows a removable chip and keeps navigation metadata separate from model input. The agent chooses what to retrieve through Executor.
+- **Organization apps.** Each organization gets its own base app copy, group and bot shared by its members. Members can use the apps provided to them. Creating or installing new apps through chat is deferred to a later rollout. Keep app management access with maintainers in the meantime. Maintainers use Executor's upstream Effect-based Apps v2 authoring skill for extensions. An app can expose a persistent Apps entry through the [MCP page contract](docs/operations/07_plana-mcp-apps.md) without a new T3 integration.
+- **Files.** Organizations can bring in existing folders before creating any property or project. Preserve readable paths. People browse through Executor and agents use the Daytona filesystem to access the same R2 objects. Agents have read-only access to `files/` and write results under `outputs/`. Executor owns the relationships inferred from the files.
+
+## Open decisions
+
+The file access model leaves bucket layout and file management rights open. Before letting members create apps, decide separately who can install a private app and who can publish it externally.
+
+## Changing product decisions
+
+The product owner approves changes to this model. When an explicit decision supersedes an earlier one, replace the affected rule here and retain the reason. Update the shared glossary when the meaning of a term changes. A research recommendation or a current implementation alone cannot settle a product question. If approvals conflict, flag the specific conflict. Track unfinished work in issues. Once a behavior has a test, record the guarantee and its proof in Graft.
 
 ## Fork architecture: thin seams, isolated modules
 

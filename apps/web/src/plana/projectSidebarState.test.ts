@@ -51,7 +51,12 @@ describe("Plana project sidebar", () => {
     const registry = AtomRegistry.make();
     const view = planaSidebarView(environmentId, "property-base");
     registry.set(view, openProjectView(project));
-    expect(registry.get(view)).toEqual({ _tag: "project", caseKey: "2", title: project.title });
+    expect(registry.get(view)).toEqual({
+      _tag: "project",
+      desk: project.desk,
+      caseKey: "2",
+      title: project.title,
+    });
     expect(registry.get(planaSidebarView(EnvironmentId.make("env-2"), "property-base"))).toEqual(
       ROOT_VIEW,
     );

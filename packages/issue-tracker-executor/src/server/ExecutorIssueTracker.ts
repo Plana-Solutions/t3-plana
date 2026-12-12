@@ -8,6 +8,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import {
@@ -278,7 +279,11 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
     const executor = yield* ExecutorMcp;
     const discovering = yield* Semaphore.make(1);
     let known:
-      | { readonly origin: string; readonly at: number; readonly apps: ReadonlyArray<CaseApp> }
+      | {
+          readonly fingerprint: string;
+          readonly at: number;
+          readonly apps: ReadonlyArray<CaseApp>;
+        }
       | undefined;
 
     const callExecutor = <A>(
@@ -330,6 +335,13 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
                 ? [{ ...candidate, tools }]
                 : [];
             }),
+            // One app Executor cannot describe must not hide the others.
+            Effect.catch((error) =>
+              Effect.logWarning("An Executor app's tools could not be described.", {
+                app: candidate.slug,
+                detail: error.detail,
+              }).pipe(Effect.as([])),
+            ),
           ),
         { concurrency: 4 },
       );
@@ -345,10 +357,10 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
           if (
             refresh ||
             known === undefined ||
-            known.origin !== server.origin ||
+            known.fingerprint !== server.fingerprint ||
             now - known.at >= APPS_TTL_MS
           ) {
-            known = { origin: server.origin, at: now, apps: yield* discover(operation) };
+            known = { fingerprint: server.fingerprint, at: now, apps: yield* discover(operation) };
           }
           return {
             origin: server.origin,
@@ -446,8 +458,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       // Cases have no web page of their own, so no pasted link names one.
       parseIssueUrl: () => null,
 
-      probeCredential: Effect.fn("ExecutorIssueTracker.probeCredential")(function* () {
-        const { apps, origin } = yield* caseApps("probeCredential", true);
+      probeCredential: Effect.fn("ExecutorIssueTracker.probeCredential")(function* (_, options) {
+        const { apps, origin } = yield* caseApps("probeCredential", options?.refresh === true);
         if (apps.length === 0) {
           return yield* failure(
             "probeCredential",
@@ -455,7 +467,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
             "No app on this Executor keeps cases. An app needs cases.list, cases.get and desks.list tools.",
           );
         }
-        const scopes = yield* Effect.forEach(
+        const listed = yield* Effect.forEach(
           apps,
           (app) =>
             callApp("probeCredential", app, "desks.list", {}, decodeDesks).pipe(
@@ -473,17 +485,26 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
                       ];
                 }),
               ),
-              // One app that cannot list its desks must not take the others' away.
-              Effect.catch((error) =>
+              Effect.tapError((error) =>
                 Effect.logWarning("An Executor app's desks could not be listed.", {
                   app: app.slug,
                   detail: error.detail,
-                }).pipe(Effect.as([])),
+                }),
               ),
+              Effect.result,
             ),
           { concurrency: 4 },
         );
-        return { account: origin.replace(/^https?:\/\//u, ""), scopes: scopes.flat() };
+        const failed = listed.flatMap((result) =>
+          Result.isFailure(result) ? [result.failure] : [],
+        );
+        // One app that cannot list its desks must not take the others' away, but with none listed
+        // there is nothing to link a project to.
+        if (failed.length === listed.length) return yield* failed[0]!;
+        return {
+          account: origin.replace(/^https?:\/\//u, ""),
+          scopes: listed.flatMap((result) => (Result.isSuccess(result) ? result.success : [])),
+        };
       }),
 
       getViewer: () =>

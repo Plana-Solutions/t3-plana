@@ -54,6 +54,7 @@ export function matchMcpAppPageToolCall(
   const normalizedServer = serverName.trim();
   if (normalizedServer.length === 0) return { matched: false };
   const prefixes = new Set([
+    `${normalizedServer}.`,
     `mcp__${normalizedServer}__`,
     `mcp__${normalizedServer.replaceAll("-", "_")}__`,
   ]);
@@ -254,7 +255,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   const pages = yield* McpAppPages;
   const settings = yield* ServerSettings.ServerSettingsService;
   const http = yield* HttpClient.HttpClient;
-  const eventSink = yield* Effect.serviceOption(EventSink.EventSinkV2);
+  const eventSink = yield* EventSink.EventSinkV2;
   const endpointRuntime = yield* Effect.serviceOption(
     CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
   );
@@ -277,7 +278,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     });
 
   // Layer 1: Watch completed agent MCP tool calls targeting `mcpAppPages.server`.
-  if (Option.isSome(eventSink)) {
+  {
     const seenToolIds = new Set<string>();
     const trackToolId = (id: string) => {
       if (seenToolIds.has(id)) return false;
@@ -288,40 +289,36 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       }
       return true;
     };
-    const startSequence = yield* eventSink.value
-      .latestSequence()
-      .pipe(Effect.orElseSucceed(() => 0));
-    yield* eventSink.value
-      .stream({ afterSequence: startSequence, eventType: "turn-item.updated" })
-      .pipe(
-        Stream.runForEach((stored) => {
-          const event = stored.event;
-          if (
-            event.type !== "turn-item.updated" ||
-            event.payload.type !== "dynamic_tool" ||
-            event.payload.completedAt === null ||
-            event.payload.toolName === null
-          ) {
-            return Effect.void;
-          }
-          const toolId = event.payload.id;
-          const toolName = event.payload.toolName;
-          return settings.getSettings.pipe(
-            Effect.orElseSucceed(() => undefined),
-            Effect.flatMap((current) => {
-              const serverName = current?.mcpAppPages.server ?? "";
-              if (serverName === "") return Effect.void;
-              const match = matchMcpAppPageToolCall(serverName, toolName);
-              if (!match.matched || !trackToolId(toolId)) return Effect.void;
-              return pages.notifyChanged(match.app);
-            }),
-          );
-        }),
-        Effect.catchCause((cause) =>
-          Effect.logDebug("McpAppEvents Layer 1 listener stopped.", { cause }),
-        ),
-        Effect.forkScoped,
-      );
+    const startSequence = yield* eventSink.latestSequence().pipe(Effect.orElseSucceed(() => 0));
+    yield* eventSink.stream({ afterSequence: startSequence, eventType: "turn-item.updated" }).pipe(
+      Stream.runForEach((stored) => {
+        const event = stored.event;
+        if (
+          event.type !== "turn-item.updated" ||
+          event.payload.type !== "dynamic_tool" ||
+          event.payload.completedAt === null ||
+          event.payload.toolName === null
+        ) {
+          return Effect.void;
+        }
+        const toolId = event.payload.id;
+        const toolName = event.payload.toolName;
+        return settings.getSettings.pipe(
+          Effect.orElseSucceed(() => undefined),
+          Effect.flatMap((current) => {
+            const serverName = current?.mcpAppPages.server ?? "";
+            if (serverName === "") return Effect.void;
+            const match = matchMcpAppPageToolCall(serverName, toolName);
+            if (!match.matched || !trackToolId(toolId)) return Effect.void;
+            return pages.notifyChanged(match.app);
+          }),
+        );
+      }),
+      Effect.catchCause((cause) =>
+        Effect.logDebug("McpAppEvents Layer 1 listener stopped.", { cause }),
+      ),
+      Effect.forkScoped,
+    );
   }
 
   // Layer 2: Executor MCP `events/subscribe` + Standard Webhooks callback.

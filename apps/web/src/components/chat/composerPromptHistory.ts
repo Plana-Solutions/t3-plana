@@ -1,6 +1,6 @@
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
-  EnvironmentContextRecord,
+  EnvironmentReferenceRecord,
   type OrchestrationMessageContext,
   ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -20,7 +20,7 @@ const TRAILING_LEGACY_CONTEXT =
   /\n*<(terminal_context|element_context|preview_annotation)>\n([\s\S]*?)\n<\/\1>\s*$/;
 
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
-const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
+const isEnvironmentReferenceRecord = Schema.is(EnvironmentReferenceRecord);
 
 type ComposerPromptHistoryMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
   readonly id: string;
@@ -30,7 +30,7 @@ type ComposerPromptHistoryMessage = Parameters<typeof resolveUserMessagePresenta
 /** Thread and machine mentions; the draft holds these records, so recall can restore their chips. */
 export interface ComposerPromptHistoryMentions {
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly environmentContexts: ReadonlyArray<EnvironmentReferenceRecord>;
 }
 
 const NO_MENTIONS: ComposerPromptHistoryMentions = { threadContexts: [], environmentContexts: [] };
@@ -162,7 +162,7 @@ export function recallComposerMessage(
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
-  const environmentRecords = records.filter(isEnvironmentContextRecord);
+  const environmentRecords = records.filter(isEnvironmentReferenceRecord);
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(

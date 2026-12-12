@@ -4,10 +4,10 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 
 ## Terms
 
-- **Organization**: a customer company, one BetterAuth organization. Its id is the policy service's `orgId`. It is the unit of the company policy and of shared Executor access.
+- Each [Plana organization](../internals/00_glossary.md#plana) corresponds to one BetterAuth organization. Its `orgId` scopes managed policy and shared Executor access.
 - **Sandbox**: one persistent Daytona container per user, which hosts their own T3 Code environment.
 - **Company policy**: upstream's managed policy document, served per organization. It sets defaults, locks settings, pins provider environment and arguments, sets branding, and hides named UI areas.
-- **Executor**: Plana's self-hosted MCP gateway, which gives sandboxes customer apps and scoped integrations.
+- **Executor**: Plana's self-hosted MCP gateway, which gives sandboxes the organization's apps and scoped integrations.
 
 ## How it fits together
 

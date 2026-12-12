@@ -19,6 +19,7 @@ import { cn } from "../../lib/utils";
 import {
   McpAppPagesServerBadge,
   McpAppPagesServerMenuItem,
+  useCanSelectMcpAppPagesServer,
 } from "../../mcpAppPages/McpAppPagesServerControls";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -512,6 +513,8 @@ function McpGatewayServerRow({
       </Button>
     ) : null;
 
+  const canSelectPagesServer = useCanSelectMcpAppPagesServer(environmentId, config);
+  const menuLockedReason = canSelectPagesServer ? undefined : lockedReason;
   const actions = !canManage ? null : (
     <div className="flex items-center justify-end gap-1.5">
       {signInControl}
@@ -519,7 +522,7 @@ function McpGatewayServerRow({
         <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
       ) : (
         <Menu>
-          <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
+          <EditControl lockedReason={menuLockedReason} disabledReason={editDisabledReason}>
             <MenuTrigger
               render={
                 <Button
@@ -534,7 +537,10 @@ function McpGatewayServerRow({
             </MenuTrigger>
           </EditControl>
           <MenuPopup align="end">
-            <MenuItem onClick={() => onEdit(server.name, config)}>
+            <MenuItem
+              disabled={lockedReason !== undefined}
+              onClick={() => onEdit(server.name, config)}
+            >
               <T>Edit</T>
             </MenuItem>
             <McpAppPagesServerMenuItem
@@ -542,7 +548,11 @@ function McpGatewayServerRow({
               server={server.name}
               config={config}
             />
-            <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
+            <MenuItem
+              variant="destructive"
+              disabled={lockedReason !== undefined}
+              onClick={() => setRemoving("confirm")}
+            >
               <T>Remove</T>
             </MenuItem>
           </MenuPopup>

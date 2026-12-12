@@ -6702,6 +6702,7 @@
       }
     ]
   ],
+  "a959d634705a5dc5": "New chat",
   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
   "4cf9f622f256004d": "Arbeitsordner fehlt",
   "4a57287a5c4bd4c6": "Rechner wird vorbereitet",
@@ -7493,6 +7494,7 @@
     " verwaltet."
   ],
   "d71a78d5a0b8045d": "Hilfe erhalten",
+  "795f6b613f378165": "Entfernen",
   "b9e49ec03efc8383": "Kein aktiver Thread",
   "fc7b51a6f2a86236": "Wähle einen Thread, um weiterzumachen",
   "7543807a82fa9ccd": "Wähle einen vorhandenen Thread oder erstelle einen neuen, um loszulegen.",
@@ -9171,6 +9173,7 @@
   "3c508acf751e65ff": "Aufgezeichneter Inhalt nachher",
   "d3d4906c67de01ee": "Explorer",
   "3a046338454e5d36": "Dateien",
+  "ea58c6b8f7d16051": ["Über ", ["name"], " chatten"],
   "1a390a20ccdc9ed3": ["Reload ", ["page"]],
   "0116f07ca4cac356": [
     "Unable to open ",
@@ -9466,7 +9469,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "a959d634705a5dc5": "New chat",
+  "519f848cafcb935d": [
+    "Verknüpfe ",
+    ["desk"],
+    " in den Einstellungen mit genau einem Arbeitsbereich, um einen Chat zu starten."
+  ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
   "c4d9890249b60534": "Keine abgeschlossenen Projekte.",
@@ -11936,6 +11943,7 @@
   "5646c41fc4410bc4": "Nicht verbunden: Nachricht nicht gesendet",
   "9bdfe3b2dfeb36f3": "Verbindung zur Umgebung wird wiederhergestellt. Versuche es erneut, sobald sie verbunden ist.",
   "13e193600720c760": "Nebenchat nicht gestartet",
+  "690e334360769c27": "Entferne die angehängte App-Ressource oder wechsle zurück zu ihrer Umgebung.",
   "730c223883093527": "Angehängter Thread liegt auf einem anderen Rechner",
   "062584d739230c90": [
     "Der Agent dieses Rechners kann „",

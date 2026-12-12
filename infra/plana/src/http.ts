@@ -1,5 +1,6 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { ProjectSlug } from "@t3tools/contracts/sandbox";
 import {
   PolicyAccessLevel,
   PolicyActor,
@@ -18,7 +19,9 @@ import * as Http from "alchemy/Http";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -29,7 +32,13 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
 import type { PlanaTokenVerifier } from "./auth/planaToken.ts";
 import { isOrgAdminRole } from "./auth/roles.ts";
-import { mintSandboxBackupCredentials, verifySandboxBackupToken } from "./sandboxBackup.ts";
+import {
+  orgProjectsPrefix,
+  projectFilesPrefix,
+  projectOutputsPrefix,
+  verifyProjectFilesToken,
+} from "./projectFiles.ts";
+import { mintR2PrefixCredentials, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 type ReadPolicyOverlay = (input: {
@@ -37,7 +46,8 @@ type ReadPolicyOverlay = (input: {
   readonly document: ManagedPolicyDocument;
 }) => Effect.Effect<ManagedPolicyDocument>;
 
-export interface PolicyHttpBackupConfig {
+/** An R2 bucket whose prefix-scoped credentials sandboxes fetch with an HMAC token. */
+export interface PolicyHttpR2Config {
   readonly tokenKey: Redacted.Redacted<string>;
   readonly getParentCredentials: Effect.Effect<Cloudflare.R2.S3CredentialsValue>;
 }
@@ -53,7 +63,8 @@ export interface PolicyHttpAuthConfig {
   /**
    * Live membership role lookup for `(userId, orgId)`. When provided, Plana JWTs are checked
    * against current membership so a demoted or removed admin loses policy access immediately
-   * instead of keeping admin access until the JWT expires.
+   * instead of keeping admin access until the JWT expires. Project-files tokens are checked the
+   * same way, so a removed member's sandbox stops minting R2 credentials.
    */
   readonly resolveUserOrgRole?:
     | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
@@ -74,7 +85,9 @@ export interface PolicyHttpAuthConfig {
    */
   readonly overlayReadPolicy?: ReadPolicyOverlay | undefined;
   /** Enables `GET /v1/sandbox-backup-credentials` for sandbox boot restores/backups. */
-  readonly backup?: PolicyHttpBackupConfig | undefined;
+  readonly backup?: PolicyHttpR2Config | undefined;
+  /** Enables `/v1/project-files/*` for sandboxes' project-files mounts. */
+  readonly projectFiles?: PolicyHttpR2Config | undefined;
 }
 
 const encoder = new TextEncoder();
@@ -326,7 +339,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
   );
 
 /** Serves R2 prefix-scoped credentials for sandbox boot restores and Litestream backups. */
-const layerSandboxBackupCredentialsRoute = (backup: PolicyHttpBackupConfig | undefined) =>
+const layerSandboxBackupCredentialsRoute = (backup: PolicyHttpR2Config | undefined) =>
   HttpRouter.add(
     "GET",
     "/v1/sandbox-backup-credentials",
@@ -344,11 +357,103 @@ const layerSandboxBackupCredentialsRoute = (backup: PolicyHttpBackupConfig | und
       }
       const s3 = yield* backup.getParentCredentials;
       const now = yield* Clock.currentTimeMillis;
-      const payload = yield* mintSandboxBackupCredentials(s3, `${environmentId}/`, now);
+      const payload = yield* mintR2PrefixCredentials(
+        s3,
+        `${environmentId}/`,
+        "object-read-write",
+        now,
+      );
       return yield* HttpServerResponse.json(payload, {
         headers: { "cache-control": "private, no-store" },
       });
     }),
+  );
+
+const decodeProjectSlug = Schema.decodeUnknownOption(ProjectSlug);
+
+/**
+ * Credentials for a sandbox's org: read-only over every project, or read-write over one
+ * project's `outputs/`. AWS container-credential clients send the token without `Bearer`.
+ */
+const projectFilesCredentialsRoute = (
+  path: HttpRouter.PathInput,
+  config: PolicyHttpR2Config | undefined,
+  resolveUserOrgRole: PolicyHttpAuthConfig["resolveUserOrgRole"],
+  grant: (
+    orgId: string,
+    params: Readonly<Record<string, string | undefined>>,
+  ) =>
+    | { readonly prefix: string; readonly scope: "object-read-only" | "object-read-write" }
+    | undefined,
+) =>
+  HttpRouter.add(
+    "GET",
+    path,
+    Effect.gen(function* () {
+      if (config === undefined) {
+        return HttpServerResponse.text("project files are not configured", { status: 503 });
+      }
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "").trim();
+      const identity =
+        token.length === 0 ? undefined : yield* verifyProjectFilesToken(config.tokenKey, token);
+      if (identity === undefined) {
+        return HttpServerResponse.text("unknown sandbox", { status: 401 });
+      }
+      if (
+        resolveUserOrgRole !== undefined &&
+        (yield* resolveUserOrgRole({ userId: identity.userId, orgId: identity.orgId })) === null
+      ) {
+        return HttpServerResponse.text("not a member of this organization", { status: 403 });
+      }
+      const { params } = yield* HttpRouter.RouteContext;
+      const granted = grant(identity.orgId, params);
+      if (granted === undefined) {
+        return HttpServerResponse.text("invalid project slug", { status: 400 });
+      }
+      const s3 = yield* config.getParentCredentials;
+      const now = yield* Clock.currentTimeMillis;
+      const payload = yield* mintR2PrefixCredentials(s3, granted.prefix, granted.scope, now);
+      return yield* HttpServerResponse.json(payload, {
+        headers: { "cache-control": "private, no-store" },
+      });
+    }),
+  );
+
+const layerProjectFilesRoutes = (auth: PolicyHttpAuthConfig) =>
+  Layer.mergeAll(
+    projectFilesCredentialsRoute(
+      "/v1/project-files/r2-credentials",
+      auth.projectFiles,
+      auth.resolveUserOrgRole,
+      (orgId) => ({ prefix: orgProjectsPrefix(orgId), scope: "object-read-only" }),
+    ),
+    projectFilesCredentialsRoute(
+      "/v1/project-files/files/r2-credentials",
+      auth.projectFiles,
+      auth.resolveUserOrgRole,
+      (orgId) => ({ prefix: projectFilesPrefix(orgId), scope: "object-read-only" }),
+    ),
+    projectFilesCredentialsRoute(
+      "/v1/project-files/outputs/r2-credentials",
+      auth.projectFiles,
+      auth.resolveUserOrgRole,
+      (orgId) => ({ prefix: projectOutputsPrefix(orgId), scope: "object-read-write" }),
+    ),
+    // Any member of the org may write any of its projects' `outputs/`; `files/` stays read-only.
+    projectFilesCredentialsRoute(
+      "/v1/project-files/:slug/outputs/r2-credentials",
+      auth.projectFiles,
+      auth.resolveUserOrgRole,
+      (orgId, params) =>
+        Option.match(decodeProjectSlug(params.slug), {
+          onNone: () => undefined,
+          onSome: (slug) => ({
+            prefix: projectOutputsPrefix(orgId, slug),
+            scope: "object-read-write",
+          }),
+        }),
+    ),
   );
 
 /** Lets the relay check a user's current organizations when it vouches for their sandbox. */
@@ -392,6 +497,7 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       Layer.provide([Http.Platform, layerCors]),
     ),
     layerSandboxBackupCredentialsRoute(auth.backup),
+    layerProjectFilesRoutes(auth),
     layerUserOrganizationsRoute(auth),
     layerNotFoundRoute,
   );

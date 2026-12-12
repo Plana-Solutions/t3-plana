@@ -1,13 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { issueTrackerBindings } from "@t3tools/client-runtime/state/issue-trackers";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
+  issueTrackerBindingScopes,
   type EnvironmentId,
   type McpAppPagesApp,
   type ScopedProjectRef,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { Link, useMatchRoute, useRouter, useSearch } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
@@ -33,6 +37,9 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../components/ui/sidebar";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { useScratchProject } from "../hooks/useScratchProject";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { ManageAppsButton } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
@@ -46,6 +53,7 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
+import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { issueEnvironment } from "../state/issues";
 import { useEnvironmentQuery } from "../state/query";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
@@ -66,6 +74,7 @@ import {
   type ProjectCase,
   type ProjectFileRow,
   type PropertyApp,
+  type PropertySelection,
 } from "./projectSidebar.logic";
 import { appTool, caseLinks, planaSidebarView, presignProjectFile } from "./projectSidebarState";
 
@@ -84,17 +93,13 @@ interface PlanaSidebarTarget {
   readonly apps: ReadonlyArray<McpAppPagesApp>;
   readonly hidden: ReadonlyArray<string>;
   readonly server: string;
-  /** The T3 project chats run in. Customers never see it. */
-  readonly projectRef: ScopedProjectRef;
+  readonly deskProjects: ReadonlyMap<string, ScopedProjectRef | null> | null;
 }
 
 /**
- * The Plana sidebar takes over when the pages server shows a property app and the environment has
- * a project for chats to run in. Hiding the app in Settings turns it off.
+ * The Plana sidebar takes over when a property app is visible. Only case chats need desk bindings.
  */
-export function usePlanaSidebar(
-  defaultProjectRef: ScopedProjectRef | null,
-): PlanaSidebarTarget | null {
+export function usePlanaSidebar(): PlanaSidebarTarget | null {
   const environmentId = useAtomValue(globalEnvironmentIdAtom);
   const pages = useEnvironmentQuery(
     environmentId === null ? null : mcpAppPages.pages({ environmentId, input: {} }),
@@ -103,16 +108,30 @@ export function usePlanaSidebar(
     environmentId === null ? NO_SETTINGS : serverEnvironment.settingsValueAtom(environmentId),
   );
   const projects = useProjects();
-  if (environmentId === null || pages?._tag !== "ready") return null;
   const hidden = settings?.mcpAppPages.hidden ?? [];
-  const shown = pages.apps.filter((app) => !hidden.includes(app.id));
+  const shown = pages?._tag === "ready" ? pages.apps.filter((app) => !hidden.includes(app.id)) : [];
   const app = findPropertyApp(shown);
-  if (app === null) return null;
-  const projectId =
-    defaultProjectRef?.environmentId === environmentId
-      ? defaultProjectRef.projectId
-      : projects.find((project) => project.environmentId === environmentId)?.id;
-  if (projectId === undefined) return null;
+  const connections = useEnvironmentQuery(
+    environmentId !== null && app
+      ? issueTrackerEnvironment.connections({ environmentId, input: {} })
+      : null,
+  );
+  if (environmentId === null || pages?._tag !== "ready" || !app) return null;
+  const bindings = issueTrackerBindings(connections.data);
+  const deskProjects = new Map<string, ScopedProjectRef | null>();
+  const primary = new Set<string>();
+  for (const project of projects) {
+    if (project.environmentId !== environmentId) continue;
+    const binding = bindings[project.id];
+    if (binding?.tracker !== "executor") continue;
+    for (const scope of new Set(issueTrackerBindingScopes(binding))) {
+      const exact = binding.scope === scope;
+      if (!exact && primary.has(scope)) continue;
+      const ambiguous = exact ? primary.has(scope) : deskProjects.has(scope);
+      if (exact) primary.add(scope);
+      deskProjects.set(scope, ambiguous ? null : scopeProjectRef(environmentId, project.id));
+    }
+  }
   return {
     environmentId,
     app,
@@ -120,8 +139,27 @@ export function usePlanaSidebar(
     apps: pages.apps,
     hidden,
     server: pages.server,
-    projectRef: scopeProjectRef(environmentId, projectId),
+    deskProjects: connections.isPending && !connections.data ? null : deskProjects,
   };
+}
+
+export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
+  const target = usePlanaSidebar();
+  const pending = useAtomValue(caseLinks.pending);
+  if (!target || !thread || target.environmentId !== thread.environmentId) return null;
+  const prefix = target.app.id + "/";
+  const draft = pending.find(
+    ({ link }) =>
+      link.threadRef.environmentId === thread.environmentId &&
+      link.threadRef.threadId === thread.id &&
+      link.projectId === thread.projectId &&
+      link.key.scope.startsWith(prefix),
+  )?.link;
+  const links = thread.issues?.filter(
+    (link) => link.tracker === "executor" && link.scope.startsWith(prefix),
+  );
+  const project = links?.length === 1 ? links[0] : draft;
+  return { title: project ? `${project.displayKey} ${project.title}` : null };
 }
 
 function SectionLabel(props: { readonly children: ReactNode; readonly action?: ReactNode }) {
@@ -145,6 +183,7 @@ function PageRow(props: {
   readonly args?: Readonly<Record<string, unknown>>;
   readonly icon: ReactNode;
   readonly label: string;
+  readonly action?: ReactNode;
   readonly detail?: string | undefined;
   readonly onClick?: () => void;
 }) {
@@ -159,7 +198,7 @@ function PageRow(props: {
     }) !== false &&
     JSON.stringify(openArgs ?? {}) === JSON.stringify(props.args ?? {});
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem className={props.action ? "flex items-center" : undefined}>
       <SidebarMenuButton
         size="sm"
         disabled={!canOpenPages}
@@ -183,6 +222,7 @@ function PageRow(props: {
           <span className="shrink-0 text-muted-foreground text-xs">{props.detail}</span>
         )}
       </SidebarMenuButton>
+      {props.action}
     </SidebarMenuItem>
   );
 }
@@ -302,9 +342,9 @@ function AppsSection(props: {
                     : {})}
                 >
                   <AppWindowIcon className="size-4" />
-                  <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                  <span className="max-w-full shrink-0 truncate">{row.title}</span>
                   {row.subtitle === undefined ? null : (
-                    <span className="shrink-0 truncate text-muted-foreground text-xs">
+                    <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
                       {row.subtitle}
                     </span>
                   )}
@@ -374,7 +414,11 @@ function ClosedProjects(props: {
   return (
     <>
       {closed.items.map((project) => (
-        <ProjectRow key={project.key} project={project} onOpen={props.onOpen} />
+        <ProjectRow
+          key={JSON.stringify([project.desk, project.key])}
+          project={project}
+          onOpen={props.onOpen}
+        />
       ))}
       {closed.items.length === 0 && !closed.loading ? (
         <EmptyRow>
@@ -385,16 +429,95 @@ function ClosedProjects(props: {
   );
 }
 
-/** A chat in no project. The handler may reuse a draft opened in a project, so its case is dropped. */
-export async function startLooseChat(
-  handleNewThread: ReturnType<typeof useNewThreadHandler>,
-  target: PlanaSidebarTarget,
-  options?: Parameters<ReturnType<typeof useNewThreadHandler>>[1],
+export function useLooseChat() {
+  const { openScratchProject } = useScratchProject();
+  const handleNewThread = useNewThreadHandler();
+  return async (target: PlanaSidebarTarget, options?: Parameters<typeof handleNewThread>[1]) => {
+    const project = await openScratchProject(target.environmentId);
+    if (!project) return null;
+    const started = await handleNewThread(
+      scopeProjectRef(target.environmentId, project.id),
+      options,
+    );
+    if (started)
+      caseLinks.clear(appAtomRegistry, scopeThreadRef(target.environmentId, started.threadId));
+    return started;
+  };
+}
+
+function propertyReference(
+  { environmentId, app }: PlanaSidebarTarget,
+  property: PropertySelection,
 ) {
-  const started = await handleNewThread(target.projectRef, options);
-  if (started !== null) {
-    caseLinks.clear(appAtomRegistry, scopeThreadRef(target.environmentId, started.threadId));
-  }
+  return mcpAppResourceContextRecord(
+    {
+      environmentId,
+      appId: app.id,
+      pageTool: app.showPropertyTool,
+      arguments: { id: property.id },
+      ...(property.modelContext ? { modelContext: property.modelContext } : {}),
+    },
+    property.title,
+  );
+}
+
+function PropertyRow({
+  target,
+  property,
+  onNavigate,
+}: {
+  target: PlanaSidebarTarget;
+  property: PropertySelection & { readonly subtitle?: string | null | undefined };
+  onNavigate: () => void;
+}) {
+  const gt = useGT();
+  const route = useThreadRouteTarget();
+  const { environmentId, app } = target;
+  const ref = propertyReference(target, property);
+  const draft = useComposerDraftStore((state) => {
+    if (route?.kind === "server" && route.threadRef.environmentId === environmentId)
+      return route.threadRef;
+    if (
+      route?.kind === "draft" &&
+      state.getDraftSession(route.draftId)?.environmentId === environmentId
+    )
+      return route.draftId;
+    return null;
+  });
+  const attached = useComposerDraftStore(
+    (state) =>
+      draft !== null &&
+      state.getComposerDraft(draft)?.environmentContexts.some((r) => r.contextId === ref.contextId),
+  );
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  return (
+    <PageRow
+      environmentId={environmentId}
+      pageTool={app.showPropertyTool}
+      args={ref.arguments}
+      icon={<Building2Icon className="size-4" />}
+      label={property.title}
+      detail={property.subtitle ?? undefined}
+      onClick={onNavigate}
+      action={
+        draft !== null && canOperate ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Add to chat` + " · " + property.title}
+            title={gt`Add to chat`}
+            disabled={attached}
+            onClick={() => {
+              useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
+              onNavigate();
+            }}
+          >
+            <PlusIcon className="size-3.5" />
+          </Button>
+        ) : null
+      }
+    />
+  );
 }
 
 function RootView(props: {
@@ -407,7 +530,7 @@ function RootView(props: {
   const { environmentId, app } = target;
   const gt = useGT();
   const router = useRouter();
-  const handleNewThread = useNewThreadHandler();
+  const startLooseChat = useLooseChat();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
   const chats = looseChats(useQuietThreadShells(), environmentId, app.id).slice(
@@ -428,7 +551,7 @@ function RootView(props: {
   };
   const newProject = () => {
     props.onNavigate();
-    void startLooseChat(handleNewThread, target, { prompt: gt`New project: ` });
+    void startLooseChat(target, { prompt: gt`New project: ` });
   };
 
   return (
@@ -451,7 +574,11 @@ function RootView(props: {
         </SectionLabel>
         <SidebarMenu>
           {props.cases.map((project) => (
-            <ProjectRow key={project.key} project={project} onOpen={openProject} />
+            <ProjectRow
+              key={JSON.stringify([project.desk, project.key])}
+              project={project}
+              onOpen={openProject}
+            />
           ))}
           {props.cases.length === 0 && !props.casesLoading ? (
             <EmptyRow>
@@ -479,15 +606,11 @@ function RootView(props: {
         </SectionLabel>
         <SidebarMenu>
           {properties.items.map((property) => (
-            <PageRow
+            <PropertyRow
               key={property.id}
-              environmentId={environmentId}
-              pageTool={app.showPropertyTool}
-              args={{ id: property.id }}
-              icon={<Building2Icon className="size-4" />}
-              label={property.title}
-              detail={property.subtitle ?? undefined}
-              onClick={props.onNavigate}
+              target={target}
+              property={property}
+              onNavigate={props.onNavigate}
             />
           ))}
           {properties.items.length === 0 && !properties.loading ? (
@@ -539,6 +662,7 @@ function ProjectView(props: {
   const listsLinkedThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
   const key = project === undefined ? null : caseIssueKey(app.id, project);
+  const deskProject = key ? target.deskProjects?.get(key.scope) : undefined;
   const linked = useEnvironmentQuery(
     key !== null && listsLinkedThreads
       ? issueEnvironment.linkedThreads({ environmentId, input: key })
@@ -594,14 +718,14 @@ function ProjectView(props: {
   };
 
   const startChat = async () => {
-    if (project === undefined || key === null) return;
+    if (project === undefined || key === null || !deskProject) return;
     props.onNavigate();
-    const started = await handleNewThread(target.projectRef);
+    const started = await handleNewThread(deskProject);
     if (started === null) return;
     const caseArgs = { key: project.key };
     caseLinks.request(appAtomRegistry, {
       threadRef: scopeThreadRef(environmentId, started.threadId),
-      projectId: target.projectRef.projectId,
+      projectId: deskProject.projectId,
       key,
       url:
         project.url ??
@@ -675,9 +799,12 @@ function ProjectView(props: {
           <ActionRow
             icon={<PlusIcon className="size-4" />}
             label={gt`New chat`}
-            disabled={!canOperate || project === undefined}
+            disabled={!canOperate || !deskProject}
             onClick={() => void startChat()}
           />
+          {canOperate && key && target.deskProjects && !deskProject ? (
+            <EmptyRow>{gt`Link ${{ desk: key.scope }} to one workspace in Settings to start a chat.`}</EmptyRow>
+          ) : null}
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>
@@ -686,14 +813,11 @@ function ProjectView(props: {
         </SectionLabel>
         <SidebarMenu>
           {properties.map((property) => (
-            <PageRow
+            <PropertyRow
               key={property.id}
-              environmentId={environmentId}
-              pageTool={app.showPropertyTool}
-              args={{ id: property.id }}
-              icon={<Building2Icon className="size-4" />}
-              label={property.title}
-              onClick={props.onNavigate}
+              target={target}
+              property={property}
+              onNavigate={props.onNavigate}
             />
           ))}
           {properties.length === 0 ? (
@@ -732,6 +856,7 @@ function ProjectView(props: {
 
 /** A project gone from the open list, closed or past its limit, read on its own. */
 function ClosedProjectView(props: {
+  readonly desk: string;
   readonly target: PlanaSidebarTarget;
   readonly caseKey: string;
   readonly title: string;
@@ -748,7 +873,7 @@ function ClosedProjectView(props: {
       target={props.target}
       caseKey={props.caseKey}
       title={props.title}
-      project={found.items[0]}
+      project={found.items.find((item) => item.desk === props.desk && item.key === props.caseKey)}
       onNavigate={props.onNavigate}
     />
   );
@@ -770,9 +895,12 @@ export function PlanaProjectSidebar(props: {
     decodeProjectCases,
   );
   if (view._tag === "project") {
-    const open = cases.items.find((project) => project.key === view.caseKey);
+    const open = cases.items.find(
+      (project) => project.desk === view.desk && project.key === view.caseKey,
+    );
     return open === undefined && !cases.loading ? (
       <ClosedProjectView
+        desk={view.desk}
         target={target}
         caseKey={view.caseKey}
         title={view.title}

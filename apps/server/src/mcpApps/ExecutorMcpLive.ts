@@ -61,7 +61,11 @@ const make = Effect.gen(function* () {
         const origin = server === undefined ? undefined : originOf(server.url);
         return server === undefined || origin === undefined
           ? Effect.fail(new ExecutorMcpError({ reason: "off", detail: NO_SERVER }))
-          : Effect.succeed({ origin, hiddenApps: server.hidden });
+          : Effect.succeed({
+              origin,
+              fingerprint: server.fingerprint,
+              hiddenApps: server.hidden,
+            });
       }),
     ),
     callTool: Effect.fn("ExecutorMcp.callTool")(function* (name, args) {

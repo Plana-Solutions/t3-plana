@@ -13,6 +13,7 @@ import {
   threadIssueKeysEqual,
   WS_METHODS,
   type EnvironmentId,
+  type InitialThreadIssue,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -153,7 +154,18 @@ export function createCaseLinkAtoms(options: {
     ]);
   };
 
-  return { pending, watcher, request, clear };
+  const forDraft = (
+    registry: AtomRegistry.AtomRegistry,
+    ref: ScopedThreadRef,
+    projectId: ProjectId,
+  ) => {
+    const id = scopedThreadKey(ref);
+    return registry
+      .get(pending)
+      .find(({ link }) => linkId(link) === id && link.projectId === projectId)?.link;
+  };
+
+  return { pending, watcher, request, clear, forDraft };
 }
 
 const linkIssue = threadEnvironment.linkIssue;
@@ -174,6 +186,19 @@ export const caseLinks = createCaseLinkAtoms({
       },
     }),
 });
+
+/** Older servers ignore the launch field. The watcher links only if the shell lacks it. */
+export function initialCaseLink(
+  registry: AtomRegistry.AtomRegistry,
+  ref: ScopedThreadRef,
+  projectId: ProjectId,
+): { initialIssue?: InitialThreadIssue } {
+  const link = caseLinks.forDraft(registry, ref, projectId);
+  if (!link) return {};
+  return {
+    initialIssue: { ...link.key, url: link.url, displayKey: link.displayKey, title: link.title },
+  };
+}
 
 const sidebarViews = Atom.family((scope: string) =>
   Atom.make<PlanaSidebarView>(ROOT_VIEW).pipe(

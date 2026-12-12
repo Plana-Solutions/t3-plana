@@ -1,4 +1,4 @@
-import type { ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { ThreadId, ThreadIssueLink, TurnItemId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -6,6 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
 
@@ -44,6 +46,7 @@ export class McpAppModelContext extends Context.Service<
 export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function* (
   modelContext: McpAppModelContext["Service"],
   threadId: ThreadId,
+  issues: readonly ThreadIssueLink[] = [],
 ) {
   const entries = yield* modelContext
     .forThread(threadId)
@@ -54,7 +57,7 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
         ),
       ),
     );
-  return entries.map((entry) => ({
+  const notes = entries.map((entry) => ({
     // The item id alone is unique and needs no escaping; server and
     // tool names are free text that would break the tag Codex wraps
     // the context in.
@@ -62,6 +65,22 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
     text: entry.text,
     updatedAt: entry.updatedAt,
   }));
+  // The link identifies the project. Tool discovery and live fields belong to the app.
+  const cases = issues.filter((link) => link.tracker === "executor" && link.host === "executor");
+  if (cases.length === 1) {
+    const link = cases[0]!;
+    const slash = link.scope.indexOf("/");
+    if (slash > 0 && slash < link.scope.length - 1) {
+      const app = link.scope.slice(0, slash);
+      const desk = link.scope.slice(slash + 1);
+      notes.push({
+        key: "current_executor_project",
+        text: encodeJson({ app, desk, key: link.key }).replaceAll("<", "\\u003c"),
+        updatedAt: link.linkedAt,
+      });
+    }
+  }
+  return notes;
 });
 
 export const layer = Layer.effect(

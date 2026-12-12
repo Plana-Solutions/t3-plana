@@ -16,9 +16,16 @@ export class ExecutorMcpError extends Schema.TaggedError<ExecutorMcpError>()("Ex
 export class ExecutorMcp extends Context.Service<
   ExecutorMcp,
   {
-    /** The chosen server's origin (`https://host`), and the apps the user hid from T3. */
+    /**
+     * The chosen server's origin (`https://host`), a fingerprint that changes whenever its entry
+     * or credential does, and the apps the user hid from T3.
+     */
     readonly server: Effect.Effect<
-      { readonly origin: string; readonly hiddenApps: ReadonlySet<string> },
+      {
+        readonly origin: string;
+        readonly fingerprint: string;
+        readonly hiddenApps: ReadonlySet<string>;
+      },
       ExecutorMcpError
     >;
     /**

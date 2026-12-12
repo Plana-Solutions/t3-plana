@@ -14,6 +14,7 @@ import type {
   ComposerContextId,
   ComposerContextRecord,
   EnvironmentContextRecord,
+  EnvironmentReferenceRecord,
   EnvironmentId,
   FileContextRecord,
   ImageContextRecord,
@@ -402,11 +403,10 @@ export function responseContextRecord(
   };
 }
 
-/** One record per machine: mentioning the same machine twice reuses the chip. */
 export function environmentContextReference(
-  record: EnvironmentContextRecord,
+  record: EnvironmentReferenceRecord,
 ): ComposerContextReference {
-  return { kind: "environment", contextId: record.contextId, label: record.label };
+  return { kind: record.kind, contextId: record.contextId, label: record.label };
 }
 
 export function environmentContextRecord(
@@ -603,7 +603,7 @@ export function buildMessageContext(input: {
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
-  environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  environmentContexts?: ReadonlyArray<EnvironmentReferenceRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {

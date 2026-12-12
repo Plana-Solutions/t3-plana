@@ -6628,6 +6628,7 @@
       }
     ]
   ],
+  "a959d634705a5dc5": "New chat",
   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
   "4cf9f622f256004d": "Falta la carpeta de trabajo",
   "4a57287a5c4bd4c6": "Preparando la máquina",
@@ -7426,6 +7427,7 @@
     "."
   ],
   "d71a78d5a0b8045d": "Obtener ayuda",
+  "795f6b613f378165": "Quitar",
   "b9e49ec03efc8383": "No hay ningún hilo activo",
   "fc7b51a6f2a86236": "Elige un hilo para continuar",
   "7543807a82fa9ccd": "Selecciona un hilo existente o crea uno nuevo para empezar.",
@@ -9081,6 +9083,7 @@
   "3c508acf751e65ff": "Contenido registrado después",
   "d3d4906c67de01ee": "Explorador de archivos",
   "3a046338454e5d36": "Archivos",
+  "ea58c6b8f7d16051": ["Chatear sobre ", ["name"]],
   "1a390a20ccdc9ed3": ["Reload ", ["page"]],
   "0116f07ca4cac356": [
     "Unable to open ",
@@ -9376,7 +9379,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "a959d634705a5dc5": "New chat",
+  "519f848cafcb935d": [
+    "Vincula ",
+    ["desk"],
+    " a un solo espacio de trabajo en Ajustes para iniciar un chat."
+  ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
   "c4d9890249b60534": "No hay proyectos cerrados.",
@@ -11807,6 +11814,7 @@
   "5646c41fc4410bc4": "Sin conexión: mensaje no enviado",
   "9bdfe3b2dfeb36f3": "Reconectando con el entorno. Vuelve a intentarlo cuando esté conectado.",
   "13e193600720c760": "Chat lateral no iniciado",
+  "690e334360769c27": "Quita el recurso de la aplicación adjunto o vuelve a su entorno.",
   "730c223883093527": "El hilo adjunto está en otra máquina",
   "062584d739230c90": [
     "El agente de esta máquina no puede leer \"",

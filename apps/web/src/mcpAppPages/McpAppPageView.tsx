@@ -1,8 +1,13 @@
-import type { EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type McpAppPagesState,
+} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
-import { RefreshCwIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { MessageSquareIcon, RefreshCwIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { McpAppFrameView } from "../components/chat/McpAppFrame";
 import { Button } from "../components/ui/button";
@@ -11,6 +16,7 @@ import { Spinner } from "../components/ui/spinner";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -41,6 +47,7 @@ function findPage(state: McpAppPagesState | null, pageTool: string) {
 
 function PooledPage(props: {
   readonly entry: PooledPageFrame;
+  readonly actions: HTMLDivElement | null;
   readonly active: boolean;
   readonly state: McpAppPagesState | null;
   readonly hidden: ReadonlyArray<string>;
@@ -48,7 +55,8 @@ function PooledPage(props: {
   const { entry } = props;
   const found = findPage(props.state, entry.pageTool);
   const appId = pageAppId(entry.pageTool);
-  const { handlers, messageRequest } = usePageHandlers({
+  const gt = useGT();
+  const { handlers, messageRequest, selected, chatAboutSelection } = usePageHandlers({
     environmentId: entry.environmentId,
     pageTool: entry.pageTool,
     appId,
@@ -60,6 +68,21 @@ function PooledPage(props: {
   });
   return (
     <>
+      {props.actions && selected
+        ? createPortal(
+            <Button
+              type="button"
+              className="min-w-0 max-w-64"
+              size="xs"
+              variant="outline"
+              onClick={() => void chatAboutSelection()}
+            >
+              <MessageSquareIcon className="size-3.5" />
+              <span className="truncate">{gt`Chat about ${{ name: selected.label }}`}</span>
+            </Button>,
+            props.actions,
+          )
+        : null}
       <McpAppFrameView
         environmentId={entry.environmentId}
         target={{ pageTool: entry.pageTool }}
@@ -93,6 +116,8 @@ export function McpAppPageView(props: {
   readonly args?: Readonly<Record<string, unknown>> | null;
 }): ReactNode {
   const { environmentId, pageTool, rowId } = props;
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const gt = useGT();
   useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
   const pagesQuery = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
@@ -236,7 +261,10 @@ export function McpAppPageView(props: {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-border border-b px-4">
-          <h1 className="truncate font-semibold text-foreground text-sm">{heading}</h1>
+          <h1 className="min-w-0 flex-1 truncate font-semibold text-foreground text-sm">
+            {heading}
+          </h1>
+          <div className="flex min-w-0 empty:hidden" ref={setActions} />
           <Button
             aria-label={gt`Reload ${{ page: heading }}`}
             onClick={reopen}
@@ -260,7 +288,15 @@ export function McpAppPageView(props: {
               key={frameKey(entry)}
               className={visible ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}
             >
-              <PooledPage entry={entry} active={visible} state={state} hidden={hidden} />
+              <PooledPage
+                actions={
+                  visible && canOperate && (activeMatches || cachedReadyFrame) ? actions : null
+                }
+                entry={entry}
+                active={visible}
+                state={state}
+                hidden={hidden}
+              />
             </div>
           );
         })}

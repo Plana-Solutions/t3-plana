@@ -6572,6 +6572,7 @@
       }
     ]
   ],
+  "a959d634705a5dc5": "Ny chatt",
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
   "4cf9f622f256004d": "Arbetsmappen saknas",
   "4a57287a5c4bd4c6": "Förbereder dator",
@@ -7365,6 +7366,7 @@
     "."
   ],
   "d71a78d5a0b8045d": "Få hjälp",
+  "795f6b613f378165": "Ta bort",
   "b9e49ec03efc8383": "Ingen aktiv tråd",
   "fc7b51a6f2a86236": "Välj en tråd att fortsätta i",
   "7543807a82fa9ccd": "Välj en befintlig tråd eller skapa en ny för att komma igång.",
@@ -9037,6 +9039,7 @@
   "3c508acf751e65ff": "Inspelat innehåll efter",
   "d3d4906c67de01ee": "Utforskaren",
   "3a046338454e5d36": "Filer",
+  "ea58c6b8f7d16051": ["Chatta om ", ["name"]],
   "1a390a20ccdc9ed3": ["Ladda om ", ["page"]],
   "0116f07ca4cac356": [
     "Kunde inte öppna ",
@@ -9332,7 +9335,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Översikt",
-  "a959d634705a5dc5": "Ny chatt",
+  "519f848cafcb935d": [
+    "Koppla ",
+    ["desk"],
+    " till en arbetsyta i Inställningar för att starta en chatt."
+  ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Underlag",
   "c4d9890249b60534": "Inga avslutade projekt.",
@@ -11767,6 +11774,7 @@
   "5646c41fc4410bc4": "Inte ansluten: meddelandet skickades inte",
   "9bdfe3b2dfeb36f3": "Återansluter till miljön. Försök igen när den är ansluten.",
   "13e193600720c760": "Sidochatten startades inte",
+  "690e334360769c27": "Ta bort den bifogade appresursen eller byt tillbaka till dess miljö.",
   "730c223883093527": "Den bifogade tråden finns på en annan dator",
   "062584d739230c90": [
     "Agenten på den här datorn kan inte läsa ”",

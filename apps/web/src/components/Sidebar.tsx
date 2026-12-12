@@ -272,7 +272,7 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
-import { PlanaProjectSidebar, startLooseChat, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
+import { PlanaProjectSidebar, useLooseChat, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1044,7 +1044,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
-  const plana = usePlanaSidebar(newThreadContext.defaultProjectRef);
+  const plana = usePlanaSidebar();
+  const startLooseChat = useLooseChat();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -3530,7 +3531,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ? handleNewThreadClick
                   : () => {
                       if (isMobile) setOpenMobile(false);
-                      void startLooseChat(handleNewThread, plana);
+                      void startLooseChat(plana);
                     }
               }
               newThreadDisabled={projects.length === 0}

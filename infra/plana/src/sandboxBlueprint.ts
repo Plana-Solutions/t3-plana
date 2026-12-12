@@ -76,6 +76,11 @@ export function planaSandboxInput(input: {
   readonly relayUrl: string;
   /** Where `t3 sandbox-boot` gets the R2 credentials, bucket and prefix of this account's backups. */
   readonly backup?: { readonly credentialsUrl: string; readonly token: string };
+  /**
+   * The policy API origin and token for the org's R2 project-files credentials, shaped as AWS
+   * container credentials so a mount or any S3 client refreshes them itself.
+   */
+  readonly projectFiles?: { readonly url: string; readonly token: string };
   readonly extraEnv?: Readonly<Record<string, string>>;
 }): Omit<Daytona.CreateSandboxInput, "name" | "wait" | "idempotencyKey"> {
   return {
@@ -102,6 +107,12 @@ export function planaSandboxInput(input: {
         : {
             PLANA_BACKUP_CREDENTIALS_URL: input.backup.credentialsUrl,
             PLANA_BACKUP_TOKEN: input.backup.token,
+          }),
+      ...(input.projectFiles === undefined
+        ? {}
+        : {
+            PLANA_PROJECT_FILES_URL: input.projectFiles.url,
+            PLANA_PROJECT_FILES_TOKEN: input.projectFiles.token,
           }),
     },
     labels: {

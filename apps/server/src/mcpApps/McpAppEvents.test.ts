@@ -136,6 +136,11 @@ describe("matchMcpAppPageToolCall", () => {
       matched: true,
       app: "linear",
     });
+    assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.call"), { matched: true });
+    assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.property-base.cases.create"), {
+      matched: true,
+      app: "property-base",
+    });
     assert.deepEqual(matchMcpAppPageToolCall("executor", "mcp__executor__global_action"), {
       matched: true,
     });
@@ -267,11 +272,13 @@ describe("McpAppEvents", () => {
         });
 
         const serviceScope = yield* Scope.make();
+        const fakeSink = yield* makeFakeEventSink();
         const events: McpAppEvents["Service"] = yield* makeMcpAppEvents({
           resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
         }).pipe(
           Effect.provideService(McpAppPages, fakePages.service),
           Effect.provideService(ServerSettingsService, fakeSettings.service),
+          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
           Effect.provideService(HttpClient.HttpClient, http),
           Scope.provide(serviceScope),
         );
@@ -382,11 +389,13 @@ describe("McpAppEvents", () => {
         };
       });
 
+      const fakeSink = yield* makeFakeEventSink();
       const events = yield* makeMcpAppEvents({
         resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
       }).pipe(
         Effect.provideService(McpAppPages, fakePages.service),
         Effect.provideService(ServerSettingsService, fakeSettings.service),
+        Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
         Effect.provideService(HttpClient.HttpClient, http),
       );
 
@@ -450,11 +459,13 @@ describe("McpAppEvents", () => {
           }),
         );
 
+        const fakeSink = yield* makeFakeEventSink();
         const events = yield* makeMcpAppEvents({
           resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
         }).pipe(
           Effect.provideService(McpAppPages, fakePages.service),
           Effect.provideService(ServerSettingsService, fakeSettings.service),
+          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
           Effect.provideService(HttpClient.HttpClient, http),
         );
 

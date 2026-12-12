@@ -946,7 +946,10 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
-    McpAppEvents.routeLayer.pipe(Layer.provide(McpAppEvents.layer)),
+    McpAppEvents.routeLayer.pipe(
+      Layer.provide(McpAppEvents.layer),
+      Layer.provide(RuntimeLayer.layerEventSink),
+    ),
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,

@@ -51,9 +51,9 @@ What the fork adds:
 
 ## Invariants
 
-Each line names the fork's tests that prove it. Every test listed passed on the fork and failed
-against upstream at `verified` when this graft was created. Run each one from its package
-directory with `vp test run <file>`.
+Each entry names the fork's tests that prove it. Run each one from its package directory with
+`vp test run <file>`. The original tests passed on the fork and failed against upstream at
+`verified` when this graft was created.
 
 - **Policy from a URL.** With `T3CODE_POLICY_URL` set, the server loads the org's policy and
   reloads it live. It starts unmanaged while the policy is missing or unreachable, and keeps the
@@ -136,7 +136,15 @@ directory with `vp test run <file>`.
   `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("hands its running app a new
   row's call without reloading"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").
-- **Executor cases list as issues with no key.** The Executor tracker finds case apps by their
+- **Project chats follow the case.** Opening a Plana project shows its linked chats and hides
+  unrelated chats. Starting a chat there uses the desk's bound T3 workspace and links the
+  chat to the Executor app, desk and case key from the first turn. A standalone MCP page can
+  supply a named selection for a new scratch chat. T3 keeps the chip's reopening arguments
+  locally and projects the app's selection through the shared composer path.
+  Returning to all projects shows unlinked chats again. Reusing a draft outside a project
+  clears its pending case link. `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
+  and `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Executor cases list as issues without an API key.** The Executor tracker finds case apps by their
   tools, reads and writes one desk's cases through Executor's `call` tool, and leaves hidden apps
   alone. A tracker marked `keyless` reports its status without a stored credential, and connecting
   it stores none. `packages/issue-tracker-executor/src/server/ExecutorIssueTracker.test.ts`,
@@ -323,8 +331,9 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
 - **UI surfaces.** The builders for command palette items, the thread action menu, keyboard
   shortcuts and the sidebar footer. The fork tags rows with a surface and filters out hidden
   surfaces.
-- **Sidebar.** Upstream's sidebar and its chrome (brand mark, footer). The fork renders app pages
-  at the top and takes the brand mark from policy.
+- **Sidebar.** The fork renders app pages and takes the brand mark from policy. In
+  `apps/web/src/plana/`, follow `caseIssueKey` in `projectSidebar.logic.ts` for case identity
+  and `usePlanaSidebar` in `PlanaProjectSidebar.tsx` for the execution workspace.
 - **MCP apps.** The client-runtime MCP app host (the postMessage bridge to an app's iframe),
   the web component that renders an app frame, and the server's MCP app request handlers.
 - **Issue trackers.** Upstream's standalone tracker registry, its connection service and its
@@ -356,8 +365,9 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   mirror upstream `.github/` CI for Depot runners; `.depot/workflows/{deploy,deploy-web,alchemy-plan}.yml`
   replace upstream's `deploy-relay.yml` and `release.yml` web deploy steps for Plana's 4 Alchemy
   stacks and Cloudflare web Worker.
-- **Terms.** Plana's domain terms are in the Terms section of
-  `docs/operations/06_plana-auth.md`. Upstream's glossary stays unchanged.
+- **Terms.** See the [Plana section of the shared glossary](../../docs/internals/00_glossary.md#plana) for business terms and
+  [sign-in and organization admin](../../docs/operations/06_plana-auth.md#terms) for hosted
+  infrastructure. Preserve upstream T3 definitions when syncing.
 
 ## Anchors
 

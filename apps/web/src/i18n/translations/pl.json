@@ -7363,6 +7363,7 @@
       }
     ]
   ],
+  "a959d634705a5dc5": "New chat",
   "e45dcf348dd8213e": "To połączenie nie może zmieniać wątków.",
   "4cf9f622f256004d": "Brak folderu roboczego",
   "4a57287a5c4bd4c6": "Przygotowywanie komputera",
@@ -8185,6 +8186,7 @@
     "."
   ],
   "d71a78d5a0b8045d": "Uzyskaj pomoc",
+  "795f6b613f378165": "Usuń",
   "b9e49ec03efc8383": "Brak aktywnego wątku",
   "fc7b51a6f2a86236": "Wybierz wątek do kontynuacji",
   "7543807a82fa9ccd": "Wybierz istniejący wątek lub utwórz nowy, aby zacząć.",
@@ -10034,6 +10036,7 @@
   "3c508acf751e65ff": "Zarejestrowana treść po",
   "d3d4906c67de01ee": "Eksplorator plików",
   "3a046338454e5d36": "Pliki",
+  "ea58c6b8f7d16051": ["Porozmawiaj o ", ["name"]],
   "1a390a20ccdc9ed3": ["Reload ", ["page"]],
   "0116f07ca4cac356": [
     "Unable to open ",
@@ -10329,7 +10332,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "a959d634705a5dc5": "New chat",
+  "519f848cafcb935d": [
+    "Aby rozpocząć czat, połącz ",
+    ["desk"],
+    " z jednym obszarem roboczym w ustawieniach."
+  ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
   "c4d9890249b60534": "Brak zamkniętych projektów.",
@@ -12838,6 +12845,7 @@
   "5646c41fc4410bc4": "Brak połączenia: wiadomość nie została wysłana",
   "9bdfe3b2dfeb36f3": "Ponowne łączenie ze środowiskiem. Spróbuj ponownie po połączeniu.",
   "13e193600720c760": "Czat boczny nie został uruchomiony",
+  "690e334360769c27": "Usuń dołączony zasób aplikacji lub wróć do jego środowiska.",
   "730c223883093527": "Załączony wątek jest na innym komputerze",
   "062584d739230c90": [
     "Agent tego komputera nie może odczytać \\\"",

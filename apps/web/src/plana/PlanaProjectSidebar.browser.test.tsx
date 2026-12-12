@@ -304,7 +304,9 @@ describe("PlanaProjectSidebar in Chromium", () => {
       apps,
       hidden: [],
       server: "executor",
-      projectRef: scopeProjectRef(environmentId, hiddenProjectId),
+      deskProjects: new Map([
+        [`${APP_ID}/general`, scopeProjectRef(environmentId, hiddenProjectId)],
+      ]),
     };
     const onNavigate = vi.fn();
 
@@ -407,7 +409,9 @@ describe("PlanaProjectSidebar in Chromium", () => {
     });
 
     await userEvent.click(screen.getByRole("button", { name: "Ny chatt" }));
-    expect(startThread).toHaveBeenCalledExactlyOnceWith(target.projectRef);
+    expect(startThread).toHaveBeenCalledExactlyOnceWith(
+      scopeProjectRef(environmentId, hiddenProjectId),
+    );
     await vi.waitFor(() => expect(appAtomRegistry.get(caseLinks.pending)).toHaveLength(1));
     expect(hoisted.linkCase).not.toHaveBeenCalled();
 
@@ -458,7 +462,9 @@ describe("PlanaProjectSidebar in Chromium", () => {
       apps,
       hidden: [],
       server: "executor",
-      projectRef: scopeProjectRef(environmentId, hiddenProjectId),
+      deskProjects: new Map([
+        [`${APP_ID}/general`, scopeProjectRef(environmentId, hiddenProjectId)],
+      ]),
     };
 
     await using screen = await render(

@@ -14,7 +14,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
   type ComposerContextRecord,
-  type EnvironmentContextRecord,
+  type EnvironmentReferenceRecord,
   type ResponseContextRecord,
   type EnvironmentId,
   type MessageId,
@@ -109,12 +109,12 @@ interface QueuedRunEditContent {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly environmentContexts: ReadonlyArray<EnvironmentReferenceRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
-  record.kind === "thread" || record.kind === "environment";
+  record.kind === "thread" || record.kind === "environment" || record.kind === "mcp-app-resource";
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -340,7 +340,10 @@ export function useQueuedRunEdit(input: {
     );
     store.setEnvironmentContexts(
       target,
-      records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
+      records.filter(
+        (record): record is EnvironmentReferenceRecord =>
+          record.kind === "environment" || record.kind === "mcp-app-resource",
+      ),
     );
     if (reply) store.setReplyTo(target, reply);
     const threadRef = { environmentId, threadId: activeThreadId };

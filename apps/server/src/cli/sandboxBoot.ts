@@ -10,6 +10,7 @@ import {
   SandboxBootPhase,
   type SandboxBootFailureReason,
 } from "@t3tools/contracts/sandbox";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -18,6 +19,8 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as ScopedRef from "effect/ScopedRef";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
@@ -127,20 +130,20 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
       Effect.timeoutOption(SERVER_READY_TIMEOUT),
     );
 
-  const backupsEnabled =
-    Boolean(config.backupToken?.trim()) && Boolean(config.backupCredentialsUrl?.trim());
-  const needsRestore = backupsEnabled && !(yield* deps.dbExists(dbPath));
+  const fetchTarget =
+    config.backupToken?.trim() && config.backupCredentialsUrl?.trim()
+      ? deps.fetchBackupTarget(config.backupCredentialsUrl, config.backupToken)
+      : undefined;
+  const needsRestore = fetchTarget && !(yield* deps.dbExists(dbPath));
 
   let backupTarget: SandboxBackupTarget | undefined;
-  if (backupsEnabled) {
+  if (fetchTarget) {
     if (needsRestore) yield* reportPhase({ phase: "restoring" });
-    const fetchResult = yield* deps
-      .fetchBackupTarget(config.backupCredentialsUrl!, config.backupToken!)
-      .pipe(
-        Effect.tapError(() => (needsRestore ? reportPhase({ phase: "restoring" }) : Effect.void)),
-        Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 4 }),
-        Effect.result,
-      );
+    const fetchResult = yield* fetchTarget.pipe(
+      Effect.tapError(() => (needsRestore ? reportPhase({ phase: "restoring" }) : Effect.void)),
+      Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 4 }),
+      Effect.result,
+    );
     if (fetchResult._tag === "Success") {
       backupTarget = fetchResult.success;
     } else if (needsRestore) {
@@ -192,182 +195,106 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
 
   yield* reportPhase({ phase: "starting" });
 
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      let shuttingDown = false;
-      let activeBackupTarget = backupTarget;
-      let currentLitestream: LongLivedHandle | undefined;
-      let currentServer: LongLivedHandle | undefined;
+  const start = (spec: CommandSpec) =>
+    Effect.acquireRelease(deps.startLongLived(spec), (handle) => handle.stop);
 
-      const syncFiles = Effect.gen(function* () {
-        let target = activeBackupTarget;
-        if (!target) return;
-        const nowMs = yield* Clock.currentTimeMillis;
-        if (
-          isCredentialsNearExpiry(target, nowMs) &&
-          config.backupCredentialsUrl &&
-          config.backupToken
-        ) {
-          const refreshed = yield* deps
-            .fetchBackupTarget(config.backupCredentialsUrl, config.backupToken)
-            .pipe(Effect.option);
-          if (Option.isSome(refreshed)) activeBackupTarget = target = refreshed.value;
-        }
-        yield* deps
-          .syncFiles(config.stateDir, target)
-          .pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Periodic R2 file sync failed.", { detail: error.detail }),
-            ),
-          );
-      });
+  const supervise = Effect.fn("SandboxBoot.supervise")(function* (
+    spec: CommandSpec,
+    delay: Duration.Input,
+  ) {
+    const launch = start(spec);
+    const process = yield* ScopedRef.fromAcquire(launch);
+    yield* Effect.gen(function* () {
+      const exitCode = yield* (yield* ScopedRef.get(process)).exited;
+      yield* Effect.logWarning(`${spec.command} exited; restarting.`, { exitCode });
+      yield* Effect.sleep(delay);
+      yield* ScopedRef.set(process, launch);
+    }).pipe(Effect.forever, Effect.forkScoped);
+  });
 
-      const supervise = Effect.fn("SandboxBoot.supervise")(function* (
-        label: string,
-        delay: Duration.Input,
-        start: Effect.Effect<LongLivedHandle, SandboxBootStepError>,
-        initial: LongLivedHandle,
-        onHandle: (handle: LongLivedHandle) => void,
-        onRestart?: () => Effect.Effect<void>,
-      ) {
-        let handle = initial;
-        for (;;) {
-          const exitCode = yield* handle.exited;
-          if (shuttingDown) break;
-          yield* Effect.logWarning(`${label} exited; restarting.`, { exitCode });
-          if (onRestart) yield* onRestart();
-          yield* Effect.sleep(delay);
-          if (shuttingDown) break;
-          handle = yield* start;
-          onHandle(handle);
-        }
-      });
-
-      const stopOnExit = (getHandle: () => LongLivedHandle | undefined, markShutdown = false) =>
-        Effect.addFinalizer(() =>
-          Effect.suspend(() => {
-            if (markShutdown) shuttingDown = true;
-            return getHandle()?.stop.pipe(Effect.ignore) ?? Effect.void;
-          }),
-        );
-
-      // Registered first so mounts outlive t3 and its final file sync.
-      if (config.filesCommand) {
-        const startFiles = deps.startLongLived({ command: config.filesCommand, args: [] });
-        let currentFiles = yield* startFiles;
-        yield* stopOnExit(() => currentFiles);
-        yield* supervise(
-          "Organization files mounts",
-          "5 seconds",
-          startFiles,
-          currentFiles,
-          (h) => {
-            currentFiles = h;
-          },
-        ).pipe(Effect.ignoreCause, Effect.forkScoped);
+  const startBackups = Effect.fn("SandboxBoot.startBackups")(function* (
+    initial: SandboxBackupTarget,
+    refresh: Effect.Effect<SandboxBackupTarget, SandboxBootStepError>,
+  ) {
+    yield* supervise(
+      {
+        command: "litestream",
+        args: ["replicate", dbPath, replicaUrl(initial)],
+        env: r2Env(config),
+      },
+      "2 seconds",
+    );
+    let target = initial;
+    const sync = Effect.gen(function* () {
+      if (isCredentialsNearExpiry(target, yield* Clock.currentTimeMillis)) {
+        target = yield* refresh.pipe(Effect.orElseSucceed(() => target));
       }
-
-      const startBackupLoops = Effect.fn("SandboxBoot.startBackupLoops")(function* (
-        target: SandboxBackupTarget,
-      ) {
-        activeBackupTarget = target;
-        const startLitestream = deps.startLongLived({
-          command: "litestream",
-          args: ["replicate", dbPath, replicaUrl(target)],
-          env: r2Env(config),
-        });
-        currentLitestream = yield* startLitestream;
-        yield* supervise(
-          "Litestream replication",
-          "2 seconds",
-          startLitestream,
-          currentLitestream,
-          (h) => {
-            currentLitestream = h;
-          },
-        ).pipe(Effect.ignoreCause, Effect.forkScoped);
-        yield* Effect.sleep("60 seconds").pipe(
-          Effect.andThen(syncFiles),
-          Effect.forever,
-          Effect.forkScoped,
-        );
-      });
-
-      // LIFO shutdown order: 1. stop t3 -> 2. sync files -> 3. stop Litestream.
-      if (backupsEnabled) {
-        yield* stopOnExit(() => currentLitestream, true);
-        yield* Effect.addFinalizer(() => syncFiles.pipe(Effect.ignore));
-        if (backupTarget) {
-          yield* startBackupLoops(backupTarget);
-        } else {
-          yield* Effect.gen(function* () {
-            for (;;) {
-              yield* Effect.sleep("30 seconds");
-              if (shuttingDown) break;
-              const recovered = yield* deps
-                .fetchBackupTarget(config.backupCredentialsUrl!, config.backupToken!)
-                .pipe(Effect.option);
-              if (Option.isSome(recovered) && !shuttingDown) {
-                yield* Effect.logInfo(
-                  "Backup credentials recovered; starting Litestream and file sync.",
-                );
-                yield* startBackupLoops(recovered.value);
-                break;
-              }
-            }
-          }).pipe(Effect.ignoreCause, Effect.forkScoped);
-        }
-      }
-
-      yield* stopOnExit(() => currentServer, true);
-      const startServer = deps.startLongLived({ command: "t3", args: config.serverArgs });
-      const initialServer = yield* Effect.gen(function* () {
-        const handle = yield* startServer;
-        currentServer = handle;
-        const ready = yield* waitReady.pipe(
-          Effect.raceFirst(
-            handle.exited.pipe(
-              Effect.flatMap((code) =>
-                Effect.fail(
-                  new SandboxBootStepError({
-                    reason: "server_crashed",
-                    detail: `t3 exited with code ${code} before serving`,
-                  }),
-                ),
-              ),
-            ),
+      yield* deps
+        .syncFiles(config.stateDir, target)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Periodic R2 file sync failed.", { detail: error.detail }),
           ),
         );
-        if (Option.isSome(ready)) yield* reportPhase({ phase: "serving" });
-        return handle;
-      }).pipe(
-        Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 3 }),
-        Effect.tapError((error) =>
-          reportPhase({ phase: "failed", reason: error.reason, detail: error.detail }),
-        ),
-      );
+    });
+    yield* Effect.addFinalizer(() => sync);
+    yield* Effect.sleep("60 seconds").pipe(Effect.andThen(sync), Effect.forever, Effect.forkScoped);
+  });
 
-      const superviseServer = supervise(
-        "t3 server",
-        "2 seconds",
-        startServer.pipe(
-          Effect.tap((handle) => {
-            currentServer = handle;
-            return waitReady.pipe(
-              Effect.flatMap((r) =>
-                Option.isSome(r) ? reportPhase({ phase: "serving" }) : Effect.void,
-              ),
-            );
-          }),
-        ),
-        initialServer,
-        (h) => {
-          currentServer = h;
-        },
-        () => reportPhase({ phase: "starting" }),
-      );
+  let booted = false;
+  const serve = Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* start({ command: "t3", args: config.serverArgs });
+      const first = yield* Effect.raceFirst(waitReady, server.exited);
+      if (typeof first === "number") {
+        if (booted) return first;
+        return yield* new SandboxBootStepError({
+          reason: "server_crashed",
+          detail: `t3 exited with code ${first} before serving`,
+        });
+      }
+      booted = true;
+      if (Option.isSome(first)) yield* reportPhase({ phase: "serving" });
+      return yield* server.exited;
+    }),
+  );
 
-      yield* Effect.raceFirst(deps.awaitShutdownSignal, superviseServer);
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      if (config.filesCommand)
+        yield* supervise({ command: config.filesCommand, args: [] }, "5 seconds");
+      if (fetchTarget) {
+        // Reserve shutdown order even if credentials arrive after t3 starts. Stop t3,
+        // flush files, stop replication, then release the organization's mounts.
+        const backups = yield* Scope.fork(yield* Effect.scope);
+        const begin = (target: SandboxBackupTarget) =>
+          startBackups(target, fetchTarget).pipe(Scope.provide(backups));
+        if (backupTarget) {
+          yield* begin(backupTarget);
+        } else {
+          yield* Effect.sleep("30 seconds").pipe(
+            Effect.andThen(fetchTarget),
+            Effect.retry(Schedule.forever),
+            Effect.tap(() =>
+              Effect.logInfo("Backup credentials recovered; starting Litestream and file sync."),
+            ),
+            Effect.flatMap(begin),
+            Effect.forkScoped,
+          );
+        }
+      }
+      const run = Effect.gen(function* () {
+        const exitCode = yield* serve.pipe(
+          Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 3 }),
+          Effect.tapError((error) =>
+            reportPhase({ phase: "failed", reason: error.reason, detail: error.detail }),
+          ),
+        );
+        yield* Effect.logWarning("t3 server exited; restarting.", { exitCode });
+        yield* reportPhase({ phase: "starting" });
+        yield* Effect.sleep("2 seconds");
+      });
+      yield* Effect.raceFirst(Effect.forever(run), deps.awaitShutdownSignal);
     }),
   );
 });
@@ -399,23 +326,17 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
       return yield* httpClient.execute(request).pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap(decodeBackupTarget),
-        Effect.timeoutOrElse({
-          duration: "15 seconds",
-          orElse: () =>
-            Effect.fail(
-              new SandboxBootStepError({
-                reason: "backup_credentials_failed",
-                detail: "backup credentials request timed out",
-              }),
-            ),
-        }),
-        Effect.mapError((error) =>
-          error._tag === "SandboxBootStepError"
-            ? error
-            : new SandboxBootStepError({
-                reason: "backup_credentials_failed",
-                detail: String(error),
-              }),
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+        Effect.timeout("15 seconds"),
+        Effect.mapError(
+          (error) =>
+            new SandboxBootStepError({
+              reason: "backup_credentials_failed",
+              detail: Cause.isTimeoutError(error)
+                ? "backup credentials request timed out"
+                : `backup credentials request failed (${error._tag})`,
+            }),
         ),
       );
     }),

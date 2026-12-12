@@ -781,7 +781,7 @@ it.effect(
 
 it("applyPlanaReadOverlay injects the shared plana theme and locked Executor MCP", () => {
   const overlaid = applyPlanaReadOverlay(STARTING_ORG_POLICY, {
-    executor: { url: "https://executor.example/mcp", token: "exec-secret" },
+    executor: { url: "https://executor.example/mcp?connection=acme" },
   });
   assert.isTrue((overlaid.themes ?? []).some((theme) => theme.id === "plana"));
   assert.deepEqual(overlaid.settings?.["mcpAppPages.server"], {
@@ -793,8 +793,8 @@ it("applyPlanaReadOverlay injects the shared plana theme and locked Executor MCP
       enabled: true,
       transport: {
         type: "http",
-        url: "https://executor.example/mcp",
-        headers: [{ name: "Authorization", value: "Bearer exec-secret", sensitive: true }],
+        url: "https://executor.example/mcp?connection=acme",
+        headers: [],
         alwaysLoad: true,
       },
     },
@@ -802,13 +802,13 @@ it("applyPlanaReadOverlay injects the shared plana theme and locked Executor MCP
   });
 });
 
-it.effect("each organization's sandboxes get only their own Executor bot token", () =>
+it.effect("each organization's sandboxes get only their own scoped Executor connection", () =>
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
     const policySigningKey = Redacted.make("policy-hmac-signing-key");
-    const botTokens = {
-      acme: Redacted.make("acme-bot-token"),
-      beta: Redacted.make(" beta-bot-token "),
+    const connections = {
+      acme: "acme-id",
+      beta: "beta-id",
     };
     const auth: PolicyHttp.PolicyHttpAuthConfig = {
       verifyPlanaToken: makePlanaVerifier({}),
@@ -820,7 +820,7 @@ it.effect("each organization's sandboxes get only their own Executor bot token",
             orgId,
             orgScoped,
             url: "https://executor.example/mcp",
-            botTokens,
+            connections,
           });
           return applyPlanaReadOverlay(document, executor === undefined ? {} : { executor });
         }),
@@ -842,30 +842,29 @@ it.effect("each organization's sandboxes get only their own Executor bot token",
           }),
         ),
       );
-    const authorization = (raw: unknown) =>
-      (
-        raw as {
-          settings?: Record<
-            string,
-            { value?: { transport?: { headers?: ReadonlyArray<{ value: string }> } } }
-          >;
-        }
-      ).settings?.["mcpServers.executor"]?.value?.transport?.headers?.[0]?.value;
+    const connectionUrl = (raw: unknown) =>
+      (raw as { settings?: Record<string, { value?: { transport?: { url: string } } }> })
+        .settings?.["mcpServers.executor"]?.value?.transport?.url;
     const sandboxToken = (orgId: string) =>
       signPolicyReadToken(policySigningKey, { orgId, userId: `user_${orgId}` });
 
     const acme = yield* read("acme", yield* sandboxToken("acme"));
     assert.equal(acme.status, 200);
-    assert.equal(authorization(yield* Effect.promise(() => acme.json())), "Bearer acme-bot-token");
+    assert.equal(
+      connectionUrl(yield* Effect.promise(() => acme.json())),
+      "https://executor.example/mcp?connection=acme-id",
+    );
 
     const beta = yield* read("beta", yield* sandboxToken("beta"));
-    assert.equal(authorization(yield* Effect.promise(() => beta.json())), "Bearer beta-bot-token");
+    assert.equal(
+      connectionUrl(yield* Effect.promise(() => beta.json())),
+      "https://executor.example/mcp?connection=beta-id",
+    );
 
     // An organization with no bot gets no Executor connection, not another organization's.
     const gamma = yield* read("gamma", yield* sandboxToken("gamma"));
     assert.equal(gamma.status, 200);
     const gammaBody = yield* Effect.promise(() => gamma.text());
-    assert.notInclude(gammaBody, "bot-token");
     assert.notInclude(gammaBody, "mcpServers.executor");
 
     // A sandbox token never reads another organization's policy.
@@ -874,21 +873,20 @@ it.effect("each organization's sandboxes get only their own Executor bot token",
     // The legacy static read token reads every organization, so it gets no organization's credentials.
     const legacy = yield* read("acme", "read-secret");
     assert.equal(legacy.status, 200);
-    assert.notInclude(yield* Effect.promise(() => legacy.text()), "bot-token");
+    assert.notInclude(yield* Effect.promise(() => legacy.text()), "mcpServers.executor");
   }),
 );
 
 it("executorOverlayForOrg never answers from another key or without a bot", () => {
-  const botTokens = { acme: Redacted.make("acme-bot-token") };
-  const base = { url: "https://executor.example/mcp", orgScoped: true, botTokens } as const;
+  const connections = { acme: "acme-id" };
+  const base = { url: "https://executor.example/mcp", orgScoped: true, connections } as const;
   assert.deepEqual(executorOverlayForOrg({ ...base, orgId: "acme" }), {
-    url: "https://executor.example/mcp",
-    token: "acme-bot-token",
+    url: "https://executor.example/mcp?connection=acme-id",
   });
   assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "beta" }));
   assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "constructor" }));
   assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "acme", orgScoped: false }));
-  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "acme", botTokens: undefined }));
+  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "acme", connections: undefined }));
 });
 
 it.effect("static read token reads any org; org tokens are scoped to their org", () =>

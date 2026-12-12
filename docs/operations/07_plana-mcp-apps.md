@@ -57,6 +57,6 @@ T3's Issues page reads cases from any Executor app that has the tools below, thr
 - Keep `key` a string and give dates as ISO 8601. An optional field may be left out or `null`.
 - These tools work in today's app format (`defineApp`) as well as apps 2. T3 calls them through Executor's `call` tool, not by name.
 
-Settings → Source control & issues → Executor links a **T3 Project** (workspace) to a desk. Each **Plana project** is a case in a desk. New case chats run in the uniquely bound workspace for that desk. A primary binding takes precedence over additional scopes. Resolve missing or conflicting bindings in Settings. Chats started outside a case use the scratch workspace. See the [Plana glossary](../internals/00_glossary.md#plana). There is no API key to enter. An app the user hid from the sidebar is not read.
+Settings → Source control & issues → Executor links a **T3 Project** (workspace) to a desk. Each **Plana project** is a case in a desk. New case chats run in the uniquely bound workspace for that desk. A primary binding takes precedence over additional scopes. Unbound desks and chats outside a case use the scratch workspace. Resolve conflicting bindings in Settings. See the [Plana glossary](../internals/00_glossary.md#plana). There is no API key to enter. An app the user hid from the sidebar is not read.
 
 Executor does not tell an app who is calling, so a case filed or commented on from T3's Issues page has no author unless the tool input carries one. Agents pass their user's name as `actor`.

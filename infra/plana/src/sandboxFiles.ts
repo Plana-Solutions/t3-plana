@@ -1,5 +1,5 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
-import { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
+import { type ProjectSlug, SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -37,6 +37,12 @@ export const SANDBOX_FILES_MOUNTS: ReadonlyArray<SandboxFilesMount> = [
     credentialsPath: "/v1/project-files/r2-credentials",
   },
 ];
+
+export const projectOutputsMount = (slug: ProjectSlug): SandboxFilesMount => ({
+  path: `${SANDBOX_FILES_ROOT}/project-outputs/${slug}`,
+  mode: "read-write",
+  credentialsPath: `/v1/project-files/${slug}/outputs/r2-credentials`,
+});
 
 /** rclone holds its credentials until it exits, so a mount is replaced this long before expiry. */
 const RENEW_MARGIN = Duration.minutes(10);
@@ -111,7 +117,7 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
     )
     .pipe(
       Effect.timeout("15 seconds"),
-      Effect.mapError((error) => fail(String(error))),
+      Effect.mapError(() => fail("credentials request failed")),
     );
   if (response.status === 401 || response.status === 403) {
     return yield* fail(`HTTP ${response.status}`, true);
@@ -119,7 +125,9 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
   if (response.status < 200 || response.status >= 300) {
     return yield* fail(`HTTP ${response.status}`);
   }
-  const body = yield* response.json.pipe(Effect.mapError((error) => fail(String(error))));
+  const body = yield* response.json.pipe(
+    Effect.mapError(() => fail("invalid credentials response")),
+  );
   return yield* decodeCredentials(body).pipe(Effect.mapError(() => fail("malformed response")));
 });
 
@@ -152,7 +160,7 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
     return mount.mode === "read-write"
       ? Effect.sleep(WRITE_BACK_GRACE).pipe(Effect.andThen(close))
       : close;
-  });
+  }).pipe(Effect.uninterruptible);
   yield* Effect.addFinalizer(() => release);
 
   for (;;) {
@@ -174,14 +182,15 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
         // The mount manager shares a live mount at the same path, so the old one goes first.
         yield* release;
         const scope = yield* Scope.make();
-        const mounted = yield* deps
-          .mount(toMountOptions(mount, fetched.success))
-          .pipe(Effect.provideService(Scope.Scope, scope), Effect.result);
+        const mounted = yield* deps.mount(toMountOptions(mount, fetched.success)).pipe(
+          Effect.provideService(Scope.Scope, scope),
+          Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
+          Effect.result,
+        );
         if (mounted._tag === "Failure") {
-          yield* Scope.close(scope, Exit.void);
           yield* Effect.logWarning("Sandbox files mount failed", {
             mount: mount.path,
-            error: String(mounted.failure),
+            error: mounted.failure._tag,
           });
         } else {
           held = {
@@ -196,10 +205,12 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
   }
 });
 
-/** Supervises every mount of the sandbox's org files; never returns. */
-export const runSandboxFiles = Effect.fn("SandboxFiles.run")(function* (deps: SandboxFilesDeps) {
+export const runSandboxFiles = Effect.fn("SandboxFiles.run")(function* (
+  deps: SandboxFilesDeps,
+  project?: ProjectSlug,
+) {
   yield* Effect.forEach(
-    SANDBOX_FILES_MOUNTS,
+    project === undefined ? SANDBOX_FILES_MOUNTS : [projectOutputsMount(project)],
     (mount) => superviseSandboxFilesMount(deps, mount).pipe(Effect.scoped),
     { concurrency: "unbounded", discard: true },
   );

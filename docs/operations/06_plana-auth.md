@@ -49,6 +49,12 @@ Set `PLANA_EXECUTOR_CONNECTIONS` in Infisical to a JSON object mapping each Plan
 3. Authorize T3 through OAuth as the owning bot in each sandbox. T3 stores and refreshes the grant for that exact URL. Keep the bot's browser session outside the sandbox. Never put a personal token into member settings.
 4. Verify the granted apps work and management tools and other companies' apps are inaccessible. Revoke previous unscoped grants and remove legacy token settings before rollout.
 
+## Sandbox files
+
+New sandboxes mount the organization's R2 `files/` and `projects/` under `/mnt/plana` for reading. Save organization-wide results in `/mnt/plana/outputs/`. A sandbox created before this change needs the new image and its own files endpoint and signed token. Never copy those credentials from another sandbox.
+
+For project results, resolve the project's folder through its Executor app. Run `plana-sandbox-files --project <slug>` in the sandbox while working on that project. Wait for `mountpoint -q /mnt/plana/project-outputs/<slug>` to succeed before writing there. This mount grants writes only to `projects/<slug>/outputs/`. Stop the command with SIGTERM after closing the files. The read-only project tree shows the same objects once its directory cache refreshes.
+
 ## Create a customer
 
 Run from `infra/plana` with `PLANA_AUTH_BASE_URL` and `PLANA_AUTH_SETUP_TOKEN` exported from Infisical. Never put them on a command line or in a file in the repo.

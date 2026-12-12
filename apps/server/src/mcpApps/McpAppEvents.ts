@@ -435,6 +435,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
             ? ("unsupported" as const)
             : ("ended" as const);
         }
+        // The catalog may have changed while the event stream was disconnected.
         if (reconnecting) yield* pages.notifyCatalogChanged;
         yield* res.stream.pipe(
           Stream.decodeText(),

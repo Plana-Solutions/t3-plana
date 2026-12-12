@@ -160,6 +160,17 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     return { _tag: "Loaded", document: decoded.value, ...(etag ? { etag } : {}) };
   });
 
+  // Neither a disk entry nor a fresh ETag is usable until the sandbox accepts the policy.
+  const candidate = (entry: CacheEntry, origin: "network" | "disk") => ({
+    path: entry.url,
+    document: entry.document,
+    accept: () => {
+      cache = entry;
+      hasCompletedInitialRead = true;
+      if (origin === "network") writePersistedCache(options.cachePath, entry);
+    },
+  });
+
   const read = Effect.gen(function* () {
     const outcome = !hasCompletedInitialRead
       ? yield* fetchOnce.pipe(
@@ -176,15 +187,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     switch (outcome._tag) {
       case "Loaded": {
         const { document, etag } = outcome;
-        return {
-          path,
-          document,
-          accept: () => {
-            cache = { url: path, document, ...(etag ? { etag } : {}) };
-            hasCompletedInitialRead = true;
-            writePersistedCache(options.cachePath, cache);
-          },
-        };
+        return candidate({ url: path, document, ...(etag ? { etag } : {}) }, "network");
       }
       case "NotModified":
         if (!cache) {
@@ -214,9 +217,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
           "Remote managed policy is unreachable at boot; falling back to persisted policy cache.",
           { url: path, reason: outcome.reason },
         );
-        cache = persisted;
-        hasCompletedInitialRead = true;
-        return { path, document: persisted.document };
+        return candidate(persisted, "disk");
       }
     }
   }).pipe(

@@ -170,6 +170,7 @@ export function createMcpAppPagesAtoms<R, E>(
     }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-changed-listener:${environmentId}`)),
   );
 
+  // Keep pending opens alive across navigation so coming back reuses the same tool call.
   const openedPage = Atom.family((descriptor: McpAppPageOpenDescriptor) =>
     Atom.make((get) =>
       Effect.promise(async (): Promise<McpAppPageOpenOutcome> => {

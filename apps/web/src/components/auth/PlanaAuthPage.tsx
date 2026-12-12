@@ -71,6 +71,7 @@ export function SignInSurface({ redirectTo }: { readonly redirectTo: string | un
       setBusy(false);
       return setError(gt`Wrong email or password.`);
     }
+    // A full navigation resets the stores bound to the previous account.
     window.location.assign(sanitizeReturnTo(redirectTo));
   };
 

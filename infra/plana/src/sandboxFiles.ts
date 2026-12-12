@@ -170,6 +170,7 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
             expiresAt: Date.parse(fetched.success.Expiration),
           };
           if (previous) {
+            // Existing file handles keep writing to the old mount after the symlink switches.
             const drainUntil = Math.min(now + 2 * 60_000, previous.expiresAt, held.renewAt);
             yield* Effect.sleep(Math.max(0, drainUntil - now)).pipe(
               Effect.ensuring(Scope.close(previous.scope, Exit.void)),

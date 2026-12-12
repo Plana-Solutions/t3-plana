@@ -1,4 +1,3 @@
-import { createClerkClient, verifyToken } from "@clerk/backend";
 import { sql as drizzleSql } from "drizzle-orm";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -62,14 +61,18 @@ import {
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 
 import * as DeliveryAttempts from "../agentActivity/DeliveryAttempts.ts";
 import * as AgentActivityRows from "../agentActivity/AgentActivityRows.ts";
 import * as Devices from "../agentActivity/Devices.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
+import * as PlanaTokens from "../auth/PlanaTokens.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
+import * as RelayPolicyProxy from "../environments/RelayPolicyProxy.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
@@ -78,6 +81,7 @@ import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
+import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
@@ -176,6 +180,15 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
+/** A first ensure creates the sandbox: the wake Worker call may take its full 60 s. */
+const RELAY_SANDBOX_ENSURE_DEADLINE_MS = 65_000;
+export const isSandboxEnsurePath = (url: string) => {
+  try {
+    return /^\/v1\/sandbox\/ensure\/?$/i.test(new URL(url, "http://relay").pathname);
+  } catch {
+    return false;
+  }
+};
 
 const relayRequestDeadline = <E, R>(
   httpEffect: Effect.Effect<
@@ -257,7 +270,11 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
       Effect.andThen(
         relayRequestDeadline(
           httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
-          isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
+          isHook
+            ? RELAY_HOOK_REQUEST_DEADLINE_MS
+            : isSandboxEnsurePath(request.url)
+              ? RELAY_SANDBOX_ENSURE_DEADLINE_MS
+              : RELAY_REQUEST_DEADLINE_MS,
         ),
       ),
     ),
@@ -311,22 +328,22 @@ export const withoutCapturedParentSpan = <A, E, R>(
 export const layerClientAuth = Layer.effect(
   RelayClientAuth,
   Effect.gen(function* () {
-    const config = yield* RelayConfiguration.RelayConfiguration;
+    const planaTokens = yield* PlanaTokens.PlanaTokens;
     return {
       clientBearer: Effect.fn("relay.auth.client.bearer")(function* (httpEffect, { credential }) {
         const token = readHttpAuthorizationCredential(credential);
-        const verified = yield* verifyRelayClientBearerToken(config, token).pipe(
+        const verified = yield* verifyRelayClientBearerToken(planaTokens, token).pipe(
           Effect.tapError((error) =>
             Effect.annotateCurrentSpan(
-              "relay.auth.clerk_verification_failure",
-              clerkVerificationFailureReason(error.cause),
+              "relay.auth.verification_failure",
+              verificationFailureReason(error.cause),
             ),
           ),
           Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
         );
         if (!verified.sub) {
           yield* Effect.annotateCurrentSpan({
-            "relay.auth.clerk_verification_failure": "missing_subject",
+            "relay.auth.verification_failure": "missing_subject",
           });
           return yield* relayAuthInvalidError("invalid_bearer");
         }
@@ -340,6 +357,8 @@ export const layerClientAuth = Layer.effect(
           Effect.provideService(RelayClientPrincipal, {
             userId: verified.sub,
             token,
+            ...(verified.orgId !== undefined ? { orgId: verified.orgId } : {}),
+            ...(verified.email !== undefined ? { email: verified.email } : {}),
           }),
         );
       }),
@@ -958,6 +977,7 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
     const config = yield* RelayConfiguration.RelayConfiguration;
     const hostRequests = yield* HostRequests.HostRequests;
     const rateLimiter = yield* HostRequests.HostRequestRateLimiter;
+    const linker = yield* EnvironmentLinker.EnvironmentLinker;
     return handlers
       .handle(
         "createHostRequest",
@@ -1035,6 +1055,45 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
           mapErrorTags({ ...environmentLinkErrorCases, ...hostRequestErrorCases }),
           mapRelayCommonApiErrors("not_authorized"),
         ),
+      )
+      .handle(
+        "linkEnvironmentWithGrant",
+        Effect.fn("relay.api.host.linkEnvironmentWithGrant")(
+          function* ({ payload }) {
+            yield* appendRelayCredentialResponseHeaders;
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const clientIp = request.headers["cf-connecting-ip"] ?? "unknown";
+            if (!(yield* rateLimiter.allowCreate(clientIp))) {
+              const traceId = yield* currentTraceId;
+              return HttpServerResponse.jsonUnsafe(
+                { code: "host_request_rate_limited", traceId },
+                {
+                  status: 429,
+                  headers: {
+                    "retry-after": String(
+                      HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds,
+                    ),
+                  },
+                },
+              );
+            }
+            const userId = yield* SandboxEnsureQueue.linkGrantAccount(payload.proof);
+            const result = yield* linker.link({ userId, request: payload });
+            return {
+              ok: true,
+              cloudUserId: userId,
+              environmentId: result.environmentId,
+              endpoint: result.endpoint,
+              endpointRuntime: result.endpointRuntime,
+              relayIssuer: config.relayIssuer,
+              environmentCredential: result.environmentCredential,
+              cloudMintPublicKey: config.cloudMintPublicKey,
+            };
+          },
+          Effect.tapError(appendCloudflareRetryAfter),
+          mapErrorTags(environmentLinkErrorCases),
+          mapRelayCommonApiErrors("not_authorized"),
+        ),
       );
   }),
 );
@@ -1052,8 +1111,33 @@ export const layerClientApi = HttpApiBuilder.group(
     const devices = yield* Devices.Devices;
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+    const sandboxServices =
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof SandboxEnsureQueue.ensureForAccount>>
+      >();
     const hostRequests = yield* HostRequests.HostRequests;
     return handlers
+      .handle(
+        "ensureSandbox",
+        Effect.fn("relay.api.client.ensureSandbox")(
+          function* () {
+            const { userId, orgId } = yield* RelayClientPrincipal;
+            return yield* SandboxEnsureQueue.ensureForAccount({ userId, orgId }).pipe(
+              Effect.provide(sandboxServices),
+            );
+          },
+          Effect.catchTags({
+            SandboxEnsureError: (error) =>
+              error.reason === "org_required"
+                ? relayAuthInvalidError("not_authorized")
+                : Effect.logWarning("Sandbox ensure failed", { reason: error.reason }).pipe(
+                    Effect.andThen(relayInternalErrorResponse("upstream_unavailable")),
+                  ),
+            RelayJwtError: () => relayInternalErrorResponse("internal_error"),
+          }),
+          mapRelayCommonApiErrors("not_authorized"),
+        ),
+      )
       .handle(
         "listHostRequests",
         Effect.fn("relay.api.client.listHostRequests")(
@@ -1254,6 +1338,7 @@ export const layerTokenApi = HttpApiBuilder.group(
     const random = yield* SecureRandom.SecureRandom;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
     const relayTokens = yield* RelayTokens.RelayTokens;
+    const planaTokens = yield* PlanaTokens.PlanaTokens;
     return handlers.handle(
       "exchangeDpopAccessToken",
       Effect.fn("relay.api.token.exchangeDpopAccessToken")(function* (args) {
@@ -1264,7 +1349,7 @@ export const layerTokenApi = HttpApiBuilder.group(
           scope: args.payload.scope,
         });
         yield* Effect.annotateCurrentSpan({
-          "relay.auth.mode": "clerk_bearer_token_exchange",
+          "relay.auth.mode": "plana_bearer_token_exchange",
           "relay.oauth.client_id": args.payload.client_id,
           "relay.oauth.scopes": args.payload.scope,
         });
@@ -1272,12 +1357,9 @@ export const layerTokenApi = HttpApiBuilder.group(
           return yield* new HttpApiError.Unauthorized({});
         }
 
-        const verified = yield* verifyClerkBearerToken(config, args.payload.subject_token).pipe(
-          Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
-        );
-        if (!verified.sub || !hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)) {
-          return yield* relayAuthInvalidError("invalid_bearer");
-        }
+        const verified = yield* planaTokens
+          .verify(args.payload.subject_token)
+          .pipe(Effect.catch(() => relayAuthInvalidError("invalid_bearer")));
         const proofKeyThumbprint = yield* requireDpopProof().pipe(
           Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs),
         );
@@ -1287,7 +1369,7 @@ export const layerTokenApi = HttpApiBuilder.group(
         return {
           access_token: yield* relayTokens
             .issueDpopAccessToken({
-              userId: verified.sub,
+              userId: verified.userId,
               proofKeyThumbprint,
               jti,
               issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
@@ -1663,6 +1745,26 @@ export const layerServerApi = HttpApiBuilder.group(
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
+        "keepAwake",
+        Effect.fn("relay.api.server.keepAwake")(function* ({ params }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          const principal = yield* RelayEnvironmentPrincipal;
+          const links = yield* EnvironmentLinks.EnvironmentLinks;
+          const wake = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+          const owners = yield* links.findActiveManagedForEnvironment({
+            environmentId: params.environmentId,
+            environmentPublicKey: principal.environmentPublicKey,
+          });
+          yield* Effect.forEach(
+            owners,
+            (link) =>
+              wake.keepSandboxAwake({ userId: link.userId, environmentId: params.environmentId }),
+            { discard: true },
+          );
+          return { ok: true };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
         "wakeHeldHooks",
         Effect.fn("relay.api.server.wakeHeldHooks")(function* ({ params }) {
           yield* requireOwnEnvironment(params.environmentId);
@@ -1673,20 +1775,62 @@ export const layerServerApi = HttpApiBuilder.group(
           });
           return { pending };
         }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "getHostPolicy",
+        Effect.fn("relay.api.server.getHostPolicy")(function* ({ headers }) {
+          const policyProxy = Option.getOrUndefined(
+            yield* Effect.serviceOption(RelayPolicyProxy.RelayPolicyProxy),
+          );
+          if (policyProxy === undefined) {
+            return yield* new HttpApiError.NotFound({});
+          }
+          const principal = yield* RelayEnvironmentPrincipal;
+          const links = yield* EnvironmentLinks.EnvironmentLinks;
+          const owners = yield* links.findActiveManagedForEnvironment({
+            environmentId: principal.environmentId,
+            environmentPublicKey: principal.environmentPublicKey,
+          });
+          const owner =
+            owners.find(
+              (link) => sandboxEnvironmentIdForUser(link.userId) === principal.environmentId,
+            ) ?? (owners.length === 1 ? owners[0] : undefined);
+          if (owner === undefined) {
+            return yield* new HttpApiError.NotFound({});
+          }
+          const result = yield* policyProxy
+            .getForUser({
+              userId: owner.userId,
+              ifNoneMatch: headers["if-none-match"],
+            })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Relay host policy proxy failed", { error }).pipe(
+                  Effect.andThen(relayInternalErrorResponse("upstream_unavailable")),
+                ),
+              ),
+            );
+          switch (result._tag) {
+            case "NotFound":
+              return yield* new HttpApiError.NotFound({});
+            case "NotModified":
+              return HttpServerResponse.empty({
+                status: 304,
+                headers: result.etag === undefined ? {} : { etag: result.etag },
+              });
+            case "Loaded":
+              return yield* HttpServerResponse.json(result.document, {
+                status: 200,
+                headers: {
+                  ...(result.etag === undefined ? {} : { etag: result.etag }),
+                  "cache-control": "private, no-store",
+                },
+              }).pipe(Effect.orDie);
+          }
+        }, mapRelayCommonApiErrors("not_authorized")),
       );
   }),
 );
-
-class ClerkTokenVerificationFailed extends Schema.TaggedError<ClerkTokenVerificationFailed>()(
-  "ClerkTokenVerificationFailed",
-  {
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return "Clerk token verification failed";
-  }
-}
 
 const isHttpUnauthorized = Schema.is(HttpApiError.Unauthorized);
 const isDpopProofRejected = Schema.is(DpopProofs.DpopProofRejected);
@@ -1877,16 +2021,12 @@ function safeAuthFailureReason(value: string): string {
   return /^[a-z0-9._-]+$/i.test(value) ? value : "unknown";
 }
 
-function clerkVerificationFailureReason(cause: unknown): string {
-  if (
-    cause instanceof Error &&
-    (cause.message.startsWith("Invalid JWT audience claim ") ||
-      cause.message.startsWith("Invalid JWT audience claim array "))
-  ) {
-    return "audience_mismatch";
-  }
+function verificationFailureReason(cause: unknown): string {
   if (typeof cause === "object" && cause !== null && "reason" in cause) {
     const reason = (cause as { readonly reason?: unknown }).reason;
+    if (typeof reason === "object" && reason !== null && "_tag" in reason) {
+      return safeAuthFailureReason(String((reason as { readonly _tag: unknown })._tag));
+    }
     if (typeof reason === "string" && reason.length > 0) {
       return safeAuthFailureReason(reason);
     }
@@ -1897,72 +2037,17 @@ function clerkVerificationFailureReason(cause: unknown): string {
   return "unknown";
 }
 
-function hasExpectedClerkAudience(audience: unknown, expectedAudience: string): boolean {
-  return typeof audience === "string"
-    ? audience === expectedAudience
-    : Array.isArray(audience) &&
-        audience.some((entry) => typeof entry === "string" && entry === expectedAudience);
-}
-
-function verifyClerkBearerToken(
-  config: RelayConfiguration.RelayConfiguration["Service"],
-  token: string,
-) {
-  return Effect.tryPromise({
-    try: () =>
-      verifyToken(token, {
-        secretKey: Redacted.value(config.clerkSecretKey),
-        audience: config.clerkJwtAudience,
-      }),
-    catch: (cause) => new ClerkTokenVerificationFailed({ cause }),
-  }).pipe(
-    Effect.withSpan("verify_clerk_bearer_token", {
-      attributes: { "relay.auth.token_length": token.length },
-    }),
-  );
-}
-
-function verifyClerkOAuthBearerToken(
-  config: RelayConfiguration.RelayConfiguration["Service"],
-  token: string,
-) {
-  return Effect.tryPromise({
-    try: async () => {
-      const client = createClerkClient({
-        secretKey: Redacted.value(config.clerkSecretKey),
-        publishableKey: config.clerkPublishableKey,
-      });
-      const state = await client.authenticateRequest(
-        new Request(config.relayIssuer, {
-          headers: { authorization: `Bearer ${token}` },
-        }),
-        { acceptsToken: "oauth_token" },
-      );
-      const auth = state.toAuth();
-      if (!state.isAuthenticated || !auth.userId) {
-        throw new Error("Clerk OAuth token is not authenticated.");
-      }
-      return { sub: auth.userId };
-    },
-    catch: (cause) => new ClerkTokenVerificationFailed({ cause }),
-  });
-}
-
 export function verifyRelayClientBearerToken(
-  config: RelayConfiguration.RelayConfiguration["Service"],
+  planaTokens: PlanaTokens.PlanaTokens["Service"],
   token: string,
 ) {
-  return verifyClerkBearerToken(config, token).pipe(
-    Effect.flatMap((verified) =>
-      verified.sub && hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)
-        ? Effect.succeed({ sub: verified.sub, mode: "clerk_session_bearer" as const })
-        : Effect.fail(new ClerkTokenVerificationFailed({ cause: "missing_relay_audience" })),
-    ),
-    Effect.catch(() =>
-      verifyClerkOAuthBearerToken(config, token).pipe(
-        Effect.map((verified) => ({ ...verified, mode: "clerk_oauth_bearer" as const })),
-      ),
-    ),
+  return planaTokens.verify(token).pipe(
+    Effect.map((verified) => ({
+      sub: verified.userId,
+      mode: "plana_session_bearer" as const,
+      ...(verified.orgId === null ? {} : { orgId: verified.orgId }),
+      ...(verified.email === null ? {} : { email: verified.email }),
+    })),
   );
 }
 

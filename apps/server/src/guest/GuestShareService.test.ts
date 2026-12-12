@@ -220,7 +220,10 @@ it.effect(
       ]) {
         assert.isTrue(yield* Effect.isFailure(guestShares.check(invalid)));
       }
-      yield* guestShares.submit(session, { shareId: share.id, text: "Please check this" }, []);
+      const submit = yield* guestShares.prepareSubmission(session);
+      const interrupted = yield* guestShares.prepareSubmission(session);
+      yield* TestClock.adjust("31 seconds");
+      yield* submit({ shareId: share.id, text: "Please check this" }, []);
       const [message] = yield* waitingMessages;
       assert.deepInclude(message, { author: viewer, status: "pending" });
       yield* orchestrator.dispatch({
@@ -245,7 +248,15 @@ it.effect(
         commandId: CommandId.make("archive-shared"),
         threadId,
       });
-      assert.isTrue(yield* Effect.isFailure(guestShares.check(session)));
+      assert.equal(
+        (yield* Effect.flip(interrupted({ shareId: share.id, text: "Too late" }, []))).reason,
+        "inactive",
+      );
+      assert.isTrue(
+        yield* Effect.isFailure(
+          guestShares.prepareSubmission(yield* proof(viewer, yield* Clock.currentTimeMillis)),
+        ),
+      );
       yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
       assert.deepEqual(directory, ["POST", "DELETE " + share.id]);
     }).pipe(
@@ -830,7 +841,10 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
     ] as const;
     for (const [reason, files] of refused) {
       const error = yield* Effect.flip(
-        guestShares.submit(session, { shareId, text: "Look" }, yield* uploadsOf(files)),
+        (yield* guestShares.prepareSubmission(session))(
+          { shareId, text: "Look" },
+          yield* uploadsOf(files),
+        ),
       );
       assert.equal(error.reason, reason);
     }
@@ -838,8 +852,7 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
     assert.deepEqual(yield* storedFiles, before);
     assert.deepEqual(yield* waitingMessages, []);
 
-    yield* guestShares.submit(
-      session,
+    yield* (yield* guestShares.prepareSubmission(session))(
       { shareId, text: "" },
       yield* uploadsOf([
         png("screen.png"),
@@ -887,13 +900,11 @@ it.effect("deletes a waiting message's files when the owner dismisses it or stop
   Effect.gen(function* () {
     const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    yield* guestShares.submit(
-      session,
+    yield* (yield* guestShares.prepareSubmission(session))(
       { shareId, text: "First" },
       yield* uploadsOf([png("a.png")]),
     );
-    yield* guestShares.submit(
-      session,
+    yield* (yield* guestShares.prepareSubmission(session))(
       { shareId, text: "Second" },
       yield* uploadsOf([png("b.png")]),
     );
@@ -930,8 +941,7 @@ it.effect("deletes a waiting message's files when the owner dismisses it or stop
 it.effect("sends a guest's files as the guest's message and keeps them the guest's to load", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
-    yield* guestShares.submit(
-      session,
+    yield* (yield* guestShares.prepareSubmission(session))(
       { shareId, text: "See this" },
       yield* uploadsOf([png("a.png")]),
     );
@@ -978,7 +988,10 @@ it.effect("sends a guest's files as the guest's message and keeps them the guest
 
     // Still theirs after their share's message list has trimmed it away.
     for (let index = 0; index < 21; index += 1) {
-      yield* guestShares.submit(session, { shareId, text: `note ${index}` }, []);
+      yield* (yield* guestShares.prepareSubmission(session))(
+        { shareId, text: `note ${index}` },
+        [],
+      );
       const [waiting] = (yield* waitingMessages).filter((next) => next.status === "pending");
       yield* orchestrator.dispatch({
         type: "thread.guest-message.dismiss",
@@ -998,8 +1011,7 @@ it.effect("serves the shared thread's files to its guest, never another thread's
     // Another thread's guest attaches a file.
     const other = yield* shareThreadFor(ThreadId.make("thread:other-share"));
     const otherGuest = yield* guestShares.redeem({ credential: other.credential, name: "Eve" });
-    yield* guestShares.submit(
-      otherGuest.token,
+    yield* (yield* guestShares.prepareSubmission(otherGuest.token))(
       { shareId: otherGuest.shareId, text: "Mine" },
       yield* uploadsOf([png("eve.png")]),
     );
@@ -1050,7 +1062,10 @@ it.effect("serves the shared thread's files to its guest, never another thread's
     // Nor with the other share's id on this page.
     assert.equal(
       (yield* Effect.flip(
-        guestShares.submit(session, { shareId: otherGuest.shareId, text: "x" }, []),
+        (yield* guestShares.prepareSubmission(session))(
+          { shareId: otherGuest.shareId, text: "x" },
+          [],
+        ),
       )).reason,
       "stale_page",
     );

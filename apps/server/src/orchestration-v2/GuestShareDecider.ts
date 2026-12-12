@@ -1,4 +1,5 @@
 import {
+  GUEST_FAILURE,
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
@@ -24,14 +25,6 @@ export type GuestShareCommand = Extract<
       | "thread.guest-message.dismiss";
   }
 >;
-
-/** Failures a guest may be told about. Any other dispatch failure reaches them as "rejected". */
-export const GUEST_FAILURE = {
-  inactive: "This guest link is no longer active.",
-  used: "This guest link was already used.",
-  busy: "Wait for the owner to answer your earlier messages.",
-  filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
-} as const;
 
 const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>
   DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt);

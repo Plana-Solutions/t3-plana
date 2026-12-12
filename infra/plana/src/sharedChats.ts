@@ -1,5 +1,11 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
-import { EnvironmentId, PLANA_SHARED_CHATS, PlanaChatRecipients } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  GUEST_ACCESS_MESSAGES,
+  GuestAccessReason,
+  PLANA_SHARED_CHATS,
+  PlanaChatRecipients,
+} from "@t3tools/contracts";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -39,6 +45,9 @@ const encodeColleagues = Schema.encodeEffect(Schema.fromJsonString(PlanaChatReci
 const validEnvironment = Schema.is(EnvironmentId);
 const denied = HttpServerResponse.empty({ status: 403 });
 const noStore = { "cache-control": "private, no-store, no-transform" };
+const decodeGuestError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ reason: GuestAccessReason })),
+);
 const allowed = new Set([
   "session",
   "messages",
@@ -182,6 +191,36 @@ export const sharedChats = (config: {
     );
     if (!upstream || (upstream.status >= 300 && upstream.status < 400))
       return HttpServerResponse.empty({ status: 503, headers: noStore });
+    if (route === "messages" && (upstream.status === 400 || upstream.status === 409)) {
+      // Only the reason crosses the sandbox boundary. The dashboard owns the text and headers.
+      const error = yield* upstream.stream.pipe(
+        Stream.decodeText(),
+        Stream.runFoldEffect(
+          () => "",
+          (body, chunk) =>
+            body.length + chunk.length <= 1024
+              ? Effect.succeed(body + chunk)
+              : Effect.fail("oversized"),
+        ),
+        Effect.timeout("5 seconds"),
+        Effect.map(decodeGuestError),
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      if (Option.isSome(error)) {
+        const { reason } = error.value;
+        return HttpServerResponse.jsonUnsafe(
+          { reason, message: GUEST_ACCESS_MESSAGES[reason] },
+          {
+            status: upstream.status,
+            headers: {
+              ...noStore,
+              "x-content-type-options": "nosniff",
+              "content-security-policy": "sandbox; default-src 'none'",
+            },
+          },
+        );
+      }
+    }
     if (upstream.status !== 200)
       return HttpServerResponse.empty({ status: upstream.status, headers: noStore });
     // A sandbox cannot set dashboard cookies, redirect a user, or run scripts on the dashboard origin.

@@ -27,6 +27,42 @@ export const GUEST_MESSAGE_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 /** Total size of the files in a share's waiting messages, so a guest cannot fill the disk. */
 export const GUEST_PENDING_ATTACHMENT_BYTES_LIMIT = 20 * 1024 * 1024;
 
+/** Failures a guest may be told about. Any other dispatch failure reaches them as "rejected". */
+export const GUEST_FAILURE = {
+  inactive: "This guest link is no longer active.",
+  used: "This guest link was already used.",
+  busy: "Wait for the owner to answer your earlier messages.",
+  filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
+} as const;
+
+export const GuestAccessReason = Schema.Literals([
+  "invalid",
+  "inactive",
+  "used",
+  "busy",
+  "stale_page",
+  "unavailable",
+  "rejected",
+  "empty",
+  "too_many_files",
+  "too_large",
+  "unsupported_file",
+  "files_busy",
+]);
+
+export const GUEST_ACCESS_MESSAGES = {
+  ...GUEST_FAILURE,
+  invalid: "This guest link is not valid.",
+  stale_page: "This page is for an older guest link. Reload it to continue.",
+  unavailable: "This item is not available.",
+  rejected: "The owner's server rejected this request.",
+  empty: "Write a message or attach a file.",
+  too_many_files: "Attach up to 4 files to a message.",
+  too_large: "Attached files can total up to 10 MB per message.",
+  unsupported_file: "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
+  files_busy: GUEST_FAILURE.filesBusy,
+} as const;
+
 export const ThreadGuestMessageStatus = Schema.Literals(["pending", "sent", "dismissed"]);
 export type ThreadGuestMessageStatus = typeof ThreadGuestMessageStatus.Type;
 

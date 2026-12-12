@@ -347,6 +347,19 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByText("Geoteknik för Gustavshem 6").elements()).toHaveLength(0);
     expect(screen.getByText("plana-hidden-t3-project").elements()).toHaveLength(0);
 
+    const looseChat = screen.getByRole("link", { name: "Snabbfråga om taxering" });
+    const threadId = ThreadId.make("chat-loose");
+    await screen.router!.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId },
+    });
+    await expect.element(looseChat).toHaveAttribute("data-active", "true");
+    await screen.router!.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: EnvironmentId.make("other"), threadId },
+    });
+    await expect.element(looseChat).toHaveAttribute("data-active", "false");
+
     await userEvent.click(screen.getByText(cases[0]!.title));
 
     await expect.element(screen.getByText("Alla projekt")).toBeVisible();

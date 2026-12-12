@@ -7,7 +7,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { frameKey, poolKey } from "./framePool";
-import { createMcpAppPagesAtoms, encodeMcpAppPageOpenKey } from "./state";
+import { createMcpAppPagesAtoms } from "./state";
 
 const ENV_ID = EnvironmentId.make("env-1");
 const CONNECTION = JSON.stringify(["executor", null]);
@@ -60,22 +60,22 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     });
     const registry = AtomRegistry.make();
 
-    const keyA = encodeMcpAppPageOpenKey({
+    const keyA = {
       environmentId: ENV_ID,
       connection: CONNECTION,
       pageTool: "linear.issues",
       rowId: null,
       arguments: {},
-      reloadGeneration: 0,
-    });
-    const keyB = encodeMcpAppPageOpenKey({
+      refreshGeneration: 0,
+    };
+    const keyB = {
       environmentId: ENV_ID,
       connection: CONNECTION,
       pageTool: "notion.docs",
       rowId: null,
       arguments: {},
-      reloadGeneration: 0,
-    });
+      refreshGeneration: 0,
+    };
 
     // Subscribe to Page A (starts open), then switch away to Page B before Page A finishes.
     const unsubA = registry.subscribe(atoms.openedPage(keyA), () => {});
@@ -90,7 +90,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     });
 
     // Returning to Page A reuses the cached atom/pooled frame without a duplicate tool call.
-    const unsubA2 = registry.subscribe(atoms.openedPage(keyA), () => {});
+    const unsubA2 = registry.subscribe(atoms.openedPage({ ...keyA, arguments: {} }), () => {});
     expect(executeOpenPage).toHaveBeenCalledTimes(2);
 
     // Explicit reopen drops Page A from the pool and bumps its reload generation.
@@ -101,7 +101,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     });
     atoms.reopen(registry, ENV_ID, poolKeyA);
     expect(registry.get(atoms.framePool).map((entry) => entry.pageTool)).toEqual(["notion.docs"]);
-    expect(registry.get(atoms.reloadGeneration(poolKeyA))).toBe(1);
+    expect(registry.get(atoms.refreshGeneration(poolKeyA))).toBe(1);
     expect(registry.get(atoms.appChanges(ENV_ID))).toBe(1);
 
     unsubB();
@@ -125,14 +125,14 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
       executeOpenPage,
     });
     const registry = AtomRegistry.make();
-    const key = encodeMcpAppPageOpenKey({
+    const key = {
       environmentId: ENV_ID,
       connection: CONNECTION,
       pageTool: "linear.issues",
       rowId: null,
       arguments: {},
-      reloadGeneration: 0,
-    });
+      refreshGeneration: 0,
+    };
 
     const unsub = registry.subscribe(atoms.openedPage(key), () => {});
     await vi.waitFor(() => {
@@ -203,22 +203,22 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     });
 
     // Open Linear and Notion into the pool.
-    const keyLinear0 = encodeMcpAppPageOpenKey({
+    const keyLinear0 = {
       environmentId: ENV_ID,
       connection: CONNECTION,
       pageTool: "linear.issues",
       rowId: null,
       arguments: {},
-      reloadGeneration: 0,
-    });
-    const keyNotion0 = encodeMcpAppPageOpenKey({
+      refreshGeneration: 0,
+    };
+    const keyNotion0 = {
       environmentId: ENV_ID,
       connection: CONNECTION,
       pageTool: "notion.docs",
       rowId: null,
       arguments: {},
-      reloadGeneration: 0,
-    });
+      refreshGeneration: 0,
+    };
 
     const unsubOpenLinear0 = registry.subscribe(atoms.openedPage(keyLinear0), () => {});
     const unsubOpenNotion0 = registry.subscribe(atoms.openedPage(keyNotion0), () => {});
@@ -243,14 +243,14 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     expect(registry.get(atoms.framePool)).toHaveLength(2);
 
     // Execute the in-place refresh for Linear (same attachmentId -> same frameKey, updated toolCall).
-    const keyLinear1 = encodeMcpAppPageOpenKey({
+    const keyLinear1 = {
       environmentId: ENV_ID,
       connection: CONNECTION,
       pageTool: "linear.issues",
       rowId: null,
       arguments: {},
-      reloadGeneration: 1,
-    });
+      refreshGeneration: 1,
+    };
     const unsubOpenLinear1 = registry.subscribe(atoms.openedPage(keyLinear1), () => {});
     await vi.waitFor(() => {
       const updated = registry
@@ -282,14 +282,14 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     expect(registry.get(atoms.refreshGeneration(poolKeyLinear))).toBe(2);
 
     // When the redeployed document hash changes (att-linear-v2), frameKey changes so iframe swaps.
-    const keyLinear2 = encodeMcpAppPageOpenKey({
+    const keyLinear2 = {
       environmentId: ENV_ID,
       connection: CONNECTION,
       pageTool: "linear.issues",
       rowId: null,
       arguments: {},
-      reloadGeneration: 2,
-    });
+      refreshGeneration: 2,
+    };
     const unsubOpenLinear2 = registry.subscribe(atoms.openedPage(keyLinear2), () => {});
     await vi.waitFor(() => {
       const updated = registry
@@ -324,16 +324,14 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
       pageTool: "linear.issues",
     });
     const unsubOpen = registry.subscribe(
-      atoms.openedPage(
-        encodeMcpAppPageOpenKey({
-          environmentId: ENV_ID,
-          connection: CONNECTION,
-          pageTool: "linear.issues",
-          rowId: null,
-          arguments: {},
-          reloadGeneration: 0,
-        }),
-      ),
+      atoms.openedPage({
+        environmentId: ENV_ID,
+        connection: CONNECTION,
+        pageTool: "linear.issues",
+        rowId: null,
+        arguments: {},
+        refreshGeneration: 0,
+      }),
       () => {},
     );
     await vi.waitFor(() => {

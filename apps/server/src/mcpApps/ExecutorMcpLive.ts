@@ -1,9 +1,3 @@
-/**
- * The server's `ExecutorMcp`: the Executor issue tracker rides the connection `McpAppPages`
- * keeps to the server whose apps show in the sidebar, so it needs no sign-in of its own.
- *
- * @module mcpApps/ExecutorMcpLive
- */
 import type { McpAppRequestError } from "@t3tools/contracts";
 import { ExecutorMcp, ExecutorMcpError } from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
 import * as Effect from "effect/Effect";
@@ -24,61 +18,50 @@ const originOf = (url: string) => {
 };
 
 const toError = (tool: string) => (error: McpAppRequestError) => {
-  switch (error.reason) {
-    case "pages-off":
-      return new ExecutorMcpError({ reason: "off", detail: NO_SERVER });
-    case "unauthorized":
-      return new ExecutorMcpError({
-        reason: "unauthorized",
-        detail: "Executor refused T3's sign-in. Sign in to the server again in Settings → Tools.",
-        cause: error,
-      });
-    case "tool-not-callable":
-      return new ExecutorMcpError({
-        reason: "failed",
-        detail: `The connected server has no ${tool} tool, so it is not an Executor.`,
-      });
-    default:
-      return new ExecutorMcpError({
-        reason: "failed",
-        detail: "Executor could not be reached. Check its server in Settings → Tools.",
-        cause: error,
-      });
+  if (error.reason === "pages-off")
+    return new ExecutorMcpError({ reason: "off", detail: NO_SERVER });
+  if (error.reason === "unauthorized") {
+    return new ExecutorMcpError({
+      reason: "unauthorized",
+      detail: "Executor refused T3's sign-in. Sign in to the server again in Settings → Tools.",
+      cause: error,
+    });
   }
+  return new ExecutorMcpError({
+    reason: "failed",
+    detail:
+      error.reason === "tool-not-callable"
+        ? `The connected server has no ${tool} tool, so it is not an Executor.`
+        : "Executor could not be reached. Check its server in Settings → Tools.",
+    ...(error.reason === "tool-not-callable" ? {} : { cause: error }),
+  });
 };
 
-/** What a refused call said, when it said it as text. */
-const refusalText = (content: ReadonlyArray<unknown>) =>
-  content.flatMap((block) =>
-    Predicate.isObject(block) && typeof block["text"] === "string" ? [block["text"]] : [],
-  )[0];
-
-const make = Effect.gen(function* () {
-  const pages = yield* McpAppPages.McpAppPages;
-  return ExecutorMcp.of({
-    server: pages.activeServer.pipe(
-      Effect.flatMap((server) => {
-        const origin = server === undefined ? undefined : originOf(server.url);
-        return server === undefined || origin === undefined
-          ? Effect.fail(new ExecutorMcpError({ reason: "off", detail: NO_SERVER }))
-          : Effect.succeed({
-              origin,
-              fingerprint: server.fingerprint,
-              hiddenApps: server.hidden,
-            });
+export const layer = Layer.effect(
+  ExecutorMcp,
+  Effect.map(McpAppPages.McpAppPages, (pages) =>
+    ExecutorMcp.of({
+      server: pages.activeServer.pipe(
+        Effect.flatMap((server) => {
+          const origin = server && originOf(server.url);
+          return server && origin
+            ? Effect.succeed({ origin, fingerprint: server.fingerprint, hiddenApps: server.hidden })
+            : Effect.fail(new ExecutorMcpError({ reason: "off", detail: NO_SERVER }));
+        }),
+      ),
+      callTool: Effect.fn("ExecutorMcp.callTool")(function* (name, args) {
+        const result = yield* pages.callServerTool(name, args).pipe(Effect.mapError(toError(name)));
+        if (result.isError === true) {
+          const text = result.content.find(
+            (b): b is { text: string } => Predicate.isObject(b) && typeof b["text"] === "string",
+          )?.text;
+          return yield* new ExecutorMcpError({
+            reason: "failed",
+            detail: text ?? `Executor refused ${name}.`,
+          });
+        }
+        return result.structuredContent;
       }),
-    ),
-    callTool: Effect.fn("ExecutorMcp.callTool")(function* (name, args) {
-      const result = yield* pages.callServerTool(name, args).pipe(Effect.mapError(toError(name)));
-      if (result.isError === true) {
-        return yield* new ExecutorMcpError({
-          reason: "failed",
-          detail: refusalText(result.content) ?? `Executor refused ${name}.`,
-        });
-      }
-      return result.structuredContent;
     }),
-  });
-});
-
-export const layer = Layer.effect(ExecutorMcp, make);
+  ),
+);

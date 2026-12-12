@@ -25,19 +25,16 @@ export default BackupMonitor.make(
   ),
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
-    const backups = yield* ExecutorBackups;
-    const bucket = yield* Cloudflare.R2.ReadBucket(backups);
+    const bucket = yield* Cloudflare.R2.ReadBucket(yield* ExecutorBackups);
     const httpClient = yield* HttpClient.HttpClient;
-    // Required: a monitor with nowhere to send alerts would fail silently.
     const webhookUrl = yield* Config.schema(
       Schema.RedactedFromValue(HttpsWebhookUrl),
       "EXECUTOR_BACKUP_ALERT_WEBHOOK_URL",
     );
-
     // 06:00 UTC, four hours after the nightly backup.
     yield* Cloudflare.Workers.cron("0 6 * * *", () =>
       checkBackups({ bucket, stage, webhookUrl }).pipe(
-        // Re-fail with a redacted tagged error so Cloudflare records the cron failure without logging the webhook URL.
+        // Redact webhook URL on cron failure.
         Effect.catchTags({
           HttpClientError: (error) => {
             const deliveryError = new BackupAlertDeliveryError({
@@ -53,7 +50,6 @@ export default BackupMonitor.make(
         Effect.provideService(HttpClient.HttpClient, httpClient),
       ),
     );
-
     return {};
   }).pipe(
     Effect.provide([

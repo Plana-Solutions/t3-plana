@@ -1,13 +1,13 @@
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   createEnvironmentRpcCommand,
   environmentSessionGenerationAtom,
   runAtomCommand,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   ProjectId,
   ScopedThreadRef,
@@ -16,29 +16,31 @@ import {
   WS_METHODS,
   type EnvironmentId,
   type InitialThreadIssue,
+  type McpAppCallToolInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
-import { STARTING_LOOK } from "./startingLook";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
-import { pageAppId } from "../mcpAppPages/framePool";
+import { pageAppId } from "@t3tools/shared/mcpApp";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import {
-  findPropertyApp,
-  decodeProjectCase,
   decodePresignedUrl,
+  decodeProjectCase,
+  findPropertyApp,
   ROOT_VIEW,
   type PlanaSidebarView,
 } from "./projectSidebar.logic";
+import { STARTING_LOOK } from "./startingLook";
 
 const PendingCaseLink = Schema.Struct({
   threadRef: ScopedThreadRef,
@@ -60,18 +62,22 @@ export const PENDING_CASE_LINKS_STORAGE_KEY = "plana:case-links:pending:v1";
 export const PENDING_CASE_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_CASE_LINK_ATTEMPTS = 3;
 
-type LinkCase = (
-  registry: AtomRegistry.AtomRegistry,
-  link: PendingCaseLink,
-) => Promise<AtomCommandResult<unknown, unknown>>;
-
 const linkId = (link: PendingCaseLink) => scopedThreadKey(link.threadRef);
+const issueForLink = ({ key, url, displayKey, title }: PendingCaseLink): InitialThreadIssue => ({
+  ...key,
+  url,
+  displayKey,
+  title,
+});
 
 export function createCaseLinkAtoms(options: {
   readonly threadShellAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<Pick<EnvironmentThreadShell, "issues"> | null>;
-  readonly linkCase: LinkCase;
+  readonly linkCase: (
+    registry: AtomRegistry.AtomRegistry,
+    link: PendingCaseLink,
+  ) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly storage?: StateStorage;
   readonly now?: () => number;
 }) {
@@ -100,14 +106,9 @@ export function createCaseLinkAtoms(options: {
     },
   ).pipe(Atom.keepAlive, Atom.withLabel("plana:case-links:pending"));
 
-  const update = (
-    registry: AtomRegistry.AtomRegistry,
-    change: (current: StoredCaseLinks) => StoredCaseLinks,
-  ) => registry.set(pending, change(registry.get(pending)));
-
-  /** Drops the case a draft would have joined, so a draft reused outside its project starts loose. */
   const clear = (registry: AtomRegistry.AtomRegistry, threadRef: ScopedThreadRef) => {
     const id = scopedThreadKey(threadRef);
+    failures.delete(id);
     const current = registry.get(pending);
     if (current.some((entry) => linkId(entry.link) === id)) {
       registry.set(
@@ -118,28 +119,32 @@ export function createCaseLinkAtoms(options: {
   };
 
   // A draft becomes a thread on its first send, so the link waits for the thread's shell.
-  const linkWhenCreated = Atom.family((encoded: string) =>
+  const linkWhenCreated = Atom.family((link: PendingCaseLink) =>
     Atom.make((get) => {
-      const link = JSON.parse(encoded) as PendingCaseLink;
+      const id = linkId(link);
+      const stillPending = () =>
+        get.registry.get(pending).some((entry) => Equal.equals(entry.link, link));
       let inFlight = false;
       get.subscribe(
         options.threadShellAtom(link.threadRef),
         (shell) => {
-          const stillPending = get.registry
-            .get(pending)
-            .some((entry) => JSON.stringify(entry.link) === encoded);
-          if (inFlight || shell === null || !stillPending) return;
-          if ((failures.get(encoded) ?? 0) >= MAX_CASE_LINK_ATTEMPTS) return;
+          if (
+            inFlight ||
+            !shell ||
+            !stillPending() ||
+            (failures.get(id) ?? 0) >= MAX_CASE_LINK_ATTEMPTS
+          )
+            return;
           if ((shell.issues ?? []).some((existing) => threadIssueKeysEqual(existing, link.key))) {
             clear(get.registry, link.threadRef);
             return;
           }
           inFlight = true;
-          // A failed or rejected link stays pending; the thread's next shell update tries again.
           const settle = (linked: boolean) => {
             inFlight = false;
+            if (!stillPending()) return;
             if (linked) clear(get.registry, link.threadRef);
-            else failures.set(encoded, (failures.get(encoded) ?? 0) + 1);
+            else failures.set(id, (failures.get(id) ?? 0) + 1);
           };
           void options.linkCase(get.registry, link).then(
             (result) => settle(result._tag === "Success"),
@@ -149,18 +154,17 @@ export function createCaseLinkAtoms(options: {
         { immediate: true },
       );
       return null;
-    }).pipe(Atom.withLabel(`plana:case-links:watch:${encoded}`)),
+    }).pipe(Atom.withLabel(`plana:case-links:watch:${linkId(link)}`)),
   );
 
-  /** Mount while the Plana sidebar shows; each pending link watches its own thread. */
   const watcher = Atom.make((get) => {
-    for (const entry of get(pending)) get(linkWhenCreated(JSON.stringify(entry.link)));
+    for (const entry of get(pending)) get(linkWhenCreated(entry.link));
     return null;
   }).pipe(Atom.withLabel("plana:case-links:watcher"));
 
   const request = (registry: AtomRegistry.AtomRegistry, link: PendingCaseLink) => {
-    failures.delete(JSON.stringify(link));
-    update(registry, (current) => [
+    failures.delete(linkId(link));
+    registry.update(pending, (current) => [
       ...current.filter((entry) => linkId(entry.link) !== linkId(link)),
       { link, requestedAt: now() },
     ]);
@@ -180,36 +184,27 @@ export function createCaseLinkAtoms(options: {
   return { pending, watcher, request, clear, forDraft };
 }
 
-const linkIssue = threadEnvironment.linkIssue;
-
 export const caseLinks = createCaseLinkAtoms({
   threadShellAtom: environmentThreadShells.threadShellAtom,
   linkCase: (registry, link) =>
-    runAtomCommand(registry, linkIssue, {
+    runAtomCommand(registry, threadEnvironment.linkIssue, {
       environmentId: link.threadRef.environmentId,
       input: {
         threadId: link.threadRef.threadId,
-        ...link.key,
+        ...issueForLink(link),
         projectId: link.projectId,
-        url: link.url,
-        displayKey: link.displayKey,
-        title: link.title,
         source: "manual",
       },
     }),
 });
 
-/** A hosted web update can reach users before their existing sandbox accepts initialIssue. */
 export function initialCaseLink(
   registry: AtomRegistry.AtomRegistry,
   ref: ScopedThreadRef,
   projectId: ProjectId,
 ): { initialIssue?: InitialThreadIssue } {
   const link = caseLinks.forDraft(registry, ref, projectId);
-  if (!link) return {};
-  return {
-    initialIssue: { ...link.key, url: link.url, displayKey: link.displayKey, title: link.title },
-  };
+  return link ? { initialIssue: issueForLink(link) } : {};
 }
 
 const sidebarViews = Atom.family((scope: string) =>
@@ -218,7 +213,6 @@ const sidebarViews = Atom.family((scope: string) =>
     Atom.withLabel(`plana:sidebar-view:${scope}`),
   ),
 );
-
 export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
   sidebarViews(`${environmentId}:${appId}`);
 
@@ -292,8 +286,10 @@ export const planaCatalog = Atom.make((get) => {
   // The property app has dedicated project and property lists. Only add-ons need generic rows.
   const rowApps = pages.rowApps?.filter((id) => id !== app.id && !hidden.includes(id));
   if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app };
-  const rows = get(mcpAppPages.pages({ environmentId, input: { rowApps } }));
-  const detail = AsyncResult.getOrElse(rows, () => null);
+  const detail = AsyncResult.getOrElse(
+    get(mcpAppPages.pages({ environmentId, input: { rowApps } })),
+    () => null,
+  );
   const shown =
     detail?._tag === "ready" && detail.server === pages.server
       ? visible.map((entry) =>
@@ -322,47 +318,34 @@ const callTool = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.mcpAppsCallTool,
 });
 
-/**
- * One read tool of the property app, through the page target so the server keeps the call inside
- * that app. Re-read when the app reports a change; an error or a missing tool reads as no data.
- */
-const appToolResult = Atom.family((key: string) =>
+type PageRequest = {
+  readonly environmentId: EnvironmentId;
+  readonly input: Extract<McpAppCallToolInput, { pageTool: string }>;
+};
+
+async function invoke(registry: AtomRegistry.AtomRegistry, request: PageRequest) {
+  const result = await runAtomCommand(registry, callTool, request, { reportFailure: false });
+  return result._tag === "Success" && !result.value.isError ? result.value : null;
+}
+
+const appToolResult = Atom.family((request: PageRequest) =>
   Atom.make((get) => {
-    const [environmentId, pageTool, name, args] = JSON.parse(key) as [
-      EnvironmentId,
-      string,
-      string,
-      Readonly<Record<string, unknown>>,
-    ];
-    get(mcpAppPages.appChanges(environmentId));
-    get(pagesConnection(environmentId));
-    get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId));
-    return Effect.promise(async (): Promise<unknown> => {
-      const result = await runAtomCommand(
-        get.registry,
-        callTool,
-        { environmentId, input: { pageTool, name, arguments: args } },
-        { reportFailure: false },
-      );
-      return result._tag === "Success" && result.value.isError !== true
-        ? (result.value.structuredContent ?? null)
-        : null;
-    });
-  }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${key}`)),
+    get(mcpAppPages.appChanges(request.environmentId));
+    get(pagesConnection(request.environmentId));
+    get(environmentSessionGenerationAtom(connectionAtomRuntime, request.environmentId));
+    return Effect.promise(
+      async (): Promise<unknown> =>
+        (await invoke(get.registry, request))?.structuredContent ?? null,
+    );
+  }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),
 );
 
-const pageLimits = Atom.family((key: string) =>
-  Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key}`)),
+const pageLimits = Atom.family((key: PageRequest) =>
+  Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.name}`)),
 );
 
-const pageChain = Atom.family((key: string) =>
+const pageChain = Atom.family((key: PageRequest) =>
   Atom.make((get) => {
-    const [environmentId, pageTool, name, args] = JSON.parse(key) as [
-      EnvironmentId,
-      string,
-      string,
-      Record<string, unknown>,
-    ];
     const limit = get(pageLimits(key));
     let request = appToolResult(key);
     const seen = new Set<string>();
@@ -372,11 +355,12 @@ const pageChain = Atom.family((key: string) =>
       const result = get(request);
       const page = result._tag === "Success" ? result.value : null;
       if (!page || typeof page !== "object" || !("items" in page) || !Array.isArray(page.items)) {
-        if (!lastPage) return { result };
-        return {
-          result: AsyncResult.success({ ...lastPage, items }, { waiting: result.waiting }),
-          retry: request,
-        };
+        return lastPage
+          ? {
+              result: AsyncResult.success({ ...lastPage, items }, { waiting: result.waiting }),
+              retry: request,
+            }
+          : { result };
       }
       items.push(...page.items);
       const cursor = "nextCursor" in page ? page.nextCursor : null;
@@ -391,19 +375,22 @@ const pageChain = Atom.family((key: string) =>
       }
       lastPage = { ...page, nextCursor: cursor };
       seen.add(cursor);
-      request = appToolResult(JSON.stringify([environmentId, pageTool, name, { ...args, cursor }]));
+      request = appToolResult({
+        ...key,
+        input: { ...key.input, arguments: { ...key.input.arguments, cursor } },
+      });
     }
-  }).pipe(Atom.withLabel(`plana:pages:${key}`)),
+  }).pipe(Atom.withLabel(`plana:pages:${key.input.name}`)),
 );
 
-const pagedTool = Atom.family((key: string) => Atom.map(pageChain(key), (chain) => chain.result));
+const pagedTool = Atom.family((key: PageRequest) => Atom.map(pageChain(key), (c) => c.result));
 
 export const appTool = (
   environmentId: EnvironmentId,
   pageTool: string,
   name: string,
   args: Readonly<Record<string, unknown>> = {},
-) => pagedTool(JSON.stringify([environmentId, pageTool, name, args]));
+) => pagedTool({ environmentId, input: { pageTool, name, arguments: args } });
 
 export function showMoreItems(
   registry: AtomRegistry.AtomRegistry,
@@ -412,14 +399,11 @@ export function showMoreItems(
   name: string,
   args: Readonly<Record<string, unknown>>,
 ) {
-  const key = JSON.stringify([environmentId, pageTool, name, args]);
+  const key = { environmentId, input: { pageTool, name, arguments: args } };
   const chain = registry.get(pageChain(key));
   if (chain.result.waiting) return;
-  if (chain.retry) {
-    registry.refresh(chain.retry);
-    return;
-  }
-  registry.update(pageLimits(key), (count) => count + 1);
+  if (chain.retry) registry.refresh(chain.retry);
+  else registry.update(pageLimits(key), (count) => count + 1);
 }
 
 export async function createBlankProject(
@@ -428,23 +412,23 @@ export async function createBlankProject(
   app: { readonly id: string; readonly showCaseTool: string },
   title: string,
 ) {
-  const result = await runAtomCommand(
-    registry,
-    callTool,
-    {
-      environmentId,
-      input: { pageTool: app.showCaseTool, name: `${app.id}.cases.create`, arguments: { title } },
-    },
-    { reportFailure: false },
-  );
-  if (result._tag !== "Success" || result.value.isError) return null;
+  const result = await invoke(registry, {
+    environmentId,
+    input: { pageTool: app.showCaseTool, name: `${app.id}.cases.create`, arguments: { title } },
+  });
+  if (!result) return null;
   mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
-  return decodeProjectCase(result.value.structuredContent)[0] ?? null;
+  return decodeProjectCase(result.structuredContent)[0] ?? null;
 }
 
 export async function presignProjectFile(
   registry: AtomRegistry.AtomRegistry,
-  input: {
+  {
+    environmentId,
+    pageTool,
+    name,
+    ...args
+  }: {
     readonly environmentId: EnvironmentId;
     readonly pageTool: string;
     readonly name: string;
@@ -453,20 +437,9 @@ export async function presignProjectFile(
     readonly key: string;
   },
 ): Promise<string | null> {
-  const result = await runAtomCommand(
-    registry,
-    callTool,
-    {
-      environmentId: input.environmentId,
-      input: {
-        pageTool: input.pageTool,
-        name: input.name,
-        arguments: { desk: input.desk, caseKey: input.caseKey, key: input.key },
-      },
-    },
-    { reportFailure: false },
-  );
-  return result._tag === "Success" && result.value.isError !== true
-    ? decodePresignedUrl(result.value.structuredContent ?? null)
-    : null;
+  const result = await invoke(registry, {
+    environmentId,
+    input: { pageTool, name, arguments: args },
+  });
+  return result ? decodePresignedUrl(result.structuredContent ?? null) : null;
 }

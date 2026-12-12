@@ -4,55 +4,26 @@ import {
   type AuditLogEntry,
   type StoredOrgPolicy,
 } from "@t3tools/contracts";
-import type * as Alchemy from "alchemy";
-import * as AlchemyContext from "alchemy";
+import * as Alchemy from "alchemy";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { PolicyStorage, PolicyStoreError } from "./service.ts";
+import {
+  PolicyStorage,
+  PolicyStoreError,
+  type WritePolicyAndAuditInput,
+  type WritePolicyAndAuditOutcome,
+} from "./service.ts";
+
+export type { WritePolicyAndAuditInput, WritePolicyAndAuditOutcome };
 
 type Call<A> = Effect.Effect<A, never, Alchemy.RuntimeContext>;
-
-type PolicyRow = {
-  readonly org_id: string;
-  readonly version: number;
-  readonly etag: string;
-  readonly document_json: string;
-  readonly updated_by: string;
-  readonly updated_at: string;
-};
-
-type AuditRow = {
-  readonly id: string;
-  readonly org_id: string;
-  readonly scope: string;
-  readonly action: string;
-  readonly key: string;
-  readonly actor: string;
-  readonly summary: string;
-  readonly created_at: string;
-};
 
 const PolicyJson = Schema.fromJsonString(ManagedPolicyDocument);
 const encodePolicyJson = Schema.encodeEffect(PolicyJson);
 const decodePolicyJson = Schema.decodeUnknownEffect(PolicyJson);
-
-export interface WritePolicyAndAuditInput {
-  readonly orgId: string;
-  readonly expectedEtag: string | null | undefined;
-  readonly startingEtag: string;
-  readonly etag: string;
-  readonly document: ManagedPolicyDocument;
-  readonly actor: string;
-  readonly timestamp: string;
-  readonly auditId: string;
-}
-
-export type WritePolicyAndAuditOutcome =
-  | { readonly _tag: "ok"; readonly policy: StoredOrgPolicy }
-  | { readonly _tag: "conflict" };
 
 /** Per-organization SQLite Durable Object, pinned to the EU jurisdiction at call sites. */
 export class OrgPolicyObject extends Cloudflare.DurableObject<
@@ -69,52 +40,44 @@ export class OrgPolicyObject extends Cloudflare.DurableObject<
 export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(function* (
   state: Cloudflare.DurableObjectState["Service"],
 ) {
-  yield* state.storage.sql
-    .exec(`
-      CREATE TABLE IF NOT EXISTS org_policy (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        org_id TEXT NOT NULL,
-        version INTEGER NOT NULL,
-        etag TEXT NOT NULL,
-        document_json TEXT NOT NULL,
-        updated_by TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )
-    `)
+  const sql = state.storage.sql;
+  const query = <Row extends Record<string, string | number | ArrayBuffer | null>>(
+    stmt: string,
+    ...args: ReadonlyArray<unknown>
+  ) => sql.exec<Row>(stmt, ...args).pipe(Effect.flatMap((c) => c.toArray()));
+
+  yield* sql
+    .exec(
+      `CREATE TABLE IF NOT EXISTS org_policy (
+        id INTEGER PRIMARY KEY CHECK (id = 1), org_id TEXT NOT NULL, version INTEGER NOT NULL,
+        etag TEXT NOT NULL, document_json TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
+      )`,
+    )
     .pipe(Effect.asVoid);
-  yield* state.storage.sql
-    .exec(`
-      CREATE TABLE IF NOT EXISTS audit_log (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL,
-        org_id TEXT NOT NULL,
-        scope TEXT NOT NULL,
-        action TEXT NOT NULL,
-        key TEXT NOT NULL,
-        actor TEXT NOT NULL,
-        summary TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )
-    `)
+  yield* sql
+    .exec(
+      `CREATE TABLE IF NOT EXISTS audit_log (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, org_id TEXT NOT NULL, scope TEXT NOT NULL,
+        action TEXT NOT NULL, key TEXT NOT NULL, actor TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL
+      )`,
+    )
     .pipe(Effect.asVoid);
 
   return {
     getPolicy: Effect.fn("OrgPolicyObject.getPolicy")(function* () {
-      const rows = yield* state.storage.sql
-        .exec<PolicyRow>(
-          "SELECT org_id, version, etag, document_json, updated_by, updated_at FROM org_policy WHERE id = 1",
-        )
-        .pipe(Effect.flatMap((cursor) => cursor.toArray()));
-      const row = rows[0];
-      if (row === undefined) return null;
-      return {
-        orgId: row.org_id,
-        version: row.version,
-        etag: row.etag,
-        document: yield* decodePolicyJson(row.document_json),
-        updatedBy: row.updated_by,
-        updatedAt: row.updated_at,
-      };
+      const [row] = yield* query<{
+        readonly orgId: string;
+        readonly version: number;
+        readonly etag: string;
+        readonly documentJson: string;
+        readonly updatedBy: string;
+        readonly updatedAt: string;
+      }>(
+        "SELECT org_id AS orgId, version, etag, document_json AS documentJson, updated_by AS updatedBy, updated_at AS updatedAt FROM org_policy WHERE id = 1",
+      );
+      if (!row) return null;
+      const { documentJson, ...rest } = row;
+      return { ...rest, document: yield* decodePolicyJson(documentJson) };
     }, Effect.orDie),
 
     writePolicyAndAudit: Effect.fn("OrgPolicyObject.writePolicyAndAudit")(function* (
@@ -123,24 +86,20 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
       const documentJson = yield* encodePolicyJson(input.document);
       return yield* state.storage.transaction(
         Effect.gen(function* () {
-          const current = yield* state.storage.sql
-            .exec<{ readonly version: number; readonly etag: string }>(
-              "SELECT version, etag FROM org_policy WHERE id = 1",
-            )
-            .pipe(Effect.flatMap((cursor) => cursor.toArray()));
-          const existing = current[0] ?? null;
-
+          const [existing] = yield* query<{ readonly version: number; readonly etag: string }>(
+            "SELECT version, etag FROM org_policy WHERE id = 1",
+          );
           const { expectedEtag } = input;
-          if (expectedEtag === "*") {
-            if (existing === null) return { _tag: "conflict" as const };
-          } else if (expectedEtag === null) {
-            if (existing !== null) return { _tag: "conflict" as const };
-          } else if (typeof expectedEtag === "string") {
-            const currentEtag = existing === null ? input.startingEtag : existing.etag;
-            if (currentEtag !== expectedEtag) return { _tag: "conflict" as const };
-          }
+          const conflict =
+            expectedEtag === "*"
+              ? !existing
+              : expectedEtag === null
+                ? Boolean(existing)
+                : typeof expectedEtag === "string" &&
+                  (existing?.etag ?? input.startingEtag) !== expectedEtag;
+          if (conflict) return { _tag: "conflict" as const };
 
-          const nextPolicy: StoredOrgPolicy = {
+          const policy: StoredOrgPolicy = {
             orgId: input.orgId,
             version: (existing?.version ?? 0) + 1,
             etag: input.etag,
@@ -148,81 +107,50 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
             updatedBy: input.actor,
             updatedAt: input.timestamp,
           };
-          const audit: AuditLogEntry = {
-            id: input.auditId,
-            orgId: input.orgId,
-            scope: "org_policy",
-            action: existing === null ? "create" : "update",
-            key: "policy",
-            actor: input.actor,
-            summary: `Updated org policy to v${nextPolicy.version} (${input.document.organization}).`,
-            createdAt: input.timestamp,
-          };
-
-          yield* state.storage.sql
+          yield* sql
             .exec(
               `INSERT INTO org_policy (id, org_id, version, etag, document_json, updated_by, updated_at)
-                     VALUES (1, ?, ?, ?, ?, ?, ?)
-                     ON CONFLICT (id) DO UPDATE SET
-                       org_id = excluded.org_id,
-                       version = excluded.version,
-                       etag = excluded.etag,
-                       document_json = excluded.document_json,
-                       updated_by = excluded.updated_by,
-                       updated_at = excluded.updated_at`,
-              nextPolicy.orgId,
-              nextPolicy.version,
-              nextPolicy.etag,
+               VALUES (1, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (id) DO UPDATE SET
+                 org_id = excluded.org_id, version = excluded.version, etag = excluded.etag,
+                 document_json = excluded.document_json, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+              policy.orgId,
+              policy.version,
+              policy.etag,
               documentJson,
-              nextPolicy.updatedBy,
-              nextPolicy.updatedAt,
+              policy.updatedBy,
+              policy.updatedAt,
             )
             .pipe(Effect.asVoid);
-          yield* state.storage.sql
+          yield* sql
             .exec(
-              `INSERT INTO audit_log (id, org_id, scope, action, key, actor, summary, created_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-              audit.id,
-              audit.orgId,
-              audit.scope,
-              audit.action,
-              audit.key,
-              audit.actor,
-              audit.summary,
-              audit.createdAt,
+              "INSERT INTO audit_log (id, org_id, scope, action, key, actor, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+              input.auditId,
+              policy.orgId,
+              "org_policy",
+              existing ? "update" : "create",
+              "policy",
+              input.actor,
+              `Updated org policy to v${policy.version} (${input.document.organization}).`,
+              input.timestamp,
             )
             .pipe(Effect.asVoid);
-          return { _tag: "ok" as const, policy: nextPolicy };
+          return { _tag: "ok" as const, policy };
         }),
       );
     }, Effect.orDie),
 
     listAuditLog: Effect.fn("OrgPolicyObject.listAuditLog")(function* (limit: number) {
-      const rows = yield* state.storage.sql
-        .exec<AuditRow>(
-          "SELECT id, org_id, scope, action, key, actor, summary, created_at FROM audit_log ORDER BY seq DESC LIMIT ?",
-          limit,
-        )
-        .pipe(Effect.flatMap((cursor) => cursor.toArray()));
-      return rows.map((row) => ({
-        id: row.id,
-        orgId: row.org_id,
-        scope: row.scope,
-        action: row.action,
-        key: row.key,
-        actor: row.actor,
-        summary: row.summary,
-        createdAt: row.created_at,
-      }));
+      return yield* query<AuditLogEntry>(
+        "SELECT id, org_id AS orgId, scope, action, key, actor, summary, created_at AS createdAt FROM audit_log ORDER BY seq DESC LIMIT ?",
+        limit,
+      );
     }, Effect.orDie),
   };
 });
 
 export const layerObject = OrgPolicyObject.make(
-  Effect.gen(function* () {
-    const state = yield* Cloudflare.DurableObjectState;
-    return makeOrgPolicyHandler(state);
-  }),
+  Effect.map(Cloudflare.DurableObjectState, makeOrgPolicyHandler),
 );
 
 export const layerPolicyStorage = (
@@ -234,7 +162,7 @@ export const layerPolicyStorage = (
     <A>(operation: string) =>
     (effect: Call<A>): Effect.Effect<A, PolicyStoreError> =>
       effect.pipe(
-        Effect.provideService(AlchemyContext.RuntimeContext, runtimeContext),
+        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
         Effect.catchCause((cause) =>
           Effect.fail(
             new PolicyStoreError({
@@ -249,17 +177,15 @@ export const layerPolicyStorage = (
   return Layer.succeed(
     PolicyStorage,
     PolicyStorage.of({
-      getPolicy: Effect.fn("PolicyStorage.getPolicy")(function* (orgId) {
-        return yield* objectFor(orgId).getPolicy().pipe(run("getPolicy"));
-      }),
-      writePolicyAndAudit: Effect.fn("PolicyStorage.writePolicyAndAudit")(function* (input) {
-        return yield* objectFor(input.orgId)
-          .writePolicyAndAudit(input)
-          .pipe(run("writePolicyAndAudit"));
-      }),
-      listAuditLog: Effect.fn("PolicyStorage.listAuditLog")(function* (orgId, limit) {
-        return yield* objectFor(orgId).listAuditLog(limit).pipe(run("listAuditLog"));
-      }),
+      getPolicy: Effect.fn("PolicyStorage.getPolicy")((orgId) =>
+        objectFor(orgId).getPolicy().pipe(run("getPolicy")),
+      ),
+      writePolicyAndAudit: Effect.fn("PolicyStorage.writePolicyAndAudit")((input) =>
+        objectFor(input.orgId).writePolicyAndAudit(input).pipe(run("writePolicyAndAudit")),
+      ),
+      listAuditLog: Effect.fn("PolicyStorage.listAuditLog")((orgId, limit) =>
+        objectFor(orgId).listAuditLog(limit).pipe(run("listAuditLog")),
+      ),
     }),
   );
 };

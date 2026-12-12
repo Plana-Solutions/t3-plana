@@ -88,7 +88,7 @@ vi.mock("../state/use-atom-command", () => ({
   },
 }));
 
-import { HostedEmptyState, resolveHostedEmptyMode } from "./HostedEmptyState";
+import { HostedEmptyState } from "./HostedEmptyState";
 import { SidebarProvider } from "./ui/sidebar";
 
 function HostedEmptyStateHarness() {
@@ -242,24 +242,23 @@ describe("HostedEmptyState", () => {
   });
 
   it.each([
-    [{ localEnvironmentOff: true, cloudEnabled: false, manualPairingAllowed: false }, "local-off"],
-    [{ localEnvironmentOff: true, cloudEnabled: true, manualPairingAllowed: false }, "local-off"],
-    [{ localEnvironmentOff: true, cloudEnabled: false, manualPairingAllowed: true }, "local-off"],
-    [{ localEnvironmentOff: true, cloudEnabled: true, manualPairingAllowed: true }, "local-off"],
-    [
-      { localEnvironmentOff: false, cloudEnabled: false, manualPairingAllowed: false },
-      "plana-unconfigured",
-    ],
-    [
-      { localEnvironmentOff: false, cloudEnabled: true, manualPairingAllowed: false },
-      "plana-hosted",
-    ],
-    [
-      { localEnvironmentOff: false, cloudEnabled: false, manualPairingAllowed: true },
-      "manual-pairing",
-    ],
-    [{ localEnvironmentOff: false, cloudEnabled: true, manualPairingAllowed: true }, "t3-connect"],
-  ] as const)("resolves mode %o -> %s", (input, expected) => {
-    expect(resolveHostedEmptyMode(input)).toBe(expected);
-  });
+    [true, false, false, "This computer is off"],
+    [true, true, false, "This computer is off"],
+    [true, false, true, "This computer is off"],
+    [true, true, true, "This computer is off"],
+    [false, false, false, "Sign-in is unavailable on this address"],
+    [false, true, false, "Sign in to Plana"],
+    [false, false, true, "Add pairing link"],
+    [false, true, true, "Your agents run on your computer."],
+  ] as const)(
+    "local off %s, cloud %s, manual pairing %s shows %s",
+    async (off, cloud, pairing, text) => {
+      resetHostedEmptyStateMocks();
+      mockIsLocalEnvironmentDisabled.mockReturnValue(off);
+      mockHasCloudPublicConfig.mockReturnValue(cloud);
+      mockIsManualPairingAllowed.mockReturnValue(pairing);
+      await using screen = await render(<HostedEmptyStateHarness />);
+      await expect.element(screen.getByText(text, { exact: true })).toBeVisible();
+    },
+  );
 });

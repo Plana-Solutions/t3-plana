@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-
 import * as NodeUtil from "node:util";
 
 import * as Config from "effect/Config";
@@ -15,12 +14,10 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { PLANA_AUTH_BASE_PATH } from "../src/auth/planaAuth.ts";
 
 export interface CustomerSetup {
-  /** Without it, nothing is written and no email is sent. */
   readonly apply: boolean;
   readonly slug: string;
   readonly name: string;
   readonly adminEmail: string;
-  /** Shown in the invitation email. */
   readonly inviterEmail: string;
   readonly baseURL: string;
   readonly setupToken: Redacted.Redacted<string>;
@@ -32,7 +29,6 @@ const CustomerResult = Schema.Struct({
   invited: Schema.Boolean,
 });
 
-/** One organization per customer; its id is the policy Worker's `orgId`. */
 export const setupCustomer = Effect.fn("AuthSetup.setupCustomer")(function* (setup: CustomerSetup) {
   const url = `${setup.baseURL.replace(/\/+$/, "")}${PLANA_AUTH_BASE_PATH}/plana/provision-customer`;
   const result = yield* HttpClientRequest.post(url).pipe(
@@ -67,15 +63,6 @@ export const setupCustomer = Effect.fn("AuthSetup.setupCustomer")(function* (set
   return result;
 });
 
-const USAGE = [
-  "Usage: node scripts/auth-setup.ts --customer <slug>=<Name> --admin <email> [--apply]",
-  "",
-  "Creates a customer organization and invites its first admin through the deployed policy Worker,",
-  "which writes its D1 auth database and sends the email. Without --apply it is a dry run.",
-  "Env: PLANA_AUTH_BASE_URL (the Worker's auth origin), PLANA_AUTH_SETUP_TOKEN (the Worker's value",
-  "of the same name), PLANA_INVITER_EMAIL (optional sender shown in the email).",
-].join("\n");
-
 export const parseCustomerFlag = (customer: string) => {
   const match = /^([a-z0-9-]+)=(.+)$/.exec(customer);
   return match === null ? null : { slug: match[1]!, name: match[2]! };
@@ -92,7 +79,9 @@ const run = Effect.fn("AuthSetup.run")(function* (argv: ReadonlyArray<string>) {
   });
   const customer = parseCustomerFlag(values.customer ?? "");
   if (customer === null || values.admin === undefined) {
-    return yield* Console.error(USAGE);
+    return yield* Console.error(
+      "Usage: node scripts/auth-setup.ts --customer <slug>=<Name> --admin <email> [--apply]",
+    );
   }
   const baseURL = yield* Config.NonEmptyString("PLANA_AUTH_BASE_URL");
   yield* Console.log(`Auth of ${baseURL}${values.apply ? "" : " (dry run)"}`);

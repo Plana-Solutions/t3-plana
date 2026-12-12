@@ -776,9 +776,9 @@
       "types": "./src/providerClients.ts",
       "default": "./src/providerClients.ts"
     },
-    "./settings-credentials": {
-      "types": "./src/settingsCredentials.ts",
-      "default": "./src/settingsCredentials.ts"
+    "./org-policy": {
+      "types": "./src/orgPolicy.ts",
+      "default": "./src/orgPolicy.ts"
     },
     "./managed-client-settings": {
       "types": "./src/managedClientSettings.ts",

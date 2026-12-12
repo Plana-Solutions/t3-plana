@@ -350,9 +350,9 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   the web component that renders an app frame, and the server's MCP app request handlers.
 - **Issue trackers.** Upstream's standalone tracker registry, its connection service and its
   Settings rows. The fork registers the Executor tracker there, lets a tracker declare itself
-  `keyless` in the contract, and renders such a tracker with its own row
-  (`apps/web/src/plana/KeylessTrackerRow.tsx`). The tracker reaches Executor through two members
-  the fork adds to its own `McpAppPages`.
+  `keyless` in the contract, and renders keyless trackers inline in
+  `apps/web/src/components/settings/IssueTrackerSettings.tsx`. The tracker reaches Executor through
+  two members the fork adds to its own `McpAppPages`.
 - **Relay.** The relay Worker's environment connector (where a client connects to an
   environment), its HTTP API and its Worker entry. The fork binds a sandbox wake Worker there and
   adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox, and a

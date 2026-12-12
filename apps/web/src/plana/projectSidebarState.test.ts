@@ -109,6 +109,29 @@ describe("Plana project sidebar", () => {
     unmount();
   });
 
+  it("does not clear a replacement draft link when the previous command completes", async () => {
+    const shell = newChatShell();
+    const first = Promise.withResolvers<AsyncResult.Success<undefined>>();
+    const linkCase = succeed().mockImplementationOnce(() => first.promise);
+    const links = createCaseLinkAtoms({
+      threadShellAtom: () => shell,
+      linkCase,
+      storage: createMemoryStorage(),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(links.watcher);
+    links.request(registry, link);
+    registry.set(shell, { issues: [] });
+    expect(linkCase).toHaveBeenCalledOnce();
+    registry.set(shell, null);
+    const replacement = { ...link, key: caseIssueKey("another-app", project) };
+    links.request(registry, replacement);
+    first.resolve(AsyncResult.success(undefined));
+    await first.promise;
+    expect(links.forDraft(registry, threadRef, link.projectId)).toEqual(replacement);
+    unmount();
+  });
+
   it("keeps a link whose command failed and links on the chat's next update", async () => {
     const shell = newChatShell();
     const linkCase = vi

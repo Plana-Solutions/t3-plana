@@ -1,13 +1,9 @@
-import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
+import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import {
   ManagedPolicyDocument,
   type AuditLogEntry,
   type StoredOrgPolicy,
 } from "@t3tools/contracts";
-import {
-  validateManagedClientSettings,
-  validateManagedServerSettings,
-} from "@t3tools/shared/managedPolicySettings";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -17,9 +13,7 @@ import * as Schema from "effect/Schema";
 
 export class PolicyValidationError extends Schema.TaggedError<PolicyValidationError>()(
   "PolicyValidationError",
-  {
-    message: Schema.String,
-  },
+  { message: Schema.String },
 ) {}
 
 export class PolicyStoreError extends Schema.TaggedError<PolicyStoreError>()("PolicyStoreError", {
@@ -30,9 +24,7 @@ export class PolicyStoreError extends Schema.TaggedError<PolicyStoreError>()("Po
 
 export class PolicyConflictError extends Schema.TaggedError<PolicyConflictError>()(
   "PolicyConflictError",
-  {
-    message: Schema.String,
-  },
+  { message: Schema.String },
 ) {}
 
 export interface EffectiveOrgPolicy {
@@ -42,23 +34,28 @@ export interface EffectiveOrgPolicy {
   readonly document: ManagedPolicyDocument;
 }
 
+export interface WritePolicyAndAuditInput {
+  readonly orgId: string;
+  readonly expectedEtag: string | null | undefined;
+  readonly startingEtag: string;
+  readonly etag: string;
+  readonly document: ManagedPolicyDocument;
+  readonly actor: string;
+  readonly timestamp: string;
+  readonly auditId: string;
+}
+
+export type WritePolicyAndAuditOutcome =
+  | { readonly _tag: "ok"; readonly policy: StoredOrgPolicy }
+  | { readonly _tag: "conflict" };
+
 export class PolicyStorage extends Context.Service<
   PolicyStorage,
   {
     readonly getPolicy: (orgId: string) => Effect.Effect<StoredOrgPolicy | null, PolicyStoreError>;
-    readonly writePolicyAndAudit: (input: {
-      readonly orgId: string;
-      readonly expectedEtag: string | null | undefined;
-      readonly startingEtag: string;
-      readonly etag: string;
-      readonly document: ManagedPolicyDocument;
-      readonly actor: string;
-      readonly timestamp: string;
-      readonly auditId: string;
-    }) => Effect.Effect<
-      { readonly _tag: "ok"; readonly policy: StoredOrgPolicy } | { readonly _tag: "conflict" },
-      PolicyStoreError
-    >;
+    readonly writePolicyAndAudit: (
+      input: WritePolicyAndAuditInput,
+    ) => Effect.Effect<WritePolicyAndAuditOutcome, PolicyStoreError>;
     readonly listAuditLog: (
       orgId: string,
       limit: number,
@@ -74,7 +71,6 @@ export class PolicyControlPlane extends Context.Service<
       readonly orgId: string;
       readonly document: unknown;
       readonly actor: string;
-      /** Optional optimistic concurrency precondition: string ETag to match, `"*"` to require existing, or null to require absent. */
       readonly expectedEtag?: string | null | undefined;
     }) => Effect.Effect<
       StoredOrgPolicy,
@@ -89,115 +85,88 @@ export class PolicyControlPlane extends Context.Service<
 
 const encoder = new TextEncoder();
 const encodePolicyJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
+const decodePolicyStrict = Schema.decodeUnknownEffect(ManagedPolicyDocument, {
+  onExcessProperty: "error",
+});
 
-/** Computes a strong 24-hex-char ETag over the canonical JSON encoding of `document`. */
 export const computePolicyEtag = Effect.fn("PolicyControlPlane.computePolicyEtag")(function* (
   document: ManagedPolicyDocument,
 ) {
   const json = yield* encodePolicyJson(document).pipe(Effect.orDie);
   const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", encoder.encode(json)));
-  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
-    "",
-  );
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
   return `"${hex.slice(0, 24)}"`;
 });
 
-const decodePolicyStrict = Schema.decodeUnknownEffect(ManagedPolicyDocument, {
-  onExcessProperty: "error",
-});
-
-/** Strictly decode an org policy and run the managed-settings validators clients run. */
 const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolicyDocument")(
   function* (raw: unknown) {
     const document = yield* decodePolicyStrict(raw).pipe(
       Effect.mapError(
-        (error) =>
+        (e) =>
           new PolicyValidationError({
-            message: `Invalid ManagedPolicyDocument: ${error.message.replace(/\s*\n\s*/g, " ")}`,
+            message: `Invalid ManagedPolicyDocument: ${e.message.replace(/\s*\n\s*/g, " ")}`,
           }),
       ),
     );
-    const serverValidation = validateManagedServerSettings(
-      document.settings ?? {},
-      document.limits?.maxRuntimeMode,
-      { hasCredential: settingsHoldCredential },
-    );
-    if (serverValidation._tag === "Invalid") {
-      return yield* new PolicyValidationError({ message: serverValidation.reason });
-    }
-    const clientValidation = validateManagedClientSettings(document.clientSettings ?? {});
-    if (clientValidation._tag === "Invalid") {
-      return yield* new PolicyValidationError({ message: clientValidation.reason });
-    }
+    const problem = orgPolicyProblem(document);
+    if (problem !== undefined) return yield* new PolicyValidationError({ message: problem });
     return document;
   },
 );
 
-const policyConflict = () =>
-  new PolicyConflictError({ message: "Policy has changed since it was loaded; reload and retry." });
-
-const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
-
-const auditLimit = (limit = 50) => Math.max(1, Math.min(200, Math.trunc(limit)));
-
 const make = Effect.gen(function* () {
   const storage = yield* PolicyStorage;
 
-  const getOrgPolicy = Effect.fn("PolicyControlPlane.getOrgPolicy")(function* (orgId: string) {
-    const stored = yield* storage.getPolicy(orgId);
-    if (stored !== null) {
-      return {
-        orgId: stored.orgId,
-        version: stored.version,
-        etag: stored.etag,
-        document: stored.document,
-      };
-    }
-    return {
-      orgId,
-      version: 0,
-      etag: yield* computePolicyEtag(STARTING_ORG_POLICY),
-      document: STARTING_ORG_POLICY,
-    };
-  });
-
-  const putOrgPolicy = Effect.fn("PolicyControlPlane.putOrgPolicy")(function* (
-    input: Parameters<PolicyControlPlane["Service"]["putOrgPolicy"]>[0],
-  ) {
-    const document = yield* validateOrgPolicyDocument(input.document);
-    const [etag, startingEtag, timestamp] = yield* Effect.all([
-      computePolicyEtag(document),
-      computePolicyEtag(STARTING_ORG_POLICY),
-      nowIso,
-    ]);
-    // @effect-diagnostics cryptoRandomUUIDInEffect:off -- Uses WebCrypto randomUUID directly without SecureRandom wrapper.
-    const auditId = crypto.randomUUID();
-
-    const outcome = yield* storage.writePolicyAndAudit({
-      orgId: input.orgId,
-      expectedEtag: input.expectedEtag,
-      startingEtag,
-      etag,
-      document,
-      actor: input.actor,
-      timestamp,
-      auditId,
-    });
-    if (outcome._tag === "conflict") return yield* policyConflict();
-    return outcome.policy;
-  });
-
-  const listAuditLog = Effect.fn("PolicyControlPlane.listAuditLog")(function* (
-    orgId: string,
-    limit?: number,
-  ) {
-    return yield* storage.listAuditLog(orgId, auditLimit(limit));
-  });
-
   return PolicyControlPlane.of({
-    getOrgPolicy,
-    putOrgPolicy,
-    listAuditLog,
+    getOrgPolicy: Effect.fn("PolicyControlPlane.getOrgPolicy")(function* (orgId: string) {
+      const stored = yield* storage.getPolicy(orgId);
+      if (stored !== null) {
+        return {
+          orgId: stored.orgId,
+          version: stored.version,
+          etag: stored.etag,
+          document: stored.document,
+        };
+      }
+      return {
+        orgId,
+        version: 0,
+        etag: yield* computePolicyEtag(STARTING_ORG_POLICY),
+        document: STARTING_ORG_POLICY,
+      };
+    }),
+    putOrgPolicy: Effect.fn("PolicyControlPlane.putOrgPolicy")(function* (input) {
+      const document = yield* validateOrgPolicyDocument(input.document);
+      const [etag, startingEtag, timestamp] = yield* Effect.all([
+        computePolicyEtag(document),
+        computePolicyEtag(STARTING_ORG_POLICY),
+        DateTime.now.pipe(Effect.map(DateTime.formatIso)),
+      ]);
+      // @effect-diagnostics cryptoRandomUUIDInEffect:off -- Uses WebCrypto randomUUID directly without SecureRandom wrapper.
+      const auditId = crypto.randomUUID();
+      const outcome = yield* storage.writePolicyAndAudit({
+        orgId: input.orgId,
+        expectedEtag: input.expectedEtag,
+        startingEtag,
+        etag,
+        document,
+        actor: input.actor,
+        timestamp,
+        auditId,
+      });
+      if (outcome._tag === "conflict") {
+        return yield* new PolicyConflictError({
+          message: "Policy has changed since it was loaded; reload and retry.",
+        });
+      }
+      return outcome.policy;
+    }),
+    listAuditLog: Effect.fn("PolicyControlPlane.listAuditLog")(function* (
+      orgId: string,
+      limit = 50,
+    ) {
+      return yield* storage.listAuditLog(orgId, Math.max(1, Math.min(200, Math.trunc(limit))));
+    }),
   });
 });
 

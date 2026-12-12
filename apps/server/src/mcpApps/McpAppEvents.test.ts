@@ -247,7 +247,7 @@ describe("McpAppEvents", () => {
   );
 
   it.effect(
-    "Layer 2 verifies Standard Webhooks challenge, rejects invalid HMAC, delivers executor.app_event, and unsubscribes on scope close",
+    "Layer 2 verifies Standard Webhooks challenge, rejects invalid HMAC, delivers executor.app_event, renews, and unsubscribes on scope close",
     () =>
       Effect.gen(function* () {
         const fakePages = yield* makeFakeMcpAppPages();
@@ -275,7 +275,7 @@ describe("McpAppEvents", () => {
                 id: body.id,
                 result: {
                   subscriptionId: "sub_123",
-                  refreshBefore: nowMs + 3_600_000,
+                  ...(rpcCalls.length === 1 ? { refreshBefore: nowMs + 3_600_000 } : {}),
                 },
               },
             };
@@ -378,22 +378,29 @@ describe("McpAppEvents", () => {
         assert.deepEqual(eventResult, { status: 200, body: { ok: true } });
         assert.deepEqual(fakePages.notified, [{ app: "linear" }]);
 
-        // Scope close sends events/unsubscribe cleanly.
+        const firstSecret = capturedSecret;
+        yield* TestClock.adjust(Duration.minutes(59));
+        assert.isTrue(capturedSecret !== firstSecret);
+        const secondSecret = capturedSecret;
+        yield* TestClock.adjust(Duration.minutes(15));
+        assert.isTrue(capturedSecret !== secondSecret);
         yield* Scope.close(serviceScope, Exit.void);
-        assert.equal(rpcCalls.length, 2);
-        assert.equal(rpcCalls[1]?.method, "events/unsubscribe");
-        assert.equal(rpcCalls[1]?.params.subscriptionId, "sub_123");
+        assert.equal(rpcCalls.length, 6);
+        for (const index of [0, 2, 4]) {
+          assert.equal(rpcCalls[index]?.method, "events/subscribe");
+          assert.equal(rpcCalls[index + 1]?.method, "events/unsubscribe");
+          assert.equal(rpcCalls[index + 1]?.params.subscriptionId, "sub_123");
+        }
       }),
   );
 
   describe("Layer 3: subscriptions/listen", () => {
-    const sse = (messages: ReadonlyArray<unknown>, close = true) => {
+    const sse = (messages: ReadonlyArray<unknown>, close = true, indent = 0) => {
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           for (const message of messages) {
-            controller.enqueue(
-              new TextEncoder().encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`),
-            );
+            const data = JSON.stringify(message, null, indent).replaceAll("\n", "\ndata: ");
+            controller.enqueue(new TextEncoder().encode(`event: message\ndata: ${data}\n\n`));
           }
           if (close) controller.close();
         },
@@ -445,7 +452,7 @@ describe("McpAppEvents", () => {
     it.effect("turns the server's tools/list_changed into one catalog change per burst", () =>
       Effect.gen(function* () {
         const { fakePages, events, listens, serviceScope, nextChanges } = yield* setup(() =>
-          sse([ack, toolsChanged, toolsChanged, toolsChanged]),
+          sse([ack, toolsChanged, toolsChanged, toolsChanged], true, 2),
         );
         // Nobody is connected, so nothing listens.
         yield* events.syncSubscription;

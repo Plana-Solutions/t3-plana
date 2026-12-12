@@ -34,7 +34,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./SettingsFontPreviews";
 import { discoverInstalledFonts, FontFamilyPicker, useFontEnumeration } from "./FontFamilyPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ManagedControl } from "../ManagedPolicy";
 import { Switch } from "../ui/switch";
 import { useManagedPolicyEditor } from "./managedPolicyEdit";
 import {
@@ -397,34 +397,6 @@ export function TypographySection() {
   );
 }
 
-function InertTooltip({
-  label,
-  className,
-  innerClassName,
-  children,
-}: {
-  readonly label: string;
-  readonly className: string;
-  readonly innerClassName?: string;
-  readonly children: ReactNode;
-}) {
-  return (
-    <SharedTooltipTrigger
-      render={
-        <span
-          tabIndex={0}
-          className={`${className} rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
-        />
-      }
-      label={label}
-    >
-      <div inert className={innerClassName ? `${innerClassName} opacity-50` : "opacity-50"}>
-        {children}
-      </div>
-    </SharedTooltipTrigger>
-  );
-}
-
 function FontFamilySettingsRow({
   id,
   familySettingKey,
@@ -602,6 +574,12 @@ function FontFamilySettingsRow({
         value={draft}
       />
     );
+  const sizeDisabledMessage =
+    sizeManagedBy !== undefined
+      ? gt`Managed by ${{ organization: sizeManagedBy }}.`
+      : sizeInertInPolicyMode
+        ? gt`The organization's policy can't set this.`
+        : undefined;
   const sizeSelect = (
     <Select
       value={String(size.value)}
@@ -627,34 +605,24 @@ function FontFamilySettingsRow({
       </SelectPopup>
     </Select>
   );
-  const sizeDisabledMessage =
-    sizeManagedBy !== undefined
-      ? gt`Managed by ${{ organization: sizeManagedBy }}.`
-      : sizeInertInPolicyMode
-        ? gt`The organization's policy can't set this.`
-        : undefined;
   const control = (
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
       <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">
-        {familyManagedBy !== undefined ? (
-          <InertTooltip
-            label={gt`Managed by ${{ organization: familyManagedBy }}.`}
-            className="flex"
-            innerClassName="w-full"
-          >
-            {familyControl}
-          </InertTooltip>
-        ) : (
-          familyControl
-        )}
+        <ManagedControl
+          reason={
+            familyManagedBy !== undefined
+              ? gt`Managed by ${{ organization: familyManagedBy }}.`
+              : undefined
+          }
+          className="flex"
+          innerClassName="w-full"
+        >
+          {familyControl}
+        </ManagedControl>
       </div>
-      {sizeDisabledMessage !== undefined ? (
-        <InertTooltip label={sizeDisabledMessage} className="inline-flex shrink-0">
-          {sizeSelect}
-        </InertTooltip>
-      ) : (
-        sizeSelect
-      )}
+      <ManagedControl reason={sizeDisabledMessage} className="inline-flex shrink-0">
+        {sizeSelect}
+      </ManagedControl>
     </div>
   );
   return (

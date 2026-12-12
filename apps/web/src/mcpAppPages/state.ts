@@ -13,9 +13,7 @@ import {
   type McpAppPagesChangedEvent,
   type ServerSettings,
 } from "@t3tools/contracts";
-
-type McpAppOpenPageResult = McpAppPageOpened;
-import { readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { pageAppId, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
@@ -23,61 +21,29 @@ import { msg } from "gt-react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { m } from "../i18n/messages";
 import { serverEnvironment } from "../state/server";
-import { nextFramePool, pageAppId, poolKey, type PooledPageFrame } from "./framePool";
+import { nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
 
-export interface McpAppPageOpenDescriptor {
+interface McpAppPageOpenDescriptor {
   readonly environmentId: EnvironmentId;
   readonly connection: string;
   readonly pageTool: string;
   readonly rowId: string | null;
   readonly arguments: Readonly<Record<string, unknown>>;
-  readonly reloadGeneration: number;
+  readonly refreshGeneration: number;
 }
 
 export type McpAppPageOpenOutcome =
   | { readonly _tag: "Ready"; readonly frame: Omit<PooledPageFrame, "lastUsed"> }
   | { readonly _tag: "Failed"; readonly message: string };
 
-export const encodeMcpAppPageOpenKey = (descriptor: McpAppPageOpenDescriptor): string =>
+export const mcpAppPagesConnectionKey = (settings: ServerSettings) =>
   JSON.stringify([
-    descriptor.environmentId,
-    descriptor.connection,
-    descriptor.pageTool,
-    descriptor.rowId,
-    descriptor.arguments,
-    descriptor.reloadGeneration,
+    settings.mcpAppPages.server,
+    settings.mcpServers[settings.mcpAppPages.server] ?? null,
   ]);
-
-const decodeMcpAppPageOpenKey = (key: string): McpAppPageOpenDescriptor => {
-  const [environmentId, connection, pageTool, rowId, args, reloadGeneration] = JSON.parse(key) as [
-    EnvironmentId,
-    string,
-    string,
-    string | null,
-    Readonly<Record<string, unknown>>,
-    number,
-  ];
-  return {
-    environmentId,
-    connection,
-    pageTool,
-    rowId,
-    arguments: args,
-    reloadGeneration,
-  };
-};
-
-const OPEN_PAGE_IDLE_TTL = "5 minutes";
-
-/** Which server feeds an environment's app pages, and how T3 reaches it. */
-export function mcpAppPagesConnectionKey(settings: ServerSettings): string {
-  const { server } = settings.mcpAppPages;
-  return JSON.stringify([server, settings.mcpServers[server] ?? null]);
-}
 
 export function createMcpAppPagesAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
-  /** An environment's settings; pages re-list when its pages server or hide list changes. */
   settingsValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerSettings | null>,
   options: {
     readonly executeOpenPage?: (
@@ -89,7 +55,7 @@ export function createMcpAppPagesAtoms<R, E>(
           readonly arguments: Readonly<Record<string, unknown>>;
         };
       },
-    ) => Promise<AsyncResult.AsyncResult<McpAppOpenPageResult, unknown>>;
+    ) => Promise<AsyncResult.AsyncResult<McpAppPageOpened, unknown>>;
   } = {},
 ) {
   const appChanges = Atom.family((environmentId: EnvironmentId) =>
@@ -105,13 +71,14 @@ export function createMcpAppPagesAtoms<R, E>(
     Atom.make((get) => {
       const changes = get(appChanges(environmentId));
       const settings = get(settingsValueAtom(environmentId));
-      if (settings === null) return null;
-      return JSON.stringify([
-        mcpAppPagesConnectionKey(settings),
-        settings.mcpAppPages.hidden,
-        get(catalogChanges(environmentId)),
-        changes,
-      ]);
+      return settings
+        ? JSON.stringify([
+            mcpAppPagesConnectionKey(settings),
+            settings.mcpAppPages.hidden,
+            get(catalogChanges(environmentId)),
+            changes,
+          ])
+        : null;
     }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`)),
   );
   const openPage = createEnvironmentRpcCommand(runtime, {
@@ -122,17 +89,8 @@ export function createMcpAppPagesAtoms<R, E>(
     Atom.keepAlive,
     Atom.withLabel("mcp-app-pages:frame-pool"),
   );
-  const reloadGeneration = Atom.family((pagePoolKey: string) =>
-    Atom.make(0).pipe(
-      Atom.keepAlive,
-      Atom.withLabel(`mcp-app-pages:reload-generation:${pagePoolKey}`),
-    ),
-  );
-  const refreshGeneration = Atom.family((pagePoolKey: string) =>
-    Atom.make(0).pipe(
-      Atom.keepAlive,
-      Atom.withLabel(`mcp-app-pages:refresh-generation:${pagePoolKey}`),
-    ),
+  const refreshGeneration = Atom.family((key: string) =>
+    Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`mcp-app-pages:refresh-generation:${key}`)),
   );
   const activePoolKeyAtom = Atom.make<string | null>(null).pipe(
     Atom.keepAlive,
@@ -143,15 +101,12 @@ export function createMcpAppPagesAtoms<R, E>(
     Atom.withLabel("mcp-app-pages:stale-pages"),
   );
 
-  const clearStale = (registry: AtomRegistry.AtomRegistry, pagePoolKey: string) => {
-    registry.update(stalePages, (current) =>
-      current.includes(pagePoolKey) ? current.filter((key) => key !== pagePoolKey) : current,
-    );
-  };
+  const clearStale = (registry: AtomRegistry.AtomRegistry, key: string) =>
+    registry.update(stalePages, (c) => (c.includes(key) ? c.filter((k) => k !== key) : c));
 
-  const refreshInPlace = (registry: AtomRegistry.AtomRegistry, pagePoolKey: string) => {
-    clearStale(registry, pagePoolKey);
-    registry.update(refreshGeneration(pagePoolKey), (count) => count + 1);
+  const refreshInPlace = (registry: AtomRegistry.AtomRegistry, key: string) => {
+    clearStale(registry, key);
+    registry.update(refreshGeneration(key), (c) => c + 1);
   };
 
   const applyPagesChanged = (
@@ -160,54 +115,38 @@ export function createMcpAppPagesAtoms<R, E>(
     event: McpAppPagesChangedEvent,
   ) => {
     if (event.catalog === true) {
-      registry.update(catalogChanges(environmentId), (count) => count + 1);
+      registry.update(catalogChanges(environmentId), (c) => c + 1);
       return;
     }
-    registry.update(appChanges(environmentId), (count) => count + 1);
+    registry.update(appChanges(environmentId), (c) => c + 1);
     const activeKey = registry.get(activePoolKeyAtom);
-    const pool = registry.get(framePool);
-    const matchingKeys: Array<string> = [];
-    for (const entry of pool) {
+    const stale = new Set<string>();
+    for (const entry of registry.get(framePool)) {
       if (entry.environmentId !== environmentId) continue;
       if (event.app !== undefined && pageAppId(entry.pageTool) !== event.app) continue;
-      matchingKeys.push(poolKey(entry));
+      const key = poolKey(entry);
+      if (key === activeKey) refreshInPlace(registry, key);
+      else stale.add(key);
     }
-    if (matchingKeys.length === 0) return;
-
-    const toMarkStale: Array<string> = [];
-    for (const key of matchingKeys) {
-      if (key === activeKey) {
-        refreshInPlace(registry, key);
-      } else {
-        toMarkStale.push(key);
-      }
-    }
-    if (toMarkStale.length > 0) {
-      registry.update(stalePages, (current) => {
-        const additions = toMarkStale.filter((key) => !current.includes(key));
-        return additions.length === 0 ? current : [...current, ...additions];
-      });
-    }
+    if (stale.size) registry.update(stalePages, (c) => [...new Set([...c, ...stale])]);
   };
 
-  const activePageTracker = Atom.family((pagePoolKey: string) =>
+  const activePageTracker = Atom.family((key: string) =>
     Atom.make((get) => {
-      if (pagePoolKey === "") return null;
-      get.registry.set(activePoolKeyAtom, pagePoolKey);
-      if (get.registry.get(stalePages).includes(pagePoolKey)) {
-        refreshInPlace(get.registry, pagePoolKey);
-      }
+      if (!key) return null;
+      get.registry.set(activePoolKeyAtom, key);
+      if (get.registry.get(stalePages).includes(key)) refreshInPlace(get.registry, key);
       get.addFinalizer(() => {
         try {
-          if (get.registry.get(activePoolKeyAtom) === pagePoolKey) {
+          if (get.registry.get(activePoolKeyAtom) === key) {
             get.registry.set(activePoolKeyAtom, null);
           }
         } catch {
           // Registry is already being disposed.
         }
       });
-      return pagePoolKey;
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`mcp-app-pages:active-tracker:${pagePoolKey}`)),
+      return key;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`mcp-app-pages:active-tracker:${key}`)),
   );
 
   const pagesChangedStream = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
@@ -221,8 +160,7 @@ export function createMcpAppPagesAtoms<R, E>(
       get.subscribe(
         pagesChangedStream({ environmentId, input: {} }),
         (result) => {
-          if (result._tag !== "Success") return;
-          if (result.value === lastEvent) return;
+          if (result._tag !== "Success" || result.value === lastEvent) return;
           lastEvent = result.value;
           applyPagesChanged(get.registry, environmentId, result.value);
         },
@@ -232,12 +170,10 @@ export function createMcpAppPagesAtoms<R, E>(
     }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-changed-listener:${environmentId}`)),
   );
 
-  // One atom/fiber per (environment, connection, page, row, args, reloadGeneration).
-  // Kept alive across page switches via idle TTL so a late answer pools instead of firing a duplicate tool call.
-  const openedPage = Atom.family((key: string) =>
+  // Keep pending opens alive across navigation so coming back reuses the same tool call.
+  const openedPage = Atom.family((descriptor: McpAppPageOpenDescriptor) =>
     Atom.make((get) =>
       Effect.promise(async (): Promise<McpAppPageOpenOutcome> => {
-        const descriptor = decodeMcpAppPageOpenKey(key);
         const invoke =
           options.executeOpenPage ??
           ((registry, input) =>
@@ -259,7 +195,7 @@ export function createMcpAppPagesAtoms<R, E>(
           };
         }
         const document = readMcpAppReference(result.value.document);
-        if (document === undefined) {
+        if (!document) {
           return {
             _tag: "Failed",
             message: m(msg("The server answered without an app document.")),
@@ -272,23 +208,21 @@ export function createMcpAppPagesAtoms<R, E>(
           rowId: descriptor.rowId,
           document,
           toolCall: result.value.toolCall,
-          refreshGeneration: descriptor.reloadGeneration,
+          refreshGeneration: descriptor.refreshGeneration,
         };
         const keyForPool = poolKey(frame);
-        const currentGeneration =
-          get.registry.get(reloadGeneration(keyForPool)) +
-          get.registry.get(refreshGeneration(keyForPool));
-        // Ignore stale open results superseded by an explicit reload or newer refresh.
-        if (descriptor.reloadGeneration !== currentGeneration) {
-          return { _tag: "Ready", frame };
+        if (descriptor.refreshGeneration === get.registry.get(refreshGeneration(keyForPool))) {
+          clearStale(get.registry, keyForPool);
+          get.registry.update(framePool, (current) =>
+            nextFramePool(current, frame, new Set(current.map(poolKey))),
+          );
         }
-        clearStale(get.registry, keyForPool);
-        get.registry.update(framePool, (current) =>
-          nextFramePool(current, frame, new Set(current.map(poolKey))),
-        );
         return { _tag: "Ready", frame };
       }),
-    ).pipe(Atom.setIdleTTL(OPEN_PAGE_IDLE_TTL), Atom.withLabel(`mcp-app-pages:opened-page:${key}`)),
+    ).pipe(
+      Atom.setIdleTTL("5 minutes"),
+      Atom.withLabel(`mcp-app-pages:opened-page:${descriptor.pageTool}`),
+    ),
   );
 
   const idleOpenResultAtom = Atom.make(AsyncResult.initial<McpAppPageOpenOutcome, never>()).pipe(
@@ -299,39 +233,27 @@ export function createMcpAppPagesAtoms<R, E>(
   const reopen = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
-    pagePoolKey: string | null,
+    key: string | null,
   ) => {
     registry.update(appChanges(environmentId), (count) => count + 1);
-    if (pagePoolKey === null) return;
-    clearStale(registry, pagePoolKey);
-    registry.update(framePool, (current) =>
-      current.filter((entry) => poolKey(entry) !== pagePoolKey),
-    );
-    registry.update(reloadGeneration(pagePoolKey), (count) => count + 1);
+    if (key === null) return;
+    refreshInPlace(registry, key);
+    registry.update(framePool, (c) => c.filter((entry) => poolKey(entry) !== key));
   };
 
   return {
-    /**
-     * An environment's app pages. Keyed by environment, so two environments on one endpoint never
-     * share an answer. A denial is an answer, not a failure, so nothing retries it on its own.
-     */
     pages: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp-apps:pages",
       tag: WS_METHODS.mcpAppsListPages,
       refreshTrigger: ({ environmentId }) => pagesConfig(environmentId),
     }),
-    /** Bump after a page's tool that is not read-only succeeds, so pages re-list their rows. */
     appChanges,
-    openPage,
     framePool,
-    reloadGeneration,
     refreshGeneration,
     stalePages,
-    activePoolKeyAtom,
     activePageTracker,
     pagesChangedListener,
     applyPagesChanged,
-    refreshInPlace,
     openedPage,
     idleOpenResultAtom,
     reopen,

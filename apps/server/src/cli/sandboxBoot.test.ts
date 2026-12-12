@@ -102,6 +102,47 @@ describe("runSandboxBoot", () => {
     }),
   );
 
+  it.effect("flushes before stopping a recovered replica and unmounts files last", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeDeps({ dbExists: () => Effect.succeed(true) });
+      const order: Array<string> = [];
+      let attempts = 0;
+      const deps: SandboxBootDeps = {
+        ...harness.deps,
+        fetchBackupTarget: (url, token) =>
+          Effect.suspend(() =>
+            ++attempts <= 5
+              ? Effect.fail(
+                  new SandboxBootStepError({
+                    reason: "backup_credentials_failed",
+                    detail: "offline",
+                  }),
+                )
+              : harness.deps.fetchBackupTarget(url, token),
+          ),
+        startLongLived: ({ command }) =>
+          Effect.succeed({
+            exited: Effect.never,
+            stop: Effect.sync(() => {
+              order.push(command);
+            }),
+          }),
+        syncFiles: () =>
+          Effect.sync(() => {
+            order.push("flush");
+          }),
+      };
+      const fiber = yield* Effect.forkChild(
+        runSandboxBoot({ ...BASE_CONFIG, filesCommand: "mount" }, deps),
+      );
+      yield* TestClock.adjust("39 seconds");
+      expect(attempts).toBe(6);
+      yield* Deferred.succeed(harness.shutdown, undefined);
+      yield* Fiber.join(fiber);
+      expect(order).toEqual(["t3", "flush", "litestream", "mount"]);
+    }),
+  );
+
   it.effect("fails with backup_credentials_failed after bounded retries", () =>
     Effect.gen(function* () {
       const fetchAttempts = yield* Ref.make(0);

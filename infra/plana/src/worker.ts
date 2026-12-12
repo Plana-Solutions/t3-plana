@@ -141,6 +141,7 @@ export function applyPlanaReadOverlay(
   if (options.executor !== undefined) {
     settings = {
       ...settings,
+      mcpGatewayEnabled: { value: true, locked: true },
       "mcpServers.executor": {
         value: {
           enabled: true,

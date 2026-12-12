@@ -46,7 +46,7 @@ Set `PLANA_EXECUTOR_CONNECTIONS` in Infisical to a JSON object mapping each Plan
 
 1. Give each organization a dedicated Executor bot in its own group. Share only the organization's apps with the group. Reserve management access for maintainers.
 2. As that bot, create a [scoped connection](https://executor.sh/docs/mcp/scoped-connections) with just the required apps, accounts, tools and events. Exclude the built-in Executor management app. Use its connection ID in the map.
-3. Authorize T3 through OAuth as the owning bot in each sandbox. T3 stores and refreshes the grant for that exact URL. Keep the bot's browser session outside the sandbox. Never put a personal token into member settings.
+3. The policy enables the MCP gateway for mapped organizations. In each sandbox, open `/settings/tools` and sign in to Executor through OAuth as the owning bot. Confirm the selected connection before granting access. T3 stores and refreshes the grant for that exact URL. Keep the bot's browser session outside the sandbox. Never put a personal token into member settings.
 4. Verify the granted apps work and management tools and other companies' apps are inaccessible. Revoke previous unscoped grants and remove legacy token settings before rollout.
 
 When a member leaves, remove their Plana membership, stop their sandbox and revoke its OAuth grant in Executor. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.

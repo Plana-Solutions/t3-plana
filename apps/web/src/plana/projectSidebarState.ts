@@ -228,7 +228,8 @@ export const planaCatalog = Atom.make((get) => {
   }
   get(mcpAppPages.pagesChangedListener(environmentId));
   const settings = get(serverEnvironment.settingsValueAtom(environmentId));
-  const hosted = STARTING_LOOK !== null && settings?.mcpAppPages.server === "executor";
+  const hosted =
+    STARTING_LOOK !== null && (settings === null || settings.mcpAppPages.server === "executor");
   const result = get(mcpAppPages.pages({ environmentId, input: hosted ? { rowApps: [] } : {} }));
   if (result._tag !== "Success" || result.value._tag !== "ready") {
     if (

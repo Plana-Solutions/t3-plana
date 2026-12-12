@@ -653,7 +653,7 @@ const make = Effect.gen(function* () {
     return yield* withConnection(server, (connection) =>
       requested?.size
         ? cachedTools(connection).pipe(
-            Effect.flatMap((tools) => (tools ? Effect.succeed(tools) : listTools(connection))),
+            Effect.filterOrElse(Predicate.isNotUndefined, () => listTools(connection)),
           )
         : listTools(connection),
     ).pipe(
@@ -674,8 +674,12 @@ const make = Effect.gen(function* () {
             _tag: "ready",
             server: server.name,
             apps: pagesFromTools({ tools, rowsByApp, hidden: server.hidden }),
-            ...(requested?.size === 0
-              ? { rowApps: rowTools.map((tool) => appIdOf(tool.name)) }
+            ...(requested
+              ? {
+                  rowApps: rowTools
+                    .map((tool) => appIdOf(tool.name))
+                    .filter((id) => !requested.has(id)),
+                }
               : {}),
           })),
         );

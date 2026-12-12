@@ -48,7 +48,7 @@ export const McpAppPagesState = Schema.Union([
   Schema.TaggedStruct("ready", {
     server: McpServerName,
     apps: Schema.Array(McpAppPagesApp),
-    /** Visible apps offering list_items, returned for a catalog-only request. */
+    /** Visible apps whose list_items rows were deferred by this request. */
     rowApps: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   }),
   Schema.TaggedStruct("denied", { server: McpServerName, detail: Schema.String }),

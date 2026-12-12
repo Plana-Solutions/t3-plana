@@ -45,7 +45,7 @@ function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TES
     const notified: Array<McpAppPagesChangedEvent> = [];
 
     const service: McpAppPages["Service"] = {
-      list: Effect.succeed({ _tag: "off" }),
+      list: () => Effect.succeed({ _tag: "off" }),
       open: () => Effect.die("unused"),
       source: () => Effect.die("unused"),
       documentAllowed: () => Effect.succeed(false),

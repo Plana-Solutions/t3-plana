@@ -122,7 +122,8 @@ export function McpAppPageView(props: {
   const gt = useGT();
   useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const hosted = STARTING_LOOK !== null && settings?.mcpAppPages.server === "executor";
+  const hosted =
+    STARTING_LOOK !== null && (settings === null || settings.mcpAppPages.server === "executor");
   const pagesQuery = useEnvironmentQuery(
     mcpAppPages.pages({
       environmentId,
@@ -199,7 +200,7 @@ export function McpAppPageView(props: {
       : null;
 
   const reopen = () => {
-    pagesQuery.refresh();
+    mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { catalog: true });
     mcpAppPages.reopen(appAtomRegistry, wantKey);
   };
 

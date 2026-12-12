@@ -7,7 +7,9 @@ import {
   type McpAppResourceContextRecord,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { AtomRegistry } from "effect/reactivity";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
@@ -192,8 +194,21 @@ export function usePageHandlers(input: {
     afterChange: () =>
       appAtomRegistry.update(mcpAppPages.appChanges(environmentId), (count) => count + 1),
     openAppLink: async (url) => {
-      const target = resolveMcpAppPageLink(input.state, url, pageTool, input.hidden);
-      if (target === undefined) {
+      let target = resolveMcpAppPageLink(input.state, url, pageTool, input.hidden);
+      if (target && "rowApps" in target) {
+        const pages = mcpAppPages.pages({ environmentId, input: { rowApps: target.rowApps } });
+        const state = await Effect.runPromise(
+          AtomRegistry.getResult(appAtomRegistry, pages, { suspendOnWaiting: true }).pipe(
+            Effect.orElseSucceed(() => null),
+          ),
+        );
+        const scope = readScope();
+        if (!scope.active || scope.toolCall !== input.toolCall || scope.rowId !== input.rowId) {
+          throw new McpAppHostRefusal({ message: "The app is in the background." });
+        }
+        target = resolveMcpAppPageLink(state, url, pageTool, input.hidden);
+      }
+      if (!target || "rowApps" in target) {
         throw new McpAppHostRefusal({ message: "That page is not available." });
       }
       await navigate({

@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ProjectId, ThreadId, type ThreadIssueLink } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -12,6 +12,7 @@ import {
   ROOT_VIEW,
   type ProjectCase,
 } from "./projectSidebar.logic";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { createMemoryStorage } from "../lib/storage";
 import {
   createCaseLinkAtoms,
@@ -201,12 +202,23 @@ describe("Plana project sidebar", () => {
 
     beforeReload.request(AtomRegistry.make(), link);
     now += PENDING_CASE_LINK_TTL_MS + 1;
-    const expired = createCaseLinkAtoms({
+    const draftId = DraftId.make("saved");
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(scopeProjectRef(environmentId, link.projectId), draftId, {
+      threadId: threadRef.threadId,
+    });
+    store.setPrompt(draftId, "Continue this project");
+    const restored = createCaseLinkAtoms({
       threadShellAtom: newChatShell,
       linkCase: succeed(),
       storage,
       now: () => now,
     });
-    expect(AtomRegistry.make().get(expired.pending)).toEqual([]);
+    try {
+      expect(restored.forDraft(AtomRegistry.make(), threadRef, link.projectId)).toEqual(link);
+    } finally {
+      store.clearDraftThread(draftId);
+    }
+    expect(AtomRegistry.make().get(restored.pending)).toEqual([]);
   });
 });

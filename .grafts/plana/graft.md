@@ -146,7 +146,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   supply a named selection for a new scratch chat. T3 keeps the chip's reopening arguments
   locally and projects the app's selection through the shared composer path.
   Returning to all projects shows unlinked chats again. Reusing a draft outside a project
-  clears its pending case link. `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
+  clears its pending case link. Saved drafts retain their project across reloads regardless
+  of age, including after undoing a discard. `apps/web/src/lib/discardComposerDraft.test.ts`,
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
   and `apps/web/src/plana/projectSidebarState.test.ts`.
 - **Executor cases list as issues without an API key.** The Executor tracker finds case apps by their
   tools, reads and writes one desk's cases through Executor's `call` tool, and leaves hidden apps

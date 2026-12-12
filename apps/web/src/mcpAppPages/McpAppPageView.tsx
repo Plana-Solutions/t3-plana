@@ -6,7 +6,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
 import { MessageSquareIcon, RefreshCwIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { McpAppFrameView } from "../components/chat/McpAppFrame";
@@ -18,6 +18,7 @@ import { isElectron } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { enterPlanaPage } from "../plana/projectSidebarState";
 import { STARTING_LOOK } from "../plana/startingLook";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -35,6 +36,7 @@ import { PageMessageDialog } from "./PageMessageDialog";
 import { encodeMcpAppPageOpenKey, mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 import { usePageHandlers } from "./usePageHandlers";
 
+const NO_ARGUMENTS = {};
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
 
 function findPage(state: McpAppPagesState | null, pageTool: string) {
@@ -159,8 +161,12 @@ export function McpAppPageView(props: {
   const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
   const wantKey = want === undefined ? null : targetKey;
   useAtomValue(mcpAppPages.activePageTracker(wantKey ?? ""));
-  const openArguments =
-    row === null ? (props.args ?? {}) : row === undefined ? undefined : row.arguments;
+  const openArguments = row === null ? (props.args ?? NO_ARGUMENTS) : row?.arguments;
+  const sidebarArguments = openArguments ?? (want && pooled?.toolCall.arguments);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the active MCP page's resolved arguments to the Plana sidebar registry before paint
+  useLayoutEffect(() => {
+    if (!appHidden) enterPlanaPage(appAtomRegistry, environmentId, pageTool, sidebarArguments);
+  }, [appHidden, environmentId, pageTool, sidebarArguments]);
   const openArgumentsJson = openArguments === undefined ? null : JSON.stringify(openArguments);
   const active = want === undefined ? undefined : pooled;
   const activeArgumentsJson =
@@ -200,8 +206,7 @@ export function McpAppPageView(props: {
       : null;
 
   const reopen = () => {
-    mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { catalog: true });
-    mcpAppPages.reopen(appAtomRegistry, wantKey);
+    mcpAppPages.reopen(appAtomRegistry, environmentId, wantKey);
   };
 
   const heading = formatAppPageHeading({

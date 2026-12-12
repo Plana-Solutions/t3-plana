@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
+import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { STARTING_LOOK } from "./startingLook";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -86,7 +87,10 @@ export function createCaseLinkAtoms(options: {
       if (typeof raw !== "string") return [];
       const cutoff = now() - PENDING_CASE_LINK_TTL_MS;
       return Option.getOrElse(decodeStoredCaseLinks(raw), () => []).filter(
-        (entry) => entry.requestedAt > cutoff,
+        ({ link, requestedAt }) =>
+          requestedAt > cutoff ||
+          useComposerDraftStore.getState().getDraftSessionByRef(link.threadRef)?.projectId ===
+            link.projectId,
       );
     },
     (ctx, next: StoredCaseLinks) => {
@@ -218,6 +222,7 @@ const sidebarViews = Atom.family((scope: string) =>
 export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
   sidebarViews(`${environmentId}:${appId}`);
 
+const isPageArguments = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 const isPageProject = Schema.is(
   Schema.Struct({
     app: Schema.NonEmptyString,
@@ -230,8 +235,9 @@ export function enterPlanaPage(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   pageTool: string,
-  args: Readonly<Record<string, unknown>> | undefined,
+  input: unknown,
 ) {
+  const args = isPageArguments(input) ? input : undefined;
   const owner = pageAppId(pageTool);
   const isCase = pageTool === `${owner}.show_case`;
   const project = isCase ? { app: owner, desk: args?.desk, key: args?.key } : args?.project;

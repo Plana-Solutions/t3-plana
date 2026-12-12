@@ -99,9 +99,10 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
       connection: CONNECTION,
       pageTool: "linear.issues",
     });
-    atoms.reopen(registry, poolKeyA);
+    atoms.reopen(registry, ENV_ID, poolKeyA);
     expect(registry.get(atoms.framePool).map((entry) => entry.pageTool)).toEqual(["notion.docs"]);
     expect(registry.get(atoms.reloadGeneration(poolKeyA))).toBe(1);
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(1);
 
     unsubB();
     unsubA2();

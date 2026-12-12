@@ -3,8 +3,6 @@ import { createFileRoute } from "@tanstack/react-router";
 import * as Predicate from "effect/Predicate";
 
 import { McpAppPageView } from "../mcpAppPages/McpAppPageView";
-import { enterPlanaPage } from "../plana/projectSidebarState";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 
 function McpAppPageRouteView() {
   const { environmentId, pageTool } = Route.useParams();
@@ -25,24 +23,7 @@ type PageSearch = {
   readonly args?: Readonly<Record<string, unknown>>;
 };
 
-function enterPage({
-  params,
-  search,
-}: {
-  params: { environmentId: string; pageTool: string };
-  search: PageSearch;
-}) {
-  enterPlanaPage(
-    appAtomRegistry,
-    EnvironmentId.make(params.environmentId),
-    params.pageTool,
-    search.args,
-  );
-}
-
 export const Route = createFileRoute("/_chat/$environmentId/pages/$pageTool")({
-  onEnter: enterPage,
-  onStay: enterPage,
   validateSearch: (search: Record<string, unknown>): PageSearch => ({
     ...(typeof search.row === "string" && search.row !== "" ? { row: search.row } : {}),
     ...(Predicate.isObject(search.args) && !Array.isArray(search.args)

@@ -262,7 +262,7 @@ describe("environment theme", () => {
           })),
           [{ id: "plana", name: "Plana", appearance: "light" }],
         );
-        assert.equal(themes[0]?.colors?.success, "oklch(0.701913 0.15768 160.438)");
+        assert.equal(themes[0]?.colors?.success, PLANA_ENVIRONMENT_THEME.colors?.success);
       }),
     ).pipe(
       Effect.provide(

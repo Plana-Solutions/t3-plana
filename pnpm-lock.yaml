@@ -309,31 +309,31 @@ catalogs:
 
 overrides:
   blume@2.2.7>@astrojs/mdx: 8.1.6
-  alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@alchemy.run/acme': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
+  alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz
+  '@alchemy.run/acme': file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz
   '@alchemy.run/axiom': file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz
-  '@alchemy.run/cloudflare': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@alchemy.run/cloudflare-runtime': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare-runtime@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@alchemy.run/daytona': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@alchemy.run/docker': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/docker@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
+  '@alchemy.run/cloudflare': file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
+  '@alchemy.run/cloudflare-runtime': file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz
+  '@alchemy.run/daytona': file:packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz
+  '@alchemy.run/docker': file:packages/sandbox-core/deps/alchemy-docker-9d6ed7b.tgz
   '@alchemy.run/drizzle': file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz
   '@alchemy.run/infisical': file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz
-  '@alchemy.run/node-utils': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/node-utils@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
+  '@alchemy.run/node-utils': file:packages/sandbox-core/deps/alchemy-node-utils-f505005.tgz
   '@alchemy.run/planetscale': file:packages/sandbox-core/deps/alchemy-planetscale-f505005.tgz
-  '@alchemy.run/sql': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
+  '@alchemy.run/sql': file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz
   '@alchemy.run/test': file:packages/sandbox-core/deps/alchemy-test-f505005.tgz
-  '@distilled.cloud/acme': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@distilled.cloud/aws': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@distilled.cloud/aws4signer': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws4signer@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
+  '@distilled.cloud/acme': file:packages/sandbox-core/deps/distilled-acme-9d6ed7b.tgz
+  '@distilled.cloud/aws': file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz
+  '@distilled.cloud/aws4signer': file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz
   '@distilled.cloud/axiom': file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz
-  '@distilled.cloud/cloudflare': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@distilled.cloud/daytona': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@distilled.cloud/iceberg': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/iceberg@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
+  '@distilled.cloud/cloudflare': file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz
+  '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz
+  '@distilled.cloud/daytona': file:packages/sandbox-core/deps/distilled-daytona-9d6ed7b.tgz
+  '@distilled.cloud/iceberg': file:packages/sandbox-core/deps/distilled-iceberg-9d6ed7b.tgz
   '@distilled.cloud/infisical': file:packages/sandbox-core/deps/distilled-infisical-346a99f.tgz
   '@distilled.cloud/planetscale': file:packages/sandbox-core/deps/distilled-planetscale-346a99f.tgz
-  '@distilled.cloud/s3': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/s3@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-  '@distilled.cloud/upload': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/upload@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
+  '@distilled.cloud/s3': file:packages/sandbox-core/deps/distilled-s3-9d6ed7b.tgz
+  '@distilled.cloud/upload': file:packages/sandbox-core/deps/distilled-upload-9d6ed7b.tgz
   react-native-image-viewing: 0.2.2
   '@react-native/normalize-colors': 0.88.1
   '@exodus/bytes': 1.15.1
@@ -1661,17 +1661,17 @@ importers:
   infra/executor:
     dependencies:
       '@alchemy.run/cloudflare':
-        specifier: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(e706df5dc5e83a3cd7154a76b42e73e6)
+        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(4cbd07c0e62e62a5ec2c5c44ba0be213)
       '@alchemy.run/hetzner':
         specifier: 'catalog:'
-        version: 2.0.0-beta.88(patch_hash=f577a0fd6090f24e264745b5e1766e07d9c28c358f48fc9971f83a915543a571)(4e32f3e15d3f532fc8fc685a828f6bc4)
+        version: 2.0.0-beta.88(patch_hash=f577a0fd6090f24e264745b5e1766e07d9c28c358f48fc9971f83a915543a571)(27d4e7acf85007eddc65124793ae9e34)
       '@alchemy.run/infisical':
         specifier: file:../../packages/sandbox-core/deps/alchemy-infisical-f505005.tgz
-        version: file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+        version: file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       alchemy:
-        specifier: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+        specifier: file:../../packages/sandbox-core/deps/alchemy-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
@@ -1690,16 +1690,16 @@ importers:
     dependencies:
       '@alchemy.run/better-auth':
         specifier: 'catalog:'
-        version: 2.0.0-beta.88(afad214d12879ef34cd77fc800e89603)
+        version: 2.0.0-beta.88(bfb21a65aeb60f811e57fd57c73601c4)
       '@alchemy.run/cloudflare':
-        specifier: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(da4f3de50d7a07bc3e8c7cc2f4cc14d9)
+        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
       '@alchemy.run/daytona':
-        specifier: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(4e32f3e15d3f532fc8fc685a828f6bc4)
+        specifier: file:../../packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz(27d4e7acf85007eddc65124793ae9e34)
       '@alchemy.run/infisical':
         specifier: file:../../packages/sandbox-core/deps/alchemy-infisical-f505005.tgz
-        version: file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+        version: file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@better-auth/infra':
         specifier: 0.4.31
         version: 0.4.31(4b303b568b9ab1fb02cd147a744b7dfe)
@@ -1713,8 +1713,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       alchemy:
-        specifier: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+        specifier: file:../../packages/sandbox-core/deps/alchemy-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       better-auth:
         specifier: 1.7.27
         version: 1.7.27(drizzle-kit@1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df)))(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df))(pg@8.23.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@5.1.1)
@@ -1745,25 +1745,25 @@ importers:
     dependencies:
       '@alchemy.run/axiom':
         specifier: file:../../packages/sandbox-core/deps/alchemy-axiom-f505005.tgz
-        version: file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+        version: file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/cloudflare':
-        specifier: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(da4f3de50d7a07bc3e8c7cc2f4cc14d9)
+        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
       '@alchemy.run/drizzle':
         specifier: file:../../packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz
-        version: file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz(adc4d8052850332627c95d9bcf7d4a45)
+        version: file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz(0d9dc3ae964c637f1b0cdf4b4adc2ef5)
       '@alchemy.run/infisical':
         specifier: file:../../packages/sandbox-core/deps/alchemy-infisical-f505005.tgz
-        version: file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+        version: file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/planetscale':
         specifier: file:../../packages/sandbox-core/deps/alchemy-planetscale-f505005.tgz
-        version: file:packages/sandbox-core/deps/alchemy-planetscale-f505005.tgz(00ee6b287bc1f4a0e63081166fb7896f)
+        version: file:packages/sandbox-core/deps/alchemy-planetscale-f505005.tgz(4a2c09f81466252e4f363b4a71ea2fd2)
       '@clerk/backend':
         specifier: 3.36.0
         version: 3.36.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@distilled.cloud/cloudflare':
-        specifier: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+        specifier: file:../../packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@effect/sql-pg':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -1786,8 +1786,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       alchemy:
-        specifier: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+        specifier: file:../../packages/sandbox-core/deps/alchemy-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       drizzle-orm:
         specifier: 1.0.0-rc.5
         version: 1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df)
@@ -1797,7 +1797,7 @@ importers:
     devDependencies:
       '@alchemy.run/test':
         specifier: file:../../packages/sandbox-core/deps/alchemy-test-f505005.tgz
-        version: file:packages/sandbox-core/deps/alchemy-test-f505005.tgz(patch_hash=29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e)(f8a7274467a549886febebc5a86aba65)
+        version: file:packages/sandbox-core/deps/alchemy-test-f505005.tgz(patch_hash=29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e)(8319f986a90822dca27fb3bb4161bbd3)
       '@cloudflare/workers-types':
         specifier: 5.20261117.1
         version: 5.20261117.1
@@ -1827,13 +1827,13 @@ importers:
     dependencies:
       '@alchemy.run/axiom':
         specifier: file:../../packages/sandbox-core/deps/alchemy-axiom-f505005.tgz
-        version: file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+        version: file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/cloudflare':
-        specifier: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(da4f3de50d7a07bc3e8c7cc2f4cc14d9)
+        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
       alchemy:
-        specifier: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48
-        version: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+        specifier: file:../../packages/sandbox-core/deps/alchemy-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
@@ -3141,8 +3141,8 @@ packages:
     resolution: {integrity: sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA==}
     engines: {node: '>=22'}
 
-  '@alchemy.run/acme@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-bie5+g+TauP1soeREbnd4qU4MPuyy1Vt1Vetgpv1OjLyZDJ9ygryB4aDdzEPMp0/IerlkkyLqsS3dlX+WRfOkg==, tarball: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@alchemy.run/acme@file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz':
+    resolution: {integrity: sha512-bie5+g+TauP1soeREbnd4qU4MPuyy1Vt1Vetgpv1OjLyZDJ9ygryB4aDdzEPMp0/IerlkkyLqsS3dlX+WRfOkg==, tarball: file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz}
     version: 2.0.0-beta.88
     peerDependencies:
       alchemy: 2.0.0-beta.88
@@ -3190,8 +3190,8 @@ packages:
       pg:
         optional: true
 
-  '@alchemy.run/cloudflare-runtime@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare-runtime@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-58rLys/4/eqgAiXL3ZYh41BQO4u3x/5UuLkKSdcsHnNQwp4BMw72tg8Ky2DVK3Aq5UoJR8/Alt+5E4cqXZ09Bg==, tarball: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare-runtime@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@alchemy.run/cloudflare-runtime@file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz':
+    resolution: {integrity: sha512-58rLys/4/eqgAiXL3ZYh41BQO4u3x/5UuLkKSdcsHnNQwp4BMw72tg8Ky2DVK3Aq5UoJR8/Alt+5E4cqXZ09Bg==, tarball: file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz}
     version: 2.0.0-beta.88
     peerDependencies:
       '@distilled.cloud/cloudflare': 1.0.0-rc.23
@@ -3207,8 +3207,8 @@ packages:
       rolldown:
         optional: true
 
-  '@alchemy.run/cloudflare@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-4sdQUCxbuNmZxvhsTLdH9m57bzyfIFt2ScB1KlECN4QIP4C9FQoRj/qUo/AOqGfTu1U4Y4/LLjh2K2g0n7iJiA==, tarball: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@alchemy.run/cloudflare@file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz':
+    resolution: {integrity: sha512-4sdQUCxbuNmZxvhsTLdH9m57bzyfIFt2ScB1KlECN4QIP4C9FQoRj/qUo/AOqGfTu1U4Y4/LLjh2K2g0n7iJiA==, tarball: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz}
     version: 2.0.0-beta.88
     peerDependencies:
       '@alchemy.run/frontend-frameworks': 2.0.0-beta.88
@@ -3225,8 +3225,8 @@ packages:
       '@effect/platform-node':
         optional: true
 
-  '@alchemy.run/daytona@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-OY990+vgaDFLHrSG1QTiOvmBoUUJ2WX17k5LSp5DbbMQVnczZjTxxHweorYv75Z/RgUPfRXHnLH6nGnpK4QMsQ==, tarball: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@alchemy.run/daytona@file:packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz':
+    resolution: {integrity: sha512-OY990+vgaDFLHrSG1QTiOvmBoUUJ2WX17k5LSp5DbbMQVnczZjTxxHweorYv75Z/RgUPfRXHnLH6nGnpK4QMsQ==, tarball: file:packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz}
     version: 2.0.0-beta.88
     peerDependencies:
       '@effect/platform-node': 4.2.0
@@ -3236,8 +3236,8 @@ packages:
       '@effect/platform-node':
         optional: true
 
-  '@alchemy.run/docker@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/docker@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-V7lJIfZGv687J0PBpceh3mi1Z1KAKizIJqEB4SomXFB4sg9W5aTuFR95JbckDq/sao4p5n9J3dI+rrN//rJN1w==, tarball: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/docker@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@alchemy.run/docker@file:packages/sandbox-core/deps/alchemy-docker-9d6ed7b.tgz':
+    resolution: {integrity: sha512-V7lJIfZGv687J0PBpceh3mi1Z1KAKizIJqEB4SomXFB4sg9W5aTuFR95JbckDq/sao4p5n9J3dI+rrN//rJN1w==, tarball: file:packages/sandbox-core/deps/alchemy-docker-9d6ed7b.tgz}
     version: 2.0.0-beta.88
     peerDependencies:
       '@effect/platform-bun': 4.2.0
@@ -3288,8 +3288,8 @@ packages:
       alchemy: 2.0.0-beta.88
       effect: 4.2.0
 
-  '@alchemy.run/node-utils@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/node-utils@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-0E47MUF4WMUVf7QFlTyGRXLnKcc6+dwQCmi11pyWnTX6nGwp+utWsoFJtzlrHWoiaqpsQZ9DaBsI3YyA1fvqwg==, tarball: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/node-utils@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@alchemy.run/node-utils@file:packages/sandbox-core/deps/alchemy-node-utils-f505005.tgz':
+    resolution: {integrity: sha512-0E47MUF4WMUVf7QFlTyGRXLnKcc6+dwQCmi11pyWnTX6nGwp+utWsoFJtzlrHWoiaqpsQZ9DaBsI3YyA1fvqwg==, tarball: file:packages/sandbox-core/deps/alchemy-node-utils-f505005.tgz}
     version: 2.0.0-beta.88
     peerDependencies:
       effect: 4.2.0
@@ -3320,8 +3320,8 @@ packages:
       react-devtools-core:
         optional: true
 
-  '@alchemy.run/sql@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-SvGyQ9ZMicLzZBCn7i6ilb6Sh7OqLRjKaUpO9dZOziv0KIlmIohfbBFbVmsMhjNOnkwz7mxbyHEkMguw1PJwjw==, tarball: https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@alchemy.run/sql@file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz':
+    resolution: {integrity: sha512-SvGyQ9ZMicLzZBCn7i6ilb6Sh7OqLRjKaUpO9dZOziv0KIlmIohfbBFbVmsMhjNOnkwz7mxbyHEkMguw1PJwjw==, tarball: file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz}
     version: 2.0.0-beta.88
     peerDependencies:
       '@cloudflare/workers-types': ^5.0.0
@@ -4502,20 +4502,20 @@ packages:
   '@dimforge/rapier3d-compat@0.12.0':
     resolution: {integrity: sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow==}
 
-  '@distilled.cloud/acme@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-lB3/B8pM27rHIN4xys2pje0lEMPkImVjcmu+/GqjR1Yt2ngl6j/jRZYDy/gT7cKJO6Dc8ZZucPTcN/GpPQq8FA==, tarball: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@distilled.cloud/acme@file:packages/sandbox-core/deps/distilled-acme-9d6ed7b.tgz':
+    resolution: {integrity: sha512-lB3/B8pM27rHIN4xys2pje0lEMPkImVjcmu+/GqjR1Yt2ngl6j/jRZYDy/gT7cKJO6Dc8ZZucPTcN/GpPQq8FA==, tarball: file:packages/sandbox-core/deps/distilled-acme-9d6ed7b.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
 
-  '@distilled.cloud/aws4signer@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws4signer@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-o5Lo8MX+f5o4db9OQAqUcLBQZ7ghENJtBxeum2LVm2sLvELuF4Bp4o0fIJaR+bPkWR4jagUkaoTja71d2haF5Q==, tarball: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws4signer@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@distilled.cloud/aws4signer@file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz':
+    resolution: {integrity: sha512-o5Lo8MX+f5o4db9OQAqUcLBQZ7ghENJtBxeum2LVm2sLvELuF4Bp4o0fIJaR+bPkWR4jagUkaoTja71d2haF5Q==, tarball: file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
 
-  '@distilled.cloud/aws@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-dkQXZke/w602cYozDmNDfL+lcRXLZipA+e/qQTNGo8B0zyiAjy1V4gQLudgjPLNKVwADz5O38IsdkIExKZwvVg==, tarball: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@distilled.cloud/aws@file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz':
+    resolution: {integrity: sha512-dkQXZke/w602cYozDmNDfL+lcRXLZipA+e/qQTNGo8B0zyiAjy1V4gQLudgjPLNKVwADz5O38IsdkIExKZwvVg==, tarball: file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
@@ -4526,20 +4526,20 @@ packages:
     peerDependencies:
       effect: 4.2.0
 
-  '@distilled.cloud/cloudflare@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-RGs1KAkXnglt5qg3YnYXdxUznxqnolWq2hsGlB0FPA582V1PCBdk1TWnA6v0c3PpLyYhSaaSJeY6qJursW2Pmw==, tarball: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@distilled.cloud/cloudflare@file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz':
+    resolution: {integrity: sha512-RGs1KAkXnglt5qg3YnYXdxUznxqnolWq2hsGlB0FPA582V1PCBdk1TWnA6v0c3PpLyYhSaaSJeY6qJursW2Pmw==, tarball: file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
 
-  '@distilled.cloud/core@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-3Ql+i+vm4xJwM6rZLR5W88mLrMqncxETnkTQ8oEQAwzw4V9F1TJ+FQGQa/Nvjfpj2kqlnTpGvOEe70qB/0dONA==, tarball: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@distilled.cloud/core@file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz':
+    resolution: {integrity: sha512-3Ql+i+vm4xJwM6rZLR5W88mLrMqncxETnkTQ8oEQAwzw4V9F1TJ+FQGQa/Nvjfpj2kqlnTpGvOEe70qB/0dONA==, tarball: file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
 
-  '@distilled.cloud/daytona@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-0pMV71LufrvCloO06ZG+zw6ZDZL4BDSeOpwY0z4rnj9ZjLcGr254jB/O7qotDJjg1xhC192MSpCCro3SenVMsg==, tarball: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@distilled.cloud/daytona@file:packages/sandbox-core/deps/distilled-daytona-9d6ed7b.tgz':
+    resolution: {integrity: sha512-0pMV71LufrvCloO06ZG+zw6ZDZL4BDSeOpwY0z4rnj9ZjLcGr254jB/O7qotDJjg1xhC192MSpCCro3SenVMsg==, tarball: file:packages/sandbox-core/deps/distilled-daytona-9d6ed7b.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
@@ -4549,8 +4549,8 @@ packages:
     peerDependencies:
       effect: 4.2.0
 
-  '@distilled.cloud/iceberg@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/iceberg@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-o1ZbvM0PQgw3gOddpazf1ulh2pWPGsbyuBaYH65v/2AWe0s/lywH7dmog7ZFaq1wRW3jX88Oh77cu9fLSMODug==, tarball: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/iceberg@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@distilled.cloud/iceberg@file:packages/sandbox-core/deps/distilled-iceberg-9d6ed7b.tgz':
+    resolution: {integrity: sha512-o1ZbvM0PQgw3gOddpazf1ulh2pWPGsbyuBaYH65v/2AWe0s/lywH7dmog7ZFaq1wRW3jX88Oh77cu9fLSMODug==, tarball: file:packages/sandbox-core/deps/distilled-iceberg-9d6ed7b.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
@@ -4567,14 +4567,14 @@ packages:
     peerDependencies:
       effect: 4.2.0
 
-  '@distilled.cloud/s3@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/s3@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-rYCeGfWFvyoqNfNgjZGc35k/iFlkkq4+IeiPONfxBYimMo87P9IpmGwzO5C8Akmg9cTgQJCj5ZCmNZdlyoC6nw==, tarball: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/s3@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@distilled.cloud/s3@file:packages/sandbox-core/deps/distilled-s3-9d6ed7b.tgz':
+    resolution: {integrity: sha512-rYCeGfWFvyoqNfNgjZGc35k/iFlkkq4+IeiPONfxBYimMo87P9IpmGwzO5C8Akmg9cTgQJCj5ZCmNZdlyoC6nw==, tarball: file:packages/sandbox-core/deps/distilled-s3-9d6ed7b.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
 
-  '@distilled.cloud/upload@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/upload@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48':
-    resolution: {integrity: sha512-Q1AtswkVRXGT8KQOxrJ8ovo5PV2PjAWaTS7WuJi2GqeNbHS6WZ1n7lfynMocMQRzNe+iD3nFJPBjbaJalvzrqg==, tarball: https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/upload@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  '@distilled.cloud/upload@file:packages/sandbox-core/deps/distilled-upload-9d6ed7b.tgz':
+    resolution: {integrity: sha512-Q1AtswkVRXGT8KQOxrJ8ovo5PV2PjAWaTS7WuJi2GqeNbHS6WZ1n7lfynMocMQRzNe+iD3nFJPBjbaJalvzrqg==, tarball: file:packages/sandbox-core/deps/distilled-upload-9d6ed7b.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
@@ -9758,8 +9758,8 @@ packages:
   ajv@8.20.0:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
 
-  alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48:
-    resolution: {integrity: sha512-7HqdVEkkApfdksmE7iQaIvaaKsq8MXWKTINIE2jph4addA64/4W667yE9PaazVPGUTv1qIdGK/PqYN7lXVzTkw==, tarball: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48}
+  alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz:
+    resolution: {integrity: sha512-7HqdVEkkApfdksmE7iQaIvaaKsq8MXWKTINIE2jph4addA64/4W667yE9PaazVPGUTv1qIdGK/PqYN7lXVzTkw==, tarball: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz}
     version: 2.0.0-beta.88
     hasBin: true
     peerDependencies:
@@ -15879,28 +15879,28 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
-  '@alchemy.run/acme@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@alchemy.run/acme@file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/acme': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      '@distilled.cloud/acme': file:packages/sandbox-core/deps/distilled-acme-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@alchemy.run/axiom@file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@alchemy.run/axiom@file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
       '@distilled.cloud/axiom': file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@alchemy.run/better-auth@2.0.0-beta.88(afad214d12879ef34cd77fc800e89603)':
+  '@alchemy.run/better-auth@2.0.0-beta.88(bfb21a65aeb60f811e57fd57c73601c4)':
     dependencies:
-      '@alchemy.run/sql': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(00ee6b287bc1f4a0e63081166fb7896f)
-      '@distilled.cloud/aws': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      '@alchemy.run/sql': file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz(4a2c09f81466252e4f363b4a71ea2fd2)
+      '@distilled.cloud/aws': file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       better-auth: 1.7.27(drizzle-kit@1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df)))(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df))(pg@8.23.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@5.1.1)
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
     optionalDependencies:
-      '@alchemy.run/cloudflare': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(da4f3de50d7a07bc3e8c7cc2f4cc14d9)
+      '@alchemy.run/cloudflare': file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
       '@better-auth/drizzle-adapter': 1.7.27(@better-auth/core@1.7.27(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.17)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df))
       '@cloudflare/workers-types': 5.20261117.1
       drizzle-orm: 1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df)
@@ -15914,11 +15914,11 @@ snapshots:
       - '@types/pg'
       - tedious
 
-  '@alchemy.run/cloudflare-runtime@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare-runtime@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@distilled.cloud/cloudflare@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(rolldown@1.2.16)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)':
+  '@alchemy.run/cloudflare-runtime@file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz(@distilled.cloud/cloudflare@file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(rolldown@1.2.16)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)':
     dependencies:
-      '@alchemy.run/node-utils': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/node-utils@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@alchemy.run/node-utils': file:packages/sandbox-core/deps/alchemy-node-utils-f505005.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261117.1)
-      '@distilled.cloud/cloudflare': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/cloudflare': file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@puppeteer/browsers': 3.2.6(yauzl@3.4.0)
       capnp-es: 0.0.17(typescript@6.0.3)
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
@@ -15957,74 +15957,20 @@ snapshots:
       - vue-tsc
       - yaml
 
-  '@alchemy.run/cloudflare@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(da4f3de50d7a07bc3e8c7cc2f4cc14d9)':
+  '@alchemy.run/cloudflare@file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(4cbd07c0e62e62a5ec2c5c44ba0be213)':
     dependencies:
-      '@alchemy.run/acme': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@alchemy.run/cloudflare-runtime': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare-runtime@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@distilled.cloud/cloudflare@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(rolldown@1.2.16)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)
-      '@alchemy.run/docker': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/docker@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(f6b4f3be3929c77f148c0a269429032e)
-      '@alchemy.run/sql': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(00ee6b287bc1f4a0e63081166fb7896f)
-      '@cloudflare/workers-types': 5.20261117.1
-      '@distilled.cloud/aws': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/aws4signer': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws4signer@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/cloudflare': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/iceberg': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/iceberg@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@effect/sql-d1': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
-      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
-      pathe: 2.0.3
-      picomatch: 4.0.7
-      rolldown: 1.2.16
-      tinyglobby: 0.2.17
-      vite: '@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)'
-    optionalDependencies:
-      '@effect/platform-bun': 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6)
-      '@effect/platform-node': 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6)
-    transitivePeerDependencies:
-      - '@arethetypeswrong/core'
-      - '@effect/sql-libsql'
-      - '@effect/sql-mysql2'
-      - '@effect/sql-pg'
-      - '@types/node'
-      - '@types/pg'
-      - '@typescript/native-preview'
-      - '@vitejs/devtools'
-      - '@volar/typescript'
-      - '@vue/language-core'
-      - esbuild
-      - jiti
-      - less
-      - mysql2
-      - pg
-      - proxy-agent
-      - publint
-      - sass
-      - sass-embedded
-      - stylus
-      - sugarss
-      - tedious
-      - terser
-      - tsx
-      - typescript
-      - unplugin-unused
-      - unrun
-      - vue-tsc
-      - yaml
-
-  '@alchemy.run/cloudflare@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(e706df5dc5e83a3cd7154a76b42e73e6)':
-    dependencies:
-      '@alchemy.run/acme': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@alchemy.run/cloudflare-runtime': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare-runtime@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@distilled.cloud/cloudflare@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(rolldown@1.2.16)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)
-      '@alchemy.run/docker': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/docker@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(f6b4f3be3929c77f148c0a269429032e)
-      '@alchemy.run/sql': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(0053cfd075a4fec5d54147b2d3786b10)
+      '@alchemy.run/acme': file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@alchemy.run/cloudflare-runtime': file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz(@distilled.cloud/cloudflare@file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(rolldown@1.2.16)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)
+      '@alchemy.run/docker': file:packages/sandbox-core/deps/alchemy-docker-9d6ed7b.tgz(a964ef7c78402abc0e3f57241c4d5585)
+      '@alchemy.run/sql': file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz(f0292c4dc562ace05961f2fa65481b91)
       '@cloudflare/workers-types': 5.20261203.1
-      '@distilled.cloud/aws': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/aws4signer': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws4signer@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/cloudflare': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/iceberg': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/iceberg@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/aws': file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/aws4signer': file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/cloudflare': file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/iceberg': file:packages/sandbox-core/deps/distilled-iceberg-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@effect/sql-d1': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
       pathe: 2.0.3
       picomatch: 4.0.7
@@ -16065,13 +16011,67 @@ snapshots:
       - vue-tsc
       - yaml
 
-  '@alchemy.run/daytona@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(4e32f3e15d3f532fc8fc685a828f6bc4)':
+  '@alchemy.run/cloudflare@file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)':
     dependencies:
-      '@alchemy.run/docker': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/docker@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(f6b4f3be3929c77f148c0a269429032e)
-      '@distilled.cloud/aws': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/daytona': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      '@alchemy.run/acme': file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@alchemy.run/cloudflare-runtime': file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz(@distilled.cloud/cloudflare@file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(rolldown@1.2.16)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)
+      '@alchemy.run/docker': file:packages/sandbox-core/deps/alchemy-docker-9d6ed7b.tgz(a964ef7c78402abc0e3f57241c4d5585)
+      '@alchemy.run/sql': file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz(4a2c09f81466252e4f363b4a71ea2fd2)
+      '@cloudflare/workers-types': 5.20261117.1
+      '@distilled.cloud/aws': file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/aws4signer': file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/cloudflare': file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/iceberg': file:packages/sandbox-core/deps/distilled-iceberg-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@effect/sql-d1': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+      pathe: 2.0.3
+      picomatch: 4.0.7
+      rolldown: 1.2.16
+      tinyglobby: 0.2.17
+      vite: '@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)'
+    optionalDependencies:
+      '@effect/platform-bun': 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6)
+      '@effect/platform-node': 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6)
+    transitivePeerDependencies:
+      - '@arethetypeswrong/core'
+      - '@effect/sql-libsql'
+      - '@effect/sql-mysql2'
+      - '@effect/sql-pg'
+      - '@types/node'
+      - '@types/pg'
+      - '@typescript/native-preview'
+      - '@vitejs/devtools'
+      - '@volar/typescript'
+      - '@vue/language-core'
+      - esbuild
+      - jiti
+      - less
+      - mysql2
+      - pg
+      - proxy-agent
+      - publint
+      - sass
+      - sass-embedded
+      - stylus
+      - sugarss
+      - tedious
+      - terser
+      - tsx
+      - typescript
+      - unplugin-unused
+      - unrun
+      - vue-tsc
+      - yaml
+
+  '@alchemy.run/daytona@file:packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz(27d4e7acf85007eddc65124793ae9e34)':
+    dependencies:
+      '@alchemy.run/docker': file:packages/sandbox-core/deps/alchemy-docker-9d6ed7b.tgz(a964ef7c78402abc0e3f57241c4d5585)
+      '@distilled.cloud/aws': file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/daytona': file:packages/sandbox-core/deps/distilled-daytona-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
       rolldown: 1.2.16
     optionalDependencies:
@@ -16079,24 +16079,24 @@ snapshots:
     transitivePeerDependencies:
       - '@effect/platform-bun'
 
-  '@alchemy.run/docker@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/docker@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(f6b4f3be3929c77f148c0a269429032e)':
+  '@alchemy.run/docker@file:packages/sandbox-core/deps/alchemy-docker-9d6ed7b.tgz(a964ef7c78402abc0e3f57241c4d5585)':
     dependencies:
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
       rolldown: 1.2.16
     optionalDependencies:
       '@effect/platform-bun': 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6)
 
-  '@alchemy.run/drizzle@file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz(adc4d8052850332627c95d9bcf7d4a45)':
+  '@alchemy.run/drizzle@file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz(0d9dc3ae964c637f1b0cdf4b4adc2ef5)':
     dependencies:
-      '@alchemy.run/sql': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(00ee6b287bc1f4a0e63081166fb7896f)
+      '@alchemy.run/sql': file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz(4a2c09f81466252e4f363b4a71ea2fd2)
       '@effect/sql-d1': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@effect/sql-sqlite-do': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       drizzle-orm: 1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df)
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
     optionalDependencies:
-      '@alchemy.run/cloudflare': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(da4f3de50d7a07bc3e8c7cc2f4cc14d9)
+      '@alchemy.run/cloudflare': file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
       '@effect/sql-pg': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       drizzle-kit: 1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df))
     transitivePeerDependencies:
@@ -16106,12 +16106,12 @@ snapshots:
       - pg
       - tedious
 
-  '@alchemy.run/hetzner@2.0.0-beta.88(patch_hash=f577a0fd6090f24e264745b5e1766e07d9c28c358f48fc9971f83a915543a571)(4e32f3e15d3f532fc8fc685a828f6bc4)':
+  '@alchemy.run/hetzner@2.0.0-beta.88(patch_hash=f577a0fd6090f24e264745b5e1766e07d9c28c358f48fc9971f83a915543a571)(27d4e7acf85007eddc65124793ae9e34)':
     dependencies:
-      '@alchemy.run/docker': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/docker@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(f6b4f3be3929c77f148c0a269429032e)
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@alchemy.run/docker': file:packages/sandbox-core/deps/alchemy-docker-9d6ed7b.tgz(a964ef7c78402abc0e3f57241c4d5585)
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@distilled.cloud/hetzner': 1.0.0-rc.23(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
       rolldown: 1.2.16
     optionalDependencies:
@@ -16119,24 +16119,24 @@ snapshots:
     transitivePeerDependencies:
       - '@effect/platform-bun'
 
-  '@alchemy.run/infisical@file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@alchemy.run/infisical@file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
       '@distilled.cloud/infisical': file:packages/sandbox-core/deps/distilled-infisical-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@alchemy.run/node-utils@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/node-utils@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@alchemy.run/node-utils@file:packages/sandbox-core/deps/alchemy-node-utils-f505005.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
       chokidar: 5.0.0
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
       rolldown: 1.2.16
 
-  '@alchemy.run/planetscale@file:packages/sandbox-core/deps/alchemy-planetscale-f505005.tgz(00ee6b287bc1f4a0e63081166fb7896f)':
+  '@alchemy.run/planetscale@file:packages/sandbox-core/deps/alchemy-planetscale-f505005.tgz(4a2c09f81466252e4f363b4a71ea2fd2)':
     dependencies:
-      '@alchemy.run/sql': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(00ee6b287bc1f4a0e63081166fb7896f)
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@alchemy.run/sql': file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz(4a2c09f81466252e4f363b4a71ea2fd2)
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@distilled.cloud/planetscale': file:packages/sandbox-core/deps/distilled-planetscale-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
     optionalDependencies:
       pg: 8.23.0
@@ -16154,19 +16154,9 @@ snapshots:
       '@types/react': 19.3.0
       react-devtools-core: 6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6)
 
-  '@alchemy.run/sql@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(0053cfd075a4fec5d54147b2d3786b10)':
+  '@alchemy.run/sql@file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz(4a2c09f81466252e4f363b4a71ea2fd2)':
     dependencies:
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
-      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
-    optionalDependencies:
-      '@cloudflare/workers-types': 5.20261203.1
-      '@effect/sql-d1': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@effect/sql-pg': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      pg: 8.23.0
-
-  '@alchemy.run/sql@https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/sql@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(00ee6b287bc1f4a0e63081166fb7896f)':
-    dependencies:
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
     optionalDependencies:
       '@cloudflare/workers-types': 5.20261117.1
@@ -16174,13 +16164,23 @@ snapshots:
       '@effect/sql-pg': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       pg: 8.23.0
 
-  '@alchemy.run/test@file:packages/sandbox-core/deps/alchemy-test-f505005.tgz(patch_hash=29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e)(f8a7274467a549886febebc5a86aba65)':
+  '@alchemy.run/sql@file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz(f0292c4dc562ace05961f2fa65481b91)':
+    dependencies:
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+    optionalDependencies:
+      '@cloudflare/workers-types': 5.20261203.1
+      '@effect/sql-d1': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@effect/sql-pg': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      pg: 8.23.0
+
+  '@alchemy.run/test@file:packages/sandbox-core/deps/alchemy-test-f505005.tgz(patch_hash=29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e)(8319f986a90822dca27fb3bb4161bbd3)':
     dependencies:
       '@effect/platform-bun': 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6)
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
     optionalDependencies:
       '@effect/vitest': 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
-      alchemy: https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       vitest: 5.1.1(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0))(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)
     transitivePeerDependencies:
       - bufferutil
@@ -17345,70 +17345,70 @@ snapshots:
 
   '@dimforge/rapier3d-compat@0.12.0': {}
 
-  '@distilled.cloud/acme@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/acme@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@distilled.cloud/acme@file:packages/sandbox-core/deps/distilled-acme-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@distilled.cloud/aws4signer@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws4signer@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@distilled.cloud/aws4signer@file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@distilled.cloud/aws@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@distilled.cloud/aws@file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/s3': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/s3@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/s3': file:packages/sandbox-core/deps/distilled-s3-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
   '@distilled.cloud/axiom@file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@distilled.cloud/cloudflare@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/cloudflare@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@distilled.cloud/cloudflare@file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/s3': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/s3@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/s3': file:packages/sandbox-core/deps/distilled-s3-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@distilled.cloud/core@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@distilled.cloud/core@file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@distilled.cloud/daytona@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/daytona@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@distilled.cloud/daytona@file:packages/sandbox-core/deps/distilled-daytona-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
   '@distilled.cloud/hetzner@1.0.0-rc.23(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@distilled.cloud/iceberg@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/iceberg@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@distilled.cloud/iceberg@file:packages/sandbox-core/deps/distilled-iceberg-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
   '@distilled.cloud/infisical@file:packages/sandbox-core/deps/distilled-infisical-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
   '@distilled.cloud/planetscale@file:packages/sandbox-core/deps/distilled-planetscale-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@distilled.cloud/s3@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/s3@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@distilled.cloud/s3@file:packages/sandbox-core/deps/distilled-s3-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
-      '@distilled.cloud/aws4signer': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/aws4signer@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/core': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/core@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/upload': https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/upload@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/aws4signer': file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/upload': file:packages/sandbox-core/deps/distilled-upload-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@distilled.cloud/upload@https://pkg.pr.new/Minoo7/alchemy/@distilled.cloud/upload@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@distilled.cloud/upload@file:packages/sandbox-core/deps/distilled-upload-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
@@ -21921,9 +21921,9 @@ snapshots:
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
 
-  alchemy@https://pkg.pr.new/Minoo7/alchemy/alchemy@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)):
+  alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)):
     dependencies:
-      '@alchemy.run/node-utils': https://pkg.pr.new/Minoo7/alchemy/@alchemy.run/node-utils@9d6ed7bc01c950fcec4bad6c9a8c0795a4b85e48(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@alchemy.run/node-utils': file:packages/sandbox-core/deps/alchemy-node-utils-f505005.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/sigil': 0.1.0-alpha.5(@types/react@19.3.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       capnweb: 0.12.0
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)

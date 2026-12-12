@@ -739,7 +739,10 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => fail("request-failed", cause)),
     );
     if (document === undefined) return yield* fail("unsupported-content");
-    return { document, toolCall: { arguments: input.arguments, result: toCallResult(result) } };
+    return {
+      document,
+      toolCall: { tool: page.tool, arguments: input.arguments, result: toCallResult(result) },
+    };
   });
 
   const source: McpAppPages["Service"]["source"] = Effect.fn("McpAppPages.source")(

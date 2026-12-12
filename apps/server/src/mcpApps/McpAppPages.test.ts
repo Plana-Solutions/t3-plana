@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import type { McpAppRequestError } from "@t3tools/contracts";
 import { readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
@@ -444,7 +444,9 @@ describe("McpAppPages", () => {
         );
 
       const first = yield* open("items.show_item", { id: "1" });
-      assert.deepStrictEqual(plain(first.toolCall), {
+      const { tool, ...call } = first.toolCall;
+      expect(tool).toMatchObject({ name: "items.show_item" });
+      assert.deepStrictEqual(plain(call), {
         arguments: { id: "1" },
         result: {
           content: [{ type: "text", text: '{"items":[{"id":"1","text":"milk"}]}' }],

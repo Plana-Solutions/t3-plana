@@ -117,7 +117,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   monochrome invert on dark surfaces").
 - **App pages run on upstream's MCP app frame.** The host sends theme variables and control CSS,
   forwards `http(s)` and `ui://` links, and hands a running app a replacement call (input
-  first) without reloading it. App page requests resolve only the app's own page tools. Page
+  first) without reloading it. Page apps receive the opening tool in `ui/initialize` so their
+  first action can address the right app. App page requests resolve only the app's own page tools. Page
   headers strip raw tool name prefixes for sidebar rows and humanize raw tool identifiers.
   Executor discovery leaves pages alone. A known single-app edit refreshes that app’s
   lists without invalidating the tool catalog. Opaque calls still refresh all apps.

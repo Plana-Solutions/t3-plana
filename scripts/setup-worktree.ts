@@ -3,26 +3,19 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { openExecutorSetupLock } from "./lib/executor-setup-lock.ts";
-
 const ENV_FILES = [".env", NodePath.join("infra", "relay", ".env")];
 
 const worktree = NodePath.dirname(import.meta.dirname);
 
-// T3 runs setup in the background, so agents can start before it ends.
 // `setup-running` holds this PID until setup ends with `setup-done` or
 // `setup-failed`, so agents wait instead of racing it with their own `vp i`.
 const markerDir = NodePath.join(worktree, ".t3");
 const runningMarker = NodePath.join(markerDir, "setup-running");
 const doneMarker = NodePath.join(markerDir, "setup-done");
 const failedMarker = NodePath.join(markerDir, "setup-failed");
-NodeFS.mkdirSync(markerDir, { recursive: true });
-const setupLock = openExecutorSetupLock({
-  file: NodePath.join(markerDir, "executor-setup.sqlite"),
-  timeout: 0,
-});
 NodeFS.rmSync(doneMarker, { force: true });
 NodeFS.rmSync(failedMarker, { force: true });
+NodeFS.mkdirSync(markerDir, { recursive: true });
 NodeFS.writeFileSync(runningMarker, `${process.pid}\n`);
 let failureDetail = "";
 process.on("uncaughtExceptionMonitor", (error) => {
@@ -32,9 +25,11 @@ process.on("exit", (code) => {
   if (code === 0) NodeFS.writeFileSync(doneMarker, "");
   else NodeFS.writeFileSync(failedMarker, `Setup exited with code ${code}.\n${failureDetail}\n`);
   NodeFS.rmSync(runningMarker, { force: true });
-  setupLock.close();
 });
 // A cancelled setup must still leave a marker, or agents would wait forever.
+// During install, the signal goes on to the installer and setup exits when the
+// install output closes. Any child the shell leaves behind holds that output
+// open, so no marker appears while `vp i` can still write node_modules.
 let cancelSignal: NodeJS.Signals | undefined;
 let activeChild: NodeChildProcess.ChildProcess | undefined;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -119,13 +114,13 @@ for (const file of ENV_FILES) {
   NodeFS.symlinkSync(source, target);
 }
 
-const setupExecutor = NodeChildProcess.spawn(process.execPath, ["scripts/setup-executor.ts"], {
+const seedExecutor = NodeChildProcess.spawn(process.execPath, ["scripts/executor-seed.ts"], {
   cwd: worktree,
-  stdio: "inherit",
+  stdio: ["inherit", "ignore", "inherit"],
 });
-activeChild = setupExecutor;
+activeChild = seedExecutor;
 const executorStatus = await new Promise<number | null>((resolve) =>
-  setupExecutor.on("close", resolve),
+  seedExecutor.on("close", resolve),
 );
 activeChild = undefined;
 if (executorStatus !== 0 || cancelSignal) {

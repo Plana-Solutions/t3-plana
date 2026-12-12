@@ -13,8 +13,7 @@
     "@alchemy.run/hetzner": "catalog:",
     "@alchemy.run/infisical": "catalog:",
     "alchemy": "catalog:",
-    "effect": "catalog:",
-    "executor": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

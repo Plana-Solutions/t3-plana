@@ -12,7 +12,6 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { seedExecutor } from "./executor-seed.ts";
-import { executorRouteState } from "./lib/executor-tailnet.ts";
 
 const SOURCE = "https://next.example";
 const LOCAL = { url: "http://127.0.0.1:4999", password: "local-password" };
@@ -193,29 +192,6 @@ const localWrites = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   );
 
 it.layer(Layer.mergeAll(NodeServices.layer, Net.layer))("executor-seed", (it) => {
-  it.effect("leaves public, shared and reassigned Serve listeners alone", () =>
-    Effect.gen(function* () {
-      const host = "host.example.ts.net:4999";
-      const route = (config: unknown) =>
-        executorRouteState(JSON.stringify(config), `https://${host}`);
-      const root = { Proxy: LOCAL.url };
-      const owned = {
-        TCP: { 4999: { HTTPS: true } },
-        Web: { [host]: { Handlers: { "/": root } } },
-      };
-      assert.equal(yield* route(null), "vacant");
-      assert.equal(yield* route(owned), "ours");
-      for (const other of [
-        { ...owned, AllowFunnel: { [host]: true } },
-        { ...owned, Web: { [host]: { Handlers: { "/": root, "/docs": root } } } },
-        { ...owned, Web: { [host]: { Handlers: { "/": { Proxy: "http://127.0.0.1:5000" } } } } },
-        { TCP: { 4999: { TCPForward: "127.0.0.1:5000" } } },
-        { Foreground: { session: owned } },
-      ])
-        assert.equal(yield* route(other), "occupied");
-    }),
-  );
-
   it.effect("copies every app but the built-in one, then finds them up to date", () =>
     Effect.gen(function* () {
       const { fake, seed } = yield* setup({ signedIn: true, accessToken: "hosted-access-token" });

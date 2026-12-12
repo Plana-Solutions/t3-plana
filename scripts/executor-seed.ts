@@ -4,21 +4,19 @@ import * as NodeOS from "node:os";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { McpAppPagesSettings, McpServers } from "@t3tools/contracts";
 import * as Net from "@t3tools/shared/Net";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-
-import { openExecutorSetupLock } from "./lib/executor-setup-lock.ts";
-import { executorOrigin, shareExecutor, unshareExecutor } from "./lib/executor-share.ts";
 
 export const DEFAULT_SOURCE_HOST = "https://executor-next.planasolutions.ai";
 // Every Executor ships its own `executor` app, so copying it would only add a duplicate.
@@ -61,15 +59,19 @@ const ServiceSettings = Schema.Struct({
   env: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 const ServerRegistration = Schema.Struct({ url: Schema.String, password: Schema.String });
-const RunningServer = Schema.Struct({
-  ...ServerRegistration.fields,
-  pid: Schema.Int,
-  browserOrigin: Schema.optional(Schema.String),
-});
 const LocalExecutor = Schema.Struct({ ...ServerRegistration.fields, mcpUrl: Schema.String });
+const DevSettings = Schema.StructWithRest(
+  Schema.Struct({
+    mcpServers: Schema.optionalKey(McpServers),
+    mcpAppPages: Schema.optionalKey(McpAppPagesSettings),
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+);
 const decodeCliFailure = Schema.decodeOption(Schema.fromJsonString(CliFailure));
 const encodeSeedState = Schema.encodeEffect(Schema.fromJsonString(SeedState));
 const encodeLocalExecutor = Schema.encodeEffect(Schema.fromJsonString(LocalExecutor));
+const decodeDevSettings = Schema.decodeEffect(fromLenientJson(DevSettings));
+const encodeDevSettings = Schema.encodeEffect(Schema.fromJsonString(DevSettings));
 
 export class ExecutorCommandError extends Schema.TaggedError<ExecutorCommandError>()(
   "ExecutorCommandError",
@@ -103,15 +105,6 @@ export class SeedOrganizationRequiredError extends Schema.TaggedError<SeedOrgani
   }
 }
 
-class ExecutorSetupLockError extends Schema.TaggedError<ExecutorSetupLockError>()(
-  "ExecutorSetupLockError",
-  { cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return "Could not wait for this worktree's Executor setup to finish.";
-  }
-}
-
 export interface SeedOptions {
   /** Hosted Executor to copy apps from. */
   readonly sourceHost: string;
@@ -120,7 +113,6 @@ export interface SeedOptions {
   /** App slugs to copy; empty copies every app except the built-in one. */
   readonly slugs: ReadonlyArray<string>;
   readonly dataDir: string;
-  readonly share?: boolean;
   /** The CLI's remembered default host, restored after a sign-in this run starts. */
   readonly rememberedHostFile: string;
 }
@@ -206,9 +198,8 @@ const signIn = Effect.fn("executor-seed.signIn")(function* (options: SeedOptions
   }
 });
 
-export const startLocalExecutor = Effect.fn("executor-seed.startLocalExecutor")(function* (
+const startLocalExecutor = Effect.fn("executor-seed.startLocalExecutor")(function* (
   dataDir: string,
-  share = false,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -220,49 +211,15 @@ export const startLocalExecutor = Effect.fn("executor-seed.startLocalExecutor")(
 
   // `service set` stops a running server, so change only what differs.
   const current = yield* executorJson(ServiceSettings, ["service", "get"], env);
-  const port = current.port ?? (yield* net.reserveLoopbackPort());
   if (current.port === undefined) {
+    const port = yield* net.reserveLoopbackPort();
     yield* executor(["service", "set", "port", String(port)], env);
   }
   for (const [name, value] of Object.entries(SERVICE_ENV)) {
     if (current.env?.[name] !== value) yield* executor(["service", "set", "env", name, value], env);
   }
-  const file = path.join(dataDir, "server.json");
-  const origin = share ? yield* executorOrigin(dataDir, port) : undefined;
-  if (share) {
-    const running = Option.getOrUndefined(yield* readJsonFile(RunningServer, file));
-    if (running && running.browserOrigin !== origin) yield* stopLocalExecutor(dataDir);
-    if (!running) yield* unshareExecutor(dataDir);
-  }
-  const server = yield* launchExecutor(dataDir, origin);
-  if (origin && server.browserOrigin === origin && server.url === `http://127.0.0.1:${port}`) {
-    const published = yield* shareExecutor(dataDir, port, server.pid, origin).pipe(
-      Effect.as(true),
-      Effect.catch((error) =>
-        Console.error(`Executor sharing failed. Using loopback only. ${error.message}`).pipe(
-          Effect.as(false),
-        ),
-      ),
-    );
-    if (!published) {
-      yield* stopLocalExecutor(dataDir);
-      return yield* launchExecutor(dataDir);
-    }
-  }
-  return server;
-});
-
-const launchExecutor = Effect.fn("executor-seed.launchExecutor")(function* (
-  dataDir: string,
-  origin?: string,
-) {
-  const path = yield* Path.Path;
-  const file = path.join(dataDir, "server.json");
-  yield* executor(["service", "start"], {
-    ...localServiceEnv(dataDir),
-    EXECUTOR_BROWSER_ORIGIN: origin,
-  });
-  const registration = yield* readJsonFile(RunningServer, file);
+  yield* executor(["service", "start"], env);
+  const registration = yield* readJsonFile(ServerRegistration, path.join(dataDir, "server.json"));
   if (Option.isNone(registration)) {
     return yield* new ExecutorCommandError({
       command: "service start",
@@ -271,6 +228,57 @@ const launchExecutor = Effect.fn("executor-seed.launchExecutor")(function* (
     });
   }
   return registration.value;
+});
+
+const writeWorktreeDevSettings = Effect.fn("executor-seed.writeWorktreeDevSettings")(function* (
+  root: string,
+  seeded: typeof LocalExecutor.Type,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = path.join(root, ".t3", "userdata");
+  const file = path.join(dir, "settings.json");
+  const settings = (yield* fs.exists(file))
+    ? yield* decodeDevSettings(yield* fs.readFileString(file)).pipe(
+        Effect.mapError(
+          () =>
+            new ExecutorCommandError({
+              command: "read worktree settings",
+              exitCode: 1,
+              stderr: `Could not parse ${file}. Left the file unchanged.`,
+            }),
+        ),
+      )
+    : {};
+  const existing = settings.mcpServers?.executor;
+  const transport = existing?.transport.type === "http" ? existing.transport : undefined;
+  const next = {
+    ...settings,
+    mcpServers: {
+      ...settings.mcpServers,
+      executor: {
+        ...existing,
+        enabled: existing?.enabled ?? true,
+        transport: {
+          ...transport,
+          type: "http" as const,
+          url: seeded.mcpUrl,
+          headers: [
+            ...(transport?.headers ?? []).filter(
+              (header) => header.name.toLowerCase() !== "authorization",
+            ),
+            { name: "Authorization", value: `Bearer ${seeded.password}`, sensitive: true },
+          ],
+        },
+      },
+    },
+    mcpAppPages: { server: "executor", hidden: [], ...settings.mcpAppPages },
+  };
+  yield* fs.makeDirectory(dir, { recursive: true });
+  const temp = yield* fs.makeTempFileScoped({ directory: dir, prefix: ".settings-" });
+  yield* fs.chmod(temp, 0o600);
+  yield* fs.writeFileString(temp, yield* encodeDevSettings(next));
+  yield* fs.rename(temp, file);
 });
 
 export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
@@ -293,7 +301,7 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
     }),
   ];
 
-  const local = yield* startLocalExecutor(options.dataDir, options.share);
+  const local = yield* startLocalExecutor(options.dataDir);
   // Without --host the CLI prefers EXECUTOR_HOST or the signed-in host over the local server.
   const localApps = <A>(schema: Schema.Codec<A>, args: ReadonlyArray<string>) =>
     executorJson(schema, ["apps", ...args, "--host", local.url], {
@@ -376,41 +384,6 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
   return { url: local.url, password: local.password, mcpUrl: `${local.url}/mcp` };
 }, Effect.scoped);
 
-export const stopLocalExecutor = Effect.fn("executor-seed.stopLocalExecutor")(function* (
-  dataDir: string,
-) {
-  const path = yield* Path.Path;
-  yield* readJsonFile(RunningServer, path.join(dataDir, "server.json")).pipe(
-    Effect.flatMap((server) => unshareExecutor(dataDir, Option.getOrUndefined(server)?.pid)),
-    Effect.onExit(() => executor(["service", "stop"], localServiceEnv(dataDir))),
-  );
-}, Effect.uninterruptible);
-
-export const acquireExecutorSetupLock = Effect.fn("executor-seed.acquireExecutorSetupLock")(
-  function* (root: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const markerDir = path.join(root, ".t3");
-    yield* fs.makeDirectory(markerDir, { recursive: true });
-    yield* Effect.acquireRelease(
-      Effect.try({
-        try: () =>
-          openExecutorSetupLock({
-            file: path.join(markerDir, "executor-setup.sqlite"),
-            timeout: 0,
-          }),
-        catch: (cause) => new ExecutorSetupLockError({ cause }),
-      }),
-      (db) => Effect.sync(() => db.close()),
-    ).pipe(
-      Effect.retry({
-        schedule: Schedule.spaced("100 millis"),
-        while: ({ cause }) => cause instanceof Error && "errcode" in cause && cause.errcode === 5,
-      }),
-    );
-  },
-);
-
 const command = Command.make(
   "executor-seed",
   {
@@ -420,43 +393,57 @@ const command = Command.make(
     ),
     sourceHost: Flag.String("source-host").pipe(
       Flag.withDescription("Hosted Executor to copy apps from."),
-      Flag.withDefault(DEFAULT_SOURCE_HOST),
+      Flag.optional,
     ),
     organization: Flag.String("organization").pipe(
       Flag.withDescription("Source organization. Required with EXECUTOR_ACCESS_TOKEN."),
       Flag.optional,
-    ),
-    pair: Flag.Boolean("pair").pipe(
-      Flag.withDescription("Print a one-time browser sign-in link for this worktree."),
-      Flag.withDefault(false),
     ),
     stop: Flag.Boolean("stop").pipe(
       Flag.withDescription("Stop this worktree's Executor instead of seeding it."),
       Flag.withDefault(false),
     ),
   },
-  ({ slugs, sourceHost, organization, stop, pair }) =>
+  ({ slugs, sourceHost, organization, stop }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const root = path.dirname(import.meta.dirname);
       const dataDir = path.join(root, ".local", "executor");
-      yield* acquireExecutorSetupLock(root);
       if (stop) {
-        yield* stopLocalExecutor(dataDir);
+        yield* executor(["service", "stop"], localServiceEnv(dataDir));
         yield* Console.error("Stopped this worktree's Executor.");
         return;
       }
-      if (pair) {
-        yield* Console.log((yield* executor(["service", "pair"], localServiceEnv(dataDir))).trim());
-        return;
-      }
+      const envSourceHost = yield* Config.String("EXECUTOR_SEED_SOURCE_HOST").pipe(
+        Config.withDefault(DEFAULT_SOURCE_HOST),
+      );
+      const envOrganization = yield* Config.option(Config.String("EXECUTOR_SEED_ORGANIZATION"));
+      const envSlugs = yield* Config.String("EXECUTOR_SEED_SLUGS").pipe(Config.withDefault(""));
+      const resolvedHost = Option.getOrElse(sourceHost, () => envSourceHost);
+      const resolvedOrg = Option.orElse(organization, () => envOrganization);
+      const resolvedSlugs =
+        slugs.length > 0
+          ? slugs
+          : envSlugs
+              .split(",")
+              .map((slug) => slug.trim())
+              .filter(Boolean);
+      const fs = yield* FileSystem.FileSystem;
+      const alreadyRegistered = yield* fs.exists(path.join(dataDir, "server.json"));
       const seeded = yield* seedExecutor({
-        sourceHost,
-        organization,
-        slugs,
+        sourceHost: resolvedHost,
+        organization: resolvedOrg,
+        slugs: resolvedSlugs,
         dataDir,
         rememberedHostFile: path.join(NodeOS.homedir(), ".local/state/executor/auth/host.json"),
-      });
+      }).pipe(
+        Effect.tap((local) => writeWorktreeDevSettings(root, local)),
+        Effect.onError(() =>
+          alreadyRegistered
+            ? Effect.void
+            : executor(["service", "stop"], localServiceEnv(dataDir)).pipe(Effect.ignore),
+        ),
+      );
       yield* Console.log(yield* encodeLocalExecutor(seeded));
       yield* Console.error("Stop this worktree's Executor with vp run executor:seed --stop.");
     }).pipe(Effect.scoped),

@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   EnvironmentId,
+  type ManagedPolicySummary,
   MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -309,6 +310,7 @@ function makeThreadCreatedEvent(input: {
   readonly threadId: ThreadId;
   readonly now: DateTime.Utc;
   readonly projectId?: ProjectId;
+  readonly worktreePath?: string | null;
   readonly delegatedBy?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
 }) {
@@ -333,7 +335,7 @@ function makeThreadCreatedEvent(input: {
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
-      worktreePath: null,
+      worktreePath: input.worktreePath ?? null,
       activeProviderThreadId: providerThreadId,
       lineage:
         input.delegatedBy === undefined
@@ -957,6 +959,8 @@ function runBrowserAccessScenario(input: {
   readonly settingsUnreadable?: boolean;
   readonly mcpServers?: ServerSettingsType["mcpServers"];
   readonly projectMcpServers?: McpServerProjectOverrides;
+  readonly worktreePath?: string;
+  readonly managedPolicy?: ManagedPolicySummary;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -991,6 +995,7 @@ function runBrowserAccessScenario(input: {
               threadId,
               now,
               projectId,
+              ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
               ...(input.delegatedBy === undefined ? {} : { delegatedBy: input.delegatedBy }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
             }),
@@ -1010,27 +1015,30 @@ function runBrowserAccessScenario(input: {
           serverSettingsLayer: (input.settingsUnreadable === true
             ? unreadableSettings
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
-            ServerSettings.layerTest({
-              enableAgentBrowserAccess: input.enableAgentBrowserAccess,
-              ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
-              ...(input.enableAgentDeviceAccess === undefined
-                ? {}
-                : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
-              ...(input.enableDeviceSupport === undefined
-                ? {}
-                : { enableDeviceSupport: input.enableDeviceSupport }),
-              projectSettingsOverrides: {
-                [projectId]: {
-                  enableAgentBrowserAccess: input.projectOverride,
-                  ...(input.deviceOverride === undefined
-                    ? {}
-                    : { enableAgentDeviceAccess: input.deviceOverride }),
-                  ...(input.projectMcpServers === undefined
-                    ? {}
-                    : { mcpServers: input.projectMcpServers }),
+            ServerSettings.layerTest(
+              {
+                enableAgentBrowserAccess: input.enableAgentBrowserAccess,
+                ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+                ...(input.enableAgentDeviceAccess === undefined
+                  ? {}
+                  : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
+                ...(input.enableDeviceSupport === undefined
+                  ? {}
+                  : { enableDeviceSupport: input.enableDeviceSupport }),
+                projectSettingsOverrides: {
+                  [projectId]: {
+                    enableAgentBrowserAccess: input.projectOverride,
+                    ...(input.deviceOverride === undefined
+                      ? {}
+                      : { enableAgentDeviceAccess: input.deviceOverride }),
+                    ...(input.projectMcpServers === undefined
+                      ? {}
+                      : { mcpServers: input.projectMcpServers }),
+                  },
                 },
               },
-            }),
+              input.managedPolicy,
+            ),
           ),
         }),
       ),
@@ -2614,6 +2622,75 @@ it.effect(
         },
       ]);
     }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 connects a worktree thread to its local Executor without expanding its password",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const worktree = yield* fs.makeTempDirectoryScoped({ prefix: "psm-worktree-executor-" });
+      const executorDir = `${worktree}/.local/executor`;
+      yield* fs.makeDirectory(executorDir, { recursive: true });
+      yield* fs.writeFileString(
+        `${executorDir}/server.json`,
+        JSON.stringify({
+          url: "http://127.0.0.1:43210",
+          password: "pw-${SECRET_TOKEN}",
+          pid: process.pid,
+        }),
+      );
+      yield* fs.chmod(`${executorDir}/server.json`, 0o600);
+      const hostExecutor = {
+        executor: {
+          enabled: true,
+          transport: {
+            type: "http" as const,
+            url: "https://executor-next.example/mcp",
+            headers: [{ name: "Authorization", value: "Bearer host-token", sensitive: true }],
+          },
+        },
+      };
+
+      const captured = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        worktreePath: worktree,
+        mcpServers: hostExecutor,
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, { SECRET_TOKEN: "leaked" }),
+        Effect.provideService(HostProcess.Platform, "win32"),
+      );
+      assert.deepEqual(captured?.tools?.servers, [
+        {
+          name: "executor",
+          transport: {
+            type: "http",
+            url: "http://127.0.0.1:43210/mcp",
+            headers: [
+              { name: "Authorization", value: "Bearer pw-${SECRET_TOKEN}", sensitive: true },
+            ],
+          },
+        },
+      ]);
+
+      const locked = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        worktreePath: worktree,
+        mcpServers: hostExecutor,
+        managedPolicy: {
+          organization: "Plana",
+          lockedSettings: ["mcpServers.executor"],
+        },
+      });
+      assert.deepEqual(locked?.tools?.servers, [
+        {
+          name: "executor",
+          transport: hostExecutor.executor.transport,
+        },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("ProviderSessionManagerV2 revokes MCP credentials when release persistence fails", () =>

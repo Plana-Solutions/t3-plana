@@ -105,9 +105,7 @@ export function compatibleRuntimeModeForChoices(
 ): RuntimeMode {
   return choices.some((choice) => choice.mode === runtimeMode)
     ? runtimeMode
-    : choices.some((choice) => choice.mode === "approval-required")
-      ? "approval-required"
-      : runtimeMode;
+    : (choices[0]?.mode ?? runtimeMode);
 }
 
 export { selectableProviderOptionChoices as selectableChoices } from "@t3tools/client-runtime/model-traits";

@@ -1105,7 +1105,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   it.effect("a kept secret is dropped when the address it is sent to changes", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
-      const openClaw = ProviderInstanceId.make("openclaw");
       const openCode = ProviderInstanceId.make("opencode");
       const hub = UsageLimitSourceId.make("hub");
       const router = ProviderInstanceId.make("openrouter");
@@ -1120,10 +1119,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         readonly secret: SettingsSecretValue;
       }) => ({
         providerInstances: {
-          [openClaw]: {
-            driver: ProviderDriverKind.make("openclaw"),
-            config: { gatewayUrl: input.serverUrl.replace(/^http/i, "ws"), token: input.secret },
-          },
           [openCode]: {
             driver: ProviderDriverKind.make("opencode"),
             config: { serverUrl: input.serverUrl, serverPassword: input.secret },
@@ -1157,13 +1152,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         baseUrl: "https://elsewhere.test/v1",
       };
       const secrets = (settings: ServerSettings) => [
-        (settings.providerInstances[openClaw]?.config as { token?: unknown } | undefined)?.token,
         (settings.providerInstances[openCode]?.config as { serverPassword?: unknown } | undefined)
           ?.serverPassword,
         settings.usageLimitSources[hub]?.managementKey,
         settings.textGenerators[router]?.apiKey,
       ];
-      const kept = (secret: SettingsSecretValue) => [secret, secret, secret, secret];
+      const kept = (secret: SettingsSecretValue) => [secret, secret, secret];
       yield* decodeServerSettingsPatch({
         secretProviders: {
           personal: { kind: "one_password", label: "Personal", config: { account: "my" } },

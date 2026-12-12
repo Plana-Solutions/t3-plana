@@ -222,10 +222,6 @@ export function upsertProviderWorkspaceSnapshot(
 }
 
 const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean => {
-  if (provider.driver === ProviderDriverKind.make("openclaw")) {
-    // Only a transient discovery failure can reuse a previous Gateway catalog.
-    return provider.enabled && provider.auth.status === "unknown" && provider.status !== "ready";
-  }
   if (provider.driver === ProviderDriverKind.make("pi")) {
     // Pi auth becomes known only after inventory discovery: empty means unauthenticated; failed/interactive discovery preserves unknown auth and cached models.
     return !(

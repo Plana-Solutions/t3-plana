@@ -1700,6 +1700,9 @@ importers:
       '@better-auth/infra':
         specifier: 0.4.31
         version: 0.4.31(4b303b568b9ab1fb02cd147a744b7dfe)
+      '@distilled.cloud/aws4signer':
+        specifier: file:../../packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
@@ -1718,6 +1721,9 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+      oauth4webapi:
+        specifier: 3.8.8
+        version: 3.8.8
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261117.1

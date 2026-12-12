@@ -98,6 +98,13 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   the sidebar row layout, take the policy's defaults; a layout the user arranged stays.
   `apps/web/src/managedClientSettings.logic.test.ts` ("presets a policy's sidebar row layout over
   a decoded, untouched layout").
+- **Private company assignments never enter editable policies.** D1 reserves each connection
+  across organizations. A stale workflow cannot replace a newer runtime, and file grants check
+  current membership before reading the private parent. `infra/plana/src/orgPolicyObject.test.ts`
+  and `infra/plana/src/service.test.ts`.
+- **Provisioning never sends an owner invitation.** The stage and organization identity must match.
+  A pending owner's link is sent again only on explicit resend. `infra/plana/scripts/auth-setup.test.ts`
+  and `infra/plana/src/auth/planaAuth.test.ts`.
 - **A new organization starts from Plana's policy.** The first read of an organization's policy
   creates it from the starting policy (Plana's hidden surfaces, locked `defaultTheme: "plana"`,
   `limits.providers.allowedDrivers: ["claudeAgent"]`, and client defaults including the row layout),

@@ -109,6 +109,7 @@ export function applyPlanaReadOverlay(
     }
     settings[path] = { value, locked: true };
   }
+  settings.mcpGatewayEnabled = { value: true, locked: true };
   lock("mcpServers", "executor", {
     enabled: true,
     transport: { type: "http", url: options.executor.url, headers: [], alwaysLoad: true },

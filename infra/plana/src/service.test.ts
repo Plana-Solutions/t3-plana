@@ -812,6 +812,7 @@ it("applyPlanaReadOverlay injects the shared plana theme and locked Executor MCP
     executor: { url: "https://executor.example/mcp?connection=acme" },
   });
   assert.isTrue((overlaid.themes ?? []).some((theme) => theme.id === "plana"));
+  assert.deepEqual(overlaid.settings?.mcpGatewayEnabled, { value: true, locked: true });
   assert.deepEqual(overlaid.settings?.["mcpAppPages.server"], {
     value: "executor",
     locked: true,

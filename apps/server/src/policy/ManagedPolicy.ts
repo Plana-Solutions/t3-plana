@@ -60,6 +60,8 @@ export interface ManagedPolicySnapshot {
 }
 
 export interface LoadedPolicySource {
+  /** Commit the source cache only once the snapshot is enforceable. */
+  readonly accept?: () => void;
   readonly path: string;
   readonly document: ManagedPolicyDocument | undefined;
 }
@@ -348,6 +350,7 @@ export const layerFromSource = Layer.effect(
     const initial = yield* snapshotFromDocument(initialRead.path, initialRead.document).pipe(
       Effect.provideService(HostProcess.Platform, platform),
     );
+    initialRead.accept?.();
     if (initial.summary !== undefined) {
       yield* Effect.logInfo("Managed policy applies.", {
         path: initial.path,
@@ -412,7 +415,7 @@ export const layerFromSource = Layer.effect(
     };
     const reload = reloadLock.withPermits(1)(
       Effect.gen(function* () {
-        const { path, document } = yield* source.read;
+        const { path, document, accept } = yield* source.read;
         const incomingBootOnlyLimits = extractBootOnlyLimits(document?.limits);
         const incomingBootLimitsSignature = encodeUnknownJson(incomingBootOnlyLimits);
         const bootLimitsChanged = incomingBootLimitsSignature !== startupBootLimitsSignature;
@@ -426,6 +429,7 @@ export const layerFromSource = Layer.effect(
         const next = yield* snapshotFromDocument(path, withStartupBootOnlyLimits(document)).pipe(
           Effect.provideService(HostProcess.Platform, platform),
         );
+        accept?.();
         const nextSignature = snapshotSignature(next);
         if (nextSignature === currentSignature) return currentSnapshot;
         currentSnapshot = next;

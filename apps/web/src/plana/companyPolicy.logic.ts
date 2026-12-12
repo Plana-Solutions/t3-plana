@@ -1,10 +1,9 @@
-import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
+import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import {
   ClientSettingsSchema,
   EnvironmentTheme,
   ManagedPolicyDocument,
-  ProviderDriverKind,
+  type ProviderDriverKind,
   ServerSettings,
   type AuditLogEntry,
   type ManagedPolicyLimits,
@@ -12,10 +11,6 @@ import {
   type ManagedPolicyUi,
   type ManagedProviderInstance,
 } from "@t3tools/contracts";
-import {
-  validateManagedClientSettings,
-  validateManagedServerSettings,
-} from "@t3tools/shared/managedPolicySettings";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
@@ -258,57 +253,10 @@ const decodeDocumentStrictExit = Schema.decodeUnknownExit(ManagedPolicyDocument,
   onExcessProperty: "error",
 });
 
-const PINNED_CONFIG_FIELDS = [
-  "binaryPath",
-  "launchArgs",
-  "authMethod",
-  "gcpProject",
-  "gcpLocation",
-] as const;
-
-function providerLimitsProblem(
-  providers: NonNullable<ManagedPolicyDocument["limits"]>["providers"],
-): string | undefined {
-  if (providers === undefined) return undefined;
-  for (const driver of providers.allowedDrivers ?? []) {
-    if (driver !== "grok" && providerClients.get(driver) === undefined) {
-      return `"${driver}" in allowedDrivers is not a known provider`;
-    }
-  }
-  for (const [rawDriver, pin] of Object.entries(providers.instances ?? {})) {
-    if (rawDriver === "grok") continue;
-    const driver = ProviderDriverKind.make(rawDriver);
-    const client = providerClients.get(driver);
-    if (client === undefined) {
-      return `"${driver}" in instances is not a known provider`;
-    }
-    const unsupported = PINNED_CONFIG_FIELDS.find(
-      (field) => pin[field] !== undefined && !(field in client.settingsSchema.fields),
-    );
-    if (unsupported !== undefined) {
-      return `the ${client.label} provider has no ${unsupported} setting`;
-    }
-    // Check case-insensitively so policies remain valid on Windows hosts as well as POSIX.
-    const names = (pin.environment ?? []).map((variable) => variable.name.toUpperCase());
-    if (new Set(names).size !== names.length) {
-      return `instances.${driver}.environment repeats a variable`;
-    }
-  }
-  return undefined;
-}
-
 /** Why the policy service would refuse `document`, checked with the same validators. */
 export function policyDocumentProblem(document: ManagedPolicyDocument): string | undefined {
   if (Exit.isFailure(decodeDocumentStrictExit(document))) {
     return m(msg("The policy has a value that is not valid."));
   }
-  const server = validateManagedServerSettings(
-    document.settings ?? {},
-    document.limits?.maxRuntimeMode,
-    { hasCredential: settingsHoldCredential },
-  );
-  if (server._tag === "Invalid") return server.reason;
-  const client = validateManagedClientSettings(document.clientSettings ?? {});
-  if (client._tag === "Invalid") return client.reason;
-  return providerLimitsProblem(document.limits?.providers);
+  return orgPolicyProblem(document);
 }

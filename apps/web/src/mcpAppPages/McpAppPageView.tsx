@@ -1,9 +1,11 @@
+import { pageAppId } from "@t3tools/shared/mcpApp";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type McpAppPagesState,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import * as Equal from "effect/Equal";
 import { T, useGT, Var } from "gt-react";
 import { MessageSquareIcon, RefreshCwIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -21,18 +23,11 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { STARTING_LOOK } from "../plana/startingLook";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
-import {
-  frameKey,
-  keepAliveKeys,
-  nextFramePool,
-  pageAppId,
-  poolKey,
-  type PooledPageFrame,
-} from "./framePool";
+import { frameKey, keepAliveKeys, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
 import { MCP_APP_HOST_CONTROLS_CSS } from "./hostControls";
 import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { PageMessageDialog } from "./PageMessageDialog";
-import { encodeMcpAppPageOpenKey, mcpAppPages, mcpAppPagesConnectionKey } from "./state";
+import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 import { usePageHandlers } from "./usePageHandlers";
 
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
@@ -144,9 +139,7 @@ export function McpAppPageView(props: {
         );
   const pool = useAtomValue(mcpAppPages.framePool);
   const targetKey = connection === null ? null : poolKey({ environmentId, connection, pageTool });
-  const reloadGen = useAtomValue(mcpAppPages.reloadGeneration(targetKey ?? ""));
-  const refreshGen = useAtomValue(mcpAppPages.refreshGeneration(targetKey ?? ""));
-  const combinedGeneration = reloadGen + refreshGen;
+  const refreshGeneration = useAtomValue(mcpAppPages.refreshGeneration(targetKey ?? ""));
   const pooled = pool.find((entry) => poolKey(entry) === targetKey);
   // While the listing loads or the server cannot be reached, an open page keeps working.
   const listingDown = state === null || state._tag === "unreachable";
@@ -161,43 +154,25 @@ export function McpAppPageView(props: {
   useAtomValue(mcpAppPages.activePageTracker(wantKey ?? ""));
   const openArguments =
     row === null ? (props.args ?? {}) : row === undefined ? undefined : row.arguments;
-  const openArgumentsJson = openArguments === undefined ? null : JSON.stringify(openArguments);
   const active = want === undefined ? undefined : pooled;
-  const activeArgumentsJson =
-    active === undefined ? null : JSON.stringify(active.toolCall.arguments ?? {});
   const activeMatches =
     active !== undefined &&
     active.rowId === rowId &&
-    (active.refreshGeneration ?? 0) === combinedGeneration &&
-    (openArgumentsJson === null || activeArgumentsJson === openArgumentsJson);
-  const openKey =
-    want !== undefined && openArguments !== undefined && !activeMatches
-      ? encodeMcpAppPageOpenKey({
-          environmentId: want.environmentId,
-          connection: want.connection,
-          pageTool: want.pageTool,
-          rowId: want.rowId,
-          arguments: openArguments,
-          reloadGeneration: combinedGeneration,
-        })
-      : null;
+    (active.refreshGeneration ?? 0) === refreshGeneration &&
+    (openArguments === undefined || Equal.equals(active.toolCall.arguments ?? {}, openArguments));
   const openResult = useAtomValue(
-    openKey === null ? mcpAppPages.idleOpenResultAtom : mcpAppPages.openedPage(openKey),
+    want !== undefined && openArguments !== undefined && !activeMatches
+      ? mcpAppPages.openedPage({ ...want, arguments: openArguments, refreshGeneration })
+      : mcpAppPages.idleOpenResultAtom,
   );
-  const cachedReadyFrame =
-    openKey !== null && openResult._tag === "Success" && openResult.value._tag === "Ready"
-      ? openResult.value.frame
-      : undefined;
-  const displayActive = activeMatches ? active : (cachedReadyFrame ?? active);
+  const outcome = openResult._tag === "Success" ? openResult.value : null;
+  const displayActive = outcome?._tag === "Ready" ? outcome.frame : active;
   const visiblePool = nextFramePool(
     pool,
     displayActive,
     keepAliveKeys({ environmentId, connection, state, hidden, pool }),
   );
-  const failureMessage =
-    openKey !== null && openResult._tag === "Success" && openResult.value._tag === "Failed"
-      ? openResult.value.message
-      : null;
+  const failureMessage = outcome?._tag === "Failed" ? outcome.message : null;
 
   const reopen = () => {
     mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { catalog: true });
@@ -298,7 +273,9 @@ export function McpAppPageView(props: {
             >
               <PooledPage
                 actions={
-                  visible && canOperate && (activeMatches || cachedReadyFrame) ? actions : null
+                  visible && canOperate && (activeMatches || outcome?._tag === "Ready")
+                    ? actions
+                    : null
                 }
                 entry={entry}
                 active={visible}

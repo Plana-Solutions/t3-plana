@@ -34,11 +34,6 @@ export interface RemotePolicySourceOptions {
   readonly bootRetryDelay?: Duration.Input | undefined;
 }
 
-export interface RemotePolicyReadResult {
-  readonly path: string;
-  readonly document: ManagedPolicyDocument | undefined;
-}
-
 type FetchOutcome =
   | { readonly _tag: "Loaded"; readonly document: ManagedPolicyDocument; readonly etag?: string }
   | { readonly _tag: "NotModified" }
@@ -60,6 +55,7 @@ const PersistedPolicyCacheSchema = Schema.fromJsonString(
     document: ManagedPolicyDocument,
   }),
 );
+type CacheEntry = typeof PersistedPolicyCacheSchema.Type;
 const decodePersistedCacheExit = Schema.decodeUnknownExit(PersistedPolicyCacheSchema);
 const encodePersistedCacheSync = Schema.encodeSync(PersistedPolicyCacheSchema);
 
@@ -75,7 +71,7 @@ export const isAllowedRemotePolicyUrl = (rawUrl: string): boolean => {
 function readPersistedCache(
   cachePath: string | undefined,
   expectedUrl: string,
-): { readonly etag?: string; readonly document: ManagedPolicyDocument } | undefined {
+): CacheEntry | undefined {
   if (cachePath === undefined) return undefined;
   try {
     if (!NodeFS.existsSync(cachePath)) return undefined;
@@ -88,20 +84,12 @@ function readPersistedCache(
   }
 }
 
-function writePersistedCache(
-  cachePath: string | undefined,
-  entry: { readonly url: string; readonly etag?: string; readonly document: ManagedPolicyDocument },
-): void {
+function writePersistedCache(cachePath: string | undefined, entry: CacheEntry): void {
   if (cachePath === undefined) return;
   try {
     NodeFS.mkdirSync(NodePath.dirname(cachePath), { recursive: true, mode: 0o700 });
     const tmpPath = `${cachePath}.tmp.${process.pid}`;
-    const payload = encodePersistedCacheSync({
-      url: entry.url,
-      ...(entry.etag === undefined ? {} : { etag: entry.etag }),
-      document: entry.document,
-    });
-    NodeFS.writeFileSync(tmpPath, payload, { mode: 0o600 });
+    NodeFS.writeFileSync(tmpPath, encodePersistedCacheSync(entry), { mode: 0o600 });
     NodeFS.renameSync(tmpPath, cachePath);
   } catch {
     // Cache persistence is best-effort; never fail a live policy load because of disk IO.
@@ -112,9 +100,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
   options: RemotePolicySourceOptions,
 ) {
   const client = yield* HttpClient.HttpClient;
-  let cachedEtag: string | undefined;
-  let cachedDocument: ManagedPolicyDocument | undefined;
-  let hasValidatedCache = false;
+  let cache: CacheEntry | undefined;
   let hasCompletedInitialRead = false;
   const pollInterval = Duration.fromInputUnsafe(options.pollInterval ?? Duration.seconds(30));
   const bootRetries = options.bootRetries ?? 3;
@@ -139,8 +125,8 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         req = HttpClientRequest.setHeader(req, name, value);
       }
     }
-    if (hasValidatedCache && cachedEtag) {
-      req = HttpClientRequest.setHeader(req, "if-none-match", cachedEtag);
+    if (cache?.etag) {
+      req = HttpClientRequest.setHeader(req, "if-none-match", cache.etag);
     }
     const attempt = yield* client
       .execute(req)
@@ -215,72 +201,51 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         )
       : yield* fetchOnce;
 
+    const path = options.url;
     switch (outcome._tag) {
       case "Loaded": {
-        cachedEtag = outcome.etag;
-        cachedDocument = outcome.document;
-        hasValidatedCache = true;
-        hasCompletedInitialRead = true;
-        writePersistedCache(options.cachePath, {
-          url: options.url,
-          ...(outcome.etag === undefined ? {} : { etag: outcome.etag }),
-          document: outcome.document,
-        });
-        return { path: options.url, document: outcome.document } satisfies RemotePolicyReadResult;
+        const { document, etag } = outcome;
+        return {
+          path,
+          document,
+          accept: () => {
+            cache = { url: path, document, ...(etag === undefined ? {} : { etag }) };
+            hasCompletedInitialRead = true;
+            writePersistedCache(options.cachePath, cache);
+          },
+        };
       }
-      case "NotModified": {
-        if (!hasValidatedCache || cachedDocument === undefined) {
+      case "NotModified":
+        if (!cache) {
           return yield* new ManagedPolicyFileError({
-            path: options.url,
+            path,
             reason: "HTTP 304 received without a previously validated policy",
           });
         }
+        return { path, document: cache.document };
+      case "Deferred":
+        return { path, document: cache?.document };
+      case "NoPolicy":
+        // Never drop live locks on a transient 404.
+        if (cache) return yield* new ManagedPolicyFileError({ path, reason: "HTTP 404" });
         hasCompletedInitialRead = true;
-        return { path: options.url, document: cachedDocument } satisfies RemotePolicyReadResult;
-      }
-      case "Deferred": {
-        return {
-          path: options.url,
-          document: cachedDocument,
-        } satisfies RemotePolicyReadResult;
-      }
-      case "NoPolicy": {
-        // After a valid policy has been loaded, treat mid-run 404 as unavailable so active
-        // locks/pins are never dropped live.
-        if (hasValidatedCache) {
-          return yield* new ManagedPolicyFileError({ path: options.url, reason: "HTTP 404" });
-        }
-        hasCompletedInitialRead = true;
-        return { path: options.url, document: undefined } satisfies RemotePolicyReadResult;
-      }
+        return { path, document: undefined };
       case "Unreachable": {
-        if (hasValidatedCache) {
+        const persisted = cache ? undefined : readPersistedCache(options.cachePath, path);
+        if (!persisted) {
           return yield* new ManagedPolicyFileError({
-            path: options.url,
+            path,
             reason: outcome.reason,
             cause: outcome.cause,
           });
         }
-        const persisted = readPersistedCache(options.cachePath, options.url);
-        if (persisted !== undefined) {
-          yield* Effect.logWarning(
-            "Remote managed policy is unreachable at boot; falling back to persisted policy cache.",
-            { url: options.url, reason: outcome.reason },
-          );
-          cachedEtag = persisted.etag;
-          cachedDocument = persisted.document;
-          hasValidatedCache = true;
-          hasCompletedInitialRead = true;
-          return {
-            path: options.url,
-            document: persisted.document,
-          } satisfies RemotePolicyReadResult;
-        }
-        return yield* new ManagedPolicyFileError({
-          path: options.url,
-          reason: outcome.reason,
-          cause: outcome.cause,
-        });
+        yield* Effect.logWarning(
+          "Remote managed policy is unreachable at boot; falling back to persisted policy cache.",
+          { url: path, reason: outcome.reason },
+        );
+        cache = persisted;
+        hasCompletedInitialRead = true;
+        return { path, document: persisted.document };
       }
     }
   }).pipe(

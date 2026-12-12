@@ -1,5 +1,5 @@
 import type { EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
-import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import { pageAppId, type McpAppReference } from "@t3tools/shared/mcpApp";
 
 import type { McpAppToolCall } from "../components/chat/McpAppFrame";
 
@@ -20,12 +20,6 @@ export interface PooledPageFrame {
 }
 
 export type PageFrameKey = Pick<PooledPageFrame, "environmentId" | "connection" | "pageTool">;
-
-/** The app a page tool belongs to: its prefix before the first ".", Executor's slug. */
-export const pageAppId = (pageTool: string) => {
-  const dot = pageTool.indexOf(".");
-  return dot <= 0 ? pageTool : pageTool.slice(0, dot);
-};
 
 /** One live frame per page, per environment and pages server. */
 export const poolKey = (entry: PageFrameKey) =>

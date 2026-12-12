@@ -667,6 +667,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             providers: { allowedDrivers: [ProviderDriverKind.make("claudeAgent")] },
           },
         };
+        let rejectUpdate = false;
         const seedLayer = ManagedPolicy.layerFromSource.pipe(
           Layer.provide(
             Layer.effect(
@@ -682,7 +683,21 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(
             Layer.succeed(FetchHttpClient.Fetch, async () =>
-              Response.json(initialDoc, { headers: { etag: '"v1"' } }),
+              rejectUpdate
+                ? Response.json(
+                    {
+                      ...initialDoc,
+                      limits: {
+                        providers: {
+                          instances: {
+                            claudeAgent: { locked: true, authMethod: "agent-platform" },
+                          },
+                        },
+                      },
+                    },
+                    { headers: { etag: '"v2"' } },
+                  )
+                : Response.json(initialDoc, { headers: { etag: '"v1"' } }),
             ),
           ),
         );
@@ -690,6 +705,10 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           Effect.provide(seedLayer),
         );
         assert.strictEqual(seeded.summary?.limits?.maxRuntimeMode, "auto-accept-edits");
+
+        rejectUpdate = true;
+        const invalid = yield* Effect.flip(seeded.reload);
+        assert.include(invalid.reason, "no authMethod setting");
 
         // Subsequent boot during outage falls back to the persisted cache.
         const fallbackLayer = ManagedPolicy.layerFromSource.pipe(

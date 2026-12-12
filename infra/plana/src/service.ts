@@ -1,13 +1,9 @@
-import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
+import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import {
   ManagedPolicyDocument,
   type AuditLogEntry,
   type StoredOrgPolicy,
 } from "@t3tools/contracts";
-import {
-  validateManagedClientSettings,
-  validateManagedServerSettings,
-} from "@t3tools/shared/managedPolicySettings";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -117,18 +113,8 @@ const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolic
           }),
       ),
     );
-    const serverValidation = validateManagedServerSettings(
-      document.settings ?? {},
-      document.limits?.maxRuntimeMode,
-      { hasCredential: settingsHoldCredential },
-    );
-    if (serverValidation._tag === "Invalid") {
-      return yield* new PolicyValidationError({ message: serverValidation.reason });
-    }
-    const clientValidation = validateManagedClientSettings(document.clientSettings ?? {});
-    if (clientValidation._tag === "Invalid") {
-      return yield* new PolicyValidationError({ message: clientValidation.reason });
-    }
+    const problem = orgPolicyProblem(document);
+    if (problem !== undefined) return yield* new PolicyValidationError({ message: problem });
     return document;
   },
 );

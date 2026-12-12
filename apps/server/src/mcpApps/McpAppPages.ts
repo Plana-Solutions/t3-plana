@@ -19,7 +19,7 @@ import {
   unfinishedExecutorCall,
 } from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { mcpAppToolResourceUri } from "@t3tools/shared/mcpApp";
+import { mcpAppToolResourceUri, pageAppId } from "@t3tools/shared/mcpApp";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -128,13 +128,6 @@ const CONNECT_TIMEOUT = "30 seconds";
 const REQUEST_TIMEOUT = "30 seconds";
 const TOOLS_CACHE_TTL_MS = 60_000;
 
-/** Executor's app slug: the tool-name prefix before the first ".". */
-const appIdOf = (toolName: string) => {
-  const dot = toolName.indexOf(".");
-  return dot <= 0 ? toolName : toolName.slice(0, dot);
-};
-const rowsToolOf = (appId: string) => `${appId}.list_items`;
-
 const shortHash = (value: string) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 12);
 
@@ -210,54 +203,55 @@ const ListItem = Schema.Struct({
 const decodeListItems = Schema.decodeUnknownOption(ListItems);
 const decodeListItem = Schema.decodeUnknownOption(ListItem);
 
-function pagesFromTools(input: {
-  readonly tools: ReadonlyArray<McpSchema.Tool>;
-  readonly rowsByApp: ReadonlyMap<string, unknown>;
-  readonly hidden: ReadonlySet<string>;
-}): ReadonlyArray<McpAppPagesApp> {
+function pageCatalog(tools: ReadonlyArray<McpSchema.Tool>, hidden: ReadonlySet<string>) {
   const apps = new Map<
     string,
-    { pages: Array<McpAppPagesApp["pages"][number]>; projectTools: Array<string> }
+    {
+      id: string;
+      pages: Array<McpAppPagesApp["pages"][number]>;
+      projectTool?: string;
+    }
   >();
-  for (const tool of input.tools) {
+  const rowTools = new Map<string, McpSchema.Tool>();
+  for (const tool of tools) {
+    const id = pageAppId(tool.name);
+    if (tool.name === `${id}.list_items` && !hidden.has(id) && !rowTools.has(id)) {
+      rowTools.set(id, tool);
+    }
     const resourceUri = pageUriOf(tool);
     if (resourceUri === undefined) continue;
-    const appId = appIdOf(tool.name);
-    const app = apps.get(appId) ?? { pages: [], projectTools: [] };
-    if (acceptsProject(tool.inputSchema)) app.projectTools.push(tool.name);
+    let app = apps.get(id);
+    if (!app) {
+      app = { id, pages: [] };
+      apps.set(id, app);
+    }
+    if (
+      !hidden.has(id) &&
+      (!app.projectTool || tool.name < app.projectTool) &&
+      acceptsProject(tool.inputSchema)
+    ) {
+      app.projectTool = tool.name;
+    }
     app.pages.push({
       pageTool: tool.name,
       title: toolTitle(tool),
       resourceUri,
       sidebar: requiresNothing(tool.inputSchema),
     });
-    apps.set(appId, app);
   }
-  return [...apps].map(([id, { pages, projectTools }]) => {
-    const hidden = input.hidden.has(id);
-    // Sorted, so the choice does not depend on the order Executor lists tools in.
-    const projectTool = hidden ? undefined : projectTools.toSorted()[0];
-    const pageTools = new Set(pages.map((page) => page.pageTool));
-    const listed = Option.getOrUndefined(decodeListItems(input.rowsByApp.get(id)))?.items ?? [];
-    const rows = hidden
-      ? []
-      : listed.flatMap((raw): ReadonlyArray<McpAppPageRow> => {
-          const row = Option.getOrUndefined(decodeListItem(raw));
-          if (row === undefined) return [];
-          // An app names its own tools without the slug Executor gave it at install.
-          const pageTool = `${id}.${row.tool}`;
-          if (!pageTools.has(pageTool)) return [];
-          return [
-            {
-              id: row.id,
-              title: row.title,
-              ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
-              pageTool,
-              arguments: row.arguments,
-            },
-          ];
-        });
-    return { id, pages, ...(projectTool === undefined ? {} : { projectTool }), rows };
+  return { apps: [...apps.values()], rowTools };
+}
+
+function pageRows(app: Pick<McpAppPagesApp, "id" | "pages">, content: unknown) {
+  const listed = Option.getOrUndefined(decodeListItems(content));
+  if (!listed) return [];
+  const pageTools = new Set(app.pages.map((page) => page.pageTool));
+  return listed.items.flatMap((raw): ReadonlyArray<McpAppPageRow> => {
+    const row = Option.getOrUndefined(decodeListItem(raw));
+    if (!row) return [];
+    const { tool, ...item } = row;
+    const pageTool = `${app.id}.${tool}`;
+    return pageTools.has(pageTool) ? [{ ...item, pageTool }] : [];
   });
 }
 
@@ -617,33 +611,6 @@ const make = Effect.gen(function* () {
       connection.client.callTool({ tool, arguments: args }, { timeout: REQUEST_TIMEOUT }),
     );
 
-  const rowsOf = Effect.fn("McpAppPages.rows")(function* (
-    server: PagesServer,
-    rowTools: ReadonlyArray<McpSchema.Tool>,
-  ) {
-    const entries = yield* Effect.forEach(
-      rowTools,
-      (tool): Effect.Effect<ReadonlyArray<readonly [string, unknown]>> => {
-        const appId = appIdOf(tool.name);
-        // One app that never answers must not hold up the whole list.
-        return withConnection(server, (connection) =>
-          connection.client.callTool({ tool, arguments: {} }, { timeout: REQUEST_TIMEOUT }),
-        ).pipe(
-          Effect.map((result) =>
-            result.isError === true ? [] : [[appId, result.structuredContent] as const],
-          ),
-          Effect.catch((cause) =>
-            Effect.logWarning("An app's rows could not be listed.", { appId, cause }).pipe(
-              Effect.as([]),
-            ),
-          ),
-        );
-      },
-      { concurrency: 4 },
-    );
-    return new Map<string, unknown>(entries.flat());
-  });
-
   const list: McpAppPages["Service"]["list"] = Effect.fn("McpAppPages.list")(function* (
     input: McpAppListPagesInput = {},
   ) {
@@ -658,27 +625,38 @@ const make = Effect.gen(function* () {
         : listTools(connection),
     ).pipe(
       Effect.flatMap((tools) => {
-        const pageApps = new Set(
-          tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
-        );
-        const rowTools = [...pageApps].flatMap((id) => {
-          if (server.hidden.has(id)) return [];
-          const tool = tools.find((candidate) => candidate.name === rowsToolOf(id));
-          return tool ? [tool] : [];
-        });
-        const selected = requested
-          ? rowTools.filter((tool) => requested.has(appIdOf(tool.name)))
-          : rowTools;
-        return rowsOf(server, selected).pipe(
-          Effect.map((rowsByApp): McpAppPagesState => ({
+        const { apps, rowTools } = pageCatalog(tools, server.hidden);
+        return Effect.forEach(
+          apps,
+          (app) => {
+            const tool = rowTools.get(app.id);
+            if (!tool || (requested && !requested.has(app.id))) {
+              return Effect.succeed({ ...app, rows: [] });
+            }
+            return callTool(server, tool, {}).pipe(
+              Effect.map((result) => ({
+                ...app,
+                rows: result.isError ? [] : pageRows(app, result.structuredContent),
+              })),
+              Effect.catch((cause) =>
+                Effect.logWarning("An app's rows could not be listed.", {
+                  appId: app.id,
+                  cause,
+                }).pipe(Effect.as({ ...app, rows: [] })),
+              ),
+            );
+          },
+          { concurrency: 4 },
+        ).pipe(
+          Effect.map((listed): McpAppPagesState => ({
             _tag: "ready",
             server: server.name,
-            apps: pagesFromTools({ tools, rowsByApp, hidden: server.hidden }),
+            apps: listed,
             ...(requested
               ? {
-                  rowApps: rowTools
-                    .map((tool) => appIdOf(tool.name))
-                    .filter((id) => !requested.has(id)),
+                  rowApps: apps
+                    .map(({ id }) => id)
+                    .filter((id) => rowTools.has(id) && !requested.has(id)),
                 }
               : {}),
           })),
@@ -705,7 +683,7 @@ const make = Effect.gen(function* () {
   ) {
     const server = yield* currentServer;
     if (server === undefined) return yield* fail("pages-off");
-    const appId = appIdOf(pageTool);
+    const appId = pageAppId(pageTool);
     if (server.hidden.has(appId)) return yield* fail("app-hidden");
     const { tool, tools } = yield* findTool(server, pageTool, fresh);
     const resourceUri = tool === undefined ? undefined : pageUriOf(tool);
@@ -743,7 +721,7 @@ const make = Effect.gen(function* () {
     function* (pageTool) {
       const { server, appId, tools, resourceUri } = yield* resolvePage(pageTool);
       const namespaced = pageTool.indexOf(".") > 0;
-      const inApp = (name: string) => !namespaced || appIdOf(name) === appId;
+      const inApp = (name: string) => !namespaced || pageAppId(name) === appId;
       const appPageUris = new Set(
         tools.flatMap((tool) => {
           const uri = inApp(tool.name) ? mcpAppToolResourceUri(tool._meta) : undefined;

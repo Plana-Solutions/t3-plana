@@ -1,3 +1,4 @@
+import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId, type AuditLogEntry, type StoredOrgPolicy } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
@@ -396,6 +397,22 @@ it.effect(
         },
       });
       assert.equal(unmanageableServerSetting.status, 400);
+
+      const unsupportedPin = yield* runRequest({
+        method: "PUT",
+        url: "/v1/orgs/acme/policy",
+        headers: { authorization: "Bearer acme-admin-jwt" },
+        body: {
+          schemaVersion: 1,
+          organization: "Acme",
+          limits: {
+            providers: {
+              instances: { claudeAgent: { locked: true, authMethod: "agent-platform" } },
+            },
+          },
+        },
+      });
+      assert.equal(unsupportedPin.status, 400);
 
       // Sandboxes reject a policy holding a credential, so the service must too.
       const credentialSetting = yield* runRequest({
@@ -800,6 +817,30 @@ it("applyPlanaReadOverlay injects the shared plana theme and locked Executor MCP
     },
     locked: true,
   });
+});
+
+it("locks Executor without overriding the organization’s app visibility policy", () => {
+  for (const locked of [true, false]) {
+    const policy = applyPlanaReadOverlay(
+      {
+        ...STARTING_ORG_POLICY,
+        settings: {
+          mcpServers: { value: {}, locked },
+          mcpAppPages: { value: { server: "", hidden: ["notes"] }, locked },
+        },
+      },
+      { executor: { url: "https://executor.example/mcp" } },
+    );
+    assert.isUndefined(orgPolicyProblem(policy));
+    const settings = policy.settings!;
+    if (locked) {
+      assert.deepEqual(settings.mcpAppPages?.value, { server: "executor", hidden: ["notes"] });
+      assert.property(settings.mcpServers?.value, "executor");
+    } else {
+      assert.deepEqual(settings["mcpAppPages.hidden"], { value: ["notes"], locked: false });
+      assert.isTrue(settings["mcpServers.executor"]?.locked);
+    }
+  }
 });
 
 it.effect("each organization's sandboxes get only their own scoped Executor connection", () =>

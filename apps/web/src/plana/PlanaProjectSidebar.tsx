@@ -14,7 +14,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { deepEqual, Link, useMatchRoute, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, useMatchRoute, useRouter } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -29,7 +29,7 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import { Fragment, useState, type ComponentProps, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 
 import {
   Dialog,
@@ -55,7 +55,12 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
-import { ManageAppsButton, McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
+import {
+  AppPagesMenu,
+  useAppPageLink,
+  ManageAppsButton,
+  McpAppPagesSidebarGroup,
+} from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
@@ -227,34 +232,16 @@ function PageRow(props: {
   readonly detail?: string | undefined;
   readonly onClick?: () => void;
 }) {
-  const matchRoute = useMatchRoute();
-  const { args: openArgs, row: openRow } = useSearch({ strict: false });
-  const canOpenPages = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
-  const isActive =
-    (openRow ?? null) === null &&
-    matchRoute({
-      to: "/$environmentId/pages/$pageTool",
-      params: { environmentId: props.environmentId, pageTool: props.pageTool },
-    }) !== false &&
-    deepEqual(openArgs ?? {}, props.args ?? {});
+  const link = useAppPageLink(props.environmentId);
   return (
     <SidebarMenuItem className={props.action ? "flex items-center" : undefined}>
       <SidebarMenuButton
         size="sm"
-        disabled={!canOpenPages}
-        isActive={isActive}
-        {...(canOpenPages
-          ? {
-              render: (
-                <Link
-                  to="/$environmentId/pages/$pageTool"
-                  params={{ environmentId: props.environmentId, pageTool: props.pageTool }}
-                  search={props.args === undefined ? {} : { args: props.args }}
-                  onClick={props.onClick}
-                />
-              ),
-            }
-          : {})}
+        {...link(
+          props.pageTool,
+          props.onClick,
+          props.args === undefined ? {} : { args: props.args },
+        )}
       >
         {props.icon}
         <span className="min-w-0 flex-1 truncate">{props.label}</span>
@@ -361,13 +348,6 @@ function AppsSection(props: {
   readonly onNavigate: () => void;
 }) {
   const { environmentId } = props.target;
-  const matchRoute = useMatchRoute();
-  const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const openRow = useSearch({ strict: false }).row ?? null;
-  const isRowOpen = (pageTool: string, rowId: string) =>
-    openRow === rowId &&
-    matchRoute({ to: "/$environmentId/pages/$pageTool", params: { environmentId, pageTool } }) !==
-      false;
   return (
     <SidebarGroup>
       <SectionLabel
@@ -382,53 +362,12 @@ function AppsSection(props: {
       >
         <T>Apps</T>
       </SectionLabel>
-      <SidebarMenu>
-        {props.target.sidebarApps.map((app) => (
-          <Fragment key={app.id}>
-            {app.pages
-              .filter((page) => page.sidebar)
-              .map((page) => (
-                <PageRow
-                  key={page.pageTool}
-                  environmentId={environmentId}
-                  pageTool={page.pageTool}
-                  icon={<AppWindowIcon className="size-4" />}
-                  label={formatAppPageTitle(page.title, page.pageTool)}
-                  onClick={props.onNavigate}
-                />
-              ))}
-            {app.rows.map((row) => (
-              <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
-                <SidebarMenuButton
-                  size="sm"
-                  disabled={!canOpenPages}
-                  isActive={isRowOpen(row.pageTool, row.id)}
-                  {...(canOpenPages
-                    ? {
-                        render: (
-                          <Link
-                            to="/$environmentId/pages/$pageTool"
-                            params={{ environmentId, pageTool: row.pageTool }}
-                            search={{ row: row.id }}
-                            onClick={props.onNavigate}
-                          />
-                        ),
-                      }
-                    : {})}
-                >
-                  <AppWindowIcon className="size-4" />
-                  <span className="max-w-full shrink-0 truncate">{row.title}</span>
-                  {row.subtitle === undefined ? null : (
-                    <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
-                      {row.subtitle}
-                    </span>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </Fragment>
-        ))}
-      </SidebarMenu>
+      <AppPagesMenu
+        apps={props.target.sidebarApps}
+        environmentId={environmentId}
+        onNavigate={props.onNavigate}
+        layout="flat"
+      />
     </SidebarGroup>
   );
 }

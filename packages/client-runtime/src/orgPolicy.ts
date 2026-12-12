@@ -6,8 +6,14 @@ import {
   SimlockDeviceHostConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
+  type ManagedPolicyDocument,
+  ProviderDriverKind,
   type ServerSettings,
 } from "@t3tools/contracts";
+import {
+  validateManagedClientSettings,
+  validateManagedServerSettings,
+} from "@t3tools/shared/managedPolicySettings";
 import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
 
 import { providerClients } from "./providerClients.ts";
@@ -57,7 +63,7 @@ const holdsPlaintext = (fields: unknown, secretFields: ReadonlyArray<string>) =>
  * control host declares, or a sensitive provider environment variable. The server's
  * `mapSettingsSecrets` walks the same registries.
  */
-export function settingsHoldCredential(settings: ServerSettings): boolean {
+function settingsHoldCredential(settings: ServerSettings): boolean {
   return (
     holdsPlaintext(settings.cloudSpeechCredentials, voiceSecretFields) ||
     Object.values(settings.usageLimitSources).some((source) =>
@@ -85,4 +91,55 @@ export function settingsHoldCredential(settings: ServerSettings): boolean {
         ),
     )
   );
+}
+
+const PINNED_CONFIG_FIELDS = [
+  "binaryPath",
+  "launchArgs",
+  "authMethod",
+  "gcpProject",
+  "gcpLocation",
+] as const;
+
+function providerLimitsProblem(
+  providers: NonNullable<ManagedPolicyDocument["limits"]>["providers"],
+): string | undefined {
+  if (providers === undefined) return undefined;
+  for (const driver of providers.allowedDrivers ?? []) {
+    if (driver !== "grok" && providerClients.get(driver) === undefined) {
+      return `"${driver}" in allowedDrivers is not a known provider`;
+    }
+  }
+  for (const [rawDriver, pin] of Object.entries(providers.instances ?? {})) {
+    if (rawDriver === "grok") continue;
+    const driver = ProviderDriverKind.make(rawDriver);
+    const client = providerClients.get(driver);
+    if (client === undefined) {
+      return `"${driver}" in instances is not a known provider`;
+    }
+    const unsupported = PINNED_CONFIG_FIELDS.find(
+      (field) => pin[field] !== undefined && !(field in client.settingsSchema.fields),
+    );
+    if (unsupported !== undefined) {
+      return `the ${client.label} provider has no ${unsupported} setting`;
+    }
+    // Check case-insensitively so policies remain valid on Windows hosts as well as POSIX.
+    const names = (pin.environment ?? []).map((variable) => variable.name.toUpperCase());
+    if (new Set(names).size !== names.length) {
+      return `instances.${driver}.environment repeats a variable`;
+    }
+  }
+  return undefined;
+}
+
+export function orgPolicyProblem(document: ManagedPolicyDocument): string | undefined {
+  const server = validateManagedServerSettings(
+    document.settings ?? {},
+    document.limits?.maxRuntimeMode,
+    { hasCredential: settingsHoldCredential },
+  );
+  if (server._tag === "Invalid") return server.reason;
+  const client = validateManagedClientSettings(document.clientSettings ?? {});
+  if (client._tag === "Invalid") return client.reason;
+  return providerLimitsProblem(document.limits?.providers);
 }

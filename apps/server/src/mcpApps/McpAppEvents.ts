@@ -8,6 +8,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
+import * as Result from "effect/Result";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -435,140 +437,118 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
           renewFiber = undefined;
         }),
       ),
-      Effect.andThen(syncWebhook),
+      Effect.andThen(syncSubscription),
       Effect.ignoreCause,
       Effect.forkIn(serviceScope),
     );
   });
 
-  const syncWebhook: Effect.Effect<void> = syncLock.withPermits(1)(
-    Effect.gen(function* () {
-      const subscriberCount = yield* pages.activeSubscriberCount;
-      if (subscriberCount <= 0) {
-        yield* unsubscribeCurrent();
-        return;
-      }
+  const syncWebhook = Effect.fn("McpAppEvents.syncWebhook")(function* (
+    server: McpAppPagesResolvedServer,
+  ) {
+    if (unsupportedFingerprints.has(server.fingerprint)) {
+      if (active !== undefined) yield* unsubscribeCurrent();
+      return;
+    }
 
-      const server = yield* pages.resolveActiveServer;
-      if (server === undefined) {
-        yield* unsubscribeCurrent();
-        return;
-      }
+    const publicBaseUrl = yield* resolvePublicBaseUrl;
+    if (publicBaseUrl === null || !publicBaseUrl.startsWith("https://")) {
+      if (active !== undefined) yield* unsubscribeCurrent();
+      // Tunnel hostname may not be ready yet; re-check while clients remain connected.
+      yield* scheduleNextSync(TUNNEL_POLL_DELAY_MS);
+      return;
+    }
 
-      if (unsupportedFingerprints.has(server.fingerprint)) {
-        if (active !== undefined) yield* unsubscribeCurrent();
-        return;
-      }
+    const webhookUrl = `${publicBaseUrl}${MCP_APP_EVENTS_WEBHOOK_PATH}`;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const needsRenew =
+      active === undefined ||
+      active.server.fingerprint !== server.fingerprint ||
+      active.webhookUrl !== webhookUrl ||
+      (active.refreshBeforeMs !== undefined && nowMs >= active.refreshBeforeMs - RENEW_LEAD_MS);
 
-      const publicBaseUrl = yield* resolvePublicBaseUrl;
-      if (publicBaseUrl === null || !publicBaseUrl.startsWith("https://")) {
-        if (active !== undefined) yield* unsubscribeCurrent();
-        // Tunnel hostname may not be ready yet; re-check while clients remain connected.
-        yield* scheduleNextSync(TUNNEL_POLL_DELAY_MS);
-        return;
-      }
+    if (!needsRenew) return;
 
-      const webhookUrl = `${publicBaseUrl}${MCP_APP_EVENTS_WEBHOOK_PATH}`;
-      const nowMs = yield* Clock.currentTimeMillis;
-      const needsRenew =
-        active === undefined ||
-        active.server.fingerprint !== server.fingerprint ||
-        active.webhookUrl !== webhookUrl ||
-        (active.refreshBeforeMs !== undefined && nowMs >= active.refreshBeforeMs - RENEW_LEAD_MS);
+    if (active !== undefined) {
+      yield* unsubscribeCurrent();
+    }
 
-      if (!needsRenew) return;
+    const secret = generateWebhookSecret();
+    pendingSecret = secret;
 
-      if (active !== undefined) {
-        yield* unsubscribeCurrent();
-      }
+    const subscribed = yield* postJsonRpc(
+      server,
+      "events/subscribe",
+      {
+        name: "executor.app_event",
+        arguments: {},
+        delivery: { mode: "webhook", url: webhookUrl, secret },
+      },
+      SUBSCRIBE_TIMEOUT,
+    ).pipe(Effect.result);
 
-      const secret = generateWebhookSecret();
-      pendingSecret = secret;
-
-      const subscribed = yield* postJsonRpc(
-        server,
-        "events/subscribe",
-        {
-          name: "executor.app_event",
-          arguments: {},
-          delivery: { mode: "webhook", url: webhookUrl, secret },
-        },
-        SUBSCRIBE_TIMEOUT,
-      ).pipe(
-        Effect.map((response) => ({ _tag: "ok" as const, response })),
-        Effect.catch((cause) => Effect.succeed({ _tag: "error" as const, cause })),
-      );
-
-      if (subscribed._tag === "error") {
-        pendingSecret = undefined;
-        yield* Effect.logDebug("MCP app events/subscribe failed; will retry later.", {
-          server: server.name,
-          cause: subscribed.cause,
-        });
-        yield* scheduleNextSync(TUNNEL_POLL_DELAY_MS);
-        return;
-      }
-
-      const { status, body } = subscribed.response;
-      if (isUnsupportedSubscribeResponse(status, body)) {
-        pendingSecret = undefined;
-        unsupportedFingerprints.add(server.fingerprint);
-        yield* Effect.logDebug("MCP app server does not support events/subscribe; skipping.", {
-          server: server.name,
-          status,
-        });
-        return;
-      }
-
-      const result =
-        Predicate.isObject(body) && Predicate.isObject(body.result) ? body.result : undefined;
-      const subscriptionId =
-        result !== undefined &&
-        typeof result.subscriptionId === "string" &&
-        result.subscriptionId.length > 0
-          ? result.subscriptionId
-          : undefined;
-      if (status < 200 || status >= 300 || subscriptionId === undefined) {
-        pendingSecret = undefined;
-        yield* Effect.logDebug("MCP app events/subscribe returned unexpected response.", {
-          server: server.name,
-          status,
-        });
-        yield* scheduleNextSync(TUNNEL_POLL_DELAY_MS);
-        return;
-      }
-
-      const refreshBeforeRaw =
-        typeof result?.refreshBefore === "string"
-          ? Date.parse(result.refreshBefore)
-          : typeof result?.refreshBefore === "number"
-            ? result.refreshBefore
-            : Number.NaN;
-      const refreshBeforeMs = Number.isFinite(refreshBeforeRaw) ? refreshBeforeRaw : undefined;
-
-      active = { server, webhookUrl, secret, subscriptionId, refreshBeforeMs };
+    if (Result.isFailure(subscribed)) {
       pendingSecret = undefined;
+      yield* Effect.logDebug("MCP app events/subscribe failed; will retry later.", {
+        server: server.name,
+        cause: subscribed.failure,
+      });
+      yield* scheduleNextSync(TUNNEL_POLL_DELAY_MS);
+      return;
+    }
 
-      const delayMs =
-        refreshBeforeMs !== undefined
-          ? Math.max(MIN_RENEW_DELAY_MS, refreshBeforeMs - nowMs - RENEW_LEAD_MS)
-          : DEFAULT_RENEW_DELAY_MS;
-      yield* scheduleNextSync(delayMs);
-    }),
-  );
+    const { status, body } = subscribed.success;
+    if (isUnsupportedSubscribeResponse(status, body)) {
+      pendingSecret = undefined;
+      unsupportedFingerprints.add(server.fingerprint);
+      yield* Effect.logDebug("MCP app server does not support events/subscribe; skipping.", {
+        server: server.name,
+        status,
+      });
+      return;
+    }
+
+    const result =
+      Predicate.isObject(body) && Predicate.isObject(body.result) ? body.result : undefined;
+    const subscriptionId =
+      result !== undefined &&
+      typeof result.subscriptionId === "string" &&
+      result.subscriptionId.length > 0
+        ? result.subscriptionId
+        : undefined;
+    if (status < 200 || status >= 300 || subscriptionId === undefined) {
+      pendingSecret = undefined;
+      yield* Effect.logDebug("MCP app events/subscribe returned unexpected response.", {
+        server: server.name,
+        status,
+      });
+      yield* scheduleNextSync(TUNNEL_POLL_DELAY_MS);
+      return;
+    }
+
+    const refreshBeforeRaw =
+      typeof result?.refreshBefore === "string"
+        ? Date.parse(result.refreshBefore)
+        : typeof result?.refreshBefore === "number"
+          ? result.refreshBefore
+          : Number.NaN;
+    const refreshBeforeMs = Number.isFinite(refreshBeforeRaw) ? refreshBeforeRaw : undefined;
+
+    active = { server, webhookUrl, secret, subscriptionId, refreshBeforeMs };
+    pendingSecret = undefined;
+
+    const delayMs =
+      refreshBeforeMs !== undefined
+        ? Math.max(MIN_RENEW_DELAY_MS, refreshBeforeMs - nowMs - RENEW_LEAD_MS)
+        : DEFAULT_RENEW_DELAY_MS;
+    yield* scheduleNextSync(delayMs);
+  });
 
   // Layer 3: the server's own `notifications/tools/list_changed`, over a `subscriptions/listen`
   // stream. It needs no public URL, so it covers local runs where the webhook cannot be reached.
-  const listenLock = yield* Semaphore.make(1);
   const unsupportedListeners = new Set<string>();
-  let listener:
-    | {
-        readonly fingerprint: string;
-        readonly fiber: Fiber.Fiber<void, never>;
-        /** Set when the loop ends on its own, so the next sync starts a new one. */
-        readonly state: { done: boolean };
-      }
-    | undefined;
+  const listener = yield* FiberHandle.make<void, never>();
+  let listeningTo: string | undefined;
 
   const listenOnce = Effect.fn("McpAppEvents.listenOnce")(function* (
     server: McpAppPagesResolvedServer,
@@ -613,16 +593,12 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     return "ended" as const;
   });
 
-  const listenLoop = Effect.fn("McpAppEvents.listenLoop")(function* (fingerprint: string) {
+  const listenLoop = Effect.fn("McpAppEvents.listenLoop")(function* (
+    initial: McpAppPagesResolvedServer,
+  ) {
+    let server = initial;
     let reconnecting = false;
-    let refusedHeaders: McpAppPagesResolvedServer["headers"] | undefined;
     while (true) {
-      const server = yield* pages.resolveActiveServer;
-      if (server === undefined || server.fingerprint !== fingerprint) return;
-      if (Equal.equals(refusedHeaders, server.headers)) {
-        yield* Effect.sleep(Duration.millis(LISTEN_RECONNECT_DELAY_MS));
-        continue;
-      }
       const outcome = yield* listenOnce(server, reconnecting).pipe(
         Effect.catchCause((cause) =>
           Effect.logDebug("MCP app listen stream failed.", { cause }).pipe(
@@ -631,45 +607,38 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         ),
       );
       if (outcome === "unsupported") {
-        unsupportedListeners.add(fingerprint);
+        unsupportedListeners.add(server.fingerprint);
         return;
       }
-      refusedHeaders = outcome === "denied" ? server.headers : undefined;
       reconnecting = true;
-      yield* Effect.sleep(Duration.millis(LISTEN_RECONNECT_DELAY_MS));
+      const refusedHeaders = outcome === "denied" ? server.headers : undefined;
+      // Wait for changed credentials before retrying a refused request.
+      do {
+        yield* Effect.sleep(Duration.millis(LISTEN_RECONNECT_DELAY_MS));
+        const next = yield* pages.resolveActiveServer;
+        if (next === undefined || next.fingerprint !== initial.fingerprint) return;
+        server = next;
+      } while (Equal.equals(server.headers, refusedHeaders));
     }
   });
 
-  const stopListener = Effect.suspend(() => {
-    const current = listener;
-    listener = undefined;
-    return current === undefined ? Effect.void : Fiber.interrupt(current.fiber);
-  });
-
-  const syncListener: Effect.Effect<void> = listenLock.withPermits(1)(
+  const syncSubscription: Effect.Effect<void> = syncLock.withPermits(1)(
     Effect.gen(function* () {
       const server =
         (yield* pages.activeSubscriberCount) > 0 ? yield* pages.resolveActiveServer : undefined;
-      if (server === undefined || unsupportedListeners.has(server.fingerprint)) {
-        yield* stopListener;
-        return;
+      if (!server || unsupportedListeners.has(server.fingerprint)) {
+        yield* FiberHandle.clear(listener);
+      } else if (
+        listeningTo !== server.fingerprint ||
+        Option.isNone(yield* FiberHandle.get(listener))
+      ) {
+        yield* FiberHandle.clear(listener);
+        listeningTo = server.fingerprint;
+        yield* FiberHandle.run(listener, listenLoop(server));
       }
-      if (listener?.fingerprint === server.fingerprint && !listener.state.done) return;
-      yield* stopListener;
-      const state = { done: false };
-      const fiber = yield* listenLoop(server.fingerprint).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            state.done = true;
-          }),
-        ),
-        Effect.forkIn(serviceScope),
-      );
-      listener = { fingerprint: server.fingerprint, fiber, state };
+      yield* server ? syncWebhook(server) : unsubscribeCurrent();
     }),
   );
-
-  const syncSubscription: Effect.Effect<void> = syncWebhook.pipe(Effect.andThen(syncListener));
 
   // Reconcile when client subscriber count or server settings change.
   yield* pages.activeSubscriberChanges.pipe(
@@ -683,7 +652,9 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     Effect.forkScoped,
   );
 
-  yield* Effect.addFinalizer(() => stopListener.pipe(Effect.andThen(unsubscribeCurrent())));
+  yield* Effect.addFinalizer(() =>
+    FiberHandle.clear(listener).pipe(Effect.andThen(unsubscribeCurrent())),
+  );
 
   const handleWebhook: McpAppEvents["Service"]["handleWebhook"] = Effect.fn(
     "McpAppEvents.handleWebhook",

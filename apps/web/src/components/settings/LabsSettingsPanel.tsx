@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
@@ -8,9 +9,8 @@ import {
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
-import { usePlanaAuth } from "../../auth/planaAuthClient";
-import { openSignIn } from "../../auth/signInRedirect";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -39,7 +39,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
-        {/* Sign-in state is only read when this build has T3 Connect. */}
+        {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
@@ -109,14 +109,16 @@ function BoringSidebarMultilineRow() {
 function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { isLoaded, isSignedIn } = usePlanaAuth();
-  if (!isLoaded || isSignedIn) return <GuestLinksRow />;
+  const { isSignedIn } = useAuth();
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  // `isSignedIn` is undefined until Clerk loads.
+  if (isSignedIn !== false) return <GuestLinksRow />;
   return (
     <SettingsRow
       {...searchableSetting("guest-links")}
       description={gt`Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.`}
       control={
-        <Button size="sm" variant="outline" onClick={openSignIn}>
+        <Button size="sm" variant="outline" onClick={openAuthPrompt}>
           <T>Sign in</T>
         </Button>
       }

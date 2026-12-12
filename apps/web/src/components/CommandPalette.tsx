@@ -1,7 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
-import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -240,7 +239,6 @@ import {
   remoteProjectInputPlaceholder,
   reduceCommandPaletteSearchState,
   type SearchOverlayMode,
-  withoutHiddenSurfaces,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
@@ -2024,13 +2022,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const uiSurfaces = usePrimaryUiSurfaces();
-  const visibleActionItems = withoutHiddenSurfaces(actionItems, uiSurfaces.visible);
-
-  const rootGroups = buildRootGroups(
-    { actionItems: visibleActionItems, recentThreadItems },
-    messages,
-  );
+  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2073,7 +2065,7 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(visibleActionItems, deferredQuery),
+              nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
             },
           }
         : {}),

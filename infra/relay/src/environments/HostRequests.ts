@@ -1,3 +1,4 @@
+import { createClerkClient } from "@clerk/backend";
 import {
   type RelayEnvironmentLinkResponse,
   type RelayHostRequest,
@@ -7,7 +8,6 @@ import {
   RelayHostRequestInvalidReason,
   type RelayHostRequestObserved,
   RelayHostRequestStatus,
-  RelayClientPrincipal,
   RelayEnvironmentLinkProofPayload,
 } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint, hostRequestAddressDigest } from "@t3tools/shared/hostRequest";
@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as DpopProofs from "../auth/DpopProofs.ts";
@@ -316,7 +317,7 @@ export const layerStore = Layer.effect(
   }),
 );
 
-/** The caller's verified addresses, as digests. */
+/** The caller's Clerk-verified addresses, as digests. */
 export class AccountAddresses extends Context.Service<
   AccountAddresses,
   {
@@ -326,19 +327,27 @@ export class AccountAddresses extends Context.Service<
   }
 >()("t3code-relay/environments/HostRequests/AccountAddresses") {}
 
-/**
- * Reads the address from the request's Plana session token. Plana accounts exist only through an
- * emailed invite, so that address is verified; other bearers carry none and own no requests.
- */
-export const layerPrincipalAccountAddresses = Layer.succeed(
+export const layerClerkAccountAddresses = Layer.effect(
   AccountAddresses,
-  AccountAddresses.of({
-    verifiedDigests: Effect.fn("AccountAddresses.verifiedDigests")(function* (userId) {
-      const principal = yield* Effect.serviceOption(RelayClientPrincipal);
-      if (Option.isNone(principal) || principal.value.userId !== userId) return [];
-      const email = principal.value.email;
-      return email === undefined ? [] : [hostRequestAddressDigest(email)];
-    }),
+  Effect.gen(function* () {
+    const config = yield* RelayConfiguration.RelayConfiguration;
+    return AccountAddresses.of({
+      verifiedDigests: Effect.fn("AccountAddresses.verifiedDigests")(function* (userId) {
+        return yield* Effect.tryPromise({
+          try: async () => {
+            const client = createClerkClient({
+              secretKey: Redacted.value(config.clerkSecretKey),
+              publishableKey: config.clerkPublishableKey,
+            });
+            const user = await client.users.getUser(userId);
+            return user.emailAddresses
+              .filter((address) => address.verification?.status === "verified")
+              .map((address) => hostRequestAddressDigest(address.emailAddress));
+          },
+          catch: (cause) => new HostRequestDirectoryError({ cause }),
+        });
+      }),
+    });
   }),
 );
 

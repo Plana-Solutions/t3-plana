@@ -27,10 +27,8 @@ const ATTACHMENT_ID_PATTERN = new RegExp(
 );
 
 export const PENDING_ATTACHMENT_THREAD_SEGMENT = "pending";
-export const MCP_APP_PAGE_ATTACHMENT_PREFIX = "mcp-app-pages-";
 const PENDING_ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000;
-const MCP_APP_PAGE_SNAPSHOT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function toSafeThreadAttachmentSegment(threadId: string): string | null {
   const segment = threadId
@@ -97,7 +95,6 @@ export function createAttachmentId(threadId: string, extension?: string): string
 export function createDeterministicAttachmentId(
   threadId: string,
   stableKey: string,
-  extension?: string,
 ): string | null {
   const threadSegment = toSafeThreadAttachmentSegment(threadId);
   if (!threadSegment) return null;
@@ -106,7 +103,7 @@ export function createDeterministicAttachmentId(
     .digest("hex")
     .slice(0, 32);
   const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20)}`;
-  return `${threadSegment}-${uuid}${attachmentIdExtensionSuffix(extension)}`;
+  return `${threadSegment}-${uuid}`;
 }
 
 /** Retries keep ids; changed bytes must get new ids because clients cache images by id. */
@@ -277,9 +274,7 @@ export function sweepStalePendingAttachments(input: {
   let deleted = 0;
   for (const entry of entries) {
     const isPartial = entry.endsWith(".part");
-    const isPageSnapshot =
-      !isPartial && entry.startsWith(MCP_APP_PAGE_ATTACHMENT_PREFIX) && entry.endsWith(".html");
-    if (!isPartial && !isPageSnapshot) {
+    if (!isPartial) {
       const attachmentId = parseAttachmentIdFromRelativePath(
         entry.endsWith(".txt") && entry.slice(0, -4).includes(".") ? entry.slice(0, -4) : entry,
       );
@@ -299,11 +294,7 @@ export function sweepStalePendingAttachments(input: {
       continue;
     }
     try {
-      const maxAgeMs = isPartial
-        ? PARTIAL_UPLOAD_MAX_AGE_MS
-        : isPageSnapshot
-          ? MCP_APP_PAGE_SNAPSHOT_MAX_AGE_MS
-          : PENDING_ATTACHMENT_MAX_AGE_MS;
+      const maxAgeMs = isPartial ? PARTIAL_UPLOAD_MAX_AGE_MS : PENDING_ATTACHMENT_MAX_AGE_MS;
       if (input.nowMs - NodeFS.statSync(resolved).mtimeMs > maxAgeMs) {
         NodeFS.unlinkSync(resolved);
         deleted += 1;

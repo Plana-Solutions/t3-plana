@@ -11,7 +11,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { SunriseIcon, WifiOffIcon } from "lucide-react";
+import { WifiOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
 import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
@@ -191,11 +191,9 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       (unavailableConnection.phase === "connecting" ||
         unavailableConnection.phase === "reconnecting");
     const awaitingApproval = unavailableConnection?.awaitingApproval === true;
-    const wakingSandbox = unavailableConnection?.wakingSandbox === true;
     const suppressUnavailableBanner =
       environmentReconnecting &&
       !awaitingApproval &&
-      !wakingSandbox &&
       (updateRunning || !reconnectWarningGraceElapsed);
     const showUnavailableBanner =
       activeEnvironmentUnavailableState !== null &&
@@ -204,23 +202,17 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     if (showUnavailableBanner) {
       items.push({
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,
-        variant: wakingSandbox
-          ? "info"
-          : unavailableConnection.phase === "error"
-            ? "error"
-            : "warning",
+        variant: unavailableConnection.phase === "error" ? "error" : "warning",
         group: "environment",
-        icon: wakingSandbox ? <SunriseIcon /> : <WifiOffIcon />,
+        icon: <WifiOffIcon />,
         title: awaitingApproval
           ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is waiting to approve this device`
-          : wakingSandbox
-            ? gt`Waking your workspace…`
-            : environmentReconnecting
-              ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
-              : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
+          : environmentReconnecting
+            ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
+            : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
         description: awaitingApproval ? (
           (unavailableConnection.error ?? undefined)
-        ) : wakingSandbox ? undefined : activeEnvironment ? (
+        ) : activeEnvironment ? (
           <ConnectionDiagnosisHeadline environment={activeEnvironment} />
         ) : undefined,
         actions: (

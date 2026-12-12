@@ -328,10 +328,6 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(MobileTelemetry, make);
 
-export const layerDisabledApi = HttpApiBuilder.group(RelayApi, "mobileTelemetry", (handlers) =>
-  handlers.handleRaw("ingest", () => Effect.succeed(HttpServerResponse.empty({ status: 404 }))),
-);
-
 /** Raw so the body is read once, capped. */
 export const layerApi = HttpApiBuilder.group(
   RelayApi,

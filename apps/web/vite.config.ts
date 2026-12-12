@@ -13,7 +13,6 @@ import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
-import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
@@ -42,12 +41,11 @@ const configuredWsUrl = isSingleOriginDev ? undefined : process.env.VITE_WS_URL?
 const configuredHttpUrl = isSingleOriginDev ? undefined : process.env.VITE_HTTP_URL?.trim();
 const configuredRelayUrl = repoEnv.VITE_T3CODE_RELAY_URL?.trim() || "";
 const configuredClerkPublishableKey = repoEnv.VITE_CLERK_PUBLISHABLE_KEY?.trim() || "";
-const configuredPlanaAuthUrl = repoEnv.VITE_PLANA_AUTH_URL?.trim() || "";
+const configuredClerkJwtTemplate = repoEnv.VITE_CLERK_JWT_TEMPLATE?.trim() || "";
 const configuredClerkCliOAuthClientId = repoEnv.VITE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || "";
 const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || "";
 const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
 const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
-const configuredPlanaPolicyUrl = repoEnv.VITE_PLANA_POLICY_URL?.trim() || "";
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
@@ -382,21 +380,8 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const isPlanaBuild = configuredPlanaPolicyUrl.length > 0;
-      const baseName = isPlanaBuild ? STARTING_ORG_POLICY.ui.appName : "T3 Code";
-      const title = formatAppDisplayName({ baseName, stageLabel });
-      let next = html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
-      if (isPlanaBuild) {
-        const logoUrl = STARTING_ORG_POLICY.ui.logoUrl;
-        next = next
-          .replace(/<link rel="icon" href="[^"]*"[^>]*\/>/, `<link rel="icon" href="${logoUrl}" />`)
-          .replace(/aria-label="T3 Code splash screen"/, `aria-label="${baseName} splash screen"`)
-          .replace(
-            /<img id="boot-shell-logo" src="[^"]*" alt="[^"]*" \/>/,
-            `<img id="boot-shell-logo" src="${logoUrl}" alt="${baseName}" />`,
-          );
-      }
-      return next;
+      const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
+      return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };
 }
@@ -454,6 +439,8 @@ export default defineConfig(({ command, mode }) => {
     ],
     optimizeDeps: {
       include: [
+        "@clerk/clerk-js",
+        "@clerk/react/internal",
         "@pierre/diffs",
         "@pierre/diffs/edit",
         "@pierre/diffs/react",
@@ -470,7 +457,7 @@ export default defineConfig(({ command, mode }) => {
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
       "import.meta.env.VITE_T3CODE_RELAY_URL": JSON.stringify(configuredRelayUrl),
       "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify(configuredClerkPublishableKey),
-      "import.meta.env.VITE_PLANA_AUTH_URL": JSON.stringify(configuredPlanaAuthUrl),
+      "import.meta.env.VITE_CLERK_JWT_TEMPLATE": JSON.stringify(configuredClerkJwtTemplate),
       "import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID": JSON.stringify(
         configuredClerkCliOAuthClientId,
       ),
@@ -479,7 +466,6 @@ export default defineConfig(({ command, mode }) => {
         configuredRelayTracingDataset,
       ),
       "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
-      "import.meta.env.VITE_PLANA_POLICY_URL": JSON.stringify(configuredPlanaPolicyUrl),
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
       "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(

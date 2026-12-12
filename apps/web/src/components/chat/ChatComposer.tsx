@@ -50,7 +50,6 @@ import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
-  isUiSurfaceVisible,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -2899,14 +2898,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
-  const showModelPicker = isUiSurfaceVisible(managedPolicy?.ui, "modelPicker");
-  const showAccessControls = isUiSurfaceVisible(managedPolicy?.ui, "accessControls");
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
         environmentId={environmentId}
-        showModelPicker={showModelPicker}
-        showAccessControls={showAccessControls}
         workspaceCwd={gitCwd}
         routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
         routeThreadRef={routeThreadRef}
@@ -4623,7 +4618,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       dictationTakesFooter && "hidden",
                     )}
                   >
-                    {showModelPicker || showAccessControls ? composerControls : null}
+                    {composerControls}
                   </div>
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
@@ -4714,7 +4709,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       !restingControlsVisible && "invisible",
                     )}
                   >
-                    {showModelPicker || showAccessControls ? composerControls : null}
+                    {composerControls}
                   </div>
                 </div>
               </div>

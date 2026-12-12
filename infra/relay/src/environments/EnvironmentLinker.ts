@@ -96,8 +96,6 @@ export class EnvironmentLinker extends Context.Service<
   }
 >()("t3code-relay/environments/EnvironmentLinker") {}
 
-const LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS = 60;
-
 const decodeProof = Schema.decodeUnknownEffect(RelayEnvironmentLinkProofPayload);
 
 function proofAuthorizesRequestedCapabilities(
@@ -243,11 +241,7 @@ const make = Effect.gen(function* () {
           managedTunnelsEnabled: input.request.managedTunnelsEnabled,
         },
       });
-      if (
-        challenge === null ||
-        (challenge.environmentId !== undefined &&
-          challenge.environmentId !== verified.environmentId)
-      ) {
+      if (challenge === null) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
           environmentId: verified.environmentId,
@@ -282,10 +276,7 @@ const make = Effect.gen(function* () {
         thumbprint: "relay-environment-link-challenge",
         jti: challenge.jti,
         iat: challenge.iat,
-        // Keep the challenge spent through verifyRelayJwt's clock tolerance and second rounding.
-        expiresAt: DateTime.makeUnsafe(
-          (challenge.exp + LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS + 1) * 1_000,
-        ),
+        expiresAt: expiresAt.value,
       });
       if (!consumedChallenge) {
         return yield* new EnvironmentLinkProofInvalid({

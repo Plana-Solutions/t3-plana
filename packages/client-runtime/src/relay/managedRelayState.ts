@@ -212,7 +212,6 @@ const SIGN_IN_BEFORE = {
   deregister: msg("Sign in to T3 Connect before deregistering an environment."),
   "link-t3chat": msg("Sign in to T3 Connect before linking T3 Chat."),
   "unlink-t3chat": msg("Sign in to T3 Connect before unlinking T3 Chat."),
-  "ensure-sandbox": msg("Sign in to T3 Connect before preparing your workspace."),
   "decide-host-request": msg("Sign in to T3 Connect before adding or rejecting a machine."),
 };
 
@@ -239,7 +238,23 @@ export const deregisterManagedRelayEnvironment = Effect.fn(
   yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
 });
 
-/** Creates or wakes the signed-in account's own cloud sandbox and says what it still needs. */
+/** Returns the T3 Chat page URL where the signed-in user confirms the link. */
+export const createManagedRelayT3ChatLinkRequest = Effect.fn(
+  "clientRuntime.managedRelaySession.createT3ChatLinkRequest",
+)(function* (registry: AtomRegistry.AtomRegistry, input: { readonly accountId: string }) {
+  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "link-t3chat");
+  const relay = yield* ManagedRelay.ManagedRelayClient;
+  return (yield* relay.createT3ChatLinkRequest({ clerkToken })).url;
+});
+
+export const unlinkManagedRelayT3Chat = Effect.fn("clientRuntime.managedRelaySession.unlinkT3Chat")(
+  function* (registry: AtomRegistry.AtomRegistry, input: { readonly accountId: string }) {
+    const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "unlink-t3chat");
+    const relay = yield* ManagedRelay.ManagedRelayClient;
+    yield* relay.unlinkT3Chat({ clerkToken });
+  },
+);
+
 export type HostRequestDecision = "approve" | "reject";
 
 /**

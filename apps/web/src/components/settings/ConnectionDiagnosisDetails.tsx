@@ -39,10 +39,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
   const relayOnly = routes.length === 1 && hasRelayRoute(environment.entry);
   const phase = environment.connection.phase;
   const diagnosis =
-    environment.entry.enabled &&
-    phase !== "connected" &&
-    phase !== "unsupported" &&
-    !environment.connection.wakingSandbox
+    environment.entry.enabled && phase !== "connected" && phase !== "unsupported"
       ? presentConnectionDiagnosis(
           {
             hostLabel: environment.label,

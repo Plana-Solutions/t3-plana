@@ -28,7 +28,6 @@ import {
   runCloudCommand,
   waitForReachability,
 } from "./connect.ts";
-import { grantFlag, linkWithGrant } from "./connectGrant.ts";
 import {
   connectRequestCommand,
   hostRequestFlags,
@@ -502,7 +501,6 @@ export const connectCommand = Command.make("connect", {
   ...projectLocationFlags,
   headless: headlessFlag,
   ...hostRequestFlags,
-  grant: grantFlag,
 }).pipe(
   Command.withDescription(
     "Set up T3 Connect for this machine. Same as `t3 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
@@ -519,15 +517,6 @@ export const connectCommand = Command.make("connect", {
     runCloudCommand(
       flags,
       Effect.gen(function* () {
-        if (Option.isSome(flags.grant)) {
-          if (Option.isSome(flags.for)) {
-            return yield* new CliError.UserError({
-              cause: "connect",
-              userMessage: "Use --grant or --for, not both.",
-            });
-          }
-          return yield* linkWithGrant({ grant: flags.grant.value, json: flags.json });
-        }
         if (Option.isSome(flags.for)) {
           return yield* requestHostEnrollment({
             baseDir: flags.baseDir,
@@ -538,7 +527,7 @@ export const connectCommand = Command.make("connect", {
         if (flags.json) {
           return yield* new CliError.UserError({
             cause: "connect",
-            userMessage: "--json needs --for or --grant.",
+            userMessage: "--json needs --for.",
           });
         }
         return yield* setUp({

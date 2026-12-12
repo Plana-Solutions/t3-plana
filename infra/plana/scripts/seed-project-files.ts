@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Uploads local files and folders to an organization's `files/` in R2, keeping each folder's
 // relative paths. Re-runs overwrite the same keys with the same bytes.
-//   infisical run --env=dev --path=/sandbox-wake -- node infra/plana/scripts/seed-project-files.ts \
-//     --org <orgId> [--project case-1] --bucket <PlanaProjectFiles bucket> "Genova - Piloter" a.pdf
+//   infisical run --env=dev --path=/ --path=/executor-files -- node infra/plana/scripts/seed-project-files.ts \
+//     --org <orgId> [--project case-1] "Genova - Piloter" a.pdf
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectSlug } from "@t3tools/contracts/sandbox";
@@ -20,7 +20,12 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { projectFileKey, projectFilesPrefix } from "../src/projectFiles.ts";
+import {
+  companyFileId,
+  orgPrefix,
+  projectFileKey,
+  projectFilesPrefix,
+} from "../src/projectFiles.ts";
 
 export class SeedUploadError extends Schema.TaggedError<SeedUploadError>()("SeedUploadError", {
   key: Schema.String,
@@ -124,6 +129,15 @@ export const seedProjectFiles = Effect.fn("SeedProjectFiles.seed")(function* (
   return count;
 });
 
+const decodeFileTarget = Schema.decodeOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      R2_BUCKET: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{3,63}$/)),
+      R2_ORG_PREFIX: Schema.String,
+    }),
+  ),
+);
+
 const command = Command.make(
   "seed-project-files",
   {
@@ -133,21 +147,24 @@ const command = Command.make(
       Flag.withDescription("Optional project slug. Omit to keep the files at organization level."),
       Flag.optional,
     ),
-    bucket: Flag.String("bucket").pipe(
-      Flag.withDescription("The deployed PlanaProjectFiles bucket name."),
-    ),
     inputs: Argument.String("inputs").pipe(
       Argument.atLeast(1),
       Argument.withDescription("Files or folders to upload."),
     ),
   },
-  ({ org, project, bucket, inputs }) =>
+  ({ org, project, inputs }) =>
     Effect.gen(function* () {
+      const id = yield* companyFileId(org);
+      const settings = yield* Config.Redacted(`R2_${id.toUpperCase()}`);
+      const target = decodeFileTarget(Redacted.value(settings));
+      if (Option.isNone(target) || target.value.R2_ORG_PREFIX !== orgPrefix(org)) {
+        return yield* Effect.die("Invalid company file settings");
+      }
       yield* seedProjectFiles(
         {
           orgId: org,
           slug: Option.getOrUndefined(project),
-          bucket,
+          bucket: target.value.R2_BUCKET,
           accountId: yield* Config.NonEmptyString("CLOUDFLARE_ACCOUNT_ID"),
           apiToken: yield* Config.Redacted("CLOUDFLARE_API_TOKEN"),
         },

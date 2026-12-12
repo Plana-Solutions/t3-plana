@@ -66,8 +66,8 @@ export interface PolicyHttpAuthConfig {
   /**
    * Live membership role lookup for `(userId, orgId)`. When provided, Plana JWTs are checked
    * against current membership so a demoted or removed admin loses policy access immediately
-   * instead of keeping admin access until the JWT expires. Project-files tokens are checked the
-   * same way, so a removed member's sandbox stops minting R2 credentials.
+   * instead of keeping admin access until the JWT expires. The same check applies to signed
+   * sandbox policy reads and project file grants.
    */
   readonly resolveUserOrgRole?:
     | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
@@ -90,7 +90,12 @@ export interface PolicyHttpAuthConfig {
   /** Enables `GET /v1/sandbox-backup-credentials` for sandbox boot restores/backups. */
   readonly backup?: PolicyHttpR2Config | undefined;
   /** Enables `/v1/project-files/*` for sandboxes' project-files mounts. */
-  readonly projectFiles?: PolicyHttpR2Config | undefined;
+  readonly projectFiles?:
+    | {
+        readonly tokenKey: Redacted.Redacted<string>;
+        readonly buckets: ReadonlyMap<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>;
+      }
+    | undefined;
 }
 
 const encoder = new TextEncoder();
@@ -152,8 +157,11 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   if (auth.policySigningKey !== undefined) {
     const verified = yield* verifyPolicyReadToken(auth.policySigningKey, token);
     if (verified !== undefined) {
+      const removed =
+        auth.resolveUserOrgRole !== undefined &&
+        (yield* auth.resolveUserOrgRole(verified)) === null;
       return {
-        level: "read",
+        level: removed ? "none" : "read",
         scopedOrgId: verified.orgId,
         identity: `sandbox-policy:${verified.orgId}:${verified.userId}`,
       };
@@ -386,7 +394,7 @@ const decodeProjectSlug = Schema.decodeUnknownOption(ProjectSlug);
  */
 const projectFilesCredentialsRoute = (
   path: HttpRouter.PathInput,
-  config: PolicyHttpR2Config | undefined,
+  config: PolicyHttpAuthConfig["projectFiles"],
   resolveUserOrgRole: PolicyHttpAuthConfig["resolveUserOrgRole"],
   grant: (
     orgId: string,
@@ -420,7 +428,11 @@ const projectFilesCredentialsRoute = (
       if (granted === undefined) {
         return HttpServerResponse.text("invalid project slug", { status: 400 });
       }
-      const s3 = yield* config.getParentCredentials;
+      const credentials = config.buckets.get(identity.orgId);
+      if (!credentials) {
+        return HttpServerResponse.text("organization files are not provisioned", { status: 403 });
+      }
+      const s3 = yield* credentials;
       const now = yield* Clock.currentTimeMillis;
       const payload = yield* mintR2PrefixCredentials(s3, granted.prefix, granted.scope, now);
       return yield* HttpServerResponse.json(payload, {

@@ -21,6 +21,7 @@ import { makePlanaTokenVerifier } from "./auth/planaToken.ts";
 import { PLANA_AUTH_RATE_LIMIT, guardAuthRateLimit } from "./auth/rateLimit.ts";
 import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
+import { companyFileBuckets } from "./projectFiles.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
@@ -267,20 +268,30 @@ export const layer = PolicyApi.make(
           ),
         ),
       );
-    const backupTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
-    // Both buckets live in PlanaSandboxWake; one HMAC key signs both sandbox tokens.
-    const r2Config = Effect.fn("PolicyWorker.r2Config")(function* (bucket: string) {
-      if (Option.isNone(backupTokenKey)) return undefined;
-      return {
-        tokenKey: backupTokenKey.value,
-        getParentCredentials: (yield* Cloudflare.R2.S3Credentials(
-          yield* Cloudflare.R2.Bucket.ref(bucket, { stack: "PlanaSandboxWake" }),
-          { access: "read-write" },
-        )).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
-      } satisfies PolicyHttp.PolicyHttpR2Config;
+    const sandboxTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
+    const bindCredentials = Effect.fn("PolicyWorker.bindCredentials")(function* (
+      bucket: Cloudflare.R2.Bucket,
+    ) {
+      return (yield* Cloudflare.R2.S3Credentials(bucket, { access: "read-write" })).pipe(
+        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+      );
     });
-    const backupConfig = yield* r2Config("PlanaSandboxBackups");
-    const projectFilesConfig = yield* r2Config("PlanaProjectFiles");
+    let backupConfig: PolicyHttp.PolicyHttpAuthConfig["backup"];
+    let projectFilesConfig: PolicyHttp.PolicyHttpAuthConfig["projectFiles"];
+    if (Option.isSome(sandboxTokenKey)) {
+      const tokenKey = sandboxTokenKey.value;
+      backupConfig = {
+        tokenKey,
+        getParentCredentials: yield* bindCredentials(
+          yield* Cloudflare.R2.Bucket.ref("PlanaSandboxBackups", { stack: "PlanaSandboxWake" }),
+        ),
+      };
+      const buckets = new Map<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>();
+      for (const { orgId, bucket } of yield* companyFileBuckets) {
+        buckets.set(orgId, yield* bindCredentials(bucket));
+      }
+      projectFilesConfig = { tokenKey, buckets };
+    }
 
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
     const aiGatewayBindings = enabledAiGatewayProviders.includes("anthropic")

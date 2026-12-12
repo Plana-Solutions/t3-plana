@@ -1,7 +1,10 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { EnvironmentId } from "@t3tools/contracts";
 import type { ProjectSlug } from "@t3tools/contracts/sandbox";
+import * as Alchemy from "alchemy";
+import { sha256 } from "alchemy/Util/sha256";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
@@ -12,12 +15,33 @@ import * as Schema from "effect/Schema";
 
 import { hmacSign, hmacVerify } from "./sandboxBackup.ts";
 
-/** Keep original folder names even when the customer hasn't sorted files into projects. */
-export const PlanaProjectFiles = Cloudflare.R2.Bucket("PlanaProjectFiles", {
-  jurisdiction: "eu",
-}).pipe(RemovalPolicy.retain());
+const FileOrganizations = Schema.fromJsonString(
+  Schema.Array(Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/))),
+);
 
-const orgPrefix = (orgId: string) => {
+// Binding names are case insensitive. Better Auth ids are case sensitive.
+export const companyFileId = (orgId: string) =>
+  sha256(orgId).pipe(Effect.map((digest) => digest.slice(0, 24)));
+
+export const companyFileBuckets = Effect.gen(function* () {
+  // Other stages inherit dev configuration for reads only.
+  const { stage } = yield* Alchemy.Stack;
+  if (stage !== "dev" && stage !== "staging" && stage !== "prod") return [];
+  const orgIds = yield* Config.schema(FileOrganizations, "PLANA_FILE_ORGS").pipe(
+    Config.withDefault([]),
+  );
+  return yield* Effect.forEach(new Set(orgIds), (orgId) =>
+    Effect.gen(function* () {
+      const id = yield* companyFileId(orgId);
+      const bucket = yield* Cloudflare.R2.Bucket(`CompanyFiles${id}`, {
+        jurisdiction: "eu",
+      }).pipe(RemovalPolicy.protect());
+      return { id, orgId, bucket };
+    }),
+  );
+});
+
+export const orgPrefix = (orgId: string) => {
   if (!orgId.trim() || /[/\\]/.test(orgId) || orgId === "." || orgId === "..") {
     throw new Error("invalid organization id");
   }

@@ -217,6 +217,11 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
   `infra/relay/src/http/Api.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
+- **A sandbox can only request files for its own organization.** The policy Worker verifies
+  current membership for signed policy reads and file grants. It selects the company's R2 bucket
+  from the signed organization ID and denies grants for unmapped organizations. Only output
+  prefixes receive write access.
+  `infra/plana/src/service.test.ts`, `infra/plana/src/projectFiles.test.ts`.
 - **A sandbox is born linked, with a grant instead of an approval.** The sandbox is the
   account's own, so the relay's ensure (in the queue and in the app alike) issues a single-use,
   five-minute link grant: upstream's link challenge with an `environmentId` claim, bound to the

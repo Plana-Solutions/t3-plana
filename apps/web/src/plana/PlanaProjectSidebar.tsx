@@ -953,7 +953,7 @@ function ProjectView(props: {
           </span>
           {project === undefined ? null : (
             <Badge size="sm" variant={project.state.category === "open" ? "info" : "secondary"}>
-              {project.state.name}
+              {project.state.displayName ?? project.state.name}
             </Badge>
           )}
         </div>

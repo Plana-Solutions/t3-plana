@@ -51,7 +51,7 @@ const ProjectCase = Schema.Struct({
   title: Schema.String,
   url: Text,
   desk: Schema.String,
-  state: Schema.Struct({ name: Schema.String, category: Schema.String }),
+  state: Schema.Struct({ name: Schema.String, displayName: Text, category: Schema.String }),
   properties: Schema.optional(Schema.Array(PropertyRef)),
 });
 export type ProjectCase = typeof ProjectCase.Type;

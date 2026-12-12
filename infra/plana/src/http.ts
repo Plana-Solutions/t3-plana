@@ -93,6 +93,9 @@ export interface PolicyHttpAuthConfig {
   readonly projectFiles?:
     | {
         readonly tokenKey: Redacted.Redacted<string>;
+        readonly resolve?: (
+          orgId: string,
+        ) => Effect.Effect<Cloudflare.R2.S3CredentialsValue | undefined>;
         readonly buckets: ReadonlyMap<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>;
       }
     | undefined;
@@ -429,10 +432,14 @@ const projectFilesCredentialsRoute = (
         return HttpServerResponse.text("invalid project slug", { status: 400 });
       }
       const credentials = config.buckets.get(identity.orgId);
-      if (!credentials) {
+      const s3 = credentials
+        ? yield* credentials
+        : config.resolve && resolveUserOrgRole
+          ? yield* config.resolve(identity.orgId)
+          : undefined;
+      if (!s3) {
         return HttpServerResponse.text("organization files are not provisioned", { status: 403 });
       }
-      const s3 = yield* credentials;
       const now = yield* Clock.currentTimeMillis;
       const payload = yield* mintR2PrefixCredentials(s3, granted.prefix, granted.scope, now);
       return yield* HttpServerResponse.json(payload, {

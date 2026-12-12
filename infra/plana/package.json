@@ -15,12 +15,14 @@
     "@alchemy.run/daytona": "file:../../packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz",
     "@alchemy.run/infisical": "catalog:",
     "@better-auth/infra": "0.4.31",
+    "@distilled.cloud/aws4signer": "file:../../packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz",
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "alchemy": "catalog:",
     "better-auth": "1.7.27",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "oauth4webapi": "3.8.8"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261117.1",

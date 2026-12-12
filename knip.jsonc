@@ -177,8 +177,12 @@
         "scripts/pack-sandbox-t3.ts",
         // Bundled into the sandbox image by `vp pack`, and run there as `plana-sandbox-files`.
         "src/sandboxFiles.main.ts",
-        // Run by hand to create a customer organization and invite its first admin.
+        // The Policy client and the separate trusted provisioning runner.
         "scripts/auth-setup.ts",
+        "scripts/provision.ts",
+        // Executor loads its private app and the dashboard independently.
+        "operations/index.ts!",
+        "operations/ui/src/main.tsx!",
         // Run by hand to upload local documents to a project's `files/` in R2.
         "scripts/seed-project-files.ts",
         "src/worker.ts!",

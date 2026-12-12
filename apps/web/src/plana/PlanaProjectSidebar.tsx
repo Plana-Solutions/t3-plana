@@ -37,8 +37,16 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import { Fragment, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  Fragment,
+  use,
+  useLayoutEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
+import { BackgroundThreadContext } from "../components/chat/backgroundThread";
 import {
   Dialog,
   DialogPopup,
@@ -200,6 +208,27 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
     )?.link;
   const project = thread && (linkedCase(thread, prefix) ?? (draft && { ...draft, ...draft.key }));
   const scope = project && parseExecutorDeskScope(project.scope);
+  const background = use(BackgroundThreadContext);
+  const environmentId =
+    !background &&
+    thread &&
+    target?.environmentId === thread.environmentId &&
+    target.app?.overviewTool
+      ? target.environmentId
+      : null;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const appId = target?.app?.id;
+  const desk = scope?.desk;
+  const key = project?.key;
+  const title = project?.title;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState retains the foreground chat's selection when a property chip leaves the chat route
+  useLayoutEffect(() => {
+    if (!environmentId || !appId || !canOperate) return;
+    appAtomRegistry.set(
+      planaSidebarView(environmentId, appId),
+      desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
+    );
+  }, [environmentId, appId, canOperate, desk, key, title]);
   const projects = useEnvironmentQuery(
     project &&
       target?.app &&

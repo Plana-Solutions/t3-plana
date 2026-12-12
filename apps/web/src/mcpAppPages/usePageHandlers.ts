@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import type { McpAppFrameHandlers, McpAppToolCall } from "../components/chat/McpAppFrame";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { projectFilesRead } from "../plana/projectSidebarState";
+import { caseResultForPage, projectFilesRead } from "../plana/projectSidebarState";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useScratchProject } from "../hooks/useScratchProject";
 import type { PageMessageTarget } from "./PageMessageDialog";
@@ -203,8 +203,14 @@ export function usePageHandlers(input: {
         AtomRegistry.getResult(appAtomRegistry, read, { suspendOnWaiting: true }),
       );
     },
-    // The app may have changed what its sidebar rows list.
-    afterChange: () => mcpAppPages.invalidateRows(appAtomRegistry, environmentId, appId),
+    afterChange: () => {
+      // The project header shares its data with the case frame, even without a webhook.
+      if (caseResultForPage(environmentId, pageTool, input.toolCall?.arguments)) {
+        mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { app: appId });
+      } else {
+        mcpAppPages.invalidateRows(appAtomRegistry, environmentId, appId);
+      }
+    },
     openAppLink: async (url) => {
       let target = resolveMcpAppPageLink(input.state, url, pageTool, input.hidden);
       if (target && "rowApps" in target) {

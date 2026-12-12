@@ -400,6 +400,9 @@ describe("McpAppPages", () => {
         token = "rotated-token";
         yield* source.callTool("items.show_item", { id: "1" });
         yield* onRotation;
+        // A listener whose handshake started before rotation must reconnect too.
+        const lateRotation = yield* pages.watchCatalog(server);
+        yield* lateRotation;
         yield* Deferred.succeed(release, undefined);
         const resource = yield* Fiber.join(reading);
         assert.lengthOf(resource.contents, 1);

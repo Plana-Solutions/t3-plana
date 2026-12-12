@@ -666,6 +666,17 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const rotated = yield* Deferred.make<void>();
         watching = { server, rotated };
+        // Either the stream or the client can be the first to receive a rotated token.
+        if (
+          live &&
+          live.fingerprint === server.fingerprint &&
+          !Equal.equals(live.headers, server.headers)
+        ) {
+          const current = yield* resolveActiveServer;
+          if (!current || !Equal.equals(current.headers, server.headers)) {
+            yield* Deferred.succeed(rotated, undefined);
+          }
+        }
         // Deployments between initial discovery and stream establishment went unobserved.
         yield* dropToolCache;
         return rotated;

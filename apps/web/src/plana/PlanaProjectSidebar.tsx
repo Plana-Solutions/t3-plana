@@ -12,11 +12,10 @@ import {
   type EnvironmentId,
   type McpAppPagesApp,
   type ScopedProjectRef,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { Link, useMatchRoute, useRouter, useSearch } from "@tanstack/react-router";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { deepEqual, Link, useMatchRoute, useRouter, useSearch } from "@tanstack/react-router";
+import { AsyncResult } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
   AppWindowIcon,
@@ -56,7 +55,6 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { ManageAppsButton } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
-import { mcpAppPages } from "../mcpAppPages/state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   useAnyEnvironmentHiding,
@@ -69,7 +67,6 @@ import {
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { issueEnvironment } from "../state/issues";
 import { useEnvironmentQuery } from "../state/query";
-import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import {
   caseDisplayKey,
@@ -78,7 +75,6 @@ import {
   decodeProjectCases,
   decodeProjectFiles,
   decodeProperties,
-  findPropertyApp,
   looseChats,
   openProjectView,
   projectChats,
@@ -94,13 +90,11 @@ import {
   showMoreItems,
   createBlankProject,
   caseLinks,
+  planaCatalog,
   planaSidebarView,
   presignProjectFile,
 } from "./projectSidebarState";
 
-const NO_SETTINGS = Atom.make<ServerSettings | null>(null).pipe(
-  Atom.withLabel("plana:sidebar:no-settings"),
-);
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
 const LOOSE_CHAT_LIMIT = 20;
 const PROJECT_PAGE_SIZE = 50;
@@ -117,23 +111,15 @@ interface PlanaSidebarTarget {
 }
 
 export function usePlanaSidebar(): PlanaSidebarTarget | null {
-  const environmentId = useAtomValue(globalEnvironmentIdAtom);
-  const pages = useEnvironmentQuery(
-    environmentId === null ? null : mcpAppPages.pages({ environmentId, input: {} }),
-  ).data;
-  const settings = useAtomValue(
-    environmentId === null ? NO_SETTINGS : serverEnvironment.settingsValueAtom(environmentId),
-  );
+  const catalog = useAtomValue(planaCatalog);
   const projects = useProjects();
-  const hidden = settings?.mcpAppPages.hidden ?? [];
-  const shown = pages?._tag === "ready" ? pages.apps.filter((app) => !hidden.includes(app.id)) : [];
-  const app = findPropertyApp(shown);
   const connections = useEnvironmentQuery(
-    environmentId !== null && app
-      ? issueTrackerEnvironment.connections({ environmentId, input: {} })
+    catalog
+      ? issueTrackerEnvironment.connections({ environmentId: catalog.environmentId, input: {} })
       : null,
   );
-  if (environmentId === null || pages?._tag !== "ready" || !app) return null;
+  if (!catalog) return null;
+  const { environmentId, pages, hidden, shown, app } = catalog;
   const bindings = issueTrackerBindings(connections.data);
   const deskProjects = new Map<string, ScopedProjectRef | null>();
   const primary = new Set<string>();
@@ -239,7 +225,7 @@ function PageRow(props: {
       to: "/$environmentId/pages/$pageTool",
       params: { environmentId: props.environmentId, pageTool: props.pageTool },
     }) !== false &&
-    JSON.stringify(openArgs ?? {}) === JSON.stringify(props.args ?? {});
+    deepEqual(openArgs ?? {}, props.args ?? {});
   return (
     <SidebarMenuItem className={props.action ? "flex items-center" : undefined}>
       <SidebarMenuButton
@@ -457,6 +443,7 @@ function useAppItems<A>(
       <ActionRow
         icon={<ChevronDownIcon className="size-4" />}
         label={gt`Show more`}
+        disabled={result.waiting}
         onClick={() =>
           showMoreItems(appAtomRegistry, target.environmentId, target.app.showCaseTool, name, args)
         }
@@ -521,22 +508,6 @@ function ClosedProjects(props: {
       ) : null}
     </>
   );
-}
-
-export function useLooseChat() {
-  const { openScratchProject } = useScratchProject();
-  const handleNewThread = useNewThreadHandler();
-  return async (target: PlanaSidebarTarget, options?: Parameters<typeof handleNewThread>[1]) => {
-    const project = await openScratchProject(target.environmentId);
-    if (!project) return null;
-    const started = await handleNewThread(
-      scopeProjectRef(target.environmentId, project.id),
-      options,
-    );
-    if (started)
-      caseLinks.clear(appAtomRegistry, scopeThreadRef(target.environmentId, started.threadId));
-    return started;
-  };
 }
 
 function propertyReference(
@@ -1037,7 +1008,12 @@ function ProjectView(props: {
           ) : null}
           {files.items.map((file) => (
             <SidebarMenuItem key={file.key}>
-              <SidebarMenuButton size="sm" title={file.name} onClick={() => openFile(file)}>
+              <SidebarMenuButton
+                size="sm"
+                title={file.name}
+                disabled={!canOperate}
+                onClick={() => openFile(file)}
+              >
                 <FileIcon className="size-4" />
                 <span className="min-w-0 flex-1 truncate">{file.name}</span>
                 <span className="shrink-0 text-muted-foreground text-xs">
@@ -1091,7 +1067,6 @@ export function PlanaProjectSidebar(props: {
   readonly onNavigate: () => void;
 }): ReactNode {
   const { target } = props;
-  useAtomValue(mcpAppPages.pagesChangedListener(target.environmentId));
   useAtomValue(caseLinks.watcher);
   const view = useAtomValue(planaSidebarView(target.environmentId, target.app.id));
   const cases = useAppItems(

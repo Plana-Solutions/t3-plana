@@ -6,6 +6,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -569,9 +570,9 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       }
     | undefined;
 
-  /** Holds one stream open. Resolves "unsupported" if the server cannot push, "ended" when it closes. */
   const listenOnce = Effect.fn("McpAppEvents.listenOnce")(function* (
     server: McpAppPagesResolvedServer,
+    reconnecting: boolean,
   ) {
     const id = nextRpcId++;
     const response = yield* http
@@ -594,10 +595,13 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       const body = parseJsonRpcResponse(
         yield* response.text.pipe(Effect.timeout(SUBSCRIBE_TIMEOUT)),
       );
+      if (response.status === 401 || response.status === 403) return "denied" as const;
       return isUnsupportedSubscribeResponse(response.status, body)
         ? ("unsupported" as const)
         : ("ended" as const);
     }
+    // A successful reconnect can have missed changes during the gap.
+    if (reconnecting) yield* pages.notifyCatalogChanged;
     yield* response.stream.pipe(
       Stream.decodeText(),
       Stream.splitLines,
@@ -610,10 +614,16 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   });
 
   const listenLoop = Effect.fn("McpAppEvents.listenLoop")(function* (fingerprint: string) {
+    let reconnecting = false;
+    let refusedHeaders: McpAppPagesResolvedServer["headers"] | undefined;
     while (true) {
       const server = yield* pages.resolveActiveServer;
       if (server === undefined || server.fingerprint !== fingerprint) return;
-      const outcome = yield* listenOnce(server).pipe(
+      if (Equal.equals(refusedHeaders, server.headers)) {
+        yield* Effect.sleep(Duration.millis(LISTEN_RECONNECT_DELAY_MS));
+        continue;
+      }
+      const outcome = yield* listenOnce(server, reconnecting).pipe(
         Effect.catchCause((cause) =>
           Effect.logDebug("MCP app listen stream failed.", { cause }).pipe(
             Effect.as("ended" as const),
@@ -624,9 +634,9 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         unsupportedListeners.add(fingerprint);
         return;
       }
+      refusedHeaders = outcome === "denied" ? server.headers : undefined;
+      reconnecting = true;
       yield* Effect.sleep(Duration.millis(LISTEN_RECONNECT_DELAY_MS));
-      // Tool-list changes during the gap were not delivered.
-      yield* pages.notifyCatalogChanged;
     }
   });
 

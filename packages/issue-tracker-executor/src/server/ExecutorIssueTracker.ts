@@ -141,6 +141,7 @@ const decodeCandidates = Schema.decodeUnknownOption(
 const decodeSearch = Schema.decodeUnknownOption(
   Schema.Struct({
     items: Schema.Array(Schema.Struct({ path: Schema.String })),
+    next: Schema.optional(Schema.NullOr(Schema.Struct({ offset: Schema.Int }))),
     namespaces: Schema.optional(
       Schema.Array(Schema.Struct({ path: Schema.String, app: Schema.optional(Schema.String) })),
     ),
@@ -287,22 +288,28 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       );
 
     const discover = Effect.fn("ExecutorIssueTracker.discover")(function* (operation: string) {
-      const found = yield* callExecutor(
-        operation,
-        "search",
-        { query: "cases.list", limit: 50 },
-        decodeSearch,
-      );
-      const candidates = found.items.flatMap(({ path }) => {
-        const match = CASES_LIST_PATH.exec(path);
-        const slug = match?.[1] ?? match?.[2];
-        if (slug === undefined) return [];
-        const prefix = path.slice(0, -"cases.list".length);
-        const name = found.namespaces?.find((space) => `${space.path}.` === prefix)?.app;
-        return [{ slug, prefix, name: text(name) ?? slug }];
-      });
+      const candidates = new Map<string, Omit<CaseApp, "tools">>();
+      let offset = 0;
+      for (;;) {
+        const found = yield* callExecutor(
+          operation,
+          "search",
+          { query: "cases.list", limit: 50, offset },
+          decodeSearch,
+        );
+        for (const { path } of found.items) {
+          const match = CASES_LIST_PATH.exec(path);
+          const slug = match?.[1] ?? match?.[2];
+          if (slug === undefined) continue;
+          const prefix = path.slice(0, -"cases.list".length);
+          const name = found.namespaces?.find((space) => `${space.path}.` === prefix)?.app;
+          candidates.set(slug, { slug, prefix, name: text(name) ?? slug });
+        }
+        if (!found.next || found.next.offset <= offset || found.items.length === 0) break;
+        offset = found.next.offset;
+      }
       const apps = yield* Effect.forEach(
-        candidates,
+        candidates.values(),
         (candidate) =>
           callExecutor(
             operation,

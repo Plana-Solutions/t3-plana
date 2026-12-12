@@ -272,7 +272,8 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
-import { PlanaProjectSidebar, useLooseChat, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
+import { useScratchProject } from "../hooks/useScratchProject";
+import { PlanaProjectSidebar, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1045,7 +1046,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const plana = usePlanaSidebar();
-  const startLooseChat = useLooseChat();
+  const { startScratchThread } = useScratchProject();
+  const canStartPlanaChat = useEnvironmentScope(
+    plana?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -3531,13 +3536,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ? handleNewThreadClick
                   : () => {
                       if (isMobile) setOpenMobile(false);
-                      void startLooseChat(plana);
+                      void startScratchThread(plana.environmentId);
                     }
               }
-              newThreadDisabled={projects.length === 0}
+              newThreadDisabled={plana ? !canStartPlanaChat : projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={
+                !plana &&
                 !shouldCreateNewThreadInCurrentProject(
                   false,
                   scopeGroups.length,

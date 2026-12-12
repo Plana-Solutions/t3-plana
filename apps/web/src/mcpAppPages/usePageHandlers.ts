@@ -15,7 +15,6 @@ import type { McpAppFrameHandlers, McpAppToolCall } from "../components/chat/Mcp
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import type { PageMessageTarget } from "./PageMessageDialog";
 import { resolveMcpAppPageLink } from "./pageLinks";
@@ -60,8 +59,7 @@ export function usePageHandlers(input: {
 }) {
   const { environmentId, pageTool, appId } = input;
   const navigate = useNavigate();
-  const handleNewThread = useNewThreadHandler();
-  const { openScratchProject } = useScratchProject();
+  const { openScratchProject, startUnlinkedThread } = useScratchProject();
   const [selection, setSelection] = useState<{
     readonly record: McpAppResourceContextRecord;
     readonly rowId: string | null;
@@ -132,7 +130,7 @@ export function usePageHandlers(input: {
         heldContext.current.toolCall === scope.toolCall
           ? heldContext.current.text
           : null;
-      await handleNewThread(scopeProjectRef(project.environmentId, project.id), {
+      await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id), {
         prompt: pageMessagePrompt(text, appId, context),
       });
     },
@@ -216,7 +214,7 @@ export function usePageHandlers(input: {
     if (!selected) return;
     const project = await openScratchProject(environmentId);
     if (!project || !readScope().active) return;
-    const started = await handleNewThread(scopeProjectRef(environmentId, project.id));
+    const started = await startUnlinkedThread(scopeProjectRef(environmentId, project.id));
     if (started)
       useComposerDraftStore.getState().addEnvironmentContexts(started.draftId, [selected]);
   };

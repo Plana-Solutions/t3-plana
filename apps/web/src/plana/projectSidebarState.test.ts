@@ -158,25 +158,6 @@ describe("Plana project sidebar", () => {
     unmount();
   });
 
-  it("forgets a project's case when its draft is reused for a chat outside any project", () => {
-    const shell = newChatShell();
-    const linkCase = succeed();
-    const links = createCaseLinkAtoms({
-      threadShellAtom: () => shell,
-      linkCase,
-      storage: createMemoryStorage(),
-    });
-    const registry = AtomRegistry.make();
-    const unmount = registry.mount(links.watcher);
-    links.request(registry, link);
-
-    links.clear(registry, threadRef);
-    expect(registry.get(links.pending)).toEqual([]);
-    registry.set(shell, { issues: [] });
-    expect(linkCase).not.toHaveBeenCalled();
-    unmount();
-  });
-
   it("keeps a pending link across a reload until the chat exists", async () => {
     const storage = createMemoryStorage();
     let now = 1_000;

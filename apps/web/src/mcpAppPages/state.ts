@@ -98,6 +98,9 @@ export function createMcpAppPagesAtoms<R, E>(
       Atom.withLabel(`environment-data:mcp-apps:app-changes:${environmentId}`),
     ),
   );
+  const catalogChanges = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(Atom.withLabel(`environment-data:mcp-apps:catalog-changes:${environmentId}`)),
+  );
   const pagesConfig = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const changes = get(appChanges(environmentId));
@@ -106,6 +109,7 @@ export function createMcpAppPagesAtoms<R, E>(
       return JSON.stringify([
         mcpAppPagesConnectionKey(settings),
         settings.mcpAppPages.hidden,
+        get(catalogChanges(environmentId)),
         changes,
       ]);
     }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`)),
@@ -155,9 +159,11 @@ export function createMcpAppPagesAtoms<R, E>(
     environmentId: EnvironmentId,
     event: McpAppPagesChangedEvent,
   ) => {
+    if (event.catalog === true) {
+      registry.update(catalogChanges(environmentId), (count) => count + 1);
+      return;
+    }
     registry.update(appChanges(environmentId), (count) => count + 1);
-    // A new catalog only needs the page list re-read; open pages' data did not change.
-    if (event.catalog === true) return;
     const activeKey = registry.get(activePoolKeyAtom);
     const pool = registry.get(framePool);
     const matchingKeys: Array<string> = [];

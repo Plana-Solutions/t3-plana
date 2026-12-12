@@ -23,9 +23,10 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
-import { serverEnvironment } from "../state/server";
+import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import {
+  findPropertyApp,
   decodeProjectCase,
   decodePresignedUrl,
   ROOT_VIEW,
@@ -211,6 +212,25 @@ const sidebarViews = Atom.family((scope: string) =>
 export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
   sidebarViews(`${environmentId}:${appId}`);
 
+export const planaCatalog = Atom.make((get) => {
+  const environmentId = get(globalEnvironmentIdAtom);
+  if (environmentId === null) return null;
+  get(mcpAppPages.pagesChangedListener(environmentId));
+  const settings = get(serverEnvironment.settingsValueAtom(environmentId));
+  const result = get(mcpAppPages.pages({ environmentId, input: {} }));
+  if (result._tag !== "Success" || result.value._tag !== "ready") return null;
+  const pages = result.value;
+  const hidden = settings?.mcpAppPages.hidden ?? [];
+  const shown = pages.apps.filter((app) => !hidden.includes(app.id));
+  const app = findPropertyApp(shown);
+  return app ? { environmentId, pages, hidden, shown, app } : null;
+}).pipe(Atom.withLabel("plana:catalog"));
+
+export const planaChatEnvironment = Atom.map(
+  planaCatalog,
+  (catalog) => catalog?.environmentId ?? null,
+);
+
 const pagesConnection = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const settings = get(serverEnvironment.settingsValueAtom(environmentId));
@@ -256,7 +276,7 @@ const pageLimits = Atom.family((key: string) =>
   Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key}`)),
 );
 
-const pagedTool = Atom.family((key: string) =>
+const pageChain = Atom.family((key: string) =>
   Atom.make((get) => {
     const [environmentId, pageTool, name, args] = JSON.parse(key) as [
       EnvironmentId,
@@ -265,28 +285,39 @@ const pagedTool = Atom.family((key: string) =>
       Record<string, unknown>,
     ];
     const limit = get(pageLimits(key));
-    let result = get(appToolResult(key));
+    let request = appToolResult(key);
     const seen = new Set<string>();
     const items: unknown[] = [];
+    let lastPage: Record<string, unknown> | undefined;
     for (;;) {
-      if (result._tag !== "Success") return result;
-      const page = result.value;
+      const result = get(request);
+      const page = result._tag === "Success" ? result.value : null;
       if (!page || typeof page !== "object" || !("items" in page) || !Array.isArray(page.items)) {
-        return result;
+        if (!lastPage) return { result };
+        return {
+          result: AsyncResult.success({ ...lastPage, items }, { waiting: result.waiting }),
+          retry: request,
+        };
       }
       items.push(...page.items);
       const cursor = "nextCursor" in page ? page.nextCursor : null;
       const more = typeof cursor === "string" && cursor.length > 0 && !seen.has(cursor);
       if (!more || seen.size + 1 >= limit) {
-        return AsyncResult.success({ ...page, items, nextCursor: more ? cursor : null });
+        return {
+          result: AsyncResult.success(
+            { ...page, items, nextCursor: more ? cursor : null },
+            { waiting: result.waiting },
+          ),
+        };
       }
+      lastPage = { ...page, nextCursor: cursor };
       seen.add(cursor);
-      result = get(
-        appToolResult(JSON.stringify([environmentId, pageTool, name, { ...args, cursor }])),
-      );
+      request = appToolResult(JSON.stringify([environmentId, pageTool, name, { ...args, cursor }]));
     }
   }).pipe(Atom.withLabel(`plana:pages:${key}`)),
 );
+
+const pagedTool = Atom.family((key: string) => Atom.map(pageChain(key), (chain) => chain.result));
 
 export const appTool = (
   environmentId: EnvironmentId,
@@ -302,10 +333,14 @@ export function showMoreItems(
   name: string,
   args: Readonly<Record<string, unknown>>,
 ) {
-  registry.update(
-    pageLimits(JSON.stringify([environmentId, pageTool, name, args])),
-    (count) => count + 1,
-  );
+  const key = JSON.stringify([environmentId, pageTool, name, args]);
+  const chain = registry.get(pageChain(key));
+  if (chain.result.waiting) return;
+  if (chain.retry) {
+    registry.refresh(chain.retry);
+    return;
+  }
+  registry.update(pageLimits(key), (count) => count + 1);
 }
 
 export async function createBlankProject(

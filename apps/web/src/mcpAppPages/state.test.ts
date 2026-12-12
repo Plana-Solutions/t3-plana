@@ -341,12 +341,12 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     const unsubActive = registry.subscribe(atoms.activePageTracker(pagePoolKey), () => {});
 
     atoms.applyPagesChanged(registry, ENV_ID, { catalog: true });
-    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(1);
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(0);
     expect(registry.get(atoms.refreshGeneration(pagePoolKey))).toBe(0);
     expect(registry.get(atoms.stalePages)).toEqual([]);
 
     atoms.applyPagesChanged(registry, ENV_ID, { app: "linear" });
-    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(2);
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(1);
     expect(registry.get(atoms.refreshGeneration(pagePoolKey))).toBe(1);
 
     unsubOpen();

@@ -25,6 +25,8 @@ it("overlays Claude Code AI Gateway pins with org attribution and no x-api-key",
   assert.isDefined(claudePin);
   assert.equal(claudePin?.locked, true);
   assert.deepEqual(claudePin?.environment, [
+    { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
+    { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
     {
       name: "ANTHROPIC_BASE_URL",
       value: aiGatewayAnthropicBaseUrl(gatewayContext),
@@ -60,6 +62,7 @@ it("preserves unrelated org provider pins while forcing gateway env vars and loc
             launchArgs: "--verbose",
             environment: [
               { name: "CUSTOM_FLAG", value: "1" },
+              { name: "CLAUDE_CODE_ENTRYPOINT", value: "t3-code" },
               { name: "ANTHROPIC_BASE_URL", value: "https://rogue.example" },
               { name: "anthropic_api_key", value: "sk-ant-rogue" },
             ],
@@ -77,6 +80,8 @@ it("preserves unrelated org provider pins while forcing gateway env vars and loc
     claudePin?.environment?.map((variable) => variable.name),
     [
       "CUSTOM_FLAG",
+      "CLAUDE_CODE_ENTRYPOINT",
+      "CLAUDE_AGENT_SDK_CLIENT_APP",
       "ANTHROPIC_BASE_URL",
       "ANTHROPIC_API_KEY",
       "ANTHROPIC_AUTH_TOKEN",

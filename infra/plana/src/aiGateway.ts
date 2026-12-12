@@ -56,6 +56,10 @@ export const applyAiGatewayPolicy = (
     return document;
   }
   const gatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
+    // The managed provider uses the TypeScript Agent SDK. Anthropic classifies usage by
+    // entrypoint, and the SDK has a separate field for the calling application.
+    { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
+    { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
     { name: "ANTHROPIC_BASE_URL", value: aiGatewayAnthropicBaseUrl(context) },
     // Clearing ANTHROPIC_API_KEY keeps `x-api-key` off the request so AI Gateway injects its stored ProviderKey.
     { name: "ANTHROPIC_API_KEY", value: "" },

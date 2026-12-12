@@ -40,6 +40,16 @@ Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_
 
 > Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
 
+## Sandbox display name
+
+Sandbox Wake sets `T3CODE_ENVIRONMENT_LABEL=Plana` when it creates a Daytona sandbox. T3 uses this as the machine name when the effective `environmentName` is empty. The image stays generic. Resuming an older sandbox keeps its original environment variables.
+
+A locked company `environmentName` wins. Otherwise a saved name takes precedence over an unlocked company default, including defaults set after the rename. Check **Edit company policy** first. The CLI shows the local name or machine fallback, so verify the effective name in the connected client too.
+
+Inside the target sandbox, check that `T3CODE_HOME` points to its `/var/lib/t3/<environment-id>` directory. Run `t3 environment name --base-dir "$T3CODE_HOME"` to inspect the name. If an older sandbox still shows the raw hostname and has no custom or company name, run `t3 environment name "Plana" --base-dir "$T3CODE_HOME"` once. This preserves the environment ID, disk and chats.
+
+Use `t3 environment name --reset --base-dir "$T3CODE_HOME"` to remove the saved name and follow company defaults again. Without a company name, reset reveals the original hostname on older sandboxes and `Plana` on newly provisioned ones.
+
 ## Executor access for members
 
 Set `PLANA_EXECUTOR_CONNECTIONS` in Infisical to a JSON object mapping each Plana organization ID to its own Executor connection ID. For example, `{"acme":"conn_acme"}`. The policy Worker locks the scoped URL for that organization's sandboxes. It supplies no credentials. Unmapped organizations, the cross-organization read token and admin policy reads receive no overlay for Executor.

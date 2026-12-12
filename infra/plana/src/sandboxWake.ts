@@ -56,7 +56,12 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
         .trim()
         .replace(/\/+$/, "")}/v1/sandbox-backup-credentials`;
 
-  const env: Record<string, string> = { T3CODE_RELAY_POLICY: "1" };
+  const env: Record<string, string> = {
+    T3CODE_ENVIRONMENT_LABEL: "Plana",
+    // Sandboxes fetch org policy through the relay's GET /v1/host/policy using their existing
+    // relay credential, so org switches and secret rotations apply live without frozen env vars.
+    T3CODE_RELAY_POLICY: "1",
+  };
   for (const name of SANDBOX_ENV_NAMES) {
     const value = yield* Config.option(Config.Redacted(name));
     if (Option.isSome(value)) env[name] = Redacted.value(value.value);

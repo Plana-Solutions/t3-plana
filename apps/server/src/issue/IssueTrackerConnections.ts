@@ -123,8 +123,9 @@ const make = Effect.gen(function* () {
     api: StandaloneIssueTrackerApi,
     accountId: IssueTrackerAccountId | null,
     credential: IssueTrackerCredential,
+    refresh = false,
   ) =>
-    api.probeCredential(credential).pipe(
+    api.probeCredential(credential, { refresh }).pipe(
       Effect.map((probe): IssueTrackerConnection => ({
         ...api.standalone,
         ...accountFields(accountId),
@@ -148,15 +149,21 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const current = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
-    secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
-      Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
-      Effect.flatMap((stored) =>
-        Option.isNone(stored)
-          ? Effect.succeed(disconnected(api, accountId))
-          : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
-      ),
-    );
+  const current = (
+    api: StandaloneIssueTrackerApi,
+    accountId: IssueTrackerAccountId | null,
+    refresh = false,
+  ) =>
+    api.standalone.keyless === true
+      ? status(api, accountId, { token: "", fields: {} }, refresh)
+      : secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
+          Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
+          Effect.flatMap((stored) =>
+            Option.isNone(stored)
+              ? Effect.succeed(disconnected(api, accountId))
+              : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
+          ),
+        );
 
   const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
     trackers: Effect.forEach(registry.standalone, (api) => current(api, null), { concurrency: 4 }),
@@ -234,6 +241,8 @@ const make = Effect.gen(function* () {
     "IssueTrackerConnections.connect",
   )(function* (input) {
     const api = yield* requireTracker(input.tracker);
+    // Nothing to store or remove: the connection is the server's own. Asking again is a recheck.
+    if (api.standalone.keyless === true) return yield* current(api, null, true);
     const addAccount = input.addAccount === true;
     const token = input.token;
     if (token === null) {
@@ -264,7 +273,7 @@ const make = Effect.gen(function* () {
       fields: Object.fromEntries(wanted.map((field) => [field.key, input.fields![field.key]!])),
     };
     // The tracker is asked before the lock, so a slow probe never holds up other settings.
-    const probed = yield* api.probeCredential(credential).pipe(
+    const probed = yield* api.probeCredential(credential, { refresh: true }).pipe(
       Effect.mapError(
         (error) =>
           new IssueTrackerConnectionError({

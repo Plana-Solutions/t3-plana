@@ -9077,6 +9077,12 @@
   "90e1f38aa6540186": "Den här appen är dold.",
   "2f219c3d4e119643": "Den här raden är inte tillgänglig.",
   "c8e5d8e9e51be6fb": "Läs in igen",
+  "d4bffdeccc2977c7": "Dess appar visas i sidofältet.",
+  "07bdd47b7f50b12c": "Kunde inte ändra vilka appar sidofältet visar",
+  "eb76f3f60a34ac1e": ["Appar från ", ["server"], " visas inte längre i sidofältet"],
+  "eb84214f12d223da": ["Appar från ", ["server"], " visas nu i sidofältet"],
+  "60e984fc94e5706f": "Dölj appar i sidofältet",
+  "011f280dfbd2710e": "Visa appar i sidofältet",
   "4de15eadddffa5e7": "Läser in appar",
   "004b2b37fbbf025e": ["Hanteras av ", ["organization"], "."],
   "a8b9e81f72db2d5e": "Den här anslutningen saknar behörighet att ändra inställningar i den här miljön.",
@@ -9236,6 +9242,27 @@
       "v": "v"
     }
   ],
+  "d8845dd7a67b22d2": "Inte ansluten.",
+  "f8ea31b057ce7ef8": [
+    "Ansluten till ",
+    ["account"],
+    " · inga projekt länkade än. Länka ett till en ",
+    ["scope"],
+    " för att lista dess ärenden."
+  ],
+  "fae3efc9e2c50283": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ansluten till ", ["account"], " · ", ["count"], " projekt länkat"],
+        "other": ["Ansluten till ", ["account"], " · ", ["count"], " projekt länkade"]
+      }
+    ]
+  ],
+  "0d38cd39d91bbb34": ["Visa/dölj detaljer för ", ["tracker"]],
+  "4b600395ccdec9fc": "Anslutning",
+  "bb528d9a061e2be4": "Använder appservern från Inställningar → Verktyg, så ingen nyckel behöver läggas till här.",
   "370aafde9ca4f083": "Inloggning är inte tillgänglig på den här adressen",
   "a043cfb1e87a4e45": [
     "Konfigurera en Plana-inloggnings-URL och en Relay-URL för att testa inloggning i ",
@@ -17385,7 +17412,6 @@
   "a7c420e54506ca34": "Ärendehanterare",
   "6098c24bf1ab71d1": "Kunde inte läsa in ärendehanterare",
   "81166a3a6d78cf1e": ["Ange ", ["field"], " först."],
-  "0d38cd39d91bbb34": ["Visa/dölj detaljer för ", ["tracker"]],
   "97b38194c60f3fc7": ["Koppla från ", ["tracker"]],
   "0aa4351f9b03a0f4": [
     "Välj en eller flera ",

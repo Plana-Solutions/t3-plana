@@ -8339,6 +8339,12 @@
   "90e1f38aa6540186": "This app is hidden.",
   "2f219c3d4e119643": "This row is not available.",
   "c8e5d8e9e51be6fb": "重新加载",
+  "d4bffdeccc2977c7": "Its apps show in the sidebar.",
+  "07bdd47b7f50b12c": "Couldn't change which apps the sidebar shows",
+  "eb76f3f60a34ac1e": ["Apps from ", ["server"], " no longer show in the sidebar"],
+  "eb84214f12d223da": ["Apps from ", ["server"], " now show in the sidebar"],
+  "60e984fc94e5706f": "Hide apps from the sidebar",
+  "011f280dfbd2710e": "Show apps in the sidebar",
   "4de15eadddffa5e7": "Loading apps",
   "004b2b37fbbf025e": ["由 ", ["organization"], " 管理。"],
   "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
@@ -8498,6 +8504,27 @@
       "v": "v"
     }
   ],
+  "d8845dd7a67b22d2": "Not connected.",
+  "f8ea31b057ce7ef8": [
+    "Connected to ",
+    ["account"],
+    " · no projects linked yet. Link one to a ",
+    ["scope"],
+    " to list its issues."
+  ],
+  "fae3efc9e2c50283": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Connected to ", ["account"], " · ", ["count"], " project linked"],
+        "other": ["Connected to ", ["account"], " · ", ["count"], " projects linked"]
+      }
+    ]
+  ],
+  "0d38cd39d91bbb34": ["切换 ", ["tracker"], " 详情"],
+  "4b600395ccdec9fc": "Connection",
+  "bb528d9a061e2be4": "Uses the app server from Settings → Tools, so there is no key to add here.",
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
   "a043cfb1e87a4e45": [
     "Configure a Plana auth URL and Relay URL to test ",
@@ -16232,7 +16259,6 @@
   "a7c420e54506ca34": "issue 跟踪器",
   "6098c24bf1ab71d1": "无法加载 issue 跟踪器",
   "81166a3a6d78cf1e": ["请先输入", ["field"], "。"],
-  "0d38cd39d91bbb34": ["切换 ", ["tracker"], " 详情"],
   "97b38194c60f3fc7": ["断开 ", ["tracker"], " 连接"],
   "0aa4351f9b03a0f4": [
     "为每个项目选择一个或多个 ",

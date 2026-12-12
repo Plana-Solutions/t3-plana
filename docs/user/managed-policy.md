@@ -102,7 +102,7 @@ App pages show an MCP server's apps at the top of the sidebar, outside any threa
 
 - Agents get the same server. Its `enabled` field decides only whether agent sessions use it; pages show either way.
 - `mcpAppPages.hidden` lists app ids, the part of a tool name before the first `.`. A hidden app's pages cannot be opened, and its tools cannot be called from a page. Users hide apps themselves with **Manage apps** in the sidebar; lock the path to decide for them.
-- Leave `mcpAppPages.server` empty to turn app pages off.
+- Leave `mcpAppPages.server` empty to turn app pages off. Without a lock, users pick the server themselves with **Show apps in the sidebar** in a server's menu in **Settings → Tools**. Only an HTTP server can show pages.
 
 ## Limits
 

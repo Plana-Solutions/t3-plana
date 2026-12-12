@@ -95,6 +95,22 @@ export class McpAppPages extends Context.Service<
     readonly activeSubscriberChanges: Stream.Stream<number>;
     /** Resolved HTTP endpoint & auth headers of the configured pages server, if any. */
     readonly resolveActiveServer: Effect.Effect<McpAppPagesResolvedServer | undefined>;
+    /**
+     * The configured server's address, the apps hidden from T3, and the fingerprint that changes
+     * with its entry or credential, without connecting to it.
+     */
+    readonly activeServer: Effect.Effect<
+      | { readonly url: string; readonly fingerprint: string; readonly hidden: ReadonlySet<string> }
+      | undefined
+    >;
+    /**
+     * Calls a tool the server lists for T3 itself, with no page or thread behind it. Leaving
+     * hidden apps alone is the caller's to honor: T3 cannot tell which app a call reaches.
+     */
+    readonly callServerTool: (
+      name: string,
+      args: Record<string, unknown>,
+    ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2McpCallToolResult, McpAppRequestError>;
   }
 >()("t3/mcpApps/McpAppPages") {}
 
@@ -682,6 +698,27 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const activeServer: McpAppPages["Service"]["activeServer"] = Effect.gen(function* () {
+    const server = yield* currentServer;
+    if (server === undefined) return undefined;
+    const { ready } = yield* expandServerTransport(server.name, server.config.transport);
+    return {
+      url: ready?.transport.type === "http" ? ready.transport.url : server.config.transport.url,
+      fingerprint: server.fingerprint,
+      hidden: server.hidden,
+    };
+  });
+
+  const callServerTool: McpAppPages["Service"]["callServerTool"] = Effect.fn(
+    "McpAppPages.callServerTool",
+  )(function* (name, args) {
+    const server = yield* currentServer;
+    if (server === undefined) return yield* fail("pages-off");
+    const { tool } = yield* findTool(server, name);
+    if (tool === undefined) return yield* fail("tool-not-callable");
+    return toCallResult(yield* callTool(server, tool, args));
+  });
+
   return McpAppPages.of({
     list,
     open,
@@ -692,6 +729,8 @@ const make = Effect.gen(function* () {
     activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
     activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),
     resolveActiveServer,
+    activeServer,
+    callServerTool,
   });
 });
 

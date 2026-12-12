@@ -9,6 +9,7 @@ import {
   PolicyForbidden,
   PolicyHttpApi,
   PolicyInternalError,
+  PolicyOrgScoped,
   PolicyPreconditionFailed,
   PolicyReadAccess,
   PolicyRequestErrors,
@@ -44,6 +45,8 @@ import * as PolicyControlPlane from "./service.ts";
 type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
+  /** False for the legacy static read token, which reads every organization and so gets none's credentials. */
+  readonly orgScoped: boolean;
 }) => Effect.Effect<ManagedPolicyDocument>;
 
 /** An R2 bucket whose prefix-scoped credentials sandboxes fetch with an HMAC token. */
@@ -222,6 +225,7 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Ser
         sanitizeActorLabel(principal.identity, request.headers["x-actor"]),
       ),
       Effect.provideService(PolicyAccessLevel, principal.level),
+      Effect.provideService(PolicyOrgScoped, principal.scopedOrgId !== null),
     );
   }),
 });
@@ -282,9 +286,14 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
               .getOrgPolicy(params.orgId)
               .pipe(Effect.catch(toHttpError));
             const accessLevel = yield* PolicyAccessLevel;
+            const orgScoped = yield* PolicyOrgScoped;
             const document =
               accessLevel === "read" && overlayReadPolicy !== undefined
-                ? yield* overlayReadPolicy({ orgId: params.orgId, document: stored.document })
+                ? yield* overlayReadPolicy({
+                    orgId: params.orgId,
+                    document: stored.document,
+                    orgScoped,
+                  })
                 : stored.document;
             const etag =
               document === stored.document

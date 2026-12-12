@@ -201,7 +201,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   token and rejects tokens without one. Sandboxes fetch policy live
   through the relay's host-authenticated `GET /v1/host/policy` (`RelayPolicyProxy` resolves
   `userId -> orgId`, mints an HMAC-signed read token, and proxies to `PlanaPolicyApi` with
-  `ETag`/`304`, injecting `PLANA_ENVIRONMENT_THEME`, AI Gateway pins, and locked Executor MCP),
+  `ETag`/`304`, injecting `PLANA_ENVIRONMENT_THEME`, AI Gateway pins, and, for an
+  organization-scoped caller, locked Executor MCP with that organization's own bot token),
   while `ManagedPolicy` reloads `limits.providers` and `maxRuntimeMode` live and persists a local
   cache under `userdata/secrets/` for boot-outage fallback.
   `packages/shared/src/planaPolicyToken.test.ts`,

@@ -21,11 +21,11 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 
 Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 
-| Deployable                    | Where                           | Keys                                                                                                                                                                                                                                                               |
-| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `BETTER_AUTH_API_KEY` (sends mail), `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`                                                              |
-| Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy; or explicit `PLANA_AUTH_JWKS_URL`), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value) |
-| Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                                                                                       |
+| Deployable                    | Where                           | Keys                                                                                                                                                                                                                                                                    |
+| ----------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `BETTER_AUTH_API_KEY` (sends mail), `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`, `PLANA_EXECUTOR_BOT_TOKENS`, `PLANA_EXECUTOR_MCP_URL` (optional) |
+| Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy; or explicit `PLANA_AUTH_JWKS_URL`), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value)      |
+| Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                                                                                            |
 
 `PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `PLANA_RELAY_URL`, a new member gets their sandbox when the app first asks for it. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
 
@@ -39,6 +39,21 @@ Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_
 4. Verify a BetterAuth token against both the prod policy Worker and the prod relay's sandbox path, then promote the staged web build via `Deploy Web` (`workflow_dispatch` with `promote_betterauth: true`) and set repo variable `PLANA_AUTH_PROD_READY=true` to re-enable automatic `main` web promotion.
 
 > Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
+
+## Executor access for members
+
+Members' agents reach Executor through one connection per organization. The policy Worker writes it, locked, into the policy a sandbox reads, so members cannot change or remove it. Maintainers keep their own Executor sign-in and never receive this connection: owners and admins read the stored policy without it.
+
+`PLANA_EXECUTOR_BOT_TOKENS` is a JSON object from organization id to that organization's bot token: `{"<orgId>": "<token>"}`. The Worker places a token only in the policy of its own organization, and only for a caller whose token names that organization. An organization without an entry gets no Executor connection. There is no shared token and nothing falls back to one; the old `T3CODE_WORKSPACE_MCP_TOKEN` and `PLANA_EXECUTOR_ORG_ID` are no longer read. The static `PLANA_POLICY_READ_TOKEN` reads every organization, so it never receives a bot token.
+
+What a bot can reach is decided in Executor, not in T3. Per organization, provision once:
+
+1. Make the organization's bot a plain `member` of the Executor organization, in a group of that organization only.
+2. Share each of the organization's apps with that group only (**App access → Selected groups**), never with everyone.
+3. Share the built-in **Executor** app, which holds app installation and every other management tool, with the maintainers' group only. The bot is then not an audience of it, so the management tools are not callable by it. A bot that merely has no account linked to the Executor app would get a 409 for them, which is a missing setup step, not a limit.
+4. Create a personal access token for the bot pinned to the Executor organization and store it under that organization's id in `PLANA_EXECUTOR_BOT_TOKENS`.
+
+Executor's scoped connections (`/mcp?connection=<id>`) are the native way to limit an agent to chosen apps and leave out the Executor app, but a connection belongs to the one user who creates it and works only through that user's OAuth sign-in. Executor refuses personal access tokens on a connection URL, and exposes no MCP tool or API-key route to create one (creating needs the owner's browser session). A single connection therefore cannot be shared by an organization's members, and the Worker cannot hand one out, so use scoped connections for a maintainer's own narrow agents. A bot token is limited by Executor's audiences, not by a policy of its own: it acts with the bot's `member` rights, which let a member create apps through Executor's API, so a sandbox that can read its own settings could use the token that way. Closing that needs Executor to offer a limit that applies to a token, or a connection a bot's token can use.
 
 ## Create a customer
 

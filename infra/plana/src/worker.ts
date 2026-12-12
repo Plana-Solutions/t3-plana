@@ -59,6 +59,24 @@ const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
   return decoded.value;
 });
 
+const ExecutorBotTokensEnvSchema = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.RedactedFromValue(Schema.NonEmptyString)),
+);
+const decodeExecutorBotTokensEnvExit = Schema.decodeUnknownExit(ExecutorBotTokensEnvSchema);
+
+const parseExecutorBotTokens = Effect.fn("PolicyWorker.parseExecutorBotTokens")(function* (
+  raw: Option.Option<Redacted.Redacted<string>>,
+) {
+  if (Option.isNone(raw)) return undefined;
+  const decoded = decodeExecutorBotTokensEnvExit(Redacted.value(raw.value));
+  if (Exit.isFailure(decoded)) {
+    return yield* Effect.die(
+      'PLANA_EXECUTOR_BOT_TOKENS is not JSON shaped like {"<orgId>": "<token>"} with non-empty tokens',
+    );
+  }
+  return decoded.value;
+});
+
 const DEFAULT_EXECUTOR_MCP_URL = "https://executor-next.planasolutions.ai/mcp";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
@@ -72,6 +90,25 @@ const nonEmptyRedactedConfig = (name: string) =>
   Config.option(Config.Redacted(name)).pipe(
     Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
   );
+
+/**
+ * The Executor connection one organization's sandboxes get: its own bot's token, and only for a
+ * caller whose token names that organization. An organization without a token gets no
+ * connection; there is no shared token to fall back to.
+ */
+export function executorOverlayForOrg(input: {
+  readonly orgId: string;
+  readonly orgScoped: boolean;
+  readonly url: string;
+  readonly botTokens: Readonly<Record<string, Redacted.Redacted<string>>> | undefined;
+}): { readonly url: string; readonly token: string } | undefined {
+  if (!input.orgScoped || input.botTokens === undefined) return undefined;
+  if (!Object.hasOwn(input.botTokens, input.orgId)) return undefined;
+  return {
+    url: input.url,
+    token: Redacted.value(input.botTokens[input.orgId]!).trim(),
+  };
+}
 
 /**
  * Overlays server-owned read-only defaults onto an org policy:
@@ -196,15 +233,13 @@ export const layer = PolicyApi.make(
     const orgTokens = yield* parseOrgTokens(
       yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS")),
     );
-    const executorMcpToken = yield* nonEmptyRedactedConfig("T3CODE_WORKSPACE_MCP_TOKEN");
-    const executorOrgId = yield* nonEmptyStringConfig("PLANA_EXECUTOR_ORG_ID");
+    const executorBotTokens = yield* parseExecutorBotTokens(
+      yield* Config.option(Config.Redacted("PLANA_EXECUTOR_BOT_TOKENS")),
+    );
     const executorMcpUrl = Option.getOrElse(
       yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL"),
       () => DEFAULT_EXECUTOR_MCP_URL,
-    );
-    const executorOverlay = Option.isSome(executorMcpToken)
-      ? { url: executorMcpUrl.trim(), token: Redacted.value(executorMcpToken.value).trim() }
-      : undefined;
+    ).trim();
 
     const authRateLimit = yield* Cloudflare.RateLimit("PLANA_AUTH_RATE_LIMIT", {
       namespaceId: 2001,
@@ -260,13 +295,17 @@ export const layer = PolicyApi.make(
     const overlayReadPolicy = Effect.fn("PolicyWorker.overlayReadPolicy")(function* (input: {
       readonly orgId: string;
       readonly document: ManagedPolicyDocument;
+      readonly orgScoped: boolean;
     }) {
+      const executor = executorOverlayForOrg({
+        orgId: input.orgId,
+        orgScoped: input.orgScoped,
+        url: executorMcpUrl,
+        botTokens: executorBotTokens,
+      });
       const withOverlay = applyPlanaReadOverlay(
         input.document,
-        executorOverlay === undefined ||
-          (Option.isSome(executorOrgId) && executorOrgId.value !== input.orgId)
-          ? {}
-          : { executor: executorOverlay },
+        executor === undefined ? {} : { executor },
       );
       if (aiGatewayBindings === undefined) {
         return withOverlay;

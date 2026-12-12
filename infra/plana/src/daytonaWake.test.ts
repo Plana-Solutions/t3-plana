@@ -20,6 +20,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcTest from "effect/rpc/RpcTest";
 
 import { makeDaytonaWakeHandlers, makeSandboxWakeHttpEffect } from "./daytonaWake.ts";
+import { verifyProjectFilesToken } from "./projectFiles.ts";
 import { verifySandboxBackupToken } from "./sandboxBackup.ts";
 
 class BackupUnavailable extends Schema.TaggedError<BackupUnavailable>()("BackupUnavailable", {}) {}
@@ -310,6 +311,15 @@ describe("daytonaWake", () => {
         });
         const token = state.getOrCreates[0]!.input!.env!.PLANA_BACKUP_TOKEN!;
         expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toBe(ENVIRONMENT_ID);
+        expect(state.getOrCreates[0]!.input!.env!.PLANA_PROJECT_FILES_URL).toBe(
+          "https://policy.example.com",
+        );
+        expect(
+          yield* verifyProjectFilesToken(
+            BACKUP_KEY,
+            state.getOrCreates[0]!.input!.env!.PLANA_PROJECT_FILES_TOKEN!,
+          ),
+        ).toEqual({ environmentId: ENVIRONMENT_ID, orgId: "org_acme", userId: USER_ID });
         expect(state.execs[0]).toEqual([
           "t3",
           "connect",
@@ -319,6 +329,26 @@ describe("daytonaWake", () => {
           "--base-dir",
           BASE_DIR,
         ]);
+      }).pipe(Effect.provide(handlers), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "restarts after linking for the initial relay policy and skips subsequent wakes",
+    () => {
+      const { state, handlers } = makeDaytona();
+      return Effect.gen(function* () {
+        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+        yield* rpc.ensureSandbox({
+          userId: USER_ID,
+          orgId: "org_acme",
+          linked: false,
+          linkGrant: "g",
+        });
+        expect(state.restarts).toBe(1);
+        expect(state.waitedRunning).toContain("sbx_acme_1");
+        yield* rpc.ensureSandbox({ userId: USER_ID, linked: true });
+        expect(state.restarts).toBe(1);
       }).pipe(Effect.provide(handlers), Effect.scoped);
     },
   );
@@ -478,6 +508,7 @@ describe("daytonaWake", () => {
         _tag: "SandboxEnsureRpcError",
         reason: "link_failed",
       });
+      expect(state.restarts).toBe(0);
       expect(state.execs).toEqual([]);
 
       state.server = "serving";
@@ -489,6 +520,7 @@ describe("daytonaWake", () => {
         _tag: "SandboxEnsureRpcError",
         reason: "link_failed",
       });
+      expect(state.restarts).toBe(0);
 
       state.found = undefined;
       const missingRestart = yield* Effect.result(rpc.restartSandbox({ userId: USER_ID }));

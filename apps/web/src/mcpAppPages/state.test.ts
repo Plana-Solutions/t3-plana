@@ -99,9 +99,10 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
       connection: CONNECTION,
       pageTool: "linear.issues",
     });
-    atoms.reopen(registry, poolKeyA);
+    atoms.reopen(registry, ENV_ID, poolKeyA);
     expect(registry.get(atoms.framePool).map((entry) => entry.pageTool)).toEqual(["notion.docs"]);
     expect(registry.get(atoms.reloadGeneration(poolKeyA))).toBe(1);
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(1);
 
     unsubB();
     unsubA2();
@@ -303,6 +304,57 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     unsubOpenLinear1();
     unsubOpenLinear2();
     unsubActiveLinear2();
+    registry.dispose();
+  });
+
+  it("keeps open pages current without refreshing them on a catalog change", async () => {
+    const executeOpenPage = vi.fn(() =>
+      Promise.resolve(AsyncResult.success(makeOpenResult("linear.issues", "att-linear-v1"))),
+    );
+    const runtime = Atom.runtime(
+      Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
+      executeOpenPage,
+    });
+    const registry = AtomRegistry.make();
+    const pagePoolKey = poolKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "linear.issues",
+    });
+    const unsubOpen = registry.subscribe(
+      atoms.openedPage(
+        encodeMcpAppPageOpenKey({
+          environmentId: ENV_ID,
+          connection: CONNECTION,
+          pageTool: "linear.issues",
+          rowId: null,
+          arguments: {},
+          reloadGeneration: 0,
+        }),
+      ),
+      () => {},
+    );
+    await vi.waitFor(() => {
+      expect(registry.get(atoms.framePool)).toHaveLength(1);
+    });
+    const unsubActive = registry.subscribe(atoms.activePageTracker(pagePoolKey), () => {});
+
+    atoms.applyPagesChanged(registry, ENV_ID, { catalog: true });
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(0);
+    expect(registry.get(atoms.refreshGeneration(pagePoolKey))).toBe(0);
+    expect(registry.get(atoms.stalePages)).toEqual([]);
+
+    atoms.applyPagesChanged(registry, ENV_ID, { app: "linear" });
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(1);
+    expect(registry.get(atoms.changesFor(ENV_ID, "linear"))).toBe(1);
+    expect(registry.get(atoms.changesFor(ENV_ID, "notion"))).toBe(0);
+    expect(registry.get(atoms.changesFor(ENV_ID))).toBe(0);
+    expect(registry.get(atoms.refreshGeneration(pagePoolKey))).toBe(1);
+
+    unsubOpen();
+    unsubActive();
     registry.dispose();
   });
 });

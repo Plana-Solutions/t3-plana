@@ -6572,6 +6572,7 @@
       }
     ]
   ],
+  "a959d634705a5dc5": "Ny chatt",
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
   "4cf9f622f256004d": "Arbetsmappen saknas",
   "4a57287a5c4bd4c6": "Förbereder dator",
@@ -7365,6 +7366,7 @@
     "."
   ],
   "d71a78d5a0b8045d": "Få hjälp",
+  "795f6b613f378165": "Ta bort",
   "b9e49ec03efc8383": "Ingen aktiv tråd",
   "fc7b51a6f2a86236": "Välj en tråd att fortsätta i",
   "7543807a82fa9ccd": "Välj en befintlig tråd eller skapa en ny för att komma igång.",
@@ -9037,6 +9039,7 @@
   "3c508acf751e65ff": "Inspelat innehåll efter",
   "d3d4906c67de01ee": "Utforskaren",
   "3a046338454e5d36": "Filer",
+  "ea58c6b8f7d16051": ["Chatta om ", ["name"]],
   "1a390a20ccdc9ed3": ["Ladda om ", ["page"]],
   "0116f07ca4cac356": [
     "Kunde inte öppna ",
@@ -9077,11 +9080,16 @@
   "90e1f38aa6540186": "Den här appen är dold.",
   "2f219c3d4e119643": "Den här raden är inte tillgänglig.",
   "c8e5d8e9e51be6fb": "Läs in igen",
+  "d4bffdeccc2977c7": "Dess appar visas i sidofältet.",
+  "07bdd47b7f50b12c": "Kunde inte ändra vilka appar sidofältet visar",
+  "eb76f3f60a34ac1e": ["Appar från ", ["server"], " visas inte längre i sidofältet"],
+  "eb84214f12d223da": ["Appar från ", ["server"], " visas nu i sidofältet"],
+  "60e984fc94e5706f": "Dölj appar i sidofältet",
+  "011f280dfbd2710e": "Visa appar i sidofältet",
   "4de15eadddffa5e7": "Läser in appar",
   "004b2b37fbbf025e": ["Hanteras av ", ["organization"], "."],
   "a8b9e81f72db2d5e": "Den här anslutningen saknar behörighet att ändra inställningar i den här miljön.",
   "64bbefb21de3ee07": "Hantera appar",
-  "58bd53673434bd5b": "Appar",
   "4e727df66fe44a33": [
     "Appar från ",
     {
@@ -9089,6 +9097,7 @@
       "v": "v"
     }
   ],
+  "58bd53673434bd5b": "Appar",
   "8875f4caf9cd538b": "Apparna kunde inte läsas in.",
   "36cdd5ed71d319af": [
     {
@@ -9122,7 +9131,6 @@
   "47e0b9a78694ec3c": "Policyn sparades inte",
   "cc423ba542c74378": "Läs in igen",
   "c99ddd7befe319d0": ["Sparade policyn för ", ["organization"]],
-  "479399190a553894": "Organisation",
   "a96c8598ac960564": "Kasta ändringar",
   "205893bb09e22321": "Redigera företagets policy",
   "0846be9859422699": "Spara policy",
@@ -9140,6 +9148,7 @@
     },
     "). Sparade ändringar når alla i organisationen. Rader som policyn inte kan styra är nedtonade."
   ],
+  "479399190a553894": "Organisation",
   "1381f649a54865d2": "Namn",
   "0df7409935f71813": "Visas på varje inställning som policyn låser.",
   "da4322cd004fd20e": "Organisationens namn",
@@ -9236,6 +9245,27 @@
       "v": "v"
     }
   ],
+  "d8845dd7a67b22d2": "Inte ansluten.",
+  "f8ea31b057ce7ef8": [
+    "Ansluten till ",
+    ["account"],
+    " · inga projekt länkade än. Länka ett till en ",
+    ["scope"],
+    " för att lista dess ärenden."
+  ],
+  "fae3efc9e2c50283": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ansluten till ", ["account"], " · ", ["count"], " projekt länkat"],
+        "other": ["Ansluten till ", ["account"], " · ", ["count"], " projekt länkade"]
+      }
+    ]
+  ],
+  "0d38cd39d91bbb34": ["Visa/dölj detaljer för ", ["tracker"]],
+  "4b600395ccdec9fc": "Anslutning",
+  "bb528d9a061e2be4": "Använder appservern från Inställningar → Verktyg, så ingen nyckel behöver läggas till här.",
   "370aafde9ca4f083": "Inloggning är inte tillgänglig på den här adressen",
   "a043cfb1e87a4e45": [
     "Konfigurera en Plana-inloggnings-URL och en Relay-URL för att testa inloggning i ",
@@ -9246,9 +9276,9 @@
     " här, eller öppna den värdbaserade appen på dess produktionsdomän."
   ],
   "78a1a02732fc74e8": "Logga ut",
-  "865dcc28f3457471": "Förbereder din arbetsyta",
   "4e81bb6f0a9af8a7": "Väntar på organisationsinbjudan",
   "7a6114928608ed06": "Ditt konto är inte medlem i någon organisation ännu. Be din administratör om en inbjudan eller logga in med ett annat konto.",
+  "865dcc28f3457471": "Förbereder din arbetsyta",
   "b45fa730fb6cefa9": "Ansluter till din molnarbetsyta…",
   "100ae635775a379a": [
     "Logga in på ",
@@ -9268,6 +9298,66 @@
   "82e51b23022c7c0d": "Ägare",
   "b8e65c5c5f2f4c05": "Administratör",
   "cf96c16d2ed21fcc": "Medlem",
+  "0f6d03b1323bca27": "Något gick fel. Försök igen.",
+  "22c89f1e1c1eed9b": [
+    "Bjud in personer till ",
+    ["organization"],
+    ", ändra deras roll eller ta bort dem."
+  ],
+  "4bff4d804ee7bfa2": ["Personer i ", ["organization"], ". Bara administratörer kan ändra listan."],
+  "efbf95a12ca865cd": ["Roll för ", ["name"]],
+  "b0bb4c7714aa0594": "E-post att bjuda in",
+  "eab4b565ce5804ac": "namn@foretag.se",
+  "ba8341d11497781a": "Roll",
+  "77778bad196b035f": "Medlemmar",
+  "111a44209dc6e701": "Ta bort",
+  "13901e4578d36cdc": "Skicka inbjudan",
+  "c269e209043238c5": "Visa mer",
+  "ec8c6dbd7de6f75d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fastighet"],
+        "other": [["count"], " fastigheter"]
+      }
+    ]
+  ],
+  "1e445ea0e5cf4731": "Avslutade",
+  "cc8f4a7f200b121b": "Kunde inte öppna filen.",
+  "dcb73339f63e8aab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Projekt · ", ["count"], " fastighet"],
+        "other": ["Projekt · ", ["count"], " fastigheter"]
+      }
+    ]
+  ],
+  "d87f14c8d9a1e099": "Översikt",
+  "519f848cafcb935d": [
+    "Koppla ",
+    ["desk"],
+    " till en arbetsyta i Inställningar för att starta en chatt."
+  ],
+  "04906a897e88bcf0": "Agent",
+  "0cffcc566d1579f2": "Underlag",
+  "c4d9890249b60534": "Inga avslutade projekt.",
+  "ce9a4284583ec40b": "Nytt projekt",
+  "12d42d168d61430a": "Kunde inte skapa projektet.",
+  "baaf07d893736ec8": "Skapa",
+  "3a16e63273d7d383": "Projekt",
+  "2a63e8ae6c452300": "Inga öppna projekt.",
+  "f2308757ebc94c9d": "Fastigheter",
+  "98a7c1a47c931ca6": "Inga fastigheter än.",
+  "8c832a04815bdfdd": "Chattar",
+  "40dd8ed894fb6039": "Inga chattar utanför projekt.",
+  "c574f729548f136b": "Inga kopplade fastigheter.",
+  "5a0125dd9241cdec": "Läser in…",
+  "958b7d1b19df19af": "Kunde inte läsa in filerna.",
+  "f71561a253a324a3": "Fillagring är inte ansluten.",
+  "adf6fa8c7d5efbc7": "Inga filer ännu.",
   "51516c84ee7fc8a8": "Policyn har ett värde som inte är giltigt.",
   "5b5b6558fc0e40ab": ["Policytjänsten svarade HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Någon sparade policyn efter att du öppnade den. Läs in igen för att se deras version.",
@@ -9557,6 +9647,12 @@
   "3f64f4c4ff3fc55e": "Fel e-postadress eller lösenord.",
   "ea6eb8c01db5d4c6": "Fyll i din e-postadress först.",
   "6957edaae8fbf802": "Det gick inte att skicka e-postmeddelandet. Försök igen.",
+  "d2c60c72dce56502": "Logga in",
+  "258213cfac7fd2eb": "Använd e-postadressen du blev inbjuden med.",
+  "effdcd633af15789": "E-post",
+  "81f4dd9973774d67": "Lösenord",
+  "8d282963cc9f9e9f": "Om det finns ett konto för den här e-postadressen är en länk för att välja nytt lösenord på väg.",
+  "a5f8b0972e2c403e": "Glömt lösenordet?",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -10379,7 +10475,6 @@
   "3b205a1c17c06fbd": "Favoriter",
   "d567966a45ff32be": "Subagentarbete",
   "4740c38b2edd194d": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
-  "5a0125dd9241cdec": "Läser in…",
   "292cccd1075abd6e": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
   "893bb44a7b9c9094": "Uppdatera",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
@@ -11686,6 +11781,7 @@
   "5646c41fc4410bc4": "Inte ansluten: meddelandet skickades inte",
   "9bdfe3b2dfeb36f3": "Återansluter till miljön. Försök igen när den är ansluten.",
   "13e193600720c760": "Sidochatten startades inte",
+  "690e334360769c27": "Ta bort den bifogade appresursen eller byt tillbaka till dess miljö.",
   "730c223883093527": "Den bifogade tråden finns på en annan dator",
   "062584d739230c90": [
     "Agenten på den här datorn kan inte läsa ”",
@@ -11894,39 +11990,6 @@
   "fdf333d770d205eb": "Det gick inte att forka det här svaret.",
   "9c6f5ea8d239c0b5": "Forken skapades, men dess tråddata nådde inte den här klienten. Återanslut och försök öppna den från sidofältet.",
   "073385b60f0e5c2c": "Användningsgränser är inte tillgängliga för den här leverantören",
-  "789f6d23627d33da": "T3 Connect-inställningar",
-  "095fd3460c161958": "Den finns inte längre på ditt T3 Connect-konto.",
-  "9bcc27e193d36027": [
-    "Ta bort ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " från den här enheten?"
-  ],
-  "e4881cc289fa945c": "Det här glömmer dess parkoppling, autentiseringsuppgifter och cachade trådar här.",
-  "eb464eca3db75e1b": [
-    "Den finns kvar på ditt T3 Connect-konto och behåller sin värdplats. Avregistrera den under",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att frigöra den."
-  ],
-  "2addce828118b02b": [
-    "Det här ändrar inte ditt T3 Connect-konto. Använd",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att avregistrera den där."
-  ],
-  "3bd17825c03a079e": "Ta bort från den här enheten",
-  "6fa695d3a822bb9e": "Logga in på T3 Connect",
-  "7364ee75aca1673d": "Uppgradera på T3 Chat",
-  "aba7671e39196e96": "Kunde inte läsa in T3 Connect-miljöer",
   "afae21a9147c094f": "T3 Connect-rutt tillagd",
   "3012aa4f77a3c1cb": "Miljön lades till",
   "156c6b6e6375a621": [
@@ -11949,6 +12012,7 @@
   "26f1c8878ff5e122": "Lägger till…",
   "b7839c9072cf0aa7": "Lägg till rutt",
   "b807c0ec8ad11835": "Lägg till",
+  "aba7671e39196e96": "Kunde inte läsa in T3 Connect-miljöer",
   "c246e33dafd359cc": "Lägg till",
   "6e9c8c936d00accd": "Auktoriseringsbegäran",
   "574d77de110f6229": "Den här anslutningslänken är ofullständig",
@@ -12004,6 +12068,7 @@
   "a774184c3c531c9b": "Byt till Tailscale eller få fler tunnlar genom att uppgradera ditt T3 Chat-abonnemang (förlåt!)",
   "a9a310f1ecb28055": "Byt till Tailscale eller avregistrera en miljö som du inte längre använder (förlåt!)",
   "2e8204f5adb9ab51": "Länka T3 Chat",
+  "7364ee75aca1673d": "Uppgradera på T3 Chat",
   "15d0b952ce2b6cf7": "Hantera tunnlar",
   "2851d4a61427a90d": "Du har slut på tunnlar (de kostar oss pengar).",
   "923433741e1c10a2": "Ansluten",
@@ -12763,18 +12828,6 @@
   "889dc706634b035f": "Det gick inte att läsa in mappen.",
   "5b1c5de444b1e917": "Det gick inte att ladda ned filen",
   "d498e8e9a32fe62b": "Kunde inte nå servern.",
-  "0f6d03b1323bca27": "Något gick fel. Försök igen.",
-  "22c89f1e1c1eed9b": [
-    "Bjud in personer till ",
-    ["organization"],
-    ", ändra deras roll eller ta bort dem."
-  ],
-  "4bff4d804ee7bfa2": ["Personer i ", ["organization"], ". Bara administratörer kan ändra listan."],
-  "efbf95a12ca865cd": ["Roll för ", ["name"]],
-  "b0bb4c7714aa0594": "E-post att bjuda in",
-  "eab4b565ce5804ac": "namn@foretag.se",
-  "ba8341d11497781a": "Roll",
-  "77778bad196b035f": "Medlemmar",
   "7227c80299491e90": "Skickat",
   "480022a9b9a61408": "Den här länken har upphört eller är ogiltig",
   "514428a5026a2e75": "Be ägaren om en ny länk. Varje länk fungerar i en webbläsare.",
@@ -13013,6 +13066,7 @@
   "af036929f69c9eca": ["Länkade: ", ["environments"]],
   "9ec433045537acfc": "Kontrollera igen",
   "88f60e3d23ebcdd8": "Kontrollerar T3 Connect…",
+  "6fa695d3a822bb9e": "Logga in på T3 Connect",
   "5492129175e04f8d": "Ditt T3 Connect-konto har slut på tunnlar.",
   "303d2bfe3f92dfd1": [
     "Starta om T3 Code på ",
@@ -13215,12 +13269,6 @@
   "1c91c20dd24869e1": ["Kunde inte aktivera ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Aktivera: ", ["agent"]],
-  "d2c60c72dce56502": "Logga in",
-  "258213cfac7fd2eb": "Använd e-postadressen du blev inbjuden med.",
-  "effdcd633af15789": "E-post",
-  "81f4dd9973774d67": "Lösenord",
-  "8d282963cc9f9e9f": "Om det finns ett konto för den här e-postadressen är en länk för att välja nytt lösenord på väg.",
-  "a5f8b0972e2c403e": "Glömt lösenordet?",
   "c3d8d2c3bec5635f": "Konfigurera",
   "5efc72c86adec3f5": "Den här anslutningen kan inte styra terminaler.",
   "441292fac46ad155": "Den här anslutningen kan inte hantera agenter.",
@@ -15799,7 +15847,6 @@
   "6b2748dff14da0f2": "Leverantörsinstansen lades till",
   "2d287723ff1c491a": [["provider"], "-instansen '", ["instanceId"], "' lades till."],
   "df0b1926f0b24578": "Lägg till leverantör",
-  "c269e209043238c5": "Visa mer",
   "f26ff5861e819ae9": "Fler leverantörer",
   "b52d5696e3dd83ca": "Ange manuellt",
   "c3f9fa259cdecbbd": ["Kör en installerad ACP-fil på ", ["environment"], "."],
@@ -17385,7 +17432,6 @@
   "a7c420e54506ca34": "Ärendehanterare",
   "6098c24bf1ab71d1": "Kunde inte läsa in ärendehanterare",
   "81166a3a6d78cf1e": ["Ange ", ["field"], " först."],
-  "0d38cd39d91bbb34": ["Visa/dölj detaljer för ", ["tracker"]],
   "97b38194c60f3fc7": ["Koppla från ", ["tracker"]],
   "0aa4351f9b03a0f4": [
     "Välj en eller flera ",
@@ -17991,8 +18037,6 @@
   "ef0e6fc93fbefb08": ["Lägg till ", ["name"], " i projektet"],
   "6d08f0285e2bbf34": "Lägg till mapp",
   "b7820a37d8ff1918": "Repon i den här mappen ingår i projektet så snart de finns där. Lägg till en mapp för att ta med ett från en annan plats.",
-  "111a44209dc6e701": "Ta bort",
-  "13901e4578d36cdc": "Skicka inbjudan",
   "daafb41c2b3c066f": "I arbetsytefilen",
   "2c5c798252f91fdc": "Lägg till",
   "7e4d1ce9725c2327": "Spåra ett repo eller en mapp var som helst på projektets dator.",
@@ -18589,6 +18633,36 @@
   "6793112a0a873441": "Hantera nyckel",
   "172bd168010e1783": "Ingen talmodell matchar.",
   "15cf1e5f6faf65ee": "Ingen röst matchar.",
+  "789f6d23627d33da": "T3 Connect-inställningar",
+  "095fd3460c161958": "Den finns inte längre på ditt T3 Connect-konto.",
+  "9bcc27e193d36027": [
+    "Ta bort ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " från den här enheten?"
+  ],
+  "e4881cc289fa945c": "Det här glömmer dess parkoppling, autentiseringsuppgifter och cachade trådar här.",
+  "eb464eca3db75e1b": [
+    "Den finns kvar på ditt T3 Connect-konto och behåller sin värdplats. Avregistrera den under",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för att frigöra den."
+  ],
+  "2addce828118b02b": [
+    "Det här ändrar inte ditt T3 Connect-konto. Använd",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för att avregistrera den där."
+  ],
+  "3bd17825c03a079e": "Ta bort från den här enheten",
   "add9fe899cdbb545": "Anslut till den här miljön för att byta namn på den.",
   "b628f596e7e9e45d": "Uppdatera T3 Code i den här miljön för att byta namn på den.",
   "d9b307729a2ddeaf": "Datornamn",

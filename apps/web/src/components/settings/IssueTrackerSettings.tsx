@@ -26,6 +26,7 @@ import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
+import { KeylessTrackerRow } from "~/plana/KeylessTrackerRow";
 
 import { Badge } from "../ui/badge";
 import { CheckboxMark } from "../ui/checkbox";
@@ -111,7 +112,18 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   );
 }
 
-function TrackerRow({
+/** A tracker the server already reaches has no credential to enter; it gets the fork's row. */
+function TrackerRow(props: Parameters<typeof CredentialTrackerRow>[0]) {
+  if (props.tracker.keyless !== true) return <CredentialTrackerRow {...props} />;
+  const { canAddAccount: _, ...shared } = props;
+  return (
+    <KeylessTrackerRow {...shared}>
+      <ProjectBindings {...shared} />
+    </KeylessTrackerRow>
+  );
+}
+
+function CredentialTrackerRow({
   environmentId,
   tracker,
   bindings,

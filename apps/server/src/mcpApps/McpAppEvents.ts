@@ -6,6 +6,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -37,10 +38,30 @@ const TUNNEL_POLL_DELAY_MS = 15_000;
 const UNSUBSCRIBE_TIMEOUT = "5 seconds";
 const SUBSCRIBE_TIMEOUT = "15 seconds";
 const MAX_SEEN_TOOL_IDS = 512;
+const LISTEN_RECONNECT_DELAY_MS = 15_000;
+const LISTEN_DEBOUNCE = "250 millis";
+const TOOLS_LIST_CHANGED_METHOD = "notifications/tools/list_changed";
+const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities";
+const CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo";
 
 export interface MatchedMcpToolCall {
   readonly matched: true;
   readonly app?: string;
+}
+
+function executorCallApp(input: unknown): string | undefined {
+  if (!Predicate.isObject(input)) return undefined;
+  const calls = Array.isArray(input.calls) ? input.calls : [input.calls];
+  let app: string | undefined;
+  for (const call of calls) {
+    if (!Predicate.isObject(call) || typeof call.path !== "string") return undefined;
+    const match = /^tools(?:\.([\w-]+)|\["([\w-]+)"\])\.[\w$]+(?:\.[\w$]+)*$/u.exec(call.path);
+    const slug = match?.[1] ?? match?.[2];
+    if (!slug || slug === "executor" || (app !== undefined && app !== slug)) return undefined;
+    app = slug;
+  }
+  return app;
 }
 
 /**
@@ -50,10 +71,12 @@ export interface MatchedMcpToolCall {
 export function matchMcpAppPageToolCall(
   serverName: string,
   toolName: string,
+  input?: unknown,
 ): MatchedMcpToolCall | { readonly matched: false } {
   const normalizedServer = serverName.trim();
   if (normalizedServer.length === 0) return { matched: false };
   const prefixes = new Set([
+    `${normalizedServer}.`,
     `mcp__${normalizedServer}__`,
     `mcp__${normalizedServer.replaceAll("-", "_")}__`,
   ]);
@@ -61,6 +84,16 @@ export function matchMcpAppPageToolCall(
     if (!toolName.startsWith(prefix)) continue;
     const inner = toolName.slice(prefix.length);
     if (inner.length === 0) return { matched: false };
+    if (normalizedServer === "executor") {
+      if (inner === "search" || inner === "describe" || inner === "skills") {
+        return { matched: false };
+      }
+      if (inner === "call") {
+        const app = executorCallApp(input);
+        return app ? { matched: true, app } : { matched: true };
+      }
+      if (inner.startsWith("executor.")) return { matched: true };
+    }
     const dot = inner.indexOf(".");
     if (dot > 0) {
       return { matched: true, app: inner.slice(0, dot) };
@@ -219,6 +252,51 @@ function isUnsupportedSubscribeResponse(status: number, body: unknown): boolean 
   return false;
 }
 
+/**
+ * A request in the stateless `2026-07-28` protocol: the server wants the method in a header,
+ * the routing `name` in another, and the protocol version and client identity in `_meta`.
+ */
+function statelessRequest(
+  server: McpAppPagesResolvedServer,
+  id: number,
+  method: string,
+  params: Record<string, unknown>,
+) {
+  return HttpClientRequest.post(server.url).pipe(
+    HttpClientRequest.setHeaders({
+      ...server.headers,
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": MCP_EVENTS_PROTOCOL_VERSION,
+      "mcp-method": method,
+      ...(typeof params.name === "string" ? { "mcp-name": params.name } : {}),
+    }),
+    HttpClientRequest.bodyJsonUnsafe({
+      jsonrpc: "2.0",
+      id,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          [PROTOCOL_VERSION_META]: MCP_EVENTS_PROTOCOL_VERSION,
+          [CLIENT_CAPABILITIES_META]: {},
+          [CLIENT_INFO_META]: { name: "t3-code", version: "1.0.0" },
+        },
+      },
+    }),
+  );
+}
+
+/** The `method` of each JSON-RPC message in an SSE `data:` line. */
+function sseMessageMethod(line: string): string | undefined {
+  if (!line.startsWith("data:")) return undefined;
+  const parsed = decodeUnknownJson(line.slice(5).trim());
+  return Option.isSome(parsed) &&
+    Predicate.isObject(parsed.value) &&
+    typeof parsed.value.method === "string"
+    ? parsed.value.method
+    : undefined;
+}
+
 interface ActiveSubscription {
   readonly server: McpAppPagesResolvedServer;
   readonly webhookUrl: string;
@@ -254,7 +332,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   const pages = yield* McpAppPages;
   const settings = yield* ServerSettings.ServerSettingsService;
   const http = yield* HttpClient.HttpClient;
-  const eventSink = yield* Effect.serviceOption(EventSink.EventSinkV2);
+  const eventSink = yield* EventSink.EventSinkV2;
   const endpointRuntime = yield* Effect.serviceOption(
     CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
   );
@@ -277,7 +355,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     });
 
   // Layer 1: Watch completed agent MCP tool calls targeting `mcpAppPages.server`.
-  if (Option.isSome(eventSink)) {
+  {
     const seenToolIds = new Set<string>();
     const trackToolId = (id: string) => {
       if (seenToolIds.has(id)) return false;
@@ -288,40 +366,36 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       }
       return true;
     };
-    const startSequence = yield* eventSink.value
-      .latestSequence()
-      .pipe(Effect.orElseSucceed(() => 0));
-    yield* eventSink.value
-      .stream({ afterSequence: startSequence, eventType: "turn-item.updated" })
-      .pipe(
-        Stream.runForEach((stored) => {
-          const event = stored.event;
-          if (
-            event.type !== "turn-item.updated" ||
-            event.payload.type !== "dynamic_tool" ||
-            event.payload.completedAt === null ||
-            event.payload.toolName === null
-          ) {
-            return Effect.void;
-          }
-          const toolId = event.payload.id;
-          const toolName = event.payload.toolName;
-          return settings.getSettings.pipe(
-            Effect.orElseSucceed(() => undefined),
-            Effect.flatMap((current) => {
-              const serverName = current?.mcpAppPages.server ?? "";
-              if (serverName === "") return Effect.void;
-              const match = matchMcpAppPageToolCall(serverName, toolName);
-              if (!match.matched || !trackToolId(toolId)) return Effect.void;
-              return pages.notifyChanged(match.app);
-            }),
-          );
-        }),
-        Effect.catchCause((cause) =>
-          Effect.logDebug("McpAppEvents Layer 1 listener stopped.", { cause }),
-        ),
-        Effect.forkScoped,
-      );
+    const startSequence = yield* eventSink.latestSequence().pipe(Effect.orElseSucceed(() => 0));
+    yield* eventSink.stream({ afterSequence: startSequence, eventType: "turn-item.updated" }).pipe(
+      Stream.runForEach((stored) => {
+        const event = stored.event;
+        if (
+          event.type !== "turn-item.updated" ||
+          event.payload.type !== "dynamic_tool" ||
+          event.payload.completedAt === null ||
+          event.payload.toolName === null
+        ) {
+          return Effect.void;
+        }
+        const toolId = event.payload.id;
+        const { toolName, input } = event.payload;
+        return settings.getSettings.pipe(
+          Effect.orElseSucceed(() => undefined),
+          Effect.flatMap((current) => {
+            const serverName = current?.mcpAppPages.server ?? "";
+            if (serverName === "") return Effect.void;
+            const match = matchMcpAppPageToolCall(serverName, toolName, input);
+            if (!match.matched || !trackToolId(toolId)) return Effect.void;
+            return pages.notifyChanged(match.app);
+          }),
+        );
+      }),
+      Effect.catchCause((cause) =>
+        Effect.logDebug("McpAppEvents Layer 1 listener stopped.", { cause }),
+      ),
+      Effect.forkScoped,
+    );
   }
 
   // Layer 2: Executor MCP `events/subscribe` + Standard Webhooks callback.
@@ -345,14 +419,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     timeout: Duration.Input,
   ) {
     const id = nextRpcId++;
-    const request = HttpClientRequest.post(server.url).pipe(
-      HttpClientRequest.setHeaders({
-        ...server.headers,
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": MCP_EVENTS_PROTOCOL_VERSION,
-      }),
-      HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id, method, params }),
-    );
+    const request = statelessRequest(server, id, method, params);
     return yield* Effect.gen(function* () {
       const response = yield* http.execute(request);
       const contentType = response.headers["content-type"]?.toLowerCase() ?? "";
@@ -393,13 +460,13 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
           renewFiber = undefined;
         }),
       ),
-      Effect.andThen(syncSubscription),
+      Effect.andThen(syncWebhook),
       Effect.ignoreCause,
       Effect.forkIn(serviceScope),
     );
   });
 
-  const syncSubscription: Effect.Effect<void> = syncLock.withPermits(1)(
+  const syncWebhook: Effect.Effect<void> = syncLock.withPermits(1)(
     Effect.gen(function* () {
       const subscriberCount = yield* pages.activeSubscriberCount;
       if (subscriberCount <= 0) {
@@ -515,6 +582,120 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     }),
   );
 
+  // Layer 3: the server's own `notifications/tools/list_changed`, over a `subscriptions/listen`
+  // stream. It needs no public URL, so it covers local runs where the webhook cannot be reached.
+  const listenLock = yield* Semaphore.make(1);
+  const unsupportedListeners = new Set<string>();
+  let listener:
+    | {
+        readonly fingerprint: string;
+        readonly fiber: Fiber.Fiber<void, never>;
+        /** Set when the loop ends on its own, so the next sync starts a new one. */
+        readonly state: { done: boolean };
+      }
+    | undefined;
+
+  const listenOnce = Effect.fn("McpAppEvents.listenOnce")(function* (
+    server: McpAppPagesResolvedServer,
+    reconnecting: boolean,
+  ) {
+    const id = nextRpcId++;
+    const response = yield* http
+      .execute(
+        statelessRequest(server, id, "subscriptions/listen", {
+          notifications: { toolsListChanged: true },
+        }),
+      )
+      .pipe(
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+        Effect.timeout(SUBSCRIBE_TIMEOUT),
+      );
+    const contentType = response.headers["content-type"]?.toLowerCase() ?? "";
+    if (
+      response.status < 200 ||
+      response.status >= 300 ||
+      !contentType.includes("text/event-stream")
+    ) {
+      const body = parseJsonRpcResponse(
+        yield* response.text.pipe(Effect.timeout(SUBSCRIBE_TIMEOUT)),
+      );
+      if (response.status === 401 || response.status === 403) return "denied" as const;
+      return isUnsupportedSubscribeResponse(response.status, body)
+        ? ("unsupported" as const)
+        : ("ended" as const);
+    }
+    // A successful reconnect can have missed changes during the gap.
+    if (reconnecting) yield* pages.notifyCatalogChanged;
+    yield* response.stream.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => sseMessageMethod(line) === TOOLS_LIST_CHANGED_METHOD),
+      // An install can send several notifications in a burst; one re-list answers them all.
+      Stream.debounce(LISTEN_DEBOUNCE),
+      Stream.runForEach(() => pages.notifyCatalogChanged),
+    );
+    return "ended" as const;
+  });
+
+  const listenLoop = Effect.fn("McpAppEvents.listenLoop")(function* (fingerprint: string) {
+    let reconnecting = false;
+    let refusedHeaders: McpAppPagesResolvedServer["headers"] | undefined;
+    while (true) {
+      const server = yield* pages.resolveActiveServer;
+      if (server === undefined || server.fingerprint !== fingerprint) return;
+      if (Equal.equals(refusedHeaders, server.headers)) {
+        yield* Effect.sleep(Duration.millis(LISTEN_RECONNECT_DELAY_MS));
+        continue;
+      }
+      const outcome = yield* listenOnce(server, reconnecting).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logDebug("MCP app listen stream failed.", { cause }).pipe(
+            Effect.as("ended" as const),
+          ),
+        ),
+      );
+      if (outcome === "unsupported") {
+        unsupportedListeners.add(fingerprint);
+        return;
+      }
+      refusedHeaders = outcome === "denied" ? server.headers : undefined;
+      reconnecting = true;
+      yield* Effect.sleep(Duration.millis(LISTEN_RECONNECT_DELAY_MS));
+    }
+  });
+
+  const stopListener = Effect.suspend(() => {
+    const current = listener;
+    listener = undefined;
+    return current === undefined ? Effect.void : Fiber.interrupt(current.fiber);
+  });
+
+  const syncListener: Effect.Effect<void> = listenLock.withPermits(1)(
+    Effect.gen(function* () {
+      const server =
+        (yield* pages.activeSubscriberCount) > 0 ? yield* pages.resolveActiveServer : undefined;
+      if (server === undefined || unsupportedListeners.has(server.fingerprint)) {
+        yield* stopListener;
+        return;
+      }
+      if (listener?.fingerprint === server.fingerprint && !listener.state.done) return;
+      yield* stopListener;
+      const state = { done: false };
+      const fiber = yield* listenLoop(server.fingerprint).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            state.done = true;
+          }),
+        ),
+        Effect.forkIn(serviceScope),
+      );
+      listener = { fingerprint: server.fingerprint, fiber, state };
+    }),
+  );
+
+  const syncSubscription: Effect.Effect<void> = syncWebhook.pipe(Effect.andThen(syncListener));
+
   // Reconcile when client subscriber count or server settings change.
   yield* pages.activeSubscriberChanges.pipe(
     Stream.runForEach(() => syncSubscription),
@@ -527,7 +708,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     Effect.forkScoped,
   );
 
-  yield* Effect.addFinalizer(() => unsubscribeCurrent());
+  yield* Effect.addFinalizer(() => stopListener.pipe(Effect.andThen(unsubscribeCurrent())));
 
   const handleWebhook: McpAppEvents["Service"]["handleWebhook"] = Effect.fn(
     "McpAppEvents.handleWebhook",

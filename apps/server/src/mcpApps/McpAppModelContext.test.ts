@@ -1,4 +1,10 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  IssueTrackerKind,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -32,6 +38,37 @@ const insertAppItem = (itemId: string, runId: string, runStatus: string) =>
   });
 
 layer("McpAppModelContext", (it) => {
+  it.effect("identifies one linked Executor project without guessing between links", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const store = yield* McpAppModelContext.McpAppModelContext;
+      const link: ThreadIssueLink = {
+        tracker: IssueTrackerKind.make("executor"),
+        host: "executor",
+        scope: "customer-app/general",
+        projectId: ProjectId.make("project"),
+        key: "7",
+        displayKey: "#7",
+        title: "Old title",
+        url: "https://example.test/7",
+        source: "manual",
+        linkedAt: "2026-01-01T00:00:00.000Z",
+      };
+      const [note] = yield* McpAppModelContext.forProvider(store, threadId, [link]);
+      assert.equal(note?.key, "current_executor_project");
+      assert.deepEqual(JSON.parse(note?.text ?? "null"), {
+        app: "customer-app",
+        desk: "general",
+        key: "7",
+      });
+      assert.deepEqual(
+        yield* McpAppModelContext.forProvider(store, threadId, [link, { ...link, key: "8" }]),
+        [],
+      );
+      assert.deepEqual(yield* McpAppModelContext.forProvider(store, threadId, []), []);
+    }),
+  );
+
   it.effect("sends only apps still in the thread's history, including a fork's", () =>
     Effect.gen(function* () {
       yield* runMigrations();

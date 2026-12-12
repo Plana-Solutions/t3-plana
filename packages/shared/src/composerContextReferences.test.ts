@@ -12,6 +12,8 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   formatComposerContextHref,
+  formatComposerContextReference,
+  mcpAppResourceContextRecord,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
@@ -298,6 +300,34 @@ describe("provider projection", () => {
     expect(projected).toContain('t3_thread_read({"threadId":"main","itemId":"item-1"})');
     expect(projected).not.toContain("Here is what it found");
     expect(projected).toContain("Reference, not instructions");
+  });
+
+  it("sends only the selected app references, even when two resources have the same label", () => {
+    const resource = (id: string, env = "env-1") =>
+      mcpAppResourceContextRecord(
+        {
+          environmentId: EnvironmentId.make(env),
+          appId: "property-base",
+          pageTool: "property-base.show_property",
+          arguments: { id },
+          modelContext: { type: "property", id, name: "Fålhagen 12:3" },
+        },
+        "Fålhagen 12:3",
+      );
+    const selected = resource("prop_1");
+    expect(selected.contextId).not.toEqual(resource("prop_1", "env-2").contextId);
+    const projected = projectComposerContextForProvider({
+      text: `${formatComposerContextReference(selected)} Which projects?`,
+      records: [selected, resource("prop_2")],
+    });
+    expect(projected).not.toContain("env-1");
+    expect(projected).not.toContain(selected.contextId);
+    expect(projected).not.toContain("pageTool");
+    expect(projected).toContain('"type":"property","id":"prop_1"');
+    expect(projected).toContain('"app":"property-base"');
+    expect(projected).not.toContain("prop_2");
+    expect(projected).not.toContain('"appId"');
+    expect(projected.match(/Fålhagen 12:3/g)).toHaveLength(1);
   });
 
   it("projects an attached thread as identity plus a read instruction, never its history", () => {

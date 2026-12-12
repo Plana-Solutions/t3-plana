@@ -31,6 +31,12 @@ export const McpAppPagesApp = Schema.Struct({
   /** Tool-name prefix before the first "." (Executor's slug): the unit of hiding and call scoping. */
   id: TrimmedNonEmptyString,
   pages: Schema.Array(McpAppPage),
+  /**
+   * The model-visible page tool that opens the app for one Plana project: `pageTool` of a page
+   * whose input schema takes `project: { app, desk, key }` (strings) and nothing else required.
+   * Open it with `arguments: { project }`. Absent when the app has none or is hidden.
+   */
+  projectTool: Schema.optionalKey(TrimmedNonEmptyString),
   /** Empty for hidden apps. */
   rows: Schema.Array(McpAppPageRow),
 });
@@ -39,13 +45,21 @@ export type McpAppPagesApp = typeof McpAppPagesApp.Type;
 /** Failures are states, so a denial is a cached answer and nothing retries on its own. */
 export const McpAppPagesState = Schema.Union([
   Schema.TaggedStruct("off", {}),
-  Schema.TaggedStruct("ready", { server: McpServerName, apps: Schema.Array(McpAppPagesApp) }),
+  Schema.TaggedStruct("ready", {
+    server: McpServerName,
+    apps: Schema.Array(McpAppPagesApp),
+    /** Visible apps whose list_items rows were deferred by this request. */
+    rowApps: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  }),
   Schema.TaggedStruct("denied", { server: McpServerName, detail: Schema.String }),
   Schema.TaggedStruct("unreachable", { server: McpServerName, detail: Schema.String }),
 ]);
 export type McpAppPagesState = typeof McpAppPagesState.Type;
 
-export const McpAppListPagesInput = Schema.Struct({});
+export const McpAppListPagesInput = Schema.Struct({
+  /** Omit to load all visible apps' rows. An empty list requests only the catalog. */
+  rowApps: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
 export type McpAppListPagesInput = typeof McpAppListPagesInput.Type;
 
 export const McpAppOpenPageInput = Schema.Struct({
@@ -57,7 +71,12 @@ export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;
 export const McpAppPageOpened = Schema.Struct({
   /** A `McpAppReference`, read with `readMcpAppReference` as thread items are. */
   document: Schema.Unknown,
-  toolCall: Schema.Struct({ arguments: ToolArguments, result: McpAppCallToolResult }),
+  toolCall: Schema.Struct({
+    /** The tool that opened this page, for hostContext.toolInfo in ui/initialize. */
+    tool: Schema.optionalKey(Schema.Unknown),
+    arguments: ToolArguments,
+    result: McpAppCallToolResult,
+  }),
 });
 export type McpAppPageOpened = typeof McpAppPageOpened.Type;
 
@@ -67,5 +86,7 @@ export type McpAppSubscribePagesChangedInput = typeof McpAppSubscribePagesChange
 export const McpAppPagesChangedEvent = Schema.Struct({
   /** When set, only this app's pages/rows need refreshing; omitted means all apps. */
   app: Schema.optionalKey(TrimmedNonEmptyString),
+  /** The server's app catalog changed (an app was installed or its tools changed): re-list, but leave open pages alone. */
+  catalog: Schema.optionalKey(Schema.Literal(true)),
 });
 export type McpAppPagesChangedEvent = typeof McpAppPagesChangedEvent.Type;

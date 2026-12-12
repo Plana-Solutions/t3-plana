@@ -2979,6 +2979,9 @@ export const layerWsRpc = (
                           ? {}
                           : { reuseExistingThread: input.reuseExistingThread }),
                         projectId: input.projectId,
+                        ...(input.initialIssue === undefined
+                          ? {}
+                          : { initialIssue: input.initialIssue }),
                         title: input.title,
                         ...(input.generateTitle === undefined
                           ? {}
@@ -3440,7 +3443,7 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
-        [WS_METHODS.mcpAppsListPages]: () => mcpAppPages.list,
+        [WS_METHODS.mcpAppsListPages]: (input) => mcpAppPages.list(input),
         [WS_METHODS.mcpAppsOpenPage]: (input) => mcpAppPages.open(input),
         [WS_METHODS.mcpAppsPagesChanged]: () => mcpAppPages.subscribeChanges,
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),

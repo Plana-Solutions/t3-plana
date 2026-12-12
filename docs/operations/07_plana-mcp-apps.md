@@ -10,6 +10,24 @@ Follow this contract when authoring an Executor app (`EXECUTOR_APPS_PLATFORM=tru
 - Leave `_meta.ui.visibility` unset (or include `"model"`) for tools Plana may open as pages; use `visibility: ["app"]` for helper/mutation tools only the page itself calls.
 - Any page tool with **no required input parameters** automatically appears as a top-level entry in the sidebar **Apps** section.
 
+### Opening an app for one project
+
+A page tool that takes `project: { app, desk, key }` is the app's **project page**. Plana lists it as the app's `projectTool` (the full tool name, for example `cases.show_case`) and opens it with `arguments: { project }`. Plana only offers it when:
+
+- the tool has a UI resource and is visible to the model;
+- `inputSchema.properties.project` is an object with string `app`, `desk` and `key` properties, none restricted by `enum` or `const`, and any `required` entry inside `project` is one of those three;
+- nothing but `project` is in the tool's top-level `required` list.
+
+A page with no other arguments still appears in the Apps section when `project` is optional. When `project` is required, the page is project-only and the app appears with no global entry. If several tools qualify, the first by name wins. Hidden apps have no `projectTool`.
+
+### Navigating between records
+
+For a record change in a standalone page, send `ui/open-link` with the app's resource URI and a fragment such as `#page=show_case&desk=general&key=4`. Encode string arguments with `URLSearchParams`. Plana accepts the named page only on the current visible app and matching resource. This keeps the browser URL, sidebar and project actions together. Rendering a different project inside the frame alone leaves the host on the previous project. Existing `#row=` links still resolve through the catalog.
+
+### Attaching the current selection
+
+Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/blob/6b94a18563b3bece3f81e94ea87c6583a486217e/packages/apps-next/skills/app-authoring/SKILL.md) with their own authorized connection. Standalone pages publish a named JSON object through `ui/update-model-context`. Opening a chat snapshots that selection into a removable attachment. The chip reopens the page, while the agent receives the selection and the app slug. No property link is stored on the thread.
+
 ## 2. Populate sidebar rows with `<app-slug>.list_items`
 
 To list dynamic records in Plana's sidebar (for example, individual _fastigheter_), expose a `list_items` tool on the app returning:
@@ -40,5 +58,20 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 
 ## 4. Live auto-refresh
 
-- **In-app clicks and agent edits work automatically:** non-read-only `tools/call` calls from the page and `mcp__executor__*` tool calls made by agents in chat automatically refresh `<app-slug>.list_items` and push fresh `ui/notifications/tool-result` data to active/revisited pages.
+- **In-app clicks and agent edits** refresh the affected app’s sidebar rows. Agent calls also refresh active pages and mark other visited pages of that app stale. Executor discovery (`search`, `describe`, `skills`) leaves pages alone. Calls with an unknown scope, mixed-app batches and `execute` refresh all apps.
+- **Installing or changing apps:** while a user has Plana open, T3 holds one `subscriptions/listen` stream open to Executor and re-lists the sidebar when the server sends `notifications/tools/list_changed` (a burst counts once). It needs no public URL and makes no polling calls. Open pages keep their data. If the stream drops, T3 reconnects after 15 seconds and re-lists once for anything missed. A server that answers `subscriptions/listen` with "method not found" is asked once per connection, then left alone.
 - **External changes (webhooks, cron jobs, teammates):** declare and emit an `McpServer.event` inside your app's write transaction. While a user has Plana open, T3 subscribes to Executor's `executor.app_event` webhook (`events/subscribe`) and triggers the same sidebar + in-place page refresh automatically (and unsubscribes when no clients are connected so paused sandboxes stay idle).
+
+## 5. Keep cases that T3 lists as issues
+
+T3's Issues page reads cases from any Executor app that has the tools below, through the same Executor connection the sidebar uses. Nothing is registered: T3 finds the app by its tool names, so the names and shapes are the contract. The reader is [ExecutorIssueTracker.ts](../../packages/issue-tracker-executor/src/server/ExecutorIssueTracker.ts); its schemas are the exact fields.
+
+- **Required:** `desks.list` (the desks a T3 Project can be linked to, `{ items: [{ key, name }] }`), `cases.list` and `cases.get`. An app without all three is not a tracker.
+- **Optional, each gating its own action:** `cases.create`, `cases.update`, `cases.setState`, `cases.comment`, `cases.candidates` (labels and assignee names to offer).
+- A case names its `desk`, its `state` (`{ name, category: "open" | "closed", closeReason? }`) and people as plain names. `cases.get` also returns `states` (every state it can move to, in order), all `comments`, and `events`.
+- Keep `key` a string and give dates as ISO 8601. An optional field may be left out or `null`.
+- These tools work in today's app format (`defineApp`) as well as apps 2. T3 calls them through Executor's `call` tool, not by name.
+
+Settings → Source control & issues → Executor links a **T3 Project** (workspace) to a desk. Each **Plana project** is a case in a desk. New case chats run in the uniquely bound workspace for that desk. A primary binding takes precedence over additional scopes. Unbound desks and chats outside a case use the scratch workspace. Resolve conflicting bindings in Settings. See the [Plana glossary](../internals/00_glossary.md#plana). There is no API key to enter. An app the user hid from the sidebar is not read.
+
+Executor does not tell an app who is calling, so a case filed or commented on from T3's Issues page has no author unless the tool input carries one. Agents pass their user's name as `actor`.

@@ -38,7 +38,7 @@ import type {
   ProjectId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
-  EnvironmentContextRecord,
+  EnvironmentReferenceRecord,
   ResolvedKeybindingsConfig,
   RuntimeMode,
   RuntimeRequestId,
@@ -414,7 +414,7 @@ export interface ChatComposerHandle {
     previewAnnotations: PreviewAnnotationPayload[];
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
-    environmentContexts: EnvironmentContextRecord[];
+    environmentContexts: EnvironmentReferenceRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -864,6 +864,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
   const composerContextActions = {
+    removeResource: (id: string) => {
+      useComposerDraftStore.getState().setEnvironmentContexts(
+        composerDraftTarget,
+        composerEnvironmentContexts.filter((record) => record.contextId !== id),
+      );
+    },
     environmentId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,

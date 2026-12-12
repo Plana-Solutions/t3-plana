@@ -272,6 +272,8 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
+import { useScratchProject } from "../hooks/useScratchProject";
+import { PlanaDrafts, PlanaProjectSidebar, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1039,10 +1041,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
-  const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
+  const rowLayout = useClientSettings((settings) =>
+    resolveSidebarRowLayout(settings.sidebarRowLayout),
+  );
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
+  const plana = usePlanaSidebar();
+  const { startScratchThread } = useScratchProject();
+  const canStartPlanaChat = useEnvironmentScope(
+    plana?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1244,7 +1254,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
-  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   // Pinning from a row keeps rows in place while the menu is open.
   const projectScopeItems = useOrderWhileOpen(
     lookupProjectScopeItems,
@@ -1545,9 +1554,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
   const { draftIds, routeDraftComposer } = useSidebarDrafts(
-    scopedProjectKeys,
+    plana ? null : scopedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
+    plana?.environmentId,
   );
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.
@@ -3268,6 +3278,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  const draftBlockProps = {
+    draftIds,
+    routeDraftComposer,
+    terminalLabels: draftTerminalLabels,
+    jumpLabelByDraftId: draftJumpLabelById,
+    projectByKey,
+    projectIconFallbacksByKey,
+    projectDisplayNameByKey,
+    routeDraftId: routeDraftIdForRows,
+    layout: rowLayout,
+    onNavigateToDraft: navigateToDraft,
+    onDraftContextMenu: handleDraftContextMenu,
+  };
+
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
@@ -3283,7 +3307,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
-              hasProjects={projectFilterVisible && projectGroups.length > 0}
+              hasProjects={plana === null && projectFilterVisible && projectGroups.length > 0}
               projectScope={
                 <Combobox
                   items={projectScopeItems}
@@ -3523,11 +3547,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </ComboboxPopup>
                 </Combobox>
               }
-              onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
+              onNewThread={
+                plana === null
+                  ? handleNewThreadClick
+                  : () => {
+                      if (isMobile) setOpenMobile(false);
+                      void startScratchThread(plana.environmentId);
+                    }
+              }
+              newThreadDisabled={plana ? !canStartPlanaChat : projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={
+                !plana &&
                 !shouldCreateNewThreadInCurrentProject(
                   false,
                   scopeGroups.length,
@@ -3550,12 +3582,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        <McpAppPagesSidebarGroup
-          onNavigate={() => {
-            if (isMobile) setOpenMobile(false);
-          }}
-        />
-        <SidebarGroup className="flex-1" role="presentation">
+        {plana && !isSearchingThreads && draftIds.length > 0 ? (
+          <PlanaDrafts {...draftBlockProps} />
+        ) : null}
+        {plana === null ? (
+          <McpAppPagesSidebarGroup
+            onNavigate={() => {
+              if (isMobile) setOpenMobile(false);
+            }}
+          />
+        ) : isSearchingThreads ? null : (
+          <PlanaProjectSidebar
+            target={plana}
+            onNavigate={() => {
+              if (isMobile) setOpenMobile(false);
+            }}
+          />
+        )}
+        <SidebarGroup
+          className={plana !== null && !isSearchingThreads ? "hidden" : "flex-1"}
+          role="presentation"
+        >
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext
@@ -3641,7 +3688,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
-          {showEmptyState ? (
+          {plana === null && showEmptyState ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 <>
@@ -3681,7 +3728,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {!isSearchingThreads ? (
+          {plana === null && !isSearchingThreads ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
@@ -3823,20 +3870,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
-                      <SidebarDraftBlock
-                        key="draft-sessions"
-                        draftIds={draftIds}
-                        routeDraftComposer={routeDraftComposer}
-                        terminalLabels={draftTerminalLabels}
-                        jumpLabelByDraftId={draftJumpLabelById}
-                        projectByKey={projectByKey}
-                        projectIconFallbacksByKey={projectIconFallbacksByKey}
-                        projectDisplayNameByKey={projectDisplayNameByKey}
-                        routeDraftId={routeDraftIdForRows}
-                        layout={rowLayout}
-                        onNavigateToDraft={navigateToDraft}
-                        onDraftContextMenu={handleDraftContextMenu}
-                      />,
+                      <SidebarDraftBlock key="draft-sessions" {...draftBlockProps} />,
                     ];
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {

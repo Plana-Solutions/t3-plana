@@ -4,10 +4,10 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 
 ## Terms
 
-- **Organization**: a customer company, one BetterAuth organization. Its id is the policy service's `orgId`. It is the unit of the company policy and of shared Executor access.
+- Each [Plana organization](../internals/00_glossary.md#plana) corresponds to one BetterAuth organization. Its `orgId` scopes managed policy and shared Executor access.
 - **Sandbox**: one persistent Daytona container per user, which hosts their own T3 Code environment.
 - **Company policy**: upstream's managed policy document, served per organization. It sets defaults, locks settings, pins provider environment and arguments, sets branding, and hides named UI areas.
-- **Executor**: Plana's self-hosted MCP gateway, which gives sandboxes customer apps and scoped integrations.
+- **Executor**: Plana's self-hosted MCP gateway, which gives sandboxes the organization's apps and scoped integrations.
 
 ## How it fits together
 
@@ -21,11 +21,11 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 
 Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 
-| Deployable                    | Where                           | Keys                                                                                                                                                                                                                                                               |
-| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `BETTER_AUTH_API_KEY` (sends mail), `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`                                                              |
-| Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy; or explicit `PLANA_AUTH_JWKS_URL`), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value) |
-| Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                                                                                       |
+| Deployable                    | Where                           | Keys                                                                                                                                                                                                                                                                     |
+| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `BETTER_AUTH_API_KEY` (sends mail), `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`, `PLANA_EXECUTOR_CONNECTIONS`, `PLANA_EXECUTOR_MCP_URL` (optional) |
+| Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy; or explicit `PLANA_AUTH_JWKS_URL`), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value)       |
+| Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                                                                                             |
 
 `PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `PLANA_RELAY_URL`, a new member gets their sandbox when the app first asks for it. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
 
@@ -33,12 +33,50 @@ Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_
 
 ## Deploy order
 
-1. The policy Worker: `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
-2. The relay (`alchemy deploy --stage prod` in `infra/relay`, with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups go over the `PlanaPolicyApi` service binding).
-3. The sandbox wake Worker: `alchemy deploy sandboxWake.run.ts --stage prod` in `infra/plana`.
+1. Run `node infra/plana/scripts/pack-sandbox-t3.ts` from the repository root. In `infra/plana`, deploy Sandbox Wake with `alchemy deploy sandboxWake.run.ts --stage prod`. This creates the sandbox backup bucket the policy Worker binds.
+2. Deploy the policy Worker with `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
+3. Deploy the relay with `alchemy deploy --stage prod` in `infra/relay`, with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups use the `PlanaPolicyApi` service binding.
 4. Verify a BetterAuth token against both the prod policy Worker and the prod relay's sandbox path, then promote the staged web build via `Deploy Web` (`workflow_dispatch` with `promote_betterauth: true`) and set repo variable `PLANA_AUTH_PROD_READY=true` to re-enable automatic `main` web promotion.
 
 > Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
+
+## Sandbox display name
+
+Sandbox Wake sets `T3CODE_ENVIRONMENT_LABEL=Plana` when it creates a Daytona sandbox. T3 uses this as the machine name when the effective `environmentName` is empty. The image stays generic. Resuming an older sandbox keeps its original environment variables.
+
+A locked company `environmentName` wins. Otherwise a saved name takes precedence over an unlocked company default, including defaults set after the rename. Check **Edit company policy** first. The CLI shows the local name or machine fallback, so verify the effective name in the connected client too.
+
+Inside the target sandbox, check that `T3CODE_HOME` points to its `/var/lib/t3/<environment-id>` directory. Run `t3 environment name --base-dir "$T3CODE_HOME"` to inspect the name. If an older sandbox still shows the raw hostname and has no custom or company name, run `t3 environment name "Plana" --base-dir "$T3CODE_HOME"` once. This preserves the environment ID, disk and chats.
+
+Use `t3 environment name --reset --base-dir "$T3CODE_HOME"` to remove the saved name and follow company defaults again. Without a company name, reset reveals the original hostname on older sandboxes and `Plana` on newly provisioned ones.
+
+## Executor access for members
+
+Set `PLANA_EXECUTOR_CONNECTIONS` in Infisical to a JSON object mapping each Plana organization ID to its own Executor connection ID. For example, `{"acme":"conn_acme"}`. The policy Worker locks the scoped URL for that organization's sandboxes. It supplies no credentials. Unmapped organizations, the cross-organization read token and admin policy reads receive no overlay for Executor.
+
+1. Give each organization a dedicated Executor bot in its own group. Share only the organization's apps with the group. Reserve management access for maintainers.
+2. As that bot, create a [scoped connection](https://executor.sh/docs/mcp/scoped-connections) with just the required apps, accounts, tools and events. Exclude the built-in Executor management app. Use its connection ID in the map.
+3. The policy enables the MCP gateway for mapped organizations. In each sandbox, open `/settings/tools` and sign in to Executor through OAuth as the owning bot. Confirm the selected connection before granting access. T3 stores and refreshes the grant for that exact URL. Keep the bot's browser session outside the sandbox. Never put a personal token into member settings.
+4. Verify the granted apps work and management tools and other companies' apps are inaccessible. Revoke previous unscoped grants and remove legacy token settings before rollout.
+
+When a member leaves, remove their Plana membership, stop their sandbox and revoke its OAuth grant in Executor. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.
+
+## Company file storage
+
+Use the same stage throughout (`dev`, `staging` or `prod`). In the Plana policy project in Infisical, create the private `/executor-files` folder. Give the deploy identity permission to manage secrets there and provision R2 buckets and account API tokens in Cloudflare. Keep this folder out of sandbox environments.
+
+1. Add the Better Auth organization ID to the JSON array `PLANA_FILE_ORGS` at the environment root. Keep existing entries. From `infra/plana`, run `alchemy deploy --stage dev --include 'CompanySettings*'` for dev, substituting the target stage as appropriate. This provisions a protected EU bucket and one bucket-only reader per company before switching the Worker.
+2. For migrations, pause writes and copy only `orgs/<orgId>/` from the retained shared bucket into the same prefix in the new bucket. Compare keys and bytes. Reconcile any late writes from previously issued grants before resuming work. Preserve the old objects until verification is complete.
+3. Deploy Plana Policy for that stage. For initial imports, use [the seed command](../../infra/plana/scripts/seed-project-files.ts) with the organization ID. It resolves the matching bucket from Infisical.
+4. As an app manager, open Settings on the company's Executor app copy. Enter the five fields from `/executor-files/R2_<ID>`, where `<ID>` is the first 24 hexadecimal characters of SHA-256 of the exact organization ID, uppercased. Keep both key fields secret. Repeat after key rotation. Verify the app can download a file written through Daytona and that another company's reader cannot read it.
+
+Removing a membership blocks new policy reads and file grants. Already issued R2 credentials can remain valid for up to an hour. Follow the Executor revocation steps above separately.
+
+## Sandbox files
+
+New sandboxes mount the organization's R2 `files/` and `projects/` under `/mnt/plana` for reading. Save organization-wide results in `/mnt/plana/outputs/`. A sandbox created before this change needs the new image and its own files endpoint and signed token. Never copy those credentials from another sandbox.
+
+For project results, resolve the project's folder through its Executor app. Run `plana-sandbox-files --project <slug>` in the sandbox while working on that project. Wait for `mountpoint -q /mnt/plana/project-outputs/<slug>` to succeed before writing there. This mount grants writes only to `projects/<slug>/outputs/`. Stop the command with SIGTERM after closing the files. The read-only project tree shows the same objects once its directory cache refreshes.
 
 ## Create a customer
 

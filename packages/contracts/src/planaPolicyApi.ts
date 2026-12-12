@@ -43,6 +43,11 @@ export class PolicyAccessLevel extends Context.Service<PolicyAccessLevel, "read"
   "@t3tools/contracts/planaPolicyApi/PolicyAccessLevel",
 ) {}
 
+/** Whether the caller's token names one organization. Only such callers may be given that organization's credentials. */
+export class PolicyOrgScoped extends Context.Service<PolicyOrgScoped, boolean>()(
+  "@t3tools/contracts/planaPolicyApi/PolicyOrgScoped",
+) {}
+
 const orgAccess = {
   error: [PolicyBadRequest, PolicyUnauthorized, PolicyForbidden],
   security: { bearer: HttpApiSecurity.bearer },
@@ -51,13 +56,13 @@ const orgAccess = {
 /** The read token, this org's scoped tokens, or a Plana admin of this org. */
 export class PolicyReadAccess extends HttpApiMiddleware.Service<
   PolicyReadAccess,
-  { provides: PolicyActor | PolicyAccessLevel }
+  { provides: PolicyActor | PolicyAccessLevel | PolicyOrgScoped }
 >()("PolicyReadAccess", orgAccess) {}
 
 /** This org's scoped admin token, or a Plana admin of this org. */
 export class PolicyAdminAccess extends HttpApiMiddleware.Service<
   PolicyAdminAccess,
-  { provides: PolicyActor | PolicyAccessLevel }
+  { provides: PolicyActor | PolicyAccessLevel | PolicyOrgScoped }
 >()("PolicyAdminAccess", orgAccess) {}
 
 /** Renders request decoding failures as the API's `{ error }` 400 body. */

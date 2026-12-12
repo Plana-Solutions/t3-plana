@@ -210,8 +210,9 @@ jobs:
 
   deploy_plana_policy:
     name: Deploy Plana Policy (${{ needs.detect.outputs.plana_policy_stage }})
-    needs: detect
-    if: ${{ !cancelled() && needs.detect.outputs.plana_policy == 'true' }}
+    # PlanaPolicyApi references the PlanaSandboxBackups bucket from the PlanaSandboxWake stack.
+    needs: [detect, deploy_sandbox_wake]
+    if: ${{ !cancelled() && needs.detect.outputs.plana_policy == 'true' && needs.deploy_sandbox_wake.result != 'failure' }}
     concurrency:
       group: plana-policy-${{ needs.detect.outputs.plana_policy_stage }}
       cancel-in-progress: false

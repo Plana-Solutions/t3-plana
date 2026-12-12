@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
@@ -12,6 +13,8 @@ import {
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { m } from "../i18n/messages";
+import { caseLinks } from "../plana/projectSidebarState";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 
@@ -39,6 +42,12 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   }
 
   const releaseDiscardedDraft = () => {
+    if (discardsSession && session) {
+      const ref = scopeThreadRef(session.environmentId, session.threadId);
+      if (!useComposerDraftStore.getState().getDraftSessionByRef(ref)) {
+        caseLinks.clear(appAtomRegistry, ref);
+      }
+    }
     if (!draft) return;
     releaseDraftAttachments([...draft.images, ...draft.files]);
     // Draft-session removal already revoked these previews.

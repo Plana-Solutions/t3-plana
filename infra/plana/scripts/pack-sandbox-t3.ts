@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Standalone operational script.
 // Builds this checkout's `t3` server and packs it as sandbox-image/t3.tgz, the npm package the
-// PlanaSandboxImage build installs. Run before deploying or planning PlanaSandboxWake.
+// PlanaSandboxImage build installs, and bundles the organization-files mounts as
+// sandbox-image/sandbox-files. Run before deploying or planning PlanaSandboxWake.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -19,6 +20,11 @@ const serverManifest = JSON.parse(
 // No commit in the version, so an unchanged server packs to the same bytes and the image's
 // build hash stays put.
 const version = `${serverManifest.version}-plana`;
+
+NodeChildProcess.execFileSync("vp", ["pack"], {
+  cwd: NodePath.join(repoRoot, "infra/plana"),
+  stdio: "inherit",
+});
 
 NodeChildProcess.execFileSync("vp", ["run", "--filter", "t3", "build"], {
   cwd: repoRoot,

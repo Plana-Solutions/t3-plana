@@ -564,6 +564,16 @@ export const ThreadIssueKey = Schema.Struct({
 });
 export type ThreadIssueKey = typeof ThreadIssueKey.Type;
 
+export const EXECUTOR_TRACKER = IssueTrackerKind.make("executor");
+export const EXECUTOR_HOST = "executor";
+export const executorDeskScope = (app: string, desk: string) => `${app}/${desk}`;
+
+export function parseExecutorDeskScope(scope: string) {
+  const slash = scope.indexOf("/");
+  if (slash < 1 || slash === scope.length - 1) return null;
+  return { app: scope.slice(0, slash), desk: scope.slice(slash + 1) };
+}
+
 /**
  * An issue linked to a thread. `projectId` is the project the issue is read through, which the
  * detail panel needs; `url` is what the agent or user handed over.
@@ -633,6 +643,8 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
       ),
     ),
   }),
+  /** The server already holds the connection, so Settings asks for no credential and stores none. */
+  keyless: Schema.optional(Schema.Boolean),
 });
 export type StandaloneIssueTrackerDescriptor = typeof StandaloneIssueTrackerDescriptor.Type;
 

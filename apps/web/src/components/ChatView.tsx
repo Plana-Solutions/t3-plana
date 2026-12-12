@@ -333,6 +333,7 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { usePlanaChat } from "../plana/PlanaProjectSidebar";
 import { useUiSurfaces } from "../uiSurfaces";
 import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -990,6 +991,7 @@ export default function ChatView(props: ChatViewProps) {
     : undefined;
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
+  const planaChat = usePlanaChat(activeThread);
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -3914,7 +3916,8 @@ export default function ChatView(props: ChatViewProps) {
                   ? null
                   : (delegatedFromEnvironment?.label ?? activeThreadShell.linkOrigin.label)
               }
-              activeProject={activeProject ?? null}
+              activeProject={planaChat ? null : (activeProject ?? null)}
+              projectLabel={planaChat?.title ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
@@ -4132,11 +4135,17 @@ export default function ChatView(props: ChatViewProps) {
                             : undefined
                         }
                       >
-                        <DraftHeroHeadline
-                          draftId={draftId}
-                          activeProjectRef={activeProjectRef}
-                          activeProjectTitle={activeProject?.title ?? null}
-                        />
+                        {planaChat ? (
+                          <h1 className="text-center text-2xl font-medium text-foreground">
+                            {planaChat.title ?? gt`New chat`}
+                          </h1>
+                        ) : (
+                          <DraftHeroHeadline
+                            draftId={draftId}
+                            activeProjectRef={activeProjectRef}
+                            activeProjectTitle={activeProject?.title ?? null}
+                          />
+                        )}
                       </div>
                     </div>
                   ) : null}

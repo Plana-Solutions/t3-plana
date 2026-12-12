@@ -372,7 +372,9 @@ export function useComposerContextImport(input: {
                     ? existing.record.id
                     : undefined,
                 })
-              : existing?.kind === "thread" || existing?.kind === "environment"
+              : existing?.kind === "thread" ||
+                  existing?.kind === "environment" ||
+                  existing?.kind === "mcp-app-resource"
                 ? existing.record
                 : existing
                   ? (uploadedContextRecordFromDraft(existing) ?? undefined)
@@ -453,6 +455,19 @@ export function useComposerContextImport(input: {
             appendReference: false,
           });
           rewritten.set(record.contextId, imported.contextId);
+          break;
+        }
+        case "mcp-app-resource": {
+          if (
+            questionAttachmentTarget !== null ||
+            record.environmentId !== environmentId ||
+            conflicts
+          )
+            break;
+          addComposerDraftEnvironmentContexts(composerDraftTarget, [record], {
+            appendReference: false,
+          });
+          rewritten.set(record.contextId, record.contextId);
           break;
         }
         case "environment": {

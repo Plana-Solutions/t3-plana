@@ -48,6 +48,10 @@ const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || 
 const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
 const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
 const configuredPlanaPolicyUrl = repoEnv.VITE_PLANA_POLICY_URL?.trim() || "";
+const previewHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+const previewCookie = `plana-dev-${port}.`;
+const workerCookie = "__Secure-better-auth.";
+
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
@@ -409,6 +413,14 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
 export default defineConfig(({ command, mode }) => {
+  const previewAuth =
+    command === "serve" &&
+    mode !== "test" &&
+    host === "127.0.0.1" &&
+    configuredHostedAppChannel !== "" &&
+    configuredPlanaPolicyUrl !== "" &&
+    configuredPlanaAuthUrl !== "" &&
+    process.env.PLANA_LOCAL_PREVIEW === "1";
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
   // manifest version. Only a production build is paired with a packed server.
   const configuredAppVersion =
@@ -427,6 +439,8 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     assetsInclude: ["**/*.wasm"],
+    // Safari can fail before React mounts if Vite serves native `using` declarations.
+    ...(command === "serve" ? { oxc: { target: "es2024" } } : {}),
     plugins: [
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
@@ -470,7 +484,9 @@ export default defineConfig(({ command, mode }) => {
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
       "import.meta.env.VITE_T3CODE_RELAY_URL": JSON.stringify(configuredRelayUrl),
       "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify(configuredClerkPublishableKey),
-      "import.meta.env.VITE_PLANA_AUTH_URL": JSON.stringify(configuredPlanaAuthUrl),
+      "import.meta.env.VITE_PLANA_AUTH_URL": previewAuth
+        ? "window.location.origin"
+        : JSON.stringify(configuredPlanaAuthUrl),
       "import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID": JSON.stringify(
         configuredClerkCliOAuthClientId,
       ),
@@ -507,23 +523,63 @@ export default defineConfig(({ command, mode }) => {
       },
       watch: { exclude: rolldownWatchExclude },
       // Tests render against an in-process fake environment; a session's T3CODE_PORT would route them to a live server.
-      ...(devProxyTarget && mode !== "test"
+      ...(previewAuth
         ? {
-            // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
-            proxy: Object.fromEntries(
-              DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
-                prefix,
-                {
-                  target: devProxyTarget,
-                  // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
-                  // all compare against the URL the client used.
-                  changeOrigin: false,
-                  ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+            proxy: {
+              "/api/plana-auth/": {
+                target: configuredPlanaPolicyUrl,
+                changeOrigin: true,
+                bypass(req) {
+                  const { host, origin } = req.headers;
+                  if (!host || !previewHosts.has(host) || (origin && origin !== `http://${host}`)) {
+                    return false;
+                  }
                 },
-              ]),
-            ),
+                configure(proxy) {
+                  proxy.on("proxyReq", (request, incoming) => {
+                    if (incoming.headers.origin) {
+                      request.setHeader("origin", configuredPlanaAuthUrl);
+                    }
+                    const cookies = (incoming.headers.cookie ?? "")
+                      .split(/;\s*/)
+                      .filter((cookie) => cookie.startsWith(previewCookie))
+                      .map((cookie) => workerCookie + cookie.slice(previewCookie.length));
+                    request.removeHeader("cookie");
+                    if (cookies.length) request.setHeader("cookie", cookies.join("; "));
+                  });
+                  // Safari rejects the HTTPS worker's __Secure- cookies on HTTP loopback.
+                  proxy.on("proxyRes", (response) => {
+                    const cookies = response.headers["set-cookie"];
+                    if (!cookies) return;
+                    response.headers["set-cookie"] = cookies
+                      .filter((cookie) => cookie.startsWith(workerCookie))
+                      .map((cookie) =>
+                        (previewCookie + cookie.slice(workerCookie.length))
+                          .replace(/;\s*Secure(?=;|$)/i, "")
+                          .replace(/;\s*Path=\/(?=;|$)/i, "; Path=/api/plana-auth"),
+                      );
+                  });
+                },
+              },
+            },
           }
-        : {}),
+        : devProxyTarget && mode !== "test"
+          ? {
+              // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
+              proxy: Object.fromEntries(
+                DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
+                  prefix,
+                  {
+                    target: devProxyTarget,
+                    // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
+                    // all compare against the URL the client used.
+                    changeOrigin: false,
+                    ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+                  },
+                ]),
+              ),
+            }
+          : {}),
       // Electron needs an explicit HMR host; elsewhere derive it from page origin for Tailscale/LAN.
       ...(explicitHost
         ? {

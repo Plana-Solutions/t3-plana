@@ -20,6 +20,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   GitCommandError,
+  IssueTrackerKind,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -1796,12 +1797,22 @@ it.effect("replays a server-allocated launch", () =>
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
       const threads = yield* ThreadManagement.ThreadManagementService;
-      const { threadId: _unusedThreadId, ...rest } = launchInput({
+      const { threadId: _unusedThreadId, ...launch } = launchInput({
         command: "command:launch:allocated-retry",
         thread: "unused",
         message: "Only once",
         workspace: { type: "worktree", baseRef: "main" },
       });
+      const initialIssue = {
+        tracker: IssueTrackerKind.make("executor"),
+        host: "executor",
+        scope: "property-base/general",
+        key: "2",
+        displayKey: "#2",
+        title: "Heating",
+        url: "https://example.test/cases/2",
+      };
+      const rest = { ...launch, initialIssue };
       const first = yield* launches.launch(rest);
       // One commit holds the thread and its first run, so no client sees the thread idle between.
       const launchCommits = yield* threads
@@ -1818,8 +1829,14 @@ it.effect("replays a server-allocated launch", () =>
         Array.from(launchCommits, (stored) => stored.commandId),
         [rest.commandId, rest.commandId],
       );
+      const created = Array.from(launchCommits)[0]?.event;
+      assert.isTrue(
+        created?.type === "thread.created" && created.payload.issues?.[0]?.key === initialIssue.key,
+      );
       yield* Deferred.await(setupEntered);
       const retry = yield* launches.launch(rest);
+      assert.deepEqual(retry.projection.thread.issues, first.projection.thread.issues);
+      assert.lengthOf(retry.projection.thread.issues ?? [], 1);
       assert.equal(first.threadId, retry.threadId);
       assert.isFalse(first.resumed);
       assert.isTrue(retry.resumed);

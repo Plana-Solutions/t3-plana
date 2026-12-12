@@ -68,15 +68,16 @@ export const environmentUnreachableAtom = Atom.family((environmentId: Environmen
   }),
 );
 
-export function useEnvironmentPresentation(environmentId: EnvironmentId | null) {
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const presentation = useAtomValue(
+export function useEnvironmentPresentationValue(environmentId: EnvironmentId | null) {
+  return useAtomValue(
     environmentId === null
       ? EMPTY_ENVIRONMENT_PRESENTATION_ATOM
       : environmentPresentations.presentationAtom(environmentId),
   );
-  return {
-    isReady: catalog.isReady,
-    presentation,
-  };
+}
+
+export function useEnvironmentPresentation(environmentId: EnvironmentId | null) {
+  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+  const presentation = useEnvironmentPresentationValue(environmentId);
+  return { isReady, presentation };
 }

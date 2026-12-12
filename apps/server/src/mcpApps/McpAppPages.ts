@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   McpAppRequestError,
   mcpServerVariableRecord,
+  type McpAppListPagesInput,
   type McpAppOpenPageInput,
   type McpAppPageOpened,
   type McpAppPageRow,
@@ -13,6 +14,10 @@ import {
   type McpServerConfig,
   type ResolvedMcpServer,
 } from "@t3tools/contracts";
+import {
+  decodeExecutorCall,
+  unfinishedExecutorCall,
+} from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { mcpAppToolResourceUri } from "@t3tools/shared/mcpApp";
 import * as Clock from "effect/Clock";
@@ -56,6 +61,8 @@ export interface McpAppSource {
   readonly readResource: (
     uri: string,
   ) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, McpAppRequestError>;
+  /** True when `name` is an unlisted app tool reachable through Executor's gateway `call` tool. */
+  readonly gatewayCallable?: (name: string) => boolean;
 }
 
 export interface McpAppPagesResolvedServer {
@@ -73,7 +80,7 @@ export class McpAppPages extends Context.Service<
   McpAppPages,
   {
     /** One `tools/list` snapshot plus each visible app's `list_items`. Never fails. */
-    readonly list: Effect.Effect<McpAppPagesState>;
+    readonly list: (input?: McpAppListPagesInput) => Effect.Effect<McpAppPagesState>;
     /**
      * Calls the page's tool and snapshots its document. A tool result with `isError` is returned,
      * so the app can show it.
@@ -87,6 +94,8 @@ export class McpAppPages extends Context.Service<
     readonly documentAllowed: (attachmentId: string) => Effect.Effect<boolean>;
     /** Notify connected clients that pages/rows for an app (or all apps) may have changed. */
     readonly notifyChanged: (app?: string) => Effect.Effect<void>;
+    /** The server's tool catalog changed: drop the tool cache and tell clients to re-list. */
+    readonly notifyCatalogChanged: Effect.Effect<void>;
     /** Live stream of `pagesChanged` invalidations for connected clients. */
     readonly subscribeChanges: Stream.Stream<McpAppPagesChangedEvent>;
     /** Current number of connected `subscribeChanges` listeners. */
@@ -95,6 +104,22 @@ export class McpAppPages extends Context.Service<
     readonly activeSubscriberChanges: Stream.Stream<number>;
     /** Resolved HTTP endpoint & auth headers of the configured pages server, if any. */
     readonly resolveActiveServer: Effect.Effect<McpAppPagesResolvedServer | undefined>;
+    /**
+     * The configured server's address, the apps hidden from T3, and the fingerprint that changes
+     * with its entry or credential, without connecting to it.
+     */
+    readonly activeServer: Effect.Effect<
+      | { readonly url: string; readonly fingerprint: string; readonly hidden: ReadonlySet<string> }
+      | undefined
+    >;
+    /**
+     * Calls a tool the server lists for T3 itself, with no page or thread behind it. Leaving
+     * hidden apps alone is the caller's to honor: T3 cannot tell which app a call reaches.
+     */
+    readonly callServerTool: (
+      name: string,
+      args: Record<string, unknown>,
+    ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2McpCallToolResult, McpAppRequestError>;
   }
 >()("t3/mcpApps/McpAppPages") {}
 
@@ -134,6 +159,40 @@ const pageUriOf = (tool: McpSchema.Tool) =>
 const requiresNothing = (schema: unknown) =>
   !Predicate.isObject(schema) || !Array.isArray(schema.required) || schema.required.length === 0;
 
+const PROJECT_FIELDS = ["app", "desk", "key"] as const;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Predicate.isObject(value) && !Array.isArray(value);
+
+const requiredNames = (schema: Record<string, unknown>): ReadonlyArray<unknown> =>
+  Array.isArray(schema.required) ? schema.required : [];
+
+/**
+ * A tool Plana can open for one project: `project` is an object whose `app`, `desk` and `key`
+ * take any string, and nothing but `project` (or its three fields) is required.
+ */
+const acceptsProject = (schema: unknown) => {
+  if (!isPlainObject(schema) || !isPlainObject(schema.properties)) return false;
+  if (requiredNames(schema).some((name) => name !== "project")) return false;
+  const project = schema.properties.project;
+  if (!isPlainObject(project) || project.type !== "object" || !isPlainObject(project.properties)) {
+    return false;
+  }
+  const fields = project.properties;
+  return (
+    requiredNames(project).every((name) => PROJECT_FIELDS.some((field) => field === name)) &&
+    PROJECT_FIELDS.every((field) => {
+      const spec = fields[field];
+      return (
+        isPlainObject(spec) &&
+        spec.type === "string" &&
+        spec.enum === undefined &&
+        spec.const === undefined
+      );
+    })
+  );
+};
+
 const toolTitle = (tool: McpSchema.Tool) =>
   tool.title ??
   (Predicate.isObject(tool.annotations) && typeof tool.annotations.title === "string"
@@ -156,12 +215,16 @@ function pagesFromTools(input: {
   readonly rowsByApp: ReadonlyMap<string, unknown>;
   readonly hidden: ReadonlySet<string>;
 }): ReadonlyArray<McpAppPagesApp> {
-  const apps = new Map<string, { pages: Array<McpAppPagesApp["pages"][number]> }>();
+  const apps = new Map<
+    string,
+    { pages: Array<McpAppPagesApp["pages"][number]>; projectTools: Array<string> }
+  >();
   for (const tool of input.tools) {
     const resourceUri = pageUriOf(tool);
     if (resourceUri === undefined) continue;
     const appId = appIdOf(tool.name);
-    const app = apps.get(appId) ?? { pages: [] };
+    const app = apps.get(appId) ?? { pages: [], projectTools: [] };
+    if (acceptsProject(tool.inputSchema)) app.projectTools.push(tool.name);
     app.pages.push({
       pageTool: tool.name,
       title: toolTitle(tool),
@@ -170,8 +233,10 @@ function pagesFromTools(input: {
     });
     apps.set(appId, app);
   }
-  return [...apps].map(([id, { pages }]) => {
+  return [...apps].map(([id, { pages, projectTools }]) => {
     const hidden = input.hidden.has(id);
+    // Sorted, so the choice does not depend on the order Executor lists tools in.
+    const projectTool = hidden ? undefined : projectTools.toSorted()[0];
     const pageTools = new Set(pages.map((page) => page.pageTool));
     const listed = Option.getOrUndefined(decodeListItems(input.rowsByApp.get(id)))?.items ?? [];
     const rows = hidden
@@ -192,7 +257,7 @@ function pagesFromTools(input: {
             },
           ];
         });
-    return { id, pages, rows };
+    return { id, pages, ...(projectTool === undefined ? {} : { projectTool }), rows };
   });
 }
 
@@ -213,9 +278,28 @@ interface LiveConnection {
   readonly client: McpClient.McpClient;
   /** The OAuth token the connection carries, handed back as refused after a 401. */
   readonly token: string | undefined;
-  tools: ReadonlyArray<McpSchema.Tool> | undefined;
-  toolsFetchedAt: number | undefined;
+  discovery: Effect.Success<ReturnType<typeof makeDiscovery>>;
 }
+
+const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
+  client: McpClient.McpClient,
+) {
+  let snapshot: { tools: ReadonlyArray<McpSchema.Tool>; expires: number } | undefined;
+  // Share concurrent opens with the sidebar. A later open must see even an unannounced deploy.
+  const list = yield* Effect.cachedWithTTL(
+    Effect.gen(function* () {
+      const tools = yield* client.listTools({ timeout: REQUEST_TIMEOUT });
+      snapshot = { tools, expires: (yield* Clock.currentTimeMillis) + TOOLS_CACHE_TTL_MS };
+      return tools;
+    }),
+    0,
+  );
+  const cached = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    return snapshot && now < snapshot.expires ? snapshot.tools : undefined;
+  });
+  return { list, cached };
+});
 
 const reasonOf = (cause: unknown) =>
   McpClientError.isMcpClientError(cause) ? cause.reason : undefined;
@@ -247,6 +331,48 @@ const toCallResult = (
   ...(result.isError === undefined ? {} : { isError: result.isError }),
   ...(result._meta === undefined ? {} : { _meta: result._meta }),
 });
+
+/** Executor's gateway tool: it reaches app tools that `tools/list` leaves out. */
+const GATEWAY_TOOL = "call";
+const APP_SLUG = /^[A-Za-z0-9][\w-]*$/u;
+const TOOL_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/u;
+
+/** The `call` path for `<appId>.<tool>`, or nothing when either part could escape the app. */
+const gatewayPathOf = (appId: string, name: string) => {
+  const rest = name.slice(appId.length + 1);
+  return APP_SLUG.test(appId) && TOOL_PATH.test(rest)
+    ? `tools[${JSON.stringify(appId)}].${rest}`
+    : undefined;
+};
+
+const gatewayRefusal = (text: string): ProviderAdapter.ProviderAdapterV2McpCallToolResult => ({
+  content: [{ type: "text", text }],
+  isError: true,
+});
+
+/** Unwraps `call`'s answer into the result the app's own tool would have given. */
+const fromGateway = (
+  name: string,
+  result: McpSchema.CallToolResult,
+): ProviderAdapter.ProviderAdapterV2McpCallToolResult => {
+  if (result.isError === true) return toCallResult(result);
+  const answer = Option.getOrUndefined(decodeExecutorCall(result.structuredContent));
+  const run = answer?.execution?.value;
+  if (answer === undefined || answer.status !== "completed" || run === undefined) {
+    return gatewayRefusal(unfinishedExecutorCall(name, answer?.status ?? "unreadable"));
+  }
+  if (!run.ok) {
+    const message = Predicate.isObject(run.error) ? run.error["message"] : undefined;
+    return gatewayRefusal(
+      typeof message === "string" ? message : `Executor could not run ${name}.`,
+    );
+  }
+  return {
+    content: run.value === undefined ? [] : [{ type: "text", text: encodeJson(run.value) }],
+    ...(run.value === undefined ? {} : { structuredContent: run.value }),
+    isError: false,
+  };
+};
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -395,8 +521,7 @@ const make = Effect.gen(function* () {
         resolved: resolved.resolved,
         client,
         token: resolved.token,
-        tools: undefined,
-        toolsFetchedAt: undefined,
+        discovery: yield* makeDiscovery(client),
       };
       live = connection;
       return connection;
@@ -478,24 +603,14 @@ const make = Effect.gen(function* () {
     return attempt(false, undefined);
   };
 
-  const listTools = Effect.fn("McpAppPages.listTools")(function* (connection: LiveConnection) {
-    const tools = yield* connection.client.listTools({ timeout: REQUEST_TIMEOUT });
-    connection.tools = tools;
-    connection.toolsFetchedAt = yield* Clock.currentTimeMillis;
-    return tools;
-  });
-
   /** The listed tool, refreshing on open, when stale, or when the snapshot lacks it. */
   const findTool = (server: PagesServer, name: string, fresh = false) =>
     withConnection(server, (connection) =>
       Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const stale =
-          connection.toolsFetchedAt === undefined ||
-          now - connection.toolsFetchedAt >= TOOLS_CACHE_TTL_MS;
-        const cached = !stale ? connection.tools?.find((tool) => tool.name === name) : undefined;
-        if (!fresh && cached !== undefined) return { tool: cached, tools: connection.tools! };
-        const tools = yield* listTools(connection);
+        const snapshot = fresh ? undefined : yield* connection.discovery.cached;
+        const cached = snapshot?.find((tool) => tool.name === name);
+        if (snapshot && cached) return { tool: cached, tools: snapshot };
+        const tools = yield* connection.discovery.list;
         return { tool: tools.find((tool) => tool.name === name), tools };
       }),
     );
@@ -505,20 +620,14 @@ const make = Effect.gen(function* () {
       connection.client.callTool({ tool, arguments: args }, { timeout: REQUEST_TIMEOUT }),
     );
 
-  /** Each shown app's `list_items` answer; an app whose rows fail just has none. */
   const rowsOf = Effect.fn("McpAppPages.rows")(function* (
     server: PagesServer,
-    tools: ReadonlyArray<McpSchema.Tool>,
+    rowTools: ReadonlyArray<McpSchema.Tool>,
   ) {
     const entries = yield* Effect.forEach(
-      [
-        ...new Set(
-          tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
-        ),
-      ].filter((appId) => !server.hidden.has(appId)),
-      (appId): Effect.Effect<ReadonlyArray<readonly [string, unknown]>> => {
-        const tool = tools.find((candidate) => candidate.name === rowsToolOf(appId));
-        if (tool === undefined) return Effect.succeed([]);
+      rowTools,
+      (tool): Effect.Effect<ReadonlyArray<readonly [string, unknown]>> => {
+        const appId = appIdOf(tool.name);
         // One app that never answers must not hold up the whole list.
         return withConnection(server, (connection) =>
           connection.client.callTool({ tool, arguments: {} }, { timeout: REQUEST_TIMEOUT }),
@@ -538,19 +647,46 @@ const make = Effect.gen(function* () {
     return new Map<string, unknown>(entries.flat());
   });
 
-  const list: McpAppPages["Service"]["list"] = Effect.gen(function* () {
+  const list: McpAppPages["Service"]["list"] = Effect.fn("McpAppPages.list")(function* (
+    input: McpAppListPagesInput = {},
+  ) {
     const server = yield* currentServer;
     if (server === undefined) return { _tag: "off" } as const;
-    return yield* withConnection(server, listTools).pipe(
-      Effect.flatMap((tools) =>
-        rowsOf(server, tools).pipe(
+    const requested = input.rowApps && new Set(input.rowApps);
+    return yield* withConnection(server, (connection) =>
+      requested?.size
+        ? connection.discovery.cached.pipe(
+            Effect.filterOrElse(Predicate.isNotUndefined, () => connection.discovery.list),
+          )
+        : connection.discovery.list,
+    ).pipe(
+      Effect.flatMap((tools) => {
+        const pageApps = new Set(
+          tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
+        );
+        const rowTools = [...pageApps].flatMap((id) => {
+          if (server.hidden.has(id)) return [];
+          const tool = tools.find((candidate) => candidate.name === rowsToolOf(id));
+          return tool ? [tool] : [];
+        });
+        const selected = requested
+          ? rowTools.filter((tool) => requested.has(appIdOf(tool.name)))
+          : rowTools;
+        return rowsOf(server, selected).pipe(
           Effect.map((rowsByApp): McpAppPagesState => ({
             _tag: "ready",
             server: server.name,
             apps: pagesFromTools({ tools, rowsByApp, hidden: server.hidden }),
+            ...(requested
+              ? {
+                  rowApps: rowTools
+                    .map((tool) => appIdOf(tool.name))
+                    .filter((id) => !requested.has(id)),
+                }
+              : {}),
           })),
-        ),
-      ),
+        );
+      }),
       Effect.catch((error): Effect.Effect<McpAppPagesState> =>
         Effect.succeed({
           _tag: error.reason === "unauthorized" ? "denied" : "unreachable",
@@ -563,7 +699,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-  }).pipe(Effect.withSpan("McpAppPages.list"));
+  });
 
   /** The page's server and tool, refusing what pages may not open. */
   const resolvePage = Effect.fn("McpAppPages.resolvePage")(function* (
@@ -603,7 +739,14 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => fail("request-failed", cause)),
     );
     if (document === undefined) return yield* fail("unsupported-content");
-    return { document, toolCall: { arguments: input.arguments, result: toCallResult(result) } };
+    return {
+      document,
+      toolCall: {
+        tool: encodeTool(page.tool),
+        arguments: input.arguments,
+        result: toCallResult(result),
+      },
+    };
   });
 
   const source: McpAppPages["Service"]["source"] = Effect.fn("McpAppPages.source")(
@@ -618,15 +761,28 @@ const make = Effect.gen(function* () {
         }),
       );
       appPageUris.add(resourceUri);
+      const gateway = namespaced
+        ? tools.find((candidate) => candidate.name === GATEWAY_TOOL)
+        : undefined;
+      const gatewayCallable = (name: string) =>
+        gateway !== undefined && inApp(name) && gatewayPathOf(appId, name) !== undefined;
       return {
         // RPCs carry the tool as JSON, and McpClient's tools are class instances.
         listTools: Effect.succeed(
           tools.filter((tool) => inApp(tool.name)).map((tool) => encodeTool(tool)),
         ),
+        gatewayCallable,
         callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
-          const tool = tools.find((candidate) => candidate.name === name && inApp(name));
-          if (tool === undefined) return yield* fail("tool-not-callable");
-          return toCallResult(yield* callTool(server, tool, args));
+          if (!inApp(name)) return yield* fail("tool-not-callable");
+          const tool = tools.find((candidate) => candidate.name === name);
+          if (tool !== undefined) return toCallResult(yield* callTool(server, tool, args));
+          // Executor lists only page tools; an app's data tools run through its gateway.
+          const path = gatewayPathOf(appId, name);
+          if (gateway === undefined || path === undefined) return yield* fail("tool-not-callable");
+          return fromGateway(
+            name,
+            yield* callTool(server, gateway, { calls: { path, input: args } }),
+          );
         }),
         readResource: (uri) =>
           appPageUris.has(uri) ||
@@ -651,12 +807,25 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const dropToolCache = Effect.gen(function* () {
+    const connection = live;
+    if (connection) connection.discovery = yield* makeDiscovery(connection.client);
+  });
+
   const notifyChanged: McpAppPages["Service"]["notifyChanged"] = (app) => {
     const trimmed = app?.trim();
     const event: McpAppPagesChangedEvent =
       trimmed !== undefined && trimmed.length > 0 ? { app: trimmed } : {};
-    return PubSub.publish(changesPubSub, event).pipe(Effect.asVoid);
+    return (event.app === undefined ? dropToolCache : Effect.void).pipe(
+      Effect.andThen(PubSub.publish(changesPubSub, event)),
+      Effect.asVoid,
+    );
   };
+
+  const notifyCatalogChanged: McpAppPages["Service"]["notifyCatalogChanged"] = dropToolCache.pipe(
+    Effect.andThen(PubSub.publish(changesPubSub, { catalog: true })),
+    Effect.asVoid,
+  );
 
   const subscribeChanges: McpAppPages["Service"]["subscribeChanges"] = Stream.unwrap(
     Effect.acquireRelease(
@@ -682,16 +851,40 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const activeServer: McpAppPages["Service"]["activeServer"] = Effect.gen(function* () {
+    const server = yield* currentServer;
+    if (server === undefined) return undefined;
+    const { ready } = yield* expandServerTransport(server.name, server.config.transport);
+    return {
+      url: ready?.transport.type === "http" ? ready.transport.url : server.config.transport.url,
+      fingerprint: server.fingerprint,
+      hidden: server.hidden,
+    };
+  });
+
+  const callServerTool: McpAppPages["Service"]["callServerTool"] = Effect.fn(
+    "McpAppPages.callServerTool",
+  )(function* (name, args) {
+    const server = yield* currentServer;
+    if (server === undefined) return yield* fail("pages-off");
+    const { tool } = yield* findTool(server, name);
+    if (tool === undefined) return yield* fail("tool-not-callable");
+    return toCallResult(yield* callTool(server, tool, args));
+  });
+
   return McpAppPages.of({
     list,
     open,
     source,
     documentAllowed,
     notifyChanged,
+    notifyCatalogChanged,
     subscribeChanges,
     activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
     activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),
     resolveActiveServer,
+    activeServer,
+    callServerTool,
   });
 });
 

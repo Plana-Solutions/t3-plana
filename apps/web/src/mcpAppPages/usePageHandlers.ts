@@ -1,13 +1,22 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { McpAppHostRefusal } from "@t3tools/client-runtime/mcp-apps";
-import type { EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
+import {
+  McpAppContextObject,
+  type EnvironmentId,
+  type McpAppPagesState,
+  type McpAppResourceContextRecord,
+} from "@t3tools/contracts";
+import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { AtomRegistry } from "effect/reactivity";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import type { McpAppFrameHandlers, McpAppToolCall } from "../components/chat/McpAppFrame";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import type { PageMessageTarget } from "./PageMessageDialog";
 import { resolveMcpAppPageLink } from "./pageLinks";
@@ -15,6 +24,13 @@ import { mcpAppPages } from "./state";
 
 // The server's cap on what a thread app tells the agent.
 const MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
+
+const isContext = Schema.is(McpAppContextObject);
+const hasPageTarget = Schema.is(
+  Schema.Struct({
+    "plana/page": Schema.Struct({ tool: Schema.String, arguments: McpAppContextObject }),
+  }),
+);
 
 export interface PageMessageRequest {
   readonly text: string;
@@ -42,11 +58,15 @@ export function usePageHandlers(input: {
   readonly toolCall: McpAppToolCall | undefined;
   readonly state: McpAppPagesState | null;
   readonly hidden: ReadonlyArray<string>;
-}): { readonly handlers: McpAppFrameHandlers; readonly messageRequest: PageMessageRequest | null } {
+}) {
   const { environmentId, pageTool, appId } = input;
   const navigate = useNavigate();
-  const handleNewThread = useNewThreadHandler();
-  const { openScratchProject } = useScratchProject();
+  const { openScratchProject, startUnlinkedThread } = useScratchProject();
+  const [selection, setSelection] = useState<{
+    readonly record: McpAppResourceContextRecord;
+    readonly rowId: string | null;
+    readonly toolCall: McpAppToolCall | undefined;
+  } | null>(null);
   const heldContext = useRef<{
     readonly rowId: string | null;
     readonly toolCall: McpAppToolCall | undefined;
@@ -112,7 +132,7 @@ export function usePageHandlers(input: {
         heldContext.current.toolCall === scope.toolCall
           ? heldContext.current.text
           : null;
-      await handleNewThread(scopeProjectRef(project.environmentId, project.id), {
+      await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id), {
         prompt: pageMessagePrompt(text, appId, context),
       });
     },
@@ -136,23 +156,82 @@ export function usePageHandlers(input: {
         throw new McpAppHostRefusal({ message: "Model context is too large." });
       }
       const scope = readScope();
+      const modelContext = context.structuredContent;
+      const target = hasPageTarget(context._meta) ? context._meta["plana/page"] : undefined;
+      const page = target === undefined ? pageTool : target.tool;
+      const args = target?.arguments ?? scope.toolCall?.arguments ?? {};
+      const allowed =
+        page === pageTool ||
+        (input.state?._tag === "ready" &&
+          input.state.apps.some(
+            (app) => app.id === appId && app.pages.some((item) => item.pageTool === page),
+          ));
+      if (
+        allowed &&
+        isContext(args) &&
+        isContext(modelContext) &&
+        typeof modelContext.name === "string" &&
+        modelContext.name.trim()
+      ) {
+        const record = mcpAppResourceContextRecord(
+          {
+            environmentId,
+            appId,
+            pageTool: page,
+            arguments: args,
+            modelContext,
+          },
+          modelContext.name,
+        );
+        setSelection({ rowId: scope.rowId, toolCall: scope.toolCall, record });
+      } else {
+        setSelection(null);
+      }
       heldContext.current =
         text === "" ? null : { rowId: scope.rowId, toolCall: scope.toolCall, text };
     },
     // The app may have changed what its sidebar rows list.
-    afterChange: () =>
-      appAtomRegistry.update(mcpAppPages.appChanges(environmentId), (count) => count + 1),
+    afterChange: () => mcpAppPages.invalidateRows(appAtomRegistry, environmentId, appId),
     openAppLink: async (url) => {
-      const target = resolveMcpAppPageLink(input.state, url, pageTool, input.hidden);
-      if (target === undefined) {
+      let target = resolveMcpAppPageLink(input.state, url, pageTool, input.hidden);
+      if (target && "rowApps" in target) {
+        const pages = mcpAppPages.pages({ environmentId, input: { rowApps: target.rowApps } });
+        const state = await Effect.runPromise(
+          AtomRegistry.getResult(appAtomRegistry, pages, { suspendOnWaiting: true }).pipe(
+            Effect.orElseSucceed(() => null),
+          ),
+        );
+        const scope = readScope();
+        if (!scope.active || scope.toolCall !== input.toolCall || scope.rowId !== input.rowId) {
+          throw new McpAppHostRefusal({ message: "The app is in the background." });
+        }
+        target = resolveMcpAppPageLink(state, url, pageTool, input.hidden);
+      }
+      if (!target || "rowApps" in target) {
         throw new McpAppHostRefusal({ message: "That page is not available." });
       }
       await navigate({
         to: "/$environmentId/pages/$pageTool",
         params: { environmentId, pageTool: target.pageTool },
-        search: target.rowId === null ? {} : { row: target.rowId },
+        search:
+          target.rowId !== null ? { row: target.rowId } : target.args ? { args: target.args } : {},
       });
     },
   };
-  return { handlers, messageRequest };
+  const selected =
+    input.active &&
+    selection !== null &&
+    selection.rowId === input.rowId &&
+    selection.toolCall === input.toolCall
+      ? selection.record
+      : null;
+  const chatAboutSelection = async () => {
+    if (!selected) return;
+    const project = await openScratchProject(environmentId);
+    if (!project || !readScope().active) return;
+    const started = await startUnlinkedThread(scopeProjectRef(environmentId, project.id));
+    if (started)
+      useComposerDraftStore.getState().addEnvironmentContexts(started.draftId, [selected]);
+  };
+  return { handlers, messageRequest, selected, chatAboutSelection };
 }

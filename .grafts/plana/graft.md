@@ -42,15 +42,18 @@ What the fork adds:
 - **App pages outside threads.** Executor's MCP apps open as pages on upstream's MCP app frame,
   from a section at the top of upstream's sidebar. An app can list sidebar records through its
   `<slug>.list_items` tool.
+- **Cases from Executor apps as issues.** `packages/issue-tracker-executor` is a tracker for
+  upstream's Issues page. It reads cases from any Executor app that has the case tools, over the
+  connection app pages already keep, so it stores no credential.
 - **Sandboxes.** `packages/sandbox-core`, `infra/plana` (the policy service and the sandbox wake
   Worker), and the relay's wake path for a user's sandbox.
 - **CI on Depot.** Upstream's CI under `.depot/`, using Plana's own task cache.
 
 ## Invariants
 
-Each line names the fork's tests that prove it. Every test listed passed on the fork and failed
-against upstream at `verified` when this graft was created. Run each one from its package
-directory with `vp test run <file>`.
+Each entry names the fork's tests that prove it. Run each one from its package directory with
+`vp test run <file>`. The original tests passed on the fork and failed against upstream at
+`verified` when this graft was created.
 
 - **Policy from a URL.** With `T3CODE_POLICY_URL` set, the server loads the org's policy and
   reloads it live. It starts unmanaged while the policy is missing or unreachable, and keeps the
@@ -114,8 +117,11 @@ directory with `vp test run <file>`.
   monochrome invert on dark surfaces").
 - **App pages run on upstream's MCP app frame.** The host sends theme variables and control CSS,
   forwards `http(s)` and `ui://` links, and hands a running app a replacement call (input
-  first) without reloading it. App page requests resolve only the app's own page tools. Page
+  first) without reloading it. Page apps receive the opening tool in `ui/initialize` so their
+  first action can address the right app. App page requests resolve only the app's own page tools. Page
   headers strip raw tool name prefixes for sidebar rows and humanize raw tool identifiers.
+  Executor discovery leaves pages alone. A known single-app edit refreshes that app’s
+  lists without invalidating the tool catalog. Opaque calls still refresh all apps.
   `packages/client-runtime/src/mcpApps/host.test.ts` ("forwards ui:// links only to openAppLink",
   "hands a running app a replacement call, input first"),
   `apps/server/src/mcpApps/McpAppRequests.test.ts` ("page target"),
@@ -126,13 +132,34 @@ directory with `vp test run <file>`.
   `apps/web/src/mcpAppPages/state.test.ts` ("pools a late answer after switching pages mid-open
   without firing a duplicate tool call", "refreshes an active page in place without changing
   frameKey on pagesChanged, marks background pages stale until revisited, and bumps appChanges"),
-  `apps/server/src/mcpApps/McpAppEvents.test.ts` ("Layer 1 emits pagesChanged when an agent
+  `apps/server/src/mcpApps/McpAppEvents.test.ts` ("skips only Executor discovery and scopes known
+  gateway batches", "Layer 1 emits pagesChanged when an agent
   completes a configured MCP server tool call", "Layer 2 verifies Standard Webhooks challenge,
   rejects invalid HMAC, delivers executor.app_event, and unsubscribes on scope close", "Layer 2
   degrades silently when MCP server does not support events/subscribe"),
   `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("hands its running app a new
   row's call without reloading"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").
+- **Project chats follow the case.** Opening a case through an app link or restoring a project page
+  from its URL selects the same app, desk and case in the sidebar. Property pages leave that
+  selection intact. `apps/web/src/mcpAppPages/framePool.test.ts` and
+  `apps/web/src/plana/projectSidebarState.test.ts`. Opening a Plana project shows its linked chats and hides
+  unrelated chats. Starting a chat there uses a bound workspace when available, or
+  the environment’s scratch workspace when unbound. The first turn carries the Executor app, desk
+  and case key. A standalone MCP page can
+  supply a named selection for a new scratch chat. T3 keeps the chip's reopening arguments
+  locally and projects the app's selection through the shared composer path.
+  Returning to all projects shows unlinked chats again. Reusing a draft outside a project
+  clears its pending case link. Saved drafts retain their project across reloads regardless
+  of age, including after undoing a discard. `apps/web/src/lib/discardComposerDraft.test.ts`,
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
+  and `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Executor cases list as issues without an API key.** The Executor tracker finds case apps by their
+  tools, reads and writes one desk's cases through Executor's `call` tool, and leaves hidden apps
+  alone. A tracker marked `keyless` reports its status without a stored credential, and connecting
+  it stores none. `packages/issue-tracker-executor/src/server/ExecutorIssueTracker.test.ts`,
+  `apps/server/src/issue/IssueTrackerConnections.test.ts` ("reads a keyless tracker without a
+  stored credential, and stores none").
 - **The relay wakes a user's sandbox.** Only the account's own sandbox environment
   (`sandboxEnvironmentIdForUser`) is woken; other environments connect as upstream's do. One
   per-account Durable Object runs each wake, so concurrent connects and ensure polls cause one
@@ -183,7 +210,8 @@ directory with `vp test run <file>`.
   token and rejects tokens without one. Sandboxes fetch policy live
   through the relay's host-authenticated `GET /v1/host/policy` (`RelayPolicyProxy` resolves
   `userId -> orgId`, mints an HMAC-signed read token, and proxies to `PlanaPolicyApi` with
-  `ETag`/`304`, injecting `PLANA_ENVIRONMENT_THEME`, AI Gateway pins, and locked Executor MCP),
+  `ETag`/`304`, injecting `PLANA_ENVIRONMENT_THEME`, AI Gateway pins, and, for an
+  organization-scoped caller, locked Executor MCP with that organization's scoped OAuth URL),
   while `ManagedPolicy` reloads `limits.providers` and `maxRuntimeMode` live and persists a local
   cache under `userdata/secrets/` for boot-outage fallback.
   `packages/shared/src/planaPolicyToken.test.ts`,
@@ -193,6 +221,11 @@ directory with `vp test run <file>`.
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
   `infra/relay/src/http/Api.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
+- **A sandbox can only request files for its own organization.** The policy Worker verifies
+  current membership for signed policy reads and file grants. It selects the company's R2 bucket
+  from the signed organization ID and denies grants for unmapped organizations. Only output
+  prefixes receive write access.
+  `infra/plana/src/service.test.ts`, `infra/plana/src/projectFiles.test.ts`.
 - **A sandbox is born linked, with a grant instead of an approval.** The sandbox is the
   account's own, so the relay's ensure (in the queue and in the app alike) issues a single-use,
   five-minute link grant: upstream's link challenge with an `environmentId` claim, bound to the
@@ -314,10 +347,16 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
 - **UI surfaces.** The builders for command palette items, the thread action menu, keyboard
   shortcuts and the sidebar footer. The fork tags rows with a surface and filters out hidden
   surfaces.
-- **Sidebar.** Upstream's sidebar and its chrome (brand mark, footer). The fork renders app pages
-  at the top and takes the brand mark from policy.
+- **Sidebar.** The fork renders app pages and takes the brand mark from policy. In
+  `apps/web/src/plana/`, follow `caseIssueKey` in `projectSidebar.logic.ts` for case identity
+  and `usePlanaSidebar` in `PlanaProjectSidebar.tsx` for the execution workspace.
 - **MCP apps.** The client-runtime MCP app host (the postMessage bridge to an app's iframe),
   the web component that renders an app frame, and the server's MCP app request handlers.
+- **Issue trackers.** Upstream's standalone tracker registry, its connection service and its
+  Settings rows. The fork registers the Executor tracker there, lets a tracker declare itself
+  `keyless` in the contract, and renders such a tracker with its own row
+  (`apps/web/src/plana/KeylessTrackerRow.tsx`). The tracker reaches Executor through two members
+  the fork adds to its own `McpAppPages`.
 - **Relay.** The relay Worker's environment connector (where a client connects to an
   environment), its HTTP API and its Worker entry. The fork binds a sandbox wake Worker there and
   adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox, and a
@@ -342,8 +381,9 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   mirror upstream `.github/` CI for Depot runners; `.depot/workflows/{deploy,deploy-web,alchemy-plan}.yml`
   replace upstream's `deploy-relay.yml` and `release.yml` web deploy steps for Plana's 4 Alchemy
   stacks and Cloudflare web Worker.
-- **Terms.** Plana's domain terms are in the Terms section of
-  `docs/operations/06_plana-auth.md`. Upstream's glossary stays unchanged.
+- **Terms.** See the [Plana section of the shared glossary](../../docs/internals/00_glossary.md#plana) for business terms and
+  [sign-in and organization admin](../../docs/operations/06_plana-auth.md#terms) for hosted
+  infrastructure. Preserve upstream T3 definitions when syncing.
 
 ## Anchors
 
@@ -367,10 +407,10 @@ usual case, because both sides add keys in the same place. Resolve them by keepi
 keys; `vp run i18n:check` confirms the catalogs. `pnpm-lock.yaml` misses whenever upstream
 changes dependencies near the fork's. Don't resolve the lockfile by hand: take upstream's
 version and run `vp i`. Keep the fork's `pnpm-workspace.yaml` overrides of `alchemy`,
-`@alchemy.run/*` and `@distilled.cloud/*`, and its `@alchemy.run/sql` peer rule. The overrides point at
-tarballs in `packages/sandbox-core/deps`, packed from alchemy#3982 at f505005813 (`@alchemy.run/daytona`
-at 673cb4e624) and its pinned distilled submodule (346a99ffbe), because npm's beta.88 speaks state store v9 and the shared
-store runs v11. Drop them once alchemy publishes a release that speaks v11.
+`@alchemy.run/*` and `@distilled.cloud/*`, and its `@alchemy.run/sql` peer rule. The tarballs in
+`packages/sandbox-core/deps` include the Alchemy preview with Daytona, R2 temporary credentials
+and MountBucket. Preserve the pins in `pnpm-workspace.yaml` until a release supports all three
+and state store v11.
 
 ## History
 

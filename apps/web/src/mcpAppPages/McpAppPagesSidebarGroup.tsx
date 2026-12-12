@@ -3,6 +3,7 @@ import {
   AuthSettingsWriteScope,
   isManagedSettingPath,
   type EnvironmentId,
+  type McpAppPagesApp,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useMatchRoute, useSearch } from "@tanstack/react-router";
@@ -69,23 +70,91 @@ function AppPagesNotice(props: {
   );
 }
 
+/** Shows or hides each app of the pages server in the sidebar, through `mcpAppPages.hidden`. */
+export function ManageAppsButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly server: string;
+  readonly apps: ReadonlyArray<McpAppPagesApp>;
+  readonly hidden: ReadonlyArray<string>;
+}): ReactNode {
+  const { environmentId, apps, hidden } = props;
+  const gt = useGT();
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const policy = useManagedPolicy(environmentId);
+  const save = useAtomCommand(serverEnvironment.updateSettings);
+  const lockedReason = isManagedSettingPath(policy, "mcpAppPages.hidden")
+    ? gt`Managed by ${{ organization: policy?.organization ?? "" }}.`
+    : !canWriteSettings
+      ? gt`This connection lacks permission to change settings on this environment.`
+      : undefined;
+  const setShown = (appId: string, shown: boolean) => {
+    const others = hidden.filter((id) => id !== appId);
+    void save({
+      environmentId,
+      input: { patch: { mcpAppPages: { hidden: shown ? others : [...others, appId] } } },
+    });
+  };
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={<Button aria-label={gt`Manage apps`} size="icon-xs" variant="ghost" />}
+      >
+        <SlidersHorizontalIcon className="size-3.5" />
+      </PopoverTrigger>
+      <PopoverPopup align="start" side="right" width="md" padding="compact">
+        <div className="flex flex-col gap-1.5">
+          <p className="font-semibold text-foreground text-xs">
+            <T>
+              Apps from <Var>{props.server}</Var>
+            </T>
+          </p>
+          {apps.map((app) => (
+            <label
+              key={app.id}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted/60"
+            >
+              <span className="min-w-0">
+                <span className="block truncate font-medium text-foreground text-xs">
+                  {formatAppHeading(app.id)}
+                </span>
+                <span className="block truncate text-muted-foreground text-xs">
+                  {app.pages
+                    .map((page) => formatAppPageTitle(page.title, page.pageTool))
+                    .join(", ")}
+                </span>
+              </span>
+              <ManagedControl reason={lockedReason}>
+                <Switch
+                  size="sm"
+                  checked={!hidden.includes(app.id)}
+                  disabled={lockedReason !== undefined}
+                  onCheckedChange={(checked) => setShown(app.id, checked)}
+                />
+              </ManagedControl>
+            </label>
+          ))}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 function AppPagesGroup(props: {
+  readonly catalogOnly?: boolean;
   readonly environmentId: EnvironmentId;
   readonly onNavigate: () => void;
 }): ReactNode {
   const { environmentId } = props;
-  const gt = useGT();
   const matchRoute = useMatchRoute();
   const openRow = useSearch({ strict: false }).row ?? null;
   useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
-  const query = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
+  const query = useEnvironmentQuery(
+    mcpAppPages.pages({ environmentId, input: props.catalogOnly ? { rowApps: [] } : {} }),
+  );
   const state = query.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
-  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const policy = useManagedPolicy(environmentId);
-  const save = useAtomCommand(serverEnvironment.updateSettings);
   // Settings say whether pages are on before the server answers, so only a pages user sees loading.
   const configured = (settings?.mcpAppPages.server ?? "") !== "";
   if (state === null ? !configured : state._tag === "off") return null;
@@ -97,22 +166,10 @@ function AppPagesGroup(props: {
     (count, app) => count + app.pages.filter((page) => page.sidebar).length + app.rows.length,
     0,
   );
-  const lockedReason = isManagedSettingPath(policy, "mcpAppPages.hidden")
-    ? gt`Managed by ${{ organization: policy?.organization ?? "" }}.`
-    : !canWriteSettings
-      ? gt`This connection lacks permission to change settings on this environment.`
-      : undefined;
   const isOpen = (pageTool: string, rowId: string | null) =>
     openRow === rowId &&
     matchRoute({ to: "/$environmentId/pages/$pageTool", params: { environmentId, pageTool } }) !==
       false;
-  const setShown = (appId: string, shown: boolean) => {
-    const others = hidden.filter((id) => id !== appId);
-    void save({
-      environmentId,
-      input: { patch: { mcpAppPages: { hidden: shown ? others : [...others, appId] } } },
-    });
-  };
 
   return (
     <SidebarGroup>
@@ -121,47 +178,12 @@ function AppPagesGroup(props: {
           <T>Apps</T>
         </h2>
         {state?._tag === "ready" && apps.length > 0 ? (
-          <Popover>
-            <PopoverTrigger
-              render={<Button aria-label={gt`Manage apps`} size="icon-xs" variant="ghost" />}
-            >
-              <SlidersHorizontalIcon className="size-3.5" />
-            </PopoverTrigger>
-            <PopoverPopup align="start" side="right" width="md" padding="compact">
-              <div className="flex flex-col gap-1.5">
-                <p className="font-semibold text-foreground text-xs">
-                  <T>
-                    Apps from <Var>{state.server}</Var>
-                  </T>
-                </p>
-                {apps.map((app) => (
-                  <label
-                    key={app.id}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted/60"
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate font-medium text-foreground text-xs">
-                        {formatAppHeading(app.id)}
-                      </span>
-                      <span className="block truncate text-muted-foreground text-xs">
-                        {app.pages
-                          .map((page) => formatAppPageTitle(page.title, page.pageTool))
-                          .join(", ")}
-                      </span>
-                    </span>
-                    <ManagedControl reason={lockedReason}>
-                      <Switch
-                        size="sm"
-                        checked={isShown(app)}
-                        disabled={lockedReason !== undefined}
-                        onCheckedChange={(checked) => setShown(app.id, checked)}
-                      />
-                    </ManagedControl>
-                  </label>
-                ))}
-              </div>
-            </PopoverPopup>
-          </Popover>
+          <ManageAppsButton
+            environmentId={environmentId}
+            server={state.server}
+            apps={apps}
+            hidden={hidden}
+          />
         ) : null}
       </div>
       {/* A retry keeps the failed answer until the new one lands, so it loads like the first ask. */}
@@ -271,9 +293,10 @@ function AppPagesGroup(props: {
 }
 
 /** App pages of the primary environment, or of the connected one in the hosted app. */
-export function McpAppPagesSidebarGroup(props: { readonly onNavigate: () => void }): ReactNode {
+export function McpAppPagesSidebarGroup(props: {
+  readonly catalogOnly?: boolean;
+  readonly onNavigate: () => void;
+}): ReactNode {
   const environmentId = useAtomValue(globalEnvironmentIdAtom);
-  return environmentId === null ? null : (
-    <AppPagesGroup environmentId={environmentId} onNavigate={props.onNavigate} />
-  );
+  return environmentId === null ? null : <AppPagesGroup environmentId={environmentId} {...props} />;
 }

@@ -89,6 +89,7 @@ function saveBlob(blob: Blob, name: string) {
 }
 
 export interface McpAppToolCall {
+  readonly tool?: unknown;
   readonly arguments: unknown;
   readonly result: McpAppCallToolResult | undefined;
 }
@@ -148,7 +149,10 @@ export function McpAppFrame(props: {
         input: {
           threadId: props.threadId,
           itemId: props.itemId,
-          ...context,
+          ...(context.content === undefined ? {} : { content: context.content }),
+          ...(context.structuredContent === undefined
+            ? {}
+            : { structuredContent: context.structuredContent }),
           conversationThreadId: props.conversationThreadId,
         },
       });
@@ -239,10 +243,27 @@ export function McpAppFrameView(props: {
     renderIntent: "mcp-app" as const,
     mcpAppDocumentId: documentId,
   };
+  const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
+  const lookup = useEnvironmentQuery(
+    toolCall?.tool === undefined
+      ? mcpAppEnvironment.toolInfoQuery({
+          environmentId: props.environmentId,
+          input: { ...props.target, name: app.tool },
+        })
+      : null,
+  );
+  const toolDefinition = toolCall?.tool ?? lookup.data?.tool;
+  // Older servers omit the page tool. Apps can read its namespace just once, during ui/initialize.
+  const waitingForPageTool = page && lookup.isPending && lookup.data === null;
   // The frame keeps its first URL: a re-minted one would reload the app.
   const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
   const asset = useLongLivedAssetUrl(appDocument === null ? props.environmentId : null, resource);
-  if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
+  if (
+    appDocument === null &&
+    !waitingForPageTool &&
+    asset._tag === "Success" &&
+    asset.mcpAppDocumentProof !== undefined
+  ) {
     // The app paints before `ui/initialize`, so it reads the initial scheme from its URL.
     const url = new URL(asset.url);
     url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
@@ -250,13 +271,6 @@ export function McpAppFrameView(props: {
   }
 
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
-  const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
-  const toolDefinition = useEnvironmentQuery(
-    mcpAppEnvironment.toolInfoQuery({
-      environmentId: props.environmentId,
-      input: { ...props.target, name: app.tool },
-    }),
-  ).data?.tool;
   const readResource = useAtomCommand(mcpAppEnvironment.readResource, { reportFailure: false });
 
   // Read live values without rebuilding the host and losing the app session.

@@ -145,4 +145,63 @@ describe("IssueTrackerConnections", () => {
       expect(secrets.size).toBe(1);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("reads a keyless tracker without a stored credential, and stores none", () => {
+    const EXECUTOR = IssueTrackerKind.make("executor");
+    const secrets = new Map<string, Uint8Array>();
+    const refreshes: Array<boolean | undefined> = [];
+    const tracker = {
+      kind: EXECUTOR,
+      standalone: {
+        tracker: EXECUTOR,
+        host: "executor",
+        credential: { label: "Executor sign-in", helpUrl: null },
+        keyless: true,
+      },
+      probeCredential: (_: unknown, options?: { readonly refresh?: boolean }) =>
+        Effect.sync(() => {
+          refreshes.push(options?.refresh);
+          return {
+            account: "executor.test",
+            scopes: [{ key: "plana-property/general", name: "General" }],
+          };
+        }),
+    } as unknown as StandaloneIssueTrackerApi;
+    const layer = IssueTrackerConnections.layer.pipe(
+      Layer.provideMerge(IssueTrackerBindings.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers([tracker]),
+          ),
+          Layer.mock(ServerSecretStore.ServerSecretStore)({
+            get: (name) => Effect.succeed(Option.fromNullishOr(secrets.get(name))),
+            set: (name, value) => Effect.sync(() => void secrets.set(name, value)),
+          }),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size)),
+          ),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const usable = {
+        connected: true,
+        account: "executor.test",
+        scopes: [{ key: "plana-property/general", name: "General" }],
+      };
+      expect((yield* connections.list).trackers).toMatchObject([usable]);
+      // A client that does not know the tracker is keyless still offers a key field.
+      expect(yield* connections.connect({ tracker: EXECUTOR, token: "pasted" })).toMatchObject(
+        usable,
+      );
+      expect(secrets.size).toBe(0);
+      // A listing reads what the tracker already found; connecting is the recheck.
+      expect(refreshes).toEqual([false, true]);
+    }).pipe(Effect.provide(layer));
+  });
 });

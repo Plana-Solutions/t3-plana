@@ -45,10 +45,13 @@ function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TES
     const notified: Array<McpAppPagesChangedEvent> = [];
 
     const service: McpAppPages["Service"] = {
-      list: Effect.succeed({ _tag: "off" }),
+      list: () => Effect.succeed({ _tag: "off" }),
       open: () => Effect.die("unused"),
       source: () => Effect.die("unused"),
       documentAllowed: () => Effect.succeed(false),
+      notifyCatalogChanged: Effect.sync(() => {
+        notified.push({ catalog: true });
+      }).pipe(Effect.andThen(PubSub.publish(pubsub, { catalog: true })), Effect.asVoid),
       notifyChanged: (app) => {
         const trimmed = app?.trim();
         const event: McpAppPagesChangedEvent =
@@ -65,9 +68,11 @@ function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TES
       activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
       activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),
       resolveActiveServer: Effect.succeed(server),
+      activeServer: Effect.die("unused"),
+      callServerTool: () => Effect.die("unused"),
     };
 
-    return { service, notified, activeSubscribers };
+    return { service, notified, activeSubscribers, pubsub };
   });
 }
 
@@ -105,12 +110,24 @@ function makeFakeHttpClient(
   }) =>
     | { readonly status: number; readonly body: unknown }
     | Promise<{ readonly status: number; readonly body: unknown }>,
+  /** Answers `subscriptions/listen`, which a server without push refuses. */
+  listen: (request: {
+    readonly headers: Record<string, string>;
+    readonly body: any;
+  }) => Response = () =>
+    new Response("{}", { status: 404, headers: { "content-type": "application/json" } }),
 ) {
   return HttpClient.make((request) =>
     Effect.promise(async () => {
       const rawBody =
         request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
       const parsedBody = rawBody.length > 0 ? JSON.parse(rawBody) : undefined;
+      if (parsedBody?.method === "subscriptions/listen") {
+        return HttpClientResponse.fromWeb(
+          request,
+          listen({ headers: request.headers as Record<string, string>, body: parsedBody }),
+        );
+      }
       const result = await handler({
         url: request.url,
         method: request.method,
@@ -129,10 +146,42 @@ function makeFakeHttpClient(
 }
 
 describe("matchMcpAppPageToolCall", () => {
+  it("skips only Executor discovery and scopes known gateway batches", () => {
+    for (const tool of ["search", "describe", "skills"]) {
+      assert.deepEqual(matchMcpAppPageToolCall("executor", `mcp__executor__${tool}`), {
+        matched: false,
+      });
+    }
+    assert.deepEqual(matchMcpAppPageToolCall("another", "another.search"), { matched: true });
+    const first = { path: 'tools["property-base"].cases.create', input: {} };
+    const second = { path: "tools.property-base.properties.update", input: {} };
+    for (const calls of [first, [first, second]]) {
+      assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.call", { calls }), {
+        matched: true,
+        app: "property-base",
+      });
+    }
+    for (const calls of [
+      [first, { path: "tools.other.edit" }],
+      [first, {}],
+      { path: "tools.executor.apps.install" },
+    ]) {
+      assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.call", { calls }), {
+        matched: true,
+      });
+    }
+    assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.execute"), { matched: true });
+  });
+
   it("matches exact and hyphen-normalized server names and derives app slug", () => {
     assert.deepEqual(matchMcpAppPageToolCall("executor", "mcp__executor__linear.create_issue"), {
       matched: true,
       app: "linear",
+    });
+    assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.call"), { matched: true });
+    assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.property-base.cases.create"), {
+      matched: true,
+      app: "property-base",
     });
     assert.deepEqual(matchMcpAppPageToolCall("executor", "mcp__executor__global_action"), {
       matched: true,
@@ -194,7 +243,8 @@ describe("McpAppEvents", () => {
             payload: {
               id: "tool-1",
               type: "dynamic_tool",
-              toolName: "mcp__executor__linear.create_issue",
+              toolName: "mcp__executor__call",
+              input: { calls: { path: "tools.linear.create_issue", input: {} } },
               completedAt: "2026-12-09T12:00:00Z",
             },
           },
@@ -265,11 +315,13 @@ describe("McpAppEvents", () => {
         });
 
         const serviceScope = yield* Scope.make();
+        const fakeSink = yield* makeFakeEventSink();
         const events: McpAppEvents["Service"] = yield* makeMcpAppEvents({
           resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
         }).pipe(
           Effect.provideService(McpAppPages, fakePages.service),
           Effect.provideService(ServerSettingsService, fakeSettings.service),
+          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
           Effect.provideService(HttpClient.HttpClient, http),
           Scope.provide(serviceScope),
         );
@@ -362,6 +414,145 @@ describe("McpAppEvents", () => {
       }),
   );
 
+  describe("Layer 3: subscriptions/listen", () => {
+    const sse = (messages: ReadonlyArray<unknown>, close = true) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const message of messages) {
+            controller.enqueue(
+              new TextEncoder().encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`),
+            );
+          }
+          if (close) controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+    const ack = { jsonrpc: "2.0", method: "notifications/subscriptions/acknowledged", params: {} };
+    const toolsChanged = { jsonrpc: "2.0", method: "notifications/tools/list_changed", params: {} };
+
+    const setup = (listen: (listenCall: number) => Response) =>
+      Effect.gen(function* () {
+        const fakePages = yield* makeFakeMcpAppPages();
+        const fakeSettings = yield* makeFakeServerSettings();
+        const listens: Array<{ headers: Record<string, string>; body: any }> = [];
+        const http = makeFakeHttpClient(
+          () => ({ status: 404, body: {} }),
+          (request) => {
+            listens.push(request);
+            return listen(listens.length);
+          },
+        );
+        const fakeSink = yield* makeFakeEventSink();
+        const serviceScope = yield* Scope.make();
+        const events = yield* makeMcpAppEvents({ resolvePublicBaseUrl: Effect.succeed(null) }).pipe(
+          Effect.provideService(McpAppPages, fakePages.service),
+          Effect.provideService(ServerSettingsService, fakeSettings.service),
+          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
+          Effect.provideService(HttpClient.HttpClient, http),
+          Scope.provide(serviceScope),
+        );
+        /** The next `count` changes clients are told about. */
+        const nextChanges = (count: number) =>
+          PubSub.subscribe(fakePages.pubsub).pipe(
+            Scope.provide(serviceScope),
+            Effect.flatMap((subscription) =>
+              Stream.fromSubscription(subscription).pipe(
+                Stream.take(count),
+                Stream.runCollect,
+                Effect.forkChild,
+              ),
+            ),
+          );
+        return { fakePages, events, listens, serviceScope, nextChanges };
+      });
+
+    it.effect("turns the server's tools/list_changed into one catalog change per burst", () =>
+      Effect.gen(function* () {
+        const { fakePages, events, listens, serviceScope, nextChanges } = yield* setup(() =>
+          sse([ack, toolsChanged, toolsChanged, toolsChanged]),
+        );
+        // Nobody is connected, so nothing listens.
+        yield* events.syncSubscription;
+        assert.equal(listens.length, 0);
+
+        const changes = yield* nextChanges(1);
+        yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+        yield* events.syncSubscription;
+        yield* events.syncSubscription;
+        assert.deepEqual(yield* Fiber.join(changes), [{ catalog: true }]);
+        assert.deepEqual(fakePages.notified, [{ catalog: true }]);
+
+        // One stream, however often sync runs.
+        assert.equal(listens.length, 1);
+        const call = listens[0]!;
+        assert.equal(call.headers["mcp-method"], "subscriptions/listen");
+        assert.equal(call.headers["mcp-protocol-version"], "2026-07-28");
+        assert.equal(call.headers.authorization, "Bearer test-token");
+        assert.deepEqual(call.body.params.notifications, { toolsListChanged: true });
+        assert.equal(
+          call.body.params._meta["io.modelcontextprotocol/protocolVersion"],
+          "2026-07-28",
+        );
+        assert.deepEqual(call.body.params._meta["io.modelcontextprotocol/clientCapabilities"], {});
+
+        yield* Scope.close(serviceScope, Exit.void);
+      }),
+    );
+
+    it.effect("reconnects a closed stream, then re-lists for what the gap missed", () =>
+      Effect.gen(function* () {
+        const { fakePages, events, listens, serviceScope, nextChanges } = yield* setup((call) =>
+          call === 1 ? sse([ack, toolsChanged]) : sse([ack], false),
+        );
+        const first = yield* nextChanges(1);
+        yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+        yield* events.syncSubscription;
+        yield* Fiber.join(first);
+        assert.equal(listens.length, 1);
+
+        const reconnected = yield* nextChanges(1);
+        yield* TestClock.adjust(Duration.seconds(15));
+        assert.deepEqual(yield* Fiber.join(reconnected), [{ catalog: true }]);
+        assert.equal(listens.length, 2);
+
+        // The last client leaving ends the stream for good.
+        yield* SubscriptionRef.set(fakePages.activeSubscribers, 0);
+        yield* events.syncSubscription;
+        yield* TestClock.adjust(Duration.seconds(60));
+        assert.equal(listens.length, 2);
+        yield* Scope.close(serviceScope, Exit.void);
+      }),
+    );
+
+    it.effect("asks a server that cannot push once, and not again", () =>
+      Effect.gen(function* () {
+        const requested = Promise.withResolvers<void>();
+        const { fakePages, events, listens, serviceScope } = yield* setup(() => {
+          requested.resolve();
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              error: { code: -32601, message: "Method not found" },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        });
+        yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+        yield* events.syncSubscription;
+        yield* Effect.promise(() => requested.promise);
+        yield* events.syncSubscription;
+        yield* TestClock.adjust(Duration.minutes(5));
+        assert.equal(listens.length, 1);
+        assert.deepEqual(fakePages.notified, []);
+        yield* Scope.close(serviceScope, Exit.void);
+      }),
+    );
+  });
+
   it.effect("Layer 2 degrades silently when MCP server does not support events/subscribe", () =>
     Effect.gen(function* () {
       const fakePages = yield* makeFakeMcpAppPages();
@@ -380,11 +571,13 @@ describe("McpAppEvents", () => {
         };
       });
 
+      const fakeSink = yield* makeFakeEventSink();
       const events = yield* makeMcpAppEvents({
         resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
       }).pipe(
         Effect.provideService(McpAppPages, fakePages.service),
         Effect.provideService(ServerSettingsService, fakeSettings.service),
+        Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
         Effect.provideService(HttpClient.HttpClient, http),
       );
 
@@ -411,6 +604,10 @@ describe("McpAppEvents", () => {
             const rawBody =
               request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
             const parsedBody = rawBody.length > 0 ? JSON.parse(rawBody) : {};
+            if (parsedBody.method === "subscriptions/listen") {
+              attempt -= 1;
+              return HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 }));
+            }
 
             if (attempt === 1) {
               // Stalled body after headers: never emits data or closes.
@@ -448,11 +645,13 @@ describe("McpAppEvents", () => {
           }),
         );
 
+        const fakeSink = yield* makeFakeEventSink();
         const events = yield* makeMcpAppEvents({
           resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
         }).pipe(
           Effect.provideService(McpAppPages, fakePages.service),
           Effect.provideService(ServerSettingsService, fakeSettings.service),
+          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
           Effect.provideService(HttpClient.HttpClient, http),
         );
 

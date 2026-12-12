@@ -190,11 +190,23 @@ describe("resolveMcpAppPageLink", () => {
   });
 
   it("prefers the current page among pages sharing a resource, then a sidebar page", () => {
+    const detail = "ui://items/list.html#page=show_item&id=a%26b";
+    expect(resolveMcpAppPageLink(items, detail, "items.show_items", [])).toEqual({
+      pageTool: "items.show_item",
+      rowId: null,
+      args: { id: "a&b" },
+    });
+    expect(resolveMcpAppPageLink(items, detail, "inbox.open", [])).toBeUndefined();
+    expect(resolveMcpAppPageLink(items, detail, "items.show_items", ["items"])).toBeUndefined();
     const own = "ui://items/list.html";
-    expect(resolveMcpAppPageLink(items, own, "items.show_item", [])?.pageTool).toBe(
-      "items.show_item",
-    );
-    expect(resolveMcpAppPageLink(items, own, "inbox.open", [])?.pageTool).toBe("items.show_items");
+    expect(resolveMcpAppPageLink(items, own, "items.show_item", [])).toEqual({
+      pageTool: "items.show_item",
+      rowId: null,
+    });
+    expect(resolveMcpAppPageLink(items, own, "inbox.open", [])).toEqual({
+      pageTool: "items.show_items",
+      rowId: null,
+    });
   });
 
   it("opens a row named by #row= on the page the row belongs to", () => {
@@ -204,6 +216,18 @@ describe("resolveMcpAppPageLink", () => {
     expect(
       resolveMcpAppPageLink(items, "ui://items/list.html#row=2", "items.show_items", []),
     ).toBeUndefined();
+  });
+
+  it("requests only deferred rows matching a visible link, including links from another app", () => {
+    const catalog = {
+      _tag: "ready",
+      server: "executor",
+      apps: [app("items"), app("inbox")],
+      rowApps: ["items", "inbox"],
+    } as const;
+    const link = "ui://items/index.html#row=1";
+    expect(resolveMcpAppPageLink(catalog, link, "inbox.open", [])).toEqual({ rowApps: ["items"] });
+    expect(resolveMcpAppPageLink(catalog, link, "items.open", ["items"])).toBeUndefined();
   });
 
   it("refuses hidden and unknown pages", () => {

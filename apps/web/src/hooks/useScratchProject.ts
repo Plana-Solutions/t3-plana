@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
@@ -20,6 +20,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
+import { caseLinks } from "../plana/projectSidebarState";
 import { projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -80,18 +81,30 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
+  const startUnlinkedThread: NewThreadHandler = async (project, options) => {
+    const started = await input.handleNewThread(project, options);
+    if (started)
+      caseLinks.clear(input.registry, scopeThreadRef(project.environmentId, started.threadId));
+    return started;
+  };
+
   const startScratchThread = async (environmentId: EnvironmentId) => {
     const project = await openScratchProject(environmentId);
     if (project) {
-      await input
-        .handleNewThread(scopeProjectRef(project.environmentId, project.id))
-        .catch((error: unknown) =>
+      await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id)).catch(
+        (error: unknown) =>
           reportScratchFailure(m(msg("Could not start without a project")), error),
-        );
+      );
     }
   };
 
-  return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };
+  return {
+    scratchWorkspaceRootFor,
+    scratchEnvironmentId,
+    openScratchProject,
+    startScratchThread,
+    startUnlinkedThread,
+  };
 }
 
 export function useScratchProject() {

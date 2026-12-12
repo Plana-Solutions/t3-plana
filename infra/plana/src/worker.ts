@@ -96,6 +96,16 @@ const nonEmptyRedactedConfig = (name: string) =>
     Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
   );
 
+function executorEndpoint(value: string) {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+    throw new Error(
+      "PLANA_EXECUTOR_MCP_URL must be an HTTPS endpoint without credentials, query or fragment",
+    );
+  }
+  return url.href;
+}
+
 export function executorOverlayForOrg(input: {
   readonly orgId: string;
   readonly orgScoped: boolean;
@@ -107,11 +117,6 @@ export function executorOverlayForOrg(input: {
   const connection = input.connections[input.orgId];
   if (!connection) return undefined;
   const url = new URL(input.url);
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-    throw new Error(
-      "PLANA_EXECUTOR_MCP_URL must be an HTTPS endpoint without credentials, query or fragment",
-    );
-  }
   url.searchParams.set("connection", connection);
   return { url: url.href };
 }
@@ -236,10 +241,12 @@ export const layer = PolicyApi.make(
     const executorConnections = yield* parseExecutorConnections(
       yield* Config.option(Config.String("PLANA_EXECUTOR_CONNECTIONS")),
     );
-    const executorMcpUrl = Option.getOrElse(
-      yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL"),
-      () => DEFAULT_EXECUTOR_MCP_URL,
-    ).trim();
+    const executorMcpUrl = executorEndpoint(
+      Option.getOrElse(
+        yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL"),
+        () => DEFAULT_EXECUTOR_MCP_URL,
+      ).trim(),
+    );
 
     const authRateLimit = yield* Cloudflare.RateLimit("PLANA_AUTH_RATE_LIMIT", {
       namespaceId: 2001,

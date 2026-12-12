@@ -19,14 +19,18 @@ const [filesMount, outputsMount] = SANDBOX_FILES_MOUNTS as [
   (typeof SANDBOX_FILES_MOUNTS)[number],
 ];
 
-const credentialsExpiringAt = (ms: number, label: string): SandboxBackupCredentials => ({
+const credentialsExpiringAt = (
+  ms: number,
+  label: string,
+  prefix = "files",
+): SandboxBackupCredentials => ({
   AccessKeyId: "key",
   SecretAccessKey: label,
   Token: `token-${label}`,
   Expiration: DateTime.formatIso(DateTime.makeUnsafe(ms)),
   Bucket: "plana-project-files",
   Endpoint: "https://account.eu.r2.cloudflarestorage.com",
-  Prefix: "orgs/org-1/files/",
+  Prefix: `orgs/org-1/${prefix}/`,
 });
 
 const makeHarness = (
@@ -65,28 +69,30 @@ describe("superviseSandboxFilesMount", () => {
   it.effect("mounts read-only files and read-write outputs under their granted prefix", () =>
     Effect.gen(function* () {
       const files = makeHarness(() => Effect.succeed(credentialsExpiringAt(HOUR, "a")));
-      const outputs = makeHarness(() => Effect.succeed(credentialsExpiringAt(HOUR, "a")));
+      const outputs = makeHarness(() =>
+        Effect.succeed(credentialsExpiringAt(HOUR, "a", "outputs")),
+      );
       const fibers = [yield* supervise(files, filesMount), yield* supervise(outputs, outputsMount)];
       expect(files.events).toEqual([`mount /mnt/plana/files read-only orgs/org-1/files/ a`]);
-      expect(outputs.events).toEqual([`mount /mnt/plana/outputs read-write orgs/org-1/files/ a`]);
+      expect(outputs.events).toEqual([`mount /mnt/plana/outputs read-write orgs/org-1/outputs/ a`]);
       const closing = yield* Effect.forkChild(Effect.forEach(fibers, Fiber.interrupt));
       yield* TestClock.adjust(10_000);
       yield* Fiber.join(closing);
     }),
   );
 
-  it.effect("replaces the mount with fresh credentials before the old ones expire", () =>
+  it.effect("switches writers before draining the previous mount", () =>
     Effect.gen(function* () {
       const harness = makeHarness((attempt) =>
-        Effect.succeed(credentialsExpiringAt(HOUR * (attempt + 1), `c${attempt}`)),
+        Effect.succeed(credentialsExpiringAt(HOUR * (attempt + 1), `c${attempt}`, "outputs")),
       );
-      const fiber = yield* supervise(harness);
+      const fiber = yield* supervise(harness, outputsMount);
       yield* TestClock.adjust(HOUR - 11 * 60_000);
       expect(harness.fetches()).toBe(1);
       yield* TestClock.adjust(2 * 60_000);
       expect(harness.events.slice(1)).toEqual([
+        "mount /mnt/plana/outputs read-write orgs/org-1/outputs/ c1",
         "unmount c0",
-        "mount /mnt/plana/files read-only orgs/org-1/files/ c1",
       ]);
       yield* Fiber.interrupt(fiber);
       expect(harness.events.at(-1)).toBe("unmount c1");
@@ -122,21 +128,6 @@ describe("superviseSandboxFilesMount", () => {
       yield* TestClock.adjust(2 * 60_000);
       expect(harness.events.slice(1)).toEqual(["unmount c0"]);
       yield* Fiber.interrupt(fiber);
-    }),
-  );
-});
-
-describe("writable mounts", () => {
-  it.effect("stay up long enough for rclone to upload the last write before they are closed", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Effect.succeed(credentialsExpiringAt(HOUR, "c0")));
-      const fiber = yield* supervise(harness, outputsMount);
-      const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber));
-      yield* TestClock.adjust(6_000);
-      expect(harness.events).toHaveLength(1);
-      yield* TestClock.adjust(2_000);
-      yield* Fiber.join(interrupting);
-      expect(harness.events.at(-1)).toBe("unmount c0");
     }),
   );
 });

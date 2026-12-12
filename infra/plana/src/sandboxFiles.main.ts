@@ -8,7 +8,9 @@ import { ProjectSlug } from "@t3tools/contracts/sandbox";
 import * as Alchemy from "alchemy";
 import { Self } from "alchemy/Self";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -49,12 +51,43 @@ const program = Effect.gen(function* () {
   const project = slug === undefined ? undefined : yield* decodeProjectSlug(slug);
   const mountClient = yield* Cloudflare.R2.MountBucket();
   const httpClient = yield* HttpClient.HttpClient;
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const mount = (options: Cloudflare.R2.MountAnyBucketOptions) =>
+    mountClient.mount(options).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+
+  // Switch new opens to the next FUSE mount before draining the previous writer. Mounting
+  // in place would expose a writable local directory between those two operations.
+  const mountFiles = Effect.fn("SandboxFiles.mount")(function* (
+    options: Cloudflare.R2.MountAnyBucketOptions,
+  ) {
+    const path = options.path;
+    if (!path || options.mode !== "read-write") return yield* mount(options);
+    const directory = paths.dirname(path);
+    yield* fs.makeDirectory(directory, { recursive: true });
+    const target = yield* Effect.acquireRelease(
+      fs.makeTempDirectory({ directory, prefix: ".outputs-" }),
+      (dir) => fs.remove(dir).pipe(Effect.ignore),
+    );
+    const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "plana-cache-" });
+    yield* mount({ ...options, path: target, cacheDir });
+    const link = target + ".link";
+    yield* Effect.acquireRelease(fs.symlink(target, link), () =>
+      fs.remove(link, { force: true }).pipe(Effect.ignore),
+    );
+    yield* Effect.acquireRelease(fs.rename(link, path), () =>
+      Effect.gen(function* () {
+        const current = yield* fs.readLink(path).pipe(Effect.orElseSucceed(() => ""));
+        if (current === target) yield* fs.remove(path).pipe(Effect.ignore);
+        // rclone buffers random-access writes for five seconds after close.
+        yield* Effect.sleep("7 seconds");
+      }),
+    );
+    return path;
+  });
   yield* runSandboxFiles(
     {
-      mount: (options) =>
-        mountClient
-          .mount(options)
-          .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+      mount: mountFiles,
       fetchCredentials: (mount) =>
         fetchSandboxFilesCredentials(config, mount).pipe(
           Effect.provideService(HttpClient.HttpClient, httpClient),

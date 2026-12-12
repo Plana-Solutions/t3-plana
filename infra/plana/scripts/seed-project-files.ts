@@ -72,7 +72,7 @@ const contentTypes: Readonly<Record<string, string>> = {
 };
 
 /** R2 replays the stored type on presigned GETs, so PDFs and images open inline in a browser. */
-export const contentTypeFor = (relativePath: string): string => {
+const contentTypeFor = (relativePath: string): string => {
   const dot = relativePath.lastIndexOf(".");
   const extension = dot === -1 ? "" : relativePath.slice(dot).toLowerCase();
   return contentTypes[extension] ?? "application/octet-stream";

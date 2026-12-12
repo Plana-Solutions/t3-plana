@@ -555,6 +555,8 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
     startLongLived: ({ command, args, env }) =>
       Effect.sync(() => {
         const exitedDeferred = Deferred.makeUnsafe<number>();
+        // If the files supervisor is mid-renewal, both writers must drain before exit.
+        const stopTimeout = command === "plana-sandbox-files" ? "20 seconds" : "10 seconds";
         const child = NodeChildProcess.spawn(command, [...args], {
           env: env ? { ...process.env, ...env } : process.env,
           stdio: "inherit",
@@ -572,7 +574,7 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
               child.kill("SIGTERM");
             }
           }).pipe(
-            Effect.andThen(Deferred.await(exitedDeferred).pipe(Effect.timeoutOption("10 seconds"))),
+            Effect.andThen(Deferred.await(exitedDeferred).pipe(Effect.timeoutOption(stopTimeout))),
             Effect.asVoid,
           ),
         };

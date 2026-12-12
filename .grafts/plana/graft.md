@@ -393,10 +393,10 @@ usual case, because both sides add keys in the same place. Resolve them by keepi
 keys; `vp run i18n:check` confirms the catalogs. `pnpm-lock.yaml` misses whenever upstream
 changes dependencies near the fork's. Don't resolve the lockfile by hand: take upstream's
 version and run `vp i`. Keep the fork's `pnpm-workspace.yaml` overrides of `alchemy`,
-`@alchemy.run/*` and `@distilled.cloud/*`, and its `@alchemy.run/sql` peer rule. The overrides point at
-tarballs in `packages/sandbox-core/deps`, packed from alchemy#3982 at f505005813 (`@alchemy.run/daytona`
-at 673cb4e624) and its pinned distilled submodule (346a99ffbe), because npm's beta.88 speaks state store v9 and the shared
-store runs v11. Drop them once alchemy publishes a release that speaks v11.
+`@alchemy.run/*` and `@distilled.cloud/*`, and its `@alchemy.run/sql` peer rule. The tarballs in
+`packages/sandbox-core/deps` include the Alchemy preview with Daytona, R2 temporary credentials
+and MountBucket. Preserve the pins in `pnpm-workspace.yaml` until a release supports all three
+and state store v11.
 
 ## History
 

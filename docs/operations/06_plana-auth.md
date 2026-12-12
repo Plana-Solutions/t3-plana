@@ -33,9 +33,9 @@ Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_
 
 ## Deploy order
 
-1. The policy Worker: `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
-2. The relay (`alchemy deploy --stage prod` in `infra/relay`, with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups go over the `PlanaPolicyApi` service binding).
-3. The sandbox wake Worker: `alchemy deploy sandboxWake.run.ts --stage prod` in `infra/plana`.
+1. Run `node infra/plana/scripts/pack-sandbox-t3.ts` from the repository root. In `infra/plana`, deploy Sandbox Wake with `alchemy deploy sandboxWake.run.ts --stage prod`. This creates the R2 bucket the policy Worker binds.
+2. Deploy the policy Worker with `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
+3. Deploy the relay with `alchemy deploy --stage prod` in `infra/relay`, with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups use the `PlanaPolicyApi` service binding.
 4. Verify a BetterAuth token against both the prod policy Worker and the prod relay's sandbox path, then promote the staged web build via `Deploy Web` (`workflow_dispatch` with `promote_betterauth: true`) and set repo variable `PLANA_AUTH_PROD_READY=true` to re-enable automatic `main` web promotion.
 
 > Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
@@ -48,6 +48,8 @@ Set `PLANA_EXECUTOR_CONNECTIONS` in Infisical to a JSON object mapping each Plan
 2. As that bot, create a [scoped connection](https://executor.sh/docs/mcp/scoped-connections) with just the required apps, accounts, tools and events. Exclude the built-in Executor management app. Use its connection ID in the map.
 3. Authorize T3 through OAuth as the owning bot in each sandbox. T3 stores and refreshes the grant for that exact URL. Keep the bot's browser session outside the sandbox. Never put a personal token into member settings.
 4. Verify the granted apps work and management tools and other companies' apps are inaccessible. Revoke previous unscoped grants and remove legacy token settings before rollout.
+
+When a member leaves, remove their Plana membership, stop their sandbox and revoke its OAuth grant in Executor. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.
 
 ## Sandbox files
 

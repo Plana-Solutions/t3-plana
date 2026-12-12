@@ -4,6 +4,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type { PlatformError } from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -51,12 +52,6 @@ const RENEW_MARGIN = Duration.minutes(10);
  * its credentials expire anyway.
  */
 const TICK = Duration.seconds(30);
-/**
- * rclone uploads a written file 5 seconds after its last write, and exits without finishing
- * uploads queued at that moment. A writable mount is closed this long after it stops being used.
- */
-const WRITE_BACK_GRACE = Duration.seconds(7);
-
 export class SandboxFilesCredentialsError extends Schema.TaggedError<SandboxFilesCredentialsError>()(
   "SandboxFilesCredentialsError",
   {
@@ -134,7 +129,7 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
 export interface SandboxFilesDeps {
   readonly mount: (
     options: Cloudflare.R2.MountAnyBucketOptions,
-  ) => Effect.Effect<string, Cloudflare.R2.MountError, Scope.Scope>;
+  ) => Effect.Effect<string, Cloudflare.R2.MountError | PlatformError, Scope.Scope>;
   readonly fetchCredentials: (
     mount: SandboxFilesMount,
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>;
@@ -155,11 +150,7 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
   const release = Effect.suspend(() => {
     const current = held;
     held = undefined;
-    if (current === undefined) return Effect.void;
-    const close = Scope.close(current.scope, Exit.void);
-    return mount.mode === "read-write"
-      ? Effect.sleep(WRITE_BACK_GRACE).pipe(Effect.andThen(close))
-      : close;
+    return current === undefined ? Effect.void : Scope.close(current.scope, Exit.void);
   }).pipe(Effect.uninterruptible);
   yield* Effect.addFinalizer(() => release);
 
@@ -179,8 +170,7 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
           yield* release;
         }
       } else {
-        // The mount manager shares a live mount at the same path, so the old one goes first.
-        yield* release;
+        if (mount.mode === "read-only") yield* release;
         const scope = yield* Scope.make();
         const mounted = yield* deps.mount(toMountOptions(mount, fetched.success)).pipe(
           Effect.provideService(Scope.Scope, scope),
@@ -188,16 +178,19 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
           Effect.result,
         );
         if (mounted._tag === "Failure") {
+          if (held && now >= held.expiresAt) yield* release;
           yield* Effect.logWarning("Sandbox files mount failed", {
             mount: mount.path,
             error: mounted.failure._tag,
           });
         } else {
+          const previous = held;
           held = {
             scope,
             renewAt: renewAtMs(fetched.success),
             expiresAt: Date.parse(fetched.success.Expiration),
           };
+          if (previous) yield* Scope.close(previous.scope, Exit.void).pipe(Effect.uninterruptible);
         }
       }
     }

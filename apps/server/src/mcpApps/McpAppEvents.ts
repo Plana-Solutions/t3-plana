@@ -37,6 +37,12 @@ const TUNNEL_POLL_DELAY_MS = 15_000;
 const UNSUBSCRIBE_TIMEOUT = "5 seconds";
 const SUBSCRIBE_TIMEOUT = "15 seconds";
 const MAX_SEEN_TOOL_IDS = 512;
+const LISTEN_RECONNECT_DELAY_MS = 15_000;
+const LISTEN_DEBOUNCE = "250 millis";
+const TOOLS_LIST_CHANGED_METHOD = "notifications/tools/list_changed";
+const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities";
+const CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo";
 
 export interface MatchedMcpToolCall {
   readonly matched: true;
@@ -220,6 +226,51 @@ function isUnsupportedSubscribeResponse(status: number, body: unknown): boolean 
   return false;
 }
 
+/**
+ * A request in the stateless `2026-07-28` protocol: the server wants the method in a header,
+ * the routing `name` in another, and the protocol version and client identity in `_meta`.
+ */
+function statelessRequest(
+  server: McpAppPagesResolvedServer,
+  id: number,
+  method: string,
+  params: Record<string, unknown>,
+) {
+  return HttpClientRequest.post(server.url).pipe(
+    HttpClientRequest.setHeaders({
+      ...server.headers,
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": MCP_EVENTS_PROTOCOL_VERSION,
+      "mcp-method": method,
+      ...(typeof params.name === "string" ? { "mcp-name": params.name } : {}),
+    }),
+    HttpClientRequest.bodyJsonUnsafe({
+      jsonrpc: "2.0",
+      id,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          [PROTOCOL_VERSION_META]: MCP_EVENTS_PROTOCOL_VERSION,
+          [CLIENT_CAPABILITIES_META]: {},
+          [CLIENT_INFO_META]: { name: "t3-code", version: "1.0.0" },
+        },
+      },
+    }),
+  );
+}
+
+/** The `method` of each JSON-RPC message in an SSE `data:` line. */
+function sseMessageMethod(line: string): string | undefined {
+  if (!line.startsWith("data:")) return undefined;
+  const parsed = decodeUnknownJson(line.slice(5).trim());
+  return Option.isSome(parsed) &&
+    Predicate.isObject(parsed.value) &&
+    typeof parsed.value.method === "string"
+    ? parsed.value.method
+    : undefined;
+}
+
 interface ActiveSubscription {
   readonly server: McpAppPagesResolvedServer;
   readonly webhookUrl: string;
@@ -342,14 +393,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     timeout: Duration.Input,
   ) {
     const id = nextRpcId++;
-    const request = HttpClientRequest.post(server.url).pipe(
-      HttpClientRequest.setHeaders({
-        ...server.headers,
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": MCP_EVENTS_PROTOCOL_VERSION,
-      }),
-      HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id, method, params }),
-    );
+    const request = statelessRequest(server, id, method, params);
     return yield* Effect.gen(function* () {
       const response = yield* http.execute(request);
       const contentType = response.headers["content-type"]?.toLowerCase() ?? "";
@@ -390,13 +434,13 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
           renewFiber = undefined;
         }),
       ),
-      Effect.andThen(syncSubscription),
+      Effect.andThen(syncWebhook),
       Effect.ignoreCause,
       Effect.forkIn(serviceScope),
     );
   });
 
-  const syncSubscription: Effect.Effect<void> = syncLock.withPermits(1)(
+  const syncWebhook: Effect.Effect<void> = syncLock.withPermits(1)(
     Effect.gen(function* () {
       const subscriberCount = yield* pages.activeSubscriberCount;
       if (subscriberCount <= 0) {
@@ -512,6 +556,111 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     }),
   );
 
+  // Layer 3: the server's own `notifications/tools/list_changed`, over a `subscriptions/listen`
+  // stream. It needs no public URL, so it covers local runs where the webhook cannot be reached.
+  const listenLock = yield* Semaphore.make(1);
+  const unsupportedListeners = new Set<string>();
+  let listener:
+    | {
+        readonly fingerprint: string;
+        readonly fiber: Fiber.Fiber<void, never>;
+        /** Set when the loop ends on its own, so the next sync starts a new one. */
+        readonly state: { done: boolean };
+      }
+    | undefined;
+
+  /** Holds one stream open. Resolves "unsupported" if the server cannot push, "ended" when it closes. */
+  const listenOnce = Effect.fn("McpAppEvents.listenOnce")(function* (
+    server: McpAppPagesResolvedServer,
+  ) {
+    const id = nextRpcId++;
+    const response = yield* http
+      .execute(
+        statelessRequest(server, id, "subscriptions/listen", {
+          notifications: { toolsListChanged: true },
+        }),
+      )
+      .pipe(
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+        Effect.timeout(SUBSCRIBE_TIMEOUT),
+      );
+    const contentType = response.headers["content-type"]?.toLowerCase() ?? "";
+    if (
+      response.status < 200 ||
+      response.status >= 300 ||
+      !contentType.includes("text/event-stream")
+    ) {
+      const body = parseJsonRpcResponse(
+        yield* response.text.pipe(Effect.timeout(SUBSCRIBE_TIMEOUT)),
+      );
+      return isUnsupportedSubscribeResponse(response.status, body)
+        ? ("unsupported" as const)
+        : ("ended" as const);
+    }
+    yield* response.stream.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => sseMessageMethod(line) === TOOLS_LIST_CHANGED_METHOD),
+      // An install can send several notifications in a burst; one re-list answers them all.
+      Stream.debounce(LISTEN_DEBOUNCE),
+      Stream.runForEach(() => pages.notifyCatalogChanged),
+    );
+    return "ended" as const;
+  });
+
+  const listenLoop = Effect.fn("McpAppEvents.listenLoop")(function* (fingerprint: string) {
+    while (true) {
+      const server = yield* pages.resolveActiveServer;
+      if (server === undefined || server.fingerprint !== fingerprint) return;
+      const outcome = yield* listenOnce(server).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logDebug("MCP app listen stream failed.", { cause }).pipe(
+            Effect.as("ended" as const),
+          ),
+        ),
+      );
+      if (outcome === "unsupported") {
+        unsupportedListeners.add(fingerprint);
+        return;
+      }
+      yield* Effect.sleep(Duration.millis(LISTEN_RECONNECT_DELAY_MS));
+      // Tool-list changes during the gap were not delivered.
+      yield* pages.notifyCatalogChanged;
+    }
+  });
+
+  const stopListener = Effect.suspend(() => {
+    const current = listener;
+    listener = undefined;
+    return current === undefined ? Effect.void : Fiber.interrupt(current.fiber);
+  });
+
+  const syncListener: Effect.Effect<void> = listenLock.withPermits(1)(
+    Effect.gen(function* () {
+      const server =
+        (yield* pages.activeSubscriberCount) > 0 ? yield* pages.resolveActiveServer : undefined;
+      if (server === undefined || unsupportedListeners.has(server.fingerprint)) {
+        yield* stopListener;
+        return;
+      }
+      if (listener?.fingerprint === server.fingerprint && !listener.state.done) return;
+      yield* stopListener;
+      const state = { done: false };
+      const fiber = yield* listenLoop(server.fingerprint).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            state.done = true;
+          }),
+        ),
+        Effect.forkIn(serviceScope),
+      );
+      listener = { fingerprint: server.fingerprint, fiber, state };
+    }),
+  );
+
+  const syncSubscription: Effect.Effect<void> = syncWebhook.pipe(Effect.andThen(syncListener));
+
   // Reconcile when client subscriber count or server settings change.
   yield* pages.activeSubscriberChanges.pipe(
     Stream.runForEach(() => syncSubscription),
@@ -524,7 +673,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     Effect.forkScoped,
   );
 
-  yield* Effect.addFinalizer(() => unsubscribeCurrent());
+  yield* Effect.addFinalizer(() => stopListener.pipe(Effect.andThen(unsubscribeCurrent())));
 
   const handleWebhook: McpAppEvents["Service"]["handleWebhook"] = Effect.fn(
     "McpAppEvents.handleWebhook",

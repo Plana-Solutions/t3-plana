@@ -31,6 +31,11 @@ export const McpAppPagesApp = Schema.Struct({
   /** Tool-name prefix before the first "." (Executor's slug): the unit of hiding and call scoping. */
   id: TrimmedNonEmptyString,
   pages: Schema.Array(McpAppPage),
+  /**
+   * The model-visible page tool that opens the app for one Plana project: `pageTool` of a page
+   * whose input schema takes `project: { app, desk, key }` (strings) and nothing else required.
+   * Open it with `arguments: { project }`. Absent when the app has none or is hidden.
+   */
   projectTool: Schema.optionalKey(TrimmedNonEmptyString),
   /** Empty for hidden apps. */
   rows: Schema.Array(McpAppPageRow),
@@ -68,5 +73,7 @@ export type McpAppSubscribePagesChangedInput = typeof McpAppSubscribePagesChange
 export const McpAppPagesChangedEvent = Schema.Struct({
   /** When set, only this app's pages/rows need refreshing; omitted means all apps. */
   app: Schema.optionalKey(TrimmedNonEmptyString),
+  /** The server's app catalog changed (an app was installed or its tools changed): re-list, but leave open pages alone. */
+  catalog: Schema.optionalKey(Schema.Literal(true)),
 });
 export type McpAppPagesChangedEvent = typeof McpAppPagesChangedEvent.Type;

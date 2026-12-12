@@ -156,6 +156,8 @@ export function createMcpAppPagesAtoms<R, E>(
     event: McpAppPagesChangedEvent,
   ) => {
     registry.update(appChanges(environmentId), (count) => count + 1);
+    // A new catalog only needs the page list re-read; open pages' data did not change.
+    if (event.catalog === true) return;
     const activeKey = registry.get(activePoolKeyAtom);
     const pool = registry.get(framePool);
     const matchingKeys: Array<string> = [];

@@ -305,4 +305,52 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     unsubActiveLinear2();
     registry.dispose();
   });
+
+  it("re-lists pages on a catalog change without refreshing or staling open pages", async () => {
+    const executeOpenPage = vi.fn(() =>
+      Promise.resolve(AsyncResult.success(makeOpenResult("linear.issues", "att-linear-v1"))),
+    );
+    const runtime = Atom.runtime(
+      Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
+      executeOpenPage,
+    });
+    const registry = AtomRegistry.make();
+    const pagePoolKey = poolKey({
+      environmentId: ENV_ID,
+      connection: CONNECTION,
+      pageTool: "linear.issues",
+    });
+    const unsubOpen = registry.subscribe(
+      atoms.openedPage(
+        encodeMcpAppPageOpenKey({
+          environmentId: ENV_ID,
+          connection: CONNECTION,
+          pageTool: "linear.issues",
+          rowId: null,
+          arguments: {},
+          reloadGeneration: 0,
+        }),
+      ),
+      () => {},
+    );
+    await vi.waitFor(() => {
+      expect(registry.get(atoms.framePool)).toHaveLength(1);
+    });
+    const unsubActive = registry.subscribe(atoms.activePageTracker(pagePoolKey), () => {});
+
+    atoms.applyPagesChanged(registry, ENV_ID, { catalog: true });
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(1);
+    expect(registry.get(atoms.refreshGeneration(pagePoolKey))).toBe(0);
+    expect(registry.get(atoms.stalePages)).toEqual([]);
+
+    atoms.applyPagesChanged(registry, ENV_ID, { app: "linear" });
+    expect(registry.get(atoms.appChanges(ENV_ID))).toBe(2);
+    expect(registry.get(atoms.refreshGeneration(pagePoolKey))).toBe(1);
+
+    unsubOpen();
+    unsubActive();
+    registry.dispose();
+  });
 });

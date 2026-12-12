@@ -20,6 +20,8 @@ export interface FakeExecutorApp {
     readonly name: string;
     readonly title?: string;
     readonly required?: ReadonlyArray<string>;
+    /** JSON Schema `properties` the tool advertises. */
+    readonly properties?: Readonly<Record<string, unknown>>;
     readonly readOnly: boolean;
     readonly visibility?: ReadonlyArray<"model" | "app">;
     /** The app's own `ui://` URI. */
@@ -76,7 +78,7 @@ const declaredTools = (apps: ReadonlyArray<FakeExecutorApp>) =>
         description: tool.name,
         inputSchema: {
           type: "object",
-          properties: {},
+          properties: tool.properties ?? {},
           ...(tool.required === undefined ? {} : { required: tool.required }),
         },
         annotations: { readOnlyHint: tool.readOnly, destructiveHint: !tool.readOnly },

@@ -93,6 +93,8 @@ export class McpAppPages extends Context.Service<
     readonly documentAllowed: (attachmentId: string) => Effect.Effect<boolean>;
     /** Notify connected clients that pages/rows for an app (or all apps) may have changed. */
     readonly notifyChanged: (app?: string) => Effect.Effect<void>;
+    /** The server's tool catalog changed: drop the tool cache and tell clients to re-list. */
+    readonly notifyCatalogChanged: Effect.Effect<void>;
     /** Live stream of `pagesChanged` invalidations for connected clients. */
     readonly subscribeChanges: Stream.Stream<McpAppPagesChangedEvent>;
     /** Current number of connected `subscribeChanges` listeners. */
@@ -156,6 +158,40 @@ const pageUriOf = (tool: McpSchema.Tool) =>
 const requiresNothing = (schema: unknown) =>
   !Predicate.isObject(schema) || !Array.isArray(schema.required) || schema.required.length === 0;
 
+const PROJECT_FIELDS = ["app", "desk", "key"] as const;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Predicate.isObject(value) && !Array.isArray(value);
+
+const requiredNames = (schema: Record<string, unknown>): ReadonlyArray<unknown> =>
+  Array.isArray(schema.required) ? schema.required : [];
+
+/**
+ * A tool Plana can open for one project: `project` is an object whose `app`, `desk` and `key`
+ * take any string, and nothing but `project` (or its three fields) is required.
+ */
+const acceptsProject = (schema: unknown) => {
+  if (!isPlainObject(schema) || !isPlainObject(schema.properties)) return false;
+  if (requiredNames(schema).some((name) => name !== "project")) return false;
+  const project = schema.properties.project;
+  if (!isPlainObject(project) || project.type !== "object" || !isPlainObject(project.properties)) {
+    return false;
+  }
+  const fields = project.properties;
+  return (
+    requiredNames(project).every((name) => PROJECT_FIELDS.some((field) => field === name)) &&
+    PROJECT_FIELDS.every((field) => {
+      const spec = fields[field];
+      return (
+        isPlainObject(spec) &&
+        spec.type === "string" &&
+        spec.enum === undefined &&
+        spec.const === undefined
+      );
+    })
+  );
+};
+
 const toolTitle = (tool: McpSchema.Tool) =>
   tool.title ??
   (Predicate.isObject(tool.annotations) && typeof tool.annotations.title === "string"
@@ -178,12 +214,16 @@ function pagesFromTools(input: {
   readonly rowsByApp: ReadonlyMap<string, unknown>;
   readonly hidden: ReadonlySet<string>;
 }): ReadonlyArray<McpAppPagesApp> {
-  const apps = new Map<string, { pages: Array<McpAppPagesApp["pages"][number]> }>();
+  const apps = new Map<
+    string,
+    { pages: Array<McpAppPagesApp["pages"][number]>; projectTools: Array<string> }
+  >();
   for (const tool of input.tools) {
     const resourceUri = pageUriOf(tool);
     if (resourceUri === undefined) continue;
     const appId = appIdOf(tool.name);
-    const app = apps.get(appId) ?? { pages: [] };
+    const app = apps.get(appId) ?? { pages: [], projectTools: [] };
+    if (acceptsProject(tool.inputSchema)) app.projectTools.push(tool.name);
     app.pages.push({
       pageTool: tool.name,
       title: toolTitle(tool),
@@ -192,8 +232,10 @@ function pagesFromTools(input: {
     });
     apps.set(appId, app);
   }
-  return [...apps].map(([id, { pages }]) => {
+  return [...apps].map(([id, { pages, projectTools }]) => {
     const hidden = input.hidden.has(id);
+    // Sorted, so the choice does not depend on the order Executor lists tools in.
+    const projectTool = hidden ? undefined : projectTools.toSorted()[0];
     const pageTools = new Set(pages.map((page) => page.pageTool));
     const listed = Option.getOrUndefined(decodeListItems(input.rowsByApp.get(id)))?.items ?? [];
     const rows = hidden
@@ -214,7 +256,7 @@ function pagesFromTools(input: {
             },
           ];
         });
-    return { id, pages, rows };
+    return { id, pages, ...(projectTool === undefined ? {} : { projectTool }), rows };
   });
 }
 
@@ -728,12 +770,21 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const dropToolCache = Effect.sync(() => {
+    if (live !== undefined) live.toolsFetchedAt = undefined;
+  });
+
   const notifyChanged: McpAppPages["Service"]["notifyChanged"] = (app) => {
     const trimmed = app?.trim();
     const event: McpAppPagesChangedEvent =
       trimmed !== undefined && trimmed.length > 0 ? { app: trimmed } : {};
-    return PubSub.publish(changesPubSub, event).pipe(Effect.asVoid);
+    return dropToolCache.pipe(Effect.andThen(PubSub.publish(changesPubSub, event)), Effect.asVoid);
   };
+
+  const notifyCatalogChanged: McpAppPages["Service"]["notifyCatalogChanged"] = dropToolCache.pipe(
+    Effect.andThen(PubSub.publish(changesPubSub, { catalog: true })),
+    Effect.asVoid,
+  );
 
   const subscribeChanges: McpAppPages["Service"]["subscribeChanges"] = Stream.unwrap(
     Effect.acquireRelease(
@@ -786,6 +837,7 @@ const make = Effect.gen(function* () {
     source,
     documentAllowed,
     notifyChanged,
+    notifyCatalogChanged,
     subscribeChanges,
     activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
     activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),

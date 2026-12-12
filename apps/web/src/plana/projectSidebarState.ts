@@ -334,7 +334,8 @@ const appToolResult = Atom.family((key: string) =>
       string,
       Readonly<Record<string, unknown>>,
     ];
-    get(mcpAppPages.appChanges(environmentId));
+    get(mcpAppPages.changesFor(environmentId));
+    get(mcpAppPages.changesFor(environmentId, pageAppId(pageTool)));
     get(pagesConnection(environmentId));
     get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId));
     return Effect.promise(async (): Promise<unknown> => {

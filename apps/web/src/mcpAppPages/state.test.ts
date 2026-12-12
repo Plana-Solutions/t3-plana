@@ -348,6 +348,9 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
 
     atoms.applyPagesChanged(registry, ENV_ID, { app: "linear" });
     expect(registry.get(atoms.appChanges(ENV_ID))).toBe(1);
+    expect(registry.get(atoms.changesFor(ENV_ID, "linear"))).toBe(1);
+    expect(registry.get(atoms.changesFor(ENV_ID, "notion"))).toBe(0);
+    expect(registry.get(atoms.changesFor(ENV_ID))).toBe(0);
     expect(registry.get(atoms.refreshGeneration(pagePoolKey))).toBe(1);
 
     unsubOpen();

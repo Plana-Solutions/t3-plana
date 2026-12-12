@@ -119,6 +119,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   forwards `http(s)` and `ui://` links, and hands a running app a replacement call (input
   first) without reloading it. App page requests resolve only the app's own page tools. Page
   headers strip raw tool name prefixes for sidebar rows and humanize raw tool identifiers.
+  Executor discovery leaves pages alone. A known single-app edit refreshes that app’s
+  lists without invalidating the tool catalog. Opaque calls still refresh all apps.
   `packages/client-runtime/src/mcpApps/host.test.ts` ("forwards ui:// links only to openAppLink",
   "hands a running app a replacement call, input first"),
   `apps/server/src/mcpApps/McpAppRequests.test.ts` ("page target"),
@@ -129,7 +131,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/web/src/mcpAppPages/state.test.ts` ("pools a late answer after switching pages mid-open
   without firing a duplicate tool call", "refreshes an active page in place without changing
   frameKey on pagesChanged, marks background pages stale until revisited, and bumps appChanges"),
-  `apps/server/src/mcpApps/McpAppEvents.test.ts` ("Layer 1 emits pagesChanged when an agent
+  `apps/server/src/mcpApps/McpAppEvents.test.ts` ("skips only Executor discovery and scopes known
+  gateway batches", "Layer 1 emits pagesChanged when an agent
   completes a configured MCP server tool call", "Layer 2 verifies Standard Webhooks challenge,
   rejects invalid HMAC, delivers executor.app_event, and unsubscribes on scope close", "Layer 2
   degrades silently when MCP server does not support events/subscribe"),

@@ -101,19 +101,35 @@ export function createMcpAppPagesAtoms<R, E>(
   const catalogChanges = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(0).pipe(Atom.withLabel(`environment-data:mcp-apps:catalog-changes:${environmentId}`)),
   );
-  const pagesConfig = Atom.family((environmentId: EnvironmentId) =>
+  const scopedChanges = Atom.family((_key: string) => Atom.make(0));
+  const changesFor = (environmentId: EnvironmentId, app?: string) =>
+    scopedChanges(JSON.stringify([environmentId, app]));
+  const invalidateRows = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    app?: string,
+  ) => {
+    registry.update(appChanges(environmentId), (count) => count + 1);
+    registry.update(changesFor(environmentId, app), (count) => count + 1);
+  };
+  const pagesConfig = (environmentId: EnvironmentId, rowApps?: ReadonlyArray<string>) =>
     Atom.make((get) => {
-      const changes = get(appChanges(environmentId));
       const settings = get(settingsValueAtom(environmentId));
       if (settings === null) return null;
+      const changes =
+        rowApps === undefined
+          ? get(appChanges(environmentId))
+          : [
+              get(changesFor(environmentId)),
+              ...rowApps.map((app) => get(changesFor(environmentId, app))),
+            ];
       return JSON.stringify([
         mcpAppPagesConnectionKey(settings),
         settings.mcpAppPages.hidden,
         get(catalogChanges(environmentId)),
         changes,
       ]);
-    }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`)),
-  );
+    }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`));
   const openPage = createEnvironmentRpcCommand(runtime, {
     label: "environment-command:mcp-apps:open-page",
     tag: WS_METHODS.mcpAppsOpenPage,
@@ -163,7 +179,7 @@ export function createMcpAppPagesAtoms<R, E>(
       registry.update(catalogChanges(environmentId), (count) => count + 1);
       return;
     }
-    registry.update(appChanges(environmentId), (count) => count + 1);
+    invalidateRows(registry, environmentId, event.app);
     const activeKey = registry.get(activePoolKeyAtom);
     const pool = registry.get(framePool);
     const matchingKeys: Array<string> = [];
@@ -301,7 +317,7 @@ export function createMcpAppPagesAtoms<R, E>(
     environmentId: EnvironmentId,
     pagePoolKey: string | null,
   ) => {
-    registry.update(appChanges(environmentId), (count) => count + 1);
+    invalidateRows(registry, environmentId);
     if (pagePoolKey === null) return;
     clearStale(registry, pagePoolKey);
     registry.update(framePool, (current) =>
@@ -318,9 +334,10 @@ export function createMcpAppPagesAtoms<R, E>(
     pages: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp-apps:pages",
       tag: WS_METHODS.mcpAppsListPages,
-      refreshTrigger: ({ environmentId }) => pagesConfig(environmentId),
+      refreshTrigger: ({ environmentId, input }) => pagesConfig(environmentId, input.rowApps),
     }),
-    /** Bump after a page's tool that is not read-only succeeds, so pages re-list their rows. */
+    invalidateRows,
+    changesFor,
     appChanges,
     openPage,
     framePool,

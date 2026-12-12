@@ -191,8 +191,7 @@ export function usePageHandlers(input: {
         text === "" ? null : { rowId: scope.rowId, toolCall: scope.toolCall, text };
     },
     // The app may have changed what its sidebar rows list.
-    afterChange: () =>
-      appAtomRegistry.update(mcpAppPages.appChanges(environmentId), (count) => count + 1),
+    afterChange: () => mcpAppPages.invalidateRows(appAtomRegistry, environmentId, appId),
     openAppLink: async (url) => {
       let target = resolveMcpAppPageLink(input.state, url, pageTool, input.hidden);
       if (target && "rowApps" in target) {

@@ -50,6 +50,20 @@ export interface MatchedMcpToolCall {
   readonly app?: string;
 }
 
+function executorCallApp(input: unknown): string | undefined {
+  if (!Predicate.isObject(input)) return undefined;
+  const calls = Array.isArray(input.calls) ? input.calls : [input.calls];
+  let app: string | undefined;
+  for (const call of calls) {
+    if (!Predicate.isObject(call) || typeof call.path !== "string") return undefined;
+    const match = /^tools(?:\.([\w-]+)|\["([\w-]+)"\])\.[\w$]+(?:\.[\w$]+)*$/u.exec(call.path);
+    const slug = match?.[1] ?? match?.[2];
+    if (!slug || slug === "executor" || (app !== undefined && app !== slug)) return undefined;
+    app = slug;
+  }
+  return app;
+}
+
 /**
  * Matches a provider tool name like `mcp__executor__linear.create_issue` against the
  * configured `mcpAppPages.server` name (allowing `-` → `_` normalization by providers).
@@ -57,6 +71,7 @@ export interface MatchedMcpToolCall {
 export function matchMcpAppPageToolCall(
   serverName: string,
   toolName: string,
+  input?: unknown,
 ): MatchedMcpToolCall | { readonly matched: false } {
   const normalizedServer = serverName.trim();
   if (normalizedServer.length === 0) return { matched: false };
@@ -69,6 +84,16 @@ export function matchMcpAppPageToolCall(
     if (!toolName.startsWith(prefix)) continue;
     const inner = toolName.slice(prefix.length);
     if (inner.length === 0) return { matched: false };
+    if (normalizedServer === "executor") {
+      if (inner === "search" || inner === "describe" || inner === "skills") {
+        return { matched: false };
+      }
+      if (inner === "call") {
+        const app = executorCallApp(input);
+        return app ? { matched: true, app } : { matched: true };
+      }
+      if (inner.startsWith("executor.")) return { matched: true };
+    }
     const dot = inner.indexOf(".");
     if (dot > 0) {
       return { matched: true, app: inner.slice(0, dot) };
@@ -354,13 +379,13 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
           return Effect.void;
         }
         const toolId = event.payload.id;
-        const toolName = event.payload.toolName;
+        const { toolName, input } = event.payload;
         return settings.getSettings.pipe(
           Effect.orElseSucceed(() => undefined),
           Effect.flatMap((current) => {
             const serverName = current?.mcpAppPages.server ?? "";
             if (serverName === "") return Effect.void;
-            const match = matchMcpAppPageToolCall(serverName, toolName);
+            const match = matchMcpAppPageToolCall(serverName, toolName, input);
             if (!match.matched || !trackToolId(toolId)) return Effect.void;
             return pages.notifyChanged(match.app);
           }),

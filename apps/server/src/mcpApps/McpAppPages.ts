@@ -278,9 +278,28 @@ interface LiveConnection {
   readonly client: McpClient.McpClient;
   /** The OAuth token the connection carries, handed back as refused after a 401. */
   readonly token: string | undefined;
-  tools: ReadonlyArray<McpSchema.Tool> | undefined;
-  toolsFetchedAt: number | undefined;
+  discovery: Effect.Success<ReturnType<typeof makeDiscovery>>;
 }
+
+const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
+  client: McpClient.McpClient,
+) {
+  let snapshot: { tools: ReadonlyArray<McpSchema.Tool>; expires: number } | undefined;
+  // Share concurrent opens with the sidebar. A later open must see even an unannounced deploy.
+  const list = yield* Effect.cachedWithTTL(
+    Effect.gen(function* () {
+      const tools = yield* client.listTools({ timeout: REQUEST_TIMEOUT });
+      snapshot = { tools, expires: (yield* Clock.currentTimeMillis) + TOOLS_CACHE_TTL_MS };
+      return tools;
+    }),
+    0,
+  );
+  const cached = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    return snapshot && now < snapshot.expires ? snapshot.tools : undefined;
+  });
+  return { list, cached };
+});
 
 const reasonOf = (cause: unknown) =>
   McpClientError.isMcpClientError(cause) ? cause.reason : undefined;
@@ -502,8 +521,7 @@ const make = Effect.gen(function* () {
         resolved: resolved.resolved,
         client,
         token: resolved.token,
-        tools: undefined,
-        toolsFetchedAt: undefined,
+        discovery: yield* makeDiscovery(client),
       };
       live = connection;
       return connection;
@@ -585,29 +603,14 @@ const make = Effect.gen(function* () {
     return attempt(false, undefined);
   };
 
-  const listTools = Effect.fn("McpAppPages.listTools")(function* (connection: LiveConnection) {
-    const tools = yield* connection.client.listTools({ timeout: REQUEST_TIMEOUT });
-    connection.tools = tools;
-    connection.toolsFetchedAt = yield* Clock.currentTimeMillis;
-    return tools;
-  });
-
-  const cachedTools = Effect.fn("McpAppPages.cachedTools")(function* (connection: LiveConnection) {
-    const now = yield* Clock.currentTimeMillis;
-    return connection.toolsFetchedAt !== undefined &&
-      now - connection.toolsFetchedAt < TOOLS_CACHE_TTL_MS
-      ? connection.tools
-      : undefined;
-  });
-
   /** The listed tool, refreshing on open, when stale, or when the snapshot lacks it. */
   const findTool = (server: PagesServer, name: string, fresh = false) =>
     withConnection(server, (connection) =>
       Effect.gen(function* () {
-        const snapshot = fresh ? undefined : yield* cachedTools(connection);
+        const snapshot = fresh ? undefined : yield* connection.discovery.cached;
         const cached = snapshot?.find((tool) => tool.name === name);
         if (snapshot && cached) return { tool: cached, tools: snapshot };
-        const tools = yield* listTools(connection);
+        const tools = yield* connection.discovery.list;
         return { tool: tools.find((tool) => tool.name === name), tools };
       }),
     );
@@ -652,10 +655,10 @@ const make = Effect.gen(function* () {
     const requested = input.rowApps && new Set(input.rowApps);
     return yield* withConnection(server, (connection) =>
       requested?.size
-        ? cachedTools(connection).pipe(
-            Effect.filterOrElse(Predicate.isNotUndefined, () => listTools(connection)),
+        ? connection.discovery.cached.pipe(
+            Effect.filterOrElse(Predicate.isNotUndefined, () => connection.discovery.list),
           )
-        : listTools(connection),
+        : connection.discovery.list,
     ).pipe(
       Effect.flatMap((tools) => {
         const pageApps = new Set(
@@ -797,15 +800,19 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const dropToolCache = Effect.sync(() => {
-    if (live !== undefined) live.toolsFetchedAt = undefined;
+  const dropToolCache = Effect.gen(function* () {
+    const connection = live;
+    if (connection) connection.discovery = yield* makeDiscovery(connection.client);
   });
 
   const notifyChanged: McpAppPages["Service"]["notifyChanged"] = (app) => {
     const trimmed = app?.trim();
     const event: McpAppPagesChangedEvent =
       trimmed !== undefined && trimmed.length > 0 ? { app: trimmed } : {};
-    return dropToolCache.pipe(Effect.andThen(PubSub.publish(changesPubSub, event)), Effect.asVoid);
+    return (event.app === undefined ? dropToolCache : Effect.void).pipe(
+      Effect.andThen(PubSub.publish(changesPubSub, event)),
+      Effect.asVoid,
+    );
   };
 
   const notifyCatalogChanged: McpAppPages["Service"]["notifyCatalogChanged"] = dropToolCache.pipe(

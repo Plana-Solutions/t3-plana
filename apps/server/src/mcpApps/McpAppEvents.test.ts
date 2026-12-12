@@ -146,6 +146,33 @@ function makeFakeHttpClient(
 }
 
 describe("matchMcpAppPageToolCall", () => {
+  it("skips only Executor discovery and scopes known gateway batches", () => {
+    for (const tool of ["search", "describe", "skills"]) {
+      assert.deepEqual(matchMcpAppPageToolCall("executor", `mcp__executor__${tool}`), {
+        matched: false,
+      });
+    }
+    assert.deepEqual(matchMcpAppPageToolCall("another", "another.search"), { matched: true });
+    const first = { path: 'tools["property-base"].cases.create', input: {} };
+    const second = { path: "tools.property-base.properties.update", input: {} };
+    for (const calls of [first, [first, second]]) {
+      assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.call", { calls }), {
+        matched: true,
+        app: "property-base",
+      });
+    }
+    for (const calls of [
+      [first, { path: "tools.other.edit" }],
+      [first, {}],
+      { path: "tools.executor.apps.install" },
+    ]) {
+      assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.call", { calls }), {
+        matched: true,
+      });
+    }
+    assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.execute"), { matched: true });
+  });
+
   it("matches exact and hyphen-normalized server names and derives app slug", () => {
     assert.deepEqual(matchMcpAppPageToolCall("executor", "mcp__executor__linear.create_issue"), {
       matched: true,
@@ -216,7 +243,8 @@ describe("McpAppEvents", () => {
             payload: {
               id: "tool-1",
               type: "dynamic_tool",
-              toolName: "mcp__executor__linear.create_issue",
+              toolName: "mcp__executor__call",
+              input: { calls: { path: "tools.linear.create_issue", input: {} } },
               completedAt: "2026-12-09T12:00:00Z",
             },
           },

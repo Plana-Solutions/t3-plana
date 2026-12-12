@@ -204,7 +204,7 @@ describe("McpAppPages", () => {
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const changes = yield* pages.subscribeChanges.pipe(
-        Stream.take(1),
+        Stream.take(2),
         Stream.runCollect,
         Effect.forkChild,
       );
@@ -212,11 +212,11 @@ describe("McpAppPages", () => {
       const listed = () => fake.requests.filter((r) => r.method === "tools/list").length;
       yield* pages.source("items.show_items");
       const before = listed();
-      // A changed tool the cache already holds is served from it for a minute.
+      yield* pages.notifyChanged("items");
       yield* pages.source("items.show_items");
       assert.strictEqual(listed(), before);
       yield* pages.notifyCatalogChanged;
-      assert.deepStrictEqual(yield* Fiber.join(changes), [{ catalog: true }]);
+      assert.deepStrictEqual(yield* Fiber.join(changes), [{ app: "items" }, { catalog: true }]);
       yield* pages.source("items.show_items");
       assert.strictEqual(listed(), before + 1);
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));

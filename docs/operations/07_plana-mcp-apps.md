@@ -58,7 +58,7 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 
 ## 4. Live auto-refresh
 
-- **In-app clicks and agent edits work automatically:** non-read-only `tools/call` calls from the page and `mcp__executor__*` tool calls made by agents in chat automatically refresh `<app-slug>.list_items` and push fresh `ui/notifications/tool-result` data to active/revisited pages.
+- **In-app clicks and agent edits** refresh the affected app’s sidebar rows. Agent calls also refresh active pages and mark other visited pages of that app stale. Executor discovery (`search`, `describe`, `skills`) leaves pages alone. Calls with an unknown scope, mixed-app batches and `execute` refresh all apps.
 - **Installing or changing apps:** while a user has Plana open, T3 holds one `subscriptions/listen` stream open to Executor and re-lists the sidebar when the server sends `notifications/tools/list_changed` (a burst counts once). It needs no public URL and makes no polling calls. Open pages keep their data. If the stream drops, T3 reconnects after 15 seconds and re-lists once for anything missed. A server that answers `subscriptions/listen` with "method not found" is asked once per connection, then left alone.
 - **External changes (webhooks, cron jobs, teammates):** declare and emit an `McpServer.event` inside your app's write transaction. While a user has Plana open, T3 subscribes to Executor's `executor.app_event` webhook (`events/subscribe`) and triggers the same sidebar + in-place page refresh automatically (and unsubscribes when no clients are connected so paused sandboxes stay idle).
 

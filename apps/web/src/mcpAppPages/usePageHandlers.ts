@@ -214,7 +214,8 @@ export function usePageHandlers(input: {
       await navigate({
         to: "/$environmentId/pages/$pageTool",
         params: { environmentId, pageTool: target.pageTool },
-        search: target.rowId === null ? {} : { row: target.rowId },
+        search:
+          target.rowId !== null ? { row: target.rowId } : target.args ? { args: target.args } : {},
       });
     },
   };

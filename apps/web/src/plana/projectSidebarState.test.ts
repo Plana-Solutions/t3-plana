@@ -18,6 +18,7 @@ import {
   MAX_CASE_LINK_ATTEMPTS,
   PENDING_CASE_LINK_TTL_MS,
   planaSidebarView,
+  enterPlanaPage,
   type PendingCaseLink,
 } from "./projectSidebarState";
 
@@ -61,8 +62,19 @@ describe("Plana project sidebar", () => {
       ROOT_VIEW,
     );
     expect(registry.get(planaSidebarView(environmentId, "other-app"))).toEqual(ROOT_VIEW);
-    registry.set(view, ROOT_VIEW);
+    enterPlanaPage(registry, environmentId, "property-base.show_property", { id: "p1" });
+    expect(registry.get(view)).toEqual(openProjectView(project));
+    enterPlanaPage(registry, environmentId, "property-base.show_case", {
+      desk: "bygglov",
+      key: "2",
+    });
+    expect(registry.get(view)).toMatchObject({ _tag: "project", desk: "bygglov", caseKey: "2" });
+    enterPlanaPage(registry, environmentId, "property-base.overview", {});
     expect(registry.get(view)).toEqual({ _tag: "root" });
+    enterPlanaPage(registry, environmentId, "journal.history", {
+      project: { app: "property-base", desk: "general", key: "4" },
+    });
+    expect(registry.get(view)).toMatchObject({ _tag: "project", desk: "general", caseKey: "4" });
   });
 
   it("links a chat started in a project to its case once the chat exists, and only once", async () => {

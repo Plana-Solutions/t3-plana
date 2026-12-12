@@ -28,6 +28,7 @@ import { STARTING_LOOK } from "./startingLook";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
+import { pageAppId } from "../mcpAppPages/framePool";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import {
@@ -216,6 +217,36 @@ const sidebarViews = Atom.family((scope: string) =>
 
 export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
   sidebarViews(`${environmentId}:${appId}`);
+
+const isPageProject = Schema.is(
+  Schema.Struct({
+    app: Schema.NonEmptyString,
+    desk: Schema.NonEmptyString,
+    key: Schema.NonEmptyString,
+  }),
+);
+
+export function enterPlanaPage(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  pageTool: string,
+  args: Readonly<Record<string, unknown>> | undefined,
+) {
+  const owner = pageAppId(pageTool);
+  const isCase = pageTool === `${owner}.show_case`;
+  const project = isCase ? { app: owner, desk: args?.desk, key: args?.key } : args?.project;
+  if (!isPageProject(project)) {
+    if (isCase || pageTool === `${owner}.overview`) {
+      registry.set(planaSidebarView(environmentId, owner), ROOT_VIEW);
+    }
+    return;
+  }
+  const { app, desk, key } = project;
+  const view = planaSidebarView(environmentId, app);
+  const current = registry.get(view);
+  if (current._tag === "project" && current.desk === desk && current.caseKey === key) return;
+  registry.set(view, { _tag: "project", desk, caseKey: key, title: `#${key}` });
+}
 
 const isConnectionTransientError = Schema.is(ConnectionTransientError);
 

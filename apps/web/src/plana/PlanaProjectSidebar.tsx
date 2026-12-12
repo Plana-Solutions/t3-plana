@@ -9,6 +9,7 @@ import {
   EXECUTOR_TRACKER,
   executorDeskScope,
   issueTrackerBindingScopes,
+  parseExecutorDeskScope,
   type EnvironmentId,
   type McpAppPagesApp,
   type ScopedProjectRef,
@@ -63,6 +64,7 @@ import {
   useEnvironmentThreadRefs,
   useHiddenThreadKeys,
   useProjects,
+  useQuietThreadShell,
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
@@ -163,6 +165,16 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   };
 }
 
+function linkedCase(thread: EnvironmentThreadShell, prefix: string) {
+  const links = thread.issues?.filter(
+    (link) =>
+      link.tracker === EXECUTOR_TRACKER &&
+      link.host === EXECUTOR_HOST &&
+      link.scope.startsWith(prefix),
+  );
+  return links?.length === 1 ? links[0] : undefined;
+}
+
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const target = useAtomValue(planaCatalog);
   const pending = useAtomValue(caseLinks.pending);
@@ -185,13 +197,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       link.projectId === thread.projectId &&
       link.key.scope.startsWith(prefix),
   )?.link;
-  const links = thread.issues?.filter(
-    (link) =>
-      link.tracker === EXECUTOR_TRACKER &&
-      link.host === EXECUTOR_HOST &&
-      link.scope.startsWith(prefix),
-  );
-  const project = links?.length === 1 ? links[0] : draft && { ...draft, ...draft.key };
+  const project = linkedCase(thread, prefix) ?? (draft && { ...draft, ...draft.key });
   if (!project) return { title: null };
   const app = target.app;
   const current =
@@ -944,7 +950,17 @@ function ProjectView(props: {
           <ActionRow
             icon={<ArrowLeftIcon className="size-4" />}
             label={gt`All projects`}
-            onClick={() => appAtomRegistry.set(planaSidebarView(environmentId, app.id), ROOT_VIEW)}
+            onClick={() => {
+              appAtomRegistry.set(planaSidebarView(environmentId, app.id), ROOT_VIEW);
+              if (canOperate && app.overviewTool) {
+                props.onNavigate();
+                void router.navigate({
+                  to: "/$environmentId/pages/$pageTool",
+                  params: { environmentId, pageTool: app.overviewTool },
+                  search: {},
+                });
+              }
+            }}
           />
         </SidebarMenu>
         <div className="flex flex-col items-start gap-1 px-2 pt-1.5 pb-2">
@@ -1012,7 +1028,14 @@ function ProjectView(props: {
               key={property.id}
               target={target}
               property={property}
-              onNavigate={props.onNavigate}
+              onNavigate={() => {
+                if (project)
+                  appAtomRegistry.set(
+                    planaSidebarView(environmentId, app.id),
+                    openProjectView(project),
+                  );
+                props.onNavigate();
+              }}
             />
           ))}
           {properties.length === 0 ? (
@@ -1163,13 +1186,46 @@ export function PlanaProjectSidebar(props: {
   );
 }
 
+function useProjectView(target: PlanaSidebarTarget) {
+  const { environmentId, app } = target;
+  const selected = useAtomValue(planaSidebarView(environmentId, app.id));
+  const route = useThreadRouteTarget();
+  const thread = useQuietThreadShell(route?.kind === "server" ? route.threadRef : null);
+  const draft = useComposerDraftStore((state) =>
+    route?.kind === "draft" ? state.getDraftSession(route.draftId) : null,
+  );
+  const pending = useAtomValue(caseLinks.pending);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  if (!canOperate || !app.overviewTool) return selected;
+  if (thread?.environmentId === environmentId) {
+    const link = linkedCase(thread, app.id + "/");
+    const scope = link && parseExecutorDeskScope(link.scope);
+    if (link && scope)
+      return openProjectView({ desk: scope.desk, key: link.key, title: link.title });
+    return ROOT_VIEW;
+  }
+  if (draft?.environmentId === environmentId) {
+    const link = pending.find(
+      ({ link }) =>
+        link.threadRef.environmentId === environmentId &&
+        link.threadRef.threadId === draft.threadId &&
+        link.projectId === draft.projectId,
+    )?.link;
+    const scope = link && parseExecutorDeskScope(link.key.scope);
+    if (link && scope?.app === app.id)
+      return openProjectView({ desk: scope.desk, key: link.key.key, title: link.title });
+    return ROOT_VIEW;
+  }
+  return selected;
+}
+
 function ProjectSidebar(props: {
   readonly target: PlanaSidebarTarget;
   readonly onNavigate: () => void;
 }): ReactNode {
   const { target } = props;
   useAtomValue(caseLinks.watcher);
-  const view = useAtomValue(planaSidebarView(target.environmentId, target.app.id));
+  const view = useProjectView(target);
   const cases = useAppItems(
     target,
     `${target.app.id}.cases.list`,

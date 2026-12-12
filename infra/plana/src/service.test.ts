@@ -566,13 +566,18 @@ const makeProjectFilesClient = Effect.fn(function* (
           resolveUserOrgRole,
           projectFiles: {
             tokenKey: projectFilesTokenKey,
-            getParentCredentials: Effect.succeed({
-              endpoint: "https://acct.eu.r2.cloudflarestorage.com",
-              bucketName: "plana-project-files",
-              region: "auto",
-              accessKeyId: "r2-key-id",
-              secretAccessKey: "r2-secret",
-            }),
+            buckets: new Map([
+              [
+                "acme",
+                Effect.succeed({
+                  endpoint: "https://acct.eu.r2.cloudflarestorage.com",
+                  bucketName: "plana-project-files",
+                  region: "auto" as const,
+                  accessKeyId: "r2-key-id",
+                  secretAccessKey: "r2-secret",
+                }),
+              ],
+            ]),
           },
         }).pipe(Layer.provide([layer, HttpServer.layerServices])),
         { disableLogger: true },
@@ -615,6 +620,12 @@ it.effect("scopes /v1/project-files credentials to the token's org and project o
       assert.equal(grant.scope, scope);
       assert.deepEqual(grant.claims.paths.prefixPaths, [`orgs/acme/${folder}/`]);
     }
+    const unmapped = yield* signProjectFilesToken(projectFilesTokenKey, {
+      environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
+      orgId: "unprovisioned",
+      userId: "user_acme",
+    });
+    assert.equal((yield* get("/v1/project-files/r2-credentials", unmapped)).status, 403);
     const read = yield* get("/v1/project-files/r2-credentials", token);
     assert.equal(read.status, 200);
     assert.include(read.headers.get("cache-control") ?? "", "no-store");
@@ -847,6 +858,7 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
     const policySigningKey = Redacted.make("policy-hmac-signing-key");
+    const members = new Set(["user_acme", "user_beta", "user_gamma"]);
     const connections = {
       acme: "acme-id",
       beta: "beta-id",
@@ -855,6 +867,7 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
       verifyPlanaToken: makePlanaVerifier({}),
       policySigningKey,
       readToken: Redacted.make("read-secret"),
+      resolveUserOrgRole: ({ userId }) => Effect.succeed(members.has(userId) ? "member" : null),
       overlayReadPolicy: ({ orgId, document, orgScoped }) =>
         Effect.sync(() => {
           const executor = executorOverlayForOrg({
@@ -889,7 +902,8 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
     const sandboxToken = (orgId: string) =>
       signPolicyReadToken(policySigningKey, { orgId, userId: `user_${orgId}` });
 
-    const acme = yield* read("acme", yield* sandboxToken("acme"));
+    const acmeToken = yield* sandboxToken("acme");
+    const acme = yield* read("acme", acmeToken);
     assert.equal(acme.status, 200);
     assert.equal(
       connectionUrl(yield* Effect.promise(() => acme.json())),
@@ -902,14 +916,15 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
       "https://executor.example/mcp?connection=beta-id",
     );
 
-    // An organization with no bot gets no Executor connection, not another organization's.
+    members.delete("user_acme");
+    assert.equal((yield* read("acme", acmeToken)).status, 403);
+
     const gamma = yield* read("gamma", yield* sandboxToken("gamma"));
     assert.equal(gamma.status, 200);
     const gammaBody = yield* Effect.promise(() => gamma.text());
     assert.notInclude(gammaBody, "mcpServers.executor");
 
-    // A sandbox token never reads another organization's policy.
-    assert.equal((yield* read("beta", yield* sandboxToken("acme"))).status, 403);
+    assert.equal((yield* read("acme", yield* sandboxToken("beta"))).status, 403);
 
     // The legacy static read token reads every organization, so it gets no organization's credentials.
     const legacy = yield* read("acme", "read-secret");

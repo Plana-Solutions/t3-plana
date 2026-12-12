@@ -33,7 +33,7 @@ Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_
 
 ## Deploy order
 
-1. Run `node infra/plana/scripts/pack-sandbox-t3.ts` from the repository root. In `infra/plana`, deploy Sandbox Wake with `alchemy deploy sandboxWake.run.ts --stage prod`. This creates the R2 bucket the policy Worker binds.
+1. Run `node infra/plana/scripts/pack-sandbox-t3.ts` from the repository root. In `infra/plana`, deploy Sandbox Wake with `alchemy deploy sandboxWake.run.ts --stage prod`. This creates the sandbox backup bucket the policy Worker binds.
 2. Deploy the policy Worker with `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
 3. Deploy the relay with `alchemy deploy --stage prod` in `infra/relay`, with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups use the `PlanaPolicyApi` service binding.
 4. Verify a BetterAuth token against both the prod policy Worker and the prod relay's sandbox path, then promote the staged web build via `Deploy Web` (`workflow_dispatch` with `promote_betterauth: true`) and set repo variable `PLANA_AUTH_PROD_READY=true` to re-enable automatic `main` web promotion.
@@ -50,6 +50,17 @@ Set `PLANA_EXECUTOR_CONNECTIONS` in Infisical to a JSON object mapping each Plan
 4. Verify the granted apps work and management tools and other companies' apps are inaccessible. Revoke previous unscoped grants and remove legacy token settings before rollout.
 
 When a member leaves, remove their Plana membership, stop their sandbox and revoke its OAuth grant in Executor. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.
+
+## Company file storage
+
+Use the same stage throughout (`dev`, `staging` or `prod`). In the Plana policy project in Infisical, create the private `/executor-files` folder. Give the deploy identity permission to manage secrets there and provision R2 buckets and account API tokens in Cloudflare. Keep this folder out of sandbox environments.
+
+1. Add the Better Auth organization ID to the JSON array `PLANA_FILE_ORGS` at the environment root. Keep existing entries. From `infra/plana`, run `alchemy deploy --stage dev --include 'CompanySettings*'` for dev, substituting the target stage as appropriate. This provisions a protected EU bucket and one bucket-only reader per company before switching the Worker.
+2. For migrations, pause writes and copy only `orgs/<orgId>/` from the retained shared bucket into the same prefix in the new bucket. Compare keys and bytes. Reconcile any late writes from previously issued grants before resuming work. Preserve the old objects until verification is complete.
+3. Deploy Plana Policy for that stage. For initial imports, use [the seed command](../../infra/plana/scripts/seed-project-files.ts) with the organization ID. It resolves the matching bucket from Infisical.
+4. As an app manager, open Settings on the company's Executor app copy. Enter the five fields from `/executor-files/R2_<ID>`, where `<ID>` is the first 24 hexadecimal characters of SHA-256 of the exact organization ID, uppercased. Keep both key fields secret. Repeat after key rotation. Verify the app can download a file written through Daytona and that another company's reader cannot read it.
+
+Removing a membership blocks new policy reads and file grants. Already issued R2 credentials can remain valid for up to an hour. Follow the Executor revocation steps above separately.
 
 ## Sandbox files
 

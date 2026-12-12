@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { SandboxWakeWorker } from "./src/daytonaWake.ts";
-import { PlanaProjectFiles } from "./src/projectFiles.ts";
 import { PlanaSandboxBackups } from "./src/sandboxBackup.ts";
 import { PlanaSandboxImage } from "./src/sandboxImage.ts";
 import * as SandboxWake from "./src/sandboxWake.ts";
@@ -23,13 +22,11 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const image = yield* PlanaSandboxImage;
     const backups = yield* PlanaSandboxBackups;
-    const projectFiles = yield* PlanaProjectFiles;
     const worker = yield* SandboxWakeWorker;
     return {
       workerName: worker.workerName,
       imageName: image.name,
       backupBucket: backups.bucketName,
-      projectFilesBucket: projectFiles.bucketName,
     };
   }).pipe(Effect.provide(SandboxWake.layer)),
 );

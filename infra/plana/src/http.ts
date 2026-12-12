@@ -71,7 +71,13 @@ export interface PolicyHttpAuthConfig {
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
   readonly overlayReadPolicy?: ReadPolicyOverlay | undefined;
   readonly backup?: PolicyHttpR2Config | undefined;
-  readonly projectFiles?: PolicyHttpR2Config | undefined;
+  /** Enables `/v1/project-files/*` for sandboxes' project-files mounts. */
+  readonly projectFiles?:
+    | {
+        readonly tokenKey: Redacted.Redacted<string>;
+        readonly buckets: ReadonlyMap<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>;
+      }
+    | undefined;
 }
 
 const NO_STORE = { "cache-control": "private, no-store" } as const;
@@ -118,9 +124,12 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   if (!token) return null;
   if (auth.policySigningKey !== undefined) {
     const verified = yield* verifyPolicyReadToken(auth.policySigningKey, token);
-    if (verified) {
+    if (verified !== undefined) {
+      const removed =
+        auth.resolveUserOrgRole !== undefined &&
+        (yield* auth.resolveUserOrgRole(verified)) === null;
       return {
-        level: "read",
+        level: removed ? "none" : "read",
         scopedOrgId: verified.orgId,
         identity: `sandbox-policy:${verified.orgId}:${verified.userId}`,
       };
@@ -301,32 +310,35 @@ type R2Grant = {
   readonly scope: "object-read-only" | "object-read-write";
 };
 
-const r2CredentialsRoute = (
-  path: HttpRouter.PathInput,
-  config: PolicyHttpR2Config | undefined,
-  unconfiguredMessage: string,
-  authorize: (
-    header: string,
-    params: Readonly<Record<string, string | undefined>>,
-    tokenKey: Redacted.Redacted<string>,
-  ) => Effect.Effect<R2Grant | HttpServerResponse.HttpServerResponse>,
-) =>
+const issueGrant = Effect.fn("PolicyHttp.issueGrant")(function* (
+  credentials: Effect.Effect<Cloudflare.R2.S3CredentialsValue>,
+  grant: R2Grant,
+) {
+  const payload = yield* mintR2PrefixCredentials(
+    yield* credentials,
+    grant.prefix,
+    grant.scope,
+    yield* Clock.currentTimeMillis,
+  );
+  return yield* HttpServerResponse.json(payload, { headers: NO_STORE });
+});
+
+const backupRoute = (config: PolicyHttpAuthConfig["backup"]) =>
   HttpRouter.add(
     "GET",
-    path,
+    "/v1/sandbox-backup-credentials",
     Effect.gen(function* () {
-      if (!config) return HttpServerResponse.text(unconfiguredMessage, { status: 503 });
+      if (!config) return HttpServerResponse.text("backups are not configured", { status: 503 });
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const { params } = yield* HttpRouter.RouteContext;
-      const result = yield* authorize(request.headers.authorization ?? "", params, config.tokenKey);
-      if (!("prefix" in result)) return result;
-      const payload = yield* mintR2PrefixCredentials(
-        yield* config.getParentCredentials,
-        result.prefix,
-        result.scope,
-        yield* Clock.currentTimeMillis,
+      const id = yield* verifySandboxBackupToken(
+        config.tokenKey,
+        request.headers.authorization ?? "",
       );
-      return yield* HttpServerResponse.json(payload, { headers: NO_STORE });
+      if (!id) return HttpServerResponse.text("unknown sandbox", { status: 403 });
+      return yield* issueGrant(config.getParentCredentials, {
+        prefix: `${id}/`,
+        scope: "object-read-write",
+      });
     }),
   );
 
@@ -338,25 +350,27 @@ const projectFilesRoute = (
     params: Readonly<Record<string, string | undefined>>,
   ) => R2Grant | undefined,
 ) =>
-  r2CredentialsRoute(
+  HttpRouter.add(
+    "GET",
     path,
-    auth.projectFiles,
-    "project files are not configured",
-    Effect.fnUntraced(function* (header, params, tokenKey) {
-      const token = stripBearer(header);
-      const identity = token ? yield* verifyProjectFilesToken(tokenKey, token) : undefined;
+    Effect.gen(function* () {
+      const config = auth.projectFiles;
+      if (!config)
+        return HttpServerResponse.text("project files are not configured", { status: 503 });
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const token = stripBearer(request.headers.authorization);
+      const identity = token ? yield* verifyProjectFilesToken(config.tokenKey, token) : undefined;
       if (!identity) return HttpServerResponse.text("unknown sandbox", { status: 401 });
-      if (
-        auth.resolveUserOrgRole &&
-        (yield* auth.resolveUserOrgRole({ userId: identity.userId, orgId: identity.orgId })) ===
-          null
-      ) {
+      if (auth.resolveUserOrgRole && (yield* auth.resolveUserOrgRole(identity)) === null) {
         return HttpServerResponse.text("not a member of this organization", { status: 403 });
       }
-      return (
-        grant(identity.orgId, params) ??
-        HttpServerResponse.text("invalid project slug", { status: 400 })
-      );
+      const { params } = yield* HttpRouter.RouteContext;
+      const granted = grant(identity.orgId, params);
+      if (!granted) return HttpServerResponse.text("invalid project slug", { status: 400 });
+      const credentials = config.buckets.get(identity.orgId);
+      if (!credentials)
+        return HttpServerResponse.text("organization files are not provisioned", { status: 403 });
+      return yield* issueGrant(credentials, granted);
     }),
   );
 
@@ -402,17 +416,7 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       ]),
       Layer.provide([Http.Platform, layerCors]),
     ),
-    r2CredentialsRoute(
-      "/v1/sandbox-backup-credentials",
-      auth.backup,
-      "backups are not configured",
-      Effect.fnUntraced(function* (header, _params, tokenKey) {
-        const environmentId = yield* verifySandboxBackupToken(tokenKey, header);
-        return environmentId
-          ? { prefix: `${environmentId}/`, scope: "object-read-write" }
-          : HttpServerResponse.text("unknown sandbox", { status: 403 });
-      }),
-    ),
+    backupRoute(auth.backup),
     projectFilesRoute("/v1/project-files/r2-credentials", auth, (orgId) => ({
       prefix: orgProjectsPrefix(orgId),
       scope: "object-read-only",

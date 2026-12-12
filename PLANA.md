@@ -20,11 +20,11 @@ Use the [Plana glossary](docs/internals/00_glossary.md#plana) when explaining th
 
 - **Context.** A project chat identifies its project from the first turn. Never guess from recent activity. For an explicit attachment, the MCP app defines the selection's meaning. T3 shows a removable chip and keeps navigation metadata separate from model input. The agent chooses what to retrieve through Executor.
 - **Organization apps.** Each organization gets its own base app copy, group and bot shared by its members. Members can use the apps provided to them. Creating or installing new apps through chat is deferred to a later rollout. Keep app management access with maintainers in the meantime. Maintainers use Executor's upstream Effect-based Apps v2 authoring skill for extensions. An app can expose a persistent Apps entry through the [MCP page contract](docs/operations/07_plana-mcp-apps.md) without a new T3 integration.
-- **Files.** Organizations can bring in existing folders before creating any property or project. Preserve readable paths. People browse through Executor and agents use the Daytona filesystem to access the same R2 objects. Agents have read-only access to `files/` and write results under `outputs/`. Executor owns the relationships inferred from the files.
+- **Files.** Organizations can bring in existing folders before creating any property or project. Use a separate R2 bucket per organization and stage so a reader key cannot list another organization’s files. Preserve readable paths. People browse through Executor and agents use the Daytona filesystem to access the same R2 objects. Agents have read-only access to `files/` and write results under `outputs/`. Executor owns the relationships inferred from the files.
 
 ## Open decisions
 
-The file access model leaves bucket layout and file management rights open. Before letting members create apps, decide separately who can install a private app and who can publish it externally.
+File management rights remain open. Before letting members create apps, decide separately who can install a private app and who can publish it externally.
 
 ## Changing product decisions
 

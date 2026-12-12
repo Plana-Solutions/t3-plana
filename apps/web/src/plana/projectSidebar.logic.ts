@@ -1,6 +1,8 @@
 import {
   isListedThreadLineage,
-  IssueTrackerKind,
+  EXECUTOR_TRACKER,
+  EXECUTOR_HOST,
+  executorDeskScope,
   McpAppContextObject,
   threadIssueKeysEqual,
   type McpAppPagesApp,
@@ -73,12 +75,10 @@ const decodeItems = <A>(item: Schema.Codec<A, unknown>) => {
 
 export const decodeProjectCases = decodeItems(ProjectCase);
 const decodeOneCase = Schema.decodeUnknownOption(ProjectCase);
-/** `cases.get` answers with the case itself, read as a list so it decodes like `cases.list`. */
 export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCase> =>
   Option.toArray(decodeOneCase(structured));
 export const decodeProperties = decodeItems(Property);
 
-/** The URL when it is `https:`, so an app's answer can never navigate to `javascript:` or `data:`. */
 export function safeHttpsUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   try {
@@ -88,7 +88,6 @@ export function safeHttpsUrl(raw: unknown): string | undefined {
   }
 }
 
-/** Customer uploads live under `files/`, agent deliverables under `outputs/`. */
 export type ProjectFileSource = "files" | "outputs";
 
 export interface ProjectFileRow {
@@ -115,15 +114,11 @@ export const decodePresignedUrl = (structured: unknown): string | null =>
     onSome: (result) => safeHttpsUrl(result.presignedUrl ?? result.url) ?? null,
   });
 
-/** Where a project's chats are linked: the case as PR #55's Executor tracker addresses it. */
-const EXECUTOR_TRACKER = IssueTrackerKind.make("executor");
-const EXECUTOR_HOST = "executor";
-
 export function caseIssueKey(appId: string, project: ProjectCase): ThreadIssueKey {
   return {
     tracker: EXECUTOR_TRACKER,
     host: EXECUTOR_HOST,
-    scope: `${appId}/${project.desk}`,
+    scope: executorDeskScope(appId, project.desk),
     key: project.key,
   };
 }
@@ -151,7 +146,10 @@ export function looseChats(
         shell.environmentId === environmentId &&
         isListedChat(shell) &&
         !(shell.issues ?? []).some(
-          (link) => link.tracker === EXECUTOR_TRACKER && link.scope.startsWith(appPrefix),
+          (link) =>
+            link.tracker === EXECUTOR_TRACKER &&
+            link.host === EXECUTOR_HOST &&
+            link.scope.startsWith(appPrefix),
         ),
     )
     .toSorted(newestFirst);
@@ -195,7 +193,6 @@ export function projectChats(input: {
   return [...local, ...remote].map(({ id, title }) => ({ id, title }));
 }
 
-/** Which sidebar the customer sees: every project, or one project drilled into. */
 export type PlanaSidebarView =
   | { readonly _tag: "root" }
   | {

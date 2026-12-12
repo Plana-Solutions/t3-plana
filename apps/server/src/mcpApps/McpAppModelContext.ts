@@ -1,4 +1,11 @@
-import type { ThreadId, ThreadIssueLink, TurnItemId } from "@t3tools/contracts";
+import {
+  EXECUTOR_TRACKER,
+  EXECUTOR_HOST,
+  parseExecutorDeskScope,
+  type ThreadId,
+  type ThreadIssueLink,
+  type TurnItemId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -65,17 +72,16 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
     text: entry.text,
     updatedAt: entry.updatedAt,
   }));
-  // The link identifies the project. Tool discovery and live fields belong to the app.
-  const cases = issues.filter((link) => link.tracker === "executor" && link.host === "executor");
+  const cases = issues.filter(
+    (link) => link.tracker === EXECUTOR_TRACKER && link.host === EXECUTOR_HOST,
+  );
   if (cases.length === 1) {
     const link = cases[0]!;
-    const slash = link.scope.indexOf("/");
-    if (slash > 0 && slash < link.scope.length - 1) {
-      const app = link.scope.slice(0, slash);
-      const desk = link.scope.slice(slash + 1);
+    const scope = parseExecutorDeskScope(link.scope);
+    if (scope) {
       notes.push({
         key: "current_executor_project",
-        text: encodeJson({ app, desk, key: link.key }).replaceAll("<", "\\u003c"),
+        text: encodeJson({ ...scope, key: link.key }).replaceAll("<", "\\u003c"),
         updatedAt: link.linkedAt,
       });
     }

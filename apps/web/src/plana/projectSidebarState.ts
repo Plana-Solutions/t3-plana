@@ -32,7 +32,6 @@ import {
   type PlanaSidebarView,
 } from "./projectSidebar.logic";
 
-/** A new chat waiting to exist on the server before it can carry its project's case. */
 const PendingCaseLink = Schema.Struct({
   threadRef: ScopedThreadRef,
   projectId: ProjectId,
@@ -50,9 +49,7 @@ type StoredCaseLinks = typeof StoredCaseLinks.Type;
 const decodeStoredCaseLinks = Schema.decodeUnknownOption(Schema.fromJsonString(StoredCaseLinks));
 
 export const PENDING_CASE_LINKS_STORAGE_KEY = "plana:case-links:pending:v1";
-/** A draft left unsent this long has been abandoned; its link is dropped. */
 export const PENDING_CASE_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-/** Failed tries per link before it waits for a reload or a new request. */
 export const MAX_CASE_LINK_ATTEMPTS = 3;
 
 type LinkCase = (
@@ -76,7 +73,6 @@ export function createCaseLinkAtoms(options: {
   const now = options.now ?? Date.now;
   const failures = new Map<string, number>();
 
-  // Stored so a reload between opening the draft and its first send keeps the link.
   const pending = Atom.writable(
     (): StoredCaseLinks => {
       const raw = storage.getItem(PENDING_CASE_LINKS_STORAGE_KEY);
@@ -192,7 +188,7 @@ export const caseLinks = createCaseLinkAtoms({
     }),
 });
 
-/** Older servers ignore the launch field. The watcher links only if the shell lacks it. */
+/** A hosted web update can reach users before their existing sandbox accepts initialIssue. */
 export function initialCaseLink(
   registry: AtomRegistry.AtomRegistry,
   ref: ScopedThreadRef,
@@ -212,7 +208,6 @@ const sidebarViews = Atom.family((scope: string) =>
   ),
 );
 
-/** Per environment and app, so a drilled-in case never carries into another. */
 export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
   sidebarViews(`${environmentId}:${appId}`);
 
@@ -333,7 +328,6 @@ export async function createBlankProject(
   return decodeProjectCase(result.value.structuredContent)[0] ?? null;
 }
 
-/** A fresh presigned URL for one project file, or null when the app cannot sign it. */
 export async function presignProjectFile(
   registry: AtomRegistry.AtomRegistry,
   input: {

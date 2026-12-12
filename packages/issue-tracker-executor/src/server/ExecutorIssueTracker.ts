@@ -1,9 +1,3 @@
-/**
- * Cases kept by Executor apps, read as issues. An app qualifies by its tools, not its name: it
- * needs `cases.list`, `cases.get` and `desks.list`. `cases.create`, `cases.update`,
- * `cases.setState`, `cases.comment` and `cases.candidates` are optional and each gates its own
- * action. A scope is one desk of one app, written `<app slug>/<desk key>`.
- */
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,7 +7,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import {
   IssueEventKind,
-  IssueTrackerKind,
+  EXECUTOR_HOST,
+  EXECUTOR_TRACKER,
+  executorDeskScope,
+  parseExecutorDeskScope,
   type IssueActor,
   type IssueCapabilities,
   type IssueState,
@@ -28,18 +25,17 @@ import {
 
 import { ExecutorMcp, type ExecutorMcpError } from "./ExecutorMcp.ts";
 
-export const KIND = IssueTrackerKind.make("executor");
+export const KIND = EXECUTOR_TRACKER;
 
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: KIND,
   displayName: "Executor",
-  host: "executor",
+  host: EXECUTOR_HOST,
   scopeNoun: "desk",
   credential: { label: "Executor sign-in", helpUrl: null },
   keyless: true,
 };
 
-/** What an app may offer. The detail's permissions say which of the writes this app has. */
 const CAPABILITIES: IssueCapabilities = {
   create: true,
   edit: true,
@@ -72,7 +68,6 @@ interface CaseApp {
   readonly tools: ReadonlySet<ToolName>;
 }
 
-// Discovery costs a search over every Executor tool, about two seconds, and apps change rarely.
 const APPS_TTL_MS = 5 * 60_000;
 const CASES_LIST_PATH = /^tools(?:\.([A-Za-z_$][\w$]*)|\["([^"]+)"\])\.cases\.list$/u;
 
@@ -303,7 +298,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
         ),
       );
 
-    /** Every app with the case tools, found by searching for the one tool they all have. */
     const discover = Effect.fn("ExecutorIssueTracker.discover")(function* (operation: string) {
       const found = yield* callExecutor(
         operation,
@@ -374,12 +368,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       scope: string,
       refresh = false,
     ) {
-      const slash = scope.indexOf("/");
-      const slug = slash < 0 ? scope : scope.slice(0, slash);
-      const desk = slash < 0 ? "" : scope.slice(slash + 1);
+      const parsed = parseExecutorDeskScope(scope);
+      if (!parsed) return yield* failure(operation, "failed", "Pick an Executor desk in Settings.");
+      const { app: slug, desk } = parsed;
       const { apps, origin } = yield* caseApps(operation, refresh);
       const app = apps.find((candidate) => candidate.slug === slug);
-      if (app === undefined || desk === "") {
+      if (app === undefined) {
         return yield* failure(
           operation,
           "failed",
@@ -417,7 +411,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
             );
           }
           if (!answer.ok) {
-            // The app changed under the cached tool list; the next call reads it again.
             if (Predicate.isObject(answer.error) && answer.error["kind"] === "UnknownTool") {
               known = undefined;
             }
@@ -484,7 +477,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
                     ? []
                     : [
                         {
-                          key: `${app.slug}/${key}`,
+                          key: executorDeskScope(app.slug, key),
                           name: apps.length === 1 ? name : `${name} (${app.name})`,
                         },
                       ];

@@ -5,6 +5,9 @@ import { issueTrackerBindings } from "@t3tools/client-runtime/state/issue-tracke
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
+  EXECUTOR_HOST,
+  EXECUTOR_TRACKER,
+  executorDeskScope,
   issueTrackerBindingScopes,
   type EnvironmentId,
   type McpAppPagesApp,
@@ -107,16 +110,12 @@ interface PlanaSidebarTarget {
   readonly environmentId: EnvironmentId;
   readonly app: PropertyApp;
   readonly sidebarApps: ReadonlyArray<McpAppPagesApp>;
-  /** Every app of the pages server, hidden ones included, for the Manage apps switches. */
   readonly apps: ReadonlyArray<McpAppPagesApp>;
   readonly hidden: ReadonlyArray<string>;
   readonly server: string;
   readonly deskProjects: ReadonlyMap<string, ScopedProjectRef | null> | null;
 }
 
-/**
- * The Plana sidebar takes over when a property app is visible.
- */
 export function usePlanaSidebar(): PlanaSidebarTarget | null {
   const environmentId = useAtomValue(globalEnvironmentIdAtom);
   const pages = useEnvironmentQuery(
@@ -141,7 +140,7 @@ export function usePlanaSidebar(): PlanaSidebarTarget | null {
   for (const project of projects) {
     if (project.environmentId !== environmentId) continue;
     const binding = bindings[project.id];
-    if (binding?.tracker !== "executor") continue;
+    if (binding?.tracker !== EXECUTOR_TRACKER) continue;
     for (const scope of new Set(issueTrackerBindingScopes(binding))) {
       const exact = binding.scope === scope;
       if (!exact && primary.has(scope)) continue;
@@ -192,12 +191,16 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       link.key.scope.startsWith(prefix),
   )?.link;
   const links = thread.issues?.filter(
-    (link) => link.tracker === "executor" && link.scope.startsWith(prefix),
+    (link) =>
+      link.tracker === EXECUTOR_TRACKER &&
+      link.host === EXECUTOR_HOST &&
+      link.scope.startsWith(prefix),
   );
   const project = links?.length === 1 ? links[0] : draft && { ...draft, ...draft.key };
   if (!project) return { title: null };
   const current = decodeProjectCases(projects.data).find(
-    (item) => item.key === project.key && prefix + item.desk === project.scope,
+    (item) =>
+      item.key === project.key && executorDeskScope(target.app.id, item.desk) === project.scope,
   );
   return { title: `${project.displayKey} ${current?.title ?? project.title}` };
 }
@@ -491,7 +494,6 @@ function ProjectRow(props: {
   );
 }
 
-/** Asked for only once opened, so the root view costs one list call. */
 function ClosedProjects(props: {
   readonly target: PlanaSidebarTarget;
   readonly onOpen: (project: ProjectCase) => void;
@@ -871,7 +873,6 @@ function ProjectView(props: {
   );
   const properties = project?.properties ?? [];
 
-  // Signed on every click: a URL from `files.list` expires after 15 minutes.
   const openFile = (file: ProjectFileRow) => {
     // Web pre-opens a blank tab during the click so popup blockers allow navigation after await;
     // Electron denies blank popups and forwards only real https URLs to the system browser.
@@ -1060,7 +1061,6 @@ function ProjectView(props: {
   );
 }
 
-/** A project gone from the open list, closed or past its limit, read on its own. */
 function ClosedProjectView(props: {
   readonly desk: string;
   readonly target: PlanaSidebarTarget;
@@ -1086,7 +1086,6 @@ function ClosedProjectView(props: {
   );
 }
 
-/** Projects and properties from the customer's property app, in place of T3's thread list. */
 export function PlanaProjectSidebar(props: {
   readonly target: PlanaSidebarTarget;
   readonly onNavigate: () => void;

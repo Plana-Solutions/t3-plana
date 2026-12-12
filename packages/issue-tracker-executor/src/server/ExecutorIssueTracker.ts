@@ -23,7 +23,12 @@ import {
   type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
-import { ExecutorMcp, type ExecutorMcpError } from "./ExecutorMcp.ts";
+import {
+  decodeExecutorCall,
+  ExecutorMcp,
+  type ExecutorMcpError,
+  unfinishedExecutorCall,
+} from "./ExecutorMcp.ts";
 
 export const KIND = EXECUTOR_TRACKER;
 
@@ -143,23 +148,6 @@ const decodeSearch = Schema.decodeUnknownOption(
 );
 const decodeDescribe = Schema.decodeUnknownOption(
   Schema.Struct({ items: Schema.Array(Schema.Struct({ path: Schema.String })) }),
-);
-/** Executor's `call` answer: how the run went, then how the one tool in it went. */
-const decodeCall = Schema.decodeUnknownOption(
-  Schema.Struct({
-    status: Schema.String,
-    execution: Schema.optional(
-      Schema.Struct({
-        value: Schema.optional(
-          Schema.Struct({
-            ok: Schema.Boolean,
-            value: Schema.optional(Schema.Unknown),
-            error: Schema.optional(Schema.Unknown),
-          }),
-        ),
-      }),
-    ),
-  }),
 );
 const isEventKind = Schema.is(IssueEventKind);
 
@@ -397,17 +385,13 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
         operation,
         "call",
         { calls: { path: app.prefix + tool, input } },
-        decodeCall,
+        decodeExecutorCall,
       ).pipe(
         Effect.flatMap((run) => {
           const answer = run.execution?.value;
           if (run.status !== "completed" || answer === undefined) {
             return Effect.fail(
-              failure(
-                operation,
-                "failed",
-                `Executor did not finish ${tool} (${run.status}). If it waits for approval, allow the tool in Executor.`,
-              ),
+              failure(operation, "failed", unfinishedExecutorCall(tool, run.status)),
             );
           }
           if (!answer.ok) {

@@ -38,3 +38,24 @@ export class ExecutorMcp extends Context.Service<
     ) => Effect.Effect<unknown, ExecutorMcpError>;
   }
 >()("@t3tools/issue-tracker-executor/server/ExecutorMcp") {}
+
+/** Executor's `call` answer for one call: how the run went, then how the tool went. */
+export const decodeExecutorCall = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.String,
+    execution: Schema.optional(
+      Schema.Struct({
+        value: Schema.optional(
+          Schema.Struct({
+            ok: Schema.Boolean,
+            value: Schema.optional(Schema.Unknown),
+            error: Schema.optional(Schema.Unknown),
+          }),
+        ),
+      }),
+    ),
+  }),
+);
+
+export const unfinishedExecutorCall = (tool: string, status: string) =>
+  `Executor did not finish ${tool} (${status}). If it waits for approval, allow the tool in Executor.`;

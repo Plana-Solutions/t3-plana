@@ -13,6 +13,10 @@ import {
   type McpServerConfig,
   type ResolvedMcpServer,
 } from "@t3tools/contracts";
+import {
+  decodeExecutorCall,
+  unfinishedExecutorCall,
+} from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { mcpAppToolResourceUri } from "@t3tools/shared/mcpApp";
 import * as Clock from "effect/Clock";
@@ -279,24 +283,6 @@ const gatewayPathOf = (appId: string, name: string) => {
     : undefined;
 };
 
-/** Executor's `call` answer for one call: how the run went, then how the tool went. */
-const decodeGatewayAnswer = Schema.decodeUnknownOption(
-  Schema.Struct({
-    status: Schema.String,
-    execution: Schema.optional(
-      Schema.Struct({
-        value: Schema.optional(
-          Schema.Struct({
-            ok: Schema.Boolean,
-            value: Schema.optional(Schema.Unknown),
-            error: Schema.optional(Schema.Unknown),
-          }),
-        ),
-      }),
-    ),
-  }),
-);
-
 const gatewayRefusal = (text: string): ProviderAdapter.ProviderAdapterV2McpCallToolResult => ({
   content: [{ type: "text", text }],
   isError: true,
@@ -308,12 +294,10 @@ const fromGateway = (
   result: McpSchema.CallToolResult,
 ): ProviderAdapter.ProviderAdapterV2McpCallToolResult => {
   if (result.isError === true) return toCallResult(result);
-  const answer = Option.getOrUndefined(decodeGatewayAnswer(result.structuredContent));
+  const answer = Option.getOrUndefined(decodeExecutorCall(result.structuredContent));
   const run = answer?.execution?.value;
   if (answer === undefined || answer.status !== "completed" || run === undefined) {
-    return gatewayRefusal(
-      `Executor did not finish ${name} (${answer?.status ?? "unreadable"}). If it waits for approval, allow the tool in Executor.`,
-    );
+    return gatewayRefusal(unfinishedExecutorCall(name, answer?.status ?? "unreadable"));
   }
   if (!run.ok) {
     const message = Predicate.isObject(run.error) ? run.error["message"] : undefined;

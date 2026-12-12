@@ -39,6 +39,20 @@ let relayDown = false;
 const settings: PlanaAuth.PlanaAuthSettings = {
   baseURL: AUTH_URL,
   audience: AUDIENCE,
+  setup: {
+    stage: "dev",
+    files: () => true,
+    executor: () => true,
+    email: true,
+    provisioning: async () => ({
+      step: "ready",
+      generation: 1,
+      blocked: null,
+      verifiedAt: 1,
+      storage: null,
+      executor: null,
+    }),
+  },
   sendEmail: (email) => Effect.sync(() => void sentEmails.push(email)),
   sendAccountEvent: (event) =>
     relayDown
@@ -208,11 +222,24 @@ const provision = Effect.fn("test.provision")(function* (
   name = slug,
 ) {
   const response = yield* callAuth(
-    "/api/plana-auth/plana/provision-customer",
-    provisionRequest({ slug, name, adminEmail, inviterEmail: "noreply@plana.test", apply: true }),
+    "/api/plana-auth/plana/customer-setup",
+    provisionRequest({ stage: "dev", slug, name, apply: true }),
   );
   assert.equal(response.status, 200);
-  return ((yield* readJson(response)) as { organizationId: string }).organizationId;
+  const { organizationId } = (yield* readJson(response)) as { organizationId: string };
+  const invited = yield* callAuth(
+    "/api/plana-auth/plana/customer-setup",
+    provisionRequest({
+      stage: "dev",
+      slug,
+      name,
+      organizationId,
+      apply: true,
+      invitation: { action: "invite", adminEmail, inviterEmail: "noreply@plana.test" },
+    }),
+  );
+  assert.equal(invited.status, 200);
+  return organizationId;
 });
 
 const userIdOf = Effect.fn("test.userIdOf")(function* (email: string) {
@@ -575,49 +602,38 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
 
   it.effect("provisions only for the setup token, and a dry run writes nothing", () =>
     Effect.gen(function* () {
-      const body = {
-        slug: "dryrun",
-        name: "Dry Run",
+      const body = { stage: "dev", slug: "dryrun", name: "dryrun", apply: true };
+      const setup = (extra: Record<string, unknown>, token?: string) =>
+        callAuth(
+          "/api/plana-auth/plana/customer-setup",
+          provisionRequest({ ...body, ...extra }, token),
+        );
+      assert.equal((yield* setup({}, "wrong-token")).status, 404);
+      assert.equal((yield* setup({ stage: "prod" })).status, 409);
+      const dry = yield* setup({ apply: false });
+      assert.equal(dry.status, 200);
+      assert.deepInclude(yield* readJson(dry), {
+        organizationId: null,
+        created: false,
+        invited: false,
+      });
+      const organizationId = yield* provision("dryrun", "owner@dryrun.test");
+      const invitation = {
+        action: "resend",
         adminEmail: "owner@dryrun.test",
         inviterEmail: "noreply@plana.test",
       };
-      const provisionAs = (apply: boolean, token?: string) =>
-        callAuth(
-          "/api/plana-auth/plana/provision-customer",
-          provisionRequest({ ...body, apply }, token),
-        );
-
-      assert.equal((yield* provisionAs(true, "wrong-token")).status, 404);
-      const dry = yield* provisionAs(false);
-      assert.equal(dry.status, 200);
-      assert.deepEqual(yield* readJson(dry), {
-        organizationId: null,
-        created: true,
-        invited: false,
-      });
-      assert.isUndefined(sentEmails.find((entry) => entry.to === "owner@dryrun.test"));
-
-      const orgId = yield* provision("dryrun", "owner@dryrun.test");
-      assert.deepEqual(yield* readJson(yield* provisionAs(true)), {
-        organizationId: orgId,
-        created: false,
-        invited: true,
-      });
-      // A second run (after a failed email, say) keeps the first admin as owner.
-      const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
-      const context = yield* Effect.promise(() => raw.$context);
-      const ownerId = yield* userIdOf("owner@dryrun.test");
-      const membership = yield* Effect.promise(() =>
-        context.adapter.findOne<{ role: string }>({
-          model: "member",
-          where: [{ field: "userId", value: ownerId }],
-        }),
+      assert.equal((yield* setup({ organizationId: "wrong", invitation })).status, 409);
+      assert.equal(
+        (yield* setup({
+          organizationId,
+          invitation: { ...invitation, adminEmail: "other@dryrun.test" },
+        })).status,
+        409,
       );
-      assert.equal(membership?.role, "owner");
       yield* acceptInvitation("owner@dryrun.test");
-      assert.deepEqual(yield* readJson(yield* provisionAs(true)), {
-        organizationId: orgId,
-        created: false,
+      assert.deepInclude(yield* readJson(yield* setup({ organizationId, invitation })), {
+        owner: "active",
         invited: false,
       });
     }),
@@ -625,16 +641,30 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
 
   it.effect("keeps a pending owner as owner when an admin invites them again", () =>
     Effect.gen(function* () {
-      yield* provision("keepowner", "owner@keepowner.test");
-      yield* provision("keepowner", "admin@keepowner.test");
+      const organizationId = yield* provision("keepowner", "owner@keepowner.test");
+      const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
+      const context = yield* Effect.promise(() => raw.$context);
+      yield* Effect.promise(() =>
+        inviteMember(
+          context,
+          {
+            sendEmail: settings.sendEmail,
+            setPasswordLink: (token) => PlanaAuth.setPasswordLink(AUTH_URL, token),
+          },
+          {
+            organizationId,
+            email: "admin@keepowner.test",
+            role: "admin",
+            inviter: { name: "Plana", email: "noreply@plana.test" },
+          },
+        ),
+      );
       const admin = yield* acceptInvitation("admin@keepowner.test");
       const resent = yield* inviteMemberAs(admin.cookie, {
         email: "owner@keepowner.test",
         role: "member",
       });
       assert.equal(resent.status, 200);
-      const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
-      const context = yield* Effect.promise(() => raw.$context);
       const ownerId = yield* userIdOf("owner@keepowner.test");
       const membership = yield* Effect.promise(() =>
         context.adapter.findOne<{ role: string }>({

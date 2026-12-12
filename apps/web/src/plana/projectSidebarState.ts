@@ -217,6 +217,8 @@ const sidebarViews = Atom.family((scope: string) =>
 export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
   sidebarViews(`${environmentId}:${appId}`);
 
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
+
 export const planaCatalog = Atom.make((get) => {
   const environmentId = get(globalEnvironmentIdAtom);
   if (environmentId === null) {
@@ -235,7 +237,7 @@ export const planaCatalog = Atom.make((get) => {
     )
       return null;
     const reconnecting =
-      result._tag === "Failure" && Cause.squash(result.cause) instanceof ConnectionTransientError;
+      result._tag === "Failure" && isConnectionTransientError(Cause.squash(result.cause));
     return {
       environmentId,
       app: null,

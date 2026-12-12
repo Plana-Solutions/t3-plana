@@ -137,9 +137,9 @@ const newestFirst = (left: EnvironmentThreadShell, right: EnvironmentThreadShell
 export function looseChats(
   shells: ReadonlyArray<EnvironmentThreadShell>,
   environmentId: EnvironmentThreadShell["environmentId"],
-  appId: string,
+  appId: string | null,
 ): ReadonlyArray<EnvironmentThreadShell> {
-  const appPrefix = `${appId}/`;
+  const appPrefix = appId === null ? "" : `${appId}/`;
   return shells
     .filter(
       (shell) =>

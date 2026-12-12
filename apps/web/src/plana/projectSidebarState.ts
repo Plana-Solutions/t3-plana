@@ -1,3 +1,5 @@
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   createEnvironmentRpcCommand,
@@ -15,11 +17,14 @@ import {
   type EnvironmentId,
   type InitialThreadIssue,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
+import { environmentCatalog } from "../connection/catalog";
+import { STARTING_LOOK } from "./startingLook";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
@@ -214,11 +219,29 @@ export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
 
 export const planaCatalog = Atom.make((get) => {
   const environmentId = get(globalEnvironmentIdAtom);
-  if (environmentId === null) return null;
+  if (environmentId === null) {
+    if (!STARTING_LOOK) return null;
+    const [only, other] = enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom));
+    return only && !other ? { environmentId: only, app: null, loading: true } : null;
+  }
   get(mcpAppPages.pagesChangedListener(environmentId));
   const settings = get(serverEnvironment.settingsValueAtom(environmentId));
   const result = get(mcpAppPages.pages({ environmentId, input: {} }));
-  if (result._tag !== "Success" || result.value._tag !== "ready") return null;
+  if (result._tag !== "Success" || result.value._tag !== "ready") {
+    if (
+      !STARTING_LOOK ||
+      (settings && settings.mcpAppPages.server !== "executor") ||
+      (result._tag === "Success" && result.value._tag === "off")
+    )
+      return null;
+    const reconnecting =
+      result._tag === "Failure" && Cause.squash(result.cause) instanceof ConnectionTransientError;
+    return {
+      environmentId,
+      app: null,
+      loading: AsyncResult.isInitial(result) || result.waiting || reconnecting,
+    };
+  }
   const pages = result.value;
   const hidden = settings?.mcpAppPages.hidden ?? [];
   const shown = pages.apps.filter((app) => !hidden.includes(app.id));

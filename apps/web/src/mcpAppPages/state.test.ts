@@ -306,7 +306,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     registry.dispose();
   });
 
-  it("re-lists pages on a catalog change without refreshing or staling open pages", async () => {
+  it("keeps open pages current without refreshing them on a catalog change", async () => {
     const executeOpenPage = vi.fn(() =>
       Promise.resolve(AsyncResult.success(makeOpenResult("linear.issues", "att-linear-v1"))),
     );

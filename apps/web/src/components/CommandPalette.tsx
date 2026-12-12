@@ -3022,11 +3022,12 @@ function OpenCommandPaletteDialog(props: {
       (command === "chat.new" ||
         command === "chat.newLocal" ||
         command === "chat.newWithoutProject");
+    const shortcut = plana && isNewThread ? "chat.new" : command;
     const matchingItem =
       isJump || isNewThread
         ? displayedGroups
             .flatMap((group) => group.items)
-            .find((item) => item.shortcutCommand === command)
+            .find((item) => item.shortcutCommand === shortcut)
         : undefined;
     if (isJump || matchingItem) {
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();

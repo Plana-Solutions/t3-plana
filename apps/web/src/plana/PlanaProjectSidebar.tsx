@@ -53,7 +53,8 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { ManageAppsButton } from "../mcpAppPages/McpAppPagesSidebarGroup";
+import { Skeleton } from "../components/ui/skeleton";
+import { ManageAppsButton, McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
@@ -110,15 +111,21 @@ interface PlanaSidebarTarget {
   readonly deskProjects: ReadonlyMap<string, ScopedProjectRef | null> | null;
 }
 
-export function usePlanaSidebar(): PlanaSidebarTarget | null {
+interface PendingCatalog {
+  readonly environmentId: EnvironmentId;
+  readonly app: null;
+  readonly loading: boolean;
+}
+
+export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   const catalog = useAtomValue(planaCatalog);
   const projects = useProjects();
   const connections = useEnvironmentQuery(
-    catalog
+    catalog?.app
       ? issueTrackerEnvironment.connections({ environmentId: catalog.environmentId, input: {} })
       : null,
   );
-  if (!catalog) return null;
+  if (!catalog?.app) return catalog;
   const { environmentId, pages, hidden, shown, app } = catalog;
   const bindings = issueTrackerBindings(connections.data);
   const deskProjects = new Map<string, ScopedProjectRef | null>();
@@ -155,10 +162,10 @@ export function usePlanaSidebar(): PlanaSidebarTarget | null {
 }
 
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
-  const target = usePlanaSidebar();
+  const target = useAtomValue(planaCatalog);
   const pending = useAtomValue(caseLinks.pending);
   const projects = useEnvironmentQuery(
-    target && thread?.environmentId === target.environmentId
+    target?.app && thread?.environmentId === target.environmentId
       ? appTool(
           target.environmentId,
           target.app.showCaseTool,
@@ -168,7 +175,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       : null,
   );
   if (!target || !thread || target.environmentId !== thread.environmentId) return null;
-  const prefix = target.app.id + "/";
+  const prefix = target.app ? target.app.id + "/" : "";
   const draft = pending.find(
     ({ link }) =>
       link.threadRef.environmentId === thread.environmentId &&
@@ -184,10 +191,12 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   );
   const project = links?.length === 1 ? links[0] : draft && { ...draft, ...draft.key };
   if (!project) return { title: null };
-  const current = decodeProjectCases(projects.data).find(
-    (item) =>
-      item.key === project.key && executorDeskScope(target.app.id, item.desk) === project.scope,
-  );
+  const app = target.app;
+  const current =
+    app &&
+    decodeProjectCases(projects.data).find(
+      (item) => item.key === project.key && executorDeskScope(app.id, item.desk) === project.scope,
+    );
   return { title: `${project.displayKey} ${current?.title ?? project.title}` };
 }
 
@@ -656,6 +665,60 @@ function NewProjectDialog(props: {
   );
 }
 
+function LooseChats(props: {
+  readonly environmentId: EnvironmentId;
+  readonly appId: string | null;
+  readonly onNavigate: () => void;
+}) {
+  const { environmentId, appId } = props;
+  const gt = useGT();
+  const [chatLimit, setChatLimit] = useState(LOOSE_CHAT_LIMIT);
+  const chats = looseChats(useQuietThreadShells(), environmentId, appId);
+  return (
+    <SidebarGroup>
+      <SectionLabel>
+        <T>Chats</T>
+      </SectionLabel>
+      <SidebarMenu>
+        {chats.slice(0, chatLimit).map((chat) => (
+          <ChatRow
+            key={chat.id}
+            environmentId={environmentId}
+            threadId={chat.id}
+            title={chat.title}
+            onNavigate={props.onNavigate}
+          />
+        ))}
+        {chats.length > chatLimit ? (
+          <ActionRow
+            icon={<ChevronDownIcon className="size-4" />}
+            label={gt`Show more`}
+            onClick={() => setChatLimit(chatLimit + LOOSE_CHAT_LIMIT)}
+          />
+        ) : null}
+        {chats.length === 0 ? (
+          <EmptyRow>
+            <T>No chats outside a project.</T>
+          </EmptyRow>
+        ) : null}
+      </SidebarMenu>
+    </SidebarGroup>
+  );
+}
+
+function LoadingRows() {
+  return (
+    <div aria-hidden="true" className="space-y-0.5">
+      {["w-3/5", "w-4/5", "w-1/2"].map((width) => (
+        <div key={width} className={`flex h-8 items-center gap-2 px-2 ${width}`}>
+          <Skeleton className="size-4" />
+          <Skeleton shape="pill" className="h-2.5 flex-1" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function RootView(props: {
   readonly target: PlanaSidebarTarget;
   readonly cases: ReadonlyArray<ProjectCase>;
@@ -670,8 +733,6 @@ function RootView(props: {
   const [creating, setCreating] = useState(false);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
-  const [chatLimit, setChatLimit] = useState(LOOSE_CHAT_LIMIT);
-  const chats = looseChats(useQuietThreadShells(), environmentId, app.id);
   const [showClosed, setShowClosed] = useState(false);
 
   const openProject = (project: ProjectCase) => {
@@ -710,6 +771,7 @@ function RootView(props: {
         >
           <T>Projects</T>
         </SectionLabel>
+        {props.casesLoading && props.cases.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
           {props.cases.map((project) => (
             <ProjectRow
@@ -743,6 +805,7 @@ function RootView(props: {
         <SectionLabel>
           <T>Properties</T>
         </SectionLabel>
+        {properties.loading && properties.items.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
           {properties.items.map((property) => (
             <PropertyRow
@@ -761,34 +824,7 @@ function RootView(props: {
         </SidebarMenu>
       </SidebarGroup>
       <AppsSection target={target} onNavigate={props.onNavigate} />
-      <SidebarGroup>
-        <SectionLabel>
-          <T>Chats</T>
-        </SectionLabel>
-        <SidebarMenu>
-          {chats.slice(0, chatLimit).map((chat) => (
-            <ChatRow
-              key={chat.id}
-              environmentId={environmentId}
-              threadId={chat.id}
-              title={chat.title}
-              onNavigate={props.onNavigate}
-            />
-          ))}
-          {chats.length > chatLimit ? (
-            <ActionRow
-              icon={<ChevronDownIcon className="size-4" />}
-              label={gt`Show more`}
-              onClick={() => setChatLimit(chatLimit + LOOSE_CHAT_LIMIT)}
-            />
-          ) : null}
-          {chats.length === 0 ? (
-            <EmptyRow>
-              <T>No chats outside a project.</T>
-            </EmptyRow>
-          ) : null}
-        </SidebarMenu>
-      </SidebarGroup>
+      <LooseChats environmentId={environmentId} appId={app.id} onNavigate={props.onNavigate} />
     </>
   );
 }
@@ -1063,6 +1099,43 @@ function ClosedProjectView(props: {
 }
 
 export function PlanaProjectSidebar(props: {
+  readonly target: PlanaSidebarTarget | PendingCatalog;
+  readonly onNavigate: () => void;
+}): ReactNode {
+  const { target, onNavigate } = props;
+  if (target.app !== null) return <ProjectSidebar target={target} onNavigate={onNavigate} />;
+  return (
+    <>
+      {target.loading ? (
+        <div role="status" className="flex flex-col gap-2">
+          <SidebarGroup>
+            <SectionLabel>
+              <T>Projects</T>
+            </SectionLabel>
+            <LoadingRows />
+          </SidebarGroup>
+          <SidebarGroup>
+            <SectionLabel>
+              <T>Properties</T>
+            </SectionLabel>
+            <LoadingRows />
+          </SidebarGroup>
+          <SidebarGroup>
+            <SectionLabel>
+              <T>Apps</T>
+            </SectionLabel>
+            <LoadingRows />
+          </SidebarGroup>
+        </div>
+      ) : (
+        <McpAppPagesSidebarGroup onNavigate={onNavigate} />
+      )}
+      <LooseChats environmentId={target.environmentId} appId={null} onNavigate={onNavigate} />
+    </>
+  );
+}
+
+function ProjectSidebar(props: {
   readonly target: PlanaSidebarTarget;
   readonly onNavigate: () => void;
 }): ReactNode {

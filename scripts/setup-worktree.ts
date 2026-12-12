@@ -7,7 +7,6 @@ const ENV_FILES = [".env", NodePath.join("infra", "relay", ".env")];
 
 const worktree = NodePath.dirname(import.meta.dirname);
 
-// T3 runs setup in the background, so agents can start before it ends.
 // `setup-running` holds this PID until setup ends with `setup-done` or
 // `setup-failed`, so agents wait instead of racing it with their own `vp i`.
 const markerDir = NodePath.join(worktree, ".t3");
@@ -32,11 +31,11 @@ process.on("exit", (code) => {
 // install output closes. Any child the shell leaves behind holds that output
 // open, so no marker appears while `vp i` can still write node_modules.
 let cancelSignal: NodeJS.Signals | undefined;
-let activeInstall: NodeChildProcess.ChildProcess | undefined;
+let activeChild: NodeChildProcess.ChildProcess | undefined;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
     cancelSignal = signal;
-    if (activeInstall) activeInstall.kill(signal);
+    if (activeChild) activeChild.kill(signal === "SIGHUP" ? "SIGTERM" : signal);
     else process.exit(1);
   });
 }
@@ -54,7 +53,7 @@ const install = NodeChildProcess.spawn("vp i --frozen-lockfile -- --yes", {
   shell: true,
   stdio: ["ignore", "pipe", "pipe"],
 });
-activeInstall = install;
+activeChild = install;
 let installOutput = "";
 for (const [source, target] of [
   [install.stdout, process.stdout],
@@ -67,7 +66,7 @@ for (const [source, target] of [
   });
 }
 const installStatus = await new Promise<number | null>((resolve) => install.on("close", resolve));
-activeInstall = undefined;
+activeChild = undefined;
 if (installStatus !== 0 || cancelSignal) {
   failureDetail = cancelSignal
     ? `Cancelled by ${cancelSignal}.`
@@ -113,4 +112,18 @@ for (const file of ENV_FILES) {
   if (existing && !existing.isSymbolicLink()) continue;
   if (existing) NodeFS.rmSync(target);
   NodeFS.symlinkSync(source, target);
+}
+
+const seedExecutor = NodeChildProcess.spawn(process.execPath, ["scripts/executor-seed.ts"], {
+  cwd: worktree,
+  stdio: ["inherit", "ignore", "inherit"],
+});
+activeChild = seedExecutor;
+const executorStatus = await new Promise<number | null>((resolve) =>
+  seedExecutor.on("close", resolve),
+);
+activeChild = undefined;
+if (executorStatus !== 0 || cancelSignal) {
+  failureDetail = cancelSignal ? `Cancelled by ${cancelSignal}.` : "Executor setup failed.";
+  process.exit(executorStatus || 1);
 }

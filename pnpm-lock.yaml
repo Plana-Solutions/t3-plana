@@ -240,6 +240,9 @@ catalogs:
     electron-webauthn:
       specifier: 1.3.1
       version: 1.3.1
+    executor:
+      specifier: 2.0.0-beta.83
+      version: 2.0.0-beta.83
     jose:
       specifier: 6.2.2
       version: 6.2.2
@@ -3006,6 +3009,9 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+      executor:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.83
       playwright-core:
         specifier: 1.64.1
         version: 1.64.1
@@ -11335,6 +11341,11 @@ packages:
   execa@5.1.1:
     resolution: {integrity: sha512-8uSpZZocAZRBAPIEINJj3Lo9HyGitllczc27Eh5YYojjMFMn8yHMDMaUHE2Jqfq05D/wucwI4JGURyXt1vchyg==}
     engines: {node: '>=10'}
+
+  executor@2.0.0-beta.83:
+    resolution: {integrity: sha512-ca02JXsbKaWSrWqCbMk5ILnR2yU6vKeWM86ogeGZWZIzZf1ZbCypmMVKiyVNT8MjlWXAITpiOVPK717pUUfx2g==}
+    engines: {node: '>=14.18.0'}
+    hasBin: true
 
   expect-type@1.4.0:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
@@ -23748,6 +23759,8 @@ snapshots:
       onetime: 5.1.2
       signal-exit: 3.0.7
       strip-final-newline: 2.0.0
+
+  executor@2.0.0-beta.83: {}
 
   expect-type@1.4.0: {}
 

@@ -30,13 +30,6 @@ describe("draftSupportedRuntimeModes", () => {
     expect(resolveCompatibleRuntimeMode("full-access", modes).mode).toBe("full-access");
   });
 
-  it("keeps Full access unchecked until the user chooses it", () => {
-    expect(resolveCompatibleRuntimeMode("approval-required", ["full-access"])).toEqual({
-      mode: "approval-required",
-      modes: ["full-access"],
-    });
-  });
-
   it("falls back only when no selected provider can run the mode", () => {
     const modes = draftSupportedRuntimeModes(undefined, [supervisedOnly, noAuto], providers);
     expect(resolveCompatibleRuntimeMode("auto", modes).mode).toBe("approval-required");

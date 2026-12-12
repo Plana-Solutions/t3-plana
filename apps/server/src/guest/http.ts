@@ -1,5 +1,7 @@
 import {
   GUEST_ATTACHMENT_ROUTE,
+  GUEST_BAD_REQUEST,
+  guestAccessStatus,
   isOrganizationShare,
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
@@ -59,23 +61,12 @@ const errorResponse = (error: GuestShareAccessError) =>
   HttpServerResponse.json(
     { reason: error.reason, message: error.message },
     {
-      status:
-        error.reason === "invalid" || error.reason === "inactive" || error.reason === "unavailable"
-          ? 403
-          : error.reason === "empty" ||
-              error.reason === "too_many_files" ||
-              error.reason === "too_large" ||
-              error.reason === "unsupported_file"
-            ? 400
-            : 409,
+      status: guestAccessStatus(error.reason),
       headers: NO_STORE,
     },
   );
 
-const badRequest = HttpServerResponse.json(
-  { reason: "invalid", message: "The request was not valid." },
-  { status: 400, headers: NO_STORE },
-);
+const badRequest = HttpServerResponse.json(GUEST_BAD_REQUEST, { status: 400, headers: NO_STORE });
 
 const sessionFor = (request: HttpServerRequest.HttpServerRequest, shareId: string | null) =>
   shareId === null

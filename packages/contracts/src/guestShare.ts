@@ -50,6 +50,21 @@ export const GuestAccessReason = Schema.Literals([
   "files_busy",
 ]);
 
+export const GUEST_BAD_REQUEST = {
+  reason: "invalid",
+  message: "The request was not valid.",
+} as const;
+
+export const guestAccessStatus = (reason: typeof GuestAccessReason.Type) =>
+  reason === "invalid" || reason === "inactive" || reason === "unavailable"
+    ? 403
+    : reason === "empty" ||
+        reason === "too_many_files" ||
+        reason === "too_large" ||
+        reason === "unsupported_file"
+      ? 400
+      : 409;
+
 export const GUEST_ACCESS_MESSAGES = {
   ...GUEST_FAILURE,
   invalid: "This guest link is not valid.",

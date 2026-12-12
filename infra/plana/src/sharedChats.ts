@@ -2,6 +2,8 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   EnvironmentId,
   GUEST_ACCESS_MESSAGES,
+  GUEST_BAD_REQUEST,
+  guestAccessStatus,
   GuestAccessReason,
   PLANA_SHARED_CHATS,
   PlanaChatRecipients,
@@ -191,7 +193,10 @@ export const sharedChats = (config: {
     );
     if (!upstream || (upstream.status >= 300 && upstream.status < 400))
       return HttpServerResponse.empty({ status: 503, headers: noStore });
-    if (route === "messages" && (upstream.status === 400 || upstream.status === 409)) {
+    if (
+      route === "messages" &&
+      (upstream.status === 400 || upstream.status === 403 || upstream.status === 409)
+    ) {
       // Only the reason crosses the sandbox boundary. The dashboard owns the text and headers.
       const error = yield* upstream.stream.pipe(
         Stream.decodeText(),
@@ -208,8 +213,11 @@ export const sharedChats = (config: {
       );
       if (Option.isSome(error)) {
         const { reason } = error.value;
+        const malformed = upstream.status === 400 && reason === GUEST_BAD_REQUEST.reason;
+        if (!malformed && guestAccessStatus(reason) !== upstream.status)
+          return HttpServerResponse.empty({ status: upstream.status, headers: noStore });
         return HttpServerResponse.jsonUnsafe(
-          { reason, message: GUEST_ACCESS_MESSAGES[reason] },
+          malformed ? GUEST_BAD_REQUEST : { reason, message: GUEST_ACCESS_MESSAGES[reason] },
           {
             status: upstream.status,
             headers: {

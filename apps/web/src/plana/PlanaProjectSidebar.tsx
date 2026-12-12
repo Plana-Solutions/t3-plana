@@ -73,6 +73,7 @@ import { issueEnvironment } from "../state/issues";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
+import { FolderImport } from "./FolderImport";
 import {
   caseDisplayKey,
   caseIssueKey,
@@ -435,6 +436,7 @@ function AppsSection(props: {
             ))}
           </Fragment>
         ))}
+        {canOpenPages && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
       </SidebarMenu>
     </SidebarGroup>
   );
@@ -1103,7 +1105,12 @@ function ProjectView(props: {
                 onClick={() => openFile(file)}
               >
                 <FileIcon className="size-4" />
-                <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="sr-only">
+                    {file.name.slice(0, file.name.lastIndexOf("/") + 1)}
+                  </span>
+                  {file.name.slice(file.name.lastIndexOf("/") + 1)}
+                </span>
                 <span className="shrink-0 text-muted-foreground text-xs">
                   {file.source === "outputs"
                     ? gt({ context: "file tag: made by the agent" })`Agent`

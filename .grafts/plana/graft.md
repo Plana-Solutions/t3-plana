@@ -224,7 +224,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 - **A sandbox can only request files for its own organization.** The policy Worker verifies
   current membership for signed policy reads and file grants. It selects the company's R2 bucket
   from the signed organization ID and denies grants for unmapped organizations. Only output
-  prefixes receive write access.
+  prefixes receive write access. Browser imports require an owner or admin role in both the
+  signed session and current membership. They create new source objects without replacing originals.
   `infra/plana/src/service.test.ts`, `infra/plana/src/projectFiles.test.ts`.
 - **A sandbox is born linked, with a grant instead of an approval.** The sandbox is the
   account's own, so the relay's ensure (in the queue and in the app alike) issues a single-use,

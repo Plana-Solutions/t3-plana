@@ -8705,6 +8705,27 @@
       "v": "v"
     }
   ],
+  "cc6da158de92bd5f": [
+    "파일 ",
+    ["added"],
+    "개를 업로드하고 기존 파일 ",
+    ["skipped"],
+    "개를 건너뛰었습니다."
+  ],
+  "0f705520c86b7816": "각각 100MB 이하인 숨김 처리되지 않은 파일이 있는 폴더를 선택하세요.",
+  "e4cdb23798a61462": "크기 초과(100MB 초과) 또는 잘못된 경로로 인해 건너뜀",
+  "2932d299f18de6af": "파일 저장소가 연결되지 않았습니다.",
+  "efe494823426a7f9": "다시 로그인",
+  "ca71e4b273db06da": "소유자와 관리자만 폴더를 업로드할 수 있습니다.",
+  "efe833e6f67afbf4": "업로드 중…",
+  "30a4172d9773c4ff": "폴더 업로드",
+  "dea7a8285b4d189b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "의 모든 구성원이 이 파일을 읽을 수 있습니다. 기존 파일은 건너뜁니다."
+  ],
   "d8845dd7a67b22d2": "Not connected.",
   "f8ea31b057ce7ef8": [
     "Connected to ",
@@ -8807,12 +8828,12 @@
   "ce9a4284583ec40b": "새 프로젝트",
   "12d42d168d61430a": "프로젝트를 만들 수 없습니다.",
   "baaf07d893736ec8": "만들기",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
-  "8c832a04815bdfdd": "Chats",
-  "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "불러오는 중…",
   "958b7d1b19df19af": "파일을 불러올 수 없습니다.",
@@ -17040,7 +17061,6 @@
   "e395a22746810e5d": "이 OpenRouter 로그인이 만료되었습니다. 다시 로그인하세요.",
   "f4abbd30baa9742f": "OpenRouter가 이 코드를 받아들이지 않았습니다. 다시 로그인하세요.",
   "3b93e2367d454a12": "OpenRouter 코드",
-  "efe494823426a7f9": "다시 로그인",
   "fa06965dfd9ea0d0": "OpenRouter로 로그인",
   "afbadb4e8f9cf280": "OpenRouter에서 로그인을 마친 후 여기로 돌아오세요.",
   "394673f8222519ae": "또는 API 키 붙여넣기",

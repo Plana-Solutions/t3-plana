@@ -212,7 +212,7 @@ const isAdminRole = (role: string | undefined) =>
   role?.split(",").some((part) => part.trim() === "owner" || part.trim() === "admin") === true;
 
 /** The signed-in user's organization when they administer it, and its policy service connection. */
-function useAdminOrganization(apiUrl: string) {
+export function useAdminOrganization(apiUrl: string) {
   const activeOrganization = authClient.useActiveOrganization();
   const activeMember = authClient.useActiveMember();
   const organization: AdminOrganization | null =

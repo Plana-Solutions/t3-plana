@@ -248,6 +248,21 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
         provideRuntime,
         Effect.catch(failedFor(environmentId, "link_failed")),
       );
+      // The first server had to answer before connect could persist the relay credential.
+      // Boot again with that credential so startup-only organization limits take effect.
+      if (
+        provisioning.env?.T3CODE_RELAY_POLICY === "1" &&
+        !provisioning.env.T3CODE_POLICY_URL?.trim()
+      ) {
+        yield* sandbox
+          .restartSandbox()
+          .pipe(
+            Effect.catchTags({ Conflict: () => Effect.void }),
+            Effect.andThen(client.waitUntilRunning(sandbox.sandboxId)),
+            provideRuntime,
+            Effect.catch(failedFor(environmentId, "restart_failed")),
+          );
+      }
       return { status: "starting" as const, environmentId };
     }),
 

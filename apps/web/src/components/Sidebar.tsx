@@ -273,7 +273,7 @@ import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { PlanaProjectSidebar, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
+import { PlanaDrafts, PlanaProjectSidebar, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1553,9 +1553,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
   const { draftIds, routeDraftComposer } = useSidebarDrafts(
-    scopedProjectKeys,
+    plana ? null : scopedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
+    plana?.environmentId,
   );
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.
@@ -3276,6 +3277,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  const draftBlockProps = {
+    draftIds,
+    routeDraftComposer,
+    terminalLabels: draftTerminalLabels,
+    jumpLabelByDraftId: draftJumpLabelById,
+    projectByKey,
+    projectIconFallbacksByKey,
+    projectDisplayNameByKey,
+    routeDraftId: routeDraftIdForRows,
+    layout: rowLayout,
+    onNavigateToDraft: navigateToDraft,
+    onDraftContextMenu: handleDraftContextMenu,
+  };
+
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
@@ -3566,6 +3581,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        {plana && !isSearchingThreads && draftIds.length > 0 ? (
+          <PlanaDrafts {...draftBlockProps} />
+        ) : null}
         {plana === null ? (
           <McpAppPagesSidebarGroup
             onNavigate={() => {
@@ -3851,20 +3869,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
-                      <SidebarDraftBlock
-                        key="draft-sessions"
-                        draftIds={draftIds}
-                        routeDraftComposer={routeDraftComposer}
-                        terminalLabels={draftTerminalLabels}
-                        jumpLabelByDraftId={draftJumpLabelById}
-                        projectByKey={projectByKey}
-                        projectIconFallbacksByKey={projectIconFallbacksByKey}
-                        projectDisplayNameByKey={projectDisplayNameByKey}
-                        routeDraftId={routeDraftIdForRows}
-                        layout={rowLayout}
-                        onNavigateToDraft={navigateToDraft}
-                        onDraftContextMenu={handleDraftContextMenu}
-                      />,
+                      <SidebarDraftBlock key="draft-sessions" {...draftBlockProps} />,
                     ];
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {

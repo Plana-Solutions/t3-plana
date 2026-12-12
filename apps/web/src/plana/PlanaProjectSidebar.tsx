@@ -29,7 +29,7 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useState, type ComponentProps, type ReactNode } from "react";
 
 import {
   Dialog,
@@ -49,6 +49,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../components/ui/sidebar";
+import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -1096,6 +1097,29 @@ function ClosedProjectView(props: {
       project={found.items.find((item) => item.desk === props.desk && item.key === props.caseKey)}
       onNavigate={props.onNavigate}
     />
+  );
+}
+
+export function PlanaDrafts(props: ComponentProps<typeof SidebarDraftBlock>) {
+  const pending = useAtomValue(caseLinks.pending);
+  const gt = useGT();
+  return (
+    <SidebarGroup>
+      <ul>
+        <SidebarDraftBlock
+          {...props}
+          draftLabel={(session) => {
+            const project = pending.find(
+              ({ link }) =>
+                link.threadRef.environmentId === session.environmentId &&
+                link.threadRef.threadId === session.threadId &&
+                link.projectId === session.projectId,
+            )?.link;
+            return project ? `${project.displayKey} ${project.title}` : gt`No project`;
+          }}
+        />
+      </ul>
+    </SidebarGroup>
   );
 }
 

@@ -1,6 +1,5 @@
 // @effect-diagnostics globalTimers:off -- WebSocket callbacks own the handshake and RPC deadlines.
 import * as Schema from "effect/Schema";
-import { WebSocket } from "undici";
 export type RecordValue = Record<string, unknown>;
 export function record(value: unknown): RecordValue {
   return typeof value === "object" && value !== null && !Array.isArray(value)

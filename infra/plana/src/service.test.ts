@@ -539,7 +539,13 @@ const projectFilesToken = signProjectFilesToken(projectFilesTokenKey, {
 
 const makeProjectFilesClient = Effect.fn(function* (
   resolveUserOrgRole?: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
-  {uploaded,resolve}: {uploaded?: string[], resolve?: NonNullable<PolicyHttp.PolicyHttpAuthConfig["projectFiles"]>["resolve"]} = {},
+  {
+    uploaded,
+    resolve,
+  }: {
+    uploaded?: string[];
+    resolve?: NonNullable<PolicyHttp.PolicyHttpAuthConfig["projectFiles"]>["resolve"];
+  } = {},
 ) {
   const { layer } = makeTestLayer();
   const { handler } = yield* Effect.acquireRelease(
@@ -598,7 +604,7 @@ it.effect(
     Effect.gen(function* () {
       const uploaded: string[] = [];
       let role: OrgRole | null = "owner";
-      const request = yield* makeProjectFilesClient(() => Effect.sync(() => role), {uploaded});
+      const request = yield* makeProjectFilesClient(() => Effect.sync(() => role), { uploaded });
       const put = (path: string, token = "admin", org = "acme", bytes = 0) =>
         request(`/v1/orgs/${org}/files?path=${encodeURIComponent(path)}`, `Bearer ${token}`, bytes);
       const path = "A\u030A/plan.pdf";
@@ -1054,13 +1060,13 @@ it.effect("only resolves a private file parent after verifying current membershi
         };
       });
     const path = "/v1/project-files/outputs/r2-credentials";
-    const missing = yield* makeProjectFilesClient(undefined, {resolve});
+    const missing = yield* makeProjectFilesClient(undefined, { resolve });
     assert.equal((yield* missing(path, token)).status, 403);
     let member = false;
     const get = yield* makeProjectFilesClient(
       ({ orgId, userId }) =>
         Effect.succeed(member && orgId === "new-org" && userId === "user_new" ? "member" : null),
-      {resolve},
+      { resolve },
     );
     assert.equal((yield* get(path, token)).status, 403);
     assert.deepEqual(requests, []);

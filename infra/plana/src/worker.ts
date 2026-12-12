@@ -23,7 +23,7 @@ import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import { companyFileBuckets } from "./projectFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
-import { readParent } from "./provisioning/parent.ts";
+import { readParent, uploadOriginal } from "./provisioning/parent.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
@@ -297,32 +297,35 @@ export const layer = PolicyApi.make(
         writers.set(orgId, yield* Cloudflare.R2.WriteBucket(bucket));
         buckets.set(orgId, yield* bindCredentials(bucket));
       }
+      const resolve = Effect.fn("PolicyWorker.resolveParent")(function* (orgId: string) {
+        if (!parentToken) return undefined;
+        const current = yield* runtimeFor(orgId);
+        return current ? yield* readParent(current, parentToken) : undefined;
+      });
       projectFilesConfig = {
         tokenKey: filesKey.value,
         buckets,
-        resolve: Effect.fn("PolicyWorker.resolveParent")(function* (orgId) {
-          if (!parentToken) return undefined;
-          const current = yield* runtimeFor(orgId);
-          return current ? yield* readParent(current, parentToken) : undefined;
-        }),
-        upload: (orgId, key, body) => {
+        resolve,
+        upload: Effect.fn("PolicyWorker.upload")(function* (orgId, key, body) {
+          const contentType = key.toLowerCase().endsWith(".pdf")
+            ? "application/pdf"
+            : "application/octet-stream";
           const writer = writers.get(orgId);
-          if (!writer) return Effect.succeed(404);
-          return writer
+          if (!writer) {
+            const parent = yield* resolve(orgId);
+            return parent ? yield* uploadOriginal(parent, key, body, contentType) : 503;
+          }
+          return yield* writer
             .put(key, body, {
               onlyIf: new Headers({ "If-None-Match": "*" }),
-              httpMetadata: {
-                contentType: key.toLowerCase().endsWith(".pdf")
-                  ? "application/pdf"
-                  : "application/octet-stream",
-              },
+              httpMetadata: { contentType },
             })
             .pipe(
               Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
               Effect.map((result) => (result === null ? 409 : 201)),
               Effect.orElseSucceed(() => 502),
             );
-        },
+        }),
       };
     }
 

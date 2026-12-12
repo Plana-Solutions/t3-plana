@@ -70,6 +70,7 @@ import {
 } from "../state/entities";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { issueEnvironment } from "../state/issues";
+import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import {
@@ -680,8 +681,20 @@ function LooseChats(props: {
 }) {
   const { environmentId, appId } = props;
   const gt = useGT();
-  const [chatLimit, setChatLimit] = useState(LOOSE_CHAT_LIMIT);
-  const chats = looseChats(useQuietThreadShells(), environmentId, appId);
+  const [requested, setRequested] = useState<number | null>(null);
+  const chatLimit = requested ?? LOOSE_CHAT_LIMIT;
+  const shells = useQuietThreadShells();
+  const chats = looseChats(shells, environmentId, appId);
+  const shelf = useOlderSettledShelf({
+    scopes: [{ environmentId, projectIds: null }],
+    expanded: requested !== null,
+    visibleCount: chatLimit,
+  });
+  useOlderSettledShelfGrowth(shelf, chats);
+  const hasMore =
+    chats.length > chatLimit ||
+    (shelf.environments.get(environmentId)?.pages.frontier != null &&
+      shelf.unloadedCount(shells) > 0);
   return (
     <SidebarGroup>
       <SectionLabel>
@@ -697,14 +710,23 @@ function LooseChats(props: {
             onNavigate={props.onNavigate}
           />
         ))}
-        {chats.length > chatLimit ? (
+        {hasMore || shelf.loading || shelf.failed ? (
           <ActionRow
             icon={<ChevronDownIcon className="size-4" />}
-            label={gt`Show more`}
-            onClick={() => setChatLimit(chatLimit + LOOSE_CHAT_LIMIT)}
+            disabled={shelf.loading}
+            label={
+              shelf.loading
+                ? gt`Loading`
+                : shelf.failed
+                  ? gt`Could not load older threads. Retry`
+                  : gt`Show more`
+            }
+            onClick={() => {
+              if (shelf.failed) shelf.retry();
+              else setRequested(Math.min(chatLimit, chats.length) + LOOSE_CHAT_LIMIT);
+            }}
           />
-        ) : null}
-        {chats.length === 0 ? (
+        ) : chats.length === 0 ? (
           <EmptyRow>
             <T>No chats outside a project.</T>
           </EmptyRow>
@@ -832,7 +854,12 @@ function RootView(props: {
         </SidebarMenu>
       </SidebarGroup>
       <AppsSection target={target} onNavigate={props.onNavigate} />
-      <LooseChats environmentId={environmentId} appId={app.id} onNavigate={props.onNavigate} />
+      <LooseChats
+        key={environmentId}
+        environmentId={environmentId}
+        appId={app.id}
+        onNavigate={props.onNavigate}
+      />
     </>
   );
 }
@@ -1181,7 +1208,12 @@ export function PlanaProjectSidebar(props: {
           onNavigate={onNavigate}
         />
       )}
-      <LooseChats environmentId={target.environmentId} appId={null} onNavigate={onNavigate} />
+      <LooseChats
+        key={target.environmentId}
+        environmentId={target.environmentId}
+        appId={null}
+        onNavigate={onNavigate}
+      />
     </>
   );
 }

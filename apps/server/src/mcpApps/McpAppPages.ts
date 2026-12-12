@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   McpAppRequestError,
   mcpServerVariableRecord,
+  type McpAppListPagesInput,
   type McpAppOpenPageInput,
   type McpAppPageOpened,
   type McpAppPageRow,
@@ -79,7 +80,7 @@ export class McpAppPages extends Context.Service<
   McpAppPages,
   {
     /** One `tools/list` snapshot plus each visible app's `list_items`. Never fails. */
-    readonly list: Effect.Effect<McpAppPagesState>;
+    readonly list: (input?: McpAppListPagesInput) => Effect.Effect<McpAppPagesState>;
     /**
      * Calls the page's tool and snapshots its document. A tool result with `isError` is returned,
      * so the app can show it.
@@ -591,16 +592,21 @@ const make = Effect.gen(function* () {
     return tools;
   });
 
+  const cachedTools = Effect.fn("McpAppPages.cachedTools")(function* (connection: LiveConnection) {
+    const now = yield* Clock.currentTimeMillis;
+    return connection.toolsFetchedAt !== undefined &&
+      now - connection.toolsFetchedAt < TOOLS_CACHE_TTL_MS
+      ? connection.tools
+      : undefined;
+  });
+
   /** The listed tool, refreshing on open, when stale, or when the snapshot lacks it. */
   const findTool = (server: PagesServer, name: string, fresh = false) =>
     withConnection(server, (connection) =>
       Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const stale =
-          connection.toolsFetchedAt === undefined ||
-          now - connection.toolsFetchedAt >= TOOLS_CACHE_TTL_MS;
-        const cached = !stale ? connection.tools?.find((tool) => tool.name === name) : undefined;
-        if (!fresh && cached !== undefined) return { tool: cached, tools: connection.tools! };
+        const snapshot = fresh ? undefined : yield* cachedTools(connection);
+        const cached = snapshot?.find((tool) => tool.name === name);
+        if (snapshot && cached) return { tool: cached, tools: snapshot };
         const tools = yield* listTools(connection);
         return { tool: tools.find((tool) => tool.name === name), tools };
       }),
@@ -611,20 +617,14 @@ const make = Effect.gen(function* () {
       connection.client.callTool({ tool, arguments: args }, { timeout: REQUEST_TIMEOUT }),
     );
 
-  /** Each shown app's `list_items` answer; an app whose rows fail just has none. */
   const rowsOf = Effect.fn("McpAppPages.rows")(function* (
     server: PagesServer,
-    tools: ReadonlyArray<McpSchema.Tool>,
+    rowTools: ReadonlyArray<McpSchema.Tool>,
   ) {
     const entries = yield* Effect.forEach(
-      [
-        ...new Set(
-          tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
-        ),
-      ].filter((appId) => !server.hidden.has(appId)),
-      (appId): Effect.Effect<ReadonlyArray<readonly [string, unknown]>> => {
-        const tool = tools.find((candidate) => candidate.name === rowsToolOf(appId));
-        if (tool === undefined) return Effect.succeed([]);
+      rowTools,
+      (tool): Effect.Effect<ReadonlyArray<readonly [string, unknown]>> => {
+        const appId = appIdOf(tool.name);
         // One app that never answers must not hold up the whole list.
         return withConnection(server, (connection) =>
           connection.client.callTool({ tool, arguments: {} }, { timeout: REQUEST_TIMEOUT }),
@@ -644,19 +644,42 @@ const make = Effect.gen(function* () {
     return new Map<string, unknown>(entries.flat());
   });
 
-  const list: McpAppPages["Service"]["list"] = Effect.gen(function* () {
+  const list: McpAppPages["Service"]["list"] = Effect.fn("McpAppPages.list")(function* (
+    input: McpAppListPagesInput = {},
+  ) {
     const server = yield* currentServer;
     if (server === undefined) return { _tag: "off" } as const;
-    return yield* withConnection(server, listTools).pipe(
-      Effect.flatMap((tools) =>
-        rowsOf(server, tools).pipe(
+    const requested = input.rowApps && new Set(input.rowApps);
+    return yield* withConnection(server, (connection) =>
+      requested?.size
+        ? cachedTools(connection).pipe(
+            Effect.flatMap((tools) => (tools ? Effect.succeed(tools) : listTools(connection))),
+          )
+        : listTools(connection),
+    ).pipe(
+      Effect.flatMap((tools) => {
+        const pageApps = new Set(
+          tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
+        );
+        const rowTools = [...pageApps].flatMap((id) => {
+          if (server.hidden.has(id)) return [];
+          const tool = tools.find((candidate) => candidate.name === rowsToolOf(id));
+          return tool ? [tool] : [];
+        });
+        const selected = requested
+          ? rowTools.filter((tool) => requested.has(appIdOf(tool.name)))
+          : rowTools;
+        return rowsOf(server, selected).pipe(
           Effect.map((rowsByApp): McpAppPagesState => ({
             _tag: "ready",
             server: server.name,
             apps: pagesFromTools({ tools, rowsByApp, hidden: server.hidden }),
+            ...(requested?.size === 0
+              ? { rowApps: rowTools.map((tool) => appIdOf(tool.name)) }
+              : {}),
           })),
-        ),
-      ),
+        );
+      }),
       Effect.catch((error): Effect.Effect<McpAppPagesState> =>
         Effect.succeed({
           _tag: error.reason === "unauthorized" ? "denied" : "unreachable",
@@ -669,7 +692,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-  }).pipe(Effect.withSpan("McpAppPages.list"));
+  });
 
   /** The page's server and tool, refusing what pages may not open. */
   const resolvePage = Effect.fn("McpAppPages.resolvePage")(function* (

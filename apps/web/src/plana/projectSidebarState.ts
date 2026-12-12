@@ -228,7 +228,8 @@ export const planaCatalog = Atom.make((get) => {
   }
   get(mcpAppPages.pagesChangedListener(environmentId));
   const settings = get(serverEnvironment.settingsValueAtom(environmentId));
-  const result = get(mcpAppPages.pages({ environmentId, input: {} }));
+  const hosted = STARTING_LOOK !== null && settings?.mcpAppPages.server === "executor";
+  const result = get(mcpAppPages.pages({ environmentId, input: hosted ? { rowApps: [] } : {} }));
   if (result._tag !== "Success" || result.value._tag !== "ready") {
     if (
       !STARTING_LOOK ||
@@ -241,14 +242,29 @@ export const planaCatalog = Atom.make((get) => {
     return {
       environmentId,
       app: null,
+      catalogOnly: hosted,
       loading: AsyncResult.isInitial(result) || result.waiting || reconnecting,
     };
   }
   const pages = result.value;
   const hidden = settings?.mcpAppPages.hidden ?? [];
-  const shown = pages.apps.filter((app) => !hidden.includes(app.id));
-  const app = findPropertyApp(shown);
-  return app ? { environmentId, pages, hidden, shown, app } : null;
+  const visible = pages.apps.filter((app) => !hidden.includes(app.id));
+  const app = findPropertyApp(visible);
+  if (!app) return null;
+  // The property app has dedicated project and property lists. Only add-ons need generic rows.
+  const rowApps = pages.rowApps?.filter((id) => id !== app.id && !hidden.includes(id));
+  if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app };
+  const rows = get(mcpAppPages.pages({ environmentId, input: { rowApps } }));
+  const detail = AsyncResult.getOrElse(rows, () => null);
+  const shown =
+    detail?._tag === "ready" && detail.server === pages.server
+      ? visible.map((entry) =>
+          rowApps.includes(entry.id)
+            ? { ...entry, rows: detail.apps.find((other) => other.id === entry.id)?.rows ?? [] }
+            : entry,
+        )
+      : visible;
+  return { environmentId, pages, hidden, shown, app };
 }).pipe(Atom.withLabel("plana:catalog"));
 
 export const planaChatEnvironment = Atom.map(

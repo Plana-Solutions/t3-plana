@@ -140,6 +140,7 @@ export function ManageAppsButton(props: {
 }
 
 function AppPagesGroup(props: {
+  readonly catalogOnly?: boolean;
   readonly environmentId: EnvironmentId;
   readonly onNavigate: () => void;
 }): ReactNode {
@@ -147,7 +148,9 @@ function AppPagesGroup(props: {
   const matchRoute = useMatchRoute();
   const openRow = useSearch({ strict: false }).row ?? null;
   useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
-  const query = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
+  const query = useEnvironmentQuery(
+    mcpAppPages.pages({ environmentId, input: props.catalogOnly ? { rowApps: [] } : {} }),
+  );
   const state = query.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
@@ -290,9 +293,10 @@ function AppPagesGroup(props: {
 }
 
 /** App pages of the primary environment, or of the connected one in the hosted app. */
-export function McpAppPagesSidebarGroup(props: { readonly onNavigate: () => void }): ReactNode {
+export function McpAppPagesSidebarGroup(props: {
+  readonly catalogOnly?: boolean;
+  readonly onNavigate: () => void;
+}): ReactNode {
   const environmentId = useAtomValue(globalEnvironmentIdAtom);
-  return environmentId === null ? null : (
-    <AppPagesGroup environmentId={environmentId} onNavigate={props.onNavigate} />
-  );
+  return environmentId === null ? null : <AppPagesGroup environmentId={environmentId} {...props} />;
 }

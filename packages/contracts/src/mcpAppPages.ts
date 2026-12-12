@@ -45,13 +45,21 @@ export type McpAppPagesApp = typeof McpAppPagesApp.Type;
 /** Failures are states, so a denial is a cached answer and nothing retries on its own. */
 export const McpAppPagesState = Schema.Union([
   Schema.TaggedStruct("off", {}),
-  Schema.TaggedStruct("ready", { server: McpServerName, apps: Schema.Array(McpAppPagesApp) }),
+  Schema.TaggedStruct("ready", {
+    server: McpServerName,
+    apps: Schema.Array(McpAppPagesApp),
+    /** Visible apps offering list_items, returned for a catalog-only request. */
+    rowApps: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  }),
   Schema.TaggedStruct("denied", { server: McpServerName, detail: Schema.String }),
   Schema.TaggedStruct("unreachable", { server: McpServerName, detail: Schema.String }),
 ]);
 export type McpAppPagesState = typeof McpAppPagesState.Type;
 
-export const McpAppListPagesInput = Schema.Struct({});
+export const McpAppListPagesInput = Schema.Struct({
+  /** Omit to load all visible apps' rows. An empty list requests only the catalog. */
+  rowApps: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
 export type McpAppListPagesInput = typeof McpAppListPagesInput.Type;
 
 export const McpAppOpenPageInput = Schema.Struct({

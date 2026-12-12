@@ -67,7 +67,7 @@ const projectOnly = (
 
 const projectToolOf = (fake: ReturnType<typeof makeFakeExecutor>, hidden: Array<string> = []) =>
   Effect.gen(function* () {
-    const state = yield* (yield* McpAppPages.McpAppPages).list;
+    const state = yield* (yield* McpAppPages.McpAppPages).list();
     assert.strictEqual(state._tag, "ready");
     return state._tag === "ready" ? state.apps.map((app) => [app.id, app.projectTool]) : [];
   }).pipe(withToken, Effect.provide(pagesLayer(fake, { hidden })));
@@ -95,7 +95,7 @@ describe("McpAppPages", () => {
     };
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      const state = yield* pages.list;
+      const state = yield* pages.list();
       assert.strictEqual(state._tag, "ready");
       const apps = state._tag === "ready" ? state.apps : [];
       // Of two candidates the sorted first wins, whatever order the server lists them in.
@@ -123,7 +123,7 @@ describe("McpAppPages", () => {
   it.effect("lists a page that only takes a project as its app's one page", () =>
     Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      const state = yield* pages.list;
+      const state = yield* pages.list();
       assert.deepStrictEqual(plain(state._tag === "ready" ? state.apps : []), [
         {
           id: "cases",
@@ -228,7 +228,7 @@ describe("McpAppPages", () => {
     const itemsUri = pageUri("items", "ui://items/list.html");
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      const state = yield* pages.list;
+      const state = yield* pages.list();
       assert.deepStrictEqual(state, {
         _tag: "ready",
         server: "executor",
@@ -309,7 +309,7 @@ describe("McpAppPages", () => {
     const fake = makeFakeExecutor({ apps: [items], stream: true });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      const state = yield* pages.list;
+      const state = yield* pages.list();
       assert.strictEqual(state._tag, "ready");
       assert.deepStrictEqual(state._tag === "ready" ? state.apps.map((app) => app.id) : [], [
         "items",
@@ -326,7 +326,7 @@ describe("McpAppPages", () => {
     const fake = makeFakeExecutor({ apps: [items], status: 401 });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      const state = yield* pages.list;
+      const state = yield* pages.list();
       assert.strictEqual(state._tag, "denied");
       assert.strictEqual(fake.requests.length, 1);
       assert.strictEqual(
@@ -348,11 +348,11 @@ describe("McpAppPages", () => {
       fake.requests.slice(from).some((r) => r.authorization?.includes("signed-in-token"));
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      yield* pages.list;
+      yield* pages.list();
       assert.isTrue(carriesToken(0));
       const signedOut = fake.requests.length;
       token = undefined;
-      yield* pages.list;
+      yield* pages.list();
       assert.isAbove(fake.requests.length, signedOut);
       assert.isFalse(carriesToken(signedOut));
     }).pipe(withToken, Effect.provide(pagesLayer(fake).pipe(Layer.provide(oauth))));
@@ -409,7 +409,7 @@ describe("McpAppPages", () => {
     const fake = makeFakeExecutor({ apps: [items] });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      yield* pages.list;
+      yield* pages.list();
       fake.expireSessions();
       const source = yield* pages.source("items.show_items");
       yield* source.callTool("items.show_item", { id: "1" });
@@ -505,7 +505,7 @@ describe("McpAppPages", () => {
       assert.strictEqual(yield* reason(open("items.show_items")), "app-hidden");
       assert.strictEqual(yield* reason(pages.source("items.show_items")), "app-hidden");
       assert.isFalse(yield* pages.documentAllowed(first.document.attachmentId));
-      const hidden = yield* pages.list;
+      const hidden = yield* pages.list();
       // Hidden apps stay listed so they can be shown again, without rows.
       assert.deepStrictEqual(
         hidden._tag === "ready" ? hidden.apps.map((app) => [app.id, app.rows]) : [],
@@ -516,7 +516,7 @@ describe("McpAppPages", () => {
       );
 
       yield* settings.updateSettings({ mcpAppPages: { hidden: [], server: "" } });
-      assert.deepStrictEqual(yield* pages.list, { _tag: "off" });
+      assert.deepStrictEqual(yield* pages.list(), { _tag: "off" });
       assert.strictEqual(yield* reason(open("items.show_items")), "pages-off");
       assert.isFalse(yield* pages.documentAllowed(first.document.attachmentId));
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
@@ -528,7 +528,7 @@ describe("McpAppPages", () => {
       const scope = yield* Scope.make();
       const context = yield* Layer.buildWithScope(pagesLayer(fake), scope).pipe(withToken);
       const pages = Context.get(context, McpAppPages.McpAppPages);
-      yield* pages.list.pipe(withToken);
+      yield* pages.list().pipe(withToken);
       assert.deepStrictEqual(fake.closedSessions, []);
       yield* Scope.close(scope, Exit.void);
       assert.deepStrictEqual(fake.closedSessions, ["session-1"]);
@@ -543,7 +543,7 @@ describe("McpAppPages", () => {
     });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      yield* pages.list;
+      yield* pages.list();
       assert.isAbove(fake.requests.length, 0);
       for (const request of fake.requests) {
         const authKeys = Object.keys(request.headers).filter(
@@ -635,7 +635,7 @@ describe("McpAppPages", () => {
     const fake = makeFakeExecutor({ apps: [items] });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      yield* pages.list;
+      yield* pages.list();
       const before = yield* pages.source("items.show_items");
       yield* before.callTool("items.show_item", { id: "1" });
 

@@ -18,6 +18,7 @@ import { isElectron } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { STARTING_LOOK } from "../plana/startingLook";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import {
@@ -120,9 +121,15 @@ export function McpAppPageView(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const gt = useGT();
   useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
-  const pagesQuery = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
-  const state = pagesQuery.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const hosted = STARTING_LOOK !== null && settings?.mcpAppPages.server === "executor";
+  const pagesQuery = useEnvironmentQuery(
+    mcpAppPages.pages({
+      environmentId,
+      input: hosted ? { rowApps: rowId === null ? [] : [pageAppId(pageTool)] } : {},
+    }),
+  );
+  const state = pagesQuery.data;
   const connection = settings === null ? null : mcpAppPagesConnectionKey(settings);
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const found = findPage(state, pageTool);

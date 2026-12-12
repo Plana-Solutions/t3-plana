@@ -112,6 +112,7 @@ interface PlanaSidebarTarget {
 }
 
 interface PendingCatalog {
+  readonly catalogOnly?: boolean;
   readonly environmentId: EnvironmentId;
   readonly app: null;
   readonly loading: boolean;
@@ -1128,7 +1129,10 @@ export function PlanaProjectSidebar(props: {
           </SidebarGroup>
         </div>
       ) : (
-        <McpAppPagesSidebarGroup onNavigate={onNavigate} />
+        <McpAppPagesSidebarGroup
+          catalogOnly={target.catalogOnly === true}
+          onNavigate={onNavigate}
+        />
       )}
       <LooseChats environmentId={target.environmentId} appId={null} onNavigate={onNavigate} />
     </>

@@ -225,17 +225,19 @@ export const layer = PolicyApi.make(
         ),
       );
     const backupTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
-    const backupConfig: PolicyHttp.PolicyHttpBackupConfig | undefined = Option.isSome(
-      backupTokenKey,
-    )
-      ? {
-          tokenKey: backupTokenKey.value,
-          getParentCredentials: (yield* Cloudflare.R2.S3Credentials(
-            yield* Cloudflare.R2.Bucket.ref("PlanaSandboxBackups", { stack: "PlanaSandboxWake" }),
-            { access: "read-write" },
-          )).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
-        }
-      : undefined;
+    // Both buckets live in PlanaSandboxWake; one HMAC key signs both sandbox tokens.
+    const r2Config = Effect.fn("PolicyWorker.r2Config")(function* (bucket: string) {
+      if (Option.isNone(backupTokenKey)) return undefined;
+      return {
+        tokenKey: backupTokenKey.value,
+        getParentCredentials: (yield* Cloudflare.R2.S3Credentials(
+          yield* Cloudflare.R2.Bucket.ref(bucket, { stack: "PlanaSandboxWake" }),
+          { access: "read-write" },
+        )).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+      } satisfies PolicyHttp.PolicyHttpR2Config;
+    });
+    const backupConfig = yield* r2Config("PlanaSandboxBackups");
+    const projectFilesConfig = yield* r2Config("PlanaProjectFiles");
 
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
     const aiGatewayBindings = enabledAiGatewayProviders.includes("anthropic")
@@ -331,6 +333,7 @@ export const layer = PolicyApi.make(
       orgTokens,
       overlayReadPolicy,
       backup: backupConfig,
+      projectFiles: projectFilesConfig,
     }).pipe(
       Layer.provide(appLayer),
       HttpRouter.toHttpEffect,

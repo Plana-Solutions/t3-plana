@@ -83,9 +83,15 @@ export const SandboxBootPhase = Schema.Union([
 ]);
 export type SandboxBootPhase = typeof SandboxBootPhase.Type;
 
+/** A Plana project's name in its org, e.g. `helgafjall`: its folder under `orgs/<orgId>/projects/`. */
+export const ProjectSlug = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,36}[a-z0-9]$/),
+).pipe(Schema.brand("ProjectSlug"));
+export type ProjectSlug = typeof ProjectSlug.Type;
+
 /**
- * AWS container-credentials payload plus R2 bucket/endpoint/prefix returned by `SandboxBackupApi`
- * and consumed by `t3 sandbox-boot` / Litestream.
+ * AWS container-credentials payload plus R2 bucket/endpoint/prefix, consumed by `t3 sandbox-boot`,
+ * Litestream and any S3 client mounting a sandbox's project files.
  */
 export const SandboxBackupCredentials = Schema.Struct({
   AccessKeyId: TrimmedNonEmptyString,

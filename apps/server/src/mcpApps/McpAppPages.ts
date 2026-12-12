@@ -741,7 +741,11 @@ const make = Effect.gen(function* () {
     if (document === undefined) return yield* fail("unsupported-content");
     return {
       document,
-      toolCall: { tool: page.tool, arguments: input.arguments, result: toCallResult(result) },
+      toolCall: {
+        tool: encodeTool(page.tool),
+        arguments: input.arguments,
+        result: toCallResult(result),
+      },
     };
   });
 

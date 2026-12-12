@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import type { McpAppRequestError } from "@t3tools/contracts";
+import { McpAppPageOpened, type McpAppRequestError } from "@t3tools/contracts";
 import { readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -30,6 +31,7 @@ import * as McpAppPages from "./McpAppPages.ts";
 
 /** As the result reaches a client: plain JSON. */
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+const encodeOpenedPage = Schema.encodeEffect(Schema.toCodecJson(McpAppPageOpened));
 
 const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
   effect.pipe(
@@ -444,13 +446,15 @@ describe("McpAppPages", () => {
         );
 
       const first = yield* open("items.show_item", { id: "1" });
-      const { tool, ...call } = first.toolCall;
-      expect(tool).toMatchObject({ name: "items.show_item" });
-      assert.deepStrictEqual(plain(call), {
-        arguments: { id: "1" },
-        result: {
-          content: [{ type: "text", text: '{"items":[{"id":"1","text":"milk"}]}' }],
-          structuredContent: { items: [{ id: "1", text: "milk" }] },
+      const encoded = yield* encodeOpenedPage(first);
+      expect(encoded).toMatchObject({
+        toolCall: {
+          tool: { name: "items.show_item" },
+          arguments: { id: "1" },
+          result: {
+            content: [{ type: "text", text: '{"items":[{"id":"1","text":"milk"}]}' }],
+            structuredContent: { items: [{ id: "1", text: "milk" }] },
+          },
         },
       });
       assert.match(

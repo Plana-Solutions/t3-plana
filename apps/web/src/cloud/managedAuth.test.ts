@@ -10,7 +10,7 @@ import {
 
 vi.mock("../auth/planaAuthClient", () => ({
   authClient: {},
-  getPlanaToken: vi.fn(),
+  getPlanaRelayToken: vi.fn(),
 }));
 
 vi.mock("../lib/runtime", () => ({

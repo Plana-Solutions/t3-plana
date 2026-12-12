@@ -21,8 +21,13 @@ const router = startAppServices();
 
 const app = <AppRoot router={router} />;
 
-// Loaded only when sign-in is configured, so cloudless local mode never downloads the auth client.
-const managedAuthModule = hasCloudPublicConfig() ? import("./cloud/managedAuth") : null;
+// Start the Better Auth session alongside the route and locale before mounting React.
+const managedAuth = hasCloudPublicConfig()
+  ? import("./cloud/managedAuth").then(({ startManagedRelayAuthentication }) => {
+      const stop = startManagedRelayAuthentication();
+      import.meta.hot?.dispose(stop);
+    })
+  : null;
 
 const initialRouteLoad = router.load();
 if (isElectron) {
@@ -35,21 +40,15 @@ if (isElectron) {
 }
 
 export const startup = Promise.all([
-  managedAuthModule?.then((module) => module.ManagedRelayAuthProvider) ?? null,
+  managedAuth,
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   initialRouteLoad.then(whenLocaleReady),
 ])
-  .then(([ManagedRelayAuthProvider]) => {
+  .then(() => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.
     if (chunkLoadState.reloadScheduled) return;
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-      <React.StrictMode>
-        {ManagedRelayAuthProvider ? (
-          <ManagedRelayAuthProvider>{app}</ManagedRelayAuthProvider>
-        ) : (
-          app
-        )}
-      </React.StrictMode>,
+      <React.StrictMode>{app}</React.StrictMode>,
     );
   })
   .catch((error: unknown) => {

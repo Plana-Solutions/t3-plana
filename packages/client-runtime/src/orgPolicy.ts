@@ -7,11 +7,11 @@ import {
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   type ManagedPolicyDocument,
-  ProviderDriverKind,
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
   isPlainRecord,
+  validateProviderPins,
   validateManagedClientSettings,
   validateManagedServerSettings,
 } from "@t3tools/shared/managedPolicySettings";
@@ -74,40 +74,6 @@ function settingsHoldCredential(settings: ServerSettings): boolean {
   );
 }
 
-const PINNED_CONFIG_FIELDS = [
-  "binaryPath",
-  "launchArgs",
-  "authMethod",
-  "gcpProject",
-  "gcpLocation",
-] as const;
-
-function providerLimitsProblem(
-  providers: NonNullable<ManagedPolicyDocument["limits"]>["providers"],
-): string | undefined {
-  if (!providers) return undefined;
-  for (const driver of providers.allowedDrivers ?? []) {
-    if (driver !== "grok" && !providerClients.get(driver)) {
-      return `"${driver}" in allowedDrivers is not a known provider`;
-    }
-  }
-  for (const [rawDriver, pin] of Object.entries(providers.instances ?? {})) {
-    if (rawDriver === "grok") continue;
-    const driver = ProviderDriverKind.make(rawDriver);
-    const client = providerClients.get(driver);
-    if (!client) return `"${driver}" in instances is not a known provider`;
-    const unsupported = PINNED_CONFIG_FIELDS.find(
-      (f) => pin[f] !== undefined && !(f in client.settingsSchema.fields),
-    );
-    if (unsupported) return `the ${client.label} provider has no ${unsupported} setting`;
-    const names = (pin.environment ?? []).map((v) => v.name.toUpperCase());
-    if (new Set(names).size !== names.length) {
-      return `instances.${driver}.environment repeats a variable`;
-    }
-  }
-  return undefined;
-}
-
 export function orgPolicyProblem(document: ManagedPolicyDocument): string | undefined {
   const server = validateManagedServerSettings(
     document.settings ?? {},
@@ -117,5 +83,9 @@ export function orgPolicyProblem(document: ManagedPolicyDocument): string | unde
   if (server._tag === "Invalid") return server.reason;
   const client = validateManagedClientSettings(document.clientSettings ?? {});
   if (client._tag === "Invalid") return client.reason;
-  return providerLimitsProblem(document.limits?.providers);
+  const providers = document.limits?.providers;
+  if (!providers) return undefined;
+  // Published policies must work on Windows as well as case-sensitive hosts.
+  const result = validateProviderPins(providers, providerClients, (name) => name.toUpperCase());
+  return result._tag === "Invalid" ? result.reason : undefined;
 }

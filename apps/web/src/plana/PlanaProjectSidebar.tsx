@@ -14,7 +14,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { Link, useMatchRoute, useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -327,33 +327,25 @@ function useAppItems<A>(
   };
 }
 
-function ChatRow({
+function ChatRows({
   environmentId,
-  threadId,
-  title,
+  chats,
   onNavigate,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ReturnType<typeof looseChats>[number]["id"];
-  readonly title: string;
+  readonly chats: ReturnType<typeof projectChats>;
   readonly onNavigate: () => void;
 }) {
-  const matchRoute = useMatchRoute();
-  const isActive =
-    matchRoute({
-      to: "/$environmentId/$threadId",
-      params: { environmentId, threadId },
-      fuzzy: false,
-    }) !== false && !matchRoute({ to: "/$environmentId/pages/$pageTool" });
-  return (
-    <SidebarMenuItem>
+  return chats.map(({ id, title }) => (
+    <SidebarMenuItem key={id}>
       <SidebarMenuButton
         size="sm"
-        isActive={isActive}
         render={
           <Link
             to="/$environmentId/$threadId"
-            params={{ environmentId, threadId }}
+            params={{ environmentId, threadId: id }}
+            activeOptions={{ exact: true, includeSearch: false }}
+            activeProps={{ "data-active": true }}
             onClick={onNavigate}
           />
         }
@@ -362,7 +354,7 @@ function ChatRow({
         <span className="min-w-0 flex-1 truncate">{title}</span>
       </SidebarMenuButton>
     </SidebarMenuItem>
-  );
+  ));
 }
 
 function PropertyRow({
@@ -463,15 +455,11 @@ function LooseChats({
       shelf.unloadedCount(shells) > 0);
   return (
     <Section title={<T>Chats</T>}>
-      {chats.slice(0, chatLimit).map((chat) => (
-        <ChatRow
-          key={chat.id}
-          environmentId={environmentId}
-          threadId={chat.id}
-          title={chat.title}
-          onNavigate={onNavigate}
-        />
-      ))}
+      <ChatRows
+        environmentId={environmentId}
+        chats={chats.slice(0, chatLimit)}
+        onNavigate={onNavigate}
+      />
       {hasMore || shelf.loading || shelf.failed
         ? actionRow(
             <ChevronDownIcon className="size-4" />,
@@ -874,15 +862,7 @@ function ProjectView({
         </SidebarMenu>
       </SidebarGroup>
       <Section title={<T>Chats</T>}>
-        {chats.map((chat) => (
-          <ChatRow
-            key={chat.id}
-            environmentId={environmentId}
-            threadId={chat.id}
-            title={chat.title}
-            onNavigate={onNavigate}
-          />
-        ))}
+        <ChatRows environmentId={environmentId} chats={chats} onNavigate={onNavigate} />
         {actionRow(<PlusIcon className="size-4" />, gt`New chat`, () => void startChat(), {
           disabled: !canOperate || !key || !target.deskProjects || deskProject === null,
         })}

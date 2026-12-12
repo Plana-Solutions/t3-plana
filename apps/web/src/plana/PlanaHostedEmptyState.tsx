@@ -4,56 +4,31 @@ import type { ReactNode } from "react";
 
 import { signOutOfPlana, usePlanaAuth } from "../auth/planaAuthClient";
 import { openSignIn } from "../auth/signInRedirect";
-import { isElectron } from "../env";
 import { Button } from "../components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "../components/ui/empty";
-import { SidebarInset } from "../components/ui/sidebar";
-import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { relayEnvironmentDiscovery, sandboxEnsure } from "../state/relay";
 import { useAtomCommand } from "../state/use-atom-command";
 
 export function PlanaHostedEmptyState({
   appName,
-  mode,
+  configured,
 }: {
   readonly appName: string;
-  readonly mode: "plana-hosted" | "plana-unconfigured";
+  readonly configured: boolean;
 }) {
+  if (configured) return <PlanaSignInContent appName={appName} />;
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-        <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-foreground md:text-muted-foreground/60">
-              {appName}
-            </span>
-          </div>
-        </WorkspacePageHeader>
-        <Empty className="flex-1">
-          {mode === "plana-hosted" ? (
-            <PlanaSignInContent appName={appName} />
-          ) : (
-            <EmptyHeader>
-              <EmptyTitle>
-                <T>Sign-in is unavailable on this address</T>
-              </EmptyTitle>
-              <EmptyDescription>
-                <T>
-                  Configure a Plana auth URL and Relay URL to test <Var>{appName}</Var> sign-in
-                  here, or open the hosted app on its production domain.
-                </T>
-              </EmptyDescription>
-            </EmptyHeader>
-          )}
-        </Empty>
-      </div>
-    </SidebarInset>
+    <EmptyHeader>
+      <EmptyTitle>
+        <T>Sign-in is unavailable on this address</T>
+      </EmptyTitle>
+      <EmptyDescription>
+        <T>
+          Configure a Plana auth URL and Relay URL to test <Var>{appName}</Var> sign-in here, or
+          open the hosted app on its production domain.
+        </T>
+      </EmptyDescription>
+    </EmptyHeader>
   );
 }
 

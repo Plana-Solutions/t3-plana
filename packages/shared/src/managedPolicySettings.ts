@@ -5,6 +5,9 @@ import {
   isRuntimeModeAbove,
   ServerSettings,
   type ManagedPolicySetting,
+  type ManagedProviderInstance,
+  type ManagedProviderLimits,
+  ProviderDriverKind,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
@@ -277,4 +280,63 @@ export function validateManagedClientSettings(
     }
   }
   return { _tag: "Valid" };
+}
+
+const PINNED_CONFIG_FIELDS = [
+  "binaryPath",
+  "launchArgs",
+  "authMethod",
+  "gcpProject",
+  "gcpLocation",
+] as const;
+export type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
+
+export const pinnedFields = (pin: ManagedProviderInstance): ReadonlyArray<PinnedConfigField> =>
+  PINNED_CONFIG_FIELDS.filter((field) => pin[field] !== undefined);
+
+export function validateProviderPins(
+  limits: ManagedProviderLimits,
+  registry: {
+    get(
+      driver: ProviderDriverKind,
+    ): { readonly label: string; readonly settingsSchema: { readonly fields: object } } | undefined;
+  },
+  variableKey: (name: string) => string,
+):
+  | {
+      readonly _tag: "Valid";
+      readonly pins: ReadonlyMap<ProviderDriverKind, ManagedProviderInstance>;
+    }
+  | { readonly _tag: "Invalid"; readonly reason: string } {
+  for (const driver of limits.allowedDrivers ?? []) {
+    if (driver !== "grok" && !registry.get(driver)) {
+      return { _tag: "Invalid", reason: `"${driver}" in allowedDrivers is not a known provider` };
+    }
+  }
+  const pins = new Map<ProviderDriverKind, ManagedProviderInstance>();
+  for (const [rawDriver, pin] of Object.entries(limits.instances ?? {})) {
+    // A policy from before the ACP driver was retired must still enforce its allowlist.
+    if (rawDriver === "grok") continue;
+    const driver = ProviderDriverKind.make(rawDriver);
+    const known = registry.get(driver);
+    if (known === undefined) {
+      return { _tag: "Invalid", reason: `"${driver}" in instances is not a known provider` };
+    }
+    const unsupported = pinnedFields(pin).find(
+      (field) => !Object.hasOwn(known.settingsSchema.fields, field),
+    );
+    if (unsupported !== undefined) {
+      return {
+        _tag: "Invalid",
+        reason: `the ${known.label} provider has no ${unsupported} setting`,
+      };
+    }
+    const names = (pin.environment ?? []).map((variable) => variableKey(variable.name));
+    if (new Set(names).size !== names.length) {
+      return { _tag: "Invalid", reason: `instances.${driver}.environment repeats a variable` };
+    }
+    pins.set(driver, pin);
+  }
+
+  return { _tag: "Valid", pins };
 }

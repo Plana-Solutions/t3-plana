@@ -5,11 +5,11 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Flag } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 import { HttpClientError } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Option from "effect/Option";
-import { Flag } from "effect/cli";
-import * as CliError from "effect/cli/CliError";
 
 import { parseManagedEndpointLocalOrigin } from "../cloud/linkChecks.ts";
 import { hasCloudPublicConfig, relayUrlConfig } from "../cloud/publicConfig.ts";
@@ -27,22 +27,19 @@ export const grantFlag = Flag.String("grant").pipe(
 
 const fail = (message: string) =>
   Effect.fail(new CliError.UserError({ cause: "grant-link", userMessage: message }));
-
-// Per-phase budgets stay within Daytona's 45 s LINK_TIMEOUT while keeping post-redemption errors distinct.
-const PROOF_TIMEOUT = Duration.seconds(10);
-const REDEEM_TIMEOUT = Duration.seconds(15);
-const APPLY_TIMEOUT = Duration.seconds(15);
-
 const linkedJson = (environmentId: string) => JSON.stringify({ status: "linked", environmentId });
 
-/** Posts a proof over a grant to the relay via the typed RelayApi client. */
+const withTimeout = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  duration: Duration.Input,
+  message: string,
+) => effect.pipe(Effect.timeoutOrElse({ duration, orElse: () => fail(message) }));
+
 export const postGrantLink = Effect.fn("cli.connect.post_grant_link")(function* (
   relayUrl: string,
   proof: string,
 ) {
-  const client = yield* HttpApiClient.make(RelayApi, {
-    baseUrl: relayUrl,
-  });
+  const client = yield* HttpApiClient.make(RelayApi, { baseUrl: relayUrl });
   return yield* client.hostEnrollment
     .linkEnvironmentWithGrant({
       payload: {
@@ -56,25 +53,17 @@ export const postGrantLink = Effect.fn("cli.connect.post_grant_link")(function* 
       withRelayClientTracing,
       Effect.catch((error) => {
         if (HttpClientError.isHttpClientError(error)) {
-          if (error.reason._tag === "StatusCodeError") {
-            return fail(`T3 Connect refused the link (HTTP ${error.reason.response.status}).`);
-          }
-          return fail("Could not reach T3 Connect. Check this machine's network connection.");
+          return error.reason._tag === "StatusCodeError"
+            ? fail(`T3 Connect refused the link (HTTP ${error.reason.response.status}).`)
+            : fail("Could not reach T3 Connect. Check this machine's network connection.");
         }
-        if (typeof error === "object" && error !== null && "message" in error) {
-          const message = String(error.message).slice(0, 500);
-          return fail(`T3 Connect refused the link: ${message}`);
-        }
-        return fail("T3 Connect returned an unexpected response.");
+        return typeof error === "object" && error !== null && "message" in error
+          ? fail(`T3 Connect refused the link: ${String(error.message).slice(0, 500)}`)
+          : fail("T3 Connect returned an unexpected response.");
       }),
     );
 });
 
-/**
- * `t3 connect --grant <grant>`: links the running server with a grant from the relay that
- * provisioned this machine, the way a signed-in client links an environment: the server signs a
- * proof over the grant, the relay links, and the server installs the link and starts its tunnel.
- */
 export const linkWithGrant = Effect.fn("cli.connect.link_grant")(function* (flags: {
   readonly grant: string;
   readonly json: boolean;
@@ -86,7 +75,7 @@ export const linkWithGrant = Effect.fn("cli.connect.link_grant")(function* (flag
   if (Option.isNone(running)) {
     return yield* fail("No T3 server runs on this machine. Start it, then link again.");
   }
-  const origin = running.value.origin;
+  const { origin } = running.value;
   const local = yield* Effect.try({
     try: () => parseManagedEndpointLocalOrigin(origin),
     catch: () =>
@@ -104,8 +93,8 @@ export const linkWithGrant = Effect.fn("cli.connect.link_grant")(function* (flag
   const relayUrl = yield* relayUrlConfig;
   const link = yield* Effect.gen(function* () {
     const server = yield* RunningServer.serverClient(origin, [AuthRelayConfigureScope]);
-    const proof = yield* server.connect
-      .linkProof({
+    const proof = yield* withTimeout(
+      server.connect.linkProof({
         headers: {},
         payload: {
           challenge: flags.grant,
@@ -117,53 +106,44 @@ export const linkWithGrant = Effect.fn("cli.connect.link_grant")(function* (flag
           },
           origin: local.origin,
         },
-      })
-      .pipe(
-        Effect.timeoutOrElse({
-          duration: PROOF_TIMEOUT,
-          orElse: () => fail("Timed out waiting for the local T3 server to sign the link proof."),
-        }),
-      );
-    const link = yield* postGrantLink(relayUrl, proof).pipe(
-      Effect.timeoutOrElse({
-        duration: REDEEM_TIMEOUT,
-        orElse: () => fail("Timed out waiting for T3 Connect to redeem the grant."),
       }),
+      "10 seconds",
+      "Timed out waiting for the local T3 server to sign the link proof.",
     );
-    yield* server.connect
-      .relayConfig({
+    const linked = yield* withTimeout(
+      postGrantLink(relayUrl, proof),
+      "15 seconds",
+      "Timed out waiting for T3 Connect to redeem the grant.",
+    );
+    yield* withTimeout(
+      server.connect.relayConfig({
         headers: {},
         payload: {
           relayUrl,
-          relayIssuer: link.relayIssuer,
-          cloudUserId: link.cloudUserId,
-          environmentCredential: link.environmentCredential,
-          cloudMintPublicKey: link.cloudMintPublicKey,
-          endpointRuntime: link.endpointRuntime,
+          relayIssuer: linked.relayIssuer,
+          cloudUserId: linked.cloudUserId,
+          environmentCredential: linked.environmentCredential,
+          cloudMintPublicKey: linked.cloudMintPublicKey,
+          endpointRuntime: linked.endpointRuntime,
         },
-      })
-      .pipe(
-        Effect.timeoutOrElse({
-          duration: APPLY_TIMEOUT,
-          orElse: () =>
-            fail(
-              "The relay redeemed the grant, but applying the link to the local T3 server timed out.",
-            ),
-        }),
-        Effect.catchIf(
-          (error) => !CliError.isCliError(error),
-          (error) =>
-            fail(
-              `The relay redeemed the grant, but applying the link to the local T3 server failed: ${error.message}`,
-            ),
-        ),
-      );
-    return link;
+      }),
+      "15 seconds",
+      "The relay redeemed the grant, but applying the link to the local T3 server timed out.",
+    ).pipe(
+      Effect.catchIf(
+        (e) => !CliError.isCliError(e),
+        (e) =>
+          fail(
+            `The relay redeemed the grant, but applying the link to the local T3 server failed: ${e.message}`,
+          ),
+      ),
+    );
+    return linked;
   }).pipe(
     Effect.scoped,
     Effect.catchIf(
-      (error) => !CliError.isCliError(error),
-      (error) => fail(`Could not link this machine: ${error.message}`),
+      (e) => !CliError.isCliError(e),
+      (e) => fail(`Could not link this machine: ${e.message}`),
     ),
   );
   yield* Console.log(

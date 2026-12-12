@@ -11,6 +11,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
+  isPlainRecord,
   validateManagedClientSettings,
   validateManagedServerSettings,
 } from "@t3tools/shared/managedPolicySettings";
@@ -18,21 +19,14 @@ import { builtInSourceControlDefinitions } from "@t3tools/source-control-definit
 
 import { providerClients } from "./providerClients.ts";
 
-const SECRET_REDACTED = "••••••";
-
 const providerSecretFields = new Map(
   providerClients.definitions.map(
-    (definition) =>
-      [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
+    (d) => [d.driverKind, secretSettingsFields(d.settingsSchema)] as const,
   ),
 );
 const sourceControlSecretFields = new Map(
   builtInSourceControlDefinitions.definitions.map(
-    (definition) =>
-      [
-        definition.kind as string,
-        definition.settings ? secretSettingsFields(definition.settings) : [],
-      ] as const,
+    (d) => [d.kind as string, d.settings ? secretSettingsFields(d.settings) : []] as const,
   ),
 );
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
@@ -42,40 +36,27 @@ const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
 
 const isPlaintext = (value: unknown) =>
-  typeof value === "string" && value.length > 0 && value !== SECRET_REDACTED;
+  typeof value === "string" && value.length > 0 && value !== "••••••";
 
-// A field holds one value, a reference, or values keyed by server host.
-const holdsPlaintext = (fields: unknown, secretFields: ReadonlyArray<string>) => {
-  if (fields === null || typeof fields !== "object" || Array.isArray(fields)) return false;
-  const record = fields as Readonly<Record<string, unknown>>;
-  return secretFields.some((field) => {
-    const value = record[field];
+const holdsPlaintext = (fields: unknown, secretFields: ReadonlyArray<string>) =>
+  isPlainRecord(fields) &&
+  secretFields.some((field) => {
+    const value = fields[field];
     if (isSecretReference(value)) return false;
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-      return Object.values(value).some(isPlaintext);
-    }
-    return isPlaintext(value);
+    return isPlainRecord(value) ? Object.values(value).some(isPlaintext) : isPlaintext(value);
   });
-};
 
-/**
- * Whether `settings` hold a plaintext credential: any secret field every provider and source
- * control host declares, or a sensitive provider environment variable. The server's
- * `mapSettingsSecrets` walks the same registries.
- */
 function settingsHoldCredential(settings: ServerSettings): boolean {
   return (
     holdsPlaintext(settings.cloudSpeechCredentials, voiceSecretFields) ||
-    Object.values(settings.usageLimitSources).some((source) =>
-      holdsPlaintext(source, usageLimitSecretFields),
+    Object.values(settings.usageLimitSources).some((s) =>
+      holdsPlaintext(s, usageLimitSecretFields),
     ) ||
-    Object.values(settings.textGenerators).some((generator) =>
-      holdsPlaintext(generator, textGeneratorSecretFields),
+    Object.values(settings.textGenerators).some((g) =>
+      holdsPlaintext(g, textGeneratorSecretFields),
     ) ||
-    settings.easDeviceHosts.some((host) => holdsPlaintext(host, easDeviceHostSecretFields)) ||
-    settings.simlockDeviceHosts.some((host) =>
-      holdsPlaintext(host, simlockDeviceHostSecretFields),
-    ) ||
+    settings.easDeviceHosts.some((h) => holdsPlaintext(h, easDeviceHostSecretFields)) ||
+    settings.simlockDeviceHosts.some((h) => holdsPlaintext(h, simlockDeviceHostSecretFields)) ||
     Object.entries(settings.sourceControlHosts).some(([kind, fields]) =>
       holdsPlaintext(fields, sourceControlSecretFields.get(kind) ?? []),
     ) ||
@@ -83,11 +64,11 @@ function settingsHoldCredential(settings: ServerSettings): boolean {
       (instance) =>
         holdsPlaintext(instance.config, providerSecretFields.get(instance.driver) ?? []) ||
         (instance.environment ?? []).some(
-          (variable) =>
-            variable.sensitive &&
-            variable.valueRedacted !== true &&
-            typeof variable.value === "string" &&
-            variable.value.length > 0,
+          (v) =>
+            v.sensitive &&
+            v.valueRedacted !== true &&
+            typeof v.value === "string" &&
+            v.value.length > 0,
         ),
     )
   );
@@ -104,9 +85,9 @@ const PINNED_CONFIG_FIELDS = [
 function providerLimitsProblem(
   providers: NonNullable<ManagedPolicyDocument["limits"]>["providers"],
 ): string | undefined {
-  if (providers === undefined) return undefined;
+  if (!providers) return undefined;
   for (const driver of providers.allowedDrivers ?? []) {
-    if (driver !== "grok" && providerClients.get(driver) === undefined) {
+    if (driver !== "grok" && !providerClients.get(driver)) {
       return `"${driver}" in allowedDrivers is not a known provider`;
     }
   }
@@ -114,17 +95,12 @@ function providerLimitsProblem(
     if (rawDriver === "grok") continue;
     const driver = ProviderDriverKind.make(rawDriver);
     const client = providerClients.get(driver);
-    if (client === undefined) {
-      return `"${driver}" in instances is not a known provider`;
-    }
+    if (!client) return `"${driver}" in instances is not a known provider`;
     const unsupported = PINNED_CONFIG_FIELDS.find(
-      (field) => pin[field] !== undefined && !(field in client.settingsSchema.fields),
+      (f) => pin[f] !== undefined && !(f in client.settingsSchema.fields),
     );
-    if (unsupported !== undefined) {
-      return `the ${client.label} provider has no ${unsupported} setting`;
-    }
-    // Check case-insensitively so policies remain valid on Windows hosts as well as POSIX.
-    const names = (pin.environment ?? []).map((variable) => variable.name.toUpperCase());
+    if (unsupported) return `the ${client.label} provider has no ${unsupported} setting`;
+    const names = (pin.environment ?? []).map((v) => v.name.toUpperCase());
     if (new Set(names).size !== names.length) {
       return `instances.${driver}.environment repeats a variable`;
     }

@@ -15,50 +15,43 @@ import { primaryRole } from "./roles.ts";
 
 export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
 
-/**
- * Links straight to the web page. Not `?token=`, which T3's client reads as a pairing token and
- * strips before the page can use it.
- */
+// Use `?reset=` rather than `?token=`, which T3's client consumes and strips as a pairing token.
 export const setPasswordLink = (baseURL: string, token: string) =>
   `${baseURL}/set-password?reset=${encodeURIComponent(token)}`;
 
 export interface PlanaAuthSettings {
-  /** Public origin of the dashboard, which also serves `/api/plana-auth/*`. */
   readonly baseURL: string;
-  /** `aud` of the JWTs `/token` issues: what the relay and the policy API check. */
   readonly audience: string;
   readonly sendEmail: SendPlanaEmail;
-  /** Tells the relay about new members and deleted users. */
   readonly sendAccountEvent: SendAccountEvent;
-  /** Enables `POST /plana/provision-customer` for `scripts/auth-setup.ts`. */
   readonly setupToken?: Redacted.Redacted<string> | undefined;
-  /** Tests only. A deploy leaves it out, and the wrapper provisions a stable secret itself. */
   readonly secret?: Redacted.Redacted<string> | undefined;
 }
 
-const RESET_EMAIL_SUBJECT = "Återställ ditt lösenord för Plana";
+const MEMBERSHIP_CHANGE_PATHS = new Set([
+  "/organization/update-member-role",
+  "/organization/remove-member",
+  "/organization/leave",
+]);
 
-/**
- * The session carries the role it was created with, so a role change or removal has to end that
- * person's sessions; otherwise an old admin session would keep minting admin tokens.
- */
+// End sessions on role change/removal so stale admin sessions stop minting admin tokens.
 const endSessionsOnMembershipChange = {
   id: "plana-membership-sessions",
   hooks: {
     after: [
       {
-        matcher: (context) =>
-          context.path === "/organization/update-member-role" ||
-          context.path === "/organization/remove-member" ||
-          context.path === "/organization/leave",
+        matcher: (ctx) => ctx.path !== undefined && MEMBERSHIP_CHANGE_PATHS.has(ctx.path),
         handler: createAuthMiddleware(async (ctx) => {
           const returned: unknown = ctx.context.returned;
-          if (returned === null || typeof returned !== "object" || isAPIError(returned)) return;
+          if (!returned || typeof returned !== "object" || isAPIError(returned)) return;
           const changed = "member" in returned ? returned.member : returned;
-          if (changed !== null && typeof changed === "object" && "userId" in changed) {
-            if (typeof changed.userId === "string") {
-              await ctx.context.internalAdapter.deleteUserSessions(changed.userId);
-            }
+          if (
+            changed &&
+            typeof changed === "object" &&
+            "userId" in changed &&
+            typeof changed.userId === "string"
+          ) {
+            await ctx.context.internalAdapter.deleteUserSessions(changed.userId);
           }
         }),
       },
@@ -66,13 +59,11 @@ const endSessionsOnMembershipChange = {
   },
 } satisfies BetterAuthPlugin;
 
-/** Requires a `@alchemy.run/better-auth` `Database` layer (`CloudflareD1`, `Memory`). */
 export const make = (settings: PlanaAuthSettings) => {
   const baseURL = settings.baseURL.replace(/\/+$/, "");
   const inviteDeps: InviteDeps = {
     sendEmail: settings.sendEmail,
     setPasswordLink: (token) => setPasswordLink(baseURL, token),
-    // Best effort: without it, the app's own ensure makes the sandbox on first launch.
     onMemberAdded: ({ userId, organizationId }) =>
       Effect.runPromise(
         settings
@@ -85,12 +76,7 @@ export const make = (settings: PlanaAuthSettings) => {
     baseURL,
     trustedOrigins: [baseURL],
     ...(settings.secret === undefined ? {} : { secret: settings.secret }),
-    advanced: {
-      // Cloudflare sets `cf-connecting-ip` on every edge request; without this BetterAuth reads
-      // `x-forwarded-for` and collapses multi-hop requests into a single shared rate-limit bucket.
-      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
-    },
-    // Nobody signs themselves up: people exist because an organization admin invited them.
+    advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
@@ -99,7 +85,7 @@ export const make = (settings: PlanaAuthSettings) => {
           settings.sendEmail({
             template: "reset-password",
             to: user.email,
-            subject: RESET_EMAIL_SUBJECT,
+            subject: "Återställ ditt lösenord för Plana",
             variables: {
               resetLink: setPasswordLink(baseURL, token),
               userEmail: user.email,
@@ -111,8 +97,6 @@ export const make = (settings: PlanaAuthSettings) => {
         ),
     },
     rateLimit: { enabled: true, storage: "database" },
-    // Invitations are Plana's own endpoint (single-org invariant), org memberships are admin-managed,
-    // and user deletion must notify the relay via `PlanaAuth.deleteUser` before touching D1 rows.
     disabledPaths: [
       "/organization/invite-member",
       "/organization/accept-invitation",
@@ -144,8 +128,6 @@ export const make = (settings: PlanaAuthSettings) => {
       },
     },
     plugins: [
-      // Only Plana creates organizations, and an organization id is the policy `orgId`, so it
-      // cannot be deleted and its slug (the customer key) cannot change.
       organization({
         allowUserToCreateOrganization: false,
         disableOrganizationDeletion: true,
@@ -179,15 +161,11 @@ export const make = (settings: PlanaAuthSettings) => {
   }).pipe(
     Effect.map((instance) => ({
       ...instance,
-      /**
-       * Deletes a user only after the relay has accepted the `user.deleted` account event.
-       * BetterAuth's `internalAdapter.deleteUser` deletes sessions and credential accounts before
-       * running `databaseHooks.user.delete.before`, so notifying the relay first keeps the user's
-       * password and sign-in intact whenever the relay refuses or is unreachable.
-       */
+      // Notify relay before BetterAuth deletes sessions/credentials so relay refusal leaves login intact.
       deleteUser: Effect.fn("PlanaAuth.deleteUser")(function* (userId: string) {
-        const raw = yield* instance.auth;
-        const context = yield* Effect.promise(() => raw.$context);
+        const context = yield* instance.auth.pipe(
+          Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
+        );
         const user = yield* Effect.promise(() => context.internalAdapter.findUserById(userId));
         if (user === null) return;
         yield* settings.sendAccountEvent({
@@ -202,10 +180,7 @@ export const make = (settings: PlanaAuthSettings) => {
 
 export type PlanaAuthInstance = Effect.Success<ReturnType<typeof make>>;
 
-/**
- * BetterAuth resolves its per-request instance from the ambient Worker runtime.
- * @effect-expect-leaking RuntimeContext
- */
+/** @effect-expect-leaking RuntimeContext */
 export class PlanaAuth extends Context.Service<PlanaAuth, PlanaAuthInstance>()(
   "t3code-plana-policy/auth/planaAuth",
 ) {}

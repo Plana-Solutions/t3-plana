@@ -4,7 +4,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   isRuntimeModeAbove,
   ServerSettings,
-  type ClientSettings,
   type ManagedPolicySetting,
   type RuntimeMode,
 } from "@t3tools/contracts";
@@ -16,7 +15,6 @@ const decodeClientSettingsExit = Schema.decodeUnknownExit(ClientSettingsSchema);
 const encodeServerSettingsSync = Schema.encodeSync(ServerSettings);
 const decodeServerSettingsExit = Schema.decodeUnknownExit(ServerSettings);
 
-/** Per-project stores; admins lock the top-level key and the lock reaches every project. */
 export const UNMANAGEABLE_SERVER_SETTING_KEYS: ReadonlySet<string> = new Set([
   "projectSettingsOverrides",
   "projectAgentBrowserAccessOverrides",
@@ -24,17 +22,14 @@ export const UNMANAGEABLE_SERVER_SETTING_KEYS: ReadonlySet<string> = new Set([
   "projectScriptOverrides",
 ]);
 
-/** Startup resolves OTLP endpoints before policy loads, so a policy cannot enforce them. */
 export const ENVIRONMENT_OVERRIDDEN_SERVER_SETTING_KEYS: ReadonlySet<string> = new Set([
   "observability",
 ]);
 
-/** Legacy settings derived from another key on every write; manage the source key instead. */
 export const DERIVED_SERVER_SETTING_KEYS: ReadonlyMap<string, string> = new Map([
   ["compactIdleThreads", "idleCompaction"],
 ]);
 
-/** Settings another key overrides when set; locking the first requires locking the second. */
 const OVERRIDDEN_BY_SERVER_SETTING_KEYS: ReadonlyArray<readonly [overridden: string, by: string]> =
   [["storageCleanup.worktree", "worktreeCleanup"]];
 
@@ -74,39 +69,40 @@ export const setNestedPath = (
 const addsNestedKeys = (existing: unknown, value: unknown): boolean =>
   isPlainRecord(existing) &&
   isPlainRecord(value) &&
-  Object.entries(value).some(([key, child]) =>
-    Object.hasOwn(existing, key) ? addsNestedKeys(existing[key], child) : true,
+  Object.entries(value).some(([k, child]) =>
+    Object.hasOwn(existing, k) ? addsNestedKeys(existing[k], child) : true,
   );
 
 export const jsonValuesEqual = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
-    return (
-      left.length === right.length &&
-      left.every((item, index) => jsonValuesEqual(item, right[index]))
-    );
+    return left.length === right.length && left.every((item, i) => jsonValuesEqual(item, right[i]));
   }
   if (!isPlainRecord(left) || !isPlainRecord(right)) return false;
-  const leftKeys = Object.keys(left).filter((key) => left[key] !== undefined);
-  const rightKeys = Object.keys(right).filter((key) => right[key] !== undefined);
+  const leftKeys = Object.keys(left).filter((k) => left[k] !== undefined);
+  const rightKeys = Object.keys(right).filter((k) => right[k] !== undefined);
   return (
     leftKeys.length === rightKeys.length &&
-    leftKeys.every((key) => Object.hasOwn(right, key) && jsonValuesEqual(left[key], right[key]))
+    leftKeys.every((k) => Object.hasOwn(right, k) && jsonValuesEqual(left[k], right[k]))
   );
 };
 
-/**
- * Server-settings policy validator shared by managed hosts, the Plana policy service and its admin UI.
- * Enforces manageability, override pairs, nullable parents, round-trip types, credential hygiene,
- * record-adding defaults, and runtime-mode ceiling constraints.
- */
+const applyEntries = (
+  builtIn: unknown,
+  entries: ReadonlyArray<{ readonly segments: ReadonlyArray<string>; readonly value: unknown }>,
+) => entries.reduce<unknown>((tree, e) => setNestedPath(tree, e.segments, e.value), builtIn);
+
+const firstLostEntry = <
+  T extends { readonly segments: ReadonlyArray<string>; readonly value: unknown },
+>(
+  entries: ReadonlyArray<T>,
+  roundTrip: unknown,
+) => entries.find((e) => !jsonValuesEqual(getNestedPath(roundTrip, e.segments), e.value));
+
 export function validateManagedServerSettings(
   settings: Readonly<Record<string, ManagedPolicySetting>>,
   maxRuntimeMode: RuntimeMode | undefined,
-  options: {
-    /** Whether `decoded` holds a plaintext credential, such as `mapSettingsSecrets` or `settingsHoldCredential` finds. */
-    readonly hasCredential: (decoded: ServerSettings) => boolean;
-  },
+  options: { readonly hasCredential: (decoded: ServerSettings) => boolean },
 ):
   | {
       readonly _tag: "Valid";
@@ -122,7 +118,7 @@ export function validateManagedServerSettings(
   for (const [path, setting] of Object.entries(settings)) {
     const segments = path.split(".");
     const [head] = segments;
-    if (head === undefined || segments.some((segment) => segment.length === 0)) {
+    if (head === undefined || segments.some((s) => s.length === 0)) {
       return { _tag: "Invalid", reason: `"${path}" is not a settings path` };
     }
     if (!Object.hasOwn(ServerSettings.fields, head) || UNMANAGEABLE_SERVER_SETTING_KEYS.has(head)) {
@@ -148,9 +144,9 @@ export function validateManagedServerSettings(
     const unheld = OVERRIDDEN_BY_SERVER_SETTING_KEYS.find(
       ([overridden, by]) =>
         (lock.path.startsWith(overridden) || overridden.startsWith(`${lock.path}.`)) &&
-        !locks.some((other) => other.path === by),
+        !locks.some((o) => o.path === by),
     );
-    if (unheld !== undefined) {
+    if (unheld) {
       return {
         _tag: "Invalid",
         reason: `"${lock.path}" can be overridden by "${unheld[1]}"; lock "${unheld[1]}" too`,
@@ -168,46 +164,31 @@ export function validateManagedServerSettings(
   const builtIn = encodeServerSettingsSync(DEFAULT_SERVER_SETTINGS);
   const all = [...defaults, ...locks];
   if (all.length === 0) {
-    return {
-      _tag: "Valid",
-      defaults,
-      locks,
-      decoded: DEFAULT_SERVER_SETTINGS,
-      builtIn,
-    };
+    return { _tag: "Valid", defaults, locks, decoded: DEFAULT_SERVER_SETTINGS, builtIn };
   }
 
   const insideNullable = all.find((entry) =>
     entry.segments
       .slice(0, -1)
-      .some((_, index) =>
+      .some((_, i) =>
         Exit.isSuccess(
-          decodeServerSettingsExit(
-            setNestedPath(builtIn, entry.segments.slice(0, index + 1), null),
-          ),
+          decodeServerSettingsExit(setNestedPath(builtIn, entry.segments.slice(0, i + 1), null)),
         ),
       ),
   );
-  if (insideNullable !== undefined) {
+  if (insideNullable) {
     return {
       _tag: "Invalid",
       reason: `"${insideNullable.path}" is inside a setting that can be empty; manage "${insideNullable.segments[0]}" as a whole`,
     };
   }
 
-  const applied = all.reduce<unknown>(
-    (tree, entry) => setNestedPath(tree, entry.segments, entry.value),
-    builtIn,
-  );
-  const decoded = decodeServerSettingsExit(applied);
+  const decoded = decodeServerSettingsExit(applyEntries(builtIn, all));
   if (Exit.isFailure(decoded)) {
     return { _tag: "Invalid", reason: "a managed setting has a value of the wrong type" };
   }
-  const roundTrip = encodeServerSettingsSync(decoded.value);
-  const lost = all.find(
-    (entry) => !jsonValuesEqual(getNestedPath(roundTrip, entry.segments), entry.value),
-  );
-  if (lost !== undefined) {
+  const lost = firstLostEntry(all, encodeServerSettingsSync(decoded.value));
+  if (lost) {
     return {
       _tag: "Invalid",
       reason: `"${lost.path}" is not a setting this version can manage, or its value is invalid`,
@@ -226,50 +207,32 @@ export function validateManagedServerSettings(
       ? entry.segments.length > 1
       : addsNestedKeys(existing, entry.value);
   });
-  if (addsEntry !== undefined) {
+  if (addsEntry) {
     return {
       _tag: "Invalid",
       reason: `"${addsEntry.path}" adds entries users could not remove; lock it instead`,
     };
   }
   if (
-    all.some((entry) => entry.path === "defaultRuntimeMode") &&
+    all.some((e) => e.path === "defaultRuntimeMode") &&
     isRuntimeModeAbove(decoded.value.defaultRuntimeMode, maxRuntimeMode)
   ) {
-    return {
-      _tag: "Invalid",
-      reason: `"defaultRuntimeMode" is above "limits.maxRuntimeMode"`,
-    };
+    return { _tag: "Invalid", reason: `"defaultRuntimeMode" is above "limits.maxRuntimeMode"` };
   }
-  return {
-    _tag: "Valid",
-    defaults,
-    locks,
-    decoded: decoded.value,
-    builtIn,
-  };
+  return { _tag: "Valid", defaults, locks, decoded: decoded.value, builtIn };
 }
 
-/**
- * Validate `clientSettings` against `ClientSettingsSchema` with a round-trip check so unknown
- * nested keys or wrong types fail policy validation instead of silently dropping on clients.
- */
 export function validateManagedClientSettings(
   settings: Readonly<Record<string, ManagedPolicySetting>>,
 ): { readonly _tag: "Valid" } | { readonly _tag: "Invalid"; readonly reason: string } {
   const entries = Object.entries(settings);
   if (entries.length === 0) return { _tag: "Valid" };
 
-  const parsed: Array<{
-    readonly path: string;
-    readonly segments: ReadonlyArray<string>;
-    readonly setting: ManagedPolicySetting;
-  }> = [];
-
+  const parsed: Array<ValidatedManagedSettingEntry & { readonly locked: boolean }> = [];
   for (const [path, setting] of entries) {
     const segments = path.split(".");
     const [head] = segments;
-    if (head === undefined || segments.some((segment) => segment.length === 0)) {
+    if (head === undefined || segments.some((s) => s.length === 0)) {
       return { _tag: "Invalid", reason: `"clientSettings.${path}" is not a settings path` };
     }
     if (!Object.hasOwn(ClientSettingsSchema.fields, head)) {
@@ -278,46 +241,35 @@ export function validateManagedClientSettings(
         reason: `"clientSettings.${path}" is not a client setting this version can manage`,
       };
     }
-    parsed.push({ path, segments, setting });
+    parsed.push({ path, segments, value: setting.value, locked: setting.locked });
   }
 
   const builtIn = encodeClientSettingsSync(DEFAULT_CLIENT_SETTINGS);
-  const applied = parsed.reduce<unknown>(
-    (tree, entry) => setNestedPath(tree, entry.segments, entry.setting.value),
-    builtIn,
-  );
-  const decoded = decodeClientSettingsExit(applied);
+  const decoded = decodeClientSettingsExit(applyEntries(builtIn, parsed));
   if (Exit.isFailure(decoded)) {
     return { _tag: "Invalid", reason: "a managed client setting has a value of the wrong type" };
   }
-  const firstLost = (candidates: typeof parsed, decodedSettings: ClientSettings) => {
-    const roundTrip = encodeClientSettingsSync(decodedSettings);
-    return candidates.find(
-      (entry) => !jsonValuesEqual(getNestedPath(roundTrip, entry.segments), entry.setting.value),
-    );
-  };
-  const lost = firstLost(parsed, decoded.value);
-  if (lost !== undefined) {
+  const lost = firstLostEntry(parsed, encodeClientSettingsSync(decoded.value));
+  if (lost) {
     return {
       _tag: "Invalid",
       reason: `"clientSettings.${lost.path}" is not a client setting this version can manage, or its value is invalid`,
     };
   }
-  const lockedByHead = new Map<string, Array<(typeof parsed)[number]>>();
+  const lockedByHead = new Map<string, typeof parsed>();
   for (const entry of parsed) {
     const head = entry.segments[0];
-    if (!entry.setting.locked || head === undefined) continue;
-    lockedByHead.set(head, [...(lockedByHead.get(head) ?? []), entry]);
+    if (entry.locked && head !== undefined) {
+      lockedByHead.set(head, [...(lockedByHead.get(head) ?? []), entry]);
+    }
   }
   for (const [head, group] of lockedByHead) {
-    if (!group.some((entry) => entry.segments.length > 1)) continue;
-    const lockedDecoded = decodeClientSettingsExit(
-      group.reduce<unknown>(
-        (tree, entry) => setNestedPath(tree, entry.segments, entry.setting.value),
-        builtIn,
-      ),
-    );
-    if (Exit.isFailure(lockedDecoded) || firstLost(group, lockedDecoded.value) !== undefined) {
+    if (!group.some((e) => e.segments.length > 1)) continue;
+    const lockedDecoded = decodeClientSettingsExit(applyEntries(builtIn, group));
+    if (
+      Exit.isFailure(lockedDecoded) ||
+      firstLostEntry(group, encodeClientSettingsSync(lockedDecoded.value))
+    ) {
       return {
         _tag: "Invalid",
         reason: `"clientSettings.${head}" locks nested fields that depend on unlocked siblings; lock the required fields or "${head}" as a whole`,

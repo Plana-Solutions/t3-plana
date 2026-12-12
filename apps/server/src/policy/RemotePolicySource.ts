@@ -1,7 +1,3 @@
-/**
- * HTTPS polling policy source with ETag caching and persisted fallback.
- * Boot reads distinguish Loaded (persists cache), NoPolicy (404 unmanaged), and Unreachable (retries, cache fallback, or fail-closed).
- */
 // @effect-diagnostics nodeBuiltinImport:off - Atomic persisted policy cache writes use renameSync/mode 0600.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -21,33 +17,25 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 export interface RemotePolicySourceOptions {
   readonly url: string;
   readonly bearerToken?: string | undefined;
-  /** Optional dynamic auth header resolver; returning `null` defers polling until credentials exist. */
   readonly resolveHeaders?:
     | (() => Effect.Effect<Readonly<Record<string, string>> | null>)
     | undefined;
   readonly pollInterval?: Duration.Input | undefined;
-  /** Optional path under `userdata/secrets/` for persisted policy + ETag fallback on boot outages. */
   readonly cachePath?: string | undefined;
-  /** Bounded boot retry count when the policy endpoint is unreachable (default 3 retries = 4 attempts). */
   readonly bootRetries?: number | undefined;
-  /** Delay between bounded boot retries (default 1 second). */
   readonly bootRetryDelay?: Duration.Input | undefined;
 }
 
 type FetchOutcome =
   | { readonly _tag: "Loaded"; readonly document: ManagedPolicyDocument; readonly etag?: string }
-  | { readonly _tag: "NotModified" }
-  | { readonly _tag: "Deferred" }
-  | { readonly _tag: "NoPolicy" }
+  | { readonly _tag: "NotModified" | "Deferred" | "NoPolicy" }
   | { readonly _tag: "Unreachable"; readonly reason: string; readonly cause?: unknown };
 
 const REMOTE_POLICY_TIMEOUT = Duration.seconds(10);
-
 const decodeRemoteDocumentJsonExit = Schema.decodeUnknownExit(
   Schema.fromJsonString(ManagedPolicyDocument),
   { onExcessProperty: "error" },
 );
-
 const PersistedPolicyCacheSchema = Schema.fromJsonString(
   Schema.Struct({
     url: Schema.String,
@@ -59,7 +47,7 @@ type CacheEntry = typeof PersistedPolicyCacheSchema.Type;
 const decodePersistedCacheExit = Schema.decodeUnknownExit(PersistedPolicyCacheSchema);
 const encodePersistedCacheSync = Schema.encodeSync(PersistedPolicyCacheSchema);
 
-// Require HTTPS unconditionally so fork builds stamped with telemetryChannel="dev" never permit cleartext policy transport.
+// Unconditional HTTPS so fork builds stamped with telemetryChannel="dev" never allow cleartext policy.
 export const isAllowedRemotePolicyUrl = (rawUrl: string): boolean => {
   try {
     return new URL(rawUrl).protocol === "https:";
@@ -72,29 +60,47 @@ function readPersistedCache(
   cachePath: string | undefined,
   expectedUrl: string,
 ): CacheEntry | undefined {
-  if (cachePath === undefined) return undefined;
+  if (!cachePath) return undefined;
   try {
     if (!NodeFS.existsSync(cachePath)) return undefined;
-    const raw = NodeFS.readFileSync(cachePath, "utf8");
-    const decoded = decodePersistedCacheExit(raw);
-    if (!Exit.isSuccess(decoded) || decoded.value.url !== expectedUrl) return undefined;
-    return decoded.value;
+    const decoded = decodePersistedCacheExit(NodeFS.readFileSync(cachePath, "utf8"));
+    return Exit.isSuccess(decoded) && decoded.value.url === expectedUrl ? decoded.value : undefined;
   } catch {
     return undefined;
   }
 }
 
 function writePersistedCache(cachePath: string | undefined, entry: CacheEntry): void {
-  if (cachePath === undefined) return;
+  if (!cachePath) return;
   try {
     NodeFS.mkdirSync(NodePath.dirname(cachePath), { recursive: true, mode: 0o700 });
     const tmpPath = `${cachePath}.tmp.${process.pid}`;
     NodeFS.writeFileSync(tmpPath, encodePersistedCacheSync(entry), { mode: 0o600 });
     NodeFS.renameSync(tmpPath, cachePath);
   } catch {
-    // Cache persistence is best-effort; never fail a live policy load because of disk IO.
+    // Best-effort cache write; never fail a live policy load because of disk IO.
   }
 }
+
+const timed = <A, E>(
+  effect: Effect.Effect<A, E>,
+  failReason: string,
+  timeoutReason: string,
+): Effect.Effect<
+  A,
+  { readonly _tag: "Unreachable"; readonly reason: string; readonly cause?: unknown }
+> =>
+  effect.pipe(
+    Effect.timeoutOption(REMOTE_POLICY_TIMEOUT),
+    Effect.result,
+    Effect.flatMap((res) =>
+      Result.isFailure(res)
+        ? Effect.fail({ _tag: "Unreachable" as const, reason: failReason, cause: res.failure })
+        : Option.isNone(res.success)
+          ? Effect.fail({ _tag: "Unreachable" as const, reason: timeoutReason })
+          : Effect.succeed(res.success.value),
+    ),
+  );
 
 export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(function* (
   options: RemotePolicySourceOptions,
@@ -113,65 +119,36 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     let req = HttpClientRequest.get(options.url).pipe(
       HttpClientRequest.setHeader("accept", "application/json"),
     );
-    if (options.bearerToken) {
-      req = HttpClientRequest.bearerToken(req, options.bearerToken);
-    }
-    if (options.resolveHeaders !== undefined) {
+    if (options.bearerToken) req = HttpClientRequest.bearerToken(req, options.bearerToken);
+    if (options.resolveHeaders) {
       const extraHeaders = yield* options.resolveHeaders();
-      if (extraHeaders === null) {
-        return { _tag: "Deferred" };
-      }
+      if (extraHeaders === null) return { _tag: "Deferred" };
       for (const [name, value] of Object.entries(extraHeaders)) {
         req = HttpClientRequest.setHeader(req, name, value);
       }
     }
-    if (cache?.etag) {
-      req = HttpClientRequest.setHeader(req, "if-none-match", cache.etag);
+    if (cache?.etag) req = HttpClientRequest.setHeader(req, "if-none-match", cache.etag);
+
+    const response = yield* timed(
+      client.execute(req),
+      "remote policy request failed",
+      "remote policy request timed out",
+    ).pipe(Effect.result);
+    if (Result.isFailure(response)) return response.failure;
+    const res = response.success;
+    if (res.status === 304) return { _tag: "NotModified" };
+    if (res.status === 404) return { _tag: "NoPolicy" };
+    if (res.status >= 500) return { _tag: "Unreachable", reason: `HTTP ${res.status}` };
+    if (res.status < 200 || res.status >= 300 || res.status === 204) {
+      return yield* new ManagedPolicyFileError({ path: options.url, reason: `HTTP ${res.status}` });
     }
-    const attempt = yield* client
-      .execute(req)
-      .pipe(Effect.timeoutOption(REMOTE_POLICY_TIMEOUT), Effect.result);
-    if (Result.isFailure(attempt)) {
-      return {
-        _tag: "Unreachable",
-        reason: "remote policy request failed",
-        cause: attempt.failure,
-      };
-    }
-    if (Option.isNone(attempt.success)) {
-      return { _tag: "Unreachable", reason: "remote policy request timed out" };
-    }
-    const response = attempt.success.value;
-    if (response.status === 304) {
-      return { _tag: "NotModified" };
-    }
-    if (response.status === 404) {
-      return { _tag: "NoPolicy" };
-    }
-    if (response.status >= 500) {
-      return { _tag: "Unreachable", reason: `HTTP ${response.status}` };
-    }
-    if (response.status < 200 || response.status >= 300 || response.status === 204) {
-      return yield* new ManagedPolicyFileError({
-        path: options.url,
-        reason: `HTTP ${response.status}`,
-      });
-    }
-    const maybeText = yield* response.text.pipe(
-      Effect.timeoutOption(REMOTE_POLICY_TIMEOUT),
-      Effect.result,
-    );
-    if (Result.isFailure(maybeText)) {
-      return {
-        _tag: "Unreachable",
-        reason: "failed to read remote policy body",
-        cause: maybeText.failure,
-      };
-    }
-    if (Option.isNone(maybeText.success)) {
-      return { _tag: "Unreachable", reason: "timed out reading remote policy body" };
-    }
-    const decoded = decodeRemoteDocumentJsonExit(maybeText.success.value);
+    const text = yield* timed(
+      res.text,
+      "failed to read remote policy body",
+      "timed out reading remote policy body",
+    ).pipe(Effect.result);
+    if (Result.isFailure(text)) return text.failure;
+    const decoded = decodeRemoteDocumentJsonExit(text.success);
     if (Exit.isFailure(decoded)) {
       return yield* new ManagedPolicyFileError({
         path: options.url,
@@ -179,28 +156,22 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         cause: decoded.cause,
       });
     }
-    const etag = response.headers.etag ?? undefined;
-    return {
-      _tag: "Loaded",
-      document: decoded.value,
-      ...(etag === undefined ? {} : { etag }),
-    };
+    const etag = res.headers.etag ?? undefined;
+    return { _tag: "Loaded", document: decoded.value, ...(etag ? { etag } : {}) };
   });
 
   const read = Effect.gen(function* () {
-    const isInitialRead = !hasCompletedInitialRead;
-    const outcome = isInitialRead
+    const outcome = !hasCompletedInitialRead
       ? yield* fetchOnce.pipe(
           Effect.repeat({
             ...(Duration.toMillis(bootRetryDelay) > 0
               ? { schedule: Schedule.spaced(bootRetryDelay) }
               : {}),
             times: bootRetries,
-            while: (result) => result._tag === "Unreachable",
+            while: (r) => r._tag === "Unreachable",
           }),
         )
       : yield* fetchOnce;
-
     const path = options.url;
     switch (outcome._tag) {
       case "Loaded": {
@@ -209,7 +180,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
           path,
           document,
           accept: () => {
-            cache = { url: path, document, ...(etag === undefined ? {} : { etag }) };
+            cache = { url: path, document, ...(etag ? { etag } : {}) };
             hasCompletedInitialRead = true;
             writePersistedCache(options.cachePath, cache);
           },

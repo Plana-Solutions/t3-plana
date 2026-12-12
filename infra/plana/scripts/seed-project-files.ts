@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Uploads local files and folders to an organization's `files/` in R2, keeping each folder's
-// relative paths. Re-runs overwrite the same keys with the same bytes.
-//   infisical run --env=dev --path=/sandbox-wake -- node infra/plana/scripts/seed-project-files.ts \
-//     --org <orgId> [--project case-1] --bucket <PlanaProjectFiles bucket> "Genova - Piloter" a.pdf
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectSlug } from "@t3tools/contracts/sandbox";
@@ -34,11 +30,9 @@ export class SeedUploadError extends Schema.TaggedError<SeedUploadError>()("Seed
 
 export interface SeedFile {
   readonly path: string;
-  /** `/`-separated and NFC, so a macOS (NFD) `å` lands on the same key as everywhere else. */
   readonly relativePath: string;
 }
 
-/** A file keeps its name; a folder keeps its own name and every path below it, minus dotfiles. */
 export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function* (input: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -50,7 +44,7 @@ export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function*
   const files: Array<SeedFile> = [];
   for (const entry of yield* fs.readDirectory(root, { recursive: true })) {
     const segments = entry.split(path.sep);
-    if (segments.some((segment) => segment.startsWith("."))) continue;
+    if (segments.some((s) => s.startsWith("."))) continue;
     const file = path.join(root, entry);
     if ((yield* fs.stat(file)).type !== "File") continue;
     files.push({ path: file, relativePath: [name, ...segments].join("/").normalize("NFC") });
@@ -58,7 +52,7 @@ export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function*
   return files.toSorted((a, b) => a.relativePath.localeCompare(b.relativePath));
 });
 
-const contentTypes: Readonly<Record<string, string>> = {
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".pdf": "application/pdf",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -71,11 +65,12 @@ const contentTypes: Readonly<Record<string, string>> = {
   ".csv": "text/csv; charset=utf-8",
 };
 
-/** R2 replays the stored type on presigned GETs, so PDFs and images open inline in a browser. */
-const contentTypeFor = (relativePath: string): string => {
+const contentTypeFor = (relativePath: string) => {
   const dot = relativePath.lastIndexOf(".");
-  const extension = dot === -1 ? "" : relativePath.slice(dot).toLowerCase();
-  return contentTypes[extension] ?? "application/octet-stream";
+  return (
+    (dot === -1 ? undefined : CONTENT_TYPES[relativePath.slice(dot).toLowerCase()]) ??
+    "application/octet-stream"
+  );
 };
 
 export interface SeedTarget {
@@ -127,19 +122,16 @@ export const seedProjectFiles = Effect.fn("SeedProjectFiles.seed")(function* (
 const command = Command.make(
   "seed-project-files",
   {
-    org: Flag.String("org").pipe(Flag.withDescription("The organization id that owns the files.")),
+    org: Flag.String("org").pipe(Flag.withDescription("Organization id that owns the files.")),
     project: Flag.String("project").pipe(
       Flag.withSchema(ProjectSlug),
-      Flag.withDescription("Optional project slug. Omit to keep the files at organization level."),
+      Flag.withDescription("Optional project slug."),
       Flag.optional,
     ),
     bucket: Flag.String("bucket").pipe(
-      Flag.withDescription("The deployed PlanaProjectFiles bucket name."),
+      Flag.withDescription("Deployed PlanaProjectFiles bucket name."),
     ),
-    inputs: Argument.String("inputs").pipe(
-      Argument.atLeast(1),
-      Argument.withDescription("Files or folders to upload."),
-    ),
+    inputs: Argument.String("inputs").pipe(Argument.atLeast(1)),
   },
   ({ org, project, bucket, inputs }) =>
     Effect.gen(function* () {

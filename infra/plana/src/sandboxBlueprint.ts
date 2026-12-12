@@ -10,12 +10,9 @@ const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
 const SANDBOX_PORT = 3773;
 const SANDBOX_LOCAL_STATE_ROOT = "/var/lib/t3";
 const SANDBOX_CLOUDFLARED_PATH = "/usr/local/bin/cloudflared";
-// Daytona bills by the region asked for, and `earth` (anywhere) is its cheapest.
-const SANDBOX_REGION = "earth";
 // Daytona refuses `earth` for an image as too broad, so the image names one region under it.
 export const SANDBOX_IMAGE_REGION = "us-east-ash-1";
 
-/** Build args of the Plana sandbox image's Dockerfile (`infra/plana/sandbox-image`). */
 export function planaSandboxImageBuildArgs(): Record<string, string> {
   const cloudflared = CLOUDFLARED_RELEASE_ASSETS["linux-x64"]!;
   return {
@@ -23,73 +20,51 @@ export function planaSandboxImageBuildArgs(): Record<string, string> {
     CLOUDFLARED_SHA256: cloudflared.sha256,
     CLOUDFLARED_PATH: SANDBOX_CLOUDFLARED_PATH,
     T3_STATE_ROOT: SANDBOX_LOCAL_STATE_ROOT,
-    // Alchemy's own install of `rclone` and `fuse3`, so the image tracks what `MountBucket` needs.
     R2_MOUNT_INSTALL: Cloudflare.R2.r2MountCapability.install
       .map((line) => line.replace(/^RUN /, ""))
       .join(" && "),
   };
 }
 
-/** `T3CODE_HOME` on the sandbox's persistent disk; `t3 sandbox-boot` backs up its `userdata/` to R2. */
 const sandboxHome = (environmentId: EnvironmentId) =>
   `${SANDBOX_LOCAL_STATE_ROOT}/${environmentId}`;
 
-/** `t3 connect --grant`: links the sandbox's running server with a relay-issued grant. */
-export function buildT3ConnectGrantArgv(input: {
+export const buildT3ConnectGrantArgv = (input: {
   readonly environmentId: EnvironmentId;
   readonly linkGrant: string;
-}): readonly [string, ...Array<string>] {
-  return [
-    "t3",
-    "connect",
-    "--grant",
-    input.linkGrant,
-    "--json",
-    "--base-dir",
-    sandboxHome(input.environmentId),
-  ];
-}
+}): readonly [string, ...Array<string>] => [
+  "t3",
+  "connect",
+  "--grant",
+  input.linkGrant,
+  "--json",
+  "--base-dir",
+  sandboxHome(input.environmentId),
+];
 
-/**
- * Passes once the sandbox's server answers its descriptor with its own environment id, the
- * signal the relay's wake object waits for. The port alone is not enough: the server listens
- * while it migrates its database and answers 503 until it serves.
- */
-export function buildServerAnswersProbeArgv(input: {
+export const buildServerAnswersProbeArgv = (input: {
   readonly environmentId: EnvironmentId;
-}): readonly [string, ...Array<string>] {
-  return [
-    "sh",
-    "-c",
-    'curl -fsS "$1" | jq -e --arg id "$2" \'.environmentId == $id\' > /dev/null',
-    "sh",
-    `http://${SANDBOX_LOOPBACK_HOST}:${SANDBOX_PORT}/.well-known/t3/environment`,
-    input.environmentId,
-  ];
-}
+}): readonly [string, ...Array<string>] => [
+  "sh",
+  "-c",
+  'curl -fsS "$1" | jq -e --arg id "$2" \'.environmentId == $id\' > /dev/null',
+  "sh",
+  `http://${SANDBOX_LOOPBACK_HOST}:${SANDBOX_PORT}/.well-known/t3/environment`,
+  input.environmentId,
+];
 
-/**
- * What `getOrCreate` creates an account's sandbox from. It is part of the create's idempotency
- * key, so every caller for one account must build the same input: nothing per request belongs
- * in it. `extraEnv` joins the env; the keys set here win over it.
- */
+/** Pure idempotent sandbox creation input (nothing per-request belongs here). */
 export function planaSandboxInput(input: {
   readonly environmentId: EnvironmentId;
-  /** The relay account id of the sandbox's user. Only this account's connects wake it. */
   readonly ownerUserId: string;
   readonly orgId: string;
   readonly relayUrl: string;
-  /** Where `t3 sandbox-boot` gets the R2 credentials, bucket and prefix of this account's backups. */
   readonly backup?: { readonly credentialsUrl: string; readonly token: string };
-  /**
-   * The policy API origin and token for the org's R2 project-files credentials, shaped as AWS
-   * container credentials so a mount or any S3 client refreshes them itself.
-   */
   readonly projectFiles?: { readonly url: string; readonly token: string };
   readonly extraEnv?: Readonly<Record<string, string>>;
 }): Omit<Daytona.CreateSandboxInput, "name" | "wait" | "idempotencyKey"> {
   return {
-    regionId: SANDBOX_REGION,
+    regionId: "earth",
     persistent: true,
     lifecyclePolicy: {
       idleExpiry: "15 minutes",
@@ -107,18 +82,18 @@ export function planaSandboxInput(input: {
       T3CODE_RELAY_URL: input.relayUrl,
       T3CODE_CLOUDFLARED_PATH: SANDBOX_CLOUDFLARED_PATH,
       T3CODE_ENVIRONMENT_ID: input.environmentId,
-      ...(input.backup === undefined
-        ? {}
-        : {
+      ...(input.backup
+        ? {
             PLANA_BACKUP_CREDENTIALS_URL: input.backup.credentialsUrl,
             PLANA_BACKUP_TOKEN: input.backup.token,
-          }),
-      ...(input.projectFiles === undefined
-        ? {}
-        : {
+          }
+        : {}),
+      ...(input.projectFiles
+        ? {
             PLANA_PROJECT_FILES_URL: input.projectFiles.url,
             PLANA_PROJECT_FILES_TOKEN: input.projectFiles.token,
-          }),
+          }
+        : {}),
     },
     labels: {
       "plana.org_id": input.orgId,
@@ -132,9 +107,5 @@ const decodeSandboxBootPhaseOption = Schema.decodeUnknownOption(
   Schema.fromJsonString(SandboxBootPhase),
 );
 
-export function decodeSandboxBootPhase(raw: string): SandboxBootPhase | null {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  const decoded = decodeSandboxBootPhaseOption(trimmed);
-  return Option.isSome(decoded) ? decoded.value : null;
-}
+export const decodeSandboxBootPhase = (raw: string): SandboxBootPhase | null =>
+  raw.trim() ? Option.getOrNull(decodeSandboxBootPhaseOption(raw.trim())) : null;

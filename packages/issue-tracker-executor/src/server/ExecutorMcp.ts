@@ -1,13 +1,10 @@
-/**
- * What the Executor tracker asks of the server it runs in: the Executor connection the user
- * already chose for app pages. The tracker stores no credential of its own.
- */
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 export class ExecutorMcpError extends Schema.TaggedError<ExecutorMcpError>()("ExecutorMcpError", {
-  /** `off`: no server is chosen. `unauthorized`: the server refused T3's sign-in. */
   reason: Schema.Literals(["off", "unauthorized", "failed"]),
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect()),
@@ -16,10 +13,6 @@ export class ExecutorMcpError extends Schema.TaggedError<ExecutorMcpError>()("Ex
 export class ExecutorMcp extends Context.Service<
   ExecutorMcp,
   {
-    /**
-     * The chosen server's origin (`https://host`), a fingerprint that changes whenever its entry
-     * or credential does, and the apps the user hid from T3.
-     */
     readonly server: Effect.Effect<
       {
         readonly origin: string;
@@ -28,10 +21,6 @@ export class ExecutorMcp extends Context.Service<
       },
       ExecutorMcpError
     >;
-    /**
-     * Calls one of Executor's own tools (`search`, `describe`, `call`) and answers with its
-     * structured result. App tools are not listed by name; they are reached through `call`.
-     */
     readonly callTool: (
       name: string,
       args: Record<string, unknown>,
@@ -39,7 +28,6 @@ export class ExecutorMcp extends Context.Service<
   }
 >()("@t3tools/issue-tracker-executor/server/ExecutorMcp") {}
 
-/** Executor's `call` answer for one call: how the run went, then how the tool went. */
 export const decodeExecutorCall = Schema.decodeUnknownOption(
   Schema.Struct({
     status: Schema.String,
@@ -59,3 +47,25 @@ export const decodeExecutorCall = Schema.decodeUnknownOption(
 
 export const unfinishedExecutorCall = (tool: string, status: string) =>
   `Executor did not finish ${tool} (${status}). If it waits for approval, allow the tool in Executor.`;
+
+export type ExecutorCallUnwrapped =
+  | { readonly ok: true; readonly value: unknown }
+  | {
+      readonly ok: false;
+      readonly error?: unknown;
+      readonly message?: string;
+      readonly unknownTool?: boolean;
+    };
+
+export function unwrapExecutorCall(tool: string, raw: unknown): ExecutorCallUnwrapped {
+  const answer = Option.getOrUndefined(decodeExecutorCall(raw));
+  const run = answer?.execution?.value;
+  if (!answer || answer.status !== "completed" || !run) {
+    return { ok: false, message: unfinishedExecutorCall(tool, answer?.status ?? "unreadable") };
+  }
+  if (!run.ok) {
+    const unknownTool = Predicate.isObject(run.error) && run.error["kind"] === "UnknownTool";
+    return { ok: false, error: run.error, unknownTool };
+  }
+  return { ok: true, value: run.value };
+}

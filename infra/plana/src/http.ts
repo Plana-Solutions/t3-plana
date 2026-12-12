@@ -39,17 +39,15 @@ import {
   projectOutputsPrefix,
   verifyProjectFilesToken,
 } from "./projectFiles.ts";
-import { mintR2PrefixCredentials, verifySandboxBackupToken } from "./sandboxBackup.ts";
+import { mintR2PrefixCredentials, tokensEqual, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
-  /** False for the legacy static read token, which reads every organization and so gets none's credentials. */
   readonly orgScoped: boolean;
 }) => Effect.Effect<ManagedPolicyDocument>;
 
-/** An R2 bucket whose prefix-scoped credentials sandboxes fetch with an HMAC token. */
 export interface PolicyHttpR2Config {
   readonly tokenKey: Redacted.Redacted<string>;
   readonly getParentCredentials: Effect.Effect<Cloudflare.R2.S3CredentialsValue>;
@@ -61,58 +59,28 @@ export interface OrgScopedTokens {
 }
 
 export interface PolicyHttpAuthConfig {
-  /** Verifies a signed-in user's Plana token; an organization admin may manage that organization. */
   readonly verifyPlanaToken: PlanaTokenVerifier;
-  /**
-   * Live membership role lookup for `(userId, orgId)`. When provided, Plana JWTs are checked
-   * against current membership so a demoted or removed admin loses policy access immediately
-   * instead of keeping admin access until the JWT expires. Project-files tokens are checked the
-   * same way, so a removed member's sandbox stops minting R2 credentials.
-   */
   readonly resolveUserOrgRole?:
     | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
     | undefined;
-  /** The organizations a user belongs to, for the relay's `policySigningKey`. */
   readonly listUserOrganizations?:
     | ((userId: string) => Effect.Effect<ReadonlyArray<string>>)
     | undefined;
-  /** Shared HMAC key for verifying per-org/per-user sandbox policy tokens minted by the relay. */
   readonly policySigningKey?: Redacted.Redacted<string> | undefined;
-  /** Static token with read access to every organization's policy (`PLANA_POLICY_READ_TOKEN`). */
   readonly readToken?: Redacted.Redacted<string> | undefined;
-  /** Per-organization read/admin tokens (`PLANA_POLICY_ORG_TOKENS`). */
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
-  /**
-   * Optional policy overlay applied only to read-level callers (sandboxes), never to org admins.
-   * Keeps platform-managed gateway routing/tokens out of the admin UI and stored org documents.
-   */
   readonly overlayReadPolicy?: ReadPolicyOverlay | undefined;
-  /** Enables `GET /v1/sandbox-backup-credentials` for sandbox boot restores/backups. */
   readonly backup?: PolicyHttpR2Config | undefined;
-  /** Enables `/v1/project-files/*` for sandboxes' project-files mounts. */
   readonly projectFiles?: PolicyHttpR2Config | undefined;
 }
 
-const encoder = new TextEncoder();
+const NO_STORE = { "cache-control": "private, no-store" } as const;
+const decodeProjectSlug = Schema.decodeUnknownOption(ProjectSlug);
+const stripBearer = (header: string | undefined) => header?.replace(/^Bearer\s+/i, "").trim() ?? "";
+// Cloudflare weakens the ETag of a response it compresses, so browsers send our tag back as W/"…".
+const opaqueEtag = (header: string | undefined) => header?.trim().replace(/^W\/(?=")/, "");
 
-const tokensEqual = Effect.fn("PolicyHttp.tokensEqual")(function* (left: string, right: string) {
-  const [leftDigest, rightDigest] = yield* Effect.promise(() =>
-    Promise.all([
-      crypto.subtle.digest("SHA-256", encoder.encode(left)),
-      crypto.subtle.digest("SHA-256", encoder.encode(right)),
-    ]),
-  );
-  const a = new Uint8Array(leftDigest);
-  const b = new Uint8Array(rightDigest);
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a[i]! ^ b[i]!;
-  }
-  return diff === 0;
-});
-
-// Any origin, like the relay: every route needs a bearer token and none reads cookies. Desktop
-// strips its `Origin` on remote requests, so an origin allowlist would refuse it.
+// Any origin, like the relay: desktop strips its `Origin` on remote requests.
 const layerCors = HttpRouter.middleware(
   HttpMiddleware.cors({
     allowedMethods: ["GET", "PUT", "OPTIONS"],
@@ -138,7 +106,6 @@ const layerNotFoundRoute = HttpRouter.add(
 );
 
 interface AuthPrincipal {
-  /** "none": a real user who is not an admin of the organization in their token. */
   readonly level: "none" | "read" | "admin";
   readonly scopedOrgId: string | null;
   readonly identity: string;
@@ -151,7 +118,7 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   if (!token) return null;
   if (auth.policySigningKey !== undefined) {
     const verified = yield* verifyPolicyReadToken(auth.policySigningKey, token);
-    if (verified !== undefined) {
+    if (verified) {
       return {
         level: "read",
         scopedOrgId: verified.orgId,
@@ -175,20 +142,18 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
     .pipe(Effect.catchTags({ PlanaTokenRejected: () => Effect.succeed(null) }));
   if (claims === null) return null;
   const identity = `user:${claims.userId}`;
-  // The organization comes from the token, never from the request, so an admin of one
-  // organization cannot reach another by changing the URL. Require both the signed JWT role
-  // (so a pre-promotion member JWT is never elevated) and the live D1 membership role when
-  // wired (so a demoted or removed admin is rejected immediately).
+  // Require both signed JWT role and live D1 membership so demoted/removed admins lose access immediately.
   if (claims.orgId === null || !isOrgAdminRole(claims.orgRole)) {
     return { level: "none", scopedOrgId: claims.orgId, identity };
   }
-  const liveRole =
-    auth.resolveUserOrgRole !== undefined
-      ? yield* auth.resolveUserOrgRole({ userId: claims.userId, orgId: claims.orgId })
-      : claims.orgRole;
-  return isOrgAdminRole(liveRole)
-    ? { level: "admin", scopedOrgId: claims.orgId, identity }
-    : { level: "none", scopedOrgId: claims.orgId, identity };
+  const liveRole = auth.resolveUserOrgRole
+    ? yield* auth.resolveUserOrgRole({ userId: claims.userId, orgId: claims.orgId })
+    : claims.orgRole;
+  return {
+    level: isOrgAdminRole(liveRole) ? "admin" : "none",
+    scopedOrgId: claims.orgId,
+    identity,
+  };
 });
 
 const sanitizeActorLabel = (identity: string, raw: string | undefined): string => {
@@ -206,7 +171,7 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Ser
   ) {
     const { params } = yield* HttpRouter.RouteContext;
     const orgId = params.orgId;
-    if (orgId === undefined || orgId.trim().length === 0 || orgId.length > 128) {
+    if (!orgId?.trim() || orgId.length > 128) {
       return yield* new PolicyBadRequest({ error: "Malformed orgId path segment" });
     }
     const principal = yield* resolveAuthPrincipal(Redacted.value(credential).trim(), auth);
@@ -230,47 +195,29 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Ser
   }),
 });
 
-const layerOrgAccess = (auth: PolicyHttpAuthConfig) =>
-  Layer.mergeAll(
-    Layer.succeed(PolicyReadAccess, makeOrgAccess(auth, "read")),
-    Layer.succeed(PolicyAdminAccess, makeOrgAccess(auth, "admin")),
-  );
-
-const INVALID_JSON = "Invalid JSON request body";
-
 const layerRequestErrors = HttpApiMiddleware.layerSchemaErrorTransform(
   PolicyRequestErrors,
-  (error) => {
-    if (error.kind !== "Payload") return Effect.fail(error);
-    return Effect.fail(new PolicyBadRequest({ error: INVALID_JSON }));
-  },
+  (error) =>
+    Effect.fail(
+      error.kind === "Payload"
+        ? new PolicyBadRequest({ error: "Invalid JSON request body" })
+        : error,
+    ),
 );
-
-// Cloudflare weakens the ETag of a response it compresses, so browsers send our tag back as W/"…".
-const opaqueEtag = (header: string | undefined) => header?.trim().replace(/^W\/(?=")/, "");
 
 const toHttpError = (
   error:
     | PolicyControlPlane.PolicyValidationError
     | PolicyControlPlane.PolicyConflictError
     | PolicyControlPlane.PolicyStoreError,
-) => {
-  switch (error._tag) {
-    case "PolicyValidationError":
-      return Effect.fail(new PolicyBadRequest({ error: error.message }));
-    case "PolicyConflictError":
-      return Effect.fail(new PolicyPreconditionFailed({ error: error.message }));
-    default:
-      // The 500 body says only what failed; the log keeps the cause.
-      return Effect.logError(error).pipe(
-        Effect.andThen(Effect.fail(new PolicyInternalError({ error: error.message }))),
-      );
-  }
-};
-
-const layerHealthApi = HttpApiBuilder.group(PolicyHttpApi, "health", (handlers) =>
-  handlers.handle("health", () => Effect.succeed({ ok: true })),
-);
+) =>
+  error._tag === "PolicyValidationError"
+    ? Effect.fail(new PolicyBadRequest({ error: error.message }))
+    : error._tag === "PolicyConflictError"
+      ? Effect.fail(new PolicyPreconditionFailed({ error: error.message }))
+      : Effect.logError(error).pipe(
+          Effect.andThen(Effect.fail(new PolicyInternalError({ error: error.message }))),
+        );
 
 const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
   HttpApiBuilder.group(
@@ -288,7 +235,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             const accessLevel = yield* PolicyAccessLevel;
             const orgScoped = yield* PolicyOrgScoped;
             const document =
-              accessLevel === "read" && overlayReadPolicy !== undefined
+              accessLevel === "read" && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
                     document: stored.document,
@@ -305,18 +252,19 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             }
             return HttpApiSchema.withHeaders({
               body: document,
-              headers: { ...versionHeaders, "cache-control": "private, no-store" },
+              headers: { ...versionHeaders, ...NO_STORE },
             });
           }),
         )
         .handle(
           "putPolicy",
           Effect.fn("PolicyHttp.putPolicy")(function* ({ params, headers, payload }) {
+            const ifMatch = headers["if-match"];
             const expectedEtag =
-              headers["if-match"] !== undefined
-                ? headers["if-match"].trim() === "*"
+              ifMatch !== undefined
+                ? ifMatch.trim() === "*"
                   ? "*"
-                  : (opaqueEtag(headers["if-match"]) ?? "")
+                  : (opaqueEtag(ifMatch) ?? "")
                 : headers["if-none-match"]?.trim() === "*"
                   ? null
                   : undefined;
@@ -338,175 +286,154 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
           "listAuditLog",
           Effect.fn("PolicyHttp.listAuditLog")(function* ({ params, query }) {
             const limit = query.limit?.trim() ? Number(query.limit) : Number.NaN;
-            const entries = yield* service
-              .listAuditLog(params.orgId, Number.isFinite(limit) ? limit : undefined)
-              .pipe(Effect.catch(toHttpError));
-            return { entries };
+            return {
+              entries: yield* service
+                .listAuditLog(params.orgId, Number.isFinite(limit) ? limit : undefined)
+                .pipe(Effect.catch(toHttpError)),
+            };
           }),
         );
     }),
   );
 
-/** Serves R2 prefix-scoped credentials for sandbox boot restores and Litestream backups. */
-const layerSandboxBackupCredentialsRoute = (backup: PolicyHttpR2Config | undefined) =>
-  HttpRouter.add(
-    "GET",
-    "/v1/sandbox-backup-credentials",
-    Effect.gen(function* () {
-      if (backup === undefined) {
-        return HttpServerResponse.text("backups are not configured", { status: 503 });
-      }
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const environmentId = yield* verifySandboxBackupToken(
-        backup.tokenKey,
-        request.headers.authorization ?? "",
-      );
-      if (environmentId === undefined) {
-        return HttpServerResponse.text("unknown sandbox", { status: 403 });
-      }
-      const s3 = yield* backup.getParentCredentials;
-      const now = yield* Clock.currentTimeMillis;
-      const payload = yield* mintR2PrefixCredentials(
-        s3,
-        `${environmentId}/`,
-        "object-read-write",
-        now,
-      );
-      return yield* HttpServerResponse.json(payload, {
-        headers: { "cache-control": "private, no-store" },
-      });
-    }),
-  );
+type R2Grant = {
+  readonly prefix: string;
+  readonly scope: "object-read-only" | "object-read-write";
+};
 
-const decodeProjectSlug = Schema.decodeUnknownOption(ProjectSlug);
-
-/**
- * Credentials for a sandbox's org: read-only over every project, or read-write over one
- * project's `outputs/`. AWS container-credential clients send the token without `Bearer`.
- */
-const projectFilesCredentialsRoute = (
+const r2CredentialsRoute = (
   path: HttpRouter.PathInput,
   config: PolicyHttpR2Config | undefined,
-  resolveUserOrgRole: PolicyHttpAuthConfig["resolveUserOrgRole"],
-  grant: (
-    orgId: string,
+  unconfiguredMessage: string,
+  authorize: (
+    header: string,
     params: Readonly<Record<string, string | undefined>>,
-  ) =>
-    | { readonly prefix: string; readonly scope: "object-read-only" | "object-read-write" }
-    | undefined,
+    tokenKey: Redacted.Redacted<string>,
+  ) => Effect.Effect<R2Grant | HttpServerResponse.HttpServerResponse>,
 ) =>
   HttpRouter.add(
     "GET",
     path,
     Effect.gen(function* () {
-      if (config === undefined) {
-        return HttpServerResponse.text("project files are not configured", { status: 503 });
-      }
+      if (!config) return HttpServerResponse.text(unconfiguredMessage, { status: 503 });
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const token = (request.headers.authorization ?? "").replace(/^Bearer\s+/i, "").trim();
-      const identity =
-        token.length === 0 ? undefined : yield* verifyProjectFilesToken(config.tokenKey, token);
-      if (identity === undefined) {
-        return HttpServerResponse.text("unknown sandbox", { status: 401 });
-      }
-      if (
-        resolveUserOrgRole !== undefined &&
-        (yield* resolveUserOrgRole({ userId: identity.userId, orgId: identity.orgId })) === null
-      ) {
-        return HttpServerResponse.text("not a member of this organization", { status: 403 });
-      }
       const { params } = yield* HttpRouter.RouteContext;
-      const granted = grant(identity.orgId, params);
-      if (granted === undefined) {
-        return HttpServerResponse.text("invalid project slug", { status: 400 });
-      }
-      const s3 = yield* config.getParentCredentials;
-      const now = yield* Clock.currentTimeMillis;
-      const payload = yield* mintR2PrefixCredentials(s3, granted.prefix, granted.scope, now);
-      return yield* HttpServerResponse.json(payload, {
-        headers: { "cache-control": "private, no-store" },
-      });
+      const result = yield* authorize(request.headers.authorization ?? "", params, config.tokenKey);
+      if (!("prefix" in result)) return result;
+      const payload = yield* mintR2PrefixCredentials(
+        yield* config.getParentCredentials,
+        result.prefix,
+        result.scope,
+        yield* Clock.currentTimeMillis,
+      );
+      return yield* HttpServerResponse.json(payload, { headers: NO_STORE });
     }),
   );
 
-const layerProjectFilesRoutes = (auth: PolicyHttpAuthConfig) =>
-  Layer.mergeAll(
-    projectFilesCredentialsRoute(
-      "/v1/project-files/r2-credentials",
-      auth.projectFiles,
-      auth.resolveUserOrgRole,
-      (orgId) => ({ prefix: orgProjectsPrefix(orgId), scope: "object-read-only" }),
-    ),
-    projectFilesCredentialsRoute(
-      "/v1/project-files/files/r2-credentials",
-      auth.projectFiles,
-      auth.resolveUserOrgRole,
-      (orgId) => ({ prefix: projectFilesPrefix(orgId), scope: "object-read-only" }),
-    ),
-    projectFilesCredentialsRoute(
-      "/v1/project-files/outputs/r2-credentials",
-      auth.projectFiles,
-      auth.resolveUserOrgRole,
-      (orgId) => ({ prefix: projectOutputsPrefix(orgId), scope: "object-read-write" }),
-    ),
-    // Any member of the org may write any of its projects' `outputs/`; `files/` stays read-only.
-    projectFilesCredentialsRoute(
-      "/v1/project-files/:slug/outputs/r2-credentials",
-      auth.projectFiles,
-      auth.resolveUserOrgRole,
-      (orgId, params) =>
-        Option.match(decodeProjectSlug(params.slug), {
-          onNone: () => undefined,
-          onSome: (slug) => ({
-            prefix: projectOutputsPrefix(orgId, slug),
-            scope: "object-read-write",
-          }),
-        }),
-    ),
+const projectFilesRoute = (
+  path: HttpRouter.PathInput,
+  auth: PolicyHttpAuthConfig,
+  grant: (
+    orgId: string,
+    params: Readonly<Record<string, string | undefined>>,
+  ) => R2Grant | undefined,
+) =>
+  r2CredentialsRoute(
+    path,
+    auth.projectFiles,
+    "project files are not configured",
+    Effect.fnUntraced(function* (header, params, tokenKey) {
+      const token = stripBearer(header);
+      const identity = token ? yield* verifyProjectFilesToken(tokenKey, token) : undefined;
+      if (!identity) return HttpServerResponse.text("unknown sandbox", { status: 401 });
+      if (
+        auth.resolveUserOrgRole &&
+        (yield* auth.resolveUserOrgRole({ userId: identity.userId, orgId: identity.orgId })) ===
+          null
+      ) {
+        return HttpServerResponse.text("not a member of this organization", { status: 403 });
+      }
+      return (
+        grant(identity.orgId, params) ??
+        HttpServerResponse.text("invalid project slug", { status: 400 })
+      );
+    }),
   );
 
-/** Lets the relay check a user's current organizations when it vouches for their sandbox. */
 const layerUserOrganizationsRoute = (auth: PolicyHttpAuthConfig) =>
   HttpRouter.add(
     "GET",
     "/v1/internal/users/:userId/organizations",
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const token = request.headers.authorization?.replace(/^Bearer\s+/i, "").trim() ?? "";
+      const token = stripBearer(request.headers.authorization);
       if (
-        auth.policySigningKey === undefined ||
-        token.length === 0 ||
+        !auth.policySigningKey ||
+        !token ||
         !(yield* tokensEqual(token, Redacted.value(auth.policySigningKey)))
       ) {
         return HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401 });
       }
-      if (auth.listUserOrganizations === undefined) {
+      if (!auth.listUserOrganizations) {
         return HttpServerResponse.jsonUnsafe({ error: "Not found" }, { status: 404 });
       }
       const { params } = yield* HttpRouter.RouteContext;
-      const userId = params.userId ?? "";
-      const organizationIds = yield* auth.listUserOrganizations(userId);
-      return HttpServerResponse.jsonUnsafe(
-        { organizationIds },
-        { headers: { "cache-control": "private, no-store" } },
-      );
+      const organizationIds = yield* auth.listUserOrganizations(params.userId ?? "");
+      return HttpServerResponse.jsonUnsafe({ organizationIds }, { headers: NO_STORE });
     }),
   );
 
-/** The policy service's routes, CORS, and fallback 404, ready for `HttpRouter.toHttpEffect`. */
 export const layer = (auth: PolicyHttpAuthConfig) =>
   Layer.mergeAll(
     HttpApiBuilder.layer(PolicyHttpApi).pipe(
       Layer.provide([
-        layerHealthApi,
+        HttpApiBuilder.group(PolicyHttpApi, "health", (h) =>
+          h.handle("health", () => Effect.succeed({ ok: true })),
+        ),
         layerOrgsApi(auth.overlayReadPolicy).pipe(
-          Layer.provide([layerOrgAccess(auth), layerRequestErrors]),
+          Layer.provide([
+            Layer.mergeAll(
+              Layer.succeed(PolicyReadAccess, makeOrgAccess(auth, "read")),
+              Layer.succeed(PolicyAdminAccess, makeOrgAccess(auth, "admin")),
+            ),
+            layerRequestErrors,
+          ]),
         ),
       ]),
       Layer.provide([Http.Platform, layerCors]),
     ),
-    layerSandboxBackupCredentialsRoute(auth.backup),
-    layerProjectFilesRoutes(auth),
+    r2CredentialsRoute(
+      "/v1/sandbox-backup-credentials",
+      auth.backup,
+      "backups are not configured",
+      Effect.fnUntraced(function* (header, _params, tokenKey) {
+        const environmentId = yield* verifySandboxBackupToken(tokenKey, header);
+        return environmentId
+          ? { prefix: `${environmentId}/`, scope: "object-read-write" }
+          : HttpServerResponse.text("unknown sandbox", { status: 403 });
+      }),
+    ),
+    projectFilesRoute("/v1/project-files/r2-credentials", auth, (orgId) => ({
+      prefix: orgProjectsPrefix(orgId),
+      scope: "object-read-only",
+    })),
+    projectFilesRoute("/v1/project-files/files/r2-credentials", auth, (orgId) => ({
+      prefix: projectFilesPrefix(orgId),
+      scope: "object-read-only",
+    })),
+    projectFilesRoute("/v1/project-files/outputs/r2-credentials", auth, (orgId) => ({
+      prefix: projectOutputsPrefix(orgId),
+      scope: "object-read-write",
+    })),
+    projectFilesRoute("/v1/project-files/:slug/outputs/r2-credentials", auth, (orgId, params) =>
+      Option.match(decodeProjectSlug(params.slug), {
+        onNone: () => undefined,
+        onSome: (slug) => ({
+          prefix: projectOutputsPrefix(orgId, slug),
+          scope: "object-read-write",
+        }),
+      }),
+    ),
     layerUserOrganizationsRoute(auth),
     layerNotFoundRoute,
   );

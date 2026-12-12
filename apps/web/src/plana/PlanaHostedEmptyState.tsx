@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
+import type { ReactNode } from "react";
 
 import { signOutOfPlana, usePlanaAuth } from "../auth/planaAuthClient";
 import { openSignIn } from "../auth/signInRedirect";
@@ -34,7 +35,6 @@ export function PlanaHostedEmptyState({
             </span>
           </div>
         </WorkspacePageHeader>
-
         <Empty className="flex-1">
           {mode === "plana-hosted" ? (
             <PlanaSignInContent appName={appName} />
@@ -59,46 +59,29 @@ export function PlanaHostedEmptyState({
 
 function PlanaSignInContent({ appName }: { readonly appName: string }) {
   const { isLoaded, isSignedIn, orgId } = usePlanaAuth();
-
   const signOutButton = (
     <Button size="sm" variant="ghost" onClick={() => void signOutOfPlana()}>
       <T>Sign out</T>
     </Button>
   );
 
-  if (isSignedIn) {
-    if (!orgId) {
-      return (
-        <>
-          <EmptyHeader>
-            <EmptyTitle>
-              <T>Waiting for organization invite</T>
-            </EmptyTitle>
-            <EmptyDescription>
-              <T>
-                Your account is not a member of an organization yet. Ask your administrator for an
-                invite, or sign in with another account.
-              </T>
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>{signOutButton}</EmptyContent>
-        </>
-      );
-    }
-
+  if (!isSignedIn) {
     return (
       <>
         <EmptyHeader>
           <EmptyTitle>
-            <T>Preparing your workspace</T>
+            <T>
+              Sign in to <Var>{appName}</Var>
+            </T>
           </EmptyTitle>
           <EmptyDescription>
-            <T>Connecting to your cloud workspace…</T>
+            <T>Sign in with your organization account to open your workspace.</T>
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <PlanaSandboxStatusCard />
-          {signOutButton}
+          <Button size="sm" disabled={!isLoaded} onClick={openSignIn}>
+            <T>Sign in</T>
+          </Button>
         </EmptyContent>
       </>
     );
@@ -108,27 +91,47 @@ function PlanaSignInContent({ appName }: { readonly appName: string }) {
     <>
       <EmptyHeader>
         <EmptyTitle>
-          <T>
-            Sign in to <Var>{appName}</Var>
-          </T>
+          {orgId ? <T>Preparing your workspace</T> : <T>Waiting for organization invite</T>}
         </EmptyTitle>
         <EmptyDescription>
-          <T>Sign in with your organization account to open your workspace.</T>
+          {orgId ? (
+            <T>Connecting to your cloud workspace…</T>
+          ) : (
+            <T>
+              Your account is not a member of an organization yet. Ask your administrator for an
+              invite, or sign in with another account.
+            </T>
+          )}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button size="sm" disabled={!isLoaded} onClick={openSignIn}>
-          <T>Sign in</T>
-        </Button>
+        {orgId ? <PlanaSandboxStatusCard /> : null}
+        {signOutButton}
       </EmptyContent>
     </>
   );
 }
 
-/**
- * Pure exhaustive projection over `sandboxEnsure` and `relayEnvironmentDiscovery`.
- * Every state renders explicit status or recovery controls so no silent stall is representable.
- */
+function StatusCard({
+  message,
+  onRetry,
+}: {
+  readonly message: ReactNode;
+  readonly onRetry?: () => void;
+}) {
+  return (
+    <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+      <p className="font-medium">{message}</p>
+      {onRetry ? (
+        <Button size="sm" variant="outline" onClick={onRetry}>
+          <T>Retry</T>
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Exhaustive projection over `sandboxEnsure` and `relayEnvironmentDiscovery`. */
 function PlanaSandboxStatusCard() {
   const ensureState = useAtomValue(sandboxEnsure.stateValueAtom);
   const discoveryState = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
@@ -140,84 +143,37 @@ function PlanaSandboxStatusCard() {
     reportFailure: false,
     reportDefect: false,
   });
+  const retry = () => void retrySandbox(undefined);
+  const refresh = () => void refreshDiscovery(undefined);
 
   switch (ensureState._tag) {
     case "provisioning":
-      return (
-        <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-          <p className="font-medium">
-            <T>Waking your workspace…</T>
-          </p>
-        </div>
-      );
+      return <StatusCard message={<T>Waking your workspace…</T>} />;
     case "failed":
-      return (
-        <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-          <p className="font-medium">
-            <T>Could not prepare your workspace.</T>
-          </p>
-          <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
-            <T>Retry</T>
-          </Button>
-        </div>
-      );
+      return <StatusCard message={<T>Could not prepare your workspace.</T>} onRetry={retry} />;
     case "unavailable":
       return (
-        <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-          <p className="font-medium">
-            <T>Cloud workspaces are unavailable on this relay.</T>
-          </p>
-          <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
-            <T>Retry</T>
-          </Button>
-        </div>
+        <StatusCard
+          message={<T>Cloud workspaces are unavailable on this relay.</T>}
+          onRetry={retry}
+        />
       );
     case "registered":
-      return (
-        <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-          <p className="font-medium">
-            <T>Opening your workspace…</T>
-          </p>
-          <Button size="sm" variant="outline" onClick={() => void retrySandbox(undefined)}>
-            <T>Retry</T>
-          </Button>
-        </div>
-      );
+      return <StatusCard message={<T>Opening your workspace…</T>} onRetry={retry} />;
     case "idle":
       if (discoveryState.offline) {
         return (
-          <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-            <p className="font-medium">
-              <T>You are offline. Reconnect to open your workspace.</T>
-            </p>
-            <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
-              <T>Retry</T>
-            </Button>
-          </div>
+          <StatusCard
+            message={<T>You are offline. Reconnect to open your workspace.</T>}
+            onRetry={refresh}
+          />
         );
       }
       if (discoveryState.error._tag === "Some") {
         return (
-          <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-            <p className="font-medium">
-              <T>Could not reach the workspace relay.</T>
-            </p>
-            <Button size="sm" variant="outline" onClick={() => void refreshDiscovery(undefined)}>
-              <T>Retry</T>
-            </Button>
-          </div>
+          <StatusCard message={<T>Could not reach the workspace relay.</T>} onRetry={refresh} />
         );
       }
-      return (
-        <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
-          <p className="font-medium">
-            <T>Checking your workspace…</T>
-          </p>
-        </div>
-      );
-    default: {
-      const _exhaustive: never = ensureState;
-      return _exhaustive;
-    }
+      return <StatusCard message={<T>Checking your workspace…</T>} />;
   }
 }

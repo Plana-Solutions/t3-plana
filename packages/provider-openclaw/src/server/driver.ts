@@ -1,9 +1,12 @@
 import * as DateTime from "effect/DateTime";
-import { TextGenerationError } from "@t3tools/contracts";
-import { OpenClawSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
+import {
+  settingsSecretLiteral,
+  TextGenerationError,
+  type ServerProviderModel,
+} from "@t3tools/contracts";
+import { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   defaultProviderContinuationIdentity,
@@ -15,20 +18,20 @@ import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIden
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import {
+  buildSelectOptionDescriptor,
+  buildServerProvider,
+  providerModelsFromSettings,
+  type ProviderProbeResult,
+} from "@t3tools/provider-core/server/snapshotProbe";
+import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
-import { settingsSecretLiteral, type ServerProviderModel } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import {
-  buildServerProvider,
-  providerModelsFromSettings,
-  buildSelectOptionDescriptor,
-  type ProviderProbeResult,
-} from "@t3tools/provider-core/server/snapshotProbe";
+
+import { OpenClawSettings } from "../settings.ts";
 import { driver as DRIVER_KIND, makeAdapter } from "./adapter.ts";
 import { Gateway, rows } from "./gateway.ts";
 
@@ -57,8 +60,9 @@ export async function discover(
     options: validAgents.map((a) => ({ ...a, isDefault: a.value === defaultAgent })),
   });
   const models = rows(catalog.models).flatMap((m) => {
-    if (typeof m.provider !== "string" || typeof m.id !== "string" || m.available === false)
+    if (typeof m.provider !== "string" || typeof m.id !== "string" || m.available === false) {
       return [];
+    }
     const levels = rows(m.thinkingLevels).flatMap((t) =>
       typeof t.id === "string"
         ? [{ value: t.id, label: String(t.label || t.id), isDefault: t.id === m.thinkingDefault }]
@@ -66,7 +70,7 @@ export async function discover(
     );
     return [
       {
-        slug: m.provider + "/" + m.id,
+        slug: `${m.provider}/${m.id}`,
         name: String(m.name || m.id),
         isCustom: false,
         supportsTextGeneration: false,
@@ -97,40 +101,37 @@ export async function discover(
     ),
   };
 }
+
 const decodeOpenClawSettings = Schema.decodeSync(OpenClawSettings);
 const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
   packageName: null,
 });
 
-const unsupportedTextGeneration: ProviderTextGeneration = (() => {
-  const unsupported = (operation: string) =>
-    Effect.fail(
-      new TextGenerationError({
-        operation,
-        detail: "OpenClaw does not provide application text generation.",
-      }),
-    );
-  return {
-    generateCommitMessage: () => unsupported("generateCommitMessage"),
-    generatePrContent: () => unsupported("generatePrContent"),
-    generateBranchName: () => unsupported("generateBranchName"),
-    generateThreadTitle: () => unsupported("generateThreadTitle"),
-    generateReviewGuide: () => unsupported("generateReviewGuide"),
-    generateTranscriptionPostProcessing: () => unsupported("generateTranscriptionPostProcessing"),
-  };
-})();
+const unsupportedOp = (operation: string) => () =>
+  Effect.fail(
+    new TextGenerationError({
+      operation,
+      detail: "OpenClaw does not provide application text generation.",
+    }),
+  );
+
+const unsupportedTextGeneration: ProviderTextGeneration = {
+  generateCommitMessage: unsupportedOp("generateCommitMessage"),
+  generatePrContent: unsupportedOp("generatePrContent"),
+  generateBranchName: unsupportedOp("generateBranchName"),
+  generateThreadTitle: unsupportedOp("generateThreadTitle"),
+  generateReviewGuide: unsupportedOp("generateReviewGuide"),
+  generateTranscriptionPostProcessing: unsupportedOp("generateTranscriptionPostProcessing"),
+};
 
 export type OpenClawDriverEnv = IdAllocatorV2 | ProviderHost.ProviderHost;
 
 export const OpenClawDriver: ProviderDriver<OpenClawSettings, OpenClawDriverEnv> = {
   driverKind: DRIVER_KIND,
-  metadata: {
-    displayName: "OpenClaw",
-    supportsMultipleInstances: true,
-  },
+  metadata: { displayName: "OpenClaw", supportsMultipleInstances: true },
   configSchema: OpenClawSettings,
-  defaultConfig: (): OpenClawSettings => decodeOpenClawSettings({}),
+  defaultConfig: () => decodeOpenClawSettings({}),
   create: Effect.fn("OpenClawDriver.create")(function* ({
     instanceId,
     displayName,
@@ -155,10 +156,6 @@ export const OpenClawDriver: ProviderDriver<OpenClawSettings, OpenClawDriverEnv>
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-    const effectiveConfig = {
-      ...config,
-      enabled,
-    } satisfies OpenClawSettings;
     const build = (probe: ProviderProbeResult, models: ReadonlyArray<ServerProviderModel> = []) =>
       stampIdentity({
         supportsTextGeneration: false,
@@ -189,7 +186,7 @@ export const OpenClawDriver: ProviderDriver<OpenClawSettings, OpenClawDriverEnv>
             ? "Configure the Gateway URL and token."
             : "Checking OpenClaw Gateway...",
       });
-    const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+    const snapshotSettings = yield* makeProviderSnapshotSettingsSource({ ...config, enabled });
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<OpenClawSettings>>({
       resolveMaintenance: () => Effect.succeed(MAINTENANCE),
       getSettings: snapshotSettings.getSettings,
@@ -240,23 +237,10 @@ export const OpenClawDriver: ProviderDriver<OpenClawSettings, OpenClawDriverEnv>
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            // The cause keeps the failure; the detail reaches the snapshot, so it stays fixed.
             detail: "Failed to build OpenClaw snapshot.",
             cause,
           }),
       ),
-    );
-
-    const orchestrationAdapter = makeAdapter(
-      instanceId,
-      gateway,
-      ids,
-      host.resolveAttachmentPath,
-      async () => {
-        if (!enabled || !config.gatewayUrl || !token)
-          throw new Error("Configure the OpenClaw Gateway");
-        return (defaultAgent ??= (await discover(gateway)).defaultAgent);
-      },
     );
     return {
       instanceId,
@@ -266,7 +250,18 @@ export const OpenClawDriver: ProviderDriver<OpenClawSettings, OpenClawDriverEnv>
       accentColor,
       enabled,
       snapshot,
-      orchestrationAdapter,
+      orchestrationAdapter: makeAdapter(
+        instanceId,
+        gateway,
+        ids,
+        host.resolveAttachmentPath,
+        async () => {
+          if (!enabled || !config.gatewayUrl || !token) {
+            throw new Error("Configure the OpenClaw Gateway");
+          }
+          return (defaultAgent ??= (await discover(gateway)).defaultAgent);
+        },
+      ),
       textGeneration: unsupportedTextGeneration,
     } satisfies ProviderInstance;
   }),

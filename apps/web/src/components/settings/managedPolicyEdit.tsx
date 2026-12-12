@@ -7,6 +7,7 @@ import { Toggle } from "../ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import {
   policyEntry,
+  policyField,
   withPolicyEntry,
   type ManagedSettingRef,
 } from "../../plana/companyPolicy.logic";
@@ -17,54 +18,46 @@ import {
   type PolicyRule,
 } from "./managedPolicyEdit.logic";
 
-/**
- * Settings in "edit policy" mode: rows read and write a managed policy draft instead of the
- * user's settings, and each row the policy can manage offers default and lock controls.
- */
 export interface ManagedPolicyEditor {
   readonly document: ManagedPolicyDocument;
-  /** Built-in defaults under the draft's values, what a new user starts with. */
   readonly settings: UnifiedSettings;
   readonly update: (change: (document: ManagedPolicyDocument) => ManagedPolicyDocument) => void;
-  /** The setting a Settings row (by search id) edits, or null when the policy can't set it there. */
   readonly settingForRow: (rowId: string | undefined) => ManagedSettingRef | null;
   readonly settingForKey: (key: string) => ManagedSettingRef | null;
 }
 
 const ManagedPolicyEditorContext = createContext<ManagedPolicyEditor | null>(null);
-
 export const ManagedPolicyEditorProvider = ManagedPolicyEditorContext.Provider;
+export const useManagedPolicyEditor = () => useContext(ManagedPolicyEditorContext);
 
-export function useManagedPolicyEditor(): ManagedPolicyEditor | null {
-  return useContext(ManagedPolicyEditorContext);
-}
-
-/** While a policy is edited, writes a Settings patch into it instead of the user's settings. */
 export function useManagedPolicyWrite():
   | ((patch: Readonly<Record<string, unknown>>) => void)
   | null {
   const editor = useManagedPolicyEditor();
-  if (editor === null) return null;
-  return (patch) => editor.update((doc) => withPolicyValues(doc, patch, editor.settingForKey));
+  return (
+    editor &&
+    ((patch) => editor.update((doc) => withPolicyValues(doc, patch, editor.settingForKey)))
+  );
 }
 
-export function ManagedPolicyRowControls(props: {
+export function ManagedPolicyRowControls({
+  editor,
+  setting,
+}: {
   readonly editor: ManagedPolicyEditor;
   readonly setting: ManagedSettingRef;
 }) {
-  const { editor, setting } = props;
   const gt = useGT();
   const choice = policyRule(editor.document, setting);
   const hidden = editor.document.ui?.hiddenSettings?.includes(setting.key) === true;
   const choose = (picked: PolicyRule) =>
     editor.update((doc) => {
       if (picked === "user") return withPolicyEntry(doc, setting, undefined);
-      // Seed the displayed value, including any nested overrides this whole-row rule replaces.
+      const hasNested = Object.keys(doc[policyField(setting.scope)] ?? {}).some((key) =>
+        key.startsWith(`${setting.key}.`),
+      );
       const seeded =
-        policyEntry(doc, setting) === undefined ||
-        Object.keys(doc[setting.scope === "server" ? "settings" : "clientSettings"] ?? {}).some(
-          (key) => key.startsWith(`${setting.key}.`),
-        )
+        policyEntry(doc, setting) === undefined || hasNested
           ? withPolicyValues(
               doc,
               {
@@ -78,13 +71,13 @@ export function ManagedPolicyRowControls(props: {
         ? doc
         : withPolicyEntry(seeded, setting, { value, locked: picked === "locked" });
     });
+
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
       <ToggleGroup
         aria-label={gt`Policy rule`}
         value={[choice]}
-        onValueChange={(next) => {
-          const picked = next[0];
+        onValueChange={([picked]) => {
           if (picked === "user" || picked === "default" || picked === "locked") choose(picked);
         }}
       >

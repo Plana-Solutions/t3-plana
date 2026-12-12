@@ -20,7 +20,6 @@ export interface PlanaPrincipal {
   readonly userId: string;
   readonly orgId: string | null;
   readonly orgRole: string | null;
-  /** The invited address; Plana accounts exist only through an emailed invite. */
   readonly email: string | null;
 }
 
@@ -34,12 +33,9 @@ export const jwksUrl = (issuer: string) => `${issuer.replace(/\/+$/, "")}/api/pl
 
 export class PlanaTokens extends Context.Service<
   PlanaTokens,
-  {
-    readonly verify: (token: string) => Effect.Effect<PlanaPrincipal, PlanaTokenRejected>;
-  }
+  { readonly verify: (token: string) => Effect.Effect<PlanaPrincipal, PlanaTokenRejected> }
 >()("t3code-relay/auth/PlanaTokens") {}
 
-/** The key set outlives a request, so the worker builds it once per isolate and passes it in. */
 export const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const jwks = yield* Jwks.Jwks;

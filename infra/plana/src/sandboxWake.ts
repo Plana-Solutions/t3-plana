@@ -17,24 +17,19 @@ import { PlanaSandboxBackups } from "./sandboxBackup.ts";
 import { makeDeleteBackup } from "./sandboxBackupDeletion.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
 
-/** Set in a new sandbox's env when set here. Values are never logged. */
-const SANDBOX_ENV_NAMES = [
-  "T3CODE_HOSTED_APP_URL",
-  // The sandbox runs as root; Claude Code allows full-access mode there only with this set.
-  "IS_SANDBOX",
-] as const;
-
-const SandboxProvisioningMode = Schema.Literals(["on", "off"]);
+// The sandbox runs as root; Claude Code allows full-access mode there only with IS_SANDBOX set.
+const SANDBOX_ENV_NAMES = ["T3CODE_HOSTED_APP_URL", "IS_SANDBOX"] as const;
 
 const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(function* () {
   const { stage } = yield* Alchemy.Stack;
-  const provisioning = Option.getOrElse(
-    yield* Config.option(Config.schema(SandboxProvisioningMode, "PLANA_SANDBOX_PROVISIONING")),
+  const mode = Option.getOrElse(
+    yield* Config.option(
+      Config.schema(Schema.Literals(["on", "off"]), "PLANA_SANDBOX_PROVISIONING"),
+    ),
     () => "off" as const,
   );
-  if (provisioning !== "on") {
-    return undefined;
-  }
+  if (mode !== "on") return undefined;
+
   const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
   if (Option.isNone(relayUrl)) {
     return yield* Effect.die(
@@ -43,68 +38,55 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
   }
   const backupKey = Option.filter(
     yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY")),
-    (value) => Redacted.value(value).trim().length > 0,
+    (v) => Redacted.value(v).trim().length > 0,
   );
   if (Option.isNone(backupKey)) {
     yield* Effect.logWarning(
       "PLANA_SANDBOX_BACKUP_KEY is not set, so new sandboxes are not backed up",
     );
   }
-  const explicitBackupUrl = Option.filter(
-    yield* Config.option(Config.String("PLANA_BACKUP_CREDENTIALS_URL")),
-    (value) => value.trim().length > 0,
-  );
-  const policyUrl = Option.filter(
-    yield* Config.option(Config.String("PLANA_POLICY_URL")),
-    (value) => value.trim().length > 0,
-  );
-  // Avoid a circular Alchemy Worker.ref back to PlanaPolicy (which references PlanaSandboxBackups
-  // in this stack): resolve the backup credentials URL from explicit config or PLANA_POLICY_URL.
+  const nonEmpty = (name: string) =>
+    Config.option(Config.String(name)).pipe(Effect.map(Option.filter((v) => v.trim().length > 0)));
+  const explicitBackupUrl = yield* nonEmpty("PLANA_BACKUP_CREDENTIALS_URL");
+  const policyUrl = yield* nonEmpty("PLANA_POLICY_URL");
+  // Resolve credentials URL from config to avoid a circular Alchemy Worker.ref back to PlanaPolicy.
   const backupCredentialsUrl = Option.isSome(explicitBackupUrl)
     ? explicitBackupUrl.value.trim()
     : `${Option.getOrElse(policyUrl, () => "https://policy.planasolutions.ai")
         .trim()
         .replace(/\/+$/, "")}/v1/sandbox-backup-credentials`;
-  const getCredentialsUrl = Effect.succeed<string | undefined>(backupCredentialsUrl);
 
-  const env: Record<string, string> = {
-    // Sandboxes fetch org policy through the relay's GET /v1/host/policy using their existing
-    // relay credential, so org switches and secret rotations apply live without frozen env vars.
-    T3CODE_RELAY_POLICY: "1",
-  };
+  const env: Record<string, string> = { T3CODE_RELAY_POLICY: "1" };
   for (const name of SANDBOX_ENV_NAMES) {
     const value = yield* Config.option(Config.Redacted(name));
-    if (Option.isSome(value)) {
-      env[name] = Redacted.value(value.value);
-    }
+    if (Option.isSome(value)) env[name] = Redacted.value(value.value);
   }
   return {
     relayUrl: relayUrl.value,
     env,
     requireBackup: stage === "prod",
-    ...(Option.isSome(backupKey) ? { backup: { key: backupKey.value, getCredentialsUrl } } : {}),
+    ...(Option.isSome(backupKey)
+      ? {
+          backup: {
+            key: backupKey.value,
+            getCredentialsUrl: Effect.succeed<string | undefined>(backupCredentialsUrl),
+          },
+        }
+      : {}),
   };
 });
 
-/**
- * Creates, wakes and restarts an account's Daytona sandbox for the relay. The relay binds this
- * Worker with `RELAY_SANDBOX_WAKE_STACK=PlanaSandboxWake` and calls it from the account's
- * SandboxWakeObject, which waits in the background, so a wake may take Daytona's full deadline.
- */
 export const layer = SandboxWakeWorker.make(
   {
     main: import.meta.filename,
     compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
-    // Only the relay's service binding may call this; it resumes sandboxes by environment id.
     workersDev: false,
   },
   Effect.gen(function* () {
-    // A key held as a secret rather than one Alchemy mints, so deploys need no Daytona user session.
     const apiKey = yield* Config.schema(
       Schema.RedactedFromValue(Schema.NonEmptyString),
       "DAYTONA_SANDBOX_WAKE_API_KEY",
     );
-    // Every sandbox lives in the Daytona project this key belongs to and boots from the image.
     const client = yield* Daytona.CreateSandbox(PlanaSandboxImage, { apiKey });
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const bucket = yield* Cloudflare.R2.ReadWriteBucket(PlanaSandboxBackups);

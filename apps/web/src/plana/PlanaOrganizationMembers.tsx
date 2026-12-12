@@ -10,31 +10,10 @@ import { Input } from "../components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
 
 type AssignableRole = "admin" | "member";
+const isAssignableRole = (v: unknown): v is AssignableRole => v === "admin" || v === "member";
 
-const isAssignableRole = (value: unknown): value is AssignableRole =>
-  value === "admin" || value === "member";
-
-/** People in the signed-in user's organization: admins manage them, members only see them. */
 export function PlanaOrganizationMembers(): ReactNode {
-  if (!isPlanaAuthConfigured()) return null;
-  return <PlanaOrganizationMembersContent />;
-}
-
-// Kept outside the component so React Compiler does not have to lower a try/finally inside render scope.
-async function runOrganizationAction(
-  action: () => Promise<{ readonly error: { readonly message?: string | undefined } | null }>,
-  refetch: () => Promise<unknown>,
-  fallbackError: string,
-): Promise<{ readonly ok: boolean; readonly error: string | null }> {
-  try {
-    const result = await action();
-    await refetch();
-    return result.error
-      ? { ok: false, error: result.error.message ?? fallbackError }
-      : { ok: true, error: null };
-  } catch {
-    return { ok: false, error: fallbackError };
-  }
+  return isPlanaAuthConfigured() ? <PlanaOrganizationMembersContent /> : null;
 }
 
 function PlanaOrganizationMembersContent(): ReactNode {
@@ -46,9 +25,10 @@ function PlanaOrganizationMembersContent(): ReactNode {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const members = organization.data?.members ?? [];
-  const myRole = activeMember.data?.role;
-  const canManage = myRole === "owner" || myRole === "admin";
+  if (organization.isPending || activeMember.isPending || !organization.data) return null;
+
+  const members = organization.data.members ?? [];
+  const canManage = activeMember.data?.role === "owner" || activeMember.data?.role === "admin";
   const roleLabel = (role: string) =>
     role === "owner" ? gt`Owner` : role === "admin" ? gt`Admin` : gt`Member`;
 
@@ -57,31 +37,54 @@ function PlanaOrganizationMembersContent(): ReactNode {
   ) => {
     setBusy(true);
     setError(null);
-    const outcome = await runOrganizationAction(
-      action,
-      () => organization.refetch(),
-      gt`Something went wrong. Try again.`,
-    );
-    if (outcome.error !== null) setError(outcome.error);
+    let err: string | null = null;
+    try {
+      const result = await action();
+      await organization.refetch();
+      if (result.error) err = result.error.message ?? gt`Something went wrong. Try again.`;
+    } catch {
+      err = gt`Something went wrong. Try again.`;
+    }
+    if (err !== null) setError(err);
     setBusy(false);
-    return outcome.ok;
+    return err === null;
   };
 
   const invite = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const email = inviteEmail.trim();
     if (!email) return;
-    const sent = await run(() =>
-      authClient.$fetch("/plana/invite-member", {
-        method: "POST",
-        body: { email, role: inviteRole },
-      }),
-    );
-    if (sent) setInviteEmail("");
+    if (
+      await run(() =>
+        authClient.$fetch("/plana/invite-member", {
+          method: "POST",
+          body: { email, role: inviteRole },
+        }),
+      )
+    ) {
+      setInviteEmail("");
+    }
   };
 
-  if (organization.isPending || activeMember.isPending) return null;
-  if (!organization.data) return null;
+  const renderRoleSelect = (
+    ariaLabel: string,
+    value: string,
+    onChange: (r: AssignableRole) => void,
+  ) => (
+    <Select
+      disabled={busy}
+      value={value}
+      onValueChange={(next) => isAssignableRole(next) && onChange(next)}
+    >
+      <SelectTrigger aria-label={ariaLabel}>
+        <span>{roleLabel(value)}</span>
+      </SelectTrigger>
+      <SelectPopup>
+        <SelectItem value="admin">{gt`Admin`}</SelectItem>
+        <SelectItem value="member">{gt`Member`}</SelectItem>
+      </SelectPopup>
+    </Select>
+  );
 
   return (
     <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
@@ -95,11 +98,10 @@ function PlanaOrganizationMembersContent(): ReactNode {
             : gt`People in ${{ organization: organization.data.name }}. Only admins can change this list.`}
         </p>
       </div>
-
       <ul className="flex flex-col divide-y divide-border/60 rounded-md border border-border/60">
         {members.map((member) => {
-          const isSelf = member.id === activeMember.data?.id;
-          const editable = canManage && !isSelf && member.role !== "owner";
+          const editable =
+            canManage && member.id !== activeMember.data?.id && member.role !== "owner";
           return (
             <li
               className="flex flex-wrap items-center justify-between gap-3 px-3 py-2"
@@ -112,28 +114,17 @@ function PlanaOrganizationMembersContent(): ReactNode {
               <div className="flex items-center gap-2">
                 {editable ? (
                   <>
-                    <Select
-                      disabled={busy}
-                      onValueChange={(value) => {
-                        if (isAssignableRole(value) && value !== member.role) {
+                    {renderRoleSelect(
+                      gt`Role of ${{ name: member.user.name }}`,
+                      member.role,
+                      (role) => {
+                        if (role !== member.role) {
                           void run(() =>
-                            authClient.organization.updateMemberRole({
-                              memberId: member.id,
-                              role: value,
-                            }),
+                            authClient.organization.updateMemberRole({ memberId: member.id, role }),
                           );
                         }
-                      }}
-                      value={member.role}
-                    >
-                      <SelectTrigger aria-label={gt`Role of ${{ name: member.user.name }}`}>
-                        <span>{roleLabel(member.role)}</span>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="admin">{gt`Admin`}</SelectItem>
-                        <SelectItem value="member">{gt`Member`}</SelectItem>
-                      </SelectPopup>
-                    </Select>
+                      },
+                    )}
                     <Button
                       disabled={busy}
                       onClick={() =>
@@ -158,13 +149,11 @@ function PlanaOrganizationMembersContent(): ReactNode {
           );
         })}
       </ul>
-
       {error ? (
         <Alert variant="error">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
-
       {canManage ? (
         <form
           className="flex flex-wrap items-center gap-2"
@@ -179,22 +168,8 @@ function PlanaOrganizationMembersContent(): ReactNode {
             type="email"
             value={inviteEmail}
           />
-          <Select
-            disabled={busy}
-            onValueChange={(value) => {
-              if (isAssignableRole(value)) setInviteRole(value);
-            }}
-            value={inviteRole}
-          >
-            <SelectTrigger aria-label={gt`Role`}>
-              <span>{roleLabel(inviteRole)}</span>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="admin">{gt`Admin`}</SelectItem>
-              <SelectItem value="member">{gt`Member`}</SelectItem>
-            </SelectPopup>
-          </Select>
-          <Button disabled={busy || inviteEmail.trim().length === 0} size="sm" type="submit">
+          {renderRoleSelect(gt`Role`, inviteRole, setInviteRole)}
+          <Button disabled={busy || !inviteEmail.trim()} size="sm" type="submit">
             <T>Send invitation</T>
           </Button>
         </form>

@@ -1,5 +1,5 @@
-import { isManagedSettingPath, type EnvironmentId, type McpServerConfig } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { isManagedSettingPath, type EnvironmentId, type McpServerConfig } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { AppWindowIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -12,11 +12,9 @@ import { formatEnvironmentQueryError } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 
-function usePagesServer(environmentId: EnvironmentId): string {
-  return useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpAppPages.server ?? "";
-}
+const usePagesServer = (environmentId: EnvironmentId) =>
+  useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpAppPages.server ?? "";
 
-/** Whether the user can toggle this server as the sidebar's app pages source. */
 export function useCanSelectMcpAppPagesServer(
   environmentId: EnvironmentId,
   config: McpServerConfig | undefined,
@@ -25,13 +23,15 @@ export function useCanSelectMcpAppPagesServer(
   return config?.transport.type === "http" && !isManagedSettingPath(policy, "mcpAppPages.server");
 }
 
-/** Marks the Settings → Tools row of the server whose apps the sidebar shows. */
-export function McpAppPagesServerBadge(props: {
+export function McpAppPagesServerBadge({
+  environmentId,
+  server,
+}: {
   readonly environmentId: EnvironmentId;
   readonly server: string;
 }): ReactNode {
   const gt = useGT();
-  if (usePagesServer(props.environmentId) !== props.server) return null;
+  if (usePagesServer(environmentId) !== server) return null;
   const label = gt`Its apps show in the sidebar.`;
   return (
     <SharedTooltipTrigger
@@ -50,40 +50,46 @@ export function McpAppPagesServerBadge(props: {
   );
 }
 
-/** Picks the server whose apps the sidebar shows. Pages need an HTTP server. */
-export function McpAppPagesServerMenuItem(props: {
+export function McpAppPagesServerMenuItem({
+  environmentId,
+  server,
+  config,
+}: {
   readonly environmentId: EnvironmentId;
   readonly server: string;
   readonly config: McpServerConfig;
 }): ReactNode {
-  const { environmentId, server } = props;
   const gt = useGT();
   const m = useMessages();
   const current = usePagesServer(environmentId);
-  const policy = useManagedPolicy(environmentId);
+  const canSelect = useCanSelectMcpAppPagesServer(environmentId, config);
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  if (props.config.transport.type !== "http") return null;
-  if (isManagedSettingPath(policy, "mcpAppPages.server")) return null;
+  if (!canSelect) return null;
   const shown = current === server;
-  const toggle = async () => {
-    const result = await save({
-      environmentId,
-      input: { patch: { mcpAppPages: { server: shown ? "" : server } } },
-    });
-    toastManager.add(
-      result._tag === "Failure"
-        ? {
-            type: "error",
-            title: gt`Couldn't change which apps the sidebar shows`,
-            description: formatEnvironmentQueryError(result.cause, m),
-          }
-        : shown
-          ? { type: "success", title: gt`Apps from ${{ server }} no longer show in the sidebar` }
-          : { type: "success", title: gt`Apps from ${{ server }} now show in the sidebar` },
-    );
-  };
   return (
-    <MenuItem onClick={() => void toggle()}>
+    <MenuItem
+      onClick={() =>
+        void save({
+          environmentId,
+          input: { patch: { mcpAppPages: { server: shown ? "" : server } } },
+        }).then((result) =>
+          toastManager.add(
+            result._tag === "Failure"
+              ? {
+                  type: "error",
+                  title: gt`Couldn't change which apps the sidebar shows`,
+                  description: formatEnvironmentQueryError(result.cause, m),
+                }
+              : {
+                  type: "success",
+                  title: shown
+                    ? gt`Apps from ${{ server }} no longer show in the sidebar`
+                    : gt`Apps from ${{ server }} now show in the sidebar`,
+                },
+          ),
+        )
+      }
+    >
       {shown ? <T>Hide apps from the sidebar</T> : <T>Show apps in the sidebar</T>}
     </MenuItem>
   );

@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ProjectId, ThreadId, type ThreadIssueLink } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -12,12 +12,14 @@ import {
   ROOT_VIEW,
   type ProjectCase,
 } from "./projectSidebar.logic";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { createMemoryStorage } from "../lib/storage";
 import {
   createCaseLinkAtoms,
   MAX_CASE_LINK_ATTEMPTS,
   PENDING_CASE_LINK_TTL_MS,
   planaSidebarView,
+  enterPlanaPage,
   type PendingCaseLink,
 } from "./projectSidebarState";
 
@@ -61,8 +63,19 @@ describe("Plana project sidebar", () => {
       ROOT_VIEW,
     );
     expect(registry.get(planaSidebarView(environmentId, "other-app"))).toEqual(ROOT_VIEW);
-    registry.set(view, ROOT_VIEW);
+    enterPlanaPage(registry, environmentId, "property-base.show_property", { id: "p1" });
+    expect(registry.get(view)).toEqual(openProjectView(project));
+    enterPlanaPage(registry, environmentId, "property-base.show_case", {
+      desk: "bygglov",
+      key: "2",
+    });
+    expect(registry.get(view)).toMatchObject({ _tag: "project", desk: "bygglov", caseKey: "2" });
+    enterPlanaPage(registry, environmentId, "property-base.overview", {});
     expect(registry.get(view)).toEqual({ _tag: "root" });
+    enterPlanaPage(registry, environmentId, "journal.history", {
+      project: { app: "property-base", desk: "general", key: "4" },
+    });
+    expect(registry.get(view)).toMatchObject({ _tag: "project", desk: "general", caseKey: "4" });
   });
 
   it("links a chat started in a project to its case once the chat exists, and only once", async () => {
@@ -212,12 +225,23 @@ describe("Plana project sidebar", () => {
 
     beforeReload.request(AtomRegistry.make(), link);
     now += PENDING_CASE_LINK_TTL_MS + 1;
-    const expired = createCaseLinkAtoms({
+    const draftId = DraftId.make("saved");
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(scopeProjectRef(environmentId, link.projectId), draftId, {
+      threadId: threadRef.threadId,
+    });
+    store.setPrompt(draftId, "Continue this project");
+    const restored = createCaseLinkAtoms({
       threadShellAtom: newChatShell,
       linkCase: succeed(),
       storage,
       now: () => now,
     });
-    expect(AtomRegistry.make().get(expired.pending)).toEqual([]);
+    try {
+      expect(restored.forDraft(AtomRegistry.make(), threadRef, link.projectId)).toEqual(link);
+    } finally {
+      store.clearDraftThread(draftId);
+    }
+    expect(AtomRegistry.make().get(restored.pending)).toEqual([]);
   });
 });

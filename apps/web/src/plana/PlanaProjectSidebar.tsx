@@ -8,6 +8,7 @@ import {
   EXECUTOR_TRACKER,
   executorDeskScope,
   issueTrackerBindingScopes,
+  parseExecutorDeskScope,
   type EnvironmentId,
   type McpAppPagesApp,
   type ScopedProjectRef,
@@ -67,11 +68,13 @@ import {
   useEnvironmentThreadRefs,
   useHiddenThreadKeys,
   useProjects,
+  useQuietThreadShell,
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
 import { issueEnvironment } from "../state/issues";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
+import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import {
@@ -183,6 +186,11 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   };
 }
 
+function linkedCase(thread: EnvironmentThreadShell, appId: string | null) {
+  const links = thread.issues?.filter((link) => isExecutorAppLink(link, appId));
+  return links?.length === 1 ? links[0] : undefined;
+}
+
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const target = useAtomValue(planaCatalog);
   const pending = useAtomValue(caseLinks.pending);
@@ -205,8 +213,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
     thread.projectId,
     appId ? `${appId}/` : "",
   );
-  const links = thread.issues?.filter((link) => isExecutorAppLink(link, appId));
-  const project = links?.length === 1 ? links[0] : draft && { ...draft, ...draft.key };
+  const project = linkedCase(thread, appId) ?? (draft && { ...draft, ...draft.key });
   if (!project) return { title: null };
   const current =
     target.app &&
@@ -440,8 +447,20 @@ function LooseChats({
   readonly onNavigate: () => void;
 }) {
   const gt = useGT();
-  const [chatLimit, setChatLimit] = useState(LOOSE_CHAT_LIMIT);
-  const chats = looseChats(useQuietThreadShells(), environmentId, appId);
+  const [requested, setRequested] = useState<number | null>(null);
+  const chatLimit = requested ?? LOOSE_CHAT_LIMIT;
+  const shells = useQuietThreadShells();
+  const chats = looseChats(shells, environmentId, appId);
+  const shelf = useOlderSettledShelf({
+    scopes: [{ environmentId, projectIds: null }],
+    expanded: requested !== null,
+    visibleCount: chatLimit,
+  });
+  useOlderSettledShelfGrowth(shelf, chats);
+  const hasMore =
+    chats.length > chatLimit ||
+    (shelf.environments.get(environmentId)?.pages.frontier != null &&
+      shelf.unloadedCount(shells) > 0);
   return (
     <Section title={<T>Chats</T>}>
       {chats.slice(0, chatLimit).map((chat) => (
@@ -453,12 +472,23 @@ function LooseChats({
           onNavigate={onNavigate}
         />
       ))}
-      {chats.length > chatLimit
-        ? actionRow(<ChevronDownIcon className="size-4" />, gt`Show more`, () =>
-            setChatLimit(chatLimit + LOOSE_CHAT_LIMIT),
+      {hasMore || shelf.loading || shelf.failed
+        ? actionRow(
+            <ChevronDownIcon className="size-4" />,
+            shelf.loading
+              ? gt`Loading`
+              : shelf.failed
+                ? gt`Could not load older threads. Retry`
+                : gt`Show more`,
+            () => {
+              if (shelf.failed) shelf.retry();
+              else setRequested(Math.min(chatLimit, chats.length) + LOOSE_CHAT_LIMIT);
+            },
+            { disabled: shelf.loading },
           )
-        : null}
-      {chats.length === 0 ? emptyNote(<T>No chats outside a project.</T>) : null}
+        : chats.length === 0
+          ? emptyNote(<T>No chats outside a project.</T>)
+          : null}
     </Section>
   );
 }
@@ -659,7 +689,12 @@ function RootView({
           layout="flat"
         />
       </SidebarGroup>
-      <LooseChats environmentId={environmentId} appId={app.id} onNavigate={onNavigate} />
+      <LooseChats
+        key={environmentId}
+        environmentId={environmentId}
+        appId={app.id}
+        onNavigate={onNavigate}
+      />
     </>
   );
 }
@@ -797,9 +832,17 @@ function ProjectView({
     <>
       <SidebarGroup>
         <SidebarMenu>
-          {actionRow(<ArrowLeftIcon className="size-4" />, gt`All projects`, () =>
-            appAtomRegistry.set(planaSidebarView(environmentId, app.id), ROOT_VIEW),
-          )}
+          {actionRow(<ArrowLeftIcon className="size-4" />, gt`All projects`, () => {
+            appAtomRegistry.set(planaSidebarView(environmentId, app.id), ROOT_VIEW);
+            if (canOperate && app.overviewTool) {
+              onNavigate();
+              void router.navigate({
+                to: "/$environmentId/pages/$pageTool",
+                params: { environmentId, pageTool: app.overviewTool },
+                search: {},
+              });
+            }
+          })}
         </SidebarMenu>
         <div className="flex flex-col items-start gap-1 px-2 pt-1.5 pb-2">
           <span className="font-semibold text-sm leading-tight">{project?.title ?? title}</span>
@@ -853,7 +896,14 @@ function ProjectView({
             key={property.id}
             target={target}
             property={property}
-            onNavigate={onNavigate}
+            onNavigate={() => {
+              if (project)
+                appAtomRegistry.set(
+                  planaSidebarView(environmentId, app.id),
+                  openProjectView(project),
+                );
+              onNavigate();
+            }}
           />
         ))}
         {properties.length === 0 ? emptyNote(<T>No linked properties.</T>) : null}
@@ -926,6 +976,34 @@ export function PlanaDrafts(props: ComponentProps<typeof SidebarDraftBlock>) {
   );
 }
 
+function useProjectView(target: PlanaSidebarTarget) {
+  const { environmentId, app } = target;
+  const selected = useAtomValue(planaSidebarView(environmentId, app.id));
+  const route = useThreadRouteTarget();
+  const thread = useQuietThreadShell(route?.kind === "server" ? route.threadRef : null);
+  const draft = useComposerDraftStore((state) =>
+    route?.kind === "draft" ? state.getDraftSession(route.draftId) : null,
+  );
+  const pending = useAtomValue(caseLinks.pending);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  if (!canOperate || !app.overviewTool) return selected;
+  if (thread?.environmentId === environmentId) {
+    const link = linkedCase(thread, app.id);
+    const scope = link && parseExecutorDeskScope(link.scope);
+    if (link && scope)
+      return openProjectView({ desk: scope.desk, key: link.key, title: link.title });
+    return ROOT_VIEW;
+  }
+  if (draft?.environmentId === environmentId) {
+    const link = findPendingLink(pending, environmentId, draft.threadId, draft.projectId);
+    const scope = link && parseExecutorDeskScope(link.key.scope);
+    if (link && scope?.app === app.id)
+      return openProjectView({ desk: scope.desk, key: link.key.key, title: link.title });
+    return ROOT_VIEW;
+  }
+  return selected;
+}
+
 function LoadedProjectSidebar({
   target,
   onNavigate,
@@ -934,7 +1012,7 @@ function LoadedProjectSidebar({
   readonly onNavigate: () => void;
 }) {
   useAtomValue(caseLinks.watcher);
-  const view = useAtomValue(planaSidebarView(target.environmentId, target.app.id));
+  const view = useProjectView(target);
   const cases = useAppItems(
     target,
     `${target.app.id}.cases.list`,
@@ -987,7 +1065,12 @@ export function PlanaProjectSidebar({
           onNavigate={onNavigate}
         />
       )}
-      <LooseChats environmentId={target.environmentId} appId={null} onNavigate={onNavigate} />
+      <LooseChats
+        key={target.environmentId}
+        environmentId={target.environmentId}
+        appId={null}
+        onNavigate={onNavigate}
+      />
     </>
   );
 }

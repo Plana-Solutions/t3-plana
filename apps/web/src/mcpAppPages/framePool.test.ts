@@ -190,6 +190,14 @@ describe("resolveMcpAppPageLink", () => {
   });
 
   it("prefers the current page among pages sharing a resource, then a sidebar page", () => {
+    const detail = "ui://items/list.html#page=show_item&id=a%26b";
+    expect(resolveMcpAppPageLink(items, detail, "items.show_items", [])).toEqual({
+      pageTool: "items.show_item",
+      rowId: null,
+      args: { id: "a&b" },
+    });
+    expect(resolveMcpAppPageLink(items, detail, "inbox.open", [])).toBeUndefined();
+    expect(resolveMcpAppPageLink(items, detail, "items.show_items", ["items"])).toBeUndefined();
     const own = "ui://items/list.html";
     expect(resolveMcpAppPageLink(items, own, "items.show_item", [])).toEqual({
       pageTool: "items.show_item",

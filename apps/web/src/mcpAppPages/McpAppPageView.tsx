@@ -18,7 +18,7 @@ import { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { MessageSquareIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -52,6 +52,7 @@ import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { enterPlanaPage } from "../plana/projectSidebarState";
 import { STARTING_LOOK } from "../plana/startingLook";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
@@ -63,6 +64,7 @@ import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 
+const NO_ARGUMENTS = {};
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
 const MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
 const isContext = Schema.is(McpAppContextObject);
@@ -336,7 +338,8 @@ function PooledPage({
       await navigate({
         to: "/$environmentId/pages/$pageTool",
         params: { environmentId, pageTool: target.pageTool },
-        search: target.rowId === null ? {} : { row: target.rowId },
+        search:
+          target.rowId !== null ? { row: target.rowId } : target.args ? { args: target.args } : {},
       });
     },
   };
@@ -438,7 +441,12 @@ export function McpAppPageView({
   const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
   const wantKey = want === undefined ? null : targetKey;
   useAtomValue(mcpAppPages.activePageTracker(wantKey ?? ""));
-  const openArguments = row === null ? (args ?? {}) : row?.arguments;
+  const openArguments = row === null ? (args ?? NO_ARGUMENTS) : row?.arguments;
+  const sidebarArguments = openArguments ?? (want && pooled?.toolCall.arguments);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the active MCP page's resolved arguments to the Plana sidebar registry before paint
+  useLayoutEffect(() => {
+    if (!appHidden) enterPlanaPage(appAtomRegistry, environmentId, pageTool, sidebarArguments);
+  }, [appHidden, environmentId, pageTool, sidebarArguments]);
   const active = want === undefined ? undefined : pooled;
   const activeMatches =
     active !== undefined &&
@@ -459,8 +467,7 @@ export function McpAppPageView({
   );
   const failureMessage = outcome?._tag === "Failed" ? outcome.message : null;
   const reopen = () => {
-    mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { catalog: true });
-    mcpAppPages.reopen(appAtomRegistry, wantKey);
+    mcpAppPages.reopen(appAtomRegistry, environmentId, wantKey);
   };
   const heading = formatAppPageHeading({
     pageTitle: found?.page.title,

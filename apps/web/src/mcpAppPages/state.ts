@@ -229,7 +229,12 @@ export function createMcpAppPagesAtoms<R, E>(
     Atom.withLabel("mcp-app-pages:opened-page:idle"),
   );
 
-  const reopen = (registry: AtomRegistry.AtomRegistry, key: string | null) => {
+  const reopen = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    key: string | null,
+  ) => {
+    registry.update(appChanges(environmentId), (count) => count + 1);
     if (key === null) return;
     refreshInPlace(registry, key);
     registry.update(framePool, (c) => c.filter((entry) => poolKey(entry) !== key));

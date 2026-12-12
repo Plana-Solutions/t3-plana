@@ -186,7 +186,10 @@ export type PlanaSidebarView =
     };
 
 export const ROOT_VIEW: PlanaSidebarView = { _tag: "root" };
-export const openProjectView = (project: ProjectCase): PlanaSidebarView => ({
+
+export const openProjectView = (
+  project: Pick<ProjectCase, "desk" | "key" | "title">,
+): PlanaSidebarView => ({
   _tag: "project",
   desk: project.desk,
   caseKey: project.key,

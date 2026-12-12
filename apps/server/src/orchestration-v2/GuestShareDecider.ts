@@ -121,7 +121,8 @@ export function decideGuestShareCommand(input: {
         host: command.host,
         createdAt: DateTime.formatIso(now),
         expiresAt: command.expiresAt,
-        guestName: null,
+        guestName: command.colleagues?.join(", ") ?? null,
+        ...(command.colleagues ? { colleagues: command.colleagues } : {}),
         messages: [],
       });
     }
@@ -149,6 +150,12 @@ export function decideGuestShareCommand(input: {
       ) {
         return Result.fail(GUEST_FAILURE.busy);
       }
+      if (
+        share.colleagues
+          ? !command.author || !share.colleagues.includes(command.author)
+          : command.author !== undefined
+      )
+        return Result.fail(GUEST_FAILURE.inactive);
       const attachments = command.attachments ?? [];
       const pendingBytes = [...pendingAttachments(share), ...attachments].reduce(
         (total, attachment) => total + attachment.sizeBytes,
@@ -166,6 +173,7 @@ export function decideGuestShareCommand(input: {
             text: command.text,
             status: "pending",
             submittedAt: DateTime.formatIso(now),
+            ...(command.author ? { author: command.author } : {}),
             ...(attachments.length === 0 ? {} : { attachments }),
           },
         ]),
@@ -213,7 +221,7 @@ export function decideGuestMessageSend(input: {
   const share = input.thread.guestShare ?? null;
   if (share === null) return Result.fail("This thread has no guest link.");
   const message = share.messages.find((candidate) => candidate.id === input.guestMessageId);
-  const name = share.guestName ?? "Guest";
+  const name = message?.author ?? share.guestName ?? "Guest";
   const guestText = message?.text ?? "";
   return Result.map(resolveMessage(share, input.guestMessageId, "sent"), (next) => ({
     thread: { ...input.thread, guestShare: next, updatedAt: input.now },

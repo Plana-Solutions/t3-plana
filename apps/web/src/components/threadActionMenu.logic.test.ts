@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildThreadActionMenuItems,
@@ -80,6 +80,19 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+  });
+
+  it("keeps colleague sharing available when Plana hides developer tools", () => {
+    vi.stubEnv("VITE_PLANA_AUTH_URL", "https://dashboard.example.test");
+    try {
+      const items = withoutHiddenThreadActions(
+        buildThreadActionMenuItems({ ...baseState, canShareWithGuest: true }),
+        (surface) => surface !== "dev",
+      );
+      expect(items.find((item) => item.id === "share-guest")?.label).toBe("Share with colleagues");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("drops actions for hidden surfaces, including inside the copy submenu", () => {

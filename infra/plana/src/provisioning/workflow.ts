@@ -222,11 +222,20 @@ export const make = Effect.fn("Provisioning.make")(function* (
           const expired =
             current.claimed_at !== null &&
             (yield* Clock.currentTimeMillis) - current.claimed_at > 900_000;
-          const failed =
-            action === "resume" &&
-            !current.blocked &&
-            current.execution &&
-            (yield* client.get(current.execution).status)._tag === "Died";
+          let failed = false;
+          if (action === "resume" && current.step !== "ready" && !current.blocked && !expired) {
+            // The first activity may have failed before it could record the execution in D1.
+            const id =
+              current.execution ??
+              (yield* Onboard.executionId({
+                orgId,
+                stage: environment,
+                generation: current.generation,
+              }));
+            const status = yield* client.get(id).status;
+            failed =
+              status._tag === "Died" || status._tag === "Failed" || status._tag === "Interrupted";
+          }
           if (
             action === "verify"
               ? current.step === "ready"
@@ -234,8 +243,9 @@ export const make = Effect.fn("Provisioning.make")(function* (
           ) {
             yield* db
               .prepare(`UPDATE plana_provisioning SET generation=generation+1,step='starting',
-            blocked=NULL, execution=NULL,lease=NULL,claimed_at=NULL,verified_at=NULL WHERE org_id=? AND generation=?`)
-              .bind(orgId, current.generation)
+            blocked=NULL, execution=NULL,lease=NULL,claimed_at=NULL,verified_at=NULL
+            WHERE org_id=? AND generation=? AND step=? AND claimed_at IS ? AND blocked IS ?`)
+              .bind(orgId, current.generation, current.step, current.claimed_at, current.blocked)
               .run();
           }
         }

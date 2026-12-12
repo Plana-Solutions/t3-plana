@@ -599,7 +599,7 @@ const makeProjectFilesClient = Effect.fn(function* (
 });
 
 it.effect(
-  "restricts source uploads to current admins and valid paths within their organization",
+  "restricts source uploads to current members and valid paths within their organization",
   () =>
     Effect.gen(function* () {
       const uploaded: string[] = [];
@@ -610,9 +610,7 @@ it.effect(
       const path = "A\u030A/plan.pdf";
       assert.equal((yield* put(path, "invalid")).status, 401);
       assert.equal((yield* put(path, "admin", "other")).status, 403);
-      assert.equal((yield* put(path, "member")).status, 403);
-      role = "member";
-      assert.equal((yield* put(path)).status, 403);
+      assert.equal((yield* put(path, "member", "other")).status, 403);
       role = null;
       assert.equal((yield* put(path)).status, 403);
       role = "admin";
@@ -622,7 +620,11 @@ it.effect(
       assert.equal((yield* put(path, "admin", "acme", 100_000_001)).status, 413);
       assert.deepEqual(uploaded, []);
       assert.equal((yield* put(path)).status, 201);
-      assert.deepEqual(uploaded, ["orgs/acme/files/Å/plan.pdf"]);
+      role = "member";
+      assert.equal((yield* put("employee.pdf", "member")).status, 201);
+      role = null;
+      assert.equal((yield* put("removed.pdf", "member")).status, 403);
+      assert.deepEqual(uploaded, ["orgs/acme/files/Å/plan.pdf", "orgs/acme/files/employee.pdf"]);
     }),
 );
 
@@ -1071,6 +1073,10 @@ it.effect("only resolves a private file parent after verifying current membershi
     assert.equal((yield* get(path, token)).status, 403);
     assert.deepEqual(requests, []);
     member = true;
+    const outage = yield* makeProjectFilesClient(() => Effect.succeed("member"), {
+      resolve: () => Effect.fail("unavailable" as const),
+    });
+    assert.equal((yield* outage(path, token)).status, 503);
     const grant = yield* get(path, token);
     assert.equal(grant.status, 200);
     const data = yield* Effect.promise(() => grant.text());

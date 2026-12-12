@@ -58,11 +58,21 @@ The dedicated member bot owns a [scoped connection](https://executor.sh/docs/mcp
 
 When a member leaves, remove their Plana membership, stop their sandbox and revoke its OAuth grant in Executor. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.
 
+## Sharing a company chat
+
+In hosted Plana, choose **Share with colleagues** from the chat menu or command palette. Enter work email addresses from the same organization. Saving replaces the recipient list. Resolve pending messages before changing recipients. Colleagues can open the chat in **Shared with me** and propose messages or files. The owner chooses which ones to send. Sharing includes earlier messages, command output and displayed reasoning.
+
+The dashboard proxies guest routes to the owner's managed tunnel. Policy and the relay must use the same stage and tunnel zone. The owner needs a server with organization sharing support and its own signed files token. The conversation remains in that sandbox. If it is asleep or disconnected, have the owner open Plana and retry. Opening a shared chat does not start someone else's sandbox.
+
+**Stop sharing**, archiving or deleting the chat ends access. Membership removal cuts off new requests and the stream checks both memberships again before forwarding data after 30 seconds. Rejoining does not restore old shares.
+
 ## Company file storage
 
 A protected Alchemy stack per organization and stage owns an EU bucket, a bucket-only reader for the app and a separate bucket-only read/write parent for Policy. The latter signs temporary grants under `orgs/<organizationId>/` only after a live membership check. The trusted runner writes the credentials to separate Infisical folders. Keep all three provisioning folders out of sandbox environments.
 
-For initial imports use [the seed command](../../infra/plana/scripts/seed-project-files.ts) with the exact organization ID. For migrations, pause writes and copy only that organization's prefix. Compare keys and bytes, and reconcile late writes from previously issued grants. Keep the original data until verification is complete.
+Every member can upload a folder. Policy checks live membership and streams each new original with an atomic create-only condition. A duplicate path keeps the original bytes. A new company uses the private parent for its own bucket without requiring a Worker binding.
+
+For maintainer imports use [the seed command](../../infra/plana/scripts/seed-project-files.ts) with the exact organization ID. For migrations, pause writes and copy only that organization's prefix. Compare keys and bytes, and reconcile late writes from previously issued grants. Keep the original data until verification is complete.
 
 Removing a membership blocks new policy reads and file grants. Already issued R2 credentials can remain valid for up to an hour. Follow the Executor revocation steps above separately.
 
@@ -92,7 +102,7 @@ node scripts/provision.ts --stage dev --interactive
 
 Open the consent URL on the trusted machine in a private browser signed in as the dedicated bot. Verify the host and connection and approve the native prompt. Copy the full loopback redirect into the masked prompt, even if the browser reports no listener. Keep this URL out of chat and logs. The runner checks refreshed access to the copy and denial of management tools, revokes the verification grant and checks rejection. Policy separately checks temporary R2 access before activating the private runtime. Sandbox OAuth remains separate.
 
-Use **Resume** after resolving a blocker or recovering an abandoned runner lease. **Verify again** performs fresh checks on a ready company. The last active configuration continues serving members during verification. Invitations require a successful current run and configured email delivery. Verify sender, templates and dashboard link origin separately.
+Use **Resume** after resolving a blocker, recovering an abandoned runner lease or seeing a failed initial workflow. A run can fail before its first database write. Resume checks the deterministic execution ID and preserves a healthy generation. **Verify again** performs fresh checks on a ready company. The last active configuration continues serving members during verification. Invitations require a successful current run and configured email delivery. Verify sender, templates and dashboard link origin separately.
 
 The CLI supports the same operations with `PLANA_POLICY_URL` and `PLANA_AUTH_SETUP_TOKEN`. It defaults to a dry run. Add `--apply` for an authorized change. Pin the ID after start.
 
@@ -100,6 +110,8 @@ The CLI supports the same operations with `PLANA_POLICY_URL` and `PLANA_AUTH_SET
 node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --action start
 node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --action status --org "$org"
 ```
+
+Legacy bucket and connection bindings alone never authorize an invitation. Preserve existing companies and their original configuration. Use the existing owner account to manage employees.
 
 Send the first owner invitation only after explicit approval of the address. Check the dry run with `--action invite --org "$org" --admin "$owner"` before applying. A pending owner may already have received mail, even if delivery timed out. Check delivery before a separately approved `--action resend`. Active owners receive no new link. Admins invite employees from **Settings → Organization**.
 

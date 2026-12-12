@@ -1,3 +1,4 @@
+import { isOrganizationShare } from "@t3tools/contracts";
 import { Navigate, useLocation } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
@@ -17,6 +18,14 @@ function ConfiguredSignInGate({ children }: { readonly children: ReactNode }) {
     select: (location) => ({ pathname: location.pathname, href: location.href }),
   });
   const { isLoaded, isSignedIn } = usePlanaAuth();
-  if (pathname === GUEST_PAGE_PATH || isAuthPagePath(pathname) || isSignedIn) return children;
+  if (
+    (pathname === GUEST_PAGE_PATH &&
+      !isOrganizationShare(
+        new URL(href, window.location.origin).searchParams.get("share") ?? "",
+      )) ||
+    isAuthPagePath(pathname) ||
+    isSignedIn
+  )
+    return children;
   return isLoaded ? <Navigate to={SIGN_IN_PATH} search={{ redirect: href }} replace /> : null;
 }

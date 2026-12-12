@@ -1,5 +1,6 @@
 import {
   GUEST_ATTACHMENT_ROUTE,
+  isOrganizationShare,
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
   GUEST_ITEM_ROUTE,
@@ -77,7 +78,11 @@ const badRequest = HttpServerResponse.json(
 );
 
 const sessionFor = (request: HttpServerRequest.HttpServerRequest, shareId: string | null) =>
-  shareId === null ? "" : (request.cookies[guestSessionCookieName(shareId)] ?? "");
+  shareId === null
+    ? ""
+    : isOrganizationShare(shareId)
+      ? (request.headers["x-plana-guest"] ?? "")
+      : (request.cookies[guestSessionCookieName(shareId)] ?? "");
 
 const requestedShareId = (request: HttpServerRequest.HttpServerRequest) =>
   new URLSearchParams(request.url.split("?", 2)[1] ?? "").get(GUEST_SHARE_PARAM);

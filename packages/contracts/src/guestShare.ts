@@ -35,6 +35,7 @@ export const ThreadGuestMessage = Schema.Struct({
   text: Schema.String,
   status: ThreadGuestMessageStatus,
   submittedAt: IsoDateTime,
+  author: Schema.optionalKey(TrimmedNonEmptyString),
   /** The thread's attachments, deleted if the message is dismissed. Absent on older messages. */
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
 });
@@ -48,6 +49,7 @@ export const ThreadGuestShare = Schema.Struct({
   expiresAt: IsoDateTime,
   /** Set once, when the guest redeems the link. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
+  colleagues: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   messages: Schema.Array(ThreadGuestMessage),
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
@@ -55,7 +57,22 @@ export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const PlanaChatRecipients = Schema.Array(
+  Schema.String.check(
+    Schema.isMaxLength(254),
+    Schema.isPattern(/^[a-zA-Z0-9._+%-]+@[a-zA-Z0-9.-]+$/),
+  ),
+).check(Schema.isMinLength(1), Schema.isMaxLength(32));
+export const PLANA_SHARED_CHATS = "/api/plana-auth/shared-chats";
+export const PlanaSharedChat = Schema.Struct({
+  shareId: GuestShareId,
+  title: Schema.String,
+  owner: Schema.String,
+});
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  colleagues: Schema.optionalKey(PlanaChatRecipients),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -65,6 +82,7 @@ export const GuestShareCreateResult = Schema.Struct({
 export type GuestShareCreateResult = typeof GuestShareCreateResult.Type;
 
 const GUEST_SHARE_CREATE_MESSAGES = {
+  membership: "Check that everyone you selected belongs to your organization and try again.",
   disabled: "Guest links are off. Turn them on in Settings > Labs.",
   connect_unavailable: "Guest links need a running T3 Connect tunnel.",
   thread_unavailable: "This thread cannot be shared.",
@@ -76,6 +94,7 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
   "GuestShareCreateError",
   {
     reason: Schema.Literals([
+      "membership",
       "disabled",
       "connect_unavailable",
       "thread_unavailable",
@@ -146,3 +165,9 @@ export const GUEST_ATTACHMENT_ROUTE = `${GUEST_ROUTE_PREFIX}/attachment`;
  * `?share=<share id>&path=<absolute path>`.
  */
 export const GUEST_MEDIA_ROUTE = `${GUEST_ROUTE_PREFIX}/media`;
+
+export const isOrganizationShare = (shareId: string) => /^org_[a-zA-Z0-9_-]{22}$/.test(shareId);
+export const guestRoute = (shareId: string, route: string) =>
+  isOrganizationShare(shareId)
+    ? PLANA_SHARED_CHATS + route.slice(GUEST_ROUTE_PREFIX.length)
+    : route;

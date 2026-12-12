@@ -1,4 +1,8 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeCrypto from "node:crypto";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Clock from "effect/Clock";
+import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -116,7 +120,7 @@ const layerCleanup = Layer.effect(
   }),
 ).pipe(
   Layer.provide(layerConfig),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, PlatformCrypto.layer)),
 );
 class RecordedAnalytics extends Context.Service<
   RecordedAnalytics,
@@ -153,12 +157,12 @@ const layerTest = GuestShareService.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(DocumentText.layer),
   Layer.provideMerge(layerConfig),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformCrypto.layer)),
 );
 
 const threadId = ThreadId.make("thread:guest-share-service");
 
-const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
+const createThread = Effect.fn(function* (threadId: ThreadId) {
   yield* Ref.set(hostname, "env.t3.test");
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
@@ -176,12 +180,92 @@ const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
     creationSource: "web",
   });
   const guestShares = yield* GuestShareService.GuestShareService;
+  return { orchestrator, guestShares };
+});
+
+const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
+  const { orchestrator, guestShares } = yield* createThread(threadId);
   const { url } = yield* guestShares.create({ threadId });
   assert.isTrue(url.startsWith("https://env.t3.test/guest#"));
   const credential = url.slice(url.indexOf("#") + 1);
   return { orchestrator, guestShares, credential };
 });
 const shareThread = shareThreadFor(threadId);
+
+it.effect(
+  "binds company chat access and attribution to a current proof, then removes the directory entry on archive",
+  () => {
+    const secret = "test-environment-token";
+    const viewer = "colleague@example.invalid";
+    const directory: string[] = [];
+    return Effect.gen(function* () {
+      const { orchestrator, guestShares } = yield* createThread(threadId);
+      assert.equal((yield* Effect.flip(guestShares.create({ threadId }))).reason, "membership");
+      const { share } = yield* guestShares.create({ threadId, colleagues: [viewer] });
+      const now = yield* Clock.currentTimeMillis;
+      const proof = (author: string, time = now) => {
+        const claims = `org-chat-v1:${share.id}:${time}:${author}`;
+        return claims + ":" + NodeCrypto.createHmac("sha256", secret).update(claims).digest("hex");
+      };
+      const session = proof(viewer);
+      for (const invalid of [
+        "",
+        proof("other@example.invalid"),
+        proof(viewer, now - 31000),
+        session.replace(viewer, "stranger@example.invalid"),
+      ]) {
+        assert.isTrue(yield* Effect.isFailure(guestShares.check(invalid)));
+      }
+      yield* guestShares.submit(session, { shareId: share.id, text: "Please check this" }, []);
+      const [message] = yield* waitingMessages;
+      assert.deepInclude(message, { author: viewer, status: "pending" });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("accept-colleague"),
+        threadId,
+        messageId: MessageId.make("message:accepted"),
+        guestMessageId: message!.id,
+        text: "",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { projection } = yield* orchestrator.getThreadSnapshotWindow(threadId, {
+        rowLimit: 20,
+      });
+      const accepted = projection.turnItems.find((item) => item.type === "user_message");
+      assert.equal(accepted?.context?.guest?.name, viewer);
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("archive-shared"),
+        threadId,
+      });
+      assert.isTrue(yield* Effect.isFailure(guestShares.check(session)));
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(directory, ["POST", "DELETE " + share.id]);
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              PLANA_PROJECT_FILES_URL: "https://policy.example.invalid",
+              PLANA_PROJECT_FILES_TOKEN: secret,
+            },
+          }),
+        ),
+      ),
+      Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+        const request = new Request(input, init);
+        assert.equal(request.headers.get("authorization"), "Bearer " + secret);
+        const id = new URL(request.url).searchParams.get("share");
+        directory.push(request.method + (id ? " " + id : ""));
+        return new Response(null, { status: 204 });
+      }),
+    );
+  },
+);
 
 it.effect("spends an invite once and ends the guest stream when the owner stops sharing", () =>
   Effect.gen(function* () {

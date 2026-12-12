@@ -60,6 +60,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import * as PlanaShare from "./planaShare.ts";
 import { guestShareView, guestThreadModel } from "./guestView.ts";
 import {
   classifyGuestUploads,
@@ -245,6 +246,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const analytics = yield* AnalyticsService.AnalyticsService;
   const documents = yield* DocumentText.DocumentText;
+  const plana = yield* PlanaShare.make;
   const signer = yield* PayloadSigner.make(SIGNING_SECRET_NAME);
   /** A truncated HMAC keeps invite links short. 128 bits is still far beyond guessing range. */
   const inviteSignature = (shareId: string) =>
@@ -301,10 +303,12 @@ const make = Effect.gen(function* () {
     Effect.map((facts) => facts?.hostname ?? null),
   );
   // A beta: while it is off, no link opens and every guest request is refused.
-  const sharingEnabled = serverSettings.getSettings.pipe(
-    Effect.map((settings) => settings.guestSharingEnabled),
-    Effect.orElseSucceed(() => false),
-  );
+  const sharingEnabled = plana
+    ? Effect.succeed(true)
+    : serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.guestSharingEnabled),
+        Effect.orElseSucceed(() => false),
+      );
 
   const dispatchGuestCommand = (
     command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
@@ -329,8 +333,16 @@ const make = Effect.gen(function* () {
     token: string,
     kind: "invite" | "session",
   ) {
-    const claims = yield* kind === "invite" ? verifyInvite(token) : verifySession(token);
-    if (Option.isNone(claims)) {
+    const member = plana && kind === "session" ? yield* plana.verify(token) : undefined;
+    const claims = member
+      ? Option.some({
+          shareId: member.shareId,
+          threadId: yield* orchestrator
+            .findGuestShareThreadId(member.shareId)
+            .pipe(Effect.mapError(() => inactive)),
+        })
+      : yield* kind === "invite" ? verifyInvite(token) : verifySession(token);
+    if (Option.isNone(claims) || claims.value.threadId === null || (plana && !member)) {
       return yield* new GuestShareAccessError({ reason: "invalid" });
     }
     const { thread } = yield* orchestrator
@@ -342,6 +354,7 @@ const make = Effect.gen(function* () {
       !(yield* sharingEnabled) ||
       !share ||
       share.id !== claims.value.shareId ||
+      (member ? !share.colleagues?.includes(member.author) : share.colleagues !== undefined) ||
       thread.archivedAt !== null ||
       thread.deletedAt !== null ||
       DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt) ||
@@ -350,7 +363,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* inactive;
     }
-    return { thread, share };
+    return { thread, share, author: member?.author };
   });
 
   const create = Effect.fn("GuestShareService.create")(function* (input: GuestShareCreateInput) {
@@ -361,9 +374,27 @@ const make = Effect.gen(function* () {
     if (host === null) {
       return yield* new GuestShareCreateError({ reason: "connect_unavailable" });
     }
-    const shareId = GuestShareId.make(base64UrlEncode(yield* random.randomBytes(SHARE_ID_BYTES)));
+    if (Boolean(plana) !== Boolean(input.colleagues)) return yield* PlanaShare.membershipError;
+    const shareId = GuestShareId.make(
+      (plana ? "org_" : "") + base64UrlEncode(yield* random.randomBytes(SHARE_ID_BYTES)),
+    );
+    const colleagues = input.colleagues?.map((email) => email.toLowerCase());
+    if (plana && colleagues) {
+      const { thread } = yield* orchestrator
+        .getThreadRecords(input.threadId, [])
+        .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "read_failed" })));
+      if (
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
+        thread.guestShare?.messages.some((m) => m.status === "pending")
+      )
+        return yield* new GuestShareCreateError({ reason: "thread_unavailable" });
+      yield* plana.register({ host, shareId, colleagues, title: thread.title.slice(0, 512) });
+    }
     const now = yield* DateTime.now;
-    const expiresAt = DateTime.formatIso(DateTime.add(now, { milliseconds: GUEST_SHARE_TTL_MS }));
+    const expiresAt = plana
+      ? "9999-12-31T23:59:59.999Z"
+      : DateTime.formatIso(DateTime.add(now, { milliseconds: GUEST_SHARE_TTL_MS }));
     yield* orchestrator
       .dispatch({
         type: "thread.guest-share.open",
@@ -372,14 +403,19 @@ const make = Effect.gen(function* () {
         shareId,
         host,
         expiresAt,
+        ...(colleagues ? { colleagues } : {}),
       })
-      .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })));
+      .pipe(
+        Effect.onError(() => (plana ? plana.remove(shareId).pipe(Effect.ignore) : Effect.void)),
+        Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })),
+      );
     const { thread } = yield* orchestrator
       .getThreadRecords(input.threadId, [])
       .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "read_failed" })));
     if (!thread.guestShare || thread.guestShare.id !== shareId) {
       return yield* new GuestShareCreateError({ reason: "changed" });
     }
+    if (plana) return { url: `/guest?share=${shareId}`, share: thread.guestShare };
     const credential = yield* signInvite(shareId);
     return { url: `https://${host}/guest#${credential}`, share: thread.guestShare };
   });
@@ -474,7 +510,7 @@ const make = Effect.gen(function* () {
     request: GuestSubmitRequest,
     uploads: ReadonlyArray<GuestUpload>,
   ) {
-    const { thread, share } = yield* authorize(session, "session");
+    const { thread, share, author } = yield* authorize(session, "session");
     if (request.shareId !== share.id) {
       return yield* new GuestShareAccessError({ reason: "stale_page" });
     }
@@ -489,6 +525,7 @@ const make = Effect.gen(function* () {
       shareId: share.id,
       guestMessageId: GuestMessageId.make(yield* random.uuidV4()),
       text: request.text,
+      ...(author ? { author } : {}),
       ...(attachments.length === 0 ? {} : { attachments }),
     }).pipe(Effect.onError(() => removeStored(attachments)));
     yield* analytics.record("feature.used", {
@@ -609,9 +646,11 @@ const make = Effect.gen(function* () {
         // `authorize` decides whether the link still works.
         Stream.catchCause(() => Stream.empty),
       );
-    const untilExpiry = Effect.sleep(
-      Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
-    );
+    const untilExpiry = share.colleagues
+      ? Effect.never
+      : Effect.sleep(
+          Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
+        );
     const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
@@ -751,13 +790,21 @@ const make = Effect.gen(function* () {
         Stream.runHead,
         Effect.ignore,
       );
-    const untilExpiry = Effect.sleep(
-      Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
-    );
+    const untilExpiry = share.colleagues
+      ? Effect.never
+      : Effect.sleep(
+          Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
+        );
     return commandOutputs.subscribe({ threadId: item.threadId, itemId: item.id }).pipe(
       // A lost hub stream ends the output; the row reloads it when reopened.
       Stream.catchCause(() => Stream.empty),
-      Stream.interruptWhen(Effect.raceAll([shareEnded, untilExpiry, untilRevoked(session)])),
+      Stream.interruptWhen(
+        Effect.raceAll([
+          shareEnded,
+          untilExpiry,
+          ...(share.colleagues ? [] : [untilRevoked(session)]),
+        ]),
+      ),
     );
   });
 

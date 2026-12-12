@@ -248,6 +248,9 @@ export const make = Effect.gen(function* () {
       issues: true,
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
+      ...(process.env.PLANA_PROJECT_FILES_TOKEN && process.env.PLANA_PROJECT_FILES_URL
+        ? { organizationChatSharing: true }
+        : {}),
       issueTrackerAccounts: true,
       sideChats: true,
       vcsBranchStatus: true,

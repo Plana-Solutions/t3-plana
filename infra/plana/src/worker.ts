@@ -1,6 +1,6 @@
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { PLANA_SHARED_CHATS, type ManagedPolicyDocument } from "@t3tools/contracts";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
+import { sharedChats } from "./sharedChats.ts";
 import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
 import { makeInfraEmailSender, makeLogEmailSender } from "./auth/email.ts";
@@ -23,6 +24,7 @@ import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import { companyFileBuckets } from "./projectFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
+import { executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
 import * as PolicyControlPlane from "./service.ts";
 
@@ -83,7 +85,7 @@ const parseExecutorConnections = Effect.fn("PolicyWorker.parseExecutorConnection
   return decoded.value;
 });
 
-const DEFAULT_EXECUTOR_MCP_URL = "https://executor-next.planasolutions.ai/mcp";
+const DEFAULT_EXECUTOR_MCP_URL = executorNextOrigin + "/mcp";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
 
@@ -298,9 +300,11 @@ export const layer = PolicyApi.make(
         buckets.set(orgId, yield* bindCredentials(bucket));
       }
       const resolve = Effect.fn("PolicyWorker.resolveParent")(function* (orgId: string) {
-        if (!parentToken) return undefined;
         const current = yield* runtimeFor(orgId);
-        return current ? yield* readParent(current, parentToken) : undefined;
+        if (!current) return undefined;
+        const parent = parentToken && (yield* readParent(current, parentToken));
+        if (!parent) return yield* Effect.fail("unavailable" as const);
+        return parent;
       });
       projectFilesConfig = {
         tokenKey: filesKey.value,
@@ -312,7 +316,7 @@ export const layer = PolicyApi.make(
             : "application/octet-stream";
           const writer = writers.get(orgId);
           if (!writer) {
-            const parent = yield* resolve(orgId);
+            const parent = yield* resolve(orgId).pipe(Effect.orElseSucceed(() => undefined));
             return parent ? yield* uploadOriginal(parent, key, body, contentType) : 503;
           }
           return yield* writer
@@ -478,9 +482,28 @@ export const layer = PolicyApi.make(
       Effect.provideService(HttpRouter.RouterConfig, { maxParamLength: 512 }),
     );
 
+    const chats = Option.isSome(filesKey)
+      ? sharedChats({
+          auth,
+          key: filesKey.value,
+          db: yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb),
+          origin: authBaseUrl,
+          stage,
+          zone: yield* Config.String("RELAY_TUNNEL_ZONE_NAME").pipe(
+            Config.withDefault(DASHBOARD_ZONE),
+          ),
+        })
+      : undefined;
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { pathname } = new URL(request.url, "https://policy.plana.local");
+      if (
+        chats &&
+        (pathname === "/v1/internal/share-chat" ||
+          pathname === PLANA_SHARED_CHATS ||
+          pathname.startsWith(PLANA_SHARED_CHATS + "/"))
+      )
+        return yield* chats;
       if (pathname === "/v1/internal/provision") return yield* provisioning.runner;
       return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
         ? yield* guardAuthRateLimit(request, pathname, {

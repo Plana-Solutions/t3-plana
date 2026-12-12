@@ -6633,6 +6633,7 @@
   "646a8bc95b317f8c": "Kopiera tråd",
   "a9d175e987c826db": "Länka pull request till tråd",
   "521642b9445bb6f1": "Visa länkade objekt",
+  "8abb96649d65d4af": "Dela med kollegor",
   "ee6c5844f9bfa854": "Dela med gäst",
   "2d3d7b18b952105e": "Starta om agentsessionen",
   "9f8126ae246984b2": "Agentsessionen startas om",
@@ -9256,7 +9257,6 @@
   "e4cdb23798a61462": "Hoppas över på grund av storlek (över 100 MB) eller ogiltig sökväg",
   "2932d299f18de6af": "Fillagring är inte ansluten.",
   "efe494823426a7f9": "Logga in igen",
-  "ca71e4b273db06da": "Endast ägare och administratörer kan ladda upp mappar.",
   "efe833e6f67afbf4": "Laddar upp…",
   "30a4172d9773c4ff": "Ladda upp mapp",
   "dea7a8285b4d189b": [
@@ -9369,6 +9369,7 @@
   "ce9a4284583ec40b": "Nytt projekt",
   "12d42d168d61430a": "Kunde inte skapa projektet.",
   "baaf07d893736ec8": "Skapa",
+  "777bcd512498bc96": "Delat med mig",
   "8c832a04815bdfdd": "Chattar",
   "40dd8ed894fb6039": "Inga chattar utanför projekt.",
   "3a16e63273d7d383": "Projekt",
@@ -10161,7 +10162,6 @@
   "ec5e89ce54bc1048": "Skapa länk",
   "e2b5f170e6809236": [["guestName"], " är gäst"],
   "012e3236dca5e881": "Gästlänken är aktiv",
-  "46215f972e430c49": "Gäst",
   "360366a33f235a20": [
     [
       "count",
@@ -10172,10 +10172,14 @@
       }
     ]
   ],
+  "46215f972e430c49": "Gäst",
   "ff14af278ec777a8": ["Avvisa meddelande från ", ["guestName"]],
   "8f08cbfce09b2162": ["Skicka meddelande från ", ["guestName"]],
+  "3713464ad11a4575": "Dela med kollegor",
   "1b8e5125412bfefb": "Dela med gäst",
+  "3479c72c97b1663b": "Kollegor ser hela chatten, även tidigare meddelanden, resonemang och kommandoutdata. Du godkänner eller avvisar varje meddelandeförslag.",
   "356ec2ce33231586": "Gästen ser tråden som du gör, inklusive kommandoutdata och agentens resonemang. Varje meddelande gästen skickar väntar på dig.",
+  "a87e4c3f2589d1c1": "Jobbmejladresser, separerade med kommatecken",
   "abd89e9eefedf11b": "Klar",
   "18d166056c1ab6ff": "Sluta dela",
   "7a2d510eac9e4587": "Gästlänken har gått ut",
@@ -12862,6 +12866,8 @@
   "ef4769c41092fcfd": "Meddelande",
   "9d6809340878123a": "Filer att bifoga",
   "da213f610a6cea88": "Skicka",
+  "0d870abf737891c1": "Chatten är inte tillgänglig. Försök igen senare eller be ägaren kontrollera delningen.",
+  "f59522cc23b6e622": "Tillbaka till chattar",
   "cca4308fd3271348": "Gå med i en delad tråd",
   "5ff008032f77bf33": "Gå med",
   "bbdf85f06b8cc315": "Ägaren ser ditt namn och godkänner varje meddelande innan agenten får det.",

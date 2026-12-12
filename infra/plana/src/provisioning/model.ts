@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+export const executorNextOrigin = "https://executor-next.planasolutions.ai";
 export const projectId = "44700023-a45c-40a7-9f95-2ca69713cce2";
 export const Stage = Schema.Literals(["dev", "staging", "prod"]);
 export const OrgId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/));

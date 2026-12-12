@@ -11,7 +11,13 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { companyFileId, orgPrefix } from "../../src/projectFiles.ts";
-import { projectId, type Task, type Block, Executor } from "../../src/provisioning/model.ts";
+import {
+  executorNextOrigin,
+  projectId,
+  type Task,
+  type Block,
+  Executor,
+} from "../../src/provisioning/model.ts";
 
 const directory = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -173,12 +179,9 @@ const vault = Effect.fn("Provisioning.vault")(function* (task: Task) {
 
 export const nextOrigin = Effect.fn("Provisioning.nextOrigin")(function* (stage: Task["stage"]) {
   const url = yield* Config.String("PLANA_NEXT_ORIGIN").pipe(
-    Config.withDefault("https://executor-next.planasolutions.ai"),
+    Config.withDefault(executorNextOrigin),
   );
-  if (
-    url !== "https://executor-next.planasolutions.ai" &&
-    !(stage === "dev" && /^http:\/\/127\.0\.0\.1:\d+$/.test(url))
-  )
+  if (url !== executorNextOrigin && !(stage === "dev" && /^http:\/\/127\.0\.0\.1:\d+$/.test(url)))
     return yield* Effect.fail("Invalid Executor Next origin");
   return url;
 });

@@ -19,7 +19,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { mcpAppPages } from "../mcpAppPages/state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import type { ControlPlaneConnection } from "./companyPolicy.logic";
-import { useAdminOrganization } from "./CompanyPolicyEditing";
+import { authClient, getPlanaToken } from "../auth/planaAuthClient";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 
 interface Props {
@@ -96,18 +96,18 @@ async function uploadFolder(
 
 export function FolderImport(props: Props) {
   const apiUrl = resolvePolicyApiUrl();
-  return apiUrl && isPlanaAuthConfigured() ? <AdminImport {...props} apiUrl={apiUrl} /> : null;
+  return apiUrl && isPlanaAuthConfigured() ? <MemberImport {...props} apiUrl={apiUrl} /> : null;
 }
 
-function AdminImport(props: Props & { readonly apiUrl: string }) {
-  const { organization, connect } = useAdminOrganization(props.apiUrl);
+function MemberImport(props: Props & { readonly apiUrl: string }) {
+  const { data: organization } = authClient.useActiveOrganization();
   return organization ? (
     <FolderPicker
       key={JSON.stringify([props.environmentId, organization.id, props.app])}
       environmentId={props.environmentId}
       app={props.app}
       organizationName={organization.name}
-      connection={connect(organization)}
+      connection={{ apiUrl: props.apiUrl, orgId: organization.id, getBearerToken: getPlanaToken }}
     />
   ) : null;
 }
@@ -248,11 +248,9 @@ function FolderPicker(
               <p role="alert" className="mt-2 text-destructive text-sm">
                 {failure === 404 || failure === 503
                   ? gt`File storage is not connected.`
-                  : failure === 401
+                  : failure === 401 || failure === 403
                     ? gt`Sign in again`
-                    : failure === 403
-                      ? gt`Only owners and admins can upload folders.`
-                      : gt`Upload failed`}
+                    : gt`Upload failed`}
                 {failure > 0 && ` (${failure})`}
               </p>
             )}

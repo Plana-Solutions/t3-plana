@@ -74,7 +74,7 @@ export const PLANA_ENVIRONMENT_THEME: EnvironmentTheme = Schema.decodeSync(Envir
     searchMatchBackground: "#e0d6c8",
     searchMatchForeground: "#1c1b1a",
     searchMatchActiveBackground: "#a28d72",
-    searchMatchActiveForeground: "#ffffff",
+    searchMatchActiveForeground: "#1c1b1a",
     sidebar: "#fafaf9",
     sidebarForeground: "#1c1b1a",
     sidebarMutedForeground: "#6b6a67",

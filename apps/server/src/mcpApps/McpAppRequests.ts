@@ -162,19 +162,20 @@ const make = Effect.gen(function* () {
 
   const callTool = Effect.fn("McpAppRequests.callTool")(function* (input: McpAppCallToolInput) {
     const source = yield* resolve(input);
-    // Enforce hidden-tool restrictions server-side; client checks cannot enforce the spec.
-    const tool = yield* findTool(source, input.name);
+    const guarded = "readOnlyName" in input;
+    const name = guarded ? input.readOnlyName : input.name;
+    const tool = yield* findTool(source, name);
     const allowed =
       tool !== undefined
-        ? mcpAppToolCallableByApp(tool._meta)
-        : source.gatewayCallable?.(input.name) === true;
+        ? mcpAppToolCallableByApp(tool._meta) && (!guarded || readOnlyHint(tool))
+        : !guarded && source.gatewayCallable?.(name) === true;
     if (!allowed) {
       return yield* fail(
         isMcpAppPageTarget(input) ? undefined : input.threadId,
         "tool-not-callable",
       );
     }
-    return yield* source.callTool(input.name, input.arguments);
+    return yield* source.callTool(name, input.arguments);
   });
 
   const readResource = Effect.fn("McpAppRequests.readResource")(function* (

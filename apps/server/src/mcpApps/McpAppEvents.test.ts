@@ -49,6 +49,9 @@ function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TES
       open: () => Effect.die("unused"),
       source: () => Effect.die("unused"),
       documentAllowed: () => Effect.succeed(false),
+      watchCatalog: () => Effect.succeed(Effect.never),
+      invalidateCatalog: Effect.void,
+      knownReads: () => Effect.succeed(new Set<string>()),
       notifyCatalogChanged: Effect.sync(() => {
         notified.push({ catalog: true });
       }).pipe(Effect.andThen(PubSub.publish(pubsub, { catalog: true })), Effect.asVoid),
@@ -155,6 +158,21 @@ describe("matchMcpAppPageToolCall", () => {
     assert.deepEqual(matchMcpAppPageToolCall("another", "another.search"), { matched: true });
     const first = { path: 'tools["property-base"].cases.create', input: {} };
     const second = { path: "tools.property-base.properties.update", input: {} };
+    const reads = new Set(["property-base.cases.get", "property-base.show_case"]);
+    const read = { path: 'tools["property-base"].cases.get' };
+    assert.deepEqual(
+      matchMcpAppPageToolCall(
+        "executor",
+        "executor.call",
+        { calls: [read, { path: "tools.property-base.show_case" }] },
+        reads,
+      ),
+      { matched: false },
+    );
+    assert.deepEqual(
+      matchMcpAppPageToolCall("executor", "executor.call", { calls: [read, first] }, reads),
+      { matched: true, app: "property-base" },
+    );
     for (const calls of [first, [first, second]]) {
       assert.deepEqual(matchMcpAppPageToolCall("executor", "executor.call", { calls }), {
         matched: true,

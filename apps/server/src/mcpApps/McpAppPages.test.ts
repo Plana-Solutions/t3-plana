@@ -134,6 +134,7 @@ describe("McpAppPages", () => {
               pageTool: "cases.show_case",
               title: "show_case",
               resourceUri: pageUri("cases", CASES_URI),
+              readOnly: true,
               sidebar: false,
             },
           ],
@@ -242,12 +243,14 @@ describe("McpAppPages", () => {
                 pageTool: "mcp-apps-inbox.list_inbox",
                 title: "list_inbox",
                 resourceUri: inboxUri,
+                readOnly: true,
                 sidebar: true,
               },
               {
                 pageTool: "mcp-apps-inbox.read_message",
                 title: "Message",
                 resourceUri: inboxUri,
+                readOnly: true,
                 sidebar: false,
               },
             ],
@@ -269,12 +272,14 @@ describe("McpAppPages", () => {
                 pageTool: "items.show_items",
                 title: "Items",
                 resourceUri: itemsUri,
+                readOnly: true,
                 sidebar: true,
               },
               {
                 pageTool: "items.show_item",
                 title: "show_item",
                 resourceUri: itemsUri,
+                readOnly: true,
                 sidebar: false,
               },
             ],
@@ -384,6 +389,9 @@ describe("McpAppPages", () => {
       );
       yield* Effect.gen(function* () {
         const pages = yield* McpAppPages.McpAppPages;
+        const server = yield* pages.resolveActiveServer;
+        assert.isDefined(server);
+        const onRotation = yield* pages.watchCatalog(server);
         const source = yield* pages.source("items.show_items");
         const reading = yield* source
           .readResource(pageUri("items", "ui://items/list.html"))
@@ -391,6 +399,7 @@ describe("McpAppPages", () => {
         yield* Deferred.await(started);
         token = "rotated-token";
         yield* source.callTool("items.show_item", { id: "1" });
+        yield* onRotation;
         yield* Deferred.succeed(release, undefined);
         const resource = yield* Fiber.join(reading);
         assert.lengthOf(resource.contents, 1);
@@ -445,6 +454,9 @@ describe("McpAppPages", () => {
           })),
         );
 
+      const server = yield* pages.resolveActiveServer;
+      assert.isDefined(server);
+      yield* Effect.asVoid(pages.watchCatalog(server));
       const first = yield* open("items.show_item", { id: "1" });
       const encoded = yield* encodeOpenedPage(first);
       expect(encoded).toMatchObject({
@@ -469,8 +481,38 @@ describe("McpAppPages", () => {
       );
       assert.include(stored, '<ul id="items"></ul>');
 
-      const again = yield* open("items.show_item", { id: "2" });
-      assert.strictEqual(again.document.attachmentId, first.document.attachmentId);
+      const before = fake.requests.length;
+      const warm = yield* pages.open({
+        pageTool: "items.show_item",
+        arguments: { id: "2" },
+        reuseCatalog: true,
+      });
+      assert.deepEqual(
+        fake.requests.slice(before).map((r) => r.method),
+        ["tools/call"],
+      );
+      assert.deepEqual(warm.toolCall.result.structuredContent, {
+        items: [{ id: "2", text: "milk" }],
+      });
+      yield* pages.notifyCatalogChanged;
+      assert.isFalse((yield* pages.knownReads("executor")).has("items.show_item"));
+      const afterChange = fake.requests.length;
+      const again = yield* pages.open({
+        pageTool: "items.show_item",
+        arguments: { id: "2" },
+        reuseCatalog: true,
+      });
+      assert.includeMembers(
+        fake.requests.slice(afterChange).map((r) => r.method),
+        ["tools/list", "resources/read"],
+      );
+      assert.strictEqual(
+        readMcpAppReference(again.document)?.attachmentId,
+        first.document.attachmentId,
+      );
+
+      yield* TestClock.adjust("61 seconds");
+      assert.isTrue((yield* pages.knownReads("executor")).has("items.show_item"));
 
       const clear = {
         name: "clear",

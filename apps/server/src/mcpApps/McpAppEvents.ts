@@ -50,18 +50,20 @@ export interface MatchedMcpToolCall {
   readonly app?: string;
 }
 
-function executorCallApp(input: unknown): string | undefined {
+function executorCallApp(input: unknown, reads?: ReadonlySet<string>): string | undefined | false {
   if (!Predicate.isObject(input)) return undefined;
   const calls = Array.isArray(input.calls) ? input.calls : [input.calls];
   let app: string | undefined;
+  let allReads = true;
   for (const call of calls) {
     if (!Predicate.isObject(call) || typeof call.path !== "string") return undefined;
-    const match = /^tools(?:\.([\w-]+)|\["([\w-]+)"\])\.[\w$]+(?:\.[\w$]+)*$/u.exec(call.path);
+    const match = /^tools(?:\.([\w-]+)|\["([\w-]+)"\])(\.[\w$]+(?:\.[\w$]+)*)$/u.exec(call.path);
     const slug = match?.[1] ?? match?.[2];
     if (!slug || slug === "executor" || (app !== undefined && app !== slug)) return undefined;
     app = slug;
+    if (!reads?.has(slug + match?.[3])) allReads = false;
   }
-  return app;
+  return app && allReads ? false : app;
 }
 
 /**
@@ -72,6 +74,7 @@ export function matchMcpAppPageToolCall(
   serverName: string,
   toolName: string,
   input?: unknown,
+  reads?: ReadonlySet<string>,
 ): MatchedMcpToolCall | { readonly matched: false } {
   const normalizedServer = serverName.trim();
   if (normalizedServer.length === 0) return { matched: false };
@@ -89,11 +92,13 @@ export function matchMcpAppPageToolCall(
         return { matched: false };
       }
       if (inner === "call") {
-        const app = executorCallApp(input);
+        const app = executorCallApp(input, reads);
+        if (app === false) return { matched: false };
         return app ? { matched: true, app } : { matched: true };
       }
       if (inner.startsWith("executor.")) return { matched: true };
     }
+    if (reads?.has(inner)) return { matched: false };
     const dot = inner.indexOf(".");
     if (dot > 0) {
       return { matched: true, app: inner.slice(0, dot) };
@@ -382,13 +387,20 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         const { toolName, input } = event.payload;
         return settings.getSettings.pipe(
           Effect.orElseSucceed(() => undefined),
-          Effect.flatMap((current) => {
-            const serverName = current?.mcpAppPages.server ?? "";
-            if (serverName === "") return Effect.void;
-            const match = matchMcpAppPageToolCall(serverName, toolName, input);
-            if (!match.matched || !trackToolId(toolId)) return Effect.void;
-            return pages.notifyChanged(match.app);
-          }),
+          Effect.flatMap(
+            Effect.fnUntraced(function* (current) {
+              const serverName = current?.mcpAppPages.server ?? "";
+              if (serverName === "") return;
+              const match = matchMcpAppPageToolCall(
+                serverName,
+                toolName,
+                input,
+                yield* pages.knownReads(serverName),
+              );
+              if (!match.matched || !trackToolId(toolId)) return;
+              yield* pages.notifyChanged(match.app);
+            }),
+          ),
         );
       }),
       Effect.catchCause((cause) =>
@@ -626,16 +638,19 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         : ("ended" as const);
     }
     // A successful reconnect can have missed changes during the gap.
+    const rotated = yield* pages.watchCatalog(server);
     if (reconnecting) yield* pages.notifyCatalogChanged;
-    yield* response.stream.pipe(
+    const notifications = response.stream.pipe(
       Stream.decodeText(),
       Stream.splitLines,
       Stream.filter((line) => sseMessageMethod(line) === TOOLS_LIST_CHANGED_METHOD),
+      Stream.tap(() => pages.invalidateCatalog),
       // An install can send several notifications in a burst; one re-list answers them all.
       Stream.debounce(LISTEN_DEBOUNCE),
       Stream.runForEach(() => pages.notifyCatalogChanged),
+      Effect.as("ended" as const),
     );
-    return "ended" as const;
+    return yield* Effect.raceFirst(notifications, rotated.pipe(Effect.as("rotated" as const)));
   });
 
   const listenLoop = Effect.fn("McpAppEvents.listenLoop")(function* (fingerprint: string) {
@@ -649,6 +664,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         continue;
       }
       const outcome = yield* listenOnce(server, reconnecting).pipe(
+        Effect.scoped,
         Effect.catchCause((cause) =>
           Effect.logDebug("MCP app listen stream failed.", { cause }).pipe(
             Effect.as("ended" as const),
@@ -661,6 +677,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       }
       refusedHeaders = outcome === "denied" ? server.headers : undefined;
       reconnecting = true;
+      if (outcome === "rotated") continue;
       yield* Effect.sleep(Duration.millis(LISTEN_RECONNECT_DELAY_MS));
     }
   });

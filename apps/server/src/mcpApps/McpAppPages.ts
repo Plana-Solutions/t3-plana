@@ -19,7 +19,14 @@ import {
   unfinishedExecutorCall,
 } from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { mcpAppToolResourceUri } from "@t3tools/shared/mcpApp";
+import {
+  mcpAppToolResourceUri,
+  mcpAppToolCallableByApp,
+  type McpAppReference,
+} from "@t3tools/shared/mcpApp";
+import type * as Scope from "effect/Scope";
+import * as Equal from "effect/Equal";
+import * as Deferred from "effect/Deferred";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -94,7 +101,12 @@ export class McpAppPages extends Context.Service<
     readonly documentAllowed: (attachmentId: string) => Effect.Effect<boolean>;
     /** Notify connected clients that pages/rows for an app (or all apps) may have changed. */
     readonly notifyChanged: (app?: string) => Effect.Effect<void>;
-    /** The server's tool catalog changed: drop the tool cache and tell clients to re-list. */
+    readonly knownReads: (server: string) => Effect.Effect<ReadonlySet<string>>;
+    readonly watchCatalog: (
+      server: McpAppPagesResolvedServer,
+    ) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
+    readonly invalidateCatalog: Effect.Effect<void>;
+    /** Drop discovery and tell clients to re-list without reopening their current frames. */
     readonly notifyCatalogChanged: Effect.Effect<void>;
     /** Live stream of `pagesChanged` invalidations for connected clients. */
     readonly subscribeChanges: Stream.Stream<McpAppPagesChangedEvent>;
@@ -230,6 +242,9 @@ function pagesFromTools(input: {
       title: toolTitle(tool),
       resourceUri,
       sidebar: requiresNothing(tool.inputSchema),
+      ...(tool.annotations?.readOnlyHint === true && mcpAppToolCallableByApp(tool._meta)
+        ? { readOnly: true as const }
+        : {}),
     });
     apps.set(appId, app);
   }
@@ -274,6 +289,7 @@ interface PagesServer {
 interface LiveConnection {
   readonly fingerprint: string;
   /** The server as resolved for this connection, to re-check T3's sign-in before reuse. */
+  readonly headers: McpAppPagesResolvedServer["headers"];
   readonly resolved: ResolvedMcpServer;
   readonly client: McpClient.McpClient;
   /** The OAuth token the connection carries, handed back as refused after a 401. */
@@ -281,15 +297,48 @@ interface LiveConnection {
   discovery: Effect.Success<ReturnType<typeof makeDiscovery>>;
 }
 
+function readTools(tools: ReadonlyArray<McpSchema.Tool>, server: string) {
+  const listed = new Map(tools.map((tool) => [tool.name, tool.annotations?.readOnlyHint === true]));
+  const reads = new Set(tools.filter((tool) => listed.get(tool.name)).map((tool) => tool.name));
+  // These are the property app contract's gateway reads, not a permission grant.
+  if (server === "executor") {
+    for (const name of listed.keys()) {
+      if (!name.endsWith(".show_case")) continue;
+      const app = appIdOf(name);
+      if (!reads.has(name) || !reads.has(`${app}.show_property`)) continue;
+      for (const read of [
+        "cases.get",
+        "cases.list",
+        "properties.get",
+        "properties.list",
+        "desks.list",
+        "files.list",
+      ]) {
+        const path = `${app}.${read}`;
+        if (!listed.has(path)) reads.add(path);
+      }
+    }
+  }
+  return reads;
+}
+
 const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
   client: McpClient.McpClient,
+  serverName: string,
 ) {
-  let snapshot: { tools: ReadonlyArray<McpSchema.Tool>; expires: number } | undefined;
-  // Share concurrent opens with the sidebar. A later open must see even an unannounced deploy.
+  let snapshot:
+    | { tools: ReadonlyArray<McpSchema.Tool>; reads: ReadonlySet<string>; expires: number }
+    | undefined;
+  // A new listing replaces the tool objects, even on a deploy that keeps the same URI.
+  const documents = new WeakMap<McpSchema.Tool, McpAppReference>();
   const list = yield* Effect.cachedWithTTL(
     Effect.gen(function* () {
       const tools = yield* client.listTools({ timeout: REQUEST_TIMEOUT });
-      snapshot = { tools, expires: (yield* Clock.currentTimeMillis) + TOOLS_CACHE_TTL_MS };
+      snapshot = {
+        tools,
+        reads: readTools(tools, serverName),
+        expires: (yield* Clock.currentTimeMillis) + TOOLS_CACHE_TTL_MS,
+      };
       return tools;
     }),
     0,
@@ -298,7 +347,12 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
     const now = yield* Clock.currentTimeMillis;
     return snapshot && now < snapshot.expires ? snapshot.tools : undefined;
   });
-  return { list, cached };
+  return {
+    list,
+    cached,
+    documents,
+    reads: () => snapshot?.reads,
+  };
 });
 
 const reasonOf = (cause: unknown) =>
@@ -424,17 +478,6 @@ const make = Effect.gen(function* () {
     refusedToken: string | undefined,
   ) {
     if (Option.isNone(oauth)) return undefined;
-    const held = yield* oauth.value.holdsToken(server).pipe(
-      Effect.interruptible,
-      Effect.timeoutOrElse({
-        duration: CONNECT_TIMEOUT,
-        orElse: () =>
-          Effect.fail(
-            fail("request-failed", new Error("Timed out checking sign-in for the app server.")),
-          ),
-      }),
-    );
-    if (!held) return undefined;
     // A refresh it starts must finish and save, or a rotated token could be lost;
     // bound how long the caller waits so a stalled issuer cannot wedge the semaphore.
     const fiber = yield* oauth.value
@@ -487,6 +530,7 @@ const make = Effect.gen(function* () {
   let target:
     | { readonly server: PagesServer; readonly refusedToken: string | undefined }
     | undefined;
+  let watching: { server: McpAppPagesResolvedServer; rotated: Deferred.Deferred<void> } | undefined;
   const connections = yield* RcRef.make({
     idleTimeToLive: Infinity,
     acquire: Effect.gen(function* () {
@@ -518,12 +562,20 @@ const make = Effect.gen(function* () {
       );
       const connection: LiveConnection = {
         fingerprint: server.fingerprint,
+        headers: resolved.headers,
         resolved: resolved.resolved,
         client,
         token: resolved.token,
-        discovery: yield* makeDiscovery(client),
+        discovery: yield* makeDiscovery(client, server.name),
       };
       live = connection;
+      if (
+        watching &&
+        watching.server.fingerprint === server.fingerprint &&
+        !Equal.equals(watching.server.headers, connection.headers)
+      ) {
+        yield* Deferred.succeed(watching.rotated, undefined);
+      }
       return connection;
     }),
   });
@@ -603,15 +655,55 @@ const make = Effect.gen(function* () {
     return attempt(false, undefined);
   };
 
-  /** The listed tool, refreshing on open, when stale, or when the snapshot lacks it. */
-  const findTool = (server: PagesServer, name: string, fresh = false) =>
+  const dropToolCache = Effect.gen(function* () {
+    const connection = live;
+    if (connection)
+      connection.discovery = yield* makeDiscovery(connection.client, connection.resolved.name);
+  });
+
+  const watchCatalog = (server: McpAppPagesResolvedServer) =>
+    Effect.acquireRelease(
+      Effect.gen(function* () {
+        const rotated = yield* Deferred.make<void>();
+        watching = { server, rotated };
+        // Deployments between initial discovery and stream establishment went unobserved.
+        yield* dropToolCache;
+        return rotated;
+      }),
+      (rotated) =>
+        Effect.suspend(() => {
+          if (watching?.rotated !== rotated) return Effect.void;
+          watching = undefined;
+          return dropToolCache;
+        }),
+    ).pipe(Effect.map(Deferred.await));
+
+  const isWatched = (connection: LiveConnection) =>
+    watching?.server.fingerprint === connection.fingerprint &&
+    Equal.equals(watching.server.headers, connection.headers);
+
+  const findTool = (server: PagesServer, name: string, open?: McpAppOpenPageInput) =>
     withConnection(server, (connection) =>
       Effect.gen(function* () {
-        const snapshot = fresh ? undefined : yield* connection.discovery.cached;
-        const cached = snapshot?.find((tool) => tool.name === name);
-        if (snapshot && cached) return { tool: cached, tools: snapshot };
-        const tools = yield* connection.discovery.list;
-        return { tool: tools.find((tool) => tool.name === name), tools };
+        const discovery = connection.discovery;
+        const reuse = open?.reuseCatalog === true && isWatched(connection);
+        const snapshot = !open || reuse ? yield* discovery.cached : undefined;
+        const tools = snapshot?.some((tool) => tool.name === name)
+          ? snapshot
+          : yield* discovery.list;
+        const tool = tools.find((candidate) => candidate.name === name);
+        const document = reuse && tool ? discovery.documents.get(tool) : undefined;
+        const warm =
+          open && tool && document
+            ? {
+                document,
+                result: yield* connection.client.callTool(
+                  { tool, arguments: open.arguments },
+                  { timeout: REQUEST_TIMEOUT },
+                ),
+              }
+            : undefined;
+        return { tool, tools, warm, discovery };
       }),
     );
 
@@ -704,20 +796,22 @@ const make = Effect.gen(function* () {
   /** The page's server and tool, refusing what pages may not open. */
   const resolvePage = Effect.fn("McpAppPages.resolvePage")(function* (
     pageTool: string,
-    fresh = false,
+    open?: McpAppOpenPageInput,
   ) {
     const server = yield* currentServer;
     if (server === undefined) return yield* fail("pages-off");
     const appId = appIdOf(pageTool);
     if (server.hidden.has(appId)) return yield* fail("app-hidden");
-    const { tool, tools } = yield* findTool(server, pageTool, fresh);
+    const { tool, tools, warm, discovery } = yield* findTool(server, pageTool, open);
     const resourceUri = tool === undefined ? undefined : pageUriOf(tool);
     if (tool === undefined || resourceUri === undefined) return yield* fail("not-a-page");
-    return { server, appId, tool, tools, resourceUri };
+    return { server, appId, tool, tools, resourceUri, warm, discovery };
   });
 
-  const open: McpAppPages["Service"]["open"] = Effect.fn("McpAppPages.open")(function* (input) {
-    const page = yield* resolvePage(input.pageTool, true);
+  const loadPage = Effect.fn("McpAppPages.loadPage")(function* (
+    page: Effect.Success<ReturnType<typeof resolvePage>>,
+    input: McpAppOpenPageInput,
+  ) {
     const [contents, result] = yield* Effect.all(
       [
         withConnection(page.server, (connection) =>
@@ -739,9 +833,25 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => fail("request-failed", cause)),
     );
     if (document === undefined) return yield* fail("unsupported-content");
+    page.discovery.documents.set(page.tool, document);
+    return { document, result };
+  });
+
+  const open: McpAppPages["Service"]["open"] = Effect.fn("McpAppPages.open")(function* (input) {
+    const page = yield* resolvePage(input.pageTool, input);
+    const { document, result } = page.warm ?? (yield* loadPage(page, input));
+    const readOnlyTools = page.tools
+      .filter(
+        (tool) =>
+          appIdOf(tool.name) === page.appId &&
+          tool.annotations?.readOnlyHint === true &&
+          mcpAppToolCallableByApp(tool._meta),
+      )
+      .map((tool) => tool.name);
     return {
       document,
       toolCall: {
+        readOnlyTools,
         tool: encodeTool(page.tool),
         arguments: input.arguments,
         result: toCallResult(result),
@@ -807,9 +917,12 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const dropToolCache = Effect.gen(function* () {
+  const knownReads = Effect.fn("McpAppPages.knownReads")(function* (name: string) {
     const connection = live;
-    if (connection) connection.discovery = yield* makeDiscovery(connection.client);
+    if (!connection || connection.resolved.name !== name) return new Set<string>();
+    const discovery = connection.discovery;
+    if (!isWatched(connection) && !(yield* discovery.cached)) return new Set<string>();
+    return discovery.reads() ?? new Set<string>();
   });
 
   const notifyChanged: McpAppPages["Service"]["notifyChanged"] = (app) => {
@@ -879,6 +992,9 @@ const make = Effect.gen(function* () {
     documentAllowed,
     notifyChanged,
     notifyCatalogChanged,
+    watchCatalog,
+    invalidateCatalog: dropToolCache,
+    knownReads,
     subscribeChanges,
     activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
     activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),

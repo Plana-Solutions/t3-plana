@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import type { McpAppFrameHandlers, McpAppToolCall } from "../components/chat/McpAppFrame";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { projectFilesRead } from "../plana/projectSidebarState";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useScratchProject } from "../hooks/useScratchProject";
 import type { PageMessageTarget } from "./PageMessageDialog";
@@ -189,6 +190,18 @@ export function usePageHandlers(input: {
       }
       heldContext.current =
         text === "" ? null : { rowId: scope.rowId, toolCall: scope.toolCall, text };
+    },
+    sharedRead: (name, args) => {
+      const project = input.toolCall?.arguments;
+      if (!isContext(project) || project.desk !== args.desk || project.key !== args.caseKey)
+        return undefined;
+      const read = projectFilesRead(environmentId, pageTool, name, args);
+      if (!read) return undefined;
+      // Daytona writes directly to R2 without an app event. Only join an in-flight listing.
+      if (!appAtomRegistry.get(read).waiting) appAtomRegistry.refresh(read);
+      return Effect.runPromise(
+        AtomRegistry.getResult(appAtomRegistry, read, { suspendOnWaiting: true }),
+      );
     },
     // The app may have changed what its sidebar rows list.
     afterChange: () => mcpAppPages.invalidateRows(appAtomRegistry, environmentId, appId),

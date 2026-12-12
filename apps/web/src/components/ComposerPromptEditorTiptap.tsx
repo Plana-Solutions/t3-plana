@@ -1429,6 +1429,8 @@ function ComposerPromptEditorTiptapInner(
 
   const editor = useEditor(
     {
+      // Suspense can delay commit past Tiptap's disposal of an unmounted editor.
+      immediatelyRender: false,
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
@@ -2075,22 +2077,12 @@ function ComposerPromptEditorTiptapInner(
     if (editor) return preserveReadingPosition(editor.view.dom);
   }, [editor]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores ProseMirror focus and caret scroll when the keyed editor remounts, capturing focus on teardown
-  useLayoutEffect(() => {
-    if (!editor) return;
-    if (restoreFocusRef.current) {
-      restoreFocusRef.current = false;
-      editor.view.focus();
-      scrollTiptapCaretIntoView(editor);
+  const pendingFocus = useRef<[number, number | undefined] | null>(null);
+  const focusAt = useStableCallback((nextCursor: number, exactExpandedCursor?: number) => {
+    if (!editor) {
+      pendingFocus.current = [nextCursor, exactExpandedCursor];
+      return;
     }
-    return () => {
-      // Capture focus before the keyed editor's DOM is removed.
-      restoreFocusRef.current = editor.view.hasFocus();
-    };
-  }, [editor, restoreFocusRef]);
-
-  const focusAt = (nextCursor: number, exactExpandedCursor?: number) => {
-    if (!editor) return;
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
     if (snapshotRef.current.value !== latestValueRef.current) return;
@@ -2122,7 +2114,26 @@ function ComposerPromptEditorTiptapInner(
       snapshotRef.current.contextIds,
       false,
     );
-  };
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores ProseMirror focus and caret scroll when the keyed editor remounts, capturing focus on teardown
+  useLayoutEffect(() => {
+    if (!editor) return;
+    const pending = pendingFocus.current;
+    if (pending) {
+      pendingFocus.current = null;
+      restoreFocusRef.current = false;
+      focusAt(...pending);
+    } else if (restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      editor.view.focus();
+      scrollTiptapCaretIntoView(editor);
+    }
+    return () => {
+      // Capture focus before the keyed editor's DOM is removed.
+      restoreFocusRef.current = editor.view.hasFocus();
+    };
+  }, [editor, restoreFocusRef, focusAt]);
 
   useImperativeHandle(
     editorRef,

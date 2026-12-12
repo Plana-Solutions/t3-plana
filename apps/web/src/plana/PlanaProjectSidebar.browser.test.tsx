@@ -182,7 +182,9 @@ const toolData = (name: string, args: Record<string, unknown>): unknown => {
     case `${APP_ID}.cases.list`:
       return { items: args["state"] === "closed" ? [closedCase] : cases };
     case `${APP_ID}.cases.get`:
-      return args["key"] === closedCase.key ? closedCase : null;
+      return args["key"] === closedCase.key
+        ? closedCase
+        : (cases.find((item) => item.key === args["key"]) ?? null);
     case `${APP_ID}.properties.list`:
       return { items: properties };
     case `${APP_ID}.files.list`:

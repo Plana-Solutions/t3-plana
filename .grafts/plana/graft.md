@@ -120,7 +120,10 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   first) without reloading it. Page apps receive the opening tool in `ui/initialize` so their
   first action can address the right app. App page requests resolve only the app's own page tools. Page
   headers strip raw tool name prefixes for sidebar rows and humanize raw tool identifiers.
-  Executor discovery leaves pages alone. A known single-app edit refreshes that app’s
+  A live catalog subscription lets page switches reuse the signed-in connection’s current
+  tool list and snapshot of the app document. Reload and catalog changes force fresh discovery.
+  The server rechecks guarded reads against the listed tool before execution.
+  Executor discovery and recognized reads leave pages alone. A known single-app edit refreshes that app’s
   lists without invalidating the tool catalog. Opaque calls still refresh all apps.
   `packages/client-runtime/src/mcpApps/host.test.ts` ("forwards ui:// links only to openAppLink",
   "hands a running app a replacement call, input first"),

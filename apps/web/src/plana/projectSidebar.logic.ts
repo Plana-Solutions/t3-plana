@@ -20,6 +20,7 @@ export interface PropertyApp {
   readonly id: string;
   readonly overviewTool: string | null;
   readonly showCaseTool: string;
+  readonly filesTool?: string;
   readonly showPropertyTool: string;
 }
 
@@ -32,6 +33,9 @@ export function findPropertyApp(apps: ReadonlyArray<McpAppPagesApp>): PropertyAp
       id: app.id,
       overviewTool: tools.has(tool("overview")) ? tool("overview") : null,
       showCaseTool: tool("show_case"),
+      ...(app.pages.some((page) => page.pageTool === tool("show_files") && page.readOnly)
+        ? { filesTool: tool("show_files") }
+        : {}),
       showPropertyTool: tool("show_property"),
     };
   }

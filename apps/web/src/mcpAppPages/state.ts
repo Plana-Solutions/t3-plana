@@ -86,6 +86,7 @@ export function createMcpAppPagesAtoms<R, E>(
         readonly environmentId: EnvironmentId;
         readonly input: {
           readonly pageTool: string;
+          readonly reuseCatalog?: boolean;
           readonly arguments: Readonly<Record<string, unknown>>;
         };
       },
@@ -258,9 +259,16 @@ export function createMcpAppPagesAtoms<R, E>(
           options.executeOpenPage ??
           ((registry, input) =>
             runAtomCommand(registry, openPage, input, { reportFailure: false }));
+        const pooled = get.registry
+          .get(framePool)
+          .some((entry) => poolKey(entry) === poolKey(descriptor));
         const result = await invoke(get.registry, {
           environmentId: descriptor.environmentId,
-          input: { pageTool: descriptor.pageTool, arguments: descriptor.arguments },
+          input: {
+            pageTool: descriptor.pageTool,
+            arguments: descriptor.arguments,
+            ...(pooled || descriptor.reloadGeneration === 0 ? { reuseCatalog: true } : {}),
+          },
         });
         if (result._tag !== "Success") {
           const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
@@ -337,6 +345,7 @@ export function createMcpAppPagesAtoms<R, E>(
       refreshTrigger: ({ environmentId, input }) => pagesConfig(environmentId, input.rowApps),
     }),
     invalidateRows,
+    catalogChanges,
     changesFor,
     appChanges,
     openPage,

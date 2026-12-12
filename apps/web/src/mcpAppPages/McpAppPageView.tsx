@@ -18,7 +18,7 @@ import { isElectron } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { enterPlanaPage } from "../plana/projectSidebarState";
+import { enterPlanaPage, caseResultForPage } from "../plana/projectSidebarState";
 import { STARTING_LOOK } from "../plana/startingLook";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -163,19 +163,15 @@ export function McpAppPageView(props: {
   useAtomValue(mcpAppPages.activePageTracker(wantKey ?? ""));
   const openArguments = row === null ? (props.args ?? NO_ARGUMENTS) : row?.arguments;
   const sidebarArguments = openArguments ?? (want && pooled?.toolCall.arguments);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the active MCP page's resolved arguments to the Plana sidebar registry before paint
-  useLayoutEffect(() => {
-    if (!appHidden) enterPlanaPage(appAtomRegistry, environmentId, pageTool, sidebarArguments);
-  }, [appHidden, environmentId, pageTool, sidebarArguments]);
   const openArgumentsJson = openArguments === undefined ? null : JSON.stringify(openArguments);
   const active = want === undefined ? undefined : pooled;
   const activeArgumentsJson =
     active === undefined ? null : JSON.stringify(active.toolCall.arguments ?? {});
-  const activeMatches =
+  const sameRecord =
     active !== undefined &&
     active.rowId === rowId &&
-    (active.refreshGeneration ?? 0) === combinedGeneration &&
     (openArgumentsJson === null || activeArgumentsJson === openArgumentsJson);
+  const activeMatches = sameRecord && (active.refreshGeneration ?? 0) === combinedGeneration;
   const openKey =
     want !== undefined && openArguments !== undefined && !activeMatches
       ? encodeMcpAppPageOpenKey({
@@ -204,6 +200,26 @@ export function McpAppPageView(props: {
     openKey !== null && openResult._tag === "Success" && openResult.value._tag === "Failed"
       ? openResult.value.message
       : null;
+
+  const pageResult = (cachedReadyFrame ?? (sameRecord ? active : undefined))?.toolCall.result;
+  const caseResult = appHidden
+    ? null
+    : caseResultForPage(environmentId, pageTool, sidebarArguments);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the active MCP page to the Plana sidebar registry before paint
+  useLayoutEffect(() => {
+    if (appHidden) return;
+    enterPlanaPage(appAtomRegistry, environmentId, pageTool, sidebarArguments);
+  }, [appHidden, environmentId, pageTool, sidebarArguments]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState shares the visible frame result with the sidebar, independently of navigation
+  useLayoutEffect(() => {
+    if (!caseResult || (!pageResult && !failureMessage)) return;
+    const data = pageResult?.structuredContent;
+    appAtomRegistry.set(caseResult, {
+      case: data && typeof data === "object" && "case" in data ? data.case : null,
+    });
+    return () => appAtomRegistry.set(caseResult, null);
+  }, [caseResult, pageResult, failureMessage]);
 
   const reopen = () => {
     mcpAppPages.reopen(appAtomRegistry, environmentId, wantKey);

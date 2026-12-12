@@ -15,8 +15,15 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { deepEqual, Link, useMatchRoute, useRouter, useSearch } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
+import {
+  deepEqual,
+  Link,
+  useMatchRoute,
+  useParams,
+  useRouter,
+  useSearch,
+} from "@tanstack/react-router";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
   AppWindowIcon,
@@ -97,6 +104,7 @@ import {
   createBlankProject,
   caseLinks,
   planaCatalog,
+  activeCaseResult,
   planaSidebarView,
   presignProjectFile,
 } from "./projectSidebarState";
@@ -180,31 +188,35 @@ function linkedCase(thread: EnvironmentThreadShell, prefix: string) {
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const target = useAtomValue(planaCatalog);
   const pending = useAtomValue(caseLinks.pending);
+  const prefix = target?.app ? target.app.id + "/" : "";
+  const draft =
+    thread &&
+    pending.find(
+      ({ link }) =>
+        link.threadRef.environmentId === thread.environmentId &&
+        link.threadRef.threadId === thread.id &&
+        link.projectId === thread.projectId &&
+        link.key.scope.startsWith(prefix),
+    )?.link;
+  const project = thread && (linkedCase(thread, prefix) ?? (draft && { ...draft, ...draft.key }));
+  const scope = project && parseExecutorDeskScope(project.scope);
   const projects = useEnvironmentQuery(
-    target?.app && thread?.environmentId === target.environmentId
-      ? appTool(
-          target.environmentId,
-          target.app.showCaseTool,
-          `${target.app.id}.cases.list`,
-          OPEN_PROJECTS,
-        )
+    project &&
+      target?.app &&
+      thread?.environmentId === target.environmentId &&
+      scope?.app === target.app.id
+      ? appTool(target.environmentId, target.app.showCaseTool, `${target.app.id}.cases.get`, {
+          desk: scope.desk,
+          key: project.key,
+        })
       : null,
   );
   if (!target || !thread || target.environmentId !== thread.environmentId) return null;
-  const prefix = target.app ? target.app.id + "/" : "";
-  const draft = pending.find(
-    ({ link }) =>
-      link.threadRef.environmentId === thread.environmentId &&
-      link.threadRef.threadId === thread.id &&
-      link.projectId === thread.projectId &&
-      link.key.scope.startsWith(prefix),
-  )?.link;
-  const project = linkedCase(thread, prefix) ?? (draft && { ...draft, ...draft.key });
   if (!project) return { title: null };
   const app = target.app;
   const current =
     app &&
-    decodeProjectCases(projects.data).find(
+    decodeProjectCase(projects.data).find(
       (item) => item.key === project.key && executorDeskScope(app.id, item.desk) === project.scope,
     );
   return { title: `${project.displayKey} ${current?.title ?? project.title}` };
@@ -751,19 +763,14 @@ function LoadingRows() {
   );
 }
 
-function RootView(props: {
-  readonly target: PlanaSidebarTarget;
-  readonly cases: ReadonlyArray<ProjectCase>;
-  readonly casesLoading: boolean;
-  readonly more: ReactNode;
-  readonly onNavigate: () => void;
-}) {
+function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavigate: () => void }) {
   const { target } = props;
   const { environmentId, app } = target;
   const gt = useGT();
   const router = useRouter();
   const [creating, setCreating] = useState(false);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
   const [showClosed, setShowClosed] = useState(false);
 
@@ -803,17 +810,17 @@ function RootView(props: {
         >
           <T>Projects</T>
         </SectionLabel>
-        {props.casesLoading && props.cases.length === 0 ? <LoadingRows /> : null}
+        {cases.loading && cases.items.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
-          {props.cases.map((project) => (
+          {cases.items.map((project) => (
             <ProjectRow
               key={JSON.stringify([project.desk, project.key])}
               project={project}
               onOpen={openProject}
             />
           ))}
-          {props.more}
-          {props.cases.length === 0 && !props.casesLoading ? (
+          {cases.more}
+          {cases.items.length === 0 && !cases.loading ? (
             <EmptyRow>
               <T>No open projects.</T>
             </EmptyRow>
@@ -911,7 +918,7 @@ function ProjectView(props: {
         });
   const files = useAppItems(
     target,
-    `${app.id}.files.list`,
+    app.filesTool ?? `${app.id}.files.list`,
     { desk: props.desk, caseKey: props.caseKey },
     decodeProjectFiles,
   );
@@ -996,15 +1003,17 @@ function ProjectView(props: {
           <span className="font-semibold text-sm leading-tight">
             {project?.title ?? props.title}
           </span>
-          <span className="text-muted-foreground text-xs">
-            {gt`${plural(
-              { count: properties.length },
-              {
-                one: part`Project · ${{ count: properties.length }} property`,
-                other: part`Project · ${{ count: properties.length }} properties`,
-              },
-            )}`}
-          </span>
+          {project && (
+            <span className="text-muted-foreground text-xs">
+              {gt`${plural(
+                { count: properties.length },
+                {
+                  one: part`Project · ${{ count: properties.length }} property`,
+                  other: part`Project · ${{ count: properties.length }} properties`,
+                },
+              )}`}
+            </span>
+          )}
           {project === undefined ? null : (
             <Badge size="sm" variant={project.state.category === "open" ? "info" : "secondary"}>
               {project.state.displayName ?? project.state.name}
@@ -1067,7 +1076,7 @@ function ProjectView(props: {
               }}
             />
           ))}
-          {properties.length === 0 ? (
+          {project && properties.length === 0 ? (
             <EmptyRow>
               <T>No linked properties.</T>
             </EmptyRow>
@@ -1132,18 +1141,29 @@ function ProjectView(props: {
   );
 }
 
-function ClosedProjectView(props: {
+const noCase = Atom.make(AsyncResult.success<unknown>(null));
+
+function SelectedProjectView(props: {
+  readonly onCasePage: boolean;
   readonly desk: string;
   readonly target: PlanaSidebarTarget;
   readonly caseKey: string;
   readonly title: string;
   readonly onNavigate: () => void;
 }) {
-  const found = useAppItems(
-    props.target,
-    `${props.target.app.id}.cases.get`,
-    { desk: props.desk, key: props.caseKey },
-    decodeProjectCase,
+  const { environmentId, app } = props.target;
+  const onCasePage = props.onCasePage;
+  const current = useAtomValue(activeCaseResult(environmentId, app.id, props.desk, props.caseKey));
+  const matches = (project: ProjectCase) =>
+    project.desk === props.desk && project.key === props.caseKey;
+  const displayed = onCasePage ? decodeProjectCase(current?.case).find(matches) : undefined;
+  const detail = useAtomValue(
+    displayed || (onCasePage && !current)
+      ? noCase
+      : appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, {
+          desk: props.desk,
+          key: props.caseKey,
+        }),
   );
   return (
     <ProjectView
@@ -1151,7 +1171,9 @@ function ClosedProjectView(props: {
       target={props.target}
       caseKey={props.caseKey}
       title={props.title}
-      project={found.items.find((item) => item.desk === props.desk && item.key === props.caseKey)}
+      project={
+        displayed ?? decodeProjectCase(AsyncResult.getOrElse(detail, () => null)).find(matches)
+      }
       onNavigate={props.onNavigate}
     />
   );
@@ -1225,7 +1247,7 @@ export function PlanaProjectSidebar(props: {
   );
 }
 
-function useProjectView(target: PlanaSidebarTarget) {
+function useProjectView(target: PlanaSidebarTarget, onCasePage: boolean) {
   const { environmentId, app } = target;
   const selected = useAtomValue(planaSidebarView(environmentId, app.id));
   const route = useThreadRouteTarget();
@@ -1235,7 +1257,15 @@ function useProjectView(target: PlanaSidebarTarget) {
   );
   const pending = useAtomValue(caseLinks.pending);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { args } = useSearch({ strict: false });
   if (!canOperate || !app.overviewTool) return selected;
+  if (
+    onCasePage &&
+    typeof args?.desk === "string" &&
+    typeof args.key === "string" &&
+    (selected._tag !== "project" || selected.desk !== args.desk || selected.caseKey !== args.key)
+  )
+    return openProjectView({ desk: args.desk, key: args.key, title: `#${args.key}` });
   if (thread?.environmentId === environmentId) {
     const link = linkedCase(thread, app.id + "/");
     const scope = link && parseExecutorDeskScope(link.scope);
@@ -1264,43 +1294,19 @@ function ProjectSidebar(props: {
 }): ReactNode {
   const { target } = props;
   useAtomValue(caseLinks.watcher);
-  const view = useProjectView(target);
-  const cases = useAppItems(
-    target,
-    `${target.app.id}.cases.list`,
-    OPEN_PROJECTS,
-    decodeProjectCases,
-  );
-  if (view._tag === "project") {
-    const open = cases.items.find(
-      (project) => project.desk === view.desk && project.key === view.caseKey,
-    );
-    return open === undefined && !cases.loading ? (
-      <ClosedProjectView
-        desk={view.desk}
-        target={target}
-        caseKey={view.caseKey}
-        title={view.title}
-        onNavigate={props.onNavigate}
-      />
-    ) : (
-      <ProjectView
-        desk={view.desk}
-        target={target}
-        caseKey={view.caseKey}
-        title={view.title}
-        project={open}
-        onNavigate={props.onNavigate}
-      />
-    );
-  }
-  return (
-    <RootView
+  const { environmentId, pageTool } = useParams({ strict: false });
+  const direct = environmentId === target.environmentId && pageTool === target.app.showCaseTool;
+  const view = useProjectView(target, direct);
+  return view._tag === "project" ? (
+    <SelectedProjectView
+      onCasePage={direct}
+      desk={view.desk}
       target={target}
-      cases={cases.items}
-      casesLoading={cases.loading}
-      more={cases.more}
+      caseKey={view.caseKey}
+      title={view.title}
       onNavigate={props.onNavigate}
     />
+  ) : (
+    <RootView target={target} onNavigate={props.onNavigate} />
   );
 }

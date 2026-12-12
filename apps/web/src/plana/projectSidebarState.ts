@@ -222,6 +222,16 @@ const sidebarViews = Atom.family((scope: string) =>
 export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
   sidebarViews(`${environmentId}:${appId}`);
 
+export const activeCaseResult = (
+  environmentId: EnvironmentId,
+  app: string,
+  desk: string,
+  key: string,
+) => caseResults(JSON.stringify([environmentId, app, desk, key]));
+const caseResults = Atom.family((_scope: string) =>
+  Atom.make<{ readonly case: unknown } | null>(null),
+);
+
 const isPageArguments = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 const isPageProject = Schema.is(
   Schema.Struct({
@@ -230,6 +240,15 @@ const isPageProject = Schema.is(
     key: Schema.NonEmptyString,
   }),
 );
+
+export function caseResultForPage(environmentId: EnvironmentId, pageTool: string, input: unknown) {
+  const app = pageAppId(pageTool);
+  if (pageTool !== `${app}.show_case` || !isPageArguments(input)) return null;
+  const { desk, key } = input;
+  return typeof desk === "string" && typeof key === "string"
+    ? activeCaseResult(environmentId, app, desk, key)
+    : null;
+}
 
 export function enterPlanaPage(
   registry: AtomRegistry.AtomRegistry,
@@ -334,23 +353,57 @@ const appToolResult = Atom.family((key: string) =>
       string,
       Readonly<Record<string, unknown>>,
     ];
+    if (name === `${pageAppId(pageTool)}.show_files`)
+      get(mcpAppPages.catalogChanges(environmentId));
     get(mcpAppPages.changesFor(environmentId));
     get(mcpAppPages.changesFor(environmentId, pageAppId(pageTool)));
     get(pagesConnection(environmentId));
     get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId));
-    return Effect.promise(async (): Promise<unknown> => {
+    return Effect.promise(async () => {
       const result = await runAtomCommand(
         get.registry,
         callTool,
-        { environmentId, input: { pageTool, name, arguments: args } },
+        {
+          environmentId,
+          input:
+            name === `${pageAppId(pageTool)}.show_files`
+              ? { pageTool, readOnlyName: name, arguments: args }
+              : { pageTool, name, arguments: args },
+        },
         { reportFailure: false },
       );
-      return result._tag === "Success" && result.value.isError !== true
-        ? (result.value.structuredContent ?? null)
-        : null;
+      return result._tag === "Success" && result.value.isError !== true ? result.value : null;
     });
   }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${key}`)),
 );
+
+export function projectFilesRead(
+  environmentId: EnvironmentId,
+  pageTool: string,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  const app = pageAppId(pageTool);
+  if (
+    pageTool !== `${app}.show_case` ||
+    name !== `${app}.show_files` ||
+    typeof args.desk !== "string" ||
+    typeof args.caseKey !== "string" ||
+    (args.cursor !== undefined && typeof args.cursor !== "string") ||
+    Object.keys(args).some(
+      (key) => args[key] !== undefined && key !== "desk" && key !== "caseKey" && key !== "cursor",
+    )
+  )
+    return undefined;
+  return appToolResult(
+    JSON.stringify([
+      environmentId,
+      pageTool,
+      name,
+      { desk: args.desk, caseKey: args.caseKey, cursor: args.cursor },
+    ]),
+  );
+}
 
 const pageLimits = Atom.family((key: string) =>
   Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key}`)),
@@ -370,7 +423,10 @@ const pageChain = Atom.family((key: string) =>
     const items: unknown[] = [];
     let lastPage: Record<string, unknown> | undefined;
     for (;;) {
-      const result = get(request);
+      const result = AsyncResult.map(
+        get(request),
+        (value): unknown => value?.structuredContent ?? null,
+      );
       const page = result._tag === "Success" ? result.value : null;
       if (!page || typeof page !== "object" || !("items" in page) || !Array.isArray(page.items)) {
         if (!lastPage) return { result };

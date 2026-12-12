@@ -17,7 +17,8 @@ import {
 import { unwrapExecutorCall } from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { mcpAppToolResourceUri, pageAppId } from "@t3tools/shared/mcpApp";
-import * as Clock from "effect/Clock";
+import * as Cache from "effect/Cache";
+import * as Exit from "effect/Exit";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -92,7 +93,6 @@ export class McpAppPages extends Context.Service<
 
 export const PAGE_DOCUMENT_PREFIX = MCP_APP_PAGE_ATTACHMENT_PREFIX;
 const TIMEOUT = "30 seconds";
-const TOOLS_CACHE_TTL_MS = 60_000;
 const GATEWAY_TOOL = "call";
 const APP_SLUG = /^[A-Za-z0-9][\w-]*$/u;
 const TOOL_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/u;
@@ -223,8 +223,7 @@ interface LiveConnection {
   readonly resolved: ResolvedMcpServer;
   readonly client: McpClient.McpClient;
   readonly token: string | undefined;
-  tools: ReadonlyArray<McpSchema.Tool> | undefined;
-  toolsFetchedAt: number | undefined;
+  readonly tools: Cache.Cache<void, ReadonlyArray<McpSchema.Tool>, McpClientError.McpClientError>;
 }
 
 const reasonOf = (cause: unknown) =>
@@ -410,8 +409,14 @@ const make = Effect.gen(function* () {
         resolved: resolved.resolved,
         client,
         token: resolved.token,
-        tools: undefined,
-        toolsFetchedAt: undefined,
+        // Publish the pending lookup before the transport can synchronously trigger invalidation.
+        tools: yield* Cache.makeWith(
+          (_: void) => Effect.yieldNow.pipe(Effect.andThen(client.listTools({ timeout: TIMEOUT }))),
+          {
+            capacity: 1,
+            timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 minute" : 0),
+          },
+        ),
       });
     }),
   });
@@ -480,29 +485,18 @@ const make = Effect.gen(function* () {
     return attempt(false, undefined);
   };
 
-  const listTools = Effect.fn("McpAppPages.listTools")(function* (connection: LiveConnection) {
-    const tools = yield* connection.client.listTools({ timeout: TIMEOUT });
-    connection.tools = tools;
-    connection.toolsFetchedAt = yield* Clock.currentTimeMillis;
-    return tools;
-  });
-
-  const cachedTools = Effect.fn("McpAppPages.cachedTools")(function* (connection: LiveConnection) {
-    const now = yield* Clock.currentTimeMillis;
-    return connection.toolsFetchedAt !== undefined &&
-      now - connection.toolsFetchedAt < TOOLS_CACHE_TTL_MS
-      ? connection.tools
-      : undefined;
-  });
-
-  const findTool = (server: PagesServer, name: string, fresh = false) =>
-    withConnection(server, (connection) =>
+  const toolsFor = (server: PagesServer, fresh: boolean, name?: string) =>
+    withConnection(server, ({ tools }) =>
       Effect.gen(function* () {
-        const snapshot = fresh ? undefined : yield* cachedTools(connection);
-        const cached = snapshot?.find((tool) => tool.name === name);
-        if (snapshot && cached) return { tool: cached, tools: snapshot };
-        const tools = yield* listTools(connection);
-        return { tool: tools.find((tool) => tool.name === name), tools };
+        // Refresh completed snapshots only. Concurrent opens can share a pending list.
+        const snapshot = yield* Cache.getSuccess(tools, undefined);
+        if (
+          Option.isSome(snapshot) &&
+          (fresh || (name && !snapshot.value.some((t) => t.name === name)))
+        ) {
+          yield* Cache.invalidateWhen(tools, undefined, (current) => current === snapshot.value);
+        }
+        return yield* Cache.get(tools, undefined);
       }),
     );
 
@@ -519,28 +513,23 @@ const make = Effect.gen(function* () {
     if (!server) return yield* fail("pages-off");
     const appId = pageAppId(pageTool);
     if (server.hidden.has(appId)) return yield* fail("app-hidden");
-    const { tool, tools } = yield* findTool(server, pageTool, fresh);
+    const tools = yield* toolsFor(server, fresh, pageTool);
+    const tool = tools.find((t) => t.name === pageTool);
     const resourceUri = tool ? pageUriOf(tool) : undefined;
     if (!tool || !resourceUri) return yield* fail("not-a-page");
     return { server, appId, tool, tools, resourceUri };
   });
 
-  const dropToolCache = Effect.sync(() => {
-    if (live) live.toolsFetchedAt = undefined;
-  });
+  const dropToolCache = Effect.suspend(() =>
+    live ? Cache.invalidateAll(live.tools) : Effect.void,
+  );
 
   return McpAppPages.of({
     list: Effect.fn("McpAppPages.list")(function* (input: McpAppListPagesInput = {}) {
       const server = yield* currentServer;
       if (!server) return { _tag: "off" } as const;
       const requested = input.rowApps && new Set(input.rowApps);
-      return yield* withConnection(server, (connection) =>
-        requested?.size
-          ? cachedTools(connection).pipe(
-              Effect.filterOrElse(Predicate.isNotUndefined, () => listTools(connection)),
-            )
-          : listTools(connection),
-      ).pipe(
+      return yield* toolsFor(server, !requested?.size).pipe(
         Effect.flatMap((tools) => {
           const { apps, rowTools } = pageCatalog(tools, server.hidden);
           return Effect.forEach(
@@ -716,7 +705,7 @@ const make = Effect.gen(function* () {
     callServerTool: Effect.fn("McpAppPages.callServerTool")(function* (name, args) {
       const server = yield* currentServer;
       if (!server) return yield* fail("pages-off");
-      const { tool } = yield* findTool(server, name);
+      const tool = (yield* toolsFor(server, false, name)).find((t) => t.name === name);
       if (!tool) return yield* fail("tool-not-callable");
       return toCallResult(yield* callTool(server, tool, args));
     }),

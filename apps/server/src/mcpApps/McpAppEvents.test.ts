@@ -395,13 +395,12 @@ describe("McpAppEvents", () => {
   );
 
   describe("Layer 3: subscriptions/listen", () => {
-    const sse = (messages: ReadonlyArray<unknown>, close = true) => {
+    const sse = (messages: ReadonlyArray<unknown>, close = true, indent = 0) => {
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           for (const message of messages) {
-            controller.enqueue(
-              new TextEncoder().encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`),
-            );
+            const data = JSON.stringify(message, null, indent).replaceAll("\n", "\ndata: ");
+            controller.enqueue(new TextEncoder().encode(`event: message\ndata: ${data}\n\n`));
           }
           if (close) controller.close();
         },
@@ -453,7 +452,7 @@ describe("McpAppEvents", () => {
     it.effect("turns the server's tools/list_changed into one catalog change per burst", () =>
       Effect.gen(function* () {
         const { fakePages, events, listens, serviceScope, nextChanges } = yield* setup(() =>
-          sse([ack, toolsChanged, toolsChanged, toolsChanged]),
+          sse([ack, toolsChanged, toolsChanged, toolsChanged], true, 2),
         );
         // Nobody is connected, so nothing listens.
         yield* events.syncSubscription;

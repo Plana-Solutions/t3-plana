@@ -222,6 +222,44 @@ describe("McpAppPages", () => {
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 
+  it.effect("a late tools/list cannot repopulate the catalog after a change", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeExecutor({ apps: [items] });
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const client = fake.client.pipe(
+        HttpClient.transformResponse(
+          Effect.tap(() =>
+            fake.requests.at(-1)?.method === "tools/list" &&
+            fake.requests.filter((r) => r.method === "tools/list").length === 1
+              ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const pages = yield* McpAppPages.McpAppPages;
+        const old = yield* Effect.forkChild(pages.source("items.show_items"));
+        yield* Deferred.await(started);
+        const other = yield* Effect.forkChild(pages.source("items.show_items"), {
+          startImmediately: true,
+        });
+        yield* Effect.yieldNow;
+        assert.lengthOf(
+          fake.requests.filter((r) => r.method === "tools/list"),
+          1,
+        );
+        fake.deploy([inbox]);
+        yield* pages.notifyCatalogChanged;
+        yield* pages.source("mcp-apps-inbox.list_inbox");
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(old);
+        yield* Fiber.join(other);
+        assert.strictEqual(yield* reason(pages.source("items.show_items")), "not-a-page");
+      }).pipe(withToken, Effect.provide(pagesLayer({ ...fake, client })));
+    }),
+  );
+
   it.effect("lists pages, sidebar pages and list_items rows from every tools/list page", () => {
     const fake = makeFakeExecutor({ apps: [inbox, items], pageSize: 2 });
     const inboxUri = pageUri("mcp-apps-inbox", "ui://mcp-apps-inbox/inbox.html");

@@ -1,6 +1,7 @@
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { isPlainRecord } from "@t3tools/shared/managedPolicySettings";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -129,43 +130,42 @@ export function executorOverlayForOrg(input: {
  */
 export function applyPlanaReadOverlay(
   document: ManagedPolicyDocument,
-  options: {
-    readonly executor?: { readonly url: string };
-  },
+  options: { readonly executor?: { readonly url: string } },
 ): ManagedPolicyDocument {
   const existingThemes = document.themes ?? [];
-  const hasPlanaTheme = existingThemes.some((theme) => theme.id === PLANA_ENVIRONMENT_THEME.id);
-  const themes = hasPlanaTheme ? existingThemes : [PLANA_ENVIRONMENT_THEME, ...existingThemes];
+  const themes = existingThemes.some((t) => t.id === PLANA_ENVIRONMENT_THEME.id)
+    ? existingThemes
+    : [PLANA_ENVIRONMENT_THEME, ...existingThemes];
+  if (!options.executor) return { ...document, themes };
 
-  let settings = document.settings;
-  if (options.executor !== undefined) {
-    settings = {
-      ...settings,
-      mcpGatewayEnabled: { value: true, locked: true },
-      "mcpServers.executor": {
-        value: {
-          enabled: true,
-          transport: {
-            type: "http",
-            url: options.executor.url,
-            headers: [],
-            alwaysLoad: true,
-          },
-        },
-        locked: true,
-      },
-      "mcpAppPages.server": {
-        value: "executor",
-        locked: true,
-      },
-    };
+  const settings = { ...document.settings };
+  // Parent settings must round-trip exactly. Keep unlocked siblings as defaults.
+  function lock(parent: string, key: string, value: unknown) {
+    const path = `${parent}.${key}`;
+    for (const name of Object.keys(settings)) {
+      if (name.startsWith(`${path}.`)) delete settings[name];
+    }
+    const entry = settings[parent];
+    if (entry && isPlainRecord(entry.value)) {
+      if (entry.locked) {
+        settings[parent] = { locked: true, value: { ...entry.value, [key]: value } };
+        delete settings[path];
+        return;
+      }
+      delete settings[parent];
+      for (const [field, sibling] of Object.entries(entry.value)) {
+        settings[`${parent}.${field}`] ??= { value: sibling, locked: false };
+      }
+    }
+    settings[path] = { value, locked: true };
   }
-
-  return {
-    ...document,
-    themes,
-    ...(settings === undefined ? {} : { settings }),
-  };
+  settings.mcpGatewayEnabled = { value: true, locked: true };
+  lock("mcpServers", "executor", {
+    enabled: true,
+    transport: { type: "http", url: options.executor.url, headers: [], alwaysLoad: true },
+  });
+  lock("mcpAppPages", "server", "executor");
+  return { ...document, themes, settings };
 }
 
 export const layer = PolicyApi.make(

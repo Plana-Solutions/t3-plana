@@ -104,26 +104,28 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
   const httpClient = yield* HttpClient.HttpClient;
   const fail = (detail: string, denied = false) =>
     new SandboxFilesCredentialsError({ detail: `${mount.credentialsPath}: ${detail}`, denied });
-  const response = yield* httpClient
-    .execute(
-      HttpClientRequest.get(`${config.url}${mount.credentialsPath}`).pipe(
-        HttpClientRequest.bearerToken(config.token),
-      ),
-    )
-    .pipe(
-      Effect.timeout("15 seconds"),
-      Effect.mapError(() => fail("credentials request failed")),
+  return yield* Effect.gen(function* () {
+    const response = yield* httpClient
+      .execute(
+        HttpClientRequest.get(`${config.url}${mount.credentialsPath}`).pipe(
+          HttpClientRequest.bearerToken(config.token),
+        ),
+      )
+      .pipe(Effect.mapError(() => fail("credentials request failed")));
+    if (response.status === 401 || response.status === 403) {
+      return yield* fail(`HTTP ${response.status}`, true);
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return yield* fail(`HTTP ${response.status}`);
+    }
+    const body = yield* response.json.pipe(
+      Effect.mapError(() => fail("invalid credentials response")),
     );
-  if (response.status === 401 || response.status === 403) {
-    return yield* fail(`HTTP ${response.status}`, true);
-  }
-  if (response.status < 200 || response.status >= 300) {
-    return yield* fail(`HTTP ${response.status}`);
-  }
-  const body = yield* response.json.pipe(
-    Effect.mapError(() => fail("invalid credentials response")),
+    return yield* decodeCredentials(body).pipe(Effect.mapError(() => fail("malformed response")));
+  }).pipe(
+    Effect.timeout("15 seconds"),
+    Effect.catchTag("TimeoutError", () => Effect.fail(fail("credentials request timed out"))),
   );
-  return yield* decodeCredentials(body).pipe(Effect.mapError(() => fail("malformed response")));
 });
 
 export interface SandboxFilesDeps {

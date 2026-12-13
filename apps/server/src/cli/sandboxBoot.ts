@@ -389,7 +389,9 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
     startLongLived: (spec) =>
       Effect.sync(() => {
         const exitedDeferred = Deferred.makeUnsafe<number>();
-        const stopTimeout = spec.command === "plana-sandbox-files" ? "20 seconds" : "10 seconds";
+        // Alchemy serializes three uninterruptible mount acquisitions (30s readiness each)
+        // and their unmount retries. During renewal both output writers also need to drain.
+        const stopTimeout = spec.command === "plana-sandbox-files" ? "5 minutes" : "10 seconds";
         const child = spawn(spec);
         child.once("exit", (code) => Deferred.doneUnsafe(exitedDeferred, Exit.succeed(code ?? 0)));
         child.on("error", () => {

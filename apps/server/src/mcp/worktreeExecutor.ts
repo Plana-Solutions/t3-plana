@@ -2,10 +2,11 @@ import {
   isManagedSettingPath,
   McpServerName,
   type ManagedPolicySummary,
+  type OrchestrationV2ThreadShell,
   type ResolvedMcpServer,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -64,7 +65,7 @@ export const worktreeExecutor = Effect.fn("WorktreeExecutor.resolve")(function* 
   fs: FileSystem.FileSystem,
   worktree: string | null | undefined,
   policy: ManagedPolicySummary | undefined,
-  start: boolean,
+  intent: "prepare" | "list" | "gateway",
 ) {
   if (!worktree || isManagedSettingPath(policy, "mcpServers.executor")) return undefined;
   const dataDir = worktree + "/.local/executor";
@@ -90,7 +91,8 @@ export const worktreeExecutor = Effect.fn("WorktreeExecutor.resolve")(function* 
   if (!local) {
     const url = Option.getOrUndefined(yield* readPrivate("resume-url"));
     if (!url || !Schema.is(loopback)(url) || !URL.canParse(url)) return undefined;
-    if (start) {
+    if (intent === "gateway") return null;
+    if (intent === "prepare") {
       if (yield* restart(dataDir)) local = yield* readLive;
       if (!local) {
         yield* Effect.logWarning(
@@ -114,3 +116,14 @@ export const worktreeExecutor = Effect.fn("WorktreeExecutor.resolve")(function* 
     },
   } satisfies ResolvedMcpServer;
 });
+
+export const gatewayThread = (name: string, policy: ManagedPolicySummary | undefined) =>
+  Effect.fn("WorktreeExecutor.gatewayThread")(function* (
+    thread: OrchestrationV2ThreadShell | null,
+  ) {
+    if (name !== "executor" || !thread?.worktreePath) return thread;
+    const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+    if (Option.isNone(fs)) return null;
+    const localExecutor = yield* worktreeExecutor(fs.value, thread.worktreePath, policy, "gateway");
+    return { ...thread, localExecutor };
+  });

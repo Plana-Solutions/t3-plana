@@ -3642,7 +3642,7 @@ export const layerWsRpc = (
               fileSystem,
               thread?.worktreePath,
               serverSettings.managedPolicy,
-              false,
+              "list",
             ),
             settings: yield* serverSettings.getSettings,
             projectId,

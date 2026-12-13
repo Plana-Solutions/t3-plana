@@ -15,6 +15,26 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
 
+function projectTools(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  localExecutor?: ResolvedMcpServer | null,
+) {
+  const base = resolveProjectSettings(settings, projectId).settings;
+  return localExecutor
+    ? {
+        ...base,
+        mcpServers: {
+          ...base.mcpServers,
+          executor: {
+            enabled: base.mcpServers.executor?.enabled ?? true,
+            transport: localExecutor.transport,
+          },
+        },
+      }
+    : base;
+}
+
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
  * the thread's own, disabled servers dropped. The fingerprint covers the full
@@ -24,9 +44,10 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  localExecutor?: ResolvedMcpServer | null,
 ): McpProviderSessionTools {
   const effective = applyThreadToolOverrides(
-    resolveProjectSettings(settings, projectId).settings,
+    projectTools(settings, projectId, localExecutor),
     threadOverrides,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
@@ -65,19 +86,7 @@ export function listAgentTools(input: {
   /** The folder the thread's agents work in; its scanned skills replace the machine's, as in the composer. */
   readonly cwd?: string | undefined;
 }): AgentToolsList {
-  const base = resolveProjectSettings(input.settings, input.projectId).settings;
-  const project = input.localExecutor
-    ? {
-        ...base,
-        mcpServers: {
-          ...base.mcpServers,
-          executor: {
-            enabled: base.mcpServers.executor?.enabled ?? true,
-            transport: input.localExecutor.transport,
-          },
-        },
-      }
-    : base;
+  const project = projectTools(input.settings, input.projectId, input.localExecutor);
   const effective = applyThreadToolOverrides(project, input.overrides);
   const projectEntries =
     input.projectId === null

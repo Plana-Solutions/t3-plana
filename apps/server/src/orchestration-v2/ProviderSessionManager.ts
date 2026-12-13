@@ -587,7 +587,7 @@ export const layerWithOptions = (
                   fileSystem,
                   thread.worktreePath,
                   serverSettings.value.managedPolicy,
-                  true,
+                  "prepare",
                 )
               : undefined;
             const resolved = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);

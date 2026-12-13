@@ -1,13 +1,19 @@
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { McpClient, McpProtocol } from "effect/ai";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as OAuth from "oauth4webapi";
 
-import type { Task, Receipt } from "../../src/provisioning/model.ts";
-import { nextOrigin, reconcileExecutor } from "./executor.ts";
+import { orgPrefix } from "../projectFiles.ts";
+import {
+  ConsentChallenge,
+  type Executor,
+  type ProvisioningConfig,
+  type Stage,
+  type Storage,
+} from "./model.ts";
+import { reconcileExecutor, validateNextOrigin } from "./executor.ts";
 import { verifyAccess } from "./storage.ts";
 
 const response = Schema.decodeUnknownEffect(
@@ -27,11 +33,27 @@ const files = Schema.decodeUnknownEffect(
   Schema.Struct({ configured: Schema.Literal(true), items: Schema.Array(Schema.Unknown) }),
 );
 const cases = Schema.decodeUnknownEffect(Schema.Struct({ items: Schema.Array(Schema.Unknown) }));
+const signed = Schema.decodeUnknownOption(Schema.Struct({ url: Schema.String }));
+const decodeChallenge = Schema.decodeUnknownEffect(ConsentChallenge);
+
+export const matchesReader = (orgId: string, storage: Storage | null, value: unknown) => {
+  const sign = signed(value);
+  if (!storage || sign._tag === "None") return false;
+  const url = URL.parse(sign.value.url);
+  const { account, bucket, reader } = storage;
+  return (
+    !!url &&
+    url.origin === "https://" + account + ".eu.r2.cloudflarestorage.com" &&
+    url.pathname === "/" + bucket + "/" + orgPrefix(orgId) + "files/plana-verification" &&
+    url.searchParams.get("X-Amz-Credential")?.split("/")[0] === reader
+  );
+};
 
 const probe = Effect.fn("Provisioning.probe")(function* (
   url: string,
   access: string,
   slug: string,
+  input: { readonly orgId: string; readonly storage: Storage },
 ) {
   const client = yield* McpClient.make({ name: "plana-verification", version: "1" }).pipe(
     Effect.provideServiceEffect(
@@ -45,9 +67,12 @@ const probe = Effect.fn("Provisioning.probe")(function* (
   );
   const tool = (yield* client.listTools({ timeout: "20 seconds" })).find((t) => t.name === "call");
   if (!tool) return yield* Effect.fail("Missing call tool");
-  const call = Effect.fn("Provisioning.probeTool")(function* (path: string) {
+  const call = Effect.fn("Provisioning.probeTool")(function* (
+    path: string,
+    args: Record<string, string> = {},
+  ) {
     const out = yield* client.callTool(
-      { tool, arguments: { calls: { path, input: {} } } },
+      { tool, arguments: { calls: { path, input: args } } },
       { timeout: "20 seconds" },
     );
     const result = yield* response(out.structuredContent);
@@ -55,7 +80,13 @@ const probe = Effect.fn("Provisioning.probe")(function* (
   });
   const own = `tools["${slug}"]`;
   const projects = yield* call(own + ".cases.list");
-  const objects = yield* call(own + ".files.list");
+  const link = yield* call(own + ".files.presign", {
+    key: orgPrefix(input.orgId) + "files/plana-verification",
+  });
+  if (!link.ok || !matchesReader(input.orgId, input.storage, link.value)) {
+    return yield* Effect.fail("Wrong app settings");
+  }
+  const objects = yield* call(own + ".files.list", { prefix: "plana-verification" });
   if (!projects.ok || !objects.ok) return yield* Effect.fail("Business read denied");
   yield* cases(projects.value);
   yield* files(objects.value);
@@ -66,32 +97,43 @@ const probe = Effect.fn("Provisioning.probe")(function* (
     "tools.executor.appManagement.copy",
   ]) {
     const result = yield* call(path);
-    if (result.ok || result.error?.kind !== "UnknownTool")
+    if (result.ok || result.error?.kind !== "UnknownTool") {
       return yield* Effect.fail("Unexpected scope");
+    }
   }
 }, Effect.scoped);
 
 const oauthRequest = <T>(request: () => Promise<T>) =>
   Effect.tryPromise({ try: request, catch: () => "consent" as const });
-export type Consent = (
-  url: string,
-  connection: string,
-) => Effect.Effect<Redacted.Redacted<string>, "consent">;
 
-// A temporary public client proves exactly the URL that Policy will lock.
-// Each sandbox subsequently gets its own grant through T3's OAuth flow.
-export const verify = Effect.fn("Provisioning.verify")(function* (task: Task, consent: Consent) {
-  if (!task.storage || !task.executor) return yield* Effect.fail("verification" as const);
-  yield* verifyAccess(task.storage).pipe(Effect.catchCause(() => Effect.fail("storage" as const)));
-  const copy = yield* reconcileExecutor(task);
-  const origin = yield* nextOrigin(task.stage).pipe(Effect.mapError(() => "connection" as const));
+const oauthServer = (origin: string) => ({
+  issuer: origin + "/api/auth",
+  registration_endpoint: origin + "/api/auth/oauth2/register",
+  token_endpoint: origin + "/api/auth/oauth2/token",
+  revocation_endpoint: origin + "/api/auth/oauth2/revoke",
+});
+
+// Registers a temporary public PKCE client for the exact locked MCP URL.
+// The PKCE verifier stays inside the Cloudflare Workflow step state; only the
+// authorize URL is surfaced for the maintainer's browser consent.
+export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function* (
+  config: ProvisioningConfig,
+  input: {
+    readonly stage: Stage;
+    readonly orgId: string;
+    readonly storage: Storage;
+    readonly executor: Executor;
+  },
+) {
+  yield* verifyAccess(config, input.storage).pipe(
+    Effect.catchCause(() => Effect.fail("storage" as const)),
+  );
+  const copy = yield* reconcileExecutor(config, input);
+  const origin = yield* validateNextOrigin(input.stage, config.nextOrigin).pipe(
+    Effect.mapError(() => "connection" as const),
+  );
   const resource = origin + "/mcp?connection=" + copy.connection;
-  const server = {
-    issuer: origin + "/api/auth",
-    registration_endpoint: origin + "/api/auth/oauth2/register",
-    token_endpoint: origin + "/api/auth/oauth2/token",
-    revocation_endpoint: origin + "/api/auth/oauth2/revoke",
-  };
+  const server = oauthServer(origin);
   const options = { [OAuth.allowInsecureRequests]: origin.startsWith("http://127.0.0.1:") };
   const redirect = "http://127.0.0.1:49217/callback";
   const client = yield* oauthRequest(async () =>
@@ -121,15 +163,39 @@ export const verify = Effect.fn("Provisioning.verify")(function* (task: Task, co
     code_challenge_method: "S256",
     code_challenge: yield* oauthRequest(() => OAuth.calculatePKCECodeChallenge(verifier)),
   });
-  const target = yield* consent(origin + "/api/auth/oauth2/authorize?" + query, copy.connection);
-  const callback = URL.parse(Redacted.value(target));
-  if (!callback || callback.origin + callback.pathname !== redirect)
+  return yield* decodeChallenge({
+    origin,
+    resource,
+    redirect,
+    clientId: client.client_id,
+    clientSecret: typeof client.client_secret === "string" ? client.client_secret : null,
+    state,
+    verifier,
+    authorizeUrl: origin + "/api/auth/oauth2/authorize?" + query,
+    slug: copy.slug,
+  }).pipe(Effect.mapError(() => "consent" as const));
+});
+
+export const completeVerification = Effect.fn("Provisioning.completeVerification")(function* (
+  input: { readonly orgId: string; readonly storage: Storage },
+  challenge: ConsentChallenge,
+  callbackUrl: string,
+) {
+  const callback = URL.parse(callbackUrl.trim());
+  if (!callback || callback.origin + callback.pathname !== challenge.redirect) {
     return yield* Effect.fail("consent" as const);
+  }
+  const server = oauthServer(challenge.origin);
+  const client: OAuth.Client = {
+    client_id: challenge.clientId,
+    ...(challenge.clientSecret !== null ? { client_secret: challenge.clientSecret } : {}),
+  };
   const auth =
-    typeof client.client_secret === "string"
-      ? OAuth.ClientSecretPost(client.client_secret)
-      : OAuth.None();
-  const params = { ...options, additionalParameters: { resource } };
+    challenge.clientSecret !== null ? OAuth.ClientSecretPost(challenge.clientSecret) : OAuth.None();
+  const options = {
+    [OAuth.allowInsecureRequests]: challenge.origin.startsWith("http://127.0.0.1:"),
+  };
+  const params = { ...options, additionalParameters: { resource: challenge.resource } };
   const grant = yield* oauthRequest(async () =>
     OAuth.processAuthorizationCodeResponse(
       server,
@@ -138,9 +204,9 @@ export const verify = Effect.fn("Provisioning.verify")(function* (task: Task, co
         server,
         client,
         auth,
-        OAuth.validateAuthResponse(server, client, callback, state),
-        redirect,
-        verifier,
+        OAuth.validateAuthResponse(server, client, callback, challenge.state),
+        challenge.redirect,
+        challenge.verifier,
         params,
       ),
     ),
@@ -153,7 +219,7 @@ export const verify = Effect.fn("Provisioning.verify")(function* (task: Task, co
     );
   const refresh = grant.refresh_token;
   if (!refresh) {
-    yield* revoke(grant.access_token);
+    yield* revoke(grant.access_token).pipe(Effect.ignore);
     return yield* Effect.fail("consent" as const);
   }
   const fresh = yield* oauthRequest(async () =>
@@ -169,16 +235,17 @@ export const verify = Effect.fn("Provisioning.verify")(function* (task: Task, co
   );
   const checked = yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const result = yield* restore(probe(resource, fresh.access_token, copy.slug)).pipe(
-        Effect.exit,
-      );
-      yield* revoke(fresh.refresh_token ?? refresh);
+      const result = yield* restore(
+        probe(challenge.resource, fresh.access_token, challenge.slug, input),
+      ).pipe(Effect.exit);
+      yield* revoke(fresh.refresh_token ?? refresh).pipe(Effect.ignore);
       return result;
     }),
   );
-  if (checked._tag === "Failure" || fresh.access_token === grant.access_token)
+  if (checked._tag === "Failure" || fresh.access_token === grant.access_token) {
     return yield* Effect.fail("verification" as const);
-  const after = yield* HttpClientRequest.post(resource).pipe(
+  }
+  const after = yield* HttpClientRequest.post(challenge.resource).pipe(
     HttpClientRequest.bearerToken(fresh.access_token),
     HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
     HttpClientRequest.bodyJsonUnsafe({
@@ -195,14 +262,4 @@ export const verify = Effect.fn("Provisioning.verify")(function* (task: Task, co
     Effect.mapError(() => "verification" as const),
   );
   if (after.status !== 401) return yield* Effect.fail("verification" as const);
-  return {
-    kind: "verify",
-    checks: {
-      reader: true,
-      parent: true,
-      audience: true,
-      scopedRead: true,
-      managementDenied: true,
-    },
-  } satisfies Receipt;
 });

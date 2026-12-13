@@ -286,7 +286,7 @@ export const layer = PolicyApi.make(
         ),
       );
     const parentToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
-    const runnerToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_RUNNER_TOKEN"));
+    const provisioningEnabled = (yield* Provisioning.loadProvisioningConfig) !== null;
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
         .jurisdiction("eu")
@@ -359,7 +359,7 @@ export const layer = PolicyApi.make(
 
     const provisioning = yield* Provisioning.make(
       stage,
-      runnerToken,
+      provisioningEnabled,
       executorConnections,
       projectFilesConfig ? parentToken : undefined,
       new Set(projectFilesConfig?.buckets.keys()),
@@ -374,7 +374,8 @@ export const layer = PolicyApi.make(
       setup: {
         stage,
         email: deliveryEnabled,
-        provisioning: (orgId, action) => runSetup(provisioning.command(orgId, action)),
+        provisioning: (orgId, action, consentCallback) =>
+          runSetup(provisioning.command(orgId, action, consentCallback)),
         files: (orgId) => projectFilesConfig?.buckets.has(orgId) ?? false,
         executor: (orgId) => !!executorConnections && Object.hasOwn(executorConnections, orgId),
       },
@@ -525,7 +526,6 @@ export const layer = PolicyApi.make(
           pathname.startsWith(PLANA_SHARED_CHATS + "/"))
       )
         return yield* chats;
-      if (pathname === "/v1/internal/provision") return yield* provisioning.runner;
       return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
         ? yield* guardAuthRateLimit(request, pathname, {
             allow: allowAuthRequest,

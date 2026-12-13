@@ -23259,5 +23259,40 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "ff9b71ac1fb5a900": "Desvincular imóvel",
+  "4564aaafeb198a15": "Vincular imóvel",
+  "4fdae16f6bd4c614": "Pesquisar imóveis",
+  "944c158c116e8ea2": "Criar e vincular",
+  "89d78f39e9542fc0": [
+    "Desvincular ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " deste projeto? O imóvel e seus arquivos serão mantidos."
+  ],
+  "919cc093139c4743": "Não foi possível carregar os imóveis.",
+  "d57344b61e27b12d": [
+    "Criar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " e vincular a este projeto?"
+  ],
+  "75b277a4a60c9eba": "Nenhum imóvel encontrado.",
+  "9e0e71048f2e77ca": "Arquivado",
+  "58a56cb3f0905132": "Mostrar mais",
+  "ef6d3e1bec38205f": "Não foi possível atualizar os vínculos dos imóveis.",
+  "f38dfab64e689e56": "Projetos excluídos",
+  "6732783eb49f39de": "Excluir projeto?",
+  "07a2e424b4303486": "O projeto será removido para todas as pessoas da organização. Os chats, arquivos e vínculos com imóveis serão mantidos. Você pode restaurá-lo em Projetos excluídos.",
+  "190a93912cd6f8e5": "Não foi possível atualizar o projeto.",
+  "fc63d8a53889b8b7": "Nenhum projeto excluído.",
+  "ae941769cc6d8b56": "Restaurar projeto",
+  "574d769b71b6aade": "Encerrar projeto",
+  "719dc840fb34f05c": "Reabrir projeto",
+  "8a71aa97fd850811": "Excluir projeto",
+  "d6c8fad26b565faa": "Excluído"
 }

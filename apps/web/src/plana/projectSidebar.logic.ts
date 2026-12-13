@@ -54,10 +54,17 @@ const ProjectCase = Schema.Struct({
   desk: Schema.String,
   state: Schema.Struct({ name: Schema.String, displayName: Text, category: Schema.String }),
   properties: Schema.optional(Schema.Array(PropertyRef)),
+  supportsPropertyLinks: Schema.optional(Schema.Boolean),
+  supportsProjectDeletion: Schema.optional(Schema.Boolean),
+  deletedAt: Text,
 });
 export type ProjectCase = typeof ProjectCase.Type;
 
-const Property = Schema.Struct({ ...PropertyRef.fields, subtitle: Text });
+const Property = Schema.Struct({
+  ...PropertyRef.fields,
+  subtitle: Text,
+  archived: Schema.optional(Schema.Boolean),
+});
 const ProjectFile = Schema.Struct({
   key: Schema.String,
   name: Schema.String,
@@ -81,7 +88,7 @@ export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCas
   Option.toArray(decodeOneCase(structured));
 export const decodeProperties = decodeItems(Property);
 
-export function safeHttpsUrl(raw: unknown): string | undefined {
+function safeHttpsUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   try {
     return new URL(raw).protocol === "https:" ? raw : undefined;
@@ -104,14 +111,61 @@ export const decodeProjectFiles = (structured: unknown): ReadonlyArray<ProjectFi
     source: file.source === "outputs" || file.source === "agent_output" ? "outputs" : "files",
   }));
 
+export const ProjectFileTarget = Schema.Struct({
+  appId: Schema.NonEmptyString,
+  desk: Schema.NonEmptyString,
+  caseKey: Schema.NonEmptyString,
+  key: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+});
+export type ProjectFileTarget = typeof ProjectFileTarget.Type;
+export const isProjectFileTarget = Schema.is(ProjectFileTarget);
+
 const decodePresignResult = Schema.decodeUnknownOption(
-  Schema.Struct({ url: Text, presignedUrl: Text }),
+  Schema.Struct({
+    url: Text,
+    presignedUrl: Text,
+    sandboxPath: Text,
+    modelContext: Schema.optionalKey(
+      Schema.Struct({
+        name: Schema.String,
+        desk: Schema.String,
+        caseKey: Schema.String,
+        key: Schema.String,
+      }),
+    ),
+  }),
 );
-export const decodePresignedUrl = (structured: unknown): string | null =>
-  Option.match(decodePresignResult(structured), {
-    onNone: () => null,
-    onSome: (result) => safeHttpsUrl(result.presignedUrl ?? result.url) ?? null,
-  });
+export function decodeProjectFileAccess(
+  structured: unknown,
+  file: Pick<ProjectFileTarget, "desk" | "caseKey" | "key">,
+) {
+  const grant = Option.getOrNull(decodePresignResult(structured));
+  const url = safeHttpsUrl(grant?.presignedUrl ?? grant?.url);
+  if (!grant || !url) return null;
+  const path = grant.sandboxPath;
+  const context = grant.modelContext;
+  return {
+    url,
+    sandboxPath:
+      path &&
+      /^(files|outputs|projects)\//.test(path) &&
+      !path.includes("\\") &&
+      !path.includes("\0") &&
+      !path.split("/").some((part) => part === "" || part === "." || part === "..") &&
+      /^orgs\/[^/]+\//.test(file.key) &&
+      file.key.split("/").slice(2).join("/") === path
+        ? path
+        : null,
+    modelContext:
+      context &&
+      context.key === file.key &&
+      context.caseKey === file.caseKey &&
+      context.desk === file.desk
+        ? context
+        : null,
+  };
+}
 
 export const caseIssueKey = (appId: string, project: ProjectCase): ThreadIssueKey => ({
   tracker: EXECUTOR_TRACKER,

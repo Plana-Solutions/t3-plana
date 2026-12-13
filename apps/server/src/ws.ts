@@ -16,6 +16,7 @@ import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import { worktreeExecutor } from "./mcp/worktreeExecutor.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -2147,6 +2148,7 @@ export const layerWsRpc = (
       const layoutCommandApprovalWrites =
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fileSystem = yield* FileSystem.FileSystem;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
@@ -3637,6 +3639,12 @@ export const layerWsRpc = (
             );
           }
           return listAgentTools({
+            localExecutor: yield* worktreeExecutor(
+              fileSystem,
+              thread?.worktreePath,
+              serverSettings.managedPolicy,
+              "list",
+            ),
             settings: yield* serverSettings.getSettings,
             projectId,
             overrides: thread?.toolOverrides,

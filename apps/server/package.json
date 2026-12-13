@@ -66,6 +66,7 @@
     "character-entities-legacy": "3.0.0",
     "diff": "8.0.3",
     "effect": "catalog:",
+    "executor": "catalog:",
     "ffi-rs": "1.3.2",
     "jsonc-parser": "catalog:",
     "katex": "^0.18.2",

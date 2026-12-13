@@ -32,6 +32,7 @@ import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
 import { expandServerTransports } from "../mcp/mcpEnvironmentReferences.ts";
+import { gatewayThread } from "../mcp/worktreeExecutor.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -152,7 +153,9 @@ const make = Effect.gen(function* () {
     if (Option.isNone(settings)) return undefined;
     const read = yield* Effect.all([
       settings.value.getSettings,
-      projections.getThreadShell(input.threadId),
+      projections
+        .getThreadShell(input.threadId)
+        .pipe(Effect.flatMap(gatewayThread(input.server, settings.value.managedPolicy))),
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return undefined;
     const [current, thread] = read.value;
@@ -333,7 +336,9 @@ const make = Effect.gen(function* () {
       if (routed === undefined) return false;
       const [current, thread] = yield* Effect.all([
         settings.value.getSettings,
-        projections.getThreadShell(input.threadId),
+        projections
+          .getThreadShell(input.threadId)
+          .pipe(Effect.flatMap(gatewayThread(input.server, settings.value.managedPolicy))),
       ]);
       return gatewayStillAllows(current, thread, routed);
     },
@@ -731,7 +736,9 @@ const make = Effect.gen(function* () {
     // just saved is announced.
     const read = yield* Effect.all([
       settings.value.getSettings,
-      projections.getThreadShell(input.threadId),
+      projections
+        .getThreadShell(input.threadId)
+        .pipe(Effect.flatMap(gatewayThread(input.name, settings.value.managedPolicy))),
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return;
     const [current, thread] = read.value;

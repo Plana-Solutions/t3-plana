@@ -64,6 +64,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import { worktreeExecutor } from "../mcp/worktreeExecutor.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -576,6 +577,33 @@ export const layerWithOptions = (
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
             const thread = yield* projectionStore.getThread(threadId);
+            const effective = resolveProjectSettings(settings, thread.projectId).settings;
+            const enabled =
+              thread.toolOverrides?.mcpServers?.executor ??
+              effective.mcpServers.executor?.enabled ??
+              true;
+            const local = enabled
+              ? yield* worktreeExecutor(
+                  fileSystem,
+                  thread.worktreePath,
+                  serverSettings.value.managedPolicy,
+                  "prepare",
+                )
+              : undefined;
+            const resolved = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+            // Generated loopback credentials are literal, even if they contain shell syntax.
+            const expanded = yield* withEnvironmentReferences(
+              threadId,
+              local === undefined
+                ? resolved
+                : agentTools(
+                    resolved.servers.filter((server) => server.name !== "executor"),
+                    resolved.disabledSkills,
+                  ),
+            );
+            const tools = local
+              ? agentTools([...expanded.servers, local], expanded.disabledSkills)
+              : expanded;
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,
@@ -595,20 +623,13 @@ export const layerWithOptions = (
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
                   // Project tool settings are keyed by id, so they apply without the project.
-                  tools: yield* withEnvironmentReferences(
-                    threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-                  ),
+                  tools,
                 };
             }
-            const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
-              tools: yield* withEnvironmentReferences(
-                threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-              ),
+              tools,
             };
           }).pipe(
             Effect.catch((cause) =>

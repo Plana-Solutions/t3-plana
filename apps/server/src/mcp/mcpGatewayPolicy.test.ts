@@ -44,3 +44,24 @@ it("allows a route whose config is the configured one with its references expand
     gatewayStillAllows(settingsWith("${NOTES_URL}", "Token ${TOKEN}"), thread, routed),
   );
 });
+
+it("checks the live worktree Executor credential and thread switch before relaying", () => {
+  const localExecutor = { ...routed, name: McpServerName.make("executor") };
+  const thread = { projectId: null, localExecutor };
+  const settings = { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled: true };
+  assert.isTrue(gatewayStillAllows(settings, thread, localExecutor));
+  assert.isFalse(
+    gatewayStillAllows(settings, thread, {
+      ...localExecutor,
+      transport: { ...localExecutor.transport, headers: [] },
+    }),
+  );
+  assert.isFalse(
+    gatewayStillAllows(
+      settings,
+      { ...thread, toolOverrides: { mcpServers: { executor: false } } },
+      localExecutor,
+    ),
+  );
+  assert.isFalse(gatewayStillAllows(settings, { ...thread, localExecutor: null }, localExecutor));
+});

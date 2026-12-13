@@ -10,6 +10,8 @@ import {
   SandboxBootPhase,
   type SandboxBootFailureReason,
 } from "@t3tools/contracts/sandbox";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -496,26 +498,33 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
             }),
         ),
       ),
-    runCommand: ({ command, args, env }) =>
-      Effect.tryPromise({
-        try: () =>
-          new Promise<void>((resolve, reject) => {
-            const child = NodeChildProcess.spawn(command, [...args], {
-              env: env ? { ...process.env, ...env } : process.env,
-              stdio: "inherit",
-            });
-            child.once("error", reject);
-            child.once("exit", (code) => {
-              if (code === 0) resolve();
-              else reject(new Error(`${command} exited with code ${code ?? -1}`));
-            });
+    runCommand: Effect.fn("SandboxBoot.restore")(function* ({ command, args, env }) {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fail = (detail: string) =>
+        new SandboxBootStepError({ reason: "backup_restore_failed", detail });
+      const code = yield* spawner
+        .exitCode(
+          ChildProcess.make(command, args, {
+            env,
+            extendEnv: true,
+            stdin: "ignore",
+            stdout: "inherit",
+            stderr: "inherit",
+            forceKillAfter: "5 seconds",
           }),
-        catch: (error) =>
-          new SandboxBootStepError({
-            reason: "backup_restore_failed",
-            detail: error instanceof Error ? error.message : String(error),
-          }),
-      }),
+        )
+        .pipe(
+          Effect.timeout("10 minutes"),
+          Effect.mapError((error) =>
+            fail(
+              error._tag === "TimeoutError"
+                ? command + " restore timed out after 10 minutes"
+                : error.message,
+            ),
+          ),
+        );
+      if (Number(code) !== 0) return yield* fail(command + " exited with code " + code);
+    }, Effect.provide(NodeServices.layer)),
     probeServerReady: (port) =>
       httpClient
         .execute(HttpClientRequest.get(`http://127.0.0.1:${port}/.well-known/t3/environment`))

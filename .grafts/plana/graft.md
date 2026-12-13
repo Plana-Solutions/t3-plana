@@ -235,6 +235,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
   `infra/relay/src/http/Api.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
+- **Executor owns the company connection's permissions.** Provisioning creates a scoped connection
+  for the company's app copy. On retry and verification, it checks the binding and preserves the
+  apps, accounts, tools and events chosen in Executor. `infra/plana/scripts/provisioning/executor.test.ts`.
 - **Only invited colleagues can open a shared company chat.** Plana uses the guest timeline
   with account access instead of a public invitation. Policy checks both current memberships.
   The owner server checks the signed viewer and the live share, attributes each proposal and

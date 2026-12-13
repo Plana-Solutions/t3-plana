@@ -1,6 +1,5 @@
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -87,24 +86,11 @@ const settings = Schema.decodeUnknownEffect(
     ),
   }),
 );
-const scope = Schema.Struct({
-  kind: Schema.Literal("selected"),
-  names: Schema.Array(Schema.String),
-});
 const connections = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
       id: Schema.String,
-      policy: Schema.Struct({
-        apps: Schema.Array(
-          Schema.Struct({
-            app: Schema.String,
-            runsAs: Schema.Array(Schema.Struct({ kind: Schema.String })),
-            tools: scope,
-            events: scope,
-          }),
-        ),
-      }),
+      policy: Schema.Struct({ apps: Schema.Array(Schema.Struct({ app: Schema.String })) }),
     }),
   ),
 );
@@ -126,28 +112,6 @@ const signedIn = Schema.decodeUnknownEffect(
   Schema.Struct({ user: Schema.Struct({ id: Schema.String, email: Schema.String }) }),
 );
 const decodeExecutor = Schema.decodeUnknownEffect(Executor);
-const propertyTools = [
-  "list_items",
-  "overview",
-  "show_files",
-  "show_case",
-  "show_property",
-  "files.list",
-  "files.presign",
-  "cases.list",
-  "cases.get",
-  "cases.create",
-  "cases.update",
-  "cases.setState",
-  "cases.comment",
-  "cases.candidates",
-  "properties.list",
-  "properties.get",
-  "properties.create",
-  "properties.update",
-  "desks.list",
-  "desks.create",
-];
 
 const vault = Effect.fn("Provisioning.vault")(function* (task: Task) {
   const auth = yield* Config.Redacted("INFISICAL_TOKEN");
@@ -221,6 +185,45 @@ const login = Effect.fn("Provisioning.login")(function* (
   const { user } = yield* signedIn(yield* request("/api/auth/sign-in/email", { email, password }));
   if (user.email !== email) return yield* Effect.fail("Unexpected account");
   return user.id;
+});
+
+export const ensureCompanyConnection = Effect.fn("Provisioning.ensureCompanyConnection")(function* (
+  bot: Effect.Success<ReturnType<typeof session>>,
+  input: {
+    readonly api: string;
+    readonly key: string;
+    readonly app: string;
+    readonly source: string;
+    readonly expected: string | undefined;
+  },
+) {
+  const { api, key, app, source, expected } = input;
+  if (expected !== undefined && expected !== key) return yield* Effect.fail("Wrong connection");
+  const url = api + "/mcp-connections";
+  const find = Effect.gen(function* () {
+    const list = yield* connections(yield* bot(url));
+    return list.find((entry) => entry.id === key);
+  });
+  let connection = yield* find;
+  if (!connection && expected === undefined) {
+    yield* bot(url, {
+      id: key,
+      name: key,
+      apps: [
+        {
+          app,
+          runsAs: [{ kind: "app" }],
+          tools: { kind: "all" },
+          events: { kind: "all" },
+        },
+      ],
+    });
+    connection = yield* find;
+  }
+  const grants = connection?.policy.apps;
+  if (!grants?.some((grant) => grant.app === app) || grants.some((grant) => grant.app === source))
+    return yield* Effect.fail("Wrong connection");
+  return key;
 });
 
 const reconcile = Effect.fn("Provisioning.reconcile")(function* (
@@ -399,26 +402,13 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     if (!field.set) yield* admin(settingsPath + "/" + name, { value }, "PUT");
   }
   setStep("connection");
-  const connection = key;
-  const policy = {
+  const connection = yield* ensureCompanyConnection(bot, {
+    api,
+    key,
     app: copy.id,
-    runsAs: [{ kind: "app" }],
-    tools: { kind: "selected", names: propertyTools },
-    events: { kind: "selected", names: ["case.changed", "property.changed"] },
-  };
-  const url = api + "/mcp-connections";
-  let scoped = yield* connections(yield* bot(url));
-  if (!expected && !scoped.length) {
-    yield* bot(url, { id: connection, name: key, apps: [policy] });
-    scoped = yield* connections(yield* bot(url));
-  }
-  if (
-    scoped.length !== 1 ||
-    scoped[0]?.id !== connection ||
-    !Equal.equals(scoped[0].policy.apps, [policy]) ||
-    (expected && expected.connection !== connection)
-  )
-    return yield* Effect.fail("Wrong connection");
+    source,
+    expected: expected?.connection,
+  });
   return yield* decodeExecutor({
     group: group.id,
     bot: membership,

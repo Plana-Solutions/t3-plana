@@ -70,7 +70,11 @@ Use `t3 environment name --reset --base-dir "$T3CODE_HOME"` to remove the saved 
 
 Policy locks the organization's Executor Next URL on scoped sandbox reads. The URL names a connection and carries no credentials. Cross-organization reads and admin policy edits never expose the private runtime record. Existing `PLANA_EXECUTOR_CONNECTIONS`, `PLANA_EXECUTOR_MCP_URL` and `PLANA_FILE_ORGS` belong to the legacy deployment. Preserve them and their resources. Never add a new customer to those settings.
 
-The dedicated member bot owns a [scoped connection](https://executor.sh/docs/mcp/scoped-connections) to a single approved property app. Keep the bot's password and browser outside every sandbox. For each sandbox, open **Settings → Tools**, use native OAuth as the owning bot and check the exact connection before consenting. T3 stores and refreshes that grant for the locked URL. Never share a maintainer session, a personal token or an unscoped connection with a customer.
+The dedicated member bot owns a [scoped connection](https://executor.sh/docs/mcp/scoped-connections). New connections start with all tools and events on the company's own property app copy. Plana leaves existing connection policies intact, including older selections of individual tools.
+
+Manage access in Executor Next. Share an additional app with the company's group, then open **Connections** as the owning bot and edit the company's existing connection. Choose apps, accounts, tools and events there. Saved changes apply on the next authorization check, including for existing OAuth grants. Keep the company's copy available for project and file reads and keep the shared base and management tools out of the connection.
+
+Keep the bot's password and browser outside every sandbox. For each sandbox, open **Settings → Tools**, use native OAuth as the owning bot and check the exact connection before consenting. T3 stores and refreshes that grant for the locked URL. Never share a maintainer session, a personal token or an unscoped connection with a customer.
 
 When a member leaves, remove their Plana membership, stop their sandbox and revoke its OAuth grant in Executor. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.
 

@@ -542,8 +542,9 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
     startLongLived: ({ command, args, env }) =>
       Effect.sync(() => {
         const exitedDeferred = Deferred.makeUnsafe<number>();
-        // If the files supervisor is mid-renewal, both writers must drain before exit.
-        const stopTimeout = command === "plana-sandbox-files" ? "20 seconds" : "10 seconds";
+        // Alchemy serializes three uninterruptible mount acquisitions (30s readiness each)
+        // and their unmount retries. During renewal both output writers also need to drain.
+        const stopTimeout = command === "plana-sandbox-files" ? "5 minutes" : "10 seconds";
         const child = NodeChildProcess.spawn(command, [...args], {
           env: env ? { ...process.env, ...env } : process.env,
           stdio: "inherit",

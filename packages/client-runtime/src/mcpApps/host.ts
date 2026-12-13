@@ -101,6 +101,7 @@ export interface McpAppHostOptions {
   readonly updateModelContext: (context: {
     readonly content?: ReadonlyArray<unknown>;
     readonly structuredContent?: Record<string, unknown>;
+    readonly _meta?: unknown;
   }) => Promise<void>;
   readonly requestDisplayMode: (mode: McpAppDisplayMode) => Promise<McpAppDisplayMode>;
   readonly downloadFile: (files: ReadonlyArray<McpAppDownload>) => Promise<void>;
@@ -373,6 +374,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
               ...(structured === undefined
                 ? {}
                 : { structuredContent: structured as Record<string, unknown> }),
+              ...(params._meta === undefined ? {} : { _meta: params._meta }),
             })
             .then(() => ({})),
         );

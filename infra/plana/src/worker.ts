@@ -1,7 +1,8 @@
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { PLANA_SHARED_CHATS, type ManagedPolicyDocument } from "@t3tools/contracts";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
+import { isPlainRecord } from "@t3tools/shared/managedPolicySettings";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -13,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
+import { sharedChats } from "./sharedChats.ts";
 import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
 import { makeInfraEmailSender, makeLogEmailSender } from "./auth/email.ts";
@@ -21,13 +23,15 @@ import { makePlanaTokenVerifier } from "./auth/planaToken.ts";
 import { PLANA_AUTH_RATE_LIMIT, guardAuthRateLimit } from "./auth/rateLimit.ts";
 import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
+import { companyFileBuckets } from "./projectFiles.ts";
+import * as Provisioning from "./provisioning/workflow.ts";
+import { executorNextOrigin } from "./provisioning/model.ts";
+import { readParent, uploadOriginal } from "./provisioning/parent.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
 const DASHBOARD_ZONE = "planasolutions.ai";
 
-/** BetterAuth's users, sessions and organizations; kept in the EU like the rest of Plana's data. */
-export const PlanaAuthDb = Cloudflare.D1.Database("PlanaAuthDb", { jurisdiction: "eu" });
 // Keep console/exception logs without recording per-request invocation URLs/headers.
 const POLICY_WORKER_OBSERVABILITY = {
   enabled: true,
@@ -59,7 +63,30 @@ const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
   return decoded.value;
 });
 
-const DEFAULT_EXECUTOR_MCP_URL = "https://executor-next.planasolutions.ai/mcp";
+const decodeExecutorConnections = Schema.decodeUnknownExit(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.NonEmptyString)),
+);
+
+const parseExecutorConnections = Effect.fn("PolicyWorker.parseExecutorConnections")(function* (
+  raw: Option.Option<string>,
+) {
+  if (Option.isNone(raw)) return undefined;
+  const decoded = decodeExecutorConnections(raw.value);
+  if (Exit.isFailure(decoded)) {
+    return yield* Effect.die(
+      "PLANA_EXECUTOR_CONNECTIONS must map organization IDs to scoped connection IDs",
+    );
+  }
+  const ids = Object.values(decoded.value);
+  if (ids.some((id) => id.trim() !== id) || new Set(ids).size !== ids.length) {
+    return yield* Effect.die(
+      "Each organization needs a distinct Executor connection ID without surrounding whitespace",
+    );
+  }
+  return decoded.value;
+});
+
+const DEFAULT_EXECUTOR_MCP_URL = executorNextOrigin + "/mcp";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
 
@@ -73,6 +100,31 @@ const nonEmptyRedactedConfig = (name: string) =>
     Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
   );
 
+function executorEndpoint(value: string) {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+    throw new Error(
+      "PLANA_EXECUTOR_MCP_URL must be an HTTPS endpoint without credentials, query or fragment",
+    );
+  }
+  return url.href;
+}
+
+export function executorOverlayForOrg(input: {
+  readonly orgId: string;
+  readonly orgScoped: boolean;
+  readonly url: string;
+  readonly connections: Readonly<Record<string, string>> | undefined;
+}) {
+  if (!input.orgScoped || !input.connections || !Object.hasOwn(input.connections, input.orgId))
+    return undefined;
+  const connection = input.connections[input.orgId];
+  if (!connection) return undefined;
+  const url = new URL(input.url);
+  url.searchParams.set("connection", connection);
+  return { url: url.href };
+}
+
 /**
  * Overlays server-owned read-only defaults onto an org policy:
  * 1. Plana's bundled `"plana"` theme (unless the org published its own `"plana"` theme).
@@ -80,54 +132,53 @@ const nonEmptyRedactedConfig = (name: string) =>
  */
 export function applyPlanaReadOverlay(
   document: ManagedPolicyDocument,
-  options: {
-    readonly executor?: { readonly url: string; readonly token: string };
-  },
+  options: { readonly executor?: { readonly url: string } },
 ): ManagedPolicyDocument {
   const existingThemes = document.themes ?? [];
-  const hasPlanaTheme = existingThemes.some((theme) => theme.id === PLANA_ENVIRONMENT_THEME.id);
-  const themes = hasPlanaTheme ? existingThemes : [PLANA_ENVIRONMENT_THEME, ...existingThemes];
+  const themes = existingThemes.some((t) => t.id === PLANA_ENVIRONMENT_THEME.id)
+    ? existingThemes
+    : [PLANA_ENVIRONMENT_THEME, ...existingThemes];
+  if (!options.executor) return { ...document, themes };
 
-  let settings = document.settings;
-  if (options.executor !== undefined) {
-    settings = {
-      ...settings,
-      "mcpServers.executor": {
-        value: {
-          enabled: true,
-          transport: {
-            type: "http",
-            url: options.executor.url,
-            headers: [
-              {
-                name: "Authorization",
-                value: `Bearer ${options.executor.token}`,
-                sensitive: true,
-              },
-            ],
-            alwaysLoad: true,
-          },
-        },
-        locked: true,
-      },
-      "mcpAppPages.server": {
-        value: "executor",
-        locked: true,
-      },
-    };
+  const settings = { ...document.settings };
+  // Parent settings must round-trip exactly. Keep unlocked siblings as defaults.
+  function lock(parent: string, key: string, value: unknown) {
+    const path = `${parent}.${key}`;
+    for (const name of Object.keys(settings)) {
+      if (name.startsWith(`${path}.`)) delete settings[name];
+    }
+    const entry = settings[parent];
+    if (entry && isPlainRecord(entry.value)) {
+      if (entry.locked) {
+        settings[parent] = { locked: true, value: { ...entry.value, [key]: value } };
+        delete settings[path];
+        return;
+      }
+      delete settings[parent];
+      for (const [field, sibling] of Object.entries(entry.value)) {
+        settings[`${parent}.${field}`] ??= { value: sibling, locked: false };
+      }
+    }
+    settings[path] = { value, locked: true };
   }
-
-  return {
-    ...document,
-    themes,
-    ...(settings === undefined ? {} : { settings }),
-  };
+  settings.mcpGatewayEnabled = { value: true, locked: true };
+  lock("mcpServers", "executor", {
+    enabled: true,
+    transport: { type: "http", url: options.executor.url, headers: [], alwaysLoad: true },
+  });
+  lock("mcpAppPages", "server", "executor");
+  return { ...document, themes, settings };
 }
 
 export const layer = PolicyApi.make(
   Alchemy.Stack.pipe(
-    Effect.map(({ stage }) => ({
-      name: stage === "prod" ? "plana-policy-api" : `plana-policy-api-${stage}`,
+    Effect.map(({ stage, name }) => ({
+      name:
+        stage === "prod"
+          ? "plana-policy-api"
+          : name === "PlanaPolicy"
+            ? `plana-policy-api-${stage}`
+            : `${name.toLowerCase()}-${stage}`,
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
       observability: POLICY_WORKER_OBSERVABILITY,
@@ -176,34 +227,20 @@ export const layer = PolicyApi.make(
         ? "https://relay-staging.planasolutions.ai"
         : "https://relay-dev.planasolutions.ai";
     const authAudience = Option.getOrElse(configuredAuthAudience, () => defaultAuthAudience).trim();
-    const auth = yield* PlanaAuth.make({
-      baseURL: authBaseUrl,
-      audience: authAudience,
-      sendEmail: Option.match(betterAuthApiKey, {
-        onSome: makeInfraEmailSender,
-        onNone: makeLogEmailSender,
-      }),
-      sendAccountEvent: makeAccountWebhookSender({
-        relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
-        secret: Option.getOrUndefined(
-          yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET"),
-        ),
-      }),
-      setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
-    });
     const policySigningKey = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
     const readToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_READ_TOKEN");
     const orgTokens = yield* parseOrgTokens(
       yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS")),
     );
-    const executorMcpToken = yield* nonEmptyRedactedConfig("T3CODE_WORKSPACE_MCP_TOKEN");
-    const executorMcpUrl = Option.getOrElse(
-      yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL"),
-      () => DEFAULT_EXECUTOR_MCP_URL,
+    const executorConnections = yield* parseExecutorConnections(
+      yield* Config.option(Config.String("PLANA_EXECUTOR_CONNECTIONS")),
     );
-    const executorOverlay = Option.isSome(executorMcpToken)
-      ? { url: executorMcpUrl.trim(), token: Redacted.value(executorMcpToken.value).trim() }
-      : undefined;
+    const executorMcpUrl = executorEndpoint(
+      Option.getOrElse(
+        yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL"),
+        () => DEFAULT_EXECUTOR_MCP_URL,
+      ).trim(),
+    );
 
     const authRateLimit = yield* Cloudflare.RateLimit("PLANA_AUTH_RATE_LIMIT", {
       namespaceId: 2001,
@@ -224,19 +261,108 @@ export const layer = PolicyApi.make(
           ),
         ),
       );
-    const backupTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
-    const backupConfig: PolicyHttp.PolicyHttpBackupConfig | undefined = Option.isSome(
-      backupTokenKey,
-    )
-      ? {
-          tokenKey: backupTokenKey.value,
-          getParentCredentials: (yield* Cloudflare.R2.S3Credentials(
-            yield* Cloudflare.R2.Bucket.ref("PlanaSandboxBackups", { stack: "PlanaSandboxWake" }),
-            { access: "read-write" },
-          )).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
-        }
-      : undefined;
+    const parentToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
+    const runnerToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_RUNNER_TOKEN"));
+    const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
+      const current = yield* orgPolicyObjects
+        .jurisdiction("eu")
+        .getByName(orgId)
+        .getRuntime()
+        .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+      return current?.orgId === orgId && current.stage === stage ? current : null;
+    });
+    const filesTokenKey = yield* nonEmptyRedactedConfig("PLANA_FILES_SIGNING_KEY");
+    const sandboxTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
+    const bindCredentials = Effect.fn("PolicyWorker.bindCredentials")(function* (
+      bucket: Cloudflare.R2.Bucket,
+    ) {
+      return (yield* Cloudflare.R2.S3Credentials(bucket, { access: "read-write" })).pipe(
+        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+      );
+    });
+    let backupConfig: PolicyHttp.PolicyHttpAuthConfig["backup"];
+    let projectFilesConfig: PolicyHttp.PolicyHttpAuthConfig["projectFiles"];
+    if (Option.isSome(sandboxTokenKey)) {
+      const tokenKey = sandboxTokenKey.value;
+      backupConfig = {
+        tokenKey,
+        getParentCredentials: yield* bindCredentials(
+          yield* Cloudflare.R2.Bucket.ref("PlanaSandboxBackups", { stack: "PlanaSandboxWake" }),
+        ),
+      };
+    }
+    const filesKey = Option.orElse(sandboxTokenKey, () => filesTokenKey);
+    if (Option.isSome(filesKey)) {
+      const buckets = new Map<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>();
+      const writers = new Map<string, Cloudflare.R2.WriteBucketClient>();
+      for (const { orgId, bucket } of yield* companyFileBuckets) {
+        writers.set(orgId, yield* Cloudflare.R2.WriteBucket(bucket));
+        buckets.set(orgId, yield* bindCredentials(bucket));
+      }
+      const resolve = Effect.fn("PolicyWorker.resolveParent")(function* (orgId: string) {
+        const current = yield* runtimeFor(orgId);
+        if (!current) return undefined;
+        const parent = parentToken && (yield* readParent(current, parentToken));
+        if (!parent) return yield* Effect.fail("unavailable" as const);
+        return parent;
+      });
+      projectFilesConfig = {
+        tokenKey: filesKey.value,
+        buckets,
+        resolve,
+        upload: Effect.fn("PolicyWorker.upload")(function* (orgId, key, body) {
+          const contentType = key.toLowerCase().endsWith(".pdf")
+            ? "application/pdf"
+            : "application/octet-stream";
+          const writer = writers.get(orgId);
+          if (!writer) {
+            const parent = yield* resolve(orgId).pipe(Effect.orElseSucceed(() => undefined));
+            return parent ? yield* uploadOriginal(parent, key, body, contentType) : 503;
+          }
+          return yield* writer
+            .put(key, body, {
+              onlyIf: new Headers({ "If-None-Match": "*" }),
+              httpMetadata: { contentType },
+            })
+            .pipe(
+              Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+              Effect.map((result) => (result === null ? 409 : 201)),
+              Effect.orElseSucceed(() => 502),
+            );
+        }),
+      };
+    }
 
+    const provisioning = yield* Provisioning.make(
+      stage,
+      runnerToken,
+      executorConnections,
+      projectFilesConfig ? parentToken : undefined,
+      new Set(projectFilesConfig?.buckets.keys()),
+    );
+    const runSetup = Effect.runPromiseWith(yield* Effect.context<never>());
+    const auth = yield* PlanaAuth.make({
+      baseURL: authBaseUrl,
+      setup: {
+        stage,
+        email: Option.isSome(betterAuthApiKey),
+        provisioning: (orgId, action) => runSetup(provisioning.command(orgId, action)),
+        files: (orgId) => projectFilesConfig?.buckets.has(orgId) ?? false,
+        executor: (orgId) => !!executorConnections && Object.hasOwn(executorConnections, orgId),
+      },
+      audience: authAudience,
+      sendEmail: Option.match(betterAuthApiKey, {
+        onSome: makeInfraEmailSender,
+        onNone: makeLogEmailSender,
+      }),
+      sendAccountEvent: makeAccountWebhookSender({
+        relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
+        secret: Option.getOrUndefined(
+          yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET"),
+        ),
+      }),
+      setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
+    });
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
     const aiGatewayBindings = enabledAiGatewayProviders.includes("anthropic")
       ? yield* Effect.gen(function* () {
@@ -257,10 +383,27 @@ export const layer = PolicyApi.make(
     const overlayReadPolicy = Effect.fn("PolicyWorker.overlayReadPolicy")(function* (input: {
       readonly orgId: string;
       readonly document: ManagedPolicyDocument;
+      readonly orgScoped: boolean;
     }) {
+      const runtime =
+        input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
+          ? yield* runtimeFor(input.orgId)
+          : null;
+      const legacy =
+        input.orgScoped && executorConnections && Object.hasOwn(executorConnections, input.orgId)
+          ? executorConnections[input.orgId]
+          : undefined;
+      if (legacy && !(yield* provisioning.legacyAvailable(legacy)))
+        return yield* Effect.die("Duplicate Executor connection");
+      const executor = executorOverlayForOrg({
+        orgId: input.orgId,
+        orgScoped: input.orgScoped,
+        url: runtime ? DEFAULT_EXECUTOR_MCP_URL : executorMcpUrl,
+        connections: runtime ? { [input.orgId]: runtime.executor.connection } : executorConnections,
+      });
       const withOverlay = applyPlanaReadOverlay(
         input.document,
-        executorOverlay === undefined ? {} : { executor: executorOverlay },
+        executor === undefined ? {} : { executor },
       );
       if (aiGatewayBindings === undefined) {
         return withOverlay;
@@ -331,6 +474,7 @@ export const layer = PolicyApi.make(
       orgTokens,
       overlayReadPolicy,
       backup: backupConfig,
+      projectFiles: projectFilesConfig,
     }).pipe(
       Layer.provide(appLayer),
       HttpRouter.toHttpEffect,
@@ -338,9 +482,29 @@ export const layer = PolicyApi.make(
       Effect.provideService(HttpRouter.RouterConfig, { maxParamLength: 512 }),
     );
 
+    const chats = Option.isSome(filesKey)
+      ? sharedChats({
+          auth,
+          key: filesKey.value,
+          db: yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb),
+          origin: authBaseUrl,
+          stage,
+          zone: yield* Config.String("RELAY_TUNNEL_ZONE_NAME").pipe(
+            Config.withDefault(DASHBOARD_ZONE),
+          ),
+        })
+      : undefined;
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { pathname } = new URL(request.url, "https://policy.plana.local");
+      if (
+        chats &&
+        (pathname === "/v1/internal/share-chat" ||
+          pathname === PLANA_SHARED_CHATS ||
+          pathname.startsWith(PLANA_SHARED_CHATS + "/"))
+      )
+        return yield* chats;
+      if (pathname === "/v1/internal/provision") return yield* provisioning.runner;
       return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
         ? yield* guardAuthRateLimit(request, pathname, {
             allow: allowAuthRequest,
@@ -352,9 +516,10 @@ export const layer = PolicyApi.make(
     return { fetch };
   }).pipe(
     Effect.provide([
-      OrgPolicyObject.layerObject,
-      CloudflareD1(PlanaAuthDb),
+      Provisioning.layer,
+      CloudflareD1(Provisioning.PlanaAuthDb),
       Cloudflare.Workers.RateLimitBinding,
+      Cloudflare.R2.WriteBucketBinding,
     ]),
   ),
 );

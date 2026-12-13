@@ -16,6 +16,11 @@ import { BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import {
+  McpAppPagesServerBadge,
+  McpAppPagesServerMenuItem,
+  useCanSelectMcpAppPagesServer,
+} from "../../mcpAppPages/McpAppPagesServerControls";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -508,6 +513,8 @@ function McpGatewayServerRow({
       </Button>
     ) : null;
 
+  const canSelectPagesServer = useCanSelectMcpAppPagesServer(environmentId, config);
+  const menuLockedReason = canSelectPagesServer ? undefined : lockedReason;
   const actions = !canManage ? null : (
     <div className="flex items-center justify-end gap-1.5">
       {signInControl}
@@ -515,7 +522,7 @@ function McpGatewayServerRow({
         <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
       ) : (
         <Menu>
-          <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
+          <EditControl lockedReason={menuLockedReason} disabledReason={editDisabledReason}>
             <MenuTrigger
               render={
                 <Button
@@ -530,10 +537,22 @@ function McpGatewayServerRow({
             </MenuTrigger>
           </EditControl>
           <MenuPopup align="end">
-            <MenuItem onClick={() => onEdit(server.name, config)}>
+            <MenuItem
+              disabled={lockedReason !== undefined}
+              onClick={() => onEdit(server.name, config)}
+            >
               <T>Edit</T>
             </MenuItem>
-            <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
+            <McpAppPagesServerMenuItem
+              environmentId={environmentId}
+              server={server.name}
+              config={config}
+            />
+            <MenuItem
+              variant="destructive"
+              disabled={lockedReason !== undefined}
+              onClick={() => setRemoving("confirm")}
+            >
               <T>Remove</T>
             </MenuItem>
           </MenuPopup>
@@ -575,6 +594,7 @@ function McpGatewayServerRow({
               <BuildingIcon aria-hidden className="size-3.5" />
             </SharedTooltipTrigger>
           )}
+          <McpAppPagesServerBadge environmentId={environmentId} server={server.name} />
           {note === null ? null : (
             <span className="inline-flex shrink-0 @min-[42rem]/tools-table:hidden">
               <McpServerNoteBadge note={note} />

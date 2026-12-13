@@ -1,3 +1,4 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as Daytona from "@alchemy.run/daytona";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { SandboxBootPhase } from "@t3tools/contracts/sandbox";
@@ -22,6 +23,10 @@ export function planaSandboxImageBuildArgs(): Record<string, string> {
     CLOUDFLARED_SHA256: cloudflared.sha256,
     CLOUDFLARED_PATH: SANDBOX_CLOUDFLARED_PATH,
     T3_STATE_ROOT: SANDBOX_LOCAL_STATE_ROOT,
+    // Alchemy's own install of `rclone` and `fuse3`, so the image tracks what `MountBucket` needs.
+    R2_MOUNT_INSTALL: Cloudflare.R2.r2MountCapability.install
+      .map((line) => line.replace(/^RUN /, ""))
+      .join(" && "),
   };
 }
 
@@ -76,6 +81,11 @@ export function planaSandboxInput(input: {
   readonly relayUrl: string;
   /** Where `t3 sandbox-boot` gets the R2 credentials, bucket and prefix of this account's backups. */
   readonly backup?: { readonly credentialsUrl: string; readonly token: string };
+  /**
+   * The policy API origin and token for the org's R2 project-files credentials, shaped as AWS
+   * container credentials so a mount or any S3 client refreshes them itself.
+   */
+  readonly projectFiles?: { readonly url: string; readonly token: string };
   readonly extraEnv?: Readonly<Record<string, string>>;
 }): Omit<Daytona.CreateSandboxInput, "name" | "wait" | "idempotencyKey"> {
   return {
@@ -102,6 +112,12 @@ export function planaSandboxInput(input: {
         : {
             PLANA_BACKUP_CREDENTIALS_URL: input.backup.credentialsUrl,
             PLANA_BACKUP_TOKEN: input.backup.token,
+          }),
+      ...(input.projectFiles === undefined
+        ? {}
+        : {
+            PLANA_PROJECT_FILES_URL: input.projectFiles.url,
+            PLANA_PROJECT_FILES_TOKEN: input.projectFiles.token,
           }),
     },
     labels: {

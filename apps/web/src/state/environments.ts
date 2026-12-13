@@ -14,7 +14,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   environmentPresentations,
   environmentSummaries,
-  useEnvironmentPresentation,
+  useEnvironmentPresentationValue,
 } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
@@ -89,7 +89,7 @@ export function readEnvironment(environmentId: EnvironmentId): EnvironmentPresen
 export function useEnvironment(
   environmentId: EnvironmentId | null,
 ): EnvironmentPresentation | null {
-  const { presentation } = useEnvironmentPresentation(environmentId);
+  const presentation = useEnvironmentPresentationValue(environmentId);
   return environmentId === null || presentation === null
     ? null
     : projectEnvironmentPresentation(environmentId, presentation);

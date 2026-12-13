@@ -25,6 +25,12 @@ export const isMcpAppPageTarget = <T extends McpAppTarget>(
 export const McpAppCallToolInput = Schema.Union([
   Schema.Struct({ ...McpAppThreadTarget, name: TrimmedNonEmptyString, arguments: ToolArguments }),
   Schema.Struct({ ...McpAppPageTarget, name: TrimmedNonEmptyString, arguments: ToolArguments }),
+  // A distinct shape makes older hosts reject a guarded read instead of executing a write.
+  Schema.Struct({
+    ...McpAppPageTarget,
+    readOnlyName: TrimmedNonEmptyString,
+    arguments: ToolArguments,
+  }),
 ]);
 export type McpAppCallToolInput = typeof McpAppCallToolInput.Type;
 

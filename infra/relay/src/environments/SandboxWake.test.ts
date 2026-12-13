@@ -141,6 +141,26 @@ describe("SandboxWake.makeSandboxWaker", () => {
     }),
   );
 
+  it.effect("linked connects wait for the initial restart before probing the server", () =>
+    Effect.gen(function* () {
+      const { sandbox, ensureUnlinked, awaitReady } = makeSandbox({ restartBringsServerUp: true });
+      sandbox.serverUp = true;
+      const gate = yield* Deferred.make<void>();
+      sandbox.unlinkedGate = gate;
+      const linking = yield* Effect.forkChild(ensureUnlinked("user_1", "org_acme", "grant-1"));
+      yield* Effect.yieldNow;
+      const early = yield* Effect.forkChild(awaitReady(TARGET, Duration.seconds(1)));
+      const joined = yield* Effect.forkChild(awaitReady(TARGET, LONG_WAIT));
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(early)).toEqual({ status: "starting" });
+      expect(sandbox.runs).toBe(0);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(linking);
+      expect(yield* Fiber.join(joined)).toEqual({ status: "ready" });
+      expect(sandbox.runs).toBe(1);
+    }),
+  );
+
   it.effect("a failed background handoff releases the wake for the next caller", () =>
     Effect.gen(function* () {
       for (const failHandoff of [Effect.die("handoff failed"), Effect.interrupt]) {

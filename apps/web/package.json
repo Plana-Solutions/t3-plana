@@ -10,6 +10,7 @@
     "build": "vp build",
     "i18n:generate": "gt generate",
     "preview": "vp preview",
+    "preview:built": "vp build --mode shared-preview && vp preview --mode shared-preview",
     "test": "vp test run --passWithNoTests --project unit --project browser",
     "i18n:translate": "gt translate"
   },

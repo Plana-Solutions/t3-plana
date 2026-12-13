@@ -44,6 +44,7 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 - **Executor:** `Setup Worktree` runs `scripts/executor-seed.ts` before the first turn, seeding apps from Executor Next into `.local/executor`, and T3 connects the worktree thread's agent to that instance over authenticated loopback MCP. Settlement stops the service. After settlement or an unexpected exit, preparing tools on the next turn restarts the seeded instance without importing apps again. Use `vp run executor:seed --stop` to stop it manually and disable automatic restart.
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
+- **Hosted Plana on a phone** — Run `vp run dev:hosted:share` and open the printed tailnet HTTPS URL with Tailscale connected. Sign in to Plana in that browser. This serves an optimized web build and uses the account's hosted sandbox. Keep the runner running while using the link. Restart it to pick up source changes.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
 
 ### Replay provider

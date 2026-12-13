@@ -293,6 +293,10 @@ describe("McpAppRequests", () => {
         });
         assert.isTrue(info.callable);
         assert.isFalse(info.readOnly);
+        const read = (readOnlyName: string) =>
+          requests.callTool({ pageTool: "mcp-apps-inbox.list_inbox", readOnlyName, arguments: {} });
+        assert.equal(yield* reason(read("mcp-apps-inbox.mark_read")), "tool-not-callable");
+        yield* read("mcp-apps-inbox.list_inbox");
         assert.strictEqual(Object.getPrototypeOf(info.tool), Object.prototype);
       }).pipe(withToken, Effect.provide(pageLayer())),
     );
@@ -325,6 +329,54 @@ describe("McpAppRequests", () => {
           (yield* requests.toolInfo({ pageTool: inboxPage, name: "items.show_items" })).callable,
         );
       }).pipe(withToken, Effect.provide(pageLayer(["items"]))),
+    );
+
+    it.effect("allows unlisted app data tools via Executor's gateway through RPC validation", () =>
+      Effect.gen(function* () {
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const info = yield* requests.toolInfo({
+          pageTool: "items.show_items",
+          name: "items.cases.list",
+        });
+        assert.isTrue(info.callable);
+        assert.isFalse(info.readOnly);
+
+        const result = yield* requests.callTool({
+          pageTool: "items.show_items",
+          name: "items.cases.list",
+          arguments: { state: "open" },
+        });
+        assert.deepEqual(result.structuredContent, { items: [{ state: "open" }] });
+        assert.equal(
+          yield* reason(
+            requests.callTool({
+              pageTool: "items.show_items",
+              name: "mcp-apps-inbox.cases.list",
+              arguments: {},
+            }),
+          ),
+          "tool-not-callable",
+        );
+      }).pipe(
+        withToken,
+        Effect.provide(
+          makeLayer({
+            item: null,
+            pages: pagesLayer(
+              makeFakeExecutor({
+                apps: [inbox, items],
+                gateway: {
+                  'tools["items"].cases.list': (input) => ({ ok: true, value: { items: [input] } }),
+                  'tools["mcp-apps-inbox"].cases.list': () => ({
+                    ok: true,
+                    value: { items: ["leak"] },
+                  }),
+                },
+              }),
+            ),
+          }),
+        ),
+      ),
     );
   });
 });

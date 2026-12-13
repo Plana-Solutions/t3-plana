@@ -37,6 +37,7 @@ export interface InviteDeps {
 }
 
 export interface InviteInput {
+  readonly ownerAction?: "invite" | "resend";
   readonly organizationId: string;
   readonly email: string;
   readonly role: InviteRole;
@@ -115,10 +116,18 @@ export const inviteMember = async (
     throw new InviteError({ reason: "in_other_organization" });
   }
   const current = memberships[0];
+  const initialOwner = input.ownerAction === "invite";
+  if (
+    (input.ownerAction === "resend" && current?.role !== "owner") ||
+    (initialOwner && (user.emailVerified || accounts.length > 0))
+  ) {
+    throw new InviteError({ reason: "already_member" });
+  }
   const hasPassword = accounts.some(
     (account) => account.providerId === "credential" && account.password,
   );
-  if (current !== undefined && hasPassword) throw new InviteError({ reason: "already_member" });
+  if (current !== undefined && (hasPassword || initialOwner))
+    throw new InviteError({ reason: "already_member" });
   // Resending an invitation never demotes an owner who has not set a password yet.
   let role: InviteRole = current?.role === "owner" ? "owner" : input.role;
 
@@ -128,7 +137,10 @@ export const inviteMember = async (
     try {
       await context.adapter.create({
         model: "member",
+        // Concurrent first invites to different addresses must contend for one D1 primary key.
+        forceAllowId: initialOwner,
         data: {
+          ...(initialOwner ? { id: `initial-owner-${organization.id}` } : {}),
           organizationId: organization.id,
           userId: user.id,
           role,
@@ -146,7 +158,20 @@ export const inviteMember = async (
         model: "member",
         where: [{ field: "userId", value: user.id }],
       });
-      if (raced.length === 0) throw error;
+      if (raced.length === 0) {
+        if (
+          initialOwner &&
+          (await context.adapter.findOne({
+            model: "member",
+            where: [
+              { field: "organizationId", value: organization.id },
+              { field: "role", value: "owner" },
+            ],
+          }))
+        )
+          throw new InviteError({ reason: "already_member" });
+        throw error;
+      }
       if (raced.some((member) => member.organizationId !== organization.id)) {
         throw new InviteError({ reason: "in_other_organization" });
       }
@@ -155,7 +180,7 @@ export const inviteMember = async (
     if (created) {
       await deps.onMemberAdded?.({ userId: user.id, organizationId: organization.id });
     } else if (winner !== undefined) {
-      if (hasPassword) throw new InviteError({ reason: "already_member" });
+      if (hasPassword || initialOwner) throw new InviteError({ reason: "already_member" });
       role = winner.role === "owner" ? "owner" : input.role;
       await context.adapter.update({
         model: "member",
@@ -163,7 +188,7 @@ export const inviteMember = async (
         update: { role },
       });
     }
-  } else {
+  } else if (role !== current.role) {
     await context.adapter.update({
       model: "member",
       where: [{ field: "id", value: current.id }],

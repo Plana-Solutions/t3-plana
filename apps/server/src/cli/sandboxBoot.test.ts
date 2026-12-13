@@ -87,6 +87,21 @@ describe("runSandboxBoot", () => {
       }),
   );
 
+  it.effect("keeps the organization files mounted while t3 runs and unmounts them last", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeDeps();
+      const fiber = yield* Effect.forkChild(
+        runSandboxBoot({ ...BASE_CONFIG, filesCommand: "plana-sandbox-files" }, harness.deps),
+      );
+
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(harness.shutdown, undefined);
+      yield* Fiber.join(fiber);
+
+      expect(yield* Ref.get(harness.stopped)).toEqual(["t3", "litestream", "plana-sandbox-files"]);
+    }),
+  );
+
   it.effect("fails with backup_credentials_failed after bounded retries", () =>
     Effect.gen(function* () {
       const fetchAttempts = yield* Ref.make(0);

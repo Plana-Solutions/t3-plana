@@ -21,6 +21,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schema from "effect/Schema";
 
+import { signProjectFilesToken } from "./projectFiles.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
 import {
   buildServerAnswersProbeArgv,
@@ -153,12 +154,21 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
     }
 
     let backupInput: { readonly credentialsUrl: string; readonly token: string } | undefined;
+    let projectFilesInput: { readonly url: string; readonly token: string } | undefined;
     if (provisioning.backup !== undefined) {
       const credentialsUrl = yield* provisioning.backup.getCredentialsUrl;
       if (credentialsUrl !== undefined) {
         backupInput = {
           credentialsUrl,
           token: yield* signSandboxBackupToken(provisioning.backup.key, input.environmentId),
+        };
+        projectFilesInput = {
+          url: new URL(credentialsUrl).origin,
+          token: yield* signProjectFilesToken(provisioning.backup.key, {
+            environmentId: input.environmentId,
+            orgId: input.orgId,
+            userId: input.userId,
+          }),
         };
       } else {
         yield* Effect.logWarning("PlanaPolicyApi has no URL, so new sandboxes are not backed up");
@@ -181,6 +191,7 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
         relayUrl: provisioning.relayUrl,
         ...(provisioning.env === undefined ? {} : { extraEnv: provisioning.env }),
         ...(backupInput === undefined ? {} : { backup: backupInput }),
+        ...(projectFilesInput === undefined ? {} : { projectFiles: projectFilesInput }),
       }),
     );
   });
@@ -248,6 +259,21 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
         provideRuntime,
         Effect.catch(failedFor(environmentId, "link_failed")),
       );
+      // The first server had to answer before connect could persist the relay credential.
+      // Boot again with that credential so startup-only organization limits take effect.
+      if (
+        provisioning.env?.T3CODE_RELAY_POLICY === "1" &&
+        !provisioning.env.T3CODE_POLICY_URL?.trim()
+      ) {
+        yield* sandbox
+          .restartSandbox()
+          .pipe(
+            Effect.catchTags({ Conflict: () => Effect.void }),
+            Effect.andThen(client.waitUntilRunning(sandbox.sandboxId)),
+            provideRuntime,
+            Effect.catch(failedFor(environmentId, "restart_failed")),
+          );
+      }
       return { status: "starting" as const, environmentId };
     }),
 

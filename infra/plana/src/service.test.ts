@@ -1,3 +1,4 @@
+import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId, type AuditLogEntry, type StoredOrgPolicy } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
@@ -13,6 +14,7 @@ import { applyAiGatewayPolicy } from "./aiGateway.ts";
 import { PlanaTokenRejected } from "./auth/planaToken.ts";
 import type { OrgRole } from "./auth/roles.ts";
 import * as PolicyHttp from "./http.ts";
+import { signProjectFilesToken } from "./projectFiles.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
 import {
   PolicyControlPlane,
@@ -20,7 +22,7 @@ import {
   computePolicyEtag,
   layer as policyLayer,
 } from "./service.ts";
-import { applyPlanaReadOverlay } from "./worker.ts";
+import { applyPlanaReadOverlay, executorOverlayForOrg } from "./worker.ts";
 
 /** Thin in-memory `PolicyStorage` fake so tests exercise `service.ts` persistence/CAS/ETag logic directly. */
 const layerFakePolicyStorage = () => {
@@ -545,6 +547,191 @@ it.effect("returns 503 for /v1/sandbox-backup-credentials when backups are not c
   }),
 );
 
+const projectFilesTokenKey = Redacted.make("backup-hmac-secret");
+const projectFilesToken = signProjectFilesToken(projectFilesTokenKey, {
+  environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
+  orgId: "acme",
+  userId: "user_acme",
+});
+
+const makeProjectFilesClient = Effect.fn(function* (
+  resolveUserOrgRole?: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
+  {
+    uploaded,
+    resolve,
+  }: {
+    uploaded?: string[];
+    resolve?: NonNullable<PolicyHttp.PolicyHttpAuthConfig["projectFiles"]>["resolve"];
+  } = {},
+) {
+  const { layer } = makeTestLayer();
+  const { handler } = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      HttpRouter.toWebHandler(
+        PolicyHttp.layer({
+          verifyPlanaToken: makePlanaVerifier({
+            admin: { userId: "user_acme", orgId: "acme", orgRole: "admin" },
+            member: { userId: "user_acme", orgId: "acme", orgRole: "member" },
+          }),
+          resolveUserOrgRole,
+          projectFiles: {
+            tokenKey: projectFilesTokenKey,
+            upload: (_orgId, key) =>
+              Effect.sync(() => {
+                uploaded?.push(key);
+                return 201;
+              }),
+            ...(resolve ? { resolve } : {}),
+            buckets: new Map([
+              [
+                "acme",
+                Effect.succeed({
+                  endpoint: "https://acct.eu.r2.cloudflarestorage.com",
+                  bucketName: "plana-project-files",
+                  region: "auto" as const,
+                  accessKeyId: "r2-key-id",
+                  secretAccessKey: "r2-secret",
+                }),
+              ],
+            ]),
+          },
+        }).pipe(Layer.provide([layer, HttpServer.layerServices])),
+        { disableLogger: true },
+      ),
+    ),
+    ({ dispose }) => Effect.promise(dispose),
+  );
+  return (path: string, authorization?: string, uploadBytes?: number) =>
+    Effect.promise(() =>
+      handler(
+        new Request(`https://policy.plana.local${path}`, {
+          method: uploadBytes === undefined ? "GET" : "PUT",
+          headers: {
+            ...(authorization === undefined ? {} : { authorization }),
+            ...(uploadBytes === undefined ? {} : { "content-length": String(uploadBytes) }),
+          },
+        }),
+      ),
+    );
+});
+
+it.effect(
+  "restricts source uploads to current members and valid paths within their organization",
+  () =>
+    Effect.gen(function* () {
+      const uploaded: string[] = [];
+      let role: OrgRole | null = "owner";
+      const request = yield* makeProjectFilesClient(() => Effect.sync(() => role), { uploaded });
+      const put = (path: string, token = "admin", org = "acme", bytes = 0) =>
+        request(`/v1/orgs/${org}/files?path=${encodeURIComponent(path)}`, `Bearer ${token}`, bytes);
+      const path = "A\u030A/plan.pdf";
+      assert.equal((yield* put(path, "invalid")).status, 401);
+      assert.equal((yield* put(path, "admin", "other")).status, 403);
+      assert.equal((yield* put(path, "member", "other")).status, 403);
+      role = null;
+      assert.equal((yield* put(path)).status, 403);
+      role = "admin";
+      for (const invalid of ["../out", "a/.private", "a//b", "a\\b", "å".repeat(510)]) {
+        assert.equal((yield* put(invalid)).status, 400);
+      }
+      assert.equal((yield* put(path, "admin", "acme", 100_000_001)).status, 413);
+      assert.deepEqual(uploaded, []);
+      assert.equal((yield* put(path)).status, 201);
+      role = "member";
+      assert.equal((yield* put("employee.pdf", "member")).status, 201);
+      role = null;
+      assert.equal((yield* put("removed.pdf", "member")).status, 403);
+      assert.deepEqual(uploaded, ["orgs/acme/files/Å/plan.pdf", "orgs/acme/files/employee.pdf"]);
+    }),
+);
+
+it.effect("scopes /v1/project-files credentials to the token's org and project outputs", () =>
+  Effect.gen(function* () {
+    const get = yield* makeProjectFilesClient();
+    const grantOf = (response: Response) =>
+      Effect.promise(async () => {
+        const creds = (await response.json()) as Record<string, string>;
+        const jwt = atob(creds.Token!).slice("jwt/".length);
+        const claims = JSON.parse(
+          atob(jwt.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/")),
+        ) as { scope: string; paths: { prefixPaths: Array<string> } };
+        return { bucket: creds.Bucket, prefix: creds.Prefix, scope: claims.scope, claims };
+      });
+
+    const token = yield* projectFilesToken;
+    assert.equal((yield* get("/v1/project-files/r2-credentials")).status, 401);
+    assert.equal((yield* get("/v1/project-files/r2-credentials", "Bearer forged")).status, 401);
+
+    for (const [folder, scope] of [
+      ["files", "object-read-only"],
+      ["outputs", "object-read-write"],
+    ]) {
+      const grant = yield* grantOf(yield* get(`/v1/project-files/${folder}/r2-credentials`, token));
+      assert.equal(grant.scope, scope);
+      assert.deepEqual(grant.claims.paths.prefixPaths, [`orgs/acme/${folder}/`]);
+    }
+    const unmapped = yield* signProjectFilesToken(projectFilesTokenKey, {
+      environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
+      orgId: "unprovisioned",
+      userId: "user_acme",
+    });
+    assert.equal((yield* get("/v1/project-files/r2-credentials", unmapped)).status, 403);
+    const read = yield* get("/v1/project-files/r2-credentials", token);
+    assert.equal(read.status, 200);
+    assert.include(read.headers.get("cache-control") ?? "", "no-store");
+    const readGrant = yield* grantOf(read);
+    assert.equal(readGrant.bucket, "plana-project-files");
+    assert.equal(readGrant.prefix, "orgs/acme/projects/");
+    assert.equal(readGrant.scope, "object-read-only");
+    assert.deepEqual(readGrant.claims.paths.prefixPaths, ["orgs/acme/projects/"]);
+
+    const write = yield* get(
+      "/v1/project-files/helgafjall/outputs/r2-credentials",
+      `Bearer ${token}`,
+    );
+    assert.equal(write.status, 200);
+    const writeGrant = yield* grantOf(write);
+    assert.equal(writeGrant.prefix, "orgs/acme/projects/helgafjall/outputs/");
+    assert.equal(writeGrant.scope, "object-read-write");
+
+    assert.equal(
+      (yield* get("/v1/project-files/Not_A_Slug/outputs/r2-credentials", token)).status,
+      400,
+    );
+  }),
+);
+
+it.effect("denies /v1/project-files credentials once the sandbox owner leaves the org", () =>
+  Effect.gen(function* () {
+    const members = new Set(["user_acme:acme"]);
+    const lookups: Array<string> = [];
+    const get = yield* makeProjectFilesClient(({ userId, orgId }) =>
+      Effect.sync(() => {
+        lookups.push(`${userId}:${orgId}`);
+        return members.has(`${userId}:${orgId}`) ? "member" : null;
+      }),
+    );
+    const token = yield* projectFilesToken;
+    const paths = [
+      "/v1/project-files/r2-credentials",
+      "/v1/project-files/files/r2-credentials",
+      "/v1/project-files/outputs/r2-credentials",
+      "/v1/project-files/helgafjall/outputs/r2-credentials",
+    ];
+
+    for (const path of paths) {
+      assert.equal((yield* get(path, token)).status, 200);
+    }
+    members.delete("user_acme:acme");
+    for (const path of paths) {
+      const denied = yield* get(path, token);
+      assert.equal(denied.status, 403);
+      assert.equal(yield* Effect.promise(() => denied.text()), "not a member of this organization");
+    }
+    assert.deepEqual(lookups, Array(paths.length * 2).fill("user_acme:acme"));
+  }),
+);
+
 it.effect(
   "overlays AI Gateway pins only for read callers without leaking tokens to org admins",
   () =>
@@ -672,9 +859,10 @@ it.effect(
 
 it("applyPlanaReadOverlay injects the shared plana theme and locked Executor MCP", () => {
   const overlaid = applyPlanaReadOverlay(STARTING_ORG_POLICY, {
-    executor: { url: "https://executor.example/mcp", token: "exec-secret" },
+    executor: { url: "https://executor.example/mcp?connection=acme" },
   });
   assert.isTrue((overlaid.themes ?? []).some((theme) => theme.id === "plana"));
+  assert.deepEqual(overlaid.settings?.mcpGatewayEnabled, { value: true, locked: true });
   assert.deepEqual(overlaid.settings?.["mcpAppPages.server"], {
     value: "executor",
     locked: true,
@@ -684,13 +872,128 @@ it("applyPlanaReadOverlay injects the shared plana theme and locked Executor MCP
       enabled: true,
       transport: {
         type: "http",
-        url: "https://executor.example/mcp",
-        headers: [{ name: "Authorization", value: "Bearer exec-secret", sensitive: true }],
+        url: "https://executor.example/mcp?connection=acme",
+        headers: [],
         alwaysLoad: true,
       },
     },
     locked: true,
   });
+});
+
+it("locks Executor without overriding the organization’s app visibility policy", () => {
+  for (const locked of [true, false]) {
+    const policy = applyPlanaReadOverlay(
+      {
+        ...STARTING_ORG_POLICY,
+        settings: {
+          mcpServers: { value: {}, locked },
+          mcpAppPages: { value: { server: "", hidden: ["notes"] }, locked },
+        },
+      },
+      { executor: { url: "https://executor.example/mcp" } },
+    );
+    assert.isUndefined(orgPolicyProblem(policy));
+    const settings = policy.settings!;
+    if (locked) {
+      assert.deepEqual(settings.mcpAppPages?.value, { server: "executor", hidden: ["notes"] });
+      assert.property(settings.mcpServers?.value, "executor");
+    } else {
+      assert.deepEqual(settings["mcpAppPages.hidden"], { value: ["notes"], locked: false });
+      assert.isTrue(settings["mcpServers.executor"]?.locked);
+    }
+  }
+});
+
+it.effect("each organization's sandboxes get only their own scoped Executor connection", () =>
+  Effect.gen(function* () {
+    const { layer } = makeTestLayer();
+    const policySigningKey = Redacted.make("policy-hmac-signing-key");
+    const members = new Set(["user_acme", "user_beta", "user_gamma"]);
+    const connections = {
+      acme: "acme-id",
+      beta: "beta-id",
+    };
+    const auth: PolicyHttp.PolicyHttpAuthConfig = {
+      verifyPlanaToken: makePlanaVerifier({}),
+      policySigningKey,
+      readToken: Redacted.make("read-secret"),
+      resolveUserOrgRole: ({ userId }) => Effect.succeed(members.has(userId) ? "member" : null),
+      overlayReadPolicy: ({ orgId, document, orgScoped }) =>
+        Effect.sync(() => {
+          const executor = executorOverlayForOrg({
+            orgId,
+            orgScoped,
+            url: "https://executor.example/mcp",
+            connections,
+          });
+          return applyPlanaReadOverlay(document, executor === undefined ? {} : { executor });
+        }),
+    };
+    const { handler } = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          PolicyHttp.layer(auth).pipe(Layer.provide([layer, HttpServer.layerServices])),
+          { disableLogger: true },
+        ),
+      ),
+      ({ dispose }) => Effect.promise(dispose),
+    );
+    const read = (orgId: string, token: string) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`https://policy.plana.local/v1/orgs/${orgId}/policy`, {
+            headers: { authorization: `Bearer ${token}` },
+          }),
+        ),
+      );
+    const connectionUrl = (raw: unknown) =>
+      (raw as { settings?: Record<string, { value?: { transport?: { url: string } } }> })
+        .settings?.["mcpServers.executor"]?.value?.transport?.url;
+    const sandboxToken = (orgId: string) =>
+      signPolicyReadToken(policySigningKey, { orgId, userId: `user_${orgId}` });
+
+    const acmeToken = yield* sandboxToken("acme");
+    const acme = yield* read("acme", acmeToken);
+    assert.equal(acme.status, 200);
+    assert.equal(
+      connectionUrl(yield* Effect.promise(() => acme.json())),
+      "https://executor.example/mcp?connection=acme-id",
+    );
+
+    const beta = yield* read("beta", yield* sandboxToken("beta"));
+    assert.equal(
+      connectionUrl(yield* Effect.promise(() => beta.json())),
+      "https://executor.example/mcp?connection=beta-id",
+    );
+
+    members.delete("user_acme");
+    assert.equal((yield* read("acme", acmeToken)).status, 403);
+
+    const gamma = yield* read("gamma", yield* sandboxToken("gamma"));
+    assert.equal(gamma.status, 200);
+    const gammaBody = yield* Effect.promise(() => gamma.text());
+    assert.notInclude(gammaBody, "mcpServers.executor");
+
+    assert.equal((yield* read("acme", yield* sandboxToken("beta"))).status, 403);
+
+    // The legacy static read token reads every organization, so it gets no organization's credentials.
+    const legacy = yield* read("acme", "read-secret");
+    assert.equal(legacy.status, 200);
+    assert.notInclude(yield* Effect.promise(() => legacy.text()), "mcpServers.executor");
+  }),
+);
+
+it("executorOverlayForOrg never answers from another key or without a bot", () => {
+  const connections = { acme: "acme-id" };
+  const base = { url: "https://executor.example/mcp", orgScoped: true, connections } as const;
+  assert.deepEqual(executorOverlayForOrg({ ...base, orgId: "acme" }), {
+    url: "https://executor.example/mcp?connection=acme-id",
+  });
+  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "beta" }));
+  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "constructor" }));
+  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "acme", orgScoped: false }));
+  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "acme", connections: undefined }));
 });
 
 it.effect("static read token reads any org; org tokens are scoped to their org", () =>
@@ -777,5 +1080,51 @@ it.effect("lists a user's organizations only for the relay's internal token", ()
     assert.deepEqual(yield* Effect.promise(() => none.json()), { organizationIds: [] });
     assert.equal((yield* get("user_acme")).status, 401);
     assert.equal((yield* get("user_acme", "acme-admin-jwt")).status, 401);
+  }),
+);
+
+it.effect("only resolves a private file parent after verifying current membership", () =>
+  Effect.gen(function* () {
+    const token = yield* signProjectFilesToken(projectFilesTokenKey, {
+      environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
+      orgId: "new-org",
+      userId: "user_new",
+    });
+    const requests: string[] = [];
+    const resolve = (orgId: string) =>
+      Effect.sync(() => {
+        requests.push(orgId);
+        return {
+          bucketName: "single-company",
+          endpoint: "https://acct.eu.r2.cloudflarestorage.com",
+          region: "auto" as const,
+          accessKeyId: "restricted",
+          secretAccessKey: "private-parent",
+        };
+      });
+    const path = "/v1/project-files/outputs/r2-credentials";
+    const missing = yield* makeProjectFilesClient(undefined, { resolve });
+    assert.equal((yield* missing(path, token)).status, 403);
+    let member = false;
+    const get = yield* makeProjectFilesClient(
+      ({ orgId, userId }) =>
+        Effect.succeed(member && orgId === "new-org" && userId === "user_new" ? "member" : null),
+      { resolve },
+    );
+    assert.equal((yield* get(path, token)).status, 403);
+    assert.deepEqual(requests, []);
+    member = true;
+    const outage = yield* makeProjectFilesClient(() => Effect.succeed("member"), {
+      resolve: () => Effect.fail("unavailable" as const),
+    });
+    assert.equal((yield* outage(path, token)).status, 503);
+    const grant = yield* get(path, token);
+    assert.equal(grant.status, 200);
+    const data = yield* Effect.promise(() => grant.text());
+    assert.include(data, "orgs/new-org/outputs/");
+    assert.notInclude(data, "private-parent");
+    member = false;
+    assert.equal((yield* get(path, token)).status, 403);
+    assert.deepEqual(requests, ["new-org"]);
   }),
 );

@@ -132,6 +132,7 @@ import {
   retryAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+import { initialCaseLink } from "../../plana/projectSidebarState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   countPreparingComposerImages,
@@ -601,6 +602,19 @@ export function useComposerSend(input: ComposerSendInput) {
           environmentContexts: draftAfterHold.environmentContexts,
         };
       }
+    }
+    if (
+      sendCtx?.environmentContexts.some(
+        (record) => record.kind === "mcp-app-resource" && record.environmentId !== environmentId,
+      )
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Remove the attached app resource or switch back to its environment.")),
+        }),
+      );
+      return;
     }
     const startDraftAttachmentUploads = (
       attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
@@ -1606,6 +1620,11 @@ export function useComposerSend(input: ComposerSendInput) {
               ...(isLocalDraftThread
                 ? {
                     createThread: {
+                      ...initialCaseLink(
+                        appAtomRegistry,
+                        scopeThreadRef(environmentId, threadIdForSend),
+                        activeProject.id,
+                      ),
                       projectId: activeProject.id,
                       title,
                       modelSelection: threadCreateModelSelection,

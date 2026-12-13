@@ -6,6 +6,7 @@ ARG CLOUDFLARED_URL
 ARG CLOUDFLARED_SHA256
 ARG CLOUDFLARED_PATH
 ARG T3_STATE_ROOT
+ARG R2_MOUNT_INSTALL
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl file git jq less procps \
     python3 ripgrep sudo tmux tzdata unzip wget xz-utils zip \
@@ -19,6 +20,12 @@ RUN curl -fsSL https://github.com/benbjohnson/litestream/releases/download/v0.5.
   && echo "35d6df14ea5462e442a56f819318a6fd305ae7d9f8a5d9b71b27662124c2ec87  /tmp/litestream.tgz" | sha256sum -c - \
   && tar -xzf /tmp/litestream.tgz -C /usr/local/bin litestream \
   && rm /tmp/litestream.tgz
+# The organization's R2 files are mounted by `plana-sandbox-files`, which `t3 sandbox-boot`
+# supervises. `R2_MOUNT_INSTALL` is Alchemy's install of the FUSE mount client it needs.
+RUN eval "$R2_MOUNT_INSTALL"
+COPY sandbox-files /usr/local/lib/plana/sandbox-files
+RUN ln -s /usr/local/lib/plana/sandbox-files/sandboxFiles.main.mjs /usr/local/bin/plana-sandbox-files \
+  && chmod +x /usr/local/lib/plana/sandbox-files/sandboxFiles.main.mjs
 COPY t3.tgz /tmp/t3.tgz
 # Pinned, so an image rebuild never moves a provider CLI; bump these on purpose.
 RUN npm install -g /tmp/t3.tgz @anthropic-ai/claude-code@2.1.332 @openai/codex@0.174.0 \

@@ -37,7 +37,7 @@ const importHmacKey = (secret: string, usages: ReadonlyArray<KeyUsage>) =>
     ),
   );
 
-const hmacSign = (key: string, data: string) =>
+export const hmacSign = (key: string, data: string) =>
   importHmacKey(key, ["sign"]).pipe(
     Effect.flatMap((cryptoKey) =>
       Effect.promise(() => crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(data))),
@@ -45,7 +45,7 @@ const hmacSign = (key: string, data: string) =>
     Effect.map((buf) => new Uint8Array(buf)),
   );
 
-const hmacVerify = (key: string, signature: Uint8Array, data: string) =>
+export const hmacVerify = (key: string, signature: Uint8Array, data: string) =>
   importHmacKey(key, ["verify"]).pipe(
     Effect.flatMap((cryptoKey) =>
       Effect.promise(() =>
@@ -87,39 +87,36 @@ export const verifySandboxBackupToken = Effect.fn("SandboxBackup.verifyToken")(f
  * R2 temporary credentials signed locally with the parent key, limited to `prefix`.
  * https://developers.cloudflare.com/r2/api/s3/temporary-credentials/
  */
-export const mintSandboxBackupCredentials = Effect.fn("SandboxBackup.mintPrefixCredentials")(
-  function* (
-    parent: Cloudflare.R2.S3CredentialsValue,
-    prefix: string,
-    now: number,
-  ): Effect.fn.Return<SandboxBackupCredentials> {
-    const host = new URL(parent.endpoint).hostname;
-    const iat = Math.floor(now / 1000);
-    const claims = {
-      bucket: parent.bucketName,
-      scope: "object-read-write",
-      paths: { prefixPaths: [prefix], objectPaths: [] },
-      sub: host.split(".")[0],
-      iss: parent.accessKeyId,
-      aud: host,
-      iat,
-      exp: iat + CREDENTIALS_TTL_SECONDS,
-    };
-    const unsigned = `${Base64Url.encode(encodeJson({ alg: "HS256", typ: "JWT" }))}.${Base64Url.encode(encodeJson(claims))}`;
-    const signature = yield* hmacSign(parent.secretAccessKey, unsigned);
-    const jwt = `${unsigned}.${Base64Url.encode(signature)}`;
-    const digest = yield* Effect.promise(() =>
-      crypto.subtle.digest("SHA-256", encoder.encode(jwt)),
-    );
-    const secretHex = Hex.encode(new Uint8Array(digest));
-    return {
-      AccessKeyId: parent.accessKeyId,
-      SecretAccessKey: secretHex,
-      Token: Base64.encode(`jwt/${jwt}`),
-      Expiration: DateTime.formatIso(DateTime.makeUnsafe((iat + CREDENTIALS_TTL_SECONDS) * 1000)),
-      Bucket: parent.bucketName,
-      Endpoint: parent.endpoint,
-      Prefix: prefix,
-    };
-  },
-);
+export const mintR2PrefixCredentials = Effect.fn("SandboxBackup.mintPrefixCredentials")(function* (
+  parent: Cloudflare.R2.S3CredentialsValue,
+  prefix: string,
+  scope: "object-read-only" | "object-read-write",
+  now: number,
+): Effect.fn.Return<SandboxBackupCredentials> {
+  const host = new URL(parent.endpoint).hostname;
+  const iat = Math.floor(now / 1000);
+  const claims = {
+    bucket: parent.bucketName,
+    scope,
+    paths: { prefixPaths: [prefix], objectPaths: [] },
+    sub: host.split(".")[0],
+    iss: parent.accessKeyId,
+    aud: host,
+    iat,
+    exp: iat + CREDENTIALS_TTL_SECONDS,
+  };
+  const unsigned = `${Base64Url.encode(encodeJson({ alg: "HS256", typ: "JWT" }))}.${Base64Url.encode(encodeJson(claims))}`;
+  const signature = yield* hmacSign(parent.secretAccessKey, unsigned);
+  const jwt = `${unsigned}.${Base64Url.encode(signature)}`;
+  const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", encoder.encode(jwt)));
+  const secretHex = Hex.encode(new Uint8Array(digest));
+  return {
+    AccessKeyId: parent.accessKeyId,
+    SecretAccessKey: secretHex,
+    Token: Base64.encode(`jwt/${jwt}`),
+    Expiration: DateTime.formatIso(DateTime.makeUnsafe((iat + CREDENTIALS_TTL_SECONDS) * 1000)),
+    Bucket: parent.bucketName,
+    Endpoint: parent.endpoint,
+    Prefix: prefix,
+  };
+});

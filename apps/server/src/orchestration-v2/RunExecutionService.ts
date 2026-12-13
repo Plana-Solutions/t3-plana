@@ -2296,6 +2296,7 @@ export const layer: Layer.Layer<
         const appContext = yield* McpAppModelContext.forProvider(
           mcpAppModelContext,
           input.run.threadId,
+          input.appThread.issues,
         );
         const turnInput = {
           appThread: input.appThread,

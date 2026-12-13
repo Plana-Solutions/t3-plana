@@ -10,6 +10,7 @@ import {
   SandboxBootPhase,
   type SandboxBootFailureReason,
 } from "@t3tools/contracts/sandbox";
+import { reserveOutputs, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Cause from "effect/Cause";
@@ -54,6 +55,8 @@ export interface SandboxBootConfig {
   readonly serverPort: number;
   readonly backupToken: string | undefined;
   readonly backupCredentialsUrl: string | undefined;
+  /** Mounts the organization's files for the life of the boot; restarted if it exits. */
+  readonly filesCommand?: string | undefined;
 }
 
 export interface SandboxBootDeps {
@@ -262,6 +265,25 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
       let currentServer:
         | { readonly stop: Effect.Effect<void>; readonly exited: Effect.Effect<number> }
         | undefined;
+
+      // Registered first, so it stops last: the mounts outlive t3 and its final file sync.
+      if (config.filesCommand !== undefined) {
+        const startFiles = deps.startLongLived({ command: config.filesCommand, args: [] });
+        let currentFiles = yield* startFiles;
+        yield* Effect.addFinalizer(() =>
+          Effect.suspend(() => currentFiles.stop.pipe(Effect.ignore)),
+        );
+        yield* Effect.gen(function* () {
+          for (;;) {
+            const exitCode = yield* currentFiles.exited;
+            if (shuttingDown) break;
+            yield* Effect.logWarning("Organization files mounts exited; restarting.", { exitCode });
+            yield* Effect.sleep("5 seconds");
+            if (shuttingDown) break;
+            currentFiles = yield* startFiles;
+          }
+        }).pipe(Effect.ignoreCause, Effect.forkScoped);
+      }
 
       const startBackupLoops = Effect.fn("SandboxBoot.startBackupLoops")(function* (
         target: SandboxBackupTarget,
@@ -520,6 +542,9 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
     startLongLived: ({ command, args, env }) =>
       Effect.sync(() => {
         const exitedDeferred = Deferred.makeUnsafe<number>();
+        // Alchemy serializes three uninterruptible mount acquisitions (30s readiness each)
+        // and their unmount retries. During renewal both output writers also need to drain.
+        const stopTimeout = command === "plana-sandbox-files" ? "5 minutes" : "10 seconds";
         const child = NodeChildProcess.spawn(command, [...args], {
           env: env ? { ...process.env, ...env } : process.env,
           stdio: "inherit",
@@ -536,7 +561,7 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
             if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null)
               return;
             child.kill("SIGTERM");
-            const graceful = yield* exited.pipe(Effect.timeoutOption("10 seconds"));
+            const graceful = yield* exited.pipe(Effect.timeoutOption(stopTimeout));
             if (Option.isNone(graceful)) {
               child.kill("SIGKILL");
               yield* exited;
@@ -566,7 +591,16 @@ export async function runSandboxBootCli(args: ReadonlyArray<string>): Promise<vo
     serverPort: Number.isInteger(port) && port > 0 ? port : 3773,
     backupToken: process.env.PLANA_BACKUP_TOKEN,
     backupCredentialsUrl: process.env.PLANA_BACKUP_CREDENTIALS_URL,
+    filesCommand:
+      process.env.PLANA_PROJECT_FILES_URL?.trim() && process.env.PLANA_PROJECT_FILES_TOKEN?.trim()
+        ? "plana-sandbox-files"
+        : undefined,
   };
+  if (config.filesCommand) {
+    await Effect.runPromise(
+      reserveOutputs(SANDBOX_OUTPUTS_PATH).pipe(Effect.provide(NodeServices.layer)),
+    );
+  }
   await Effect.runPromise(
     HttpClient.HttpClient.pipe(
       Effect.flatMap((httpClient) => runSandboxBoot(config, makeLiveDeps(httpClient))),

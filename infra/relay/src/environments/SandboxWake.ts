@@ -332,6 +332,7 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     linkGrant: string,
   ) {
     const started = Deferred.makeUnsafe<SandboxUnlinkedEnsureResult>();
+    readyCache = undefined;
     inflightUnlinked = started;
     const release = Effect.sync(() => {
       if (inflightUnlinked === started) inflightUnlinked = undefined;
@@ -373,10 +374,15 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     return started;
   }, Effect.uninterruptible);
 
-  const awaitReady = Effect.fnUntraced(function* (
-    target: SandboxWakeTarget,
-    wait: Duration.Duration,
-  ) {
+  const waitForServer = Effect.fnUntraced(function* (target: SandboxWakeTarget) {
+    // The link becomes visible before the policy restart finishes. The old server
+    // can still answer probes during that window.
+    if (inflightUnlinked !== undefined) {
+      const result = yield* Deferred.await(inflightUnlinked);
+      if (result.status === "failed" || result.status === "unavailable") {
+        return failed("wake_failed");
+      }
+    }
     if (
       readyCache !== undefined &&
       readyCache.httpBaseUrl === target.httpBaseUrl &&
@@ -385,11 +391,14 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
       return READY;
     }
     const wakeResult = inflight ?? (yield* startWake(target));
-    return yield* Deferred.await(wakeResult).pipe(
+    return yield* Deferred.await(wakeResult);
+  });
+
+  const awaitReady = (target: SandboxWakeTarget, wait: Duration.Duration) =>
+    waitForServer(target).pipe(
       Effect.timeoutOption(wait),
       Effect.map(Option.getOrElse(() => STARTING)),
     );
-  });
 
   const ensureUnlinked = Effect.fnUntraced(function* (
     userId: string,

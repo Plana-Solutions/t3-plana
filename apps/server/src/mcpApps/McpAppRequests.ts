@@ -137,14 +137,20 @@ const make = Effect.gen(function* () {
   });
 
   /** The bound MCP operations of either target; a page's refuses hidden apps and other apps. */
-  const resolve = (target: McpAppTarget) =>
+  const resolve = (
+    target: McpAppTarget,
+  ): Effect.Effect<McpAppPages.McpAppSource, McpAppRequestError> =>
     isMcpAppPageTarget(target) ? pages.source(target.pageTool) : resolveThread(target);
 
   const findTool = (source: McpAppPages.McpAppSource, name: string) =>
     source.listTools.pipe(Effect.map((tools) => tools.find((tool) => tool.name === name)));
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
-    const tool = yield* findTool(yield* resolve(input), input.name);
+    const source = yield* resolve(input);
+    const tool = yield* findTool(source, input.name);
+    if (tool === undefined && source.gatewayCallable?.(input.name) === true) {
+      return { callable: true, readOnly: false } satisfies McpAppToolInfo;
+    }
     const title = tool === undefined ? undefined : toolTitle(tool);
     return {
       callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
@@ -156,15 +162,20 @@ const make = Effect.gen(function* () {
 
   const callTool = Effect.fn("McpAppRequests.callTool")(function* (input: McpAppCallToolInput) {
     const source = yield* resolve(input);
-    // Enforce hidden-tool restrictions server-side; client checks cannot enforce the spec.
-    const tool = yield* findTool(source, input.name);
-    if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
+    const guarded = "readOnlyName" in input;
+    const name = guarded ? input.readOnlyName : input.name;
+    const tool = yield* findTool(source, name);
+    const allowed =
+      tool !== undefined
+        ? mcpAppToolCallableByApp(tool._meta) && (!guarded || readOnlyHint(tool))
+        : !guarded && source.gatewayCallable?.(name) === true;
+    if (!allowed) {
       return yield* fail(
         isMcpAppPageTarget(input) ? undefined : input.threadId,
         "tool-not-callable",
       );
     }
-    return yield* source.callTool(input.name, input.arguments);
+    return yield* source.callTool(name, input.arguments);
   });
 
   const readResource = Effect.fn("McpAppRequests.readResource")(function* (

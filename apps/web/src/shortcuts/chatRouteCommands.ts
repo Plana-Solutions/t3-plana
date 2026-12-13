@@ -1,4 +1,8 @@
-import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
@@ -21,6 +25,7 @@ import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { planaChatEnvironment } from "../plana/projectSidebarState";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
@@ -113,7 +118,18 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     event.stopPropagation();
   };
 
+  const startPlanaChat = (event: KeyboardEvent) => {
+    const environmentId = appAtomRegistry.get(planaChatEnvironment);
+    if (!environmentId) return false;
+    claim(event);
+    if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      void scratch.startScratchThread(environmentId);
+    }
+    return true;
+  };
+
   const startNewLocal: CommandHandler = (event) => {
+    if (startPlanaChat(event)) return;
     claim(event);
     // With no current or open project, such as when every project is archived, pick one.
     void startNewThreadFromContext(readThreadContext()).then((started) => {
@@ -140,6 +156,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     {
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
+        if (startPlanaChat(event)) return;
         const { activeThread, activeDraftThread } = readThreadContext();
         const environmentId = scratch.scratchEnvironmentId(
           activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
@@ -149,6 +166,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
+        if (startPlanaChat(event)) return;
         const groups = readProjectGroups();
         if (
           !shouldCreateNewThreadInCurrentProject(

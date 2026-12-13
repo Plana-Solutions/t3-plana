@@ -265,6 +265,7 @@ interface MessagesTimelineProps {
   syncing?: boolean;
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
+  compactActivity?: boolean;
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
   providerStartingLabel?: string | null;
   providerStarting?: NonNullable<ThreadRunSummary["providerStarting"]> | null;
@@ -402,6 +403,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   syncing = false,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
+  compactActivity = false,
   providerStartingLabel = null,
   providerStarting = null,
   worktreeSetup = null,
@@ -735,6 +737,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedRunIds: visibleExpandedRunIds,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
+    compactActivity,
     isWorking,
     runlessWorkActive,
     activeTurnStartedAt,
@@ -1383,11 +1386,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     backgroundWorktreeSetup,
     awaitingUser: awaitingUser !== null,
     isPreparingWorktree,
-    providerStartingLabel,
-    providerStarting,
+    compactActivity,
+    providerStartingLabel: compactActivity ? null : providerStartingLabel,
+    providerStarting: compactActivity ? null : providerStarting,
     latestRunId: latestRun?.runId ?? null,
     liveAnswerPreview:
-      isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
+      isWorking && !compactActivity && toolCallVisibility === "zen"
+        ? liveAnswerPreview(timelineEntries)
+        : null,
   };
   // Mounted in both the empty and filled timeline so a thread's first turn
   // starts from a baseline instead of a fresh, silent region.

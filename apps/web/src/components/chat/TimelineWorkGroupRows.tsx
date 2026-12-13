@@ -20,7 +20,7 @@ import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { Minimize2Icon, XIcon } from "lucide-react";
+import { ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -442,6 +442,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   const {
     isCompacting,
     isPreparingWorktree,
+    compactActivity,
     liveAnswerPreview,
     providerStartingLabel,
     providerStarting,
@@ -481,6 +482,12 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
     >
       {activity}
+      {compactActivity ? (
+        <ChevronRightIcon
+          aria-hidden
+          className="ml-1 size-3.5 text-muted-foreground group-aria-expanded/live-work:rotate-90"
+        />
+      ) : null}
     </button>
   );
 }
@@ -612,6 +619,7 @@ export function LiveWorkEntryTimelineRow({
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const { compactActivity } = use(TimelineRowActivityCtx);
   const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
@@ -629,6 +637,19 @@ export function LiveWorkEntryTimelineRow({
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
+  if (compactActivity && !failed && row.active) {
+    return (
+      <ThinkingTimelineRow
+        row={{
+          kind: "thinking",
+          id: row.id,
+          createdAt: row.createdAt,
+          groupId: row.groupId,
+          expanded: row.expanded,
+        }}
+      />
+    );
+  }
   const thoughtLine =
     row.thought && !row.expanded
       ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))

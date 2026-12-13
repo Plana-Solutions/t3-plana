@@ -1,6 +1,7 @@
 import { EnvironmentId, type McpAppPagesApp, type McpAppPagesState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfirmation";
 import { frameKey, keepAliveKeys, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
 import { formatAppHeading, formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
@@ -263,5 +264,53 @@ describe("app page labels", () => {
     expect(formatAppPageTitle(undefined, "notes.show_note")).toBe("Show note");
     expect(formatAppHeading("mcp-apps-inbox")).toBe("Inbox");
     expect(formatAppHeading("property-notes")).toBe("Property notes");
+  });
+});
+
+describe("Plana page write confirmation", () => {
+  it("requires the whole Executor connection and page source to be managed", () => {
+    const settings = {
+      mcpAppPages: { server: "executor" },
+      mcpServers: { executor: { enabled: true } },
+    };
+    const policy = { lockedSettings: ["mcpAppPages.server", "mcpServers.executor"] };
+    expect(isManagedExecutor(settings, policy)).toBe(true);
+    expect(isManagedExecutor(null, policy)).toBe(false);
+    expect(isManagedExecutor(settings, undefined)).toBe(false);
+    expect(isManagedExecutor({ ...settings, mcpAppPages: { server: "other" } }, policy)).toBe(
+      false,
+    );
+    expect(
+      isManagedExecutor(settings, {
+        lockedSettings: ["mcpAppPages.server", "mcpServers.executor.transport.url"],
+      }),
+    ).toBe(false);
+  });
+
+  it("limits the exception to ordinary actions in the same property app", () => {
+    for (const name of [
+      "cases.create",
+      "cases.update",
+      "cases.comment",
+      "properties.create",
+      "properties.update",
+      "files.presign",
+      "favorite_file",
+      "save_property_profile",
+      "save_project_plan",
+    ]) {
+      expect(isOrdinaryPropertyAction("property", `property.${name}`, {})).toBe(true);
+    }
+    for (const name of [
+      "other.cases.create",
+      "property.cases.setState",
+      "property.cases.delete",
+      "property.unknown",
+    ]) {
+      expect(isOrdinaryPropertyAction("property", name, {})).toBe(false);
+    }
+    expect(
+      isOrdinaryPropertyAction("property", "property.properties.update", { archived: true }),
+    ).toBe(false);
   });
 });

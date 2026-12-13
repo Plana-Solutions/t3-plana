@@ -11,10 +11,11 @@ import { inviteMember, isInviteError, type InviteContext, type InviteDeps } from
 const email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/));
 const CustomerRequest = Schema.Struct({
   stage: Stage,
-  action: Schema.optional(Schema.Literals(["start", "resume", "verify", "status"])),
+  action: Schema.optional(Schema.Literals(["start", "resume", "verify", "consent", "status"])),
   slug: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)),
   name: Schema.String.check(Schema.isNonEmpty()),
   organizationId: Schema.optional(Schema.NonEmptyString),
+  consentCallback: Schema.optional(Schema.NonEmptyString),
   apply: Schema.Boolean,
   invitation: Schema.optional(
     Schema.Struct({
@@ -44,6 +45,7 @@ export interface SetupConfig {
   readonly provisioning: (
     orgId: string,
     action: NonNullable<CustomerInput["action"]>,
+    consentCallback?: string,
   ) => Promise<Progress | null>;
   readonly files: (orgId: string) => boolean;
   readonly executor: (orgId: string) => boolean;
@@ -70,7 +72,9 @@ const provisionCustomer = async (
   }
   if (
     (invite && input.action) ||
-    (input.action && input.action !== "start" && !input.organizationId)
+    (input.action && input.action !== "start" && !input.organizationId) ||
+    (input.consentCallback !== undefined && input.action !== "consent") ||
+    (input.action === "consent" && input.apply && !input.consentCallback)
   ) {
     throw new APIError("CONFLICT", {
       message: "Pin the organization and perform one action at a time",
@@ -134,7 +138,9 @@ const provisionCustomer = async (
       });
     }
   }
-  const progress = organizationId ? await setup.provisioning(organizationId, action) : null;
+  const progress = organizationId
+    ? await setup.provisioning(organizationId, action, input.consentCallback)
+    : null;
   if (action !== "status" && !progress)
     throw new APIError("CONFLICT", {
       message: "Provisioning unavailable. Check status and stage configuration.",

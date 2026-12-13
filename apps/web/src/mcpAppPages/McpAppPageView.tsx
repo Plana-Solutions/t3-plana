@@ -58,6 +58,9 @@ import { enterPlanaPage, caseResultForPage, projectFilesRead } from "../plana/pr
 import { FolderImport } from "../plana/FolderImport";
 import { findPropertyApp } from "../plana/projectSidebar.logic";
 import { STARTING_LOOK } from "../plana/startingLook";
+import { findPropertyApp } from "../plana/projectSidebar.logic";
+import { useManagedPolicy } from "../state/managedPolicy";
+import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfirmation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
@@ -183,12 +186,14 @@ function PooledPage({
   entry,
   actions,
   active,
+  managedPropertyAppId,
   state,
   hidden,
 }: {
   readonly entry: PooledPageFrame;
   readonly actions: HTMLDivElement | null;
   readonly active: boolean;
+  readonly managedPropertyAppId: string | undefined;
   readonly state: McpAppPagesState | null;
   readonly hidden: ReadonlyArray<string>;
 }) {
@@ -221,6 +226,11 @@ function PooledPage({
   }, [active]);
 
   const handlers: McpAppFrameHandlers = {
+    skipToolConfirmation: (name, args) =>
+      active &&
+      entry.document.server === "executor" &&
+      appId === managedPropertyAppId &&
+      isOrdinaryPropertyAction(appId, name, args),
     sendMessage: async (text, stillCurrent) => {
       if (pendingAnswerRef.current) {
         throw new McpAppHostRefusal({ message: "Another message is waiting for approval." });
@@ -420,6 +430,15 @@ export function McpAppPageView({
     }),
   );
   const state = pagesQuery.data;
+  const policy = useManagedPolicy(environmentId);
+  const managedPropertyAppId =
+    hosted &&
+    canOperate &&
+    state?._tag === "ready" &&
+    state.server === "executor" &&
+    isManagedExecutor(settings, policy)
+      ? findPropertyApp(state.apps)?.id
+      : undefined;
   const connection = settings === null ? null : mcpAppPagesConnectionKey(settings);
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const found = findPage(state, pageTool);
@@ -458,15 +477,14 @@ export function McpAppPageView({
       : mcpAppPages.idleOpenResultAtom,
   );
   const outcome = openResult._tag === "Success" ? openResult.value : null;
-  const displayActive = outcome?._tag === "Ready" ? outcome.frame : active;
+  const displayActive = outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined;
   const visiblePool = nextFramePool(
     pool,
     displayActive,
     keepAliveKeys({ environmentId, connection, state, hidden, pool }),
   );
   const failureMessage = outcome?._tag === "Failed" ? outcome.message : null;
-  const pageResult = (outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined)
-    ?.toolCall.result;
+  const pageResult = displayActive?.toolCall.result;
   const caseResult = appHidden
     ? null
     : caseResultForPage(environmentId, pageTool, sidebarArguments);
@@ -597,6 +615,7 @@ export function McpAppPageView({
                 }
                 entry={entry}
                 active={visible}
+                managedPropertyAppId={managedPropertyAppId}
                 state={state}
                 hidden={hidden}
               />

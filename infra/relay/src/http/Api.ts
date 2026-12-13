@@ -180,8 +180,6 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
-/** A first ensure creates the sandbox: the wake Worker call may take its full 60 s. */
-const RELAY_SANDBOX_ENSURE_DEADLINE_MS = 65_000;
 export const isSandboxEnsurePath = (url: string) => {
   try {
     return /^\/v1\/sandbox\/ensure\/?$/i.test(new URL(url, "http://relay").pathname);
@@ -273,7 +271,7 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
           isHook
             ? RELAY_HOOK_REQUEST_DEADLINE_MS
             : isSandboxEnsurePath(request.url)
-              ? RELAY_SANDBOX_ENSURE_DEADLINE_MS
+              ? SandboxEnsureQueue.SANDBOX_ENSURE_DEADLINE_MS
               : RELAY_REQUEST_DEADLINE_MS,
         ),
       ),

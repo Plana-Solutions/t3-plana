@@ -197,7 +197,7 @@ it.effect(
   "binds company chat access and attribution to a current proof, then removes the directory entry on archive",
   () => {
     const secret = "test-environment-token";
-    const viewer = "colleague@example.invalid";
+    const viewer = "alexandra.lindstrom+property-team@example.invalid";
     const directory: string[] = [];
     return Effect.gen(function* () {
       const { orchestrator, guestShares } = yield* createThread(threadId);

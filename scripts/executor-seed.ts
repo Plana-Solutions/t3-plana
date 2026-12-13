@@ -232,6 +232,18 @@ const startLocalExecutor = Effect.fn("executor-seed.startLocalExecutor")(functio
   return registration.value;
 });
 
+const writePrivateFile = Effect.fn("executor-seed.writePrivateFile")(function* (
+  file: string,
+  value: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const temp = yield* fs.makeTempFileScoped({ directory: path.dirname(file) });
+  yield* fs.chmod(temp, 0o600);
+  yield* fs.writeFileString(temp, value);
+  yield* fs.rename(temp, file);
+});
+
 const writeWorktreeDevSettings = Effect.fn("executor-seed.writeWorktreeDevSettings")(function* (
   root: string,
   seeded: typeof LocalExecutor.Type,
@@ -279,10 +291,7 @@ const writeWorktreeDevSettings = Effect.fn("executor-seed.writeWorktreeDevSettin
     mcpAppPages: { server: "executor", hidden: [], ...settings.mcpAppPages },
   };
   yield* fs.makeDirectory(dir, { recursive: true });
-  const temp = yield* fs.makeTempFileScoped({ directory: dir, prefix: ".settings-" });
-  yield* fs.chmod(temp, 0o600);
-  yield* fs.writeFileString(temp, yield* encodeDevSettings(next));
-  yield* fs.rename(temp, file);
+  yield* writePrivateFile(file, yield* encodeDevSettings(next));
 });
 
 export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
@@ -417,19 +426,15 @@ const command = Command.make(
       const fs = yield* FileSystem.FileSystem;
       const resume = path.join(dataDir, "resume-url");
       if (stop || settle) {
-        if (settle) {
+        if (stop) {
+          yield* fs.remove(resume, { force: true });
+        } else if (!(yield* fs.exists(resume))) {
+          // Worktrees seeded before resume was recorded at setup still need their first settlement.
           const registration = yield* readJsonFile(
             ServerRegistration,
             path.join(dataDir, "server.json"),
           );
-          if (Option.isSome(registration)) {
-            const temp = yield* fs.makeTempFileScoped({ directory: dataDir });
-            yield* fs.chmod(temp, 0o600);
-            yield* fs.writeFileString(temp, registration.value.url);
-            yield* fs.rename(temp, resume);
-          }
-        } else {
-          yield* fs.remove(resume, { force: true });
+          if (Option.isSome(registration)) yield* writePrivateFile(resume, registration.value.url);
         }
         yield* executor(["service", "stop"], localServiceEnv(dataDir));
         yield* Console.error("Stopped this worktree's Executor.");
@@ -458,6 +463,7 @@ const command = Command.make(
         rememberedHostFile: path.join(NodeOS.homedir(), ".local/state/executor/auth/host.json"),
       }).pipe(
         Effect.tap((local) => writeWorktreeDevSettings(root, local)),
+        Effect.tap((local) => writePrivateFile(resume, local.url)),
         Effect.onError(() =>
           alreadyRegistered
             ? Effect.void

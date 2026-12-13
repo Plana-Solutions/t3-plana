@@ -109,21 +109,21 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
   if (yield* hasPendingDeletion(userId)) return { status: "unavailable" as const };
   const environmentId = sandboxEnvironmentIdForUser(userId);
   const links = yield* EnvironmentLinks.EnvironmentLinks;
-  let link = yield* links.getForUser({
-    userId,
-    environmentId,
-  });
-  let wait = LINKED_WAKE_WAIT;
-  if (link === null) {
+  const existing = yield* links.getForUser({ userId, environmentId });
+  let link = existing;
+  if (!link) {
     if (orgId === undefined) {
       return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: "org_required" });
     }
+    const started = yield* DateTime.now;
     const result = yield* ensureUnlinkedSandbox(userId, orgId);
     if (result.status !== "starting") return result;
+    // Leave room for the readiness probe and database reads within the 65s request deadline.
+    if ((yield* DateTime.now).epochMilliseconds - started.epochMilliseconds >= 55_000)
+      return result;
     if (yield* hasPendingDeletion(userId)) return { status: "unavailable" as const };
     link = yield* links.getForUser({ userId, environmentId });
     if (link === null) return result;
-    wait = NEW_LINK_WAKE_WAIT;
   }
   const wake = yield* SandboxWake.SandboxWake;
   if (orgId !== undefined) {
@@ -133,7 +133,7 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
   }
   const readiness = yield* wake.awaitReady(
     { userId, environmentId, httpBaseUrl: link.endpoint.httpBaseUrl },
-    wait,
+    existing ? LINKED_WAKE_WAIT : NEW_LINK_WAKE_WAIT,
   );
   if (readiness.status === "failed") {
     return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: readiness.reason });

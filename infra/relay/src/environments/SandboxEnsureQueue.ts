@@ -76,7 +76,8 @@ const hasPendingDeletion = Effect.fn("relay.sandbox_ensure.has_pending_deletion"
 });
 
 const SANDBOX_LINK_GRANT_TTL_SECONDS = 5 * 60;
-const ENSURE_WAKE_WAIT = Duration.seconds(5);
+const LINKED_WAKE_WAIT = Duration.seconds(15);
+const NEW_LINK_WAKE_WAIT = Duration.seconds(5);
 
 export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unlinked")(function* (
   userId: string,
@@ -107,15 +108,22 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
 }) {
   if (yield* hasPendingDeletion(userId)) return { status: "unavailable" as const };
   const environmentId = sandboxEnvironmentIdForUser(userId);
-  const link = yield* (yield* EnvironmentLinks.EnvironmentLinks).getForUser({
+  const links = yield* EnvironmentLinks.EnvironmentLinks;
+  let link = yield* links.getForUser({
     userId,
     environmentId,
   });
+  let wait = LINKED_WAKE_WAIT;
   if (link === null) {
     if (orgId === undefined) {
       return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: "org_required" });
     }
-    return yield* ensureUnlinkedSandbox(userId, orgId);
+    const result = yield* ensureUnlinkedSandbox(userId, orgId);
+    if (result.status !== "starting") return result;
+    if (yield* hasPendingDeletion(userId)) return { status: "unavailable" as const };
+    link = yield* links.getForUser({ userId, environmentId });
+    if (link === null) return result;
+    wait = NEW_LINK_WAKE_WAIT;
   }
   const wake = yield* SandboxWake.SandboxWake;
   if (orgId !== undefined) {
@@ -125,7 +133,7 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
   }
   const readiness = yield* wake.awaitReady(
     { userId, environmentId, httpBaseUrl: link.endpoint.httpBaseUrl },
-    ENSURE_WAKE_WAIT,
+    wait,
   );
   if (readiness.status === "failed") {
     return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: readiness.reason });

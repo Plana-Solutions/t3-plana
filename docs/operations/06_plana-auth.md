@@ -78,7 +78,9 @@ When a member leaves, remove their Plana membership, stop their sandbox and revo
 
 In hosted Plana, choose **Share with colleagues** from the chat menu or command palette. Enter work email addresses from the same organization. Saving replaces the recipient list. Resolve pending messages before changing recipients. Colleagues can open the chat in **Shared with me** and propose messages or files. The owner chooses which ones to send. Sharing includes earlier messages, command output and displayed reasoning.
 
-The dashboard proxies guest routes to the owner's managed tunnel. Policy and the relay must use the same stage and tunnel zone. The owner needs a server with organization sharing support and its own signed files token. The conversation remains in that sandbox. If it is asleep or disconnected, have the owner open Plana and retry. Opening a shared chat does not start someone else's sandbox.
+The dashboard proxies guest routes to the owner's managed tunnel. Policy and the relay must use the same stage and tunnel zone. The owner needs a server with organization sharing support and its own signed files token. The conversation remains in that sandbox. With the [account webhook](02_connect-setup.md#account-webhook) configured, opening a shared chat asks the relay to wake the owner's linked sandbox. Only the owner can establish the initial link. Without the webhook, the owner must keep the sandbox online.
+
+Before a pilot, share a test chat with a second member, pause the owner's sandbox and open the chat as the member. Verify that history loads, the owner can approve a proposed message and revoking the share ends access. Seeing the chat in **Shared with me** verifies the directory only. If opening it fails, check the webhook configuration and the owner's managed tunnel.
 
 **Stop sharing**, archiving or deleting the chat ends access. Membership removal cuts off new requests and the stream checks both memberships again before forwarding data after 30 seconds. Rejoining does not restore old shares.
 

@@ -295,6 +295,9 @@ describe("Plana page write confirmation", () => {
       "properties.create",
       "properties.update",
       "files.presign",
+      "favorite_file",
+      "save_property_profile",
+      "save_project_plan",
     ]) {
       expect(isOrdinaryPropertyAction("property", `property.${name}`, {})).toBe(true);
     }

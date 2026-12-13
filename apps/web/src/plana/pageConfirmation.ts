@@ -7,6 +7,9 @@ const ordinaryActions = new Set([
   "properties.create",
   "properties.update",
   "files.presign",
+  "favorite_file",
+  "save_property_profile",
+  "save_project_plan",
 ]);
 
 export function isManagedExecutor(

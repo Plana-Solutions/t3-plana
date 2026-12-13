@@ -26,6 +26,7 @@ import {
   mcpAppFileName,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
+import * as Predicate from "effect/Predicate";
 import { msg, T, useGT, Var } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
@@ -457,11 +458,16 @@ export function McpAppFrameView(props: {
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
+        const tool = info.value.tool;
+        const destructive =
+          Predicate.isObject(tool) &&
+          Predicate.isObject(tool.annotations) &&
+          tool.annotations.destructiveHint === true;
         if (
           !info.value.readOnly &&
           !(
             activated &&
-            info.value.tool === undefined &&
+            !destructive &&
             current.toolCall === readLive().props.toolCall &&
             readLive().props.handlers.skipToolConfirmation?.(name, args)
           )

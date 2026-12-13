@@ -307,7 +307,7 @@ interface ActiveSubscription {
   readonly webhookUrl: string;
   readonly secret: string;
   readonly subscriptionId: string;
-  readonly refreshBeforeMs: number | undefined;
+  readonly renewAtMs: number;
 }
 
 export interface McpAppEventsOptions {
@@ -511,7 +511,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         active === undefined ||
         active.server.fingerprint !== server.fingerprint ||
         active.webhookUrl !== webhookUrl ||
-        (active.refreshBeforeMs !== undefined && nowMs >= active.refreshBeforeMs - RENEW_LEAD_MS);
+        nowMs >= active.renewAtMs;
 
       if (!needsRenew) return;
 
@@ -583,13 +583,12 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
             : Number.NaN;
       const refreshBeforeMs = Number.isFinite(refreshBeforeRaw) ? refreshBeforeRaw : undefined;
 
-      active = { server, webhookUrl, secret, subscriptionId, refreshBeforeMs };
-      pendingSecret = undefined;
-
       const delayMs =
         refreshBeforeMs !== undefined
           ? Math.max(MIN_RENEW_DELAY_MS, refreshBeforeMs - nowMs - RENEW_LEAD_MS)
           : DEFAULT_RENEW_DELAY_MS;
+      active = { server, webhookUrl, secret, subscriptionId, renewAtMs: nowMs + delayMs };
+      pendingSecret = undefined;
       yield* scheduleNextSync(delayMs);
     }),
   );

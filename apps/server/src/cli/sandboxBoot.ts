@@ -10,6 +10,7 @@ import {
   SandboxBootPhase,
   type SandboxBootFailureReason,
 } from "@t3tools/contracts/sandbox";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -18,7 +19,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
   createSandboxBackupSyncState,
@@ -28,8 +29,7 @@ import {
 
 const encodeBootPhase = Schema.encodeSync(Schema.fromJsonString(SandboxBootPhase));
 
-const BackupTargetSchema = Schema.fromJsonString(SandboxBackupCredentials);
-const decodeBackupTarget = Schema.decodeUnknownOption(BackupTargetSchema);
+const decodeBackupTarget = HttpClientResponse.schemaBodyJson(SandboxBackupCredentials);
 
 export type SandboxBackupTarget = SandboxBackupCredentials;
 
@@ -459,45 +459,22 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
       const request = HttpClientRequest.get(url).pipe(
         HttpClientRequest.setHeader("authorization", token),
       );
-      const response = yield* httpClient.execute(request).pipe(
-        Effect.timeoutOption("15 seconds"),
+      return yield* httpClient.execute(request).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(decodeBackupTarget),
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+        Effect.timeout("15 seconds"),
         Effect.mapError(
           (error) =>
             new SandboxBootStepError({
               reason: "backup_credentials_failed",
-              detail: String(error),
+              detail: Cause.isTimeoutError(error)
+                ? "backup credentials request timed out"
+                : `backup credentials request failed (${error._tag})`,
             }),
         ),
       );
-      if (Option.isNone(response)) {
-        return yield* new SandboxBootStepError({
-          reason: "backup_credentials_failed",
-          detail: "backup credentials request timed out",
-        });
-      }
-      if (response.value.status < 200 || response.value.status >= 300) {
-        return yield* new SandboxBootStepError({
-          reason: "backup_credentials_failed",
-          detail: `backup credentials returned HTTP ${response.value.status}`,
-        });
-      }
-      const text = yield* response.value.text.pipe(
-        Effect.mapError(
-          (error) =>
-            new SandboxBootStepError({
-              reason: "backup_credentials_failed",
-              detail: String(error),
-            }),
-        ),
-      );
-      const decoded = decodeBackupTarget(text);
-      if (Option.isNone(decoded)) {
-        return yield* new SandboxBootStepError({
-          reason: "backup_credentials_failed",
-          detail: "backup credentials payload was malformed",
-        });
-      }
-      return decoded.value;
     }),
     restoreFiles: (stateDir, credentials) =>
       restoreSandboxFiles({ stateDir, credentials, httpClient, syncState }).pipe(

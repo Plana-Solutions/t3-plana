@@ -56,7 +56,6 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { enterPlanaPage, caseResultForPage, projectFilesRead } from "../plana/projectSidebarState";
 import { FolderImport } from "../plana/FolderImport";
-import { findPropertyApp } from "../plana/projectSidebar.logic";
 import { STARTING_LOOK } from "../plana/startingLook";
 import { findPropertyApp } from "../plana/projectSidebar.logic";
 import { useManagedPolicy } from "../state/managedPolicy";

@@ -548,22 +548,24 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
           env: env ? { ...process.env, ...env } : process.env,
           stdio: "inherit",
         });
-        child.once("exit", (code) => {
-          Deferred.doneUnsafe(exitedDeferred, Exit.succeed(code ?? 0));
+        child.once("exit", (code) => Deferred.doneUnsafe(exitedDeferred, Exit.succeed(code ?? 0)));
+        child.on("error", () => {
+          // A failed spawn has no exit event. A failed signal does not mean the child exited.
+          if (child.pid === undefined) Deferred.doneUnsafe(exitedDeferred, Exit.succeed(1));
         });
-        child.once("error", () => {
-          Deferred.doneUnsafe(exitedDeferred, Exit.succeed(1));
-        });
+        const exited = Deferred.await(exitedDeferred);
         return {
-          exited: Deferred.await(exitedDeferred),
-          stop: Effect.sync(() => {
-            if (child.exitCode === null && !child.killed) {
-              child.kill("SIGTERM");
+          exited,
+          stop: Effect.gen(function* () {
+            if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null)
+              return;
+            child.kill("SIGTERM");
+            const graceful = yield* exited.pipe(Effect.timeoutOption(stopTimeout));
+            if (Option.isNone(graceful)) {
+              child.kill("SIGKILL");
+              yield* exited;
             }
-          }).pipe(
-            Effect.andThen(Deferred.await(exitedDeferred).pipe(Effect.timeoutOption(stopTimeout))),
-            Effect.asVoid,
-          ),
+          }),
         };
       }),
     awaitShutdownSignal: Effect.callback<void>((resume) => {

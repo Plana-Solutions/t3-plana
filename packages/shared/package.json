@@ -32,6 +32,18 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./planaRoles": {
+      "types": "./src/planaRoles.ts",
+      "import": "./src/planaRoles.ts"
+    },
+    "./customerShell": {
+      "types": "./src/customerShell.ts",
+      "import": "./src/customerShell.ts"
+    },
+    "./customerProjection": {
+      "types": "./src/customerProjection.ts",
+      "import": "./src/customerProjection.ts"
+    },
     "./orchestrationV2ThreadError": {
       "types": "./src/orchestrationV2ThreadError.ts",
       "import": "./src/orchestrationV2ThreadError.ts"

@@ -57,6 +57,7 @@ export const CLIENT_SETTING_ADMIN = {
   proactivePanelsEnabled: "proactive-panels",
   showSkillsInSlashMenu: "skills-in-slash-menu",
   toolCallVisibility: "tool-call-visibility",
+  zenActivity: "zen-activity",
   sidebarRowLayout: "sidebar-row-layout",
   timestampFormat: "time-format",
   language: "language",

@@ -19,7 +19,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { Link, useParams, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -34,9 +34,10 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import { use, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { use, useId, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
 
 import { BackgroundThreadContext } from "../components/chat/backgroundThread";
+import { Alert, AlertDescription } from "../components/ui/alert";
 import {
   Dialog,
   DialogPopup,
@@ -73,7 +74,6 @@ import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
   useHiddenThreadKeys,
-  useQuietThreadShell,
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
@@ -82,7 +82,7 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/older
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { FolderImport } from "./FolderImport";
-import { planaDeskProjects, startProjectChat } from "./projectChat";
+import { planaDeskProjects, selectedProject, startProjectChat } from "./projectChat";
 import {
   isExecutorAppLink,
   caseIssueKey,
@@ -106,7 +106,6 @@ import {
   createBlankProject,
   caseLinks,
   planaCatalog,
-  activeCaseResult,
   planaSidebarView,
   presignProjectFile,
 } from "./projectSidebarState";
@@ -550,6 +549,7 @@ function NewProjectDialog(props: {
   readonly onCreate: (project: ProjectCase) => void;
 }) {
   const gt = useGT();
+  const formId = useId();
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -574,20 +574,20 @@ function NewProjectDialog(props: {
         if (!open && !saving) props.onClose();
       }}
     >
-      <DialogPopup showCloseButton={!saving} className="sm:max-w-md">
-        <form
-          className="flex min-h-0 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              <T>New project</T>
-            </DialogTitle>
-          </DialogHeader>
-          <DialogPanel>
+      <DialogPopup showCloseButton={!saving}>
+        <DialogHeader>
+          <DialogTitle>
+            <T>New project</T>
+          </DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            id={formId}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
             <Input
               aria-label={gt`Project name`}
               placeholder={gt`Project name`}
@@ -596,21 +596,23 @@ function NewProjectDialog(props: {
               disabled={saving}
               required
             />
-            {failed ? (
-              <p role="alert" className="mt-2 text-destructive text-sm">
+          </form>
+          {failed ? (
+            <Alert variant="error">
+              <AlertDescription>
                 <T>Could not create project.</T>
-              </p>
-            ) : null}
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={saving} onClick={props.onClose}>
-              <T>Cancel</T>
-            </Button>
-            <Button type="submit" disabled={saving || !name.trim()}>
-              <T>Create</T>
-            </Button>
-          </DialogFooter>
-        </form>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </DialogPanel>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={saving} onClick={props.onClose}>
+            <T>Cancel</T>
+          </Button>
+          <Button type="submit" form={formId} disabled={saving || !name.trim()}>
+            <T>Create</T>
+          </Button>
+        </DialogFooter>
       </DialogPopup>
     </Dialog>
   );
@@ -1097,44 +1099,6 @@ function ProjectView(props: {
   );
 }
 
-const noCase = Atom.make(AsyncResult.success<unknown>(null));
-
-function SelectedProjectView(props: {
-  readonly onCasePage: boolean;
-  readonly desk: string;
-  readonly target: PlanaSidebarTarget;
-  readonly caseKey: string;
-  readonly title: string;
-  readonly onNavigate: () => void;
-}) {
-  const { environmentId, app } = props.target;
-  const onCasePage = props.onCasePage;
-  const current = useAtomValue(activeCaseResult(environmentId, app.id, props.desk, props.caseKey));
-  const matches = (project: ProjectCase) =>
-    project.desk === props.desk && project.key === props.caseKey;
-  const displayed = onCasePage ? decodeProjectCase(current?.case).find(matches) : undefined;
-  const detail = useAtomValue(
-    displayed || (onCasePage && !current)
-      ? noCase
-      : appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, {
-          desk: props.desk,
-          key: props.caseKey,
-        }),
-  );
-  return (
-    <ProjectView
-      desk={props.desk}
-      target={props.target}
-      caseKey={props.caseKey}
-      title={props.title}
-      project={
-        displayed ?? decodeProjectCase(AsyncResult.getOrElse(detail, () => null)).find(matches)
-      }
-      onNavigate={props.onNavigate}
-    />
-  );
-}
-
 export function PlanaDrafts(props: ComponentProps<typeof SidebarDraftBlock>) {
   const pending = useAtomValue(caseLinks.pending);
   const gt = useGT();
@@ -1204,63 +1168,22 @@ export function PlanaProjectSidebar(props: {
   );
 }
 
-function useProjectView(target: PlanaSidebarTarget, onCasePage: boolean) {
-  const { environmentId, app } = target;
-  const selected = useAtomValue(planaSidebarView(environmentId, app.id));
-  const route = useThreadRouteTarget();
-  const thread = useQuietThreadShell(route?.kind === "server" ? route.threadRef : null);
-  const draft = useComposerDraftStore((state) =>
-    route?.kind === "draft" ? state.getDraftSession(route.draftId) : null,
-  );
-  const pending = useAtomValue(caseLinks.pending);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { args } = useSearch({ strict: false });
-  if (!canOperate || !app.overviewTool) return selected;
-  if (
-    onCasePage &&
-    typeof args?.desk === "string" &&
-    typeof args.key === "string" &&
-    (selected._tag !== "project" || selected.desk !== args.desk || selected.caseKey !== args.key)
-  )
-    return openProjectView({ desk: args.desk, key: args.key, title: `#${args.key}` });
-  if (thread?.environmentId === environmentId) {
-    const link = linkedCase(thread, app.id);
-    const scope = link && parseExecutorDeskScope(link.scope);
-    if (link && scope)
-      return openProjectView({ desk: scope.desk, key: link.key, title: link.title });
-    return ROOT_VIEW;
-  }
-  if (draft?.environmentId === environmentId) {
-    const link = pending.find(
-      ({ link }) =>
-        link.threadRef.environmentId === environmentId &&
-        link.threadRef.threadId === draft.threadId &&
-        link.projectId === draft.projectId,
-    )?.link;
-    const scope = link && parseExecutorDeskScope(link.key.scope);
-    if (link && scope?.app === app.id)
-      return openProjectView({ desk: scope.desk, key: link.key.key, title: link.title });
-    return ROOT_VIEW;
-  }
-  return selected;
-}
-
 function ProjectSidebar(props: {
   readonly target: PlanaSidebarTarget;
   readonly onNavigate: () => void;
 }): ReactNode {
   const { target } = props;
   useAtomValue(caseLinks.watcher);
-  const { environmentId, pageTool } = useParams({ strict: false });
-  const direct = environmentId === target.environmentId && pageTool === target.app.showCaseTool;
-  const view = useProjectView(target, direct);
-  return view._tag === "project" ? (
-    <SelectedProjectView
-      onCasePage={direct}
-      desk={view.desk}
+  const selected = useAtomValue(
+    selectedProject({ environmentId: target.environmentId, app: target.app }),
+  );
+  return selected ? (
+    <ProjectView
+      desk={selected.desk}
       target={target}
-      caseKey={view.caseKey}
-      title={view.title}
+      caseKey={selected.caseKey}
+      title={selected.title}
+      project={selected.project}
       onNavigate={props.onNavigate}
     />
   ) : (

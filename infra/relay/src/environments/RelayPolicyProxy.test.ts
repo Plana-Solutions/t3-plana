@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -96,6 +97,41 @@ describe("RelayPolicyProxy", () => {
         expect(resolveCalls).toBe(3);
         expect(seenRequests[3]?.url).toBe("http://plana-policy/v1/orgs/org_gamma/policy");
       }),
+  );
+
+  it.effect("allows inspection only on an explicit yes from the policy service", () =>
+    Effect.gen(function* () {
+      const seen: Array<{ readonly url: string; readonly authorization: string | undefined }> = [];
+      const canInspect = (respond: () => Effect.Effect<Response>) =>
+        RelayPolicyProxy.makeLive({
+          policySigningKey: SIGNING_KEY,
+          policyBaseUrl: "http://plana-policy/",
+          policyClient: HttpClient.make((request) => {
+            seen.push({ url: request.url, authorization: request.headers.authorization });
+            return respond().pipe(
+              Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+            );
+          }),
+          resolveOrgId: () => Effect.die("inspection does not depend on an organization"),
+        }).canInspect("user 1");
+      const answer = (body: unknown, status = 200) =>
+        canInspect(() => Effect.sync(() => Response.json(body, { status })));
+
+      expect(yield* answer({ inspect: true })).toBe(true);
+      expect(seen[0]).toEqual({
+        url: "http://plana-policy/v1/internal/users/user%201/inspection",
+        authorization: `Bearer ${Redacted.value(SIGNING_KEY)}`,
+      });
+      expect(yield* answer({ inspect: false })).toBe(false);
+      expect(yield* answer({ inspect: "true" })).toBe(false);
+      expect(yield* answer({ inspect: true }, 401)).toBe(false);
+      expect(yield* answer({ inspect: true }, 404)).toBe(false);
+      expect(yield* canInspect(() => Effect.die("binding failed"))).toBe(false);
+
+      const slow = yield* canInspect(() => Effect.never).pipe(Effect.forkChild);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(slow)).toBe(false);
+    }),
   );
 
   it.effect("returns NotFound when user has no organization membership", () =>

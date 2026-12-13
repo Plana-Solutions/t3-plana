@@ -1,3 +1,5 @@
+import * as ConfigProvider from "effect/ConfigProvider";
+import { HasActiveInspector } from "../RestrictedThreadDetails.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- workflow fixtures use files and the fake Claude CLI uses Node streams
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
@@ -7216,21 +7218,38 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   const update = "Found it: the memory file is the cause.";
   it.effect.each([
     {
+      access: "standard",
       model: "claude-opus-5-5",
       texts: ["", update],
       expected: ["assistant_message"],
       shown: [update],
     },
+    ...(["customer", "inspector"] as const).map((access) => ({
+      access,
+      model: "claude-opus-5-5",
+      texts: ["", update],
+      expected: ["reasoning"],
+      shown: [update],
+    })),
   ] as ReadonlyArray<{
+    readonly access: "standard" | "customer" | "inspector";
     readonly model: string;
     readonly texts: ReadonlyArray<string>;
     readonly expected: ReadonlyArray<string>;
     readonly shown?: ReadonlyArray<string>;
   }>)(
-    "shows $model thinking $texts before a tool call as $expected",
-    ({ model, texts, expected, shown }) =>
+    "$access shows $model thinking $texts before a tool call as $expected",
+    ({ access, model, texts, expected, shown }) =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        const harness = yield* makeWakeHarness.pipe(
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromEnv({
+              env: access === "standard" ? {} : { T3CODE_RESTRICT_THREAD_DETAILS: "1" },
+            }),
+          ),
+          Effect.provideService(HasActiveInspector, Effect.succeed(access === "inspector")),
+        );
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
@@ -7240,6 +7259,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             text: "Check the file",
             attachments: [],
           }),
+        );
+        assert.equal(
+          harness.getOpenedOptions()?.extraArgs?.["thinking-display"],
+          access === "customer" ? "omitted" : "summarized",
         );
         const snapshot = (uuid: string, content: ReadonlyArray<Record<string, unknown>>) =>
           claudeSdkFrame({

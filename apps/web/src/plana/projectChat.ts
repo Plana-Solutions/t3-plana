@@ -68,6 +68,26 @@ interface ProjectChat {
 
 type NewChat = ProjectChat | { environmentId: EnvironmentId; project: null };
 
+export const selectedProject = Atom.family(
+  ({ environmentId, app }: { environmentId: EnvironmentId; app: PropertyApp }) =>
+    Atom.make((get) => {
+      const view = get(planaSidebarView(environmentId, app.id));
+      if (view._tag !== "project") return null;
+      const { desk, caseKey: key } = view;
+      const current = get(activeCaseResult(environmentId, app.id, desk, key));
+      const result =
+        current?.case ??
+        AsyncResult.getOrElse(
+          get(appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key })),
+          () => null,
+        );
+      const project = decodeProjectCase(result).find(
+        (item) => item.desk === desk && item.key === key,
+      );
+      return { ...view, project };
+    }),
+);
+
 export const planaNewChat = Atom.make((get): NewChat | null => {
   const catalog = get(planaCatalog);
   if (!catalog) return null;
@@ -79,17 +99,9 @@ export const planaNewChat = Atom.make((get): NewChat | null => {
     )
   )
     return null;
-  const view = app && get(planaSidebarView(environmentId, app.id));
-  if (!app || view?._tag !== "project") return { environmentId, project: null };
-  const { desk, caseKey: key } = view;
-  const current = get(activeCaseResult(environmentId, app.id, desk, key));
-  const result =
-    current?.case ??
-    AsyncResult.getOrElse(
-      get(appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key })),
-      () => null,
-    );
-  const project = decodeProjectCase(result).find((item) => item.desk === desk && item.key === key);
+  const selected = app && get(selectedProject({ environmentId, app }));
+  if (!app || !selected) return { environmentId, project: null };
+  const { project } = selected;
   const desks = get(planaDeskProjects);
   if (!project || !desks) return null;
   const deskProject = desks.get(caseIssueKey(app.id, project).scope);

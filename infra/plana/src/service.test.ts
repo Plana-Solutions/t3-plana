@@ -12,7 +12,7 @@ import * as HttpServer from "effect/http/HttpServer";
 
 import { applyAiGatewayPolicy } from "./aiGateway.ts";
 import { PlanaTokenRejected } from "./auth/planaToken.ts";
-import type { OrgRole } from "./auth/roles.ts";
+import type { OrgRole } from "@t3tools/shared/planaRoles";
 import * as PolicyHttp from "./http.ts";
 import { signProjectFilesToken } from "./projectFiles.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";

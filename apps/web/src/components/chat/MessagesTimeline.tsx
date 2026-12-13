@@ -160,6 +160,7 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import { useChatViewMode } from "../../plana/inspection";
 import { useClientSettings } from "../../hooks/useSettings";
 
 function timelineListStateFor(identity: string): {
@@ -265,7 +266,6 @@ interface MessagesTimelineProps {
   syncing?: boolean;
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
-  compactActivity?: boolean;
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
   providerStartingLabel?: string | null;
   providerStarting?: NonNullable<ThreadRunSummary["providerStarting"]> | null;
@@ -403,7 +403,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   syncing = false,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
-  compactActivity = false,
   providerStartingLabel = null,
   providerStarting = null,
   worktreeSetup = null,
@@ -624,12 +623,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   }
 
-  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
+  const view = useChatViewMode(activeThreadEnvironmentId);
+  const preference = useClientSettings((settings) => settings.toolCallVisibility);
+  const preferredToolCallVisibility =
+    view === "standard" ? preference : view === "inspect" ? "showAll" : "zen";
+  const zenActivity = useClientSettings((settings) => settings.zenActivity);
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
+  const compactActivity = toolCallVisibility === "zen" && zenActivity === "collapsed";
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive

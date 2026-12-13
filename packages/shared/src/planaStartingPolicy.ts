@@ -19,6 +19,7 @@ export const STARTING_ORG_POLICY = {
   },
   clientSettings: {
     toolCallVisibility: { value: "zen", locked: false },
+    zenActivity: { value: "collapsed", locked: false },
     language: { value: "sv", locked: false },
     // The web app bundles this face (apps/web/src/main.tsx).
     fontFamilySans: { value: "Instrument Sans Variable", locked: false },

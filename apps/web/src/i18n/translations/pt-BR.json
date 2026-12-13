@@ -9330,6 +9330,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Visualizar como cliente",
+  "491523e0a5acb2f8": "Desenvolvedor",
+  "99afca88f813c94a": "Oculte entradas e saídas das ferramentas, tempos de execução, erros e resumos do raciocínio nas suas conversas. As conversas compartilhadas sempre usam a visualização do cliente.",
   "cc6da158de92bd5f": [
     "Arquivos enviados: ",
     ["added"],
@@ -19587,6 +19590,9 @@
   "8467ff4782eb3d00": "Painel lateral",
   "2843b5e02c1d158e": "Visualização principal",
   "67ade6d93560c517": "Leitor de tela",
+  "26a14c6453cfe33a": "Mostrar prévias em tempo real no modo Zen",
+  "3067a7f662043222": "Mostra uma prévia enquanto o agente trabalha. Desative esta opção para recolher a atividade em uma linha que você pode expandir para ver os detalhes.",
+  "4ca8dcf78a6d65b9": "Restaurar a configuração padrão das prévias em tempo real no modo Zen",
   "f81a46ae2bdf1781": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
   "d9507e2ba61f5d8a": "Redefinir as chamadas de ferramentas no chat para o padrão",
   "c805c04e419a7bda": "O que o leitor de tela ouve da thread aberta: um turno começando, precisando de você e terminando. \"Status e mensagens\" adiciona o que o agente escreve antes da última mensagem. \"Tudo\" adiciona cada etapa.",

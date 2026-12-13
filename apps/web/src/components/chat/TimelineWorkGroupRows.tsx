@@ -619,7 +619,6 @@ export function LiveWorkEntryTimelineRow({
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
-  const { compactActivity } = use(TimelineRowActivityCtx);
   const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
@@ -637,19 +636,6 @@ export function LiveWorkEntryTimelineRow({
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
-  if (compactActivity && !failed && row.active) {
-    return (
-      <ThinkingTimelineRow
-        row={{
-          kind: "thinking",
-          id: row.id,
-          createdAt: row.createdAt,
-          groupId: row.groupId,
-          expanded: row.expanded,
-        }}
-      />
-    );
-  }
   const thoughtLine =
     row.thought && !row.expanded
       ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))

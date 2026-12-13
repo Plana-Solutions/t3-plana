@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { RuntimeContext } from "alchemy";
 
 import { PlanaAuth } from "./planaAuth.ts";
-import { primaryRole, type OrgRole } from "./roles.ts";
+import { primaryRole, type OrgRole } from "@t3tools/shared/planaRoles";
 
 export interface PlanaOrgClaims {
   readonly userId: string;

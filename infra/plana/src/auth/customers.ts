@@ -6,7 +6,14 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { Progress, Stage } from "../provisioning/model.ts";
-import { inviteMember, isInviteError, type InviteContext, type InviteDeps } from "./invite.ts";
+import {
+  inviteMember,
+  isActivated,
+  isInviteError,
+  type InviteContext,
+  type InviteDeps,
+} from "./invite.ts";
+import { primaryRole } from "@t3tools/shared/planaRoles";
 
 const email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/));
 const CustomerRequest = Schema.Struct({
@@ -92,15 +99,17 @@ const provisionCustomer = async (
     });
   }
   const organizationId = org?.id ?? null;
-  const member =
-    organizationId &&
-    (await context.adapter.findOne<{ userId: string }>({
-      model: "member",
-      where: [
-        { field: "organizationId", value: organizationId },
-        { field: "role", value: "owner" },
-      ],
-    }));
+  const member = organizationId
+    ? (
+        await context.adapter.findMany<{ userId: string; role: string }>({
+          model: "member",
+          where: [
+            { field: "organizationId", value: organizationId },
+            { field: "role", value: "owner", operator: "contains" },
+          ],
+        })
+      ).find((row) => primaryRole(row.role) === "owner")
+    : undefined;
   const user =
     member &&
     (await context.adapter.findOne<{ email: string }>({
@@ -115,8 +124,7 @@ const provisionCustomer = async (
   const target = user ? user.email : address;
   const account =
     target && (await context.internalAdapter.findUserByEmail(target, { includeAccounts: true }));
-  const active =
-    account && account.accounts.some((a) => a.providerId === "credential" && a.password);
+  const active = !!account && isActivated(account);
   const action = input.apply && input.action ? input.action : "status";
   if (
     action === "start" &&

@@ -108,6 +108,10 @@ export function createMcpAppPagesAtoms<R, E>(
   const refreshGeneration = Atom.family((key: string) =>
     Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`mcp-app-pages:refresh-generation:${key}`)),
   );
+  // Different records share a frame and can open within the same refresh generation.
+  const latestOpen = Atom.family((_key: string) =>
+    Atom.make<symbol | null>(null).pipe(Atom.keepAlive),
+  );
   const activePoolKeyAtom = Atom.make<string | null>(null).pipe(
     Atom.keepAlive,
     Atom.withLabel("mcp-app-pages:active-pool-key"),
@@ -194,9 +198,11 @@ export function createMcpAppPagesAtoms<R, E>(
           options.executeOpenPage ??
           ((registry, input) =>
             runAtomCommand(registry, openPage, input, { reportFailure: false }));
-        const pooled = get.registry
-          .get(framePool)
-          .some((entry) => poolKey(entry) === poolKey(descriptor));
+        const keyForPool = poolKey(descriptor);
+        const owner = latestOpen(keyForPool);
+        const request = Symbol();
+        get.registry.set(owner, request);
+        const pooled = get.registry.get(framePool).some((entry) => poolKey(entry) === keyForPool);
         const result = await invoke(get.registry, {
           environmentId: descriptor.environmentId,
           input: {
@@ -233,8 +239,10 @@ export function createMcpAppPagesAtoms<R, E>(
           toolCall: result.value.toolCall,
           refreshGeneration: descriptor.refreshGeneration,
         };
-        const keyForPool = poolKey(frame);
-        if (descriptor.refreshGeneration === get.registry.get(refreshGeneration(keyForPool))) {
+        if (
+          get.registry.get(owner) === request &&
+          descriptor.refreshGeneration === get.registry.get(refreshGeneration(keyForPool))
+        ) {
           clearStale(get.registry, keyForPool);
           get.registry.update(framePool, (current) =>
             nextFramePool(current, frame, new Set(current.map(poolKey))),

@@ -26,6 +26,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
 import * as SandboxWake from "./SandboxWake.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
@@ -162,9 +163,15 @@ function layerConnectorTest(
     readonly links?: EnvironmentLinks.EnvironmentLinks["Service"];
     readonly allocations?: ManagedEndpointAllocations.ManagedEndpointAllocations["Service"];
     readonly sandboxWake?: SandboxWake.SandboxWake["Service"];
+    readonly canInspect?: (userId: string) => Effect.Effect<boolean>;
   },
 ) {
   return EnvironmentConnector.layer.pipe(
+    Layer.provide(
+      Layer.mock(RelayPolicyProxy.RelayPolicyProxy)({
+        canInspect: options?.canInspect ?? (() => Effect.succeed(false)),
+      }),
+    ),
     Layer.provide(
       Layer.succeed(
         SandboxWake.SandboxWake,
@@ -588,6 +595,58 @@ describe("EnvironmentConnector", () => {
       ]);
     });
   });
+
+  it.effect(
+    "signs inspection only into a mint for the account's own sandbox it may inspect",
+    () => {
+      const sandboxEnvironmentId = sandboxEnvironmentIdForUser("user_123");
+      const proofs: Array<RelayCloudMintCredentialProofPayload> = [];
+      const asked: Array<string> = [];
+      const execute = (request: HttpClientRequest.HttpClientRequest) =>
+        Effect.sync(() => {
+          const mintRequest = decodeMintRequestBody(requestBodyText(request));
+          proofs.push(decodeRequestProof(mintRequest.proof));
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json(signMintResponse(mintRequest), { status: 200 }),
+          );
+        });
+      const connect = (environmentId: string, allowed: boolean) =>
+        Effect.gen(function* () {
+          const connector = yield* EnvironmentConnector.EnvironmentConnector;
+          yield* connector.connect({
+            userId: "user_123",
+            environmentId,
+            clientProofKeyThumbprint: "client-proof-key-thumbprint",
+          });
+          return proofs.at(-1)?.inspect;
+        }).pipe(
+          Effect.provide(
+            layerConnectorTest(execute, {
+              links: makeLinks({ environmentId: environmentId as never }),
+              sandboxWake: {
+                awaitReady: () => Effect.succeed({ status: "ready" }),
+                ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+                clear: () => Effect.void,
+              },
+              canInspect: (userId) =>
+                Effect.sync(() => {
+                  asked.push(userId);
+                  return allowed;
+                }),
+            }),
+          ),
+        );
+
+      return Effect.gen(function* () {
+        expect(yield* connect("env-connector-test", true)).toBeUndefined();
+        expect(asked).toEqual([]);
+        expect(yield* connect(sandboxEnvironmentId, false)).toBeUndefined();
+        expect(yield* connect(sandboxEnvironmentId, true)).toBe(true);
+        expect(asked).toEqual(["user_123", "user_123"]);
+      });
+    },
+  );
 
   it.effect("fails a connect to a sandbox that is not ready without minting", () => {
     let mints = 0;

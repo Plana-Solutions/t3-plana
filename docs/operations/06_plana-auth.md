@@ -15,6 +15,7 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 - **Data.** Users, sessions and organizations are in the `PlanaAuthDb` D1 database, created with `jurisdiction: "eu"`. The deploy creates BetterAuth's tables. Changing the jurisdiction replaces the database and loses every account.
 - **Signing secret.** Alchemy provisions BetterAuth's secret on the first deploy and keeps it. Rotating it signs everyone out.
 - **Tokens.** The web app gets an EdDSA token from `/api/plana-auth/token` carrying `org_id` and `org_role`. The relay and the policy API verify it against `/api/plana-auth/jwks`. Owners and admins manage their organization's policy and members.
+- **Sandbox inspection.** When a client connects to its own sandbox, the relay also asks `GET /v1/internal/users/:userId/inspection` (same key). Only `{"inspect": true}` adds `orchestration:inspect` to that device's session; a missing route, an error or a slow answer connects without it. The session lasts 10 minutes, open sockets included, unless a reconnect is granted again, so withdrawing the permission takes effect within 12 minutes. A device still waiting for [connect approval](../user/remote-access.md) is not granted it until the reconnect after approval.
 - **Relay.** The relay asks the policy Worker for a user's current organizations (`GET /v1/internal/users/:userId/organizations`, authenticated with `PLANA_POLICY_SIGNING_KEY` over the `PlanaPolicyApi` service binding), so a removed member's sandbox stops getting the policy. The policy Worker tells the relay at `/v1/webhooks/plana` when an invite adds someone to an organization (the relay then makes and links their sandbox before first launch) and when a user is deleted.
 
 ## Configuration
@@ -31,7 +32,17 @@ Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 
 Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `CLERK_PUBLISHABLE_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (`/` and `/relay`), `CLERK_SECRET_KEY` in `/`, every `T3CODE_CLERK_*` (`/`, `/relay`, `/sandbox-wake`), and the whole `/clerk-prod-staging` folder. The relay's optional `CLERK_SECRET_KEY` stays only if T3 Chat linking is in use.
 
+## Developer access
+
+Set `PLANA_INTERNAL_ORG_ID` to the Better Auth organization ID for Plana Internal in each stage. Follow the [maintainer procedure](../../infra/plana/DEVELOPER_ROLE.md) to grant or revoke the additional `developer` role. With no ID configured, nobody can inspect. A company owner or admin can manage members without gaining access to diagnostics.
+
+On a desktop computer, open **Settings → Chat → Developer** in your own Plana sandbox to preview the customer experience. Turning preview off restores inspection while you still have permission. Phones, tablets, unrecognized devices and guests get the customer view. The client reports its device type. Device type alone cannot grant access.
+
+Hosted Plana asks Claude to omit summaries when opening a query without an active inspection session. Codex checks on each turn. Existing Claude queries can keep their initial display setting until reopened. A provider may label progress as thinking. Plana keeps that text private and shows ordinary progress and results. Filtering chat responses does not isolate provider logs or local files from people who can run commands inside the sandbox.
+
 ## Invitation and password reset email
+
+An account is active once its email is verified or it has a linked sign-in account. A pending invite can be resent until then.
 
 Better Auth issues the links. The policy Worker sends Swedish plain text through Resend using [Alchemy’s email and password integration](https://alchemy.run/better-auth/sign-in-providers/email-password/). Verify the sending domain in Resend, disable open and click tracking and create a sending-only key restricted to that domain. Use a separate key per stage. Store `RESEND_API_KEY` and `AUTH_EMAIL_FROM` in the stage's Infisical configuration. Set `PLANA_AUTH_BASE_URL` to the dashboard origin serving both `/set-password` and `/api/plana-auth/*` before deploying.
 
@@ -80,7 +91,7 @@ When a member leaves, remove their Plana membership, stop their sandbox and revo
 
 ## Sharing a company chat
 
-In hosted Plana, choose **Share with colleagues** from the chat menu or command palette. Enter work email addresses from the same organization. Saving replaces the recipient list. Resolve pending messages before changing recipients. Colleagues can open the chat in **Shared with me** and propose messages or files. The owner chooses which ones to send. Sharing includes earlier messages, command output and displayed reasoning.
+In hosted Plana, choose **Share with colleagues** from the chat menu or command palette. Enter work email addresses from the same organization. Saving replaces the recipient list. Resolve pending messages before changing recipients. Colleagues can open the chat in **Shared with me** and propose messages or files. The owner chooses which ones to send. Sharing includes earlier messages, live progress and app results. Guests never receive command output, tool arguments, technical errors or reasoning summaries.
 
 The dashboard proxies guest routes to the owner's managed tunnel. Policy and the relay must use the same stage and tunnel zone. The owner needs a server with organization sharing support and its own signed files token. The conversation remains in that sandbox. With the [account webhook](02_connect-setup.md#account-webhook) configured, opening a shared chat asks the relay to wake the owner's linked sandbox. Only the owner can establish the initial link. Without the webhook, the owner must keep the sandbox online.
 

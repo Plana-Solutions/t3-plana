@@ -248,20 +248,9 @@ const userIdOf = Effect.fn("test.userIdOf")(function* (email: string) {
   return found!.user.id;
 });
 
-const callPolicy = Effect.fn("test.callPolicy")(function* (
-  method: "GET" | "PUT",
-  orgId: string,
-  token?: string,
-) {
+const liveOrgRole = Effect.gen(function* () {
   const auth = yield* PlanaAuth.PlanaAuth;
-  const verifyPlanaToken = yield* makePlanaTokenVerifier({ issuer: AUTH_URL, audience: AUDIENCE });
-  const resolveUserOrgRole = ({
-    userId,
-    orgId: targetOrgId,
-  }: {
-    readonly userId: string;
-    readonly orgId: string;
-  }) =>
+  return ({ userId, orgId }: { readonly userId: string; readonly orgId: string }) =>
     Effect.gen(function* () {
       const raw = yield* auth.auth;
       const context = yield* Effect.promise(() => raw.$context);
@@ -270,12 +259,77 @@ const callPolicy = Effect.fn("test.callPolicy")(function* (
           model: "member",
           where: [
             { field: "userId", value: userId },
-            { field: "organizationId", value: targetOrgId },
+            { field: "organizationId", value: orgId },
           ],
         }),
       );
       return member?.role ?? null;
     }).pipe(Effect.provideService(RuntimeContext, requestRuntime), Effect.scoped);
+});
+
+const RELAY_KEY = "relay-internal-key";
+
+const inspection = Effect.fn("test.inspection")(function* (
+  internalOrgId: string | undefined,
+  userId: string,
+  token: string | undefined = RELAY_KEY,
+) {
+  const verifyPlanaToken = yield* makePlanaTokenVerifier({ issuer: AUTH_URL, audience: AUDIENCE });
+  const { handler, dispose } = HttpRouter.toWebHandler(
+    PolicyHttp.layer({
+      verifyPlanaToken,
+      resolveUserOrgRole: yield* liveOrgRole,
+      policySigningKey: Redacted.make(RELAY_KEY),
+      internalOrgId,
+    }).pipe(
+      Layer.provide([policyLayer.pipe(Layer.provide(policyStorage)), HttpServer.layerServices]),
+    ),
+    { disableLogger: true },
+  );
+  const response = yield* Effect.promise(() =>
+    handler(
+      new Request(`https://policy.plana.test/v1/internal/users/${userId}/inspection`, {
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      }),
+    ),
+  );
+  const result = { status: response.status, body: yield* readJson(response) };
+  yield* Effect.promise(dispose);
+  return result;
+});
+
+const memberOf = Effect.fn("test.memberOf")(function* (email: string) {
+  const userId = yield* userIdOf(email);
+  const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
+  const context = yield* Effect.promise(() => raw.$context);
+  const member = yield* Effect.promise(() =>
+    context.adapter.findOne<{ id: string; role: string }>({
+      model: "member",
+      where: [{ field: "userId", value: userId }],
+    }),
+  );
+  assert.isNotNull(member);
+  return { ...member!, userId, context };
+});
+
+const grantDeveloper = Effect.fn("test.grantDeveloper")(function* (email: string) {
+  const { id, role, context } = yield* memberOf(email);
+  yield* Effect.promise(() =>
+    context.adapter.update({
+      model: "member",
+      where: [{ field: "id", value: id }],
+      update: { role: `${role},developer` },
+    }),
+  );
+});
+
+const callPolicy = Effect.fn("test.callPolicy")(function* (
+  method: "GET" | "PUT",
+  orgId: string,
+  token?: string,
+) {
+  const verifyPlanaToken = yield* makePlanaTokenVerifier({ issuer: AUTH_URL, audience: AUDIENCE });
+  const resolveUserOrgRole = yield* liveOrgRole;
   const { handler, dispose } = HttpRouter.toWebHandler(
     PolicyHttp.layer({ verifyPlanaToken, resolveUserOrgRole }).pipe(
       Layer.provide([policyLayer.pipe(Layer.provide(policyStorage)), HttpServer.layerServices]),
@@ -788,5 +842,140 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
           data: { id: userId, email: "owner@deleteme.test" },
         });
       }),
+  );
+
+  it.effect("lets only developers of the internal organization inspect, from live roles", () =>
+    Effect.gen(function* () {
+      const internal = yield* provision("internal", "owner@internal.test");
+      yield* provision("outside", "owner@outside.test");
+      const owner = yield* acceptInvitation("owner@internal.test");
+      yield* inviteMemberAs(owner.cookie, { email: "dev@internal.test", role: "member" });
+      yield* acceptInvitation("dev@internal.test");
+      const dev = yield* memberOf("dev@internal.test");
+      const inspect = (userId: string, orgId: string | undefined = internal) =>
+        inspection(orgId, userId).pipe(Effect.map((response) => response.body));
+
+      assert.deepEqual(yield* inspect(dev.userId), { inspect: false });
+      assert.deepEqual(yield* inspect(yield* userIdOf("owner@internal.test")), { inspect: false });
+      assert.deepEqual(yield* inspect("nobody"), { inspect: false });
+
+      yield* grantDeveloper("dev@internal.test");
+      yield* grantDeveloper("owner@outside.test");
+      assert.deepEqual(yield* inspect(dev.userId), { inspect: true });
+      assert.deepEqual(yield* inspect(yield* userIdOf("owner@outside.test")), { inspect: false });
+      assert.deepEqual(yield* inspection(undefined, dev.userId), {
+        status: 200,
+        body: { inspect: false },
+      });
+
+      const devSession = yield* signIn("dev@internal.test", PASSWORD);
+      const devToken = yield* tokenFor(devSession.cookie);
+      assert.equal((yield* inspection(internal, dev.userId, "")).status, 401);
+      assert.equal((yield* inspection(internal, dev.userId, devToken)).status, 401);
+      assert.equal((yield* callPolicy("PUT", internal, devToken)).status, 403);
+
+      const removed = yield* callAuth(
+        "/api/plana-auth/organization/remove-member",
+        postJson({ memberIdOrEmail: dev.id }, newClient(), owner.cookie),
+      );
+      assert.equal(removed.status, 200);
+      assert.deepEqual(yield* inspect(dev.userId), { inspect: false });
+    }),
+  );
+
+  it.effect("keeps the developer role out of reach of organization administration", () =>
+    Effect.gen(function* () {
+      yield* provision("grants", "owner@grants.test");
+      const owner = yield* acceptInvitation("owner@grants.test");
+      yield* inviteMemberAs(owner.cookie, { email: "admin@grants.test", role: "admin" });
+      const admin = yield* acceptInvitation("admin@grants.test");
+      const ownerRow = yield* memberOf("owner@grants.test");
+      const adminRow = yield* memberOf("admin@grants.test");
+      const setRole = (cookie: string, memberId: string, role: string | ReadonlyArray<string>) =>
+        callAuth(
+          "/api/plana-auth/organization/update-member-role",
+          postJson({ memberId, role }, newClient(), cookie),
+        ).pipe(Effect.map((response) => response.status));
+
+      assert.equal(yield* setRole(admin.cookie, adminRow.id, "admin,developer"), 403);
+      assert.equal(yield* setRole(owner.cookie, ownerRow.id, ["owner", "developer"]), 403);
+      assert.equal(yield* setRole(owner.cookie, adminRow.id, " developer "), 403);
+      const invited = yield* inviteMemberAs(owner.cookie, {
+        email: "new@grants.test",
+        role: "developer" as "member",
+      });
+      assert.equal(invited.status, 400);
+      assert.equal((yield* memberOf("admin@grants.test")).role, "admin");
+
+      yield* grantDeveloper("admin@grants.test");
+      assert.equal(yield* setRole(owner.cookie, adminRow.id, "member"), 200);
+      assert.equal((yield* memberOf("admin@grants.test")).role, "member,developer");
+    }),
+  );
+
+  it.effect("keeps a pending owner who is a developer pending, resendable and an owner", () =>
+    Effect.gen(function* () {
+      const organizationId = yield* provision("devowner", "owner@devowner.test");
+      yield* grantDeveloper("owner@devowner.test");
+      const resend = yield* callAuth(
+        "/api/plana-auth/plana/customer-setup",
+        provisionRequest({
+          stage: "dev",
+          slug: "devowner",
+          name: "devowner",
+          organizationId,
+          apply: true,
+          invitation: {
+            action: "resend",
+            adminEmail: "owner@devowner.test",
+            inviterEmail: "noreply@plana.test",
+          },
+        }),
+      );
+      assert.equal(resend.status, 200);
+      assert.deepInclude(yield* readJson(resend), { owner: "pending", invited: true });
+      assert.equal((yield* memberOf("owner@devowner.test")).role, "owner,developer");
+    }),
+  );
+
+  it.effect("counts a person as active on verified evidence, with or without a password", () =>
+    Effect.gen(function* () {
+      const organizationId = yield* provision("activate", "owner@activate.test");
+      const { userId, context } = yield* memberOf("owner@activate.test");
+      const setVerified = (emailVerified: boolean) =>
+        Effect.promise(() => context.internalAdapter.updateUser(userId, { emailVerified }));
+      const ownerState = callAuth(
+        "/api/plana-auth/plana/customer-setup",
+        provisionRequest({
+          stage: "dev",
+          slug: "activate",
+          name: "activate",
+          organizationId,
+          apply: true,
+          invitation: {
+            action: "resend",
+            adminEmail: "owner@activate.test",
+            inviterEmail: "noreply@plana.test",
+          },
+        }),
+      ).pipe(Effect.flatMap(readJson));
+      const found = Effect.promise(() =>
+        context.internalAdapter.findUserByEmail("owner@activate.test"),
+      );
+
+      yield* setVerified(true);
+      const before = sentEmails.length;
+      assert.deepInclude(yield* ownerState, { owner: "active", invited: false });
+      assert.equal(sentEmails.length, before);
+
+      yield* setVerified(false);
+      assert.deepInclude(yield* ownerState, { owner: "pending", invited: true });
+
+      yield* acceptInvitation("owner@activate.test");
+      assert.isTrue((yield* found)!.user.emailVerified);
+
+      yield* setVerified(false);
+      assert.deepInclude(yield* ownerState, { owner: "active", invited: false });
+    }),
   );
 });

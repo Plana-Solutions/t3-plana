@@ -2101,6 +2101,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("reasoning"),
+    providerSummary: Schema.optionalKey(Schema.Literal(true)),
     text: Schema.String,
     /** Set on the wire when settled reasoning was clipped to a preview; fetch full text via `getTurnItem`. */
     textOmitted: DedupedBodyMarker,
@@ -3155,6 +3156,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("reasoning"),
+    providerSummary: Schema.optionalKey(Schema.Literal(true)),
     text: Schema.String,
     streaming: Schema.Boolean,
   }),

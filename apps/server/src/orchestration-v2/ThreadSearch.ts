@@ -1,3 +1,4 @@
+import { restrictedThreadDetails } from "./RestrictedThreadDetails.ts";
 import {
   IsoDateTime,
   MessageId,
@@ -306,6 +307,7 @@ export const messageHitsQuery = (
     projectIds,
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
+  restricted = false,
 ) => sql`
     WITH eligible AS MATERIALIZED (
       SELECT threads.thread_id, threads.project_id
@@ -361,6 +363,18 @@ export const messageHitsQuery = (
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
       AND messages.message_id NOT LIKE 'async-answer:%'
+      ${
+        restricted
+          ? sql`
+          AND json_extract(messages.payload_json, '$.notification') IS NULL
+          AND (messages.role = 'assistant' OR (
+            messages.role = 'user'
+            AND COALESCE(json_extract(messages.payload_json, '$.createdBy'), 'user') = 'user'
+            AND COALESCE(json_extract(messages.payload_json, '$.workflowScript'), 0) = 0
+          ))
+        `
+          : sql``
+      }
       -- Nor can they reach a rolled-back turn, or a message of a stopped turn
       -- that no shown item carries, such as a queued prompt that never ran.
       AND NOT EXISTS (
@@ -496,10 +510,11 @@ const isUntouchedAutomated = (
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
+  const restricted = yield* restrictedThreadDetails;
   const searchRows = SqlSchema.findAll({
     Request: SearchRequest,
     Result: SearchRow,
-    execute: (request) => messageHitsQuery(sql, request),
+    execute: (request) => messageHitsQuery(sql, request, restricted),
   });
 
   const threadOpens = SqlSchema.findAll({

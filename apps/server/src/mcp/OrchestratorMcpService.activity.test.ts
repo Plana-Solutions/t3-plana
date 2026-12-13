@@ -1,3 +1,4 @@
+import * as ConfigProvider from "effect/ConfigProvider";
 import {
   EnvironmentId,
   NodeId,
@@ -531,6 +532,25 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     expect(webhookToolText).not.toContain(webhookToken);
     expect(webhookToolText).not.toContain('"s3"');
   }).pipe(Effect.provide(layer), Effect.runPromise);
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const result = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      view: "activity",
+      itemId: webhookToolItemId,
+    });
+    expect(result.items).toHaveLength(1);
+    expect(JSON.stringify(result.items)).not.toMatch(
+      /Triage|schedule_task|relay\.test|x-hub-signature/,
+    );
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromEnv({ env: { T3CODE_RESTRICT_THREAD_DETAILS: "1" } }),
+    ),
+    Effect.runPromise,
+  );
 });
 
 it("readThread returns the newest items that fit the response budget", async () => {

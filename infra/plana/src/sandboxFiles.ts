@@ -124,7 +124,7 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
     return yield* decodeCredentials(body).pipe(Effect.mapError(() => fail("malformed response")));
   }).pipe(
     Effect.timeout("15 seconds"),
-    Effect.catchTag("TimeoutError", () => Effect.fail(fail("credentials request timed out"))),
+    Effect.catchTags({ TimeoutError: () => Effect.fail(fail("credentials request timed out")) }),
   );
 });
 

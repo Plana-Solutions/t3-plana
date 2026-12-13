@@ -1,8 +1,8 @@
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
-import { isPlainRecord } from "@t3tools/shared/managedPolicySettings";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
+import { isPlainRecord } from "@t3tools/shared/managedPolicySettings";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

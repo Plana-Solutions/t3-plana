@@ -10,6 +10,7 @@ import {
   SandboxBootPhase,
   type SandboxBootFailureReason,
 } from "@t3tools/contracts/sandbox";
+import { reserveOutputs, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Cause from "effect/Cause";
@@ -592,6 +593,11 @@ export async function runSandboxBootCli(args: ReadonlyArray<string>): Promise<vo
         ? "plana-sandbox-files"
         : undefined,
   };
+  if (config.filesCommand) {
+    await Effect.runPromise(
+      reserveOutputs(SANDBOX_OUTPUTS_PATH).pipe(Effect.provide(NodeServices.layer)),
+    );
+  }
   await Effect.runPromise(
     HttpClient.HttpClient.pipe(
       Effect.flatMap((httpClient) => runSandboxBoot(config, makeLiveDeps(httpClient))),

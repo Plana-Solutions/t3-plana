@@ -74,7 +74,7 @@ Removing a membership blocks new policy reads and file grants. Already issued R2
 
 ## Sandbox files
 
-New sandboxes mount the organization's R2 `files/` and `projects/` under `/mnt/plana` for reading. Save organization-wide results in `/mnt/plana/outputs/`. A sandbox created before this change needs the new image and its own files endpoint and signed token. Never copy those credentials from another sandbox.
+New sandboxes mount the organization's R2 `files/` and `projects/` under `/mnt/plana` for reading. Wait for `mountpoint -q /mnt/plana/outputs` before saving organization-wide results there. When storage is unavailable, the path rejects writes. If a previous image left local files there, boot moves them to a private `/mnt/plana/.local-recovery-*/outputs` directory and logs the location. Review those files before copying them into company storage. A sandbox created before this change needs the new image and its own files endpoint and signed token. Never copy those credentials from another sandbox.
 
 For project results, resolve the project's folder through its Executor app. Run `plana-sandbox-files --project <slug>` in the sandbox while working on that project. Wait for `mountpoint -q /mnt/plana/project-outputs/<slug>` to succeed before writing there. This mount grants writes only to `projects/<slug>/outputs/`. Stop the command with SIGTERM after closing the files. The read-only project tree shows the same objects once its directory cache refreshes.
 

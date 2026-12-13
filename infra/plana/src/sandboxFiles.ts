@@ -1,5 +1,6 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { type ProjectSlug, SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
+import { SANDBOX_FILES_ROOT, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,9 +11,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-
-/** Where the org's files appear in a sandbox. `files/` and `projects/` are read-only. */
-export const SANDBOX_FILES_ROOT = "/mnt/plana";
 
 export interface SandboxFilesMount {
   readonly path: string;
@@ -28,7 +26,7 @@ export const SANDBOX_FILES_MOUNTS: ReadonlyArray<SandboxFilesMount> = [
     credentialsPath: "/v1/project-files/files/r2-credentials",
   },
   {
-    path: `${SANDBOX_FILES_ROOT}/outputs`,
+    path: SANDBOX_OUTPUTS_PATH,
     mode: "read-write",
     credentialsPath: "/v1/project-files/outputs/r2-credentials",
   },

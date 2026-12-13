@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { T, Var, useGT } from "gt-react";
 import { FolderUpIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { Button } from "../components/ui/button";
@@ -25,6 +25,7 @@ import { resolvePolicyApiUrl } from "./policyApiUrl";
 interface Props {
   readonly environmentId: EnvironmentId;
   readonly app: string;
+  readonly header?: boolean | undefined;
 }
 
 function prepareFolder(orgId: string, selection: FileList) {
@@ -106,6 +107,7 @@ function MemberImport(props: Props & { readonly apiUrl: string }) {
       key={JSON.stringify([props.environmentId, organization.id, props.app])}
       environmentId={props.environmentId}
       app={props.app}
+      header={props.header}
       organizationName={organization.name}
       connection={{ apiUrl: props.apiUrl, orgId: organization.id, getBearerToken: getPlanaToken }}
     />
@@ -175,8 +177,15 @@ function FolderPicker(
     });
     setSelection(null);
   };
+  const Container = props.header ? Fragment : SidebarMenuItem;
+  const trigger = (
+    <>
+      <FolderUpIcon className="size-4" />
+      <T>Upload folder</T>
+    </>
+  );
   return (
-    <SidebarMenuItem>
+    <Container>
       <input
         type="file"
         hidden
@@ -200,10 +209,15 @@ function FolderPicker(
           setSelection(folder);
         }}
       />
-      <SidebarMenuButton size="sm" disabled={busy} onClick={() => picker.current?.click()}>
-        <FolderUpIcon className="size-4" />
-        <T>Upload folder</T>
-      </SidebarMenuButton>
+      {props.header ? (
+        <Button size="xs" disabled={busy} onClick={() => picker.current?.click()}>
+          {trigger}
+        </Button>
+      ) : (
+        <SidebarMenuButton size="sm" disabled={busy} onClick={() => picker.current?.click()}>
+          {trigger}
+        </SidebarMenuButton>
+      )}
       <Dialog
         open={selection !== null}
         onOpenChange={(open) => {
@@ -267,6 +281,6 @@ function FolderPicker(
           </DialogFooter>
         </DialogPopup>
       </Dialog>
-    </SidebarMenuItem>
+    </Container>
   );
 }

@@ -454,7 +454,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(heading("Projekt")).toBeVisible();
     await expect.element(screen.getByText(cases[1]!.title)).toBeVisible();
     await expect.element(screen.getByText("Snabbfråga om taxering")).toBeVisible();
-    expect(screen.getByText("Alla projekt").elements()).toHaveLength(0);
+    await expect.element(screen.getByRole("link", { name: "Alla projekt" })).toBeVisible();
     expect(screen.getByText("Filer").elements()).toHaveLength(0);
 
     expect(screen.getByText(closedCase.title).elements()).toHaveLength(0);

@@ -55,6 +55,8 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { enterPlanaPage, caseResultForPage, projectFilesRead } from "../plana/projectSidebarState";
+import { FolderImport } from "../plana/FolderImport";
+import { findPropertyApp } from "../plana/projectSidebar.logic";
 import { STARTING_LOOK } from "../plana/startingLook";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
@@ -552,6 +554,15 @@ export function McpAppPageView({
           <h1 className="min-w-0 flex-1 truncate font-semibold text-foreground text-sm">
             {heading}
           </h1>
+          {hosted &&
+          canOperate &&
+          shown &&
+          found &&
+          openArguments &&
+          Object.keys(openArguments).length === 0 &&
+          findPropertyApp([found.app])?.filesTool === pageTool ? (
+            <FolderImport header environmentId={environmentId} app={found.app.id} />
+          ) : null}
           <div className="flex max-w-[60%] min-w-0 empty:hidden" ref={setActions} />
           <Button
             aria-label={gt`Reload ${{ page: heading }}`}

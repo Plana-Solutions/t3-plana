@@ -810,6 +810,15 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
         </SectionLabel>
         {cases.loading && cases.items.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
+          {app.overviewTool ? (
+            <PageRow
+              environmentId={environmentId}
+              pageTool={app.overviewTool}
+              icon={<AppWindowIcon className="size-4" />}
+              label={gt`All projects`}
+              onClick={props.onNavigate}
+            />
+          ) : null}
           {cases.items.map((project) => (
             <ProjectRow
               key={JSON.stringify([project.desk, project.key])}

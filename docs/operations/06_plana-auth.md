@@ -23,13 +23,21 @@ Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 
 | Deployable                    | Where                           | Keys                                                                                                                                                                                                                                                               |
 | ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `BETTER_AUTH_API_KEY` (sends mail), `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`, `PLANA_RUNNER_TOKEN`, `PLANA_PARENT_READER`                 |
+| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`, `PLANA_RUNNER_TOKEN`, `PLANA_PARENT_READER`                |
 | Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy; or explicit `PLANA_AUTH_JWKS_URL`), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value) |
 | Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                                                                                       |
 
 `PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `PLANA_RELAY_URL`, a new member gets their sandbox when the app first asks for it. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
 
 Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `CLERK_PUBLISHABLE_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (`/` and `/relay`), `CLERK_SECRET_KEY` in `/`, every `T3CODE_CLERK_*` (`/`, `/relay`, `/sandbox-wake`), and the whole `/clerk-prod-staging` folder. The relay's optional `CLERK_SECRET_KEY` stays only if T3 Chat linking is in use.
+
+## Invitation and password reset email
+
+Better Auth issues the links. The policy Worker sends Swedish plain text through Resend using [Alchemy’s email and password integration](https://alchemy.run/better-auth/sign-in-providers/email-password/). Verify the sending domain in Resend, disable open and click tracking and create a sending-only key restricted to that domain. Use a separate key per stage. Store `RESEND_API_KEY` and `AUTH_EMAIL_FROM` in the stage's Infisical configuration. Set `PLANA_AUTH_BASE_URL` to the dashboard origin serving both `/set-password` and `/api/plana-auth/*` before deploying.
+
+Outside production, also set `AUTH_EMAIL_RECIPIENTS` to a comma-separated list of exact test addresses. For isolated tests, inject the dev `/resend` folder into the test process and use the local dashboard origin. The shared Worker reads the root folder. Omitting all three mail settings outside production skips delivery and logs the message type only. Production requires delivery configuration and allows all recipients.
+
+Test with two controlled inbox aliases. Open the owner's invitation, set a password, sign in and invite a member. Repeat for the member, then request a password reset and sign in with the replacement password. Confirm the messages arrive and link to the intended dashboard. Keep links and keys out of logs.
 
 ## Deploy order
 
@@ -39,6 +47,14 @@ Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_
 4. Verify a BetterAuth token against both the prod policy Worker and the prod relay's sandbox path, then promote the staged web build via `Deploy Web` (`workflow_dispatch` with `promote_betterauth: true`) and set repo variable `PLANA_AUTH_PROD_READY=true` to re-enable automatic `main` web promotion.
 
 > Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
+
+## Monthly AI spend warnings
+
+Deploy `alchemy deploy aiSpend.run.ts --stage prod` from `infra/plana` after the production policy stack exists. The separate stack reads the managed gateway ID from `PlanaPolicy`. Provide Cloudflare deploy credentials and Infisical EU access. In the policy project's production `/ai-spend` folder, keep `AXIOM_ORG_ID` and `AXIOM_TOKEN` for deploying the dataset and monitors in `plana-lpin`, plus `AI_SPEND_INGEST_TOKEN` with ingest-only access to `plana-ai-spend`. Unset inherited Axiom variables before deploying, particularly the task-cache credentials from the project root.
+
+The Worker samples month-to-date estimates every 15 minutes. Use the latest value by `orgId` and UTC month. Summing snapshots counts the same usage repeatedly. Empty IDs are unattributed and excluded from company alerts. Gateway metadata is supplied by the sandbox and costs are estimates, so keep these figures out of customer billing.
+
+Each Axiom New Values monitor tracks the company and month together, sending one warning through Plana production Discord at $50 and another at $100. Neither affects requests. Changing the query, tracked column or schedule resets Axiom's learned values. Check the latest dataset timestamp and both monitor histories after deployment.
 
 ## Sandbox display name
 

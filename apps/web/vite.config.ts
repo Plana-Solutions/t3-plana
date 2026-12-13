@@ -67,7 +67,12 @@ function previewCookies(host: string | undefined) {
   const secure = previewOrigins.get(host ?? "")?.startsWith("https:");
   return { secure, prefix: `${secure ? "__Secure-" : ""}plana-dev-${port}.` };
 }
-const workerCookie = "__Secure-better-auth.";
+const authOrigin = URL.parse(configuredPlanaAuthUrl);
+const workerCookie =
+  authOrigin?.protocol === "http:" &&
+  (authOrigin.hostname === "127.0.0.1" || authOrigin.hostname === "localhost")
+    ? "better-auth."
+    : "__Secure-better-auth.";
 
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
 const configuredReleaseChannel =

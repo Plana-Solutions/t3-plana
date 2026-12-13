@@ -172,6 +172,8 @@
       // Alchemy loads each Worker's `main` as its entry and reads its default export.
       "entry": [
         "alchemy.run.ts!",
+        "aiSpend.run.ts!",
+        "src/aiSpendWorker.ts!",
         "sandboxWake.run.ts!",
         // Run by hand before a deploy, to pack the sandbox image's `t3`.
         "scripts/pack-sandbox-t3.ts",

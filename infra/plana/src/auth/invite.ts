@@ -203,20 +203,19 @@ export const inviteMember = async (
     expiresAt: DateTime.toDate(DateTime.add(DateTime.nowUnsafe(), { days: INVITE_LINK_DAYS })),
   });
   const inviteLink = deps.setPasswordLink(token);
+  const company = organization.name.replace(/[\r\n]+/g, " ");
   const sent = await Effect.runPromiseExit(
     deps.sendEmail({
       template: "invitation",
       to: email,
-      subject: `Du har blivit inbjuden till ${organization.name} på Plana`,
-      variables: {
+      subject: `Du har blivit inbjuden till ${company} på Plana`,
+      text: [
+        `${input.inviter.email} har bjudit in dig till ${company} på Plana.`,
+        `Din roll är ${ROLE_LABELS[role]}.`,
+        "",
+        `Välj ett lösenord inom ${INVITE_LINK_DAYS} dagar för att komma igång.`,
         inviteLink,
-        inviterName: input.inviter.name,
-        inviterEmail: input.inviter.email,
-        organizationName: organization.name,
-        role: ROLE_LABELS[role],
-        appName: "Plana",
-        expirationDays: String(INVITE_LINK_DAYS),
-      },
+      ].join("\n"),
     }),
   );
   if (Exit.isFailure(sent)) throw new InviteError({ reason: "email_failed", cause: sent.cause });

@@ -341,6 +341,10 @@ export const layer = PolicyApi.make(
       new Set(projectFilesConfig?.buckets.keys()),
     );
     const runSetup = Effect.runPromiseWith(yield* Effect.context<never>());
+    const sendAccountEvent = makeAccountWebhookSender({
+      relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
+      secret: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET")),
+    });
     const auth = yield* PlanaAuth.make({
       baseURL: authBaseUrl,
       setup: {
@@ -355,12 +359,7 @@ export const layer = PolicyApi.make(
         onSome: makeInfraEmailSender,
         onNone: makeLogEmailSender,
       }),
-      sendAccountEvent: makeAccountWebhookSender({
-        relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
-        secret: Option.getOrUndefined(
-          yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET"),
-        ),
-      }),
+      sendAccountEvent,
       setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
@@ -484,6 +483,7 @@ export const layer = PolicyApi.make(
 
     const chats = Option.isSome(filesKey)
       ? sharedChats({
+          sendAccountEvent,
           auth,
           key: filesKey.value,
           db: yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb),

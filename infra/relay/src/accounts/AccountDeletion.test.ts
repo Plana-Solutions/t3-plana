@@ -62,6 +62,17 @@ const webhookRequest = Effect.fn(function* (
   );
 });
 
+const deletionLookup = (isDeleted: () => boolean) =>
+  Layer.succeed(RelayDb.RelayDb, {
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          limit: () => Effect.sync(() => (isDeleted() ? [{ userId: "user_new" }] : [])),
+        }),
+      }),
+    }),
+  } as unknown as RelayDb.RelayDb["Service"]);
+
 describe("Plana account webhook", () => {
   it.effect("records a deletion only for a signed user.deleted event", () => {
     const requested: Array<string> = [];
@@ -103,6 +114,11 @@ describe("Plana account webhook", () => {
           }),
           Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
           SandboxEnsureQueue.layerNoop,
+          deletionLookup(() => false),
+          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
+          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
+          SandboxWake.layerNoop,
+          SecureRandom.layerWebCrypto,
         ),
       ),
     );
@@ -114,7 +130,7 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
     const queued: Array<unknown> = [];
     const ensured: Array<unknown> = [];
     const outcomes: Array<string> = [];
-    const state = { linked: false, ensureFails: false, deleted: false };
+    const state = { linked: false, ensureFails: false, deleted: false, ready: false };
     const message = (body: unknown): Cloudflare.Queues.Message<unknown> => ({
       id: `msg_${outcomes.length}`,
       body,
@@ -154,6 +170,12 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
       ]);
       expect(outcomes).toEqual(["ack"]);
 
+      const wake = webhookRequest({ type: "sandbox.wake", data: { id: "user_new" } }).pipe(
+        Effect.flatMap(AccountDeletion.handleAccountWebhook),
+        Effect.map((response) => response.status),
+      );
+      expect(yield* wake).toBe(503);
+      expect(ensured).toHaveLength(1);
       // A failed ensure goes back to the queue, which retries it and then dead-letters it.
       state.ensureFails = true;
       yield* consume(queued[0]);
@@ -161,6 +183,9 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
 
       // Once the app has linked the sandbox, a late delivery has nothing to do.
       state.linked = true;
+      expect(yield* wake).toBe(202);
+      state.ready = true;
+      expect(yield* wake).toBe(200);
       yield* consume(queued[0]);
       expect(ensured).toHaveLength(2);
       expect(outcomes).toEqual(["ack", "retry", "ack"]);
@@ -181,15 +206,7 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(AccountDeletion.AccountDeletion, {}),
-          Layer.succeed(RelayDb.RelayDb, {
-            select: () => ({
-              from: () => ({
-                where: () => ({
-                  limit: () => Effect.sync(() => (state.deleted ? [{ userId: "user_new" }] : [])),
-                }),
-              }),
-            }),
-          } as unknown as RelayDb.RelayDb["Service"]),
+          deletionLookup(() => state.deleted),
           Layer.succeed(SandboxEnsureQueue.SandboxEnsureQueue, {
             send: (job) => Effect.sync(() => void queued.push(job)),
           }),
@@ -198,7 +215,10 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
               Effect.sync(() => {
                 expect(environmentId).toBe(sandboxEnvironmentIdForUser(userId));
                 return state.linked
-                  ? ({ environmentId } as EnvironmentLinks.RelayLinkedEnvironmentRecord)
+                  ? ({
+                      environmentId,
+                      endpoint: { httpBaseUrl: "https://owner.example" },
+                    } as EnvironmentLinks.RelayLinkedEnvironmentRecord)
                   : null;
               }),
           }),
@@ -208,6 +228,12 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
               Effect.succeed(`grant:${userId}:${environmentId}`),
           }),
           Layer.mock(SandboxWake.SandboxWake, {
+            awaitReady: (target) => {
+              expect(target.userId).toBe("user_new");
+              return Effect.succeed(
+                state.ready ? { status: "ready" as const } : { status: "starting" as const },
+              );
+            },
             ensureUnlinked: (request) =>
               Effect.suspend(() => {
                 ensured.push(request);

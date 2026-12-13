@@ -107,7 +107,7 @@ export interface McpAppFrameHandlers {
   readonly openAppLink?: (url: string) => Promise<void>;
   /** Runs after a tool that is not read-only succeeds. */
   readonly afterChange?: () => void;
-  readonly skipToolConfirmation?: (name: string) => boolean;
+  readonly skipToolConfirmation?: (name: string, args: Record<string, unknown>) => boolean;
   readonly sharedRead?: (
     name: string,
     args: Record<string, unknown>,
@@ -426,9 +426,9 @@ export function McpAppFrameView(props: {
         const current = readLive().props;
         const activated =
           isMcpAppPageTarget(input) &&
+          documentLink.consumeClick() &&
           document.activeElement === frameRef.current &&
-          navigator.userActivation?.isActive === true &&
-          performance.now() - lastPageInputAt >= PAGE_ACTIVATION_MS;
+          navigator.userActivation?.isActive === true;
         if (isMcpAppPageTarget(input) && current.toolCall?.readOnlyTools?.includes(name)) {
           const checkRead = () => {
             requireCurrentDocument();
@@ -461,8 +461,9 @@ export function McpAppFrameView(props: {
           !info.value.readOnly &&
           !(
             activated &&
+            info.value.tool === undefined &&
             current.toolCall === readLive().props.toolCall &&
-            readLive().props.handlers.skipToolConfirmation?.(name)
+            readLive().props.handlers.skipToolConfirmation?.(name, args)
           )
         ) {
           const approved = await ask(

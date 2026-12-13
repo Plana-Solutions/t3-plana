@@ -5,7 +5,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { usePlanaAuth } from "../auth/planaAuthClient";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useRightPanelStore } from "../rightPanelStore";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -1027,6 +1027,8 @@ function ProjectView(props: {
     ) : null;
 
   const route = useThreadRouteTarget();
+  const params = useParams({ strict: false });
+  const setPageFile = useAtomSet(projectPageFile);
   const openFile = (file: ProjectFileRow) => {
     const target = {
       appId: app.id,
@@ -1048,7 +1050,14 @@ function ProjectView(props: {
     if (thread?.environmentId === environmentId) {
       useRightPanelStore.getState().openProjectFile(thread, target);
     } else {
-      appAtomRegistry.set(projectPageFile, { ...target, environmentId });
+      setPageFile({ ...target, environmentId });
+      if (!params.pageTool || params.environmentId !== environmentId) {
+        void router.navigate({
+          to: "/$environmentId/pages/$pageTool",
+          params: { environmentId, pageTool: app.showCaseTool },
+          search: { args: { desk: props.desk, key: props.caseKey } },
+        });
+      }
     }
     props.onNavigate();
   };

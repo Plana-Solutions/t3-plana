@@ -437,11 +437,16 @@ describe("PlanaProjectSidebar in Chromium", () => {
       sandboxPath: null,
       modelContext: null,
     });
+    await screen.router!.navigate({ to: "/issues", search: { who: "all", status: "open" } });
     await userEvent.click(
       screen.getByRole("button", { name: /Bygglovschecklista-sammanfattning/ }),
     );
     const preview = page.getByRole("dialog");
     await expect.element(preview.getByText("Underlag för beslut")).toBeVisible();
+    expect(screen.router!.state.location).toMatchObject({
+      pathname: `/${environmentId}/pages/${app.showCaseTool}`,
+      search: { args: { desk: "general", key: "1" } },
+    });
     expect(open).not.toHaveBeenCalled();
     expect(startThread).not.toHaveBeenCalled();
     expect(presignProjectFile).toHaveBeenCalledExactlyOnceWith(appAtomRegistry, {

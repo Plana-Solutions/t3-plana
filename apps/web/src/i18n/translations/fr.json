@@ -6737,6 +6737,7 @@
   "646a8bc95b317f8c": "Copier le fil",
   "a9d175e987c826db": "Associer une pull request au fil",
   "521642b9445bb6f1": "Afficher les éléments associés",
+  "8abb96649d65d4af": "Partager avec des collègues",
   "ee6c5844f9bfa854": "Partager avec un invité",
   "2d3d7b18b952105e": "Redémarrer la session de l’agent",
   "9f8126ae246984b2": "La session de l’agent va redémarrer",
@@ -9359,7 +9360,6 @@
   "e4cdb23798a61462": "Fichiers ignorés en raison de leur taille (plus de 100 Mo) ou d’un chemin non valide",
   "2932d299f18de6af": "Le stockage de fichiers n’est pas connecté.",
   "efe494823426a7f9": "Se reconnecter",
-  "ca71e4b273db06da": "Seuls les propriétaires et les administrateurs peuvent importer des dossiers.",
   "efe833e6f67afbf4": "Importation…",
   "30a4172d9773c4ff": "Importer un dossier",
   "dea7a8285b4d189b": [
@@ -9472,6 +9472,7 @@
   "ce9a4284583ec40b": "Nouveau projet",
   "12d42d168d61430a": "Impossible de créer le projet.",
   "baaf07d893736ec8": "Créer",
+  "777bcd512498bc96": "Partagés avec moi",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
@@ -10275,7 +10276,6 @@
   "ec5e89ce54bc1048": "Créer un lien",
   "e2b5f170e6809236": [["guestName"], " est invité"],
   "012e3236dca5e881": "Lien invité actif",
-  "46215f972e430c49": "Invité",
   "360366a33f235a20": [
     [
       "count",
@@ -10286,10 +10286,14 @@
       }
     ]
   ],
+  "46215f972e430c49": "Invité",
   "ff14af278ec777a8": ["Ignorer le message de ", ["guestName"]],
   "8f08cbfce09b2162": ["Envoyer le message de ", ["guestName"]],
+  "3713464ad11a4575": "Partager avec des collègues",
   "1b8e5125412bfefb": "Partager avec un invité",
+  "3479c72c97b1663b": "Vos collègues verront cette discussion, y compris les messages précédents, le raisonnement et les résultats des commandes. Vous acceptez ou refusez chaque message proposé.",
   "356ec2ce33231586": "L’invité voit le fil comme vous, y compris la sortie des commandes et le raisonnement de l’agent. Chaque message qu’il envoie attend votre validation.",
+  "a87e4c3f2589d1c1": "Adresses e-mail professionnelles séparées par des virgules",
   "abd89e9eefedf11b": "Terminé",
   "18d166056c1ab6ff": "Arrêter le partage",
   "7a2d510eac9e4587": "Lien invité expiré",
@@ -12988,6 +12992,8 @@
   "ef4769c41092fcfd": "Message",
   "9d6809340878123a": "Fichiers à joindre",
   "da213f610a6cea88": "Envoyer",
+  "0d870abf737891c1": "Cette discussion est indisponible. Réessayez plus tard ou demandez à son propriétaire de vérifier le partage.",
+  "f59522cc23b6e622": "Retour aux discussions",
   "cca4308fd3271348": "Rejoindre un fil partagé",
   "5ff008032f77bf33": "Rejoindre",
   "bbdf85f06b8cc315": "Le propriétaire voit votre nom et approuve chaque message avant qu’il parvienne à l’agent.",

@@ -13,9 +13,40 @@ import { parseCustomerFlag, setupCustomer, type CustomerSetup } from "./auth-set
 const BASE_URL = "https://dashboard.plana.test";
 const sent: PlanaEmail[] = [];
 
+const connected = new Set<string>();
+const verified = new Set<string>();
+const started = new Set<string>();
 const testLayer = PlanaAuth.layer({
   baseURL: BASE_URL,
   audience: "https://relay.plana.test",
+  setup: {
+    stage: "dev",
+    files: () => true,
+    executor: (id) => connected.has(id),
+    email: true,
+    provisioning: async (id, action) => {
+      if (action === "start") started.add(id);
+      return verified.has(id)
+        ? {
+            step: "ready",
+            generation: 1,
+            blocked: null,
+            verifiedAt: 1,
+            storage: null,
+            executor: null,
+          }
+        : started.has(id)
+          ? {
+              step: "verify",
+              generation: 1,
+              blocked: "consent",
+              verifiedAt: null,
+              storage: null,
+              executor: null,
+            }
+          : null;
+    },
+  },
   sendEmail: (email) => Effect.sync(() => void sent.push(email)),
   sendAccountEvent: () => Effect.void,
   setupToken: Redacted.make("setup-token"),
@@ -40,16 +71,18 @@ const setup = (apply: boolean): CustomerSetup => ({
   apply,
   slug: "genova",
   name: "Genova",
-  adminEmail: "anna@genova.test",
-  inviterEmail: "noreply@plana.test",
+  stage: "dev",
   baseURL: BASE_URL,
   setupToken: Redacted.make("setup-token"),
 });
 
 /** Runs the script against the auth handler in place of the deployed Worker. */
-const runSetup = Effect.fn("test.runSetup")(function* (apply: boolean) {
+const runSetup = Effect.fn("test.runSetup")(function* (
+  apply: boolean,
+  options: Partial<CustomerSetup> = {},
+) {
   const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
-  return yield* setupCustomer(setup(apply)).pipe(
+  return yield* setupCustomer({ ...setup(apply), ...options }).pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.provideService(FetchHttpClient.Fetch, (input, init) =>
       raw.handler(new Request(input, init)),
@@ -71,17 +104,84 @@ it.layer(testLayer)("auth-setup", (it) => {
     }),
   );
 
+  it.effect("pins mutations and never combines a workflow transition with an invitation", () =>
+    Effect.gen(function* () {
+      const identity = { slug: "fresh", name: "Fresh" };
+      const before = sent.length;
+      const created = yield* runSetup(true, { ...identity, action: "start" });
+      assert.isTrue(created.created);
+      assert.equal(created.progress?.blocked, "consent");
+      const organizationId = created.organizationId!;
+      const duplicate = yield* runSetup(true, { ...identity, action: "start" });
+      assert.equal(duplicate.organizationId, organizationId);
+      assert.isFalse(duplicate.created);
+      const invitation = {
+        action: "invite",
+        adminEmail: "one@fresh.test",
+        inviterEmail: "sender@plana.test",
+      } as const;
+      for (const action of ["resume", "verify"] as const) {
+        assert.isTrue(yield* Effect.isFailure(runSetup(true, { ...identity, action })));
+        assert.isTrue(
+          yield* Effect.isFailure(
+            runSetup(true, { ...identity, organizationId, invitation, action }),
+          ),
+        );
+      }
+      connected.add(organizationId);
+      assert.isTrue(
+        yield* Effect.isFailure(runSetup(true, { ...identity, organizationId, invitation })),
+      );
+      assert.equal(sent.length, before);
+    }),
+  );
+
   it.effect("creates the organization and invites the admin as owner, once", () =>
     Effect.gen(function* () {
       const created = yield* runSetup(true);
       assert.isTrue(created.created);
-      assert.isTrue(created.invited);
+      assert.isFalse(created.invited);
+      assert.equal(sent.length, 0);
+      const owner = {
+        organizationId: created.organizationId!,
+        invitation: {
+          action: "invite",
+          adminEmail: "anna@genova.test",
+          inviterEmail: "noreply@plana.test",
+        },
+      } as const;
+      assert.isFalse((yield* runSetup(false, owner)).executor);
+      assert.isTrue(yield* Effect.isFailure(runSetup(true, owner)));
+      assert.equal((yield* runSetup(false)).owner, "absent");
+      const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
+      const context = yield* Effect.promise(() => raw.$context);
+      yield* Effect.promise(() =>
+        context.internalAdapter.createUser(
+          {
+            email: owner.invitation.adminEmail,
+            name: "Anna",
+            emailVerified: false,
+          },
+          { method: "plana-invite" },
+        ),
+      );
+      connected.add(owner.organizationId);
+      assert.isTrue(yield* Effect.isFailure(runSetup(true, owner)));
+      assert.equal(sent.length, 0);
+      verified.add(owner.organizationId);
+      assert.isFalse((yield* runSetup(false, owner)).invited);
+      assert.isTrue((yield* runSetup(true, owner)).invited);
+      assert.isFalse((yield* runSetup(true, owner)).invited);
       assert.equal(sent.length, 1);
       assert.equal(sent[0]?.template === "invitation" && sent[0].variables.role, "Ägare");
 
       const again = yield* runSetup(true);
       assert.equal(again.organizationId, created.organizationId);
       assert.isFalse(again.created);
+      assert.equal(again.owner, "pending");
+      assert.equal(sent.length, 1);
+      yield* runSetup(true, { ...owner, invitation: { ...owner.invitation, action: "resend" } });
+      assert.equal(sent.length, 2);
     }),
   );
 });

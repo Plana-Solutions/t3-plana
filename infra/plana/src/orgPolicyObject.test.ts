@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -120,4 +121,89 @@ describe("OrgPolicyObject SQLite storage", () => {
         }
       }),
   );
+});
+
+it.effect("activates only a newer runtime for the same company outside the editable policy", () =>
+  Effect.gen(function* () {
+    const { db, makeHandler } = makeInMemoryOrgPolicyStorage();
+    try {
+      const handler = yield* makeHandler;
+      const runtime = {
+        orgId: "north",
+        stage: "dev",
+        version: 2,
+        verifiedAt: 123,
+        storage: {
+          bucket: "north-files",
+          account: "acct",
+          parent: "parent",
+          reader: "reader",
+          secret: "R2_0123456789ABCDEF12345678",
+        },
+        executor: {
+          group: "north",
+          bot: "bot",
+          app: "app",
+          slug: "north",
+          connection: "conn",
+          deployment: "release",
+          source: "base",
+          commit: "rev",
+        },
+      } as const;
+      assert.isNull(yield* handler.getRuntime());
+      assert.isTrue(yield* handler.activate(runtime));
+      assert.isTrue(yield* handler.activate(runtime));
+      assert.isFalse(yield* handler.activate({ ...runtime, verifiedAt: 456 }));
+      assert.isFalse(yield* handler.activate({ ...runtime, version: 1 }));
+      assert.isFalse(yield* handler.activate({ ...runtime, orgId: "south", version: 3 }));
+      assert.isFalse(yield* handler.activate({ ...runtime, stage: "prod", version: 3 }));
+      assert.isNull(yield* handler.getPolicy());
+      assert.deepEqual(yield* handler.listAuditLog(10), []);
+      assert.deepEqual(yield* (yield* makeHandler).getRuntime(), runtime);
+      assert.isTrue(yield* handler.activate({ ...runtime, version: 3 }));
+    } finally {
+      db.close();
+    }
+  }).pipe(
+    Effect.provideService(
+      Alchemy.RuntimeContext,
+      Alchemy.RuntimeContext.of({
+        Type: "worker",
+        id: "org-policy-test",
+        env: {},
+        get: () => Effect.undefined,
+        set: (id) => Effect.succeed(id),
+      }),
+    ),
+  ),
+);
+
+it("keeps a company assignment intact on a conflicting D1 claim", () => {
+  const db = new NodeSqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(
+      NodeFS.readFileSync(new URL("../migrations/0001_onboarding.sql", import.meta.url), "utf8"),
+    );
+    db.exec("INSERT INTO plana_provisioning(org_id) VALUES ('north'),('south')");
+    const claim = db.prepare(
+      "UPDATE OR IGNORE plana_provisioning SET connection_id=?,app_id=?,bot_id=?,group_id=?,bucket=? WHERE org_id=?",
+    );
+    const keys = ["connection", "app", "bot", "group", "bucket"];
+    assert.equal(claim.run(...keys, "north").changes, 1);
+    for (const same of keys) {
+      assert.equal(
+        claim.run(...keys.map((k) => (k === same ? k : k + "-south")), "south").changes,
+        0,
+      );
+    }
+    assert.equal(claim.run(...keys.map((k) => k + "-south"), "south").changes, 1);
+    assert.equal(
+      db.prepare("SELECT org_id FROM plana_provisioning WHERE connection_id=?").get("connection")
+        ?.org_id,
+      "north",
+    );
+  } finally {
+    db.close();
+  }
 });

@@ -32,7 +32,7 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
 import type { PlanaTokenVerifier } from "./auth/planaToken.ts";
-import { isOrgAdminRole } from "./auth/roles.ts";
+import { isOrgAdminRole, primaryRole } from "./auth/roles.ts";
 import {
   orgProjectsPrefix,
   projectFilesPrefix,
@@ -94,6 +94,9 @@ export interface PolicyHttpAuthConfig {
   readonly projectFiles?:
     | {
         readonly tokenKey: Redacted.Redacted<string>;
+        readonly resolve?: (
+          orgId: string,
+        ) => Effect.Effect<Cloudflare.R2.S3CredentialsValue | undefined, "unavailable">;
         readonly buckets: ReadonlyMap<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>;
         readonly upload?: (
           orgId: string,
@@ -435,10 +438,18 @@ const projectFilesCredentialsRoute = (
         return HttpServerResponse.text("invalid project slug", { status: 400 });
       }
       const credentials = config.buckets.get(identity.orgId);
-      if (!credentials) {
+      const s3 = credentials
+        ? yield* credentials
+        : config.resolve && resolveUserOrgRole
+          ? yield* config.resolve(identity.orgId).pipe(Effect.orElseSucceed(() => null))
+          : undefined;
+      // A 403 unmounts active outputs. Keep valid grants on a temporary vault outage.
+      if (s3 === null) {
+        return HttpServerResponse.text("file credentials unavailable", { status: 503 });
+      }
+      if (!s3) {
         return HttpServerResponse.text("organization files are not provisioned", { status: 403 });
       }
-      const s3 = yield* credentials;
       const now = yield* Clock.currentTimeMillis;
       const payload = yield* mintR2PrefixCredentials(s3, granted.prefix, granted.scope, now);
       return yield* HttpServerResponse.json(payload, {
@@ -464,9 +475,9 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       if (
         !orgId ||
         orgId !== params.orgId ||
-        !isOrgAdminRole(claims.orgRole) ||
+        claims.orgRole === null ||
         !auth.resolveUserOrgRole ||
-        !isOrgAdminRole(yield* auth.resolveUserOrgRole({ userId, orgId }))
+        primaryRole(yield* auth.resolveUserOrgRole({ userId, orgId })) === null
       ) {
         return HttpServerResponse.empty({ status: 403 });
       }

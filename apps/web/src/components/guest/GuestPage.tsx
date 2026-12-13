@@ -1,4 +1,6 @@
 import {
+  guestRoute,
+  isOrganizationShare,
   GUEST_MESSAGE_MAX_LENGTH,
   GUEST_HISTORY_ROUTE,
   GUEST_NAME_MAX_LENGTH,
@@ -142,7 +144,7 @@ async function fetchGuestHistoryPage(
   const failed = m(msg("Could not load earlier turns. Try again."));
   try {
     const response = await fetch(
-      `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&cursor=${encodeURIComponent(cursor)}&compactIds=1`,
+      `${guestRoute(shareId, GUEST_HISTORY_ROUTE)}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&cursor=${encodeURIComponent(cursor)}&compactIds=1`,
     );
     const json: unknown = await response.json().catch(() => null);
     if (!response.ok) {
@@ -159,12 +161,13 @@ async function fetchGuestHistoryPage(
 
 /** Resolves to null on success, or to a message the guest can read. */
 async function postGuest(
+  shareId: string,
   path: "redeem" | `messages?${string}`,
   body: typeof GuestRedeemRequest.Encoded | FormData,
 ): Promise<string | null> {
   try {
     const response = await fetch(
-      `${GUEST_ROUTE_PREFIX}/${path}`,
+      `${guestRoute(shareId, GUEST_ROUTE_PREFIX)}/${path}`,
       body instanceof FormData
         ? { method: "POST", body }
         : {
@@ -205,7 +208,9 @@ export function GuestPage() {
   useEffect(() => {
     if (shareId === null) return;
     let live = true;
-    void fetch(`${GUEST_ROUTE_PREFIX}/session?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`)
+    void fetch(
+      `${guestRoute(shareId, GUEST_ROUTE_PREFIX)}/session?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
+    )
       .then(
         (response): GuestAccess =>
           response.ok ? "session" : credential !== null ? "name" : "none",
@@ -246,6 +251,8 @@ export function GuestPage() {
         />
       ) : access === "session" && shareId !== null ? (
         <GuestSession shareId={shareId} />
+      ) : shareId && isOrganizationShare(shareId) ? (
+        <SharedChatUnavailable />
       ) : (
         <Notice
           title={gt`This link has ended or is not valid`}
@@ -327,7 +334,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
   useEffect(() => {
     const source = new EventSource(
-      `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1`,
+      `${guestRoute(shareId, GUEST_ROUTE_PREFIX)}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1`,
     );
     source.addEventListener("message", (message) => {
       const event = parseGuestStreamEvent(message.data);
@@ -348,6 +355,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
     };
   }, [shareId]);
 
+  if ((stream.ended || rejected) && isOrganizationShare(shareId)) return <SharedChatUnavailable />;
   if (stream.ended || (rejected && stream.view !== null)) {
     return (
       <Notice title={gt`This link has ended`} detail={gt`The owner stopped sharing this thread.`} />
@@ -370,6 +378,19 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
       title={gt`This link has ended or is not valid`}
       detail={gt`Ask the owner for a new link. Each link works in one browser.`}
     />
+  );
+}
+
+function SharedChatUnavailable() {
+  return (
+    <div className="m-auto flex max-w-sm flex-col gap-3 p-6 text-center text-sm">
+      <p>
+        <T>This chat is unavailable. Try again later or ask the owner to check sharing.</T>
+      </p>
+      <a href="/" className="underline">
+        <T>Back to chats</T>
+      </a>
+    </div>
   );
 }
 
@@ -398,7 +419,7 @@ function NameForm({
     const trimmed = name.trim();
     if (trimmed === "" || submitting) return;
     setSubmitting(true);
-    const failure = await postGuest("redeem", { credential, name: trimmed });
+    const failure = await postGuest("", "redeem", { credential, name: trimmed });
     setSubmitting(false);
     if (failure === null) onJoined();
     else setError(failure);
@@ -463,7 +484,13 @@ function GuestThread({
     <>
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
-        <ExpiryLabel expiresAt={expiresAt} />
+        {isOrganizationShare(shareId) ? (
+          <a href="/" className="text-sm underline">
+            <T>Back to chats</T>
+          </a>
+        ) : (
+          <ExpiryLabel expiresAt={expiresAt} />
+        )}
       </header>
       <HostImageUrlContext value={hostImageUrl}>
         <ReadOnlyThreadTimeline
@@ -536,7 +563,7 @@ function UnplacedGuestMessage({
   const url = (attachment: { readonly id: string }) => guestAttachmentUrl(shareId, attachment.id);
   return (
     <div className="flex flex-col items-end gap-1">
-      <GuestMessageName name={gt({ context: "the guest's own messages" })`You`} />
+      <GuestMessageName name={message.author ?? gt({ context: "the guest's own messages" })`You`} />
       <div
         className={cn(
           BUBBLE,
@@ -649,6 +676,7 @@ function GuestComposer({
     form.append("text", trimmed);
     for (const staged of sentFiles) form.append("file", staged.file, staged.file.name);
     const failure = await postGuest(
+      shareId,
       `messages?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
       form,
     );
@@ -768,7 +796,7 @@ function GuestComposer({
             {error}
           </p>
         ) : (
-          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          <p className="min-w-0 flex-1 text-xs text-balance text-muted-foreground">
             <T>The owner approves each message</T>
           </p>
         )}

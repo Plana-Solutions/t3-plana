@@ -98,6 +98,13 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   the sidebar row layout, take the policy's defaults; a layout the user arranged stays.
   `apps/web/src/managedClientSettings.logic.test.ts` ("presets a policy's sidebar row layout over
   a decoded, untouched layout").
+- **Private company assignments never enter editable policies.** D1 reserves each connection
+  across organizations. A stale workflow cannot replace a newer runtime, and file grants check
+  current membership before reading the private parent. `infra/plana/src/orgPolicyObject.test.ts`
+  and `infra/plana/src/service.test.ts`.
+- **Provisioning never sends an owner invitation.** The stage and organization identity must match.
+  A pending owner's link is sent again only on explicit resend. `infra/plana/scripts/auth-setup.test.ts`
+  and `infra/plana/src/auth/planaAuth.test.ts`.
 - **A new organization starts from Plana's policy.** The first read of an organization's policy
   creates it from the starting policy (Plana's hidden surfaces, locked `defaultTheme: "plana"`,
   `limits.providers.allowedDrivers: ["claudeAgent"]`, and client defaults including the row layout),
@@ -224,11 +231,16 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
   `infra/relay/src/http/Api.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
+- **Only invited colleagues can open a shared company chat.** Plana uses the guest timeline
+  with account access instead of a public invitation. Policy checks both current memberships.
+  The owner server checks the signed viewer and the live share, attributes each proposal and
+  releases the directory entry when the share ends.
+  `apps/server/src/guest/GuestShareService.test.ts`, `apps/web/src/components/threadActionMenu.logic.test.ts`.
 - **A sandbox can only request files for its own organization.** The policy Worker verifies
   current membership for signed policy reads and file grants. It selects the company's R2 bucket
   from the signed organization ID and denies grants for unmapped organizations. Only output
-  prefixes receive write access. Browser imports require an owner or admin role in both the
-  signed session and current membership. They create new source objects without replacing originals.
+  prefixes receive write access. Every current member can import files through the browser.
+  A signed session and a live membership check are both required. Originals cannot be overwritten.
   `infra/plana/src/service.test.ts`, `infra/plana/src/projectFiles.test.ts`.
 - **A sandbox is born linked, with a grant instead of an approval.** The sandbox is the
   account's own, so the relay's ensure (in the queue and in the app alike) issues a single-use,

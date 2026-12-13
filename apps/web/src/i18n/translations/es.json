@@ -6689,6 +6689,7 @@
   "646a8bc95b317f8c": "Copiar hilo",
   "a9d175e987c826db": "Vincular una pull request al hilo",
   "521642b9445bb6f1": "Mostrar elementos vinculados",
+  "8abb96649d65d4af": "Compartir con compañeros",
   "ee6c5844f9bfa854": "Compartir con un invitado",
   "2d3d7b18b952105e": "Reiniciar sesión del agente",
   "9f8126ae246984b2": "La sesión del agente se reiniciará",
@@ -9300,7 +9301,6 @@
   "e4cdb23798a61462": "Omitidos por tamaño (más de 100 MB) o ruta no válida",
   "2932d299f18de6af": "El almacenamiento de archivos no está conectado.",
   "efe494823426a7f9": "Volver a iniciar sesión",
-  "ca71e4b273db06da": "Solo los propietarios y administradores pueden subir carpetas.",
   "efe833e6f67afbf4": "Subiendo…",
   "30a4172d9773c4ff": "Subir carpeta",
   "dea7a8285b4d189b": [
@@ -9413,6 +9413,7 @@
   "ce9a4284583ec40b": "Nuevo proyecto",
   "12d42d168d61430a": "No se pudo crear el proyecto.",
   "baaf07d893736ec8": "Crear",
+  "777bcd512498bc96": "Compartido conmigo",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
@@ -10205,7 +10206,6 @@
   "ec5e89ce54bc1048": "Crear enlace",
   "e2b5f170e6809236": [["guestName"], " es un invitado"],
   "012e3236dca5e881": "Enlace de invitado activo",
-  "46215f972e430c49": "Invitado",
   "360366a33f235a20": [
     [
       "count",
@@ -10216,10 +10216,14 @@
       }
     ]
   ],
+  "46215f972e430c49": "Invitado",
   "ff14af278ec777a8": ["Descartar el mensaje de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar el mensaje de ", ["guestName"]],
+  "3713464ad11a4575": "Compartir con compañeros",
   "1b8e5125412bfefb": "Compartir con un invitado",
+  "3479c72c97b1663b": "Tus compañeros verán este chat, incluidos los mensajes anteriores, el razonamiento y la salida de los comandos. Tú apruebas o descartas cada mensaje propuesto.",
   "356ec2ce33231586": "El invitado ve el hilo igual que tú, incluida la salida de los comandos y el razonamiento del agente. Cada mensaje que envía espera tu aprobación.",
+  "a87e4c3f2589d1c1": "Correos del trabajo separados por comas",
   "abd89e9eefedf11b": "Listo",
   "18d166056c1ab6ff": "Dejar de compartir",
   "7a2d510eac9e4587": "El enlace de invitado caducó",
@@ -12908,6 +12912,8 @@
   "ef4769c41092fcfd": "Mensaje",
   "9d6809340878123a": "Archivos que adjuntar",
   "da213f610a6cea88": "Enviar",
+  "0d870abf737891c1": "Este chat no está disponible. Vuelve a intentarlo más tarde o pide a su propietario que compruebe el acceso.",
+  "f59522cc23b6e622": "Volver a los chats",
   "cca4308fd3271348": "Unirse a un hilo compartido",
   "5ff008032f77bf33": "Unirse",
   "bbdf85f06b8cc315": "El propietario ve tu nombre y aprueba cada mensaje antes de que le llegue al agente.",

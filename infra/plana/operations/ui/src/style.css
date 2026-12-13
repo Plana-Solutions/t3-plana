@@ -1,0 +1,137 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  color: var(--executor-foreground);
+  background: var(--executor-background);
+  font: 15px/1.5 var(--executor-font-sans);
+}
+main {
+  max-width: 760px;
+  margin: auto;
+  padding: clamp(18px, 5vw, 52px) 20px;
+}
+header,
+fieldset {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+header span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--executor-muted);
+}
+header span:last-child {
+  padding: 3px 9px;
+  border-radius: 20px;
+  border: 1px solid var(--executor-border);
+}
+h1 {
+  font-size: clamp(25px, 4vw, 34px);
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  margin: 28px 0 8px;
+}
+h2 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+p,
+code {
+  color: var(--executor-muted);
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+code {
+  font: 13px var(--executor-font-mono);
+}
+fieldset {
+  padding: 0;
+  border: 0;
+  margin: 24px 0 0;
+  align-items: flex-end;
+  min-width: 0;
+}
+label {
+  font-weight: 500;
+  flex: 1 1 175px;
+  font-size: 14px;
+}
+input,
+button {
+  background: var(--executor-background);
+  color: inherit;
+  border: 1px solid var(--executor-input);
+  padding: 10px 12px;
+  border-radius: var(--executor-radius-md);
+  font: inherit;
+  line-height: 20px;
+}
+input {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+button {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 550;
+}
+button.primary {
+  color: var(--executor-primary-foreground);
+  background: var(--executor-primary);
+  border-color: transparent;
+}
+button:hover {
+  opacity: 0.82;
+}
+:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+section {
+  margin-top: 26px;
+  padding: 22px;
+  border: 1px solid var(--executor-border);
+  border-radius: var(--executor-radius-lg);
+  background: var(--executor-surface);
+}
+section > button {
+  margin-top: 12px;
+}
+ol {
+  padding: 0;
+  list-style: none;
+  margin: 18px 0 10px;
+}
+li {
+  padding: 6px 0;
+  display: flex;
+  gap: 10px;
+}
+b {
+  width: 20px;
+  text-align: center;
+  color: var(--executor-muted);
+}
+li[data-done="true"] b {
+  color: light-dark(#087154, #83d4af);
+}
+[role="alert"] {
+  color: var(--executor-destructive);
+  margin-top: 18px;
+}
+@media (max-width: 540px) {
+  fieldset {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  section {
+    padding: 16px;
+  }
+}

@@ -4,106 +4,200 @@ import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import { Progress, Stage } from "../provisioning/model.ts";
 import { inviteMember, isInviteError, type InviteContext, type InviteDeps } from "./invite.ts";
 
-export interface CustomerInput {
-  /** The customer key, such as `genova`. Setup finds the organization by it; access never does. */
-  readonly slug: string;
-  readonly name: string;
-  readonly adminEmail: string;
-  readonly inviter: { readonly name: string; readonly email: string };
+const email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/));
+const CustomerRequest = Schema.Struct({
+  stage: Stage,
+  action: Schema.optional(Schema.Literals(["start", "resume", "verify", "status"])),
+  slug: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)),
+  name: Schema.String.check(Schema.isNonEmpty()),
+  organizationId: Schema.optional(Schema.NonEmptyString),
+  apply: Schema.Boolean,
+  invitation: Schema.optional(
+    Schema.Struct({
+      action: Schema.Literals(["invite", "resend"]),
+      adminEmail: email,
+      inviterEmail: email,
+    }),
+  ),
+});
+
+export type CustomerInput = typeof CustomerRequest.Type;
+
+export const CustomerResult = Schema.Struct({
+  organizationId: Schema.NullOr(Schema.String),
+  created: Schema.Boolean,
+  invited: Schema.Boolean,
+  owner: Schema.Literals(["absent", "pending", "active"]),
+  progress: Schema.optional(Schema.NullOr(Progress)),
+  files: Schema.Boolean,
+  executor: Schema.Boolean,
+  email: Schema.Boolean,
+});
+
+export interface SetupConfig {
+  readonly stage: string;
+  readonly email: boolean;
+  readonly provisioning: (
+    orgId: string,
+    action: NonNullable<CustomerInput["action"]>,
+  ) => Promise<Progress | null>;
+  readonly files: (orgId: string) => boolean;
+  readonly executor: (orgId: string) => boolean;
 }
 
-export interface CustomerResult {
-  /** Null only on a dry run for an organization that does not exist yet. */
-  readonly organizationId: string | null;
-  readonly created: boolean;
-  /** False when the admin has already set a password, so there was nothing to send. */
-  readonly invited: boolean;
-}
-
-type ProvisionContext = InviteContext & {
-  readonly adapter: Pick<InviteContext["adapter"], "findOne" | "create">;
-};
-
-/**
- * The organization has no owner yet, or this person is it. A re-run after a failed first run (the
- * email bounced, say) must not demote the owner to admin.
- */
-const ownedBy = async (context: ProvisionContext, organizationId: string, email: string) => {
-  const owner = await context.adapter.findOne<{ userId: string }>({
-    model: "member",
-    where: [
-      { field: "organizationId", value: organizationId },
-      { field: "role", value: "owner" },
-    ],
-  });
-  if (owner === null) return true;
-  const user = await context.adapter.findOne<{ email: string }>({
-    model: "user",
-    where: [{ field: "id", value: owner.userId }],
-  });
-  return user?.email.toLowerCase() === email.trim().toLowerCase();
-};
-
-/**
- * Creates a customer organization (its first admin becomes the owner) and invites that admin.
- * Safe to run again: an existing organization is kept, and the admin gets a fresh link only if
- * they have not set a password yet. Without `apply` nothing is written or sent.
- */
-export const provisionCustomer = async (
-  context: ProvisionContext,
-  deps: InviteDeps,
+const provisionCustomer = async (
+  context: InviteContext,
+  deps: InviteDeps & { setup: SetupConfig },
   input: CustomerInput,
-  apply: boolean,
-): Promise<CustomerResult> => {
-  const existing = await context.adapter.findOne<{ id: string }>({
+): Promise<typeof CustomerResult.Type> => {
+  const { setup } = deps;
+  if (input.stage !== setup.stage) throw new APIError("CONFLICT", { message: "Stage mismatch" });
+  let org = await context.adapter.findOne<{ id: string; name: string }>({
     model: "organization",
     where: [{ field: "slug", value: input.slug }],
   });
-  if (!apply) {
-    return { organizationId: existing?.id ?? null, created: existing === null, invited: false };
+  const invite = input.invitation;
+  if (
+    (org && org.name !== input.name) ||
+    (input.organizationId && input.organizationId !== org?.id) ||
+    (invite && !input.organizationId)
+  ) {
+    throw new APIError("CONFLICT", { message: "Check organization ID, slug and name" });
   }
-  const organization =
-    existing ??
-    (await context.adapter.create<Record<string, unknown>, { id: string }>({
+  if (
+    (invite && input.action) ||
+    (input.action && input.action !== "start" && !input.organizationId)
+  ) {
+    throw new APIError("CONFLICT", {
+      message: "Pin the organization and perform one action at a time",
+    });
+  }
+  const created = !org && input.apply && (!input.action || input.action === "start");
+  if (created) {
+    org = await context.adapter.create<Record<string, unknown>, { id: string; name: string }>({
       model: "organization",
       data: {
         name: input.name,
         slug: input.slug,
         createdAt: DateTime.toDate(DateTime.nowUnsafe()),
       },
-    }));
-  const created = existing === null;
-  try {
-    await inviteMember(context, deps, {
-      organizationId: organization.id,
-      email: input.adminEmail,
-      role: (await ownedBy(context, organization.id, input.adminEmail)) ? "owner" : "admin",
-      inviter: input.inviter,
     });
-  } catch (error) {
-    if (isInviteError(error) && error.reason === "already_member") {
-      return { organizationId: organization.id, created, invited: false };
-    }
-    throw error;
   }
-  return { organizationId: organization.id, created, invited: true };
+  const organizationId = org?.id ?? null;
+  const member =
+    organizationId &&
+    (await context.adapter.findOne<{ userId: string }>({
+      model: "member",
+      where: [
+        { field: "organizationId", value: organizationId },
+        { field: "role", value: "owner" },
+      ],
+    }));
+  const user =
+    member &&
+    (await context.adapter.findOne<{ email: string }>({
+      model: "user",
+      where: [{ field: "id", value: member.userId }],
+    }));
+  if (member && !user) throw new APIError("CONFLICT", { message: "Owner missing user" });
+  const address = invite?.adminEmail.toLowerCase();
+  if (address && user && user.email.toLowerCase() !== address) {
+    throw new APIError("CONFLICT", { message: "Another owner already exists" });
+  }
+  const target = user ? user.email : address;
+  const account =
+    target && (await context.internalAdapter.findUserByEmail(target, { includeAccounts: true }));
+  const active =
+    account && account.accounts.some((a) => a.providerId === "credential" && a.password);
+  const action = input.apply && input.action ? input.action : "status";
+  if (
+    action === "start" &&
+    organizationId &&
+    !created &&
+    !(await setup.provisioning(organizationId, "status"))
+  ) {
+    if (
+      !input.organizationId ||
+      setup.files(organizationId) ||
+      setup.executor(organizationId) ||
+      (await context.adapter.findOne({
+        model: "member",
+        where: [{ field: "organizationId", value: organizationId }],
+      }))
+    ) {
+      throw new APIError("CONFLICT", {
+        message: "Existing organization requires an explicit ID and an empty configuration",
+      });
+    }
+  }
+  const progress = organizationId ? await setup.provisioning(organizationId, action) : null;
+  if (action !== "status" && !progress)
+    throw new APIError("CONFLICT", {
+      message: "Provisioning unavailable. Check status and stage configuration.",
+    });
+  const result: typeof CustomerResult.Type = {
+    progress,
+    organizationId,
+    created,
+    invited: false,
+    owner: member ? (active ? "active" : "pending") : "absent",
+    files: !!progress?.storage || (!!organizationId && setup.files(organizationId)),
+    executor: !!progress?.executor || (!!organizationId && setup.executor(organizationId)),
+    email: setup.email,
+  };
+  if (!invite || !organizationId || !address) return result;
+  if (!member) {
+    const existingMember = await context.adapter.findOne({
+      model: "member",
+      where: [{ field: "organizationId", value: organizationId }],
+    });
+    // User creation can succeed before the first membership insert fails.
+    const unavailable =
+      account &&
+      (account.user.emailVerified ||
+        account.accounts.length > 0 ||
+        (await context.adapter.findOne({
+          model: "member",
+          where: [{ field: "userId", value: account.user.id }],
+        })));
+    if (existingMember || unavailable) {
+      throw new APIError("CONFLICT", {
+        message: "Initial setup requires an empty organization and an unassigned owner",
+      });
+    }
+  }
+  if (invite.action === "resend" && !member) {
+    throw new APIError("CONFLICT", { message: "No pending owner to resend to" });
+  }
+  if (!input.apply || active || (member && invite.action === "invite")) return result;
+  if (
+    progress?.step !== "ready" ||
+    !progress.verifiedAt ||
+    progress.blocked ||
+    !result.files ||
+    !result.executor ||
+    !result.email
+  ) {
+    throw new APIError("CONFLICT", {
+      message: "Verify onboarding and email configuration before inviting",
+    });
+  }
+  await inviteMember(context, deps, {
+    organizationId,
+    email: address,
+    role: "owner",
+    inviter: { name: "Plana", email: invite.inviterEmail },
+    ownerAction: invite.action,
+  });
+  return { ...result, owner: "pending", invited: true };
 };
-
-const ProvisionBody = Schema.toStandardSchemaV1(
-  Schema.Struct({
-    slug: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)),
-    name: Schema.String.check(Schema.isNonEmpty()),
-    adminEmail: Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)),
-    inviterEmail: Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)),
-    apply: Schema.Boolean,
-  }),
-);
 
 const encoder = new TextEncoder();
 
-const tokensEqual = async (left: string, right: string) => {
+export const tokensEqual = async (left: string, right: string) => {
   const [a, b] = await Promise.all([
     crypto.subtle.digest("SHA-256", encoder.encode(left)),
     crypto.subtle.digest("SHA-256", encoder.encode(right)),
@@ -115,22 +209,20 @@ const tokensEqual = async (left: string, right: string) => {
   return diff === 0;
 };
 
-/**
- * `POST /plana/provision-customer`: how `scripts/auth-setup.ts` creates a customer organization.
- * Runs in the Worker so it writes the deployed D1 database and sends mail with the Worker's key.
- * Off unless `PLANA_AUTH_SETUP_TOKEN` is set; the caller sends it as a bearer token.
- */
 export const planaProvisionPlugin = (
-  deps: InviteDeps & { readonly setupToken: Redacted.Redacted<string> | undefined },
+  deps: InviteDeps & {
+    readonly setup: SetupConfig;
+    readonly setupToken: Redacted.Redacted<string> | undefined;
+  },
 ) =>
   ({
     id: "plana-provision",
     endpoints: {
       provisionCustomer: createAuthEndpoint(
-        "/plana/provision-customer",
-        { method: "POST", body: ProvisionBody, requireHeaders: true },
+        "/plana/customer-setup",
+        { method: "POST", body: Schema.toStandardSchemaV1(CustomerRequest), requireHeaders: true },
         async (ctx) => {
-          const presented = ctx.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+          const presented = ctx.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1] ?? "";
           if (
             deps.setupToken === undefined ||
             presented.length === 0 ||
@@ -138,22 +230,14 @@ export const planaProvisionPlugin = (
           ) {
             throw new APIError("NOT_FOUND");
           }
-          const result = await provisionCustomer(
-            ctx.context,
-            deps,
-            {
-              slug: ctx.body.slug,
-              name: ctx.body.name,
-              adminEmail: ctx.body.adminEmail.trim().toLowerCase(),
-              inviter: { name: "Plana", email: ctx.body.inviterEmail },
+          const result = await provisionCustomer(ctx.context, deps, ctx.body).catch(
+            (error: unknown) => {
+              if (isInviteError(error)) {
+                throw new APIError("CONFLICT", { message: error.message });
+              }
+              throw error;
             },
-            ctx.body.apply,
-          ).catch((error: unknown) => {
-            if (isInviteError(error)) {
-              throw new APIError("CONFLICT", { message: error.message });
-            }
-            throw error;
-          });
+          );
           return ctx.json(result);
         },
       ),

@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { SetPasswordSurface } from "../components/auth/SetPasswordSurface";
+import { SetPasswordSurface } from "../components/auth/PlanaAuthPage";
 
 export const Route = createFileRoute("/set-password")({
   validateSearch: (search: Record<string, unknown>) => ({

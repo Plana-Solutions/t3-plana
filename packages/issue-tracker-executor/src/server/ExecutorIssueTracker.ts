@@ -1,14 +1,7 @@
-import * as Clock from "effect/Clock";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import {
-  IssueEventKind,
   EXECUTOR_HOST,
   EXECUTOR_TRACKER,
+  IssueEventKind,
   executorDeskScope,
   parseExecutorDeskScope,
   type IssueActor,
@@ -22,13 +15,15 @@ import {
   type TrackerIssueDetail,
   type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
-import {
-  decodeExecutorCall,
-  ExecutorMcp,
-  type ExecutorMcpError,
-  unfinishedExecutorCall,
-} from "./ExecutorMcp.ts";
+import { ExecutorMcp, unwrapExecutorCall, type ExecutorMcpError } from "./ExecutorMcp.ts";
 
 export const KIND = EXECUTOR_TRACKER;
 
@@ -64,18 +59,15 @@ const TOOLS = [
   "cases.candidates",
 ] as const;
 type ToolName = (typeof TOOLS)[number];
-
-interface CaseApp {
+type CaseApp = {
   readonly slug: string;
   readonly name: string;
-  /** What Executor addresses the app's tools by: `tools.<slug>.` or `tools["<slug>"].`. */
   readonly prefix: string;
   readonly tools: ReadonlySet<ToolName>;
-}
+};
 
 const APPS_TTL_MS = 5 * 60_000;
 const CASES_LIST_PATH = /^tools(?:\.([A-Za-z_$][\w$]*)|\["([^"]+)"\])\.cases\.list$/u;
-
 const Text = Schema.optional(Schema.NullOr(Schema.String));
 const CaseState = Schema.Struct({
   name: Schema.String,
@@ -151,58 +143,47 @@ const decodeDescribe = Schema.decodeUnknownOption(
   Schema.Struct({ items: Schema.Array(Schema.Struct({ path: Schema.String })) }),
 );
 const isEventKind = Schema.is(IssueEventKind);
+const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
-const text = (value: unknown) =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
-/** The app's own words for a refusal, without the wrapper Executor puts around a thrown error. */
 function appMessage(error: unknown): string | undefined {
   if (!Predicate.isObject(error)) return undefined;
-  const response = error["response"];
   const raw =
-    (Predicate.isObject(response) ? text(response["message"]) : undefined) ??
+    (Predicate.isObject(error["response"]) ? text(error["response"]["message"]) : undefined) ??
     text(error["message"]);
   return raw?.replace(/^The app threw \w*Error: /u, "");
 }
 
-/** Apps name people by plain text, so the name is all an actor has. */
 const toActor = (name: string | null | undefined): IssueActor | null => {
   const login = text(name);
-  return login === undefined ? null : { login, name: null, avatarUrl: null };
+  return login ? { login, name: null, avatarUrl: null } : null;
 };
 
-function toState(state: typeof CaseState.Type): IssueState {
-  const name = text(state.name) ?? state.category;
-  if (state.category !== "closed") return { category: "open", name };
-  const closeReason = text(state.closeReason);
-  return { category: "closed", name, ...(closeReason === undefined ? {} : { closeReason }) };
+function toState(s: typeof CaseState.Type): IssueState {
+  const name = text(s.name) ?? s.category;
+  if (s.category !== "closed") return { category: "open", name };
+  const closeReason = text(s.closeReason);
+  return { category: "closed", name, ...(closeReason ? { closeReason } : {}) };
 }
 
-/** An app with no page of its own for a case links to the Executor it lives on. */
-function toSummary(item: Case, serverOrigin: string): TrackerIssueSummary {
-  return {
-    key: item.key,
-    displayKey: text(item.displayKey) ?? `#${item.key}`,
-    title: text(item.title) ?? "Untitled",
-    url: text(item.url) ?? serverOrigin,
-    author: toActor(item.author),
-    state: toState(item.state),
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
-    closedAt: item.closedAt ?? null,
-    assignees: item.assignees.flatMap((name) => toActor(name) ?? []),
-    labels: item.labels.flatMap((label) => {
-      const name = text(label);
-      return name === undefined ? [] : [{ name, color: null }];
-    }),
-    commentCount: item.commentCount ?? 0,
-  };
-}
+const toSummary = (item: Case, origin: string): TrackerIssueSummary => ({
+  key: item.key,
+  displayKey: text(item.displayKey) ?? `#${item.key}`,
+  title: text(item.title) ?? "Untitled",
+  url: text(item.url) ?? origin,
+  author: toActor(item.author),
+  state: toState(item.state),
+  createdAt: item.createdAt,
+  updatedAt: item.updatedAt,
+  closedAt: item.closedAt ?? null,
+  assignees: item.assignees.flatMap((n) => toActor(n) ?? []),
+  labels: item.labels.flatMap((l) => (text(l) ? [{ name: text(l)!, color: null }] : [])),
+  commentCount: item.commentCount ?? 0,
+});
 
-function toDetail(item: CaseDetail, app: CaseApp, serverOrigin: string): TrackerIssueDetail {
+function toDetail(item: CaseDetail, app: CaseApp, origin: string): TrackerIssueDetail {
   const canUpdate = app.tools.has("cases.update");
   return {
-    ...toSummary(item, serverOrigin),
+    ...toSummary(item, origin),
     commentCount: item.commentCount ?? item.comments.length,
     body: item.body,
     viewer: null,
@@ -214,24 +195,23 @@ function toDetail(item: CaseDetail, app: CaseApp, serverOrigin: string): Tracker
       assignees: canUpdate,
     },
     states: item.states.map(toState),
-    comments: item.comments.map((comment) => ({
-      id: comment.id,
-      author: toActor(comment.author),
-      body: comment.body,
-      createdAt: comment.createdAt,
+    comments: item.comments.map((c) => ({
+      id: c.id,
+      author: toActor(c.author),
+      body: c.body,
+      createdAt: c.createdAt,
       url: null,
     })),
     commentsCursor: null,
-    events: item.events.flatMap((event) =>
-      isEventKind(event.kind)
+    events: item.events.flatMap((e) =>
+      isEventKind(e.kind)
         ? [
             {
-              // Apps number comments and events apart, and a timeline keys both by id.
-              id: `event-${event.id}`,
-              kind: event.kind,
-              actor: toActor(event.actor),
-              createdAt: event.createdAt,
-              detail: text(event.detail) ?? null,
+              id: `event-${e.id}`,
+              kind: e.kind,
+              actor: toActor(e.actor),
+              createdAt: e.createdAt,
+              detail: text(e.detail) ?? null,
             },
           ]
         : [],
@@ -251,10 +231,9 @@ const failure = (
     operation,
     reason,
     detail,
-    ...(cause === undefined ? {} : { cause }),
+    ...(cause !== undefined ? { cause } : {}),
   });
 
-/** No server chosen or a refused sign-in leaves the whole tracker unusable, not one request. */
 const fromMcp = (operation: string) => (error: ExecutorMcpError) =>
   failure(operation, error.reason === "failed" ? "failed" : "unauthenticated", error.detail, error);
 
@@ -263,11 +242,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
     const executor = yield* ExecutorMcp;
     const discovering = yield* Semaphore.make(1);
     let known:
-      | {
-          readonly fingerprint: string;
-          readonly at: number;
-          readonly apps: ReadonlyArray<CaseApp>;
-        }
+      | { readonly fingerprint: string; readonly at: number; readonly apps: ReadonlyArray<CaseApp> }
       | undefined;
 
     const callExecutor = <A>(
@@ -289,8 +264,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
 
     const discover = Effect.fn("ExecutorIssueTracker.discover")(function* (operation: string) {
       const candidates = new Map<string, Omit<CaseApp, "tools">>();
-      let offset = 0;
-      for (;;) {
+      for (let offset = 0; ;) {
         const found = yield* callExecutor(
           operation,
           "search",
@@ -300,9 +274,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
         for (const { path } of found.items) {
           const match = CASES_LIST_PATH.exec(path);
           const slug = match?.[1] ?? match?.[2];
-          if (slug === undefined) continue;
+          if (!slug) continue;
           const prefix = path.slice(0, -"cases.list".length);
-          const name = found.namespaces?.find((space) => `${space.path}.` === prefix)?.app;
+          const name = found.namespaces?.find((s) => `${s.path}.` === prefix)?.app;
           candidates.set(slug, { slug, prefix, name: text(name) ?? slug });
         }
         if (!found.next || found.next.offset <= offset || found.items.length === 0) break;
@@ -314,17 +288,14 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
           callExecutor(
             operation,
             "describe",
-            { paths: TOOLS.map((tool) => candidate.prefix + tool) },
+            { paths: TOOLS.map((t) => candidate.prefix + t) },
             decodeDescribe,
           ).pipe(
             Effect.map((described): ReadonlyArray<CaseApp> => {
-              const listed = new Set(described.items.map((item) => item.path));
-              const tools = new Set(TOOLS.filter((tool) => listed.has(candidate.prefix + tool)));
-              return REQUIRED_TOOLS.every((tool) => tools.has(tool))
-                ? [{ ...candidate, tools }]
-                : [];
+              const listed = new Set(described.items.map((i) => i.path));
+              const tools = new Set(TOOLS.filter((t) => listed.has(candidate.prefix + t)));
+              return REQUIRED_TOOLS.every((t) => tools.has(t)) ? [{ ...candidate, tools }] : [];
             }),
-            // One app Executor cannot describe must not hide the others.
             Effect.catch((error) =>
               Effect.logWarning("An Executor app's tools could not be described.", {
                 app: candidate.slug,
@@ -337,7 +308,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       return apps.flat();
     });
 
-    /** The case apps the user has not hidden, re-read every few minutes, on a refresh, or when the server changes. */
     const caseApps = (operation: string, refresh = false) =>
       discovering.withPermits(1)(
         Effect.gen(function* () {
@@ -345,7 +315,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
           const now = yield* Clock.currentTimeMillis;
           if (
             refresh ||
-            known === undefined ||
+            !known ||
             known.fingerprint !== server.fingerprint ||
             now - known.at >= APPS_TTL_MS
           ) {
@@ -353,7 +323,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
           }
           return {
             origin: server.origin,
-            apps: known.apps.filter((app) => !server.hiddenApps.has(app.slug)),
+            apps: known.apps.filter((a) => !server.hiddenApps.has(a.slug)),
           };
         }),
       );
@@ -365,17 +335,16 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
     ) {
       const parsed = parseExecutorDeskScope(scope);
       if (!parsed) return yield* failure(operation, "failed", "Pick an Executor desk in Settings.");
-      const { app: slug, desk } = parsed;
       const { apps, origin } = yield* caseApps(operation, refresh);
-      const app = apps.find((candidate) => candidate.slug === slug);
-      if (app === undefined) {
+      const app = apps.find((c) => c.slug === parsed.app);
+      if (!app) {
         return yield* failure(
           operation,
           "failed",
-          `No Executor app named "${slug}" keeps cases. Pick a desk again in Settings.`,
+          `No Executor app named "${parsed.app}" keeps cases. Pick a desk again in Settings.`,
         );
       }
-      return { app, desk, origin };
+      return { app, desk: parsed.desk, origin };
     });
 
     const callApp = <A>(
@@ -388,32 +357,23 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       if (!app.tools.has(tool)) {
         return Effect.fail(failure(operation, "failed", `${app.name} has no ${tool} tool.`));
       }
-      return callExecutor(
-        operation,
-        "call",
-        { calls: { path: app.prefix + tool, input } },
-        decodeExecutorCall,
-      ).pipe(
-        Effect.flatMap((run) => {
-          const answer = run.execution?.value;
-          if (run.status !== "completed" || answer === undefined) {
-            return Effect.fail(
-              failure(operation, "failed", unfinishedExecutorCall(tool, run.status)),
-            );
-          }
-          if (!answer.ok) {
-            if (Predicate.isObject(answer.error) && answer.error["kind"] === "UnknownTool") {
-              known = undefined;
-            }
+      return executor.callTool("call", { calls: { path: app.prefix + tool, input } }).pipe(
+        Effect.mapError(fromMcp(operation)),
+        Effect.flatMap((raw) => {
+          const unwrapped = unwrapExecutorCall(tool, raw);
+          if (!unwrapped.ok) {
+            if (unwrapped.unknownTool) known = undefined;
             return Effect.fail(
               failure(
                 operation,
                 "failed",
-                appMessage(answer.error) ?? `${app.name} could not run ${tool}.`,
+                unwrapped.message ??
+                  appMessage(unwrapped.error) ??
+                  `${app.name} could not run ${tool}.`,
               ),
             );
           }
-          return Effect.fromOption(decode(answer.value)).pipe(
+          return Effect.fromOption(decode(unwrapped.value)).pipe(
             Effect.mapError(() =>
               failure(operation, "failed", `${app.name} answered ${tool} in a way T3 cannot read.`),
             ),
@@ -440,13 +400,30 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       return { app, desk, found, origin };
     });
 
-    const api: StandaloneIssueTrackerApi = {
+    const mutateCase = Effect.fn("ExecutorIssueTracker.mutateCase")(function* (
+      operation: string,
+      tool: ToolName,
+      input: { readonly scope: string; readonly key: string },
+      extra: Record<string, unknown>,
+    ) {
+      const { app, desk } = yield* readCase(operation, input);
+      yield* callApp(operation, app, tool, { desk, key: input.key, ...extra }, Option.some);
+    });
+
+    return {
       kind: KIND,
       capabilities: CAPABILITIES,
       standalone: DESCRIPTOR,
-      // Cases have no web page of their own, so no pasted link names one.
       parseIssueUrl: () => null,
-
+      getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+      getViewer: () =>
+        Effect.fail(
+          failure(
+            "getViewer",
+            "failed",
+            "Executor does not say who is signed in, so cases cannot be narrowed to yours.",
+          ),
+        ),
       probeCredential: Effect.fn("ExecutorIssueTracker.probeCredential")(function* (_, options) {
         const { apps, origin } = yield* caseApps("probeCredential", options?.refresh === true);
         if (apps.length === 0) {
@@ -461,50 +438,36 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
           (app) =>
             callApp("probeCredential", app, "desks.list", {}, decodeDesks).pipe(
               Effect.map((desks) =>
-                desks.items.flatMap((desk) => {
-                  const key = text(desk.key);
-                  const name = text(desk.name) ?? key;
-                  return key === undefined || name === undefined
-                    ? []
-                    : [
+                desks.items.flatMap((d) => {
+                  const key = text(d.key);
+                  const name = text(d.name) ?? key;
+                  return key && name
+                    ? [
                         {
                           key: executorDeskScope(app.slug, key),
                           name: apps.length === 1 ? name : `${name} (${app.name})`,
                         },
-                      ];
+                      ]
+                    : [];
                 }),
               ),
-              Effect.tapError((error) =>
+              Effect.tapError((e) =>
                 Effect.logWarning("An Executor app's desks could not be listed.", {
                   app: app.slug,
-                  detail: error.detail,
+                  detail: e.detail,
                 }),
               ),
               Effect.result,
             ),
           { concurrency: 4 },
         );
-        const failed = listed.flatMap((result) =>
-          Result.isFailure(result) ? [result.failure] : [],
-        );
-        // One app that cannot list its desks must not take the others' away, but with none listed
-        // there is nothing to link a project to.
+        const failed = listed.flatMap((r) => (Result.isFailure(r) ? [r.failure] : []));
         if (failed.length === listed.length) return yield* failed[0]!;
         return {
           account: origin.replace(/^https?:\/\//u, ""),
-          scopes: listed.flatMap((result) => (Result.isSuccess(result) ? result.success : [])),
+          scopes: listed.flatMap((r) => (Result.isSuccess(r) ? r.success : [])),
         };
       }),
-
-      getViewer: () =>
-        Effect.fail(
-          failure(
-            "getViewer",
-            "failed",
-            "Executor does not say who is signed in, so cases cannot be narrowed to yours.",
-          ),
-        ),
-
       listIssues: Effect.fn("ExecutorIssueTracker.listIssues")(function* (input) {
         const { app, desk, origin } = yield* requireDesk("listIssues", input.scope, input.refresh);
         if (input.involvement === "mentioned") return { items: [], nextCursor: null };
@@ -519,13 +482,11 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
             state: input.state,
             sort: input.sort,
             limit: input.limit,
-            ...(query === undefined ? {} : { query }),
-            ...(input.labels === undefined || input.labels.length === 0
-              ? {}
-              : { labels: input.labels }),
-            ...(assignee === undefined ? {} : { assignee }),
+            ...(query ? { query } : {}),
+            ...(input.labels?.length ? { labels: input.labels } : {}),
+            ...(assignee !== undefined ? { assignee } : {}),
             ...(input.involvement === "authored" ? { author: input.viewer } : {}),
-            ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+            ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
           },
           decodePage,
         );
@@ -534,15 +495,10 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
           nextCursor: text(page.nextCursor) ?? null,
         };
       }),
-
       getIssue: Effect.fn("ExecutorIssueTracker.getIssue")(function* (input) {
         const { app, found, origin } = yield* readCase("getIssue", input);
         return toDetail(found, app, origin);
       }),
-
-      // `cases.get` answers with the whole conversation, so there is never an older page.
-      getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
-
       create: Effect.fn("ExecutorIssueTracker.create")(function* (input) {
         const { app, desk, origin } = yield* requireDesk("create", input.scope);
         const created = yield* callApp(
@@ -564,52 +520,19 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
           url: text(created.url) ?? origin,
         };
       }),
-
-      comment: Effect.fn("ExecutorIssueTracker.comment")(function* (input) {
-        const { app, desk } = yield* readCase("comment", input);
-        yield* callApp(
-          "comment",
-          app,
-          "cases.comment",
-          { desk, key: input.key, body: input.body },
-          Option.some,
-        );
-      }),
-
-      update: Effect.fn("ExecutorIssueTracker.update")(function* (input) {
-        const { app, desk } = yield* readCase("update", input);
-        yield* callApp(
-          "update",
-          app,
-          "cases.update",
-          {
-            desk,
-            key: input.key,
-            ...(input.title === undefined ? {} : { title: input.title }),
-            ...(input.body === undefined ? {} : { body: input.body }),
-            ...(input.labels === undefined ? {} : { labels: input.labels }),
-            ...(input.assignees === undefined ? {} : { assignees: input.assignees }),
-          },
-          Option.some,
-        );
-      }),
-
-      setState: Effect.fn("ExecutorIssueTracker.setState")(function* (input) {
-        const { app, desk } = yield* readCase("setState", input);
-        yield* callApp(
-          "setState",
-          app,
-          "cases.setState",
-          { desk, key: input.key, state: input.state },
-          Option.some,
-        );
-      }),
-
+      comment: (input) => mutateCase("comment", "cases.comment", input, { body: input.body }),
+      update: (input) =>
+        mutateCase("update", "cases.update", input, {
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.body !== undefined ? { body: input.body } : {}),
+          ...(input.labels !== undefined ? { labels: input.labels } : {}),
+          ...(input.assignees !== undefined ? { assignees: input.assignees } : {}),
+        }),
+      setState: (input) => mutateCase("setState", "cases.setState", input, { state: input.state }),
       listCandidates: Effect.fn("ExecutorIssueTracker.listCandidates")(function* (input) {
         const { app, desk } = yield* requireDesk("listCandidates", input.scope);
-        if (!app.tools.has("cases.candidates")) {
+        if (!app.tools.has("cases.candidates"))
           return { labels: [], assignees: [], truncated: false };
-        }
         const offered = yield* callApp(
           "listCandidates",
           app,
@@ -618,18 +541,16 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
           decodeCandidates,
         );
         return {
-          labels: offered.labels.flatMap((label) => {
-            const name = text(label);
-            return name === undefined ? [] : [{ name, color: null, description: null }];
-          }),
-          assignees: offered.assignees.flatMap((name) => {
-            const actor = toActor(name);
-            return actor === null ? [] : [{ ...actor, id: actor.login }];
+          labels: offered.labels.flatMap((l) =>
+            text(l) ? [{ name: text(l)!, color: null, description: null }] : [],
+          ),
+          assignees: offered.assignees.flatMap((n) => {
+            const actor = toActor(n);
+            return actor ? [{ ...actor, id: actor.login }] : [];
           }),
           truncated: false,
         };
       }),
-    };
-    return api;
+    } satisfies StandaloneIssueTrackerApi;
   },
 );

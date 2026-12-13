@@ -314,3 +314,9 @@ export function mcpAppFileName(reference: McpAppReference): string {
   const name = reference.tool.replace(/[^\w.-]+/g, "-").slice(0, 80) || "app";
   return `${name}.html`;
 }
+
+/** The app a page tool belongs to: its prefix before the first ".", Executor's slug. */
+export const pageAppId = (pageTool: string) => {
+  const dot = pageTool.indexOf(".");
+  return dot <= 0 ? pageTool : pageTool.slice(0, dot);
+};

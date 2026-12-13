@@ -14,10 +14,7 @@ import {
   type McpServerConfig,
   type ResolvedMcpServer,
 } from "@t3tools/contracts";
-import {
-  decodeExecutorCall,
-  unfinishedExecutorCall,
-} from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
+import { unwrapExecutorCall } from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   mcpAppToolResourceUri,
@@ -399,31 +396,23 @@ const gatewayPathOf = (appId: string, name: string) => {
     : undefined;
 };
 
-const gatewayRefusal = (text: string): ProviderAdapter.ProviderAdapterV2McpCallToolResult => ({
-  content: [{ type: "text", text }],
-  isError: true,
-});
-
-/** Unwraps `call`'s answer into the result the app's own tool would have given. */
 const fromGateway = (
   name: string,
   result: McpSchema.CallToolResult,
 ): ProviderAdapter.ProviderAdapterV2McpCallToolResult => {
   if (result.isError === true) return toCallResult(result);
-  const answer = Option.getOrUndefined(decodeExecutorCall(result.structuredContent));
-  const run = answer?.execution?.value;
-  if (answer === undefined || answer.status !== "completed" || run === undefined) {
-    return gatewayRefusal(unfinishedExecutorCall(name, answer?.status ?? "unreadable"));
-  }
-  if (!run.ok) {
-    const message = Predicate.isObject(run.error) ? run.error["message"] : undefined;
-    return gatewayRefusal(
-      typeof message === "string" ? message : `Executor could not run ${name}.`,
-    );
+  const unwrapped = unwrapExecutorCall(name, result.structuredContent);
+  if (!unwrapped.ok) {
+    const rawMsg = Predicate.isObject(unwrapped.error) ? unwrapped.error["message"] : undefined;
+    const text =
+      unwrapped.message ??
+      (typeof rawMsg === "string" ? rawMsg : `Executor could not run ${name}.`);
+    return { content: [{ type: "text", text }], isError: true };
   }
   return {
-    content: run.value === undefined ? [] : [{ type: "text", text: encodeJson(run.value) }],
-    ...(run.value === undefined ? {} : { structuredContent: run.value }),
+    content:
+      unwrapped.value === undefined ? [] : [{ type: "text", text: encodeJson(unwrapped.value) }],
+    ...(unwrapped.value !== undefined ? { structuredContent: unwrapped.value } : {}),
     isError: false,
   };
 };

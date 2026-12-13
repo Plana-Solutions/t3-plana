@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import {
   CLIENT_SETTING_ADMIN,
   SERVER_SETTING_ADMIN,
+  policyField,
   withPolicyEntry,
   withUi,
   type ManagedSettingRef,
@@ -27,26 +28,13 @@ const SETTING_BY_ROW = new Map<string, ManagedSettingRef>([
     ([key, rowId]) => [rowId, { scope: "client", key }] as const,
   ),
 ]);
-const SETTING_BY_KEY = new Map<string, ManagedSettingRef>(
-  [...SETTING_BY_ROW.values()].map((ref) => [ref.key, ref]),
-);
+const SETTING_BY_KEY = new Map([...SETTING_BY_ROW.values()].map((ref) => [ref.key, ref]));
 
-/** The setting an admin manages from a Settings row, or null when that row isn't manageable. */
-export function settingForRow(rowId: string | undefined): ManagedSettingRef | null {
-  return rowId === undefined ? null : (SETTING_BY_ROW.get(rowId) ?? null);
-}
+export const settingForRow = (rowId: string | undefined) =>
+  rowId === undefined ? null : (SETTING_BY_ROW.get(rowId) ?? null);
+export const settingForKey = (key: string) => SETTING_BY_KEY.get(key) ?? null;
 
-export function settingForKey(key: string): ManagedSettingRef | null {
-  return SETTING_BY_KEY.get(key) ?? null;
-}
-
-type ManagedSettingScope = ManagedSettingRef["scope"];
-
-const policyField = (scope: ManagedSettingScope) =>
-  scope === "server" ? ("settings" as const) : ("clientSettings" as const);
-
-// Every settings field is a context-free codec, which the struct's field map doesn't say.
-const fieldSchema = (ref: ManagedSettingRef): Schema.Codec<unknown, unknown> | undefined =>
+const fieldSchema = (ref: ManagedSettingRef) =>
   (
     (ref.scope === "server"
       ? ServerSettings.fields
@@ -57,56 +45,50 @@ const fieldSchema = (ref: ManagedSettingRef): Schema.Codec<unknown, unknown> | u
 
 export type PolicyRule = "user" | "default" | "locked";
 
-/** The rule on a setting, counting entries a hand-written policy sets on its fields. */
 export function policyRule(document: ManagedPolicyDocument, ref: ManagedSettingRef): PolicyRule {
   const entries = Object.entries(document[policyField(ref.scope)] ?? {}).filter(
     ([path]) => path === ref.key || path.startsWith(`${ref.key}.`),
   );
-  if (entries.length === 0) return "user";
-  return entries.some(([, entry]) => entry.locked) ? "locked" : "default";
+  return entries.length === 0
+    ? "user"
+    : entries.some(([, entry]) => entry.locked)
+      ? "locked"
+      : "default";
 }
 
-/**
- * Writes a Settings patch into the policy. Values are stored encoded, the way `settings.json`
- * holds them; an entry keeps its lock, and a new one starts as a default.
- */
 export function withPolicyValues(
   document: ManagedPolicyDocument,
   patch: Readonly<Record<string, unknown>>,
-  settingForKey: (key: string) => ManagedSettingRef | null,
+  resolveKey: (key: string) => ManagedSettingRef | null,
 ): ManagedPolicyDocument {
   return Object.entries(patch).reduce((current, [key, value]) => {
-    const ref = settingForKey(key);
-    const schema = ref === null ? undefined : fieldSchema(ref);
-    if (ref === null || schema === undefined || value === undefined) return current;
+    const ref = resolveKey(key);
+    const schema = ref ? fieldSchema(ref) : undefined;
+    if (!ref || !schema || value === undefined) return current;
     const encoded = Schema.encodeUnknownExit(schema)(value);
-    if (Exit.isFailure(encoded)) return current;
-    return withPolicyEntry(current, ref, {
-      value: encoded.value,
-      locked: policyRule(current, ref) === "locked",
-    });
+    return Exit.isFailure(encoded)
+      ? current
+      : withPolicyEntry(current, ref, {
+          value: encoded.value,
+          locked: policyRule(current, ref) === "locked",
+        });
   }, document);
 }
 
-// Entries on a setting's fields (`sidebarRowLayout.top`) land on its default, after any whole entry.
 const decodedEntries = (
   entries: Readonly<Record<string, ManagedPolicySetting>> | undefined,
-  scope: ManagedSettingScope,
+  scope: ManagedSettingRef["scope"],
   defaults: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> => {
-  const encoded = new Map<
-    string,
-    { readonly schema: Schema.Codec<unknown, unknown>; readonly value: unknown }
-  >();
-  const byDepth = Object.entries(entries ?? {}).toSorted(([a], [b]) => a.length - b.length);
-  for (const [path, entry] of byDepth) {
+  const encoded = new Map<string, { schema: Schema.Codec<unknown, unknown>; value: unknown }>();
+  for (const [path, entry] of Object.entries(entries ?? {}).toSorted(
+    ([a], [b]) => a.length - b.length,
+  )) {
     const [key = "", ...field] = path.split(".");
     const schema = fieldSchema({ scope, key });
-    if (schema === undefined) continue;
+    if (!schema) continue;
     const builtIn = Schema.encodeUnknownExit(schema)(defaults[key]);
-    const current = encoded.get(key);
-    const base =
-      current !== undefined ? current.value : Exit.isSuccess(builtIn) ? builtIn.value : undefined;
+    const base = encoded.get(key)?.value ?? (Exit.isSuccess(builtIn) ? builtIn.value : undefined);
     encoded.set(key, { schema, value: setNestedPath(base, field, entry.value) });
   }
   return Object.fromEntries(
@@ -118,14 +100,13 @@ const decodedEntries = (
 };
 
 /** What a new user of the organization starts with: built-in defaults under the policy's values. */
-export function policyDraftSettings(document: ManagedPolicyDocument): UnifiedSettings {
-  return {
+export const policyDraftSettings = (document: ManagedPolicyDocument): UnifiedSettings =>
+  ({
     ...DEFAULT_CLIENT_SETTINGS,
     ...decodedEntries(document.clientSettings, "client", DEFAULT_CLIENT_SETTINGS),
     ...DEFAULT_SERVER_SETTINGS,
     ...decodedEntries(document.settings, "server", DEFAULT_SERVER_SETTINGS),
-  } as UnifiedSettings;
-}
+  }) as UnifiedSettings;
 
 export function withHiddenSetting(
   document: ManagedPolicyDocument,

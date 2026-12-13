@@ -10,15 +10,6 @@ export const EnvironmentWakeTarget = Schema.Struct({
 });
 export type EnvironmentWakeTarget = typeof EnvironmentWakeTarget.Type;
 
-const retainIdleTunnelRpc = Rpc.make("retainIdleTunnel", {
-  payload: EnvironmentWakeTarget,
-  success: Schema.Boolean,
-});
-
-/**
- * `linked`: the relay holds an environment link for this account's sandbox environment.
- * Otherwise `linkGrant` is a single-use grant the sandbox's server links the account with.
- */
 export const SandboxEnsureRequest = Schema.Union([
   Schema.Struct({
     userId: TrimmedNonEmptyString,
@@ -34,10 +25,6 @@ export const SandboxEnsureRequest = Schema.Union([
 ]);
 export type SandboxEnsureRequest = typeof SandboxEnsureRequest.Type;
 
-/**
- * `unavailable`: this deployment creates no sandboxes. `starting`: the sandbox runs and its server
- * is registering with the relay; ask again until `ready`.
- */
 export const SandboxEnsureResult = Schema.Union([
   Schema.Struct({ status: Schema.Literal("unavailable") }),
   Schema.Struct({ status: Schema.Literal("ready"), environmentId: EnvironmentId }),
@@ -63,13 +50,8 @@ export const SandboxBootFailureReason = Schema.Literals([
 ]);
 export type SandboxBootFailureReason = typeof SandboxBootFailureReason.Type;
 
-/** Fixed path where `t3 sandbox-boot` atomically writes its current `SandboxBootPhase`. */
 export const SANDBOX_BOOT_STATUS_PATH = "/tmp/t3-sandbox-boot.json";
 
-/**
- * Typed boot phase written atomically by `t3 sandbox-boot` so the wake Worker can distinguish
- * an active backup restore from a stuck container or a fatal restore error.
- */
 export const SandboxBootPhase = Schema.Union([
   Schema.Struct({ phase: Schema.Literal("restoring"), updatedAtMs: Schema.Number }),
   Schema.Struct({ phase: Schema.Literal("starting"), updatedAtMs: Schema.Number }),
@@ -83,16 +65,11 @@ export const SandboxBootPhase = Schema.Union([
 ]);
 export type SandboxBootPhase = typeof SandboxBootPhase.Type;
 
-/** A Plana project's name in its org, e.g. `helgafjall`: its folder under `orgs/<orgId>/projects/`. */
 export const ProjectSlug = Schema.String.check(
   Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,36}[a-z0-9]$/),
 ).pipe(Schema.brand("ProjectSlug"));
 export type ProjectSlug = typeof ProjectSlug.Type;
 
-/**
- * AWS container-credentials payload plus R2 bucket/endpoint/prefix, consumed by `t3 sandbox-boot`,
- * Litestream and any S3 client mounting a sandbox's project files.
- */
 export const SandboxBackupCredentials = Schema.Struct({
   AccessKeyId: TrimmedNonEmptyString,
   SecretAccessKey: TrimmedNonEmptyString,
@@ -106,69 +83,35 @@ export type SandboxBackupCredentials = typeof SandboxBackupCredentials.Type;
 
 export class SandboxEnsureRpcError extends Schema.TaggedError<SandboxEnsureRpcError>()(
   "SandboxEnsureRpcError",
-  {
-    environmentId: Schema.String,
-    reason: SandboxEnsureErrorReason,
-  },
+  { environmentId: Schema.String, reason: SandboxEnsureErrorReason },
 ) {
   override get message(): string {
     return `Sandbox request for environment '${this.environmentId}' failed: ${this.reason}`;
   }
 }
 
-const ensureSandboxRpc = Rpc.make("ensureSandbox", {
-  payload: SandboxEnsureRequest,
-  success: SandboxEnsureResult,
-  error: SandboxEnsureRpcError,
-});
-
-/** Identifies the account whose own sandbox the call targets. */
 export const SandboxAccountRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
 export type SandboxAccountRequest = typeof SandboxAccountRequest.Type;
-
-/** Reboots the account's own sandbox, which restarts the server its image starts. */
 export const SandboxRestartRequest = SandboxAccountRequest;
 export type SandboxRestartRequest = SandboxAccountRequest;
-
-const restartSandboxRpc = Rpc.make("restartSandbox", {
-  payload: SandboxRestartRequest,
-  error: SandboxEnsureRpcError,
-});
-
-/** Deletes the account's own sandbox, if it has one. */
 export const SandboxDeleteRequest = SandboxAccountRequest;
 export type SandboxDeleteRequest = SandboxAccountRequest;
-
-const deleteSandboxRpc = Rpc.make("deleteSandbox", {
-  payload: SandboxDeleteRequest,
-  error: SandboxEnsureRpcError,
-});
-
-/** Holds off the idle pause of the account's own sandbox while its agents work. */
 export const SandboxKeepAwakeRequest = SandboxAccountRequest;
 export type SandboxKeepAwakeRequest = SandboxAccountRequest;
 
-const keepSandboxAwakeRpc = Rpc.make("keepSandboxAwake", {
-  payload: SandboxKeepAwakeRequest,
-  error: SandboxEnsureRpcError,
-});
-
-/** Reads the sandbox's typed boot phase over Daytona exec without waking or creating it. */
-const probeBootPhaseRpc = Rpc.make("probeBootPhase", {
-  payload: SandboxAccountRequest,
-  success: Schema.NullOr(SandboxBootPhase),
-  error: SandboxEnsureRpcError,
-});
-
-/**
- * Provider-agnostic Effect RPC contract for Worker-to-Worker sandbox provisioning, wake, restart,
- * deletion, keep-awake, boot-phase probe and idle-tunnel retention calls, made over a Cloudflare service binding.
- */
 export class EnvironmentWakeRpcs extends RpcGroup.make(
-  retainIdleTunnelRpc,
-  ensureSandboxRpc,
-  restartSandboxRpc,
-  deleteSandboxRpc,
-  keepSandboxAwakeRpc,
-  probeBootPhaseRpc,
+  Rpc.make("retainIdleTunnel", { payload: EnvironmentWakeTarget, success: Schema.Boolean }),
+  Rpc.make("ensureSandbox", {
+    payload: SandboxEnsureRequest,
+    success: SandboxEnsureResult,
+    error: SandboxEnsureRpcError,
+  }),
+  Rpc.make("restartSandbox", { payload: SandboxRestartRequest, error: SandboxEnsureRpcError }),
+  Rpc.make("deleteSandbox", { payload: SandboxDeleteRequest, error: SandboxEnsureRpcError }),
+  Rpc.make("keepSandboxAwake", { payload: SandboxKeepAwakeRequest, error: SandboxEnsureRpcError }),
+  Rpc.make("probeBootPhase", {
+    payload: SandboxAccountRequest,
+    success: Schema.NullOr(SandboxBootPhase),
+    error: SandboxEnsureRpcError,
+  }),
 ) {}

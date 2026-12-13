@@ -15,7 +15,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 export interface SandboxFilesMount {
   readonly path: string;
   readonly mode: Cloudflare.R2.BucketMountMode;
-  /** The policy API route that re-checks the sandbox owner's membership and mints credentials. */
   readonly credentialsPath: string;
 }
 
@@ -43,20 +42,13 @@ export const projectOutputsMount = (slug: ProjectSlug): SandboxFilesMount => ({
   credentialsPath: `/v1/project-files/${slug}/outputs/r2-credentials`,
 });
 
-/** rclone holds its credentials until it exits, so a mount is replaced this long before expiry. */
 const RENEW_MARGIN = Duration.minutes(10);
-/**
- * Checked against the wall clock rather than slept through: a paused sandbox's timers stop, and
- * its credentials expire anyway.
- */
+// Checked against wall clock so paused-sandbox timer freezes still trigger renewal.
 const TICK = Duration.seconds(30);
+
 export class SandboxFilesCredentialsError extends Schema.TaggedError<SandboxFilesCredentialsError>()(
   "SandboxFilesCredentialsError",
-  {
-    detail: Schema.String,
-    /** The policy API refused the sandbox: its owner left the organization, or its token is void. */
-    denied: Schema.Boolean,
-  },
+  { detail: Schema.String, denied: Schema.Boolean },
 ) {}
 
 export interface SandboxFilesConfig {
@@ -70,25 +62,22 @@ export function sandboxFilesConfigFromEnv(env: NodeJS.ProcessEnv): SandboxFilesC
   return url && token ? { url, token } : undefined;
 }
 
-/** What `MountBucket`'s mount client takes, from the policy API's container-credentials payload. */
-export function toMountOptions(
+export const toMountOptions = (
   mount: SandboxFilesMount,
   credentials: SandboxBackupCredentials,
-): Cloudflare.R2.MountAnyBucketOptions {
-  return {
-    path: mount.path,
-    mode: mount.mode,
-    prefix: credentials.Prefix,
-    credentials: {
-      endpoint: credentials.Endpoint,
-      bucketName: credentials.Bucket,
-      region: "auto",
-      accessKeyId: credentials.AccessKeyId,
-      secretAccessKey: Redacted.make(credentials.SecretAccessKey),
-      sessionToken: Redacted.make(credentials.Token),
-    },
-  };
-}
+): Cloudflare.R2.MountAnyBucketOptions => ({
+  path: mount.path,
+  mode: mount.mode,
+  prefix: credentials.Prefix,
+  credentials: {
+    endpoint: credentials.Endpoint,
+    bucketName: credentials.Bucket,
+    region: "auto",
+    accessKeyId: credentials.AccessKeyId,
+    secretAccessKey: Redacted.make(credentials.SecretAccessKey),
+    sessionToken: Redacted.make(credentials.Token),
+  },
+});
 
 export const renewAtMs = (credentials: SandboxBackupCredentials) =>
   Date.parse(credentials.Expiration) - Duration.toMillis(RENEW_MARGIN);
@@ -135,11 +124,6 @@ export interface SandboxFilesDeps {
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>;
 }
 
-/**
- * Keeps one mount alive for the life of the scope. Credentials are re-fetched before they
- * expire, and each fetch is the policy API's chance to refuse a sandbox whose owner left the
- * organization: a refusal unmounts, and a later fetch that succeeds mounts again.
- */
 export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount")(function* (
   deps: SandboxFilesDeps,
   mount: SandboxFilesMount,
@@ -150,13 +134,13 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
   const release = Effect.suspend(() => {
     const current = held;
     held = undefined;
-    return current === undefined ? Effect.void : Scope.close(current.scope, Exit.void);
+    return current ? Scope.close(current.scope, Exit.void) : Effect.void;
   }).pipe(Effect.uninterruptible);
   yield* Effect.addFinalizer(() => release);
 
   for (;;) {
     const now = yield* Clock.currentTimeMillis;
-    if (held === undefined || now >= held.renewAt) {
+    if (!held || now >= held.renewAt) {
       const fetched = yield* deps.fetchCredentials(mount).pipe(Effect.result);
       if (fetched._tag === "Failure") {
         const { denied, detail } = fetched.failure;
@@ -165,10 +149,7 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
           denied,
           detail,
         });
-        // A transient failure keeps the mount until its own credentials run out.
-        if (denied || (held !== undefined && now >= held.expiresAt)) {
-          yield* release;
-        }
+        if (denied || (held && now >= held.expiresAt)) yield* release;
       } else {
         if (mount.mode === "read-only") yield* release;
         const scope = yield* Scope.make();
@@ -191,8 +172,7 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
             expiresAt: Date.parse(fetched.success.Expiration),
           };
           if (previous) {
-            // Existing file handles still write to the old mount. Leave time for large uploads
-            // on renewal, but interrupt the wait on shutdown and always close both scopes.
+            // Existing file handles keep writing to the old mount after the symlink switches.
             const drainUntil = Math.min(now + 2 * 60_000, previous.expiresAt, held.renewAt);
             yield* Effect.sleep(Math.max(0, drainUntil - now)).pipe(
               Effect.ensuring(Scope.close(previous.scope, Exit.void)),

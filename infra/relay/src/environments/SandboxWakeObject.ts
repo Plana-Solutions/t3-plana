@@ -10,7 +10,6 @@ import * as SandboxWake from "./SandboxWake.ts";
 
 type Call<A> = Effect.Effect<A, never, Alchemy.RuntimeContext>;
 
-/** One per account, named by its user id: every connect and ensure for the account joins its wake. */
 export class SandboxWakeObject extends Cloudflare.DurableObject<
   SandboxWakeObject,
   {
@@ -40,13 +39,9 @@ export const layer = SandboxWakeObject.make(
       const getSelectedOrgId = () =>
         state.storage
           .get<string>(SELECTED_ORG_ID_KEY)
-          .pipe(
-            Effect.map((value) => (typeof value === "string" && value.length > 0 ? value : null)),
-          );
+          .pipe(Effect.map((v) => (typeof v === "string" && v.length > 0 ? v : null)));
       const setSelectedOrgId = (orgId: string) => state.storage.put(SELECTED_ORG_ID_KEY, orgId);
 
-      // Deploy may build this object without the binding (`RELAY_SANDBOX_WAKE_STACK` unset);
-      // return safe no-op/unavailable handlers rather than throwing during DO construction.
       if (Option.isNone(binding)) {
         return {
           awaitReady: () =>
@@ -79,7 +74,7 @@ export const layer = SandboxWakeObject.make(
         restartAttemptedAt: {
           get: state.storage
             .get<number>(RESTART_ATTEMPTED_AT_KEY)
-            .pipe(Effect.map((value) => (typeof value === "number" ? value : undefined))),
+            .pipe(Effect.map((v) => (typeof v === "number" ? v : undefined))),
           set: (atMillis) =>
             atMillis === undefined
               ? state.storage.delete(RESTART_ATTEMPTED_AT_KEY).pipe(Effect.asVoid)

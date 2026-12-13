@@ -293,7 +293,7 @@ describe("McpAppEvents", () => {
   );
 
   it.effect(
-    "Layer 2 verifies Standard Webhooks challenge, rejects invalid HMAC, delivers executor.app_event, and unsubscribes on scope close",
+    "Layer 2 verifies Standard Webhooks challenge, rejects invalid HMAC, delivers executor.app_event, renews, and unsubscribes on scope close",
     () =>
       Effect.gen(function* () {
         const fakePages = yield* makeFakeMcpAppPages();
@@ -305,6 +305,7 @@ describe("McpAppEvents", () => {
         }> = [];
         let capturedSecret = "";
 
+        const nowMs = yield* Clock.currentTimeMillis;
         const http = makeFakeHttpClient(({ headers, body }) => {
           rpcCalls.push({
             method: body.method,
@@ -320,6 +321,7 @@ describe("McpAppEvents", () => {
                 id: body.id,
                 result: {
                   subscriptionId: "sub_123",
+                  ...(rpcCalls.length === 1 ? { refreshBefore: nowMs + 3_600_000 } : {}),
                 },
               },
             };
@@ -422,17 +424,19 @@ describe("McpAppEvents", () => {
         assert.deepEqual(eventResult, { status: 200, body: { ok: true } });
         assert.deepEqual(fakePages.notified, [{ app: "linear" }]);
 
+        const firstSecret = capturedSecret;
+        yield* TestClock.adjust(Duration.minutes(59));
+        assert.isTrue(capturedSecret !== firstSecret);
+        const secondSecret = capturedSecret;
         yield* TestClock.adjust(Duration.minutes(15));
-        assert.deepEqual(
-          rpcCalls.map((call) => call.method),
-          ["events/subscribe", "events/unsubscribe", "events/subscribe"],
-        );
-
-        // Scope close sends events/unsubscribe cleanly.
+        assert.isTrue(capturedSecret !== secondSecret);
         yield* Scope.close(serviceScope, Exit.void);
-        assert.equal(rpcCalls.length, 4);
-        assert.equal(rpcCalls[3]?.method, "events/unsubscribe");
-        assert.equal(rpcCalls[3]?.params.subscriptionId, "sub_123");
+        assert.equal(rpcCalls.length, 6);
+        for (const index of [0, 2, 4]) {
+          assert.equal(rpcCalls[index]?.method, "events/subscribe");
+          assert.equal(rpcCalls[index + 1]?.method, "events/unsubscribe");
+          assert.equal(rpcCalls[index + 1]?.params.subscriptionId, "sub_123");
+        }
       }),
   );
 

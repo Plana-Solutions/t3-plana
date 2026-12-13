@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { SignInSurface } from "../components/auth/SignInSurface";
+import { SignInSurface } from "../components/auth/PlanaAuthPage";
 
 export const Route = createFileRoute("/sign-in")({
   validateSearch: (search: Record<string, unknown>) => ({

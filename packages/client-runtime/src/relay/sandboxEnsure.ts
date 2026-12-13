@@ -3,6 +3,7 @@ import { msg } from "gt-i18n";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -46,6 +47,13 @@ export class SandboxEnsure extends Context.Service<
 const MAX_SANDBOX_STARTING_POLLS = 15;
 const SANDBOX_ENSURE_DEADLINE = "3 minutes";
 
+const timeoutError = () =>
+  new ConnectionTransientError({
+    reason: "sandbox-waking",
+    hop: "relay",
+    ...translatableDetail(msg("Workspace took too long to start.")),
+  });
+
 /** @public */
 export const make = Effect.fn("SandboxEnsure.make")(function* () {
   const relay = yield* ManagedRelay.ManagedRelayClient;
@@ -58,20 +66,7 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
   const state = yield* SubscriptionRef.make<SandboxEnsureState>(IDLE_SANDBOX_ENSURE_STATE);
   const ensureLock = yield* Semaphore.make(1);
   const hasEnsured = yield* Ref.make(false);
-  const accountGeneration = yield* Ref.make(0);
-  const activeRun = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
-
-  const isCurrentGeneration = (generation: number) =>
-    Ref.get(accountGeneration).pipe(Effect.map((current) => current === generation));
-
-  const setStateIfCurrent = Effect.fn("SandboxEnsure.setStateIfCurrent")(function* (
-    generation: number,
-    next: SandboxEnsureState,
-  ) {
-    if (!(yield* isCurrentGeneration(generation))) return false;
-    yield* SubscriptionRef.set(state, next);
-    return true;
-  });
+  const activeRun = yield* FiberHandle.make<void, never>();
 
   const waitWhileOffline = Effect.gen(function* () {
     if ((yield* connectivity.status) !== "offline") return;
@@ -82,15 +77,9 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
     );
   });
 
-  const ensureOnce = Effect.fn("SandboxEnsure.ensureOnce")(function* (generation: number) {
+  const ensureOnce = Effect.gen(function* () {
     yield* waitWhileOffline;
-    if (!(yield* isCurrentGeneration(generation))) {
-      return null;
-    }
     const clerkToken = yield* session.clerkToken;
-    if (!(yield* isCurrentGeneration(generation))) {
-      return null;
-    }
     return yield* relay.ensureSandbox({ clerkToken }).pipe(Effect.mapError(mapManagedRelayError));
   });
 
@@ -99,8 +88,7 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
     relayGeneration: number,
     forceRegister: boolean,
   ) {
-    const existing = yield* SubscriptionRef.get(registry.entries);
-    if (existing.has(environmentId)) return;
+    if ((yield* SubscriptionRef.get(registry.entries)).has(environmentId)) return;
     yield* registry
       .register(
         new RelayConnectionRegistration({
@@ -126,106 +114,58 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
         yield* Ref.set(hasEnsured, true);
         if (!force) {
           const current = yield* SubscriptionRef.get(state);
-          if (current._tag === "registered" || current._tag === "unavailable") {
-            return;
-          }
+          if (current._tag === "registered" || current._tag === "unavailable") return;
         }
 
-        const generation = yield* Ref.get(accountGeneration);
-        const executeBody = Effect.gen(function* () {
+        const execute = Effect.gen(function* () {
           yield* waitWhileOffline;
-          if (!(yield* isCurrentGeneration(generation))) return;
-
-          // Sign-out / unauthenticated state is benign and settles back to idle without error.
-          const tokenCheck = yield* Effect.result(session.clerkToken);
-          if (tokenCheck._tag === "Failure") {
-            const failure = tokenCheck.failure;
-            if (failure._tag === "ConnectionBlockedError" && failure.reason === "authentication") {
-              yield* setStateIfCurrent(generation, IDLE_SANDBOX_ENSURE_STATE);
-              return;
-            }
-            return yield* failure;
-          }
-
+          yield* session.clerkToken;
           const relayGeneration = yield* registry.relayGeneration;
-          if (!(yield* setStateIfCurrent(generation, { _tag: "provisioning" }))) return;
+          yield* SubscriptionRef.set(state, { _tag: "provisioning" });
 
-          let result = yield* ensureOnce(generation).pipe(
+          let result = yield* ensureOnce.pipe(
             Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 2 }),
           );
-          if (result === null || !(yield* isCurrentGeneration(generation))) return;
-
           let polls = 0;
           while (result.status === "starting") {
-            if (
-              !(yield* setStateIfCurrent(generation, {
-                _tag: "provisioning",
-                environmentId: result.environmentId,
-              }))
-            ) {
-              return;
-            }
-            if (polls >= MAX_SANDBOX_STARTING_POLLS) {
-              return yield* new ConnectionTransientError({
-                reason: "sandbox-waking",
-                hop: "relay",
-                ...translatableDetail(msg("Workspace took too long to start.")),
-              });
-            }
+            yield* SubscriptionRef.set(state, {
+              _tag: "provisioning",
+              environmentId: result.environmentId,
+            });
+            if (polls >= MAX_SANDBOX_STARTING_POLLS) return yield* timeoutError();
             polls += 1;
             yield* Effect.sleep(`${Math.min(4 * polls, 12)} seconds`);
-            result = yield* ensureOnce(generation).pipe(
-              Effect.retry({
-                schedule: Schedule.exponential("4 seconds", 1.5),
-                times: 3,
-              }),
+            result = yield* ensureOnce.pipe(
+              Effect.retry({ schedule: Schedule.exponential("4 seconds", 1.5), times: 3 }),
             );
-            if (result === null || !(yield* isCurrentGeneration(generation))) return;
           }
 
           if (result.status === "unavailable") {
-            yield* setStateIfCurrent(generation, { _tag: "unavailable" });
+            yield* SubscriptionRef.set(state, { _tag: "unavailable" });
             return;
           }
-
-          if (!(yield* isCurrentGeneration(generation))) return;
           yield* registerSandbox(result.environmentId, relayGeneration, force);
-          yield* setStateIfCurrent(generation, {
+          yield* SubscriptionRef.set(state, {
             _tag: "registered",
             environmentId: result.environmentId,
           });
-        });
-
-        const execute = executeBody.pipe(
+        }).pipe(
           Effect.timeoutOption(SANDBOX_ENSURE_DEADLINE),
-          Effect.flatMap((completed) =>
-            Option.isSome(completed)
-              ? Effect.void
-              : Effect.fail(
-                  new ConnectionTransientError({
-                    reason: "sandbox-waking",
-                    hop: "relay",
-                    ...translatableDetail(msg("Workspace took too long to start.")),
-                  }),
-                ),
+          Effect.flatMap((done) =>
+            Option.isSome(done) ? Effect.void : Effect.fail(timeoutError()),
           ),
           Effect.catch((error) =>
-            Effect.gen(function* () {
-              if (error._tag === "ConnectionBlockedError" && error.reason === "authentication") {
-                yield* setStateIfCurrent(generation, IDLE_SANDBOX_ENSURE_STATE);
-                return;
-              }
-              yield* setStateIfCurrent(generation, { _tag: "failed", error });
-            }),
+            SubscriptionRef.set(
+              state,
+              error._tag === "ConnectionBlockedError" && error.reason === "authentication"
+                ? IDLE_SANDBOX_ENSURE_STATE
+                : { _tag: "failed", error },
+            ),
           ),
         );
 
-        const fiber = yield* Effect.forkIn(execute, scope);
-        yield* Ref.set(activeRun, fiber);
-        yield* Fiber.await(fiber).pipe(
-          Effect.onInterrupt(() => Fiber.interrupt(fiber)),
-          Effect.ensuring(Ref.update(activeRun, (current) => (current === fiber ? null : current))),
-        );
+        const fiber = yield* FiberHandle.run(activeRun, execute);
+        yield* Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
       }),
     );
 
@@ -236,15 +176,9 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
     Stream.runForEach((reason) =>
       reason === "credentials-changed"
         ? Effect.gen(function* () {
-            yield* Ref.update(accountGeneration, (current) => current + 1);
-            const running = yield* Ref.getAndSet(activeRun, null);
-            if (running !== null) {
-              yield* Fiber.interrupt(running);
-            }
+            yield* FiberHandle.clear(activeRun);
             yield* SubscriptionRef.set(state, IDLE_SANDBOX_ENSURE_STATE);
-            if (yield* Ref.get(hasEnsured)) {
-              yield* ensure.pipe(Effect.forkIn(scope));
-            }
+            if (yield* Ref.get(hasEnsured)) yield* ensure.pipe(Effect.forkIn(scope));
           })
         : Effect.void,
     ),

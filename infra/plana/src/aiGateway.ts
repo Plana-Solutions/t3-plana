@@ -14,17 +14,17 @@ import * as Schema from "effect/Schema";
 export const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic"] as const;
 export type ManagedAiGatewayProvider = (typeof MANAGED_AI_GATEWAY_PROVIDERS)[number];
 
-/** Parses `PLANA_AI_GATEWAY_PROVIDERS` (default `"anthropic"`; `"none"` disables AI Gateway). */
 export const resolveEnabledAiGatewayProviders = (
   raw: string | undefined,
 ): ReadonlyArray<ManagedAiGatewayProvider> => {
-  if (raw === undefined || raw.trim().length === 0) return MANAGED_AI_GATEWAY_PROVIDERS;
+  if (!raw?.trim()) return MANAGED_AI_GATEWAY_PROVIDERS;
   const tokens = raw
     .split(",")
     .map((item) => item.trim().toLowerCase())
-    .filter((item) => item.length > 0);
-  if (tokens.includes("none")) return [];
-  return MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => tokens.includes(provider));
+    .filter(Boolean);
+  return tokens.includes("none")
+    ? []
+    : MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => tokens.includes(provider));
 };
 
 export const EnabledAiGatewayProviders = Config.option(
@@ -39,32 +39,27 @@ export interface AiGatewayRuntimeContext {
 }
 
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
-const CLAUDE_GATEWAY_AUTH_SENTINEL = "plana-ai-gateway";
 
 export const aiGatewayAnthropicBaseUrl = (
-  context: Pick<AiGatewayRuntimeContext, "accountId" | "gatewayId">,
+  ctx: Pick<AiGatewayRuntimeContext, "accountId" | "gatewayId">,
 ): string =>
-  `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(context.accountId)}/${encodeURIComponent(context.gatewayId)}/anthropic`;
+  `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(ctx.accountId)}/${encodeURIComponent(ctx.gatewayId)}/anthropic`;
 
-/** Overlays Plana's locked Cloudflare AI Gateway routing onto `claudeAgent` for sandbox reads. */
 export const applyAiGatewayPolicy = (
   document: ManagedPolicyDocument,
   context: AiGatewayRuntimeContext,
 ): ManagedPolicyDocument => {
-  const allowedDrivers = document.limits?.providers?.allowedDrivers;
-  if (allowedDrivers !== undefined && !allowedDrivers.includes(CLAUDE_DRIVER)) {
-    return document;
-  }
+  const allowed = document.limits?.providers?.allowedDrivers;
+  if (allowed && !allowed.includes(CLAUDE_DRIVER)) return document;
   const gatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
     // The managed provider uses the TypeScript Agent SDK. Anthropic classifies usage by
     // entrypoint, and the SDK has a separate field for the calling application.
     { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
     { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
     { name: "ANTHROPIC_BASE_URL", value: aiGatewayAnthropicBaseUrl(context) },
-    // Clearing ANTHROPIC_API_KEY keeps `x-api-key` off the request so AI Gateway injects its stored ProviderKey.
+    // Empty API key keeps x-api-key off the request; non-secret sentinel satisfies Claude Code's auth gate.
     { name: "ANTHROPIC_API_KEY", value: "" },
-    // Non-secret sentinel satisfies Claude Code's auth gate without acting as Anthropic provider credentials.
-    { name: "ANTHROPIC_AUTH_TOKEN", value: CLAUDE_GATEWAY_AUTH_SENTINEL },
+    { name: "ANTHROPIC_AUTH_TOKEN", value: "plana-ai-gateway" },
     {
       name: "ANTHROPIC_CUSTOM_HEADERS",
       value: [
@@ -77,9 +72,9 @@ export const applyAiGatewayPolicy = (
   ];
   const existingInstances = document.limits?.providers?.instances;
   const existingClaude = existingInstances?.[CLAUDE_DRIVER];
-  const gatewayNames = new Set(gatewayEnv.map((variable) => variable.name.toUpperCase()));
+  const gatewayNames = new Set(gatewayEnv.map((v) => v.name.toUpperCase()));
   const preserved = (existingClaude?.environment ?? []).filter(
-    (variable) => !gatewayNames.has(variable.name.toUpperCase()),
+    (v) => !gatewayNames.has(v.name.toUpperCase()),
   );
   return {
     ...document,
@@ -102,7 +97,6 @@ export const applyAiGatewayPolicy = (
 
 const PlanaAiGatewayStore = Cloudflare.SecretsStore.Store("PlanaAiGatewaySecretsStore");
 
-// No `id`: Alchemy names new gateways, and a deployed gateway keeps the id it was created with.
 export const PlanaAiGateway = Effect.gen(function* () {
   const store = yield* PlanaAiGatewayStore;
   return yield* Cloudflare.AI.Gateway("PlanaAiGateway", {
@@ -131,10 +125,6 @@ export const PlanaAiGatewayRunToken = Effect.gen(function* () {
   });
 });
 
-/**
- * Provisions Plana's platform `ANTHROPIC_API_KEY` into Cloudflare Secrets Store + AI Gateway.
- * Yielded only from `alchemy.run.ts`, never inside a Worker init phase.
- */
 export const PlanaAiGatewayAnthropicKey = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const store = yield* PlanaAiGatewayStore;

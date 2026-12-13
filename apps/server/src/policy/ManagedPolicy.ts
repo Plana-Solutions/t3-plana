@@ -361,30 +361,14 @@ export const layerFromSource = Layer.effect(
 
     let currentSnapshot = initial;
     let currentSignature = snapshotSignature(initial);
-    // Boot-only limit keys are wired into HTTP/WS/service layers at startup and require a restart
-    // to change; `providers` (AI Gateway pins, allowedDrivers) and `maxRuntimeMode` reload live.
-    const BOOT_ONLY_LIMIT_KEYS = [
-      "clients",
-      "connect",
-      "telemetry",
-      "updates",
-      "previewTunnel",
-      "worktreeLayoutCommands",
-      "webhookTasks",
-      "browserCookieImport",
-    ] as const satisfies ReadonlyArray<keyof ManagedPolicyLimits>;
+    // Boot-only limit keys require a restart; `providers` and `maxRuntimeMode` reload live.
     const extractBootOnlyLimits = (
       limits: ManagedPolicyLimits | undefined,
     ): Partial<ManagedPolicyLimits> => {
-      if (limits === undefined) return {};
-      const out: Record<string, unknown> = {};
-      for (const key of BOOT_ONLY_LIMIT_KEYS) {
-        if (limits[key] !== undefined) out[key] = limits[key];
-      }
-      return out as Partial<ManagedPolicyLimits>;
+      if (!limits) return {};
+      const { providers: _p, maxRuntimeMode: _m, ...bootOnly } = limits;
+      return Object.fromEntries(Object.entries(bootOnly).filter(([, v]) => v !== undefined));
     };
-    // Boot-only limits stay strictly tied to what startup actually enforced so we never advertise
-    // a late-arriving startup-only restriction (like `telemetry: false`) while services still run unmanaged.
     const startupBootOnlyLimits = extractBootOnlyLimits(initial.document?.limits);
     const startupLimitsOnly: ManagedPolicyDocument | undefined =
       Object.keys(startupBootOnlyLimits).length > 0
@@ -400,14 +384,16 @@ export const layerFromSource = Layer.effect(
     const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
 
     const withStartupBootOnlyLimits = (document: ManagedPolicyDocument | undefined) => {
-      if (document === undefined) return startupLimitsOnly;
-      const liveLimits: Record<string, unknown> = { ...startupBootOnlyLimits };
-      if (document.limits?.providers !== undefined) {
-        liveLimits.providers = document.limits.providers;
-      }
-      if (document.limits?.maxRuntimeMode !== undefined) {
-        liveLimits.maxRuntimeMode = document.limits.maxRuntimeMode;
-      }
+      if (!document) return startupLimitsOnly;
+      const liveLimits: Record<string, unknown> = {
+        ...startupBootOnlyLimits,
+        ...(document.limits?.providers !== undefined
+          ? { providers: document.limits.providers }
+          : {}),
+        ...(document.limits?.maxRuntimeMode !== undefined
+          ? { maxRuntimeMode: document.limits.maxRuntimeMode }
+          : {}),
+      };
       const { limits: _ignored, ...rest } = document;
       return Object.keys(liveLimits).length === 0
         ? rest
@@ -482,24 +468,25 @@ export const layerFromSource = Layer.effect(
   }),
 );
 
+const envString = (name: string) =>
+  Config.String(name).pipe(
+    Effect.map((v) => v.trim()),
+    Effect.orElseSucceed(() => ""),
+  );
+
 const defaultPolicySourceLayer = Layer.effect(
   PolicySource,
   Effect.gen(function* () {
     const osSource = yield* makeOsPolicySource();
-    const explicitUrl = (yield* Config.String("T3CODE_POLICY_URL").pipe(
-      Effect.orElseSucceed(() => ""),
-    )).trim();
-    const relayPolicyFlag = (yield* Config.String("T3CODE_RELAY_POLICY").pipe(
-      Effect.orElseSucceed(() => ""),
-    )).trim();
-    const relayUrl = (yield* Config.String("T3CODE_RELAY_URL").pipe(
-      Effect.orElseSucceed(() => ""),
-    )).trim();
-    const useRelayPolicy = explicitUrl === "" && relayPolicyFlag === "1" && relayUrl !== "";
+    const [explicitUrl, relayPolicyFlag, relayUrl] = yield* Effect.all([
+      envString("T3CODE_POLICY_URL"),
+      envString("T3CODE_RELAY_POLICY"),
+      envString("T3CODE_RELAY_URL"),
+    ]);
+    const useRelayPolicy = !explicitUrl && relayPolicyFlag === "1" && Boolean(relayUrl);
     const url = useRelayPolicy ? new URL("/v1/host/policy", relayUrl).href : explicitUrl;
-    if (url === "") return osSource;
-    // OS MDM/file policy always takes precedence over environment variables so users cannot
-    // override an administrator-installed machine policy by setting T3CODE_POLICY_URL.
+    if (!url) return osSource;
+    // OS MDM/file policy always takes precedence over env vars.
     const existingOs = yield* osSource.read;
     if (existingOs.document !== undefined) {
       yield* Effect.logWarning(
@@ -514,46 +501,42 @@ const defaultPolicySourceLayer = Layer.effect(
         reason: "remote policy URL must use https://",
       });
     }
-    const token = yield* Config.option(Config.String("T3CODE_POLICY_TOKEN")).pipe(
-      Effect.orElseSucceed(() => Option.none<string>()),
+    const token = Option.getOrUndefined(
+      yield* Config.option(Config.String("T3CODE_POLICY_TOKEN")).pipe(
+        Effect.orElseSucceed(() => Option.none<string>()),
+      ),
     );
-    const pollSeconds = yield* Config.option(
-      Config.Number("T3CODE_POLICY_POLL_INTERVAL_SECONDS"),
-    ).pipe(Effect.orElseSucceed(() => Option.none<number>()));
-    const validatedPollSeconds =
-      Option.isSome(pollSeconds) && Number.isFinite(pollSeconds.value)
-        ? Math.max(5, pollSeconds.value)
-        : 30;
+    const pollSeconds = Option.getOrUndefined(
+      yield* Config.option(Config.Number("T3CODE_POLICY_POLL_INTERVAL_SECONDS")).pipe(
+        Effect.orElseSucceed(() => Option.none<number>()),
+      ),
+    );
     const fs = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
-    const homeDir = (yield* Config.String("T3CODE_HOME").pipe(
-      Effect.orElseSucceed(() => ""),
-    )).trim();
+    const homeDir = yield* envString("T3CODE_HOME");
     const secretsDir = pathService.join(
       homeDir || pathService.join(NodeOS.homedir(), ".t3"),
       "userdata",
       "secrets",
     );
-    const cachePath = pathService.join(secretsDir, "managed-policy-cache.json");
     const credentialPath = pathService.join(
       secretsDir,
       `${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
     );
     return yield* makeRemotePolicySource({
       url,
-      bearerToken: useRelayPolicy ? undefined : Option.getOrUndefined(token),
+      bearerToken: useRelayPolicy ? undefined : token,
       resolveHeaders: useRelayPolicy
         ? () =>
             fs.readFileString(credentialPath).pipe(
-              Effect.map((raw) => {
-                const credential = raw.trim();
-                return credential.length > 0 ? { authorization: `Bearer ${credential}` } : null;
-              }),
+              Effect.map((raw) => (raw.trim() ? { authorization: `Bearer ${raw.trim()}` } : null)),
               Effect.orElseSucceed(() => null),
             )
         : undefined,
-      pollInterval: Duration.seconds(validatedPollSeconds),
-      cachePath,
+      pollInterval: Duration.seconds(
+        pollSeconds !== undefined && Number.isFinite(pollSeconds) ? Math.max(5, pollSeconds) : 30,
+      ),
+      cachePath: pathService.join(secretsDir, "managed-policy-cache.json"),
     });
   }),
 ).pipe(Layer.provide(FetchHttpClient.layer));

@@ -176,60 +176,40 @@ export const layer = Api.make(
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
 
+    const optString = (name: string) =>
+      Config.option(Config.String(name)).pipe(
+        Effect.map(Option.filter((v) => v.trim().length > 0)),
+      );
+    const optRedacted = (name: string) =>
+      Config.option(Config.Redacted(name)).pipe(
+        Effect.map(Option.filter((v) => Redacted.value(v).trim().length > 0)),
+      );
     const isProd = stage === "prod";
-    // Staging pairs with staging policy/relay; dev and ephemeral PR relay previews share dev auth.
-    const pairedPolicyStage = stage === "staging" ? "staging" : "dev";
-    const defaultPlanaAuthIssuer = `https://plana-policy-api-${pairedPolicyStage}.planasolutions.workers.dev`;
-    const defaultPlanaAuthAudience =
-      stage === "staging"
-        ? "https://relay-staging.planasolutions.ai"
-        : "https://relay-dev.planasolutions.ai";
-    const configuredPlanaAuthIssuer = Option.filter(
-      yield* Config.option(Config.String("PLANA_AUTH_ISSUER")),
-      (value) => value.trim().length > 0,
-    );
-    const configuredPlanaAuthAudience = Option.filter(
-      yield* Config.option(Config.String("PLANA_AUTH_AUDIENCE")),
-      (value) => value.trim().length > 0,
-    );
+    const configuredPlanaAuthIssuer = yield* optString("PLANA_AUTH_ISSUER");
+    const configuredPlanaAuthAudience = yield* optString("PLANA_AUTH_AUDIENCE");
     if (isProd && Option.isNone(configuredPlanaAuthIssuer)) {
       return yield* Effect.die("PLANA_AUTH_ISSUER is required and must be non-empty in prod");
     }
     if (isProd && Option.isNone(configuredPlanaAuthAudience)) {
       return yield* Effect.die("PLANA_AUTH_AUDIENCE is required and must be non-empty in prod");
     }
+    const pairedStage = stage === "staging" ? "staging" : "dev";
     const planaAuthIssuer = Option.getOrElse(
       configuredPlanaAuthIssuer,
-      () => defaultPlanaAuthIssuer,
+      () => `https://plana-policy-api-${pairedStage}.planasolutions.workers.dev`,
     ).trim();
     const planaAuthAudience = Option.getOrElse(
       configuredPlanaAuthAudience,
-      () => defaultPlanaAuthAudience,
+      () => `https://relay-${pairedStage}.planasolutions.ai`,
     ).trim();
     const planaAccountWebhookSecret = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("PLANA_ACCOUNT_WEBHOOK_SECRET")),
-        (value) => Redacted.value(value).trim().length > 0,
-      ),
+      yield* optRedacted("PLANA_ACCOUNT_WEBHOOK_SECRET"),
     );
-    const clerkSecretKey = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("CLERK_SECRET_KEY")),
-        (value) => Redacted.value(value).trim().length > 0,
-      ),
-    );
-    const clerkPublishableKey = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.String("CLERK_PUBLISHABLE_KEY")),
-        (value) => value.trim().length > 0,
-      ),
-    );
+    const clerkSecretKey = Option.getOrUndefined(yield* optRedacted("CLERK_SECRET_KEY"));
+    const clerkPublishableKey = Option.getOrUndefined(yield* optString("CLERK_PUBLISHABLE_KEY"));
     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const sandboxes = yield* RelaySandboxes.make(alchemyRuntimeContext);
-    const configuredPlanaAuthJwksUrl = Option.filter(
-      yield* Config.option(Config.String("PLANA_AUTH_JWKS_URL")),
-      (value) => value.trim().length > 0,
-    );
+    const configuredPlanaAuthJwksUrl = yield* optString("PLANA_AUTH_JWKS_URL");
     if (
       isProd &&
       Option.isNone(sandboxes.policyClient) &&
@@ -239,30 +219,25 @@ export const layer = Api.make(
         "RELAY_POLICY_STACK (or explicit PLANA_AUTH_JWKS_URL) is required in prod to avoid Cloudflare same-zone JWKS routing bypass",
       );
     }
-    const planaAuthJwksUrl = Option.getOrElse(configuredPlanaAuthJwksUrl, () =>
-      PlanaTokens.jwksUrl(planaAuthIssuer),
-    ).trim();
-    // `fetch` rebuilds its layers per request; the key set cache must outlive one.
-    // Prefer the `PlanaPolicyApi` service binding when configured: a same-zone `fetch()` from
-    // `relay.*` to a Worker Route on `dashboard.*` bypasses the route and hits the web Worker.
-    const jwksHttpClientLayer = Option.match(sandboxes.policyClient, {
-      onSome: (policyClient) => Layer.succeed(HttpClient.HttpClient, policyClient),
-      onNone: () =>
-        FetchHttpClient.layer.pipe(
-          Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
-        ),
-    });
     const planaJwks = yield* Jwks.makeRemote({
       url: Option.isSome(sandboxes.policyClient)
         ? PlanaTokens.jwksUrl(planaAuthIssuer)
-        : planaAuthJwksUrl,
-    }).pipe(Effect.provide(jwksHttpClientLayer), Effect.orDie);
-    const t3ChatLinkSecret = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("T3CHAT_LINK_SECRET")),
-        (value) => Redacted.value(value).trim().length > 0,
+        : Option.getOrElse(configuredPlanaAuthJwksUrl, () =>
+            PlanaTokens.jwksUrl(planaAuthIssuer),
+          ).trim(),
+    }).pipe(
+      Effect.provide(
+        Option.match(sandboxes.policyClient, {
+          onSome: (policyClient) => Layer.succeed(HttpClient.HttpClient, policyClient),
+          onNone: () =>
+            FetchHttpClient.layer.pipe(
+              Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
+            ),
+        }),
       ),
+      Effect.orDie,
     );
+    const t3ChatLinkSecret = Option.getOrUndefined(yield* optRedacted("T3CHAT_LINK_SECRET"));
     const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
       Config.withDefault("https://t3.chat"),
     );
@@ -319,6 +294,7 @@ export const layer = Api.make(
         },
       },
     );
+    const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
 
     // Every stage sends from the production subdomain; only production owns it.
     const accountEmailSender = AccountEmails.accountEmailSender(relayApiZoneName);
@@ -514,11 +490,33 @@ export const layer = Api.make(
       ),
     });
 
+    // `fetch` rebuilds its layers per request; the source map cache must outlive one.
+    const mobileSourceMapLookups = yield* MobileTelemetry.SourceMaps.pipe(
+      Effect.provide(MobileTelemetry.layerSourceMaps),
+      Effect.provideService(MobileTelemetry.SourceMapObjects, {
+        get: (key) =>
+          mobileSourceMaps.get(key).pipe(
+            Effect.map((object) =>
+              object === null
+                ? undefined
+                : {
+                    size: object.size,
+                    text: object.text().pipe(
+                      Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+                      Effect.mapError(
+                        (cause) => new MobileTelemetry.SourceMapObjectError({ key, cause }),
+                      ),
+                    ),
+                  },
+            ),
+            Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+            Effect.mapError((cause) => new MobileTelemetry.SourceMapObjectError({ key, cause })),
+          ),
+      }),
+    );
     const layerMobileTelemetryApi = yield* Effect.gen(function* () {
       const { mobile, relay } = observability;
       if (mobile === undefined || relay === undefined) return MobileTelemetry.layerDisabledApi;
-
-      const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
       const mobileTelemetryToken = yield* mobile.mobileTelemetryIngestToken.token;
       const mobileTracesUrl = yield* relay.traces.otelTracesEndpoint;
       const mobileTracesDataset = yield* relay.traces.name;
@@ -526,31 +524,6 @@ export const layer = Api.make(
       const mobileLogsDataset = yield* mobile.mobileLogs.name;
       const mobileMetricsUrl = yield* mobile.mobileMetrics.otelMetricsEndpoint;
       const mobileMetricsDataset = yield* mobile.mobileMetrics.name;
-
-      // `fetch` rebuilds its layers per request; the source map cache must outlive one.
-      const mobileSourceMapLookups = yield* MobileTelemetry.SourceMaps.pipe(
-        Effect.provide(MobileTelemetry.layerSourceMaps),
-        Effect.provideService(MobileTelemetry.SourceMapObjects, {
-          get: (key) =>
-            mobileSourceMaps.get(key).pipe(
-              Effect.map((object) =>
-                object === null
-                  ? undefined
-                  : {
-                      size: object.size,
-                      text: object.text().pipe(
-                        Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
-                        Effect.mapError(
-                          (cause) => new MobileTelemetry.SourceMapObjectError({ key, cause }),
-                        ),
-                      ),
-                    },
-              ),
-              Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
-              Effect.mapError((cause) => new MobileTelemetry.SourceMapObjectError({ key, cause })),
-            ),
-        }),
-      );
       const layerMobileTelemetry = MobileTelemetry.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -577,7 +550,6 @@ export const layer = Api.make(
           ),
         ),
       );
-
       return MobileTelemetry.layerApi.pipe(Layer.provide(layerMobileTelemetry));
     });
 

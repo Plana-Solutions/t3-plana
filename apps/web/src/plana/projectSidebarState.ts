@@ -396,7 +396,11 @@ export function projectFilesRead(
     input: {
       pageTool,
       name,
-      arguments: { desk: args.desk, caseKey: args.caseKey, cursor: args.cursor },
+      arguments: {
+        desk: args.desk,
+        caseKey: args.caseKey,
+        ...(args.cursor === undefined ? {} : { cursor: args.cursor }),
+      },
     },
   });
 }

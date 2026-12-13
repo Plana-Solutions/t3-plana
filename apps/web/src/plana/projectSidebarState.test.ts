@@ -3,7 +3,7 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ProjectId, ThreadId, type ThreadIssueLink } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { assert, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   caseDisplayKey,
@@ -15,6 +15,8 @@ import {
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { createMemoryStorage } from "../lib/storage";
 import {
+  appTool,
+  projectFilesRead,
   createCaseLinkAtoms,
   MAX_CASE_LINK_ATTEMPTS,
   PENDING_CASE_LINK_TTL_MS,
@@ -49,6 +51,31 @@ const succeed = () =>
   );
 
 describe("Plana project sidebar", () => {
+  it("shares the frame's first file page with the sidebar and keeps later pages separate", () => {
+    const page = "property-base.show_case";
+    const tool = "property-base.show_files";
+    const args = { desk: project.desk, caseKey: project.key };
+    const first = projectFilesRead(environmentId, page, tool, { ...args, cursor: undefined });
+    assert.isDefined(first);
+    const later = projectFilesRead(environmentId, page, tool, { ...args, cursor: "next" });
+    assert.isDefined(later);
+    expect(later).not.toBe(first);
+    const listing = { items: [{ name: "plan.pdf" }], nextCursor: "next" };
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [first, AsyncResult.success({ structuredContent: listing }), { skipInitialRun: true }],
+      ],
+    });
+    try {
+      expect(registry.get(appTool(environmentId, page, tool, args))).toMatchObject({
+        _tag: "Success",
+        value: listing,
+      });
+    } finally {
+      registry.dispose();
+    }
+  });
+
   it("drills into a project and back, without carrying the case to another environment or app", () => {
     const registry = AtomRegistry.make();
     const view = planaSidebarView(environmentId, "property-base");

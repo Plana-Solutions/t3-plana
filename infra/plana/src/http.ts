@@ -1,6 +1,6 @@
-import type * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
-import { ProjectSlug } from "@t3tools/contracts/sandbox";
+import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import {
   PolicyAccessLevel,
   PolicyActor,
@@ -17,7 +17,6 @@ import {
 } from "@t3tools/contracts";
 import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Http from "alchemy/Http";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -40,7 +39,7 @@ import {
   projectOutputsPrefix,
   verifyProjectFilesToken,
 } from "./projectFiles.ts";
-import { mintR2PrefixCredentials, verifySandboxBackupToken } from "./sandboxBackup.ts";
+import { verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 type ReadPolicyOverlay = (input: {
@@ -364,6 +363,34 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
     }),
   );
 
+const r2CredentialsResponse = Effect.fn("PolicyHttp.r2CredentialsResponse")(
+  function* (
+    parent: Cloudflare.R2.S3CredentialsValue,
+    prefix: string,
+    permission: "object-read-only" | "object-read-write",
+  ) {
+    const grant = yield* Cloudflare.R2.signTempCredentials(parent, { prefix, permission });
+    return yield* HttpServerResponse.json(
+      {
+        AccessKeyId: grant.accessKeyId,
+        SecretAccessKey: Redacted.value(grant.secretAccessKey),
+        Token: Redacted.value(grant.sessionToken),
+        Expiration: grant.expiresAt,
+        Bucket: grant.bucketName,
+        Endpoint: grant.endpoint,
+        Prefix: prefix,
+      } satisfies SandboxBackupCredentials,
+      {
+        headers: { "cache-control": "private, no-store" },
+      },
+    );
+  },
+  Effect.catchTags({
+    "Cloudflare.R2.InvalidTempCredentialsRequest": () =>
+      Effect.succeed(HttpServerResponse.empty({ status: 503 })),
+  }),
+);
+
 /** Serves R2 prefix-scoped credentials for sandbox boot restores and Litestream backups. */
 const layerSandboxBackupCredentialsRoute = (backup: PolicyHttpR2Config | undefined) =>
   HttpRouter.add(
@@ -382,16 +409,7 @@ const layerSandboxBackupCredentialsRoute = (backup: PolicyHttpR2Config | undefin
         return HttpServerResponse.text("unknown sandbox", { status: 403 });
       }
       const s3 = yield* backup.getParentCredentials;
-      const now = yield* Clock.currentTimeMillis;
-      const payload = yield* mintR2PrefixCredentials(
-        s3,
-        `${environmentId}/`,
-        "object-read-write",
-        now,
-      );
-      return yield* HttpServerResponse.json(payload, {
-        headers: { "cache-control": "private, no-store" },
-      });
+      return yield* r2CredentialsResponse(s3, `${environmentId}/`, "object-read-write");
     }),
   );
 
@@ -450,11 +468,7 @@ const projectFilesCredentialsRoute = (
       if (!s3) {
         return HttpServerResponse.text("organization files are not provisioned", { status: 403 });
       }
-      const now = yield* Clock.currentTimeMillis;
-      const payload = yield* mintR2PrefixCredentials(s3, granted.prefix, granted.scope, now);
-      return yield* HttpServerResponse.json(payload, {
-        headers: { "cache-control": "private, no-store" },
-      });
+      return yield* r2CredentialsResponse(s3, granted.prefix, granted.scope);
     }),
   );
 

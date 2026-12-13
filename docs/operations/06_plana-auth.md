@@ -31,6 +31,19 @@ Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 
 Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `CLERK_PUBLISHABLE_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (`/` and `/relay`), `CLERK_SECRET_KEY` in `/`, every `T3CODE_CLERK_*` (`/`, `/relay`, `/sandbox-wake`), and the whole `/clerk-prod-staging` folder. The relay's optional `CLERK_SECRET_KEY` stays only if T3 Chat linking is in use.
 
+## Hosted product analytics
+
+Configure `PLANA_POSTHOG_PROJECT_TOKEN` in the stage's Infisical `/relay` folder. Use the public
+PostHog EU project token for Plana development in dev and Plana prod in production. Never use a
+personal API key. Deploy the relay and update the sandbox server image. Existing sandboxes need
+the updated server before they can use this route. Subsequent token changes need only a relay deploy.
+
+Before production rollout, use a development account to connect, load the app catalog and send
+one message. In PostHog, filter to `source = plana_t3` and check the same pseudonymous user and
+organization across authentication, readiness, message and reply. Use the first occurrence per
+user for onboarding because clients reconnect. To stop collection, remove the token and redeploy
+the relay. An organization can also deny telemetry in managed policy.
+
 ## Invitation and password reset email
 
 Better Auth issues the links. The policy Worker sends Swedish plain text through Resend using [Alchemy’s email and password integration](https://alchemy.run/better-auth/sign-in-providers/email-password/). Verify the sending domain in Resend, disable open and click tracking and create a sending-only key restricted to that domain. Use a separate key per stage. Store `RESEND_API_KEY` and `AUTH_EMAIL_FROM` in the stage's Infisical configuration. Set `PLANA_AUTH_BASE_URL` to the dashboard origin serving both `/set-password` and `/api/plana-auth/*` before deploying.

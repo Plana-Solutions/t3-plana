@@ -4,6 +4,20 @@ The server owns analytics delivery, opt-out, and identity for every connected cl
 load an analytics browser SDK, and visiting hosted web without an authenticated connection does not
 count as product use.
 
+## Hosted Plana
+
+A Plana sandbox can outlive an organization switch. Its creation labels and cached policy cannot
+establish current membership. The authenticated relay policy response supplies the PostHog EU
+project token and hashed owner and organization IDs, even on a 304. Only a live, accepted response
+enables delivery. A failed refresh keeps policy enforcement but suspends analytics. Discard queued
+events if their identity or destination no longer matches.
+
+[PlanaAnalytics](../../apps/server/src/telemetry/PlanaAnalytics.ts) projects a closed set of
+workspace events into the existing queue. The sandbox owner hash is the PostHog distinct ID.
+The organization hash is an event property. A connection measures workspace authentication,
+including reconnections, and cannot measure failed sign-ins or identify individual guests.
+Anonymous feedback stays local. The install-based rules below apply to standard T3 ingestion.
+
 ## Identity
 
 - **`distinct_id` is the install id.** Both are the hash of a random id persisted in the state

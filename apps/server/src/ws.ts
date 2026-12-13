@@ -301,6 +301,7 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import * as PlanaAnalytics from "./telemetry/PlanaAnalytics.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
@@ -2031,6 +2032,10 @@ export const layerWsRpc = (
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      // Catalog refreshes after edits and reconnects. Count readiness once per authenticated socket.
+      const workspaceReady = yield* Effect.cached(
+        PlanaAnalytics.recordInteraction(analytics, "workspace_ready"),
+      );
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
@@ -3441,12 +3446,39 @@ export const layerWsRpc = (
             }),
           };
         }),
-        [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
+        [WS_METHODS.mcpAppsCallTool]: (input) =>
+          mcpAppRequests
+            .callTool(input)
+            .pipe(
+              Effect.tap((result) =>
+                PlanaAnalytics.recordInteraction(
+                  analytics,
+                  PlanaAnalytics.toolCompleted(input, result),
+                ),
+              ),
+            ),
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
-        [WS_METHODS.mcpAppsListPages]: (input) => mcpAppPages.list(input),
-        [WS_METHODS.mcpAppsOpenPage]: (input) => mcpAppPages.open(input),
+        [WS_METHODS.mcpAppsListPages]: (input) =>
+          mcpAppPages
+            .list(input)
+            .pipe(
+              Effect.tap((catalog) =>
+                catalog._tag === "ready" &&
+                currentSession.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT
+                  ? workspaceReady
+                  : Effect.void,
+              ),
+            ),
+        [WS_METHODS.mcpAppsOpenPage]: (input) =>
+          mcpAppPages
+            .open(input)
+            .pipe(
+              Effect.tap((page) =>
+                PlanaAnalytics.recordInteraction(analytics, PlanaAnalytics.pageOpened(input, page)),
+              ),
+            ),
         [WS_METHODS.mcpAppsPagesChanged]: () => mcpAppPages.subscribeChanges,
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
@@ -4793,6 +4825,9 @@ export const layer = Layer.unwrap(
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
+        if (session.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT) {
+          yield* PlanaAnalytics.recordInteraction(analytics, "workspace_authenticated");
+        }
         const reportProfiles = yield* serverBrowser.profileReporter;
         const ackWindow = parseSocketAckWindow(
           url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),

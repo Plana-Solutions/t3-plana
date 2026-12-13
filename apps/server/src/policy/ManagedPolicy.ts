@@ -8,6 +8,7 @@ import * as NodeOS from "node:os";
 import {
   ManagedPolicyDocument,
   type ManagedPolicyLimits,
+  type PlanaAnalyticsContext,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
 import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
@@ -73,6 +74,7 @@ export interface LoadedPolicySource {
 export class PolicySource extends Context.Service<
   PolicySource,
   {
+    readonly analytics?: PlanaAnalyticsContext | undefined;
     readonly read: Effect.Effect<LoadedPolicySource, ManagedPolicyFileError>;
     /** Emits whenever the source may have changed; consumed by `ManagedPolicy.watch`. */
     readonly watch?: Stream.Stream<void> | undefined;
@@ -82,6 +84,7 @@ export class PolicySource extends Context.Service<
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
   ManagedPolicySnapshot & {
+    readonly analytics?: PlanaAnalyticsContext | undefined;
     readonly subscribeChanges: Effect.Effect<
       Stream.Stream<ManagedPolicySnapshot>,
       never,
@@ -444,6 +447,9 @@ export const layerFromSource = Layer.effect(
           );
 
     return ManagedPolicy.of({
+      get analytics() {
+        return source.analytics;
+      },
       get path() {
         return currentSnapshot.path;
       },

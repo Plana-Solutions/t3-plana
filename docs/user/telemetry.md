@@ -4,7 +4,12 @@ T3 Code sends lightweight product usage events and relay connection traces to ke
 
 ## Product usage events
 
-The server sends usage events to `ingest.t3.codes` under a hashed random install ID (plus a hashed T3 Connect account ID when signed in, and random client device IDs). Events contain provider, catalog model name (non-catalog models report as custom), reasoning effort, permission mode, turn/request outcome, duration, release channel, and token counts.
+Hosted Plana workspaces can send usage events to PostHog in the EU. Plana uses pseudonymous
+account and organization IDs to measure workspace connections, chats, app and project activity,
+file access requests, reply times and token counts. Events exclude messages, file names and
+contents. Agent feedback stays in the workspace.
+
+For standard T3 Code installations, the server sends usage events to `ingest.t3.codes` under a hashed random install ID (plus a hashed T3 Connect account ID when signed in, and random client device IDs). Events contain provider, catalog model name (non-catalog models report as custom), reasoning effort, permission mode, turn/request outcome, duration, release channel, and token counts.
 
 ## Disable telemetry
 

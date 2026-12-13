@@ -1,4 +1,5 @@
-import { ManagedPolicyDocument, orgPolicyPath } from "@t3tools/contracts";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import { ManagedPolicyDocument, orgPolicyPath, PlanaAnalyticsContext } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -10,10 +11,11 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-export type RelayHostPolicyResult =
+export type RelayHostPolicyResult = (
   | { readonly _tag: "Loaded"; readonly document: ManagedPolicyDocument; readonly etag?: string }
   | { readonly _tag: "NotModified"; readonly etag?: string }
-  | { readonly _tag: "NotFound" };
+  | { readonly _tag: "NotFound" }
+) & { readonly analytics?: PlanaAnalyticsContext };
 
 export class RelayPolicyProxyError extends Schema.TaggedError<RelayPolicyProxyError>()(
   "RelayPolicyProxyError",
@@ -41,6 +43,7 @@ export const layerNoop = Layer.succeed(
   }),
 );
 
+const isAnalyticsContext = Schema.is(PlanaAnalyticsContext);
 const decodeOrgMemberships = Schema.decodeUnknownExit(
   Schema.fromJsonString(Schema.Struct({ organizationIds: Schema.Array(Schema.NonEmptyString) })),
 );
@@ -69,6 +72,7 @@ const executePolicyGet = (
 };
 
 export const makeLive = (options: {
+  readonly projectToken?: Redacted.Redacted<string> | undefined;
   readonly policySigningKey: Redacted.Redacted<string>;
   readonly policyBaseUrl: string;
   readonly policyClient: HttpClient.HttpClient;
@@ -98,7 +102,16 @@ export const makeLive = (options: {
         ifNoneMatch,
       );
       const etag = response.headers.etag ?? undefined;
-      if (response.status === 304) return { _tag: "NotModified", ...(etag ? { etag } : {}) };
+      const context = options.projectToken && {
+        projectToken: Redacted.value(options.projectToken).trim(),
+        userId: hashTelemetryId(`plana:user:${userId}`),
+        organizationId: hashTelemetryId(`plana:org:${orgId}`),
+      };
+      const metadata = {
+        ...(etag ? { etag } : {}),
+        ...(isAnalyticsContext(context) ? { analytics: context } : {}),
+      };
+      if (response.status === 304) return { _tag: "NotModified", ...metadata };
       if (response.status === 404) return { _tag: "NotFound" };
       if (response.status < 200 || response.status >= 300) {
         return yield* new RelayPolicyProxyError({
@@ -118,7 +131,7 @@ export const makeLive = (options: {
           cause: decoded.cause,
         });
       }
-      return { _tag: "Loaded", document: decoded.value, ...(etag ? { etag } : {}) };
+      return { _tag: "Loaded", document: decoded.value, ...metadata };
     }),
     invalidate: Effect.fn("RelayPolicyProxy.invalidate")((userId) =>
       Effect.sync(() => {

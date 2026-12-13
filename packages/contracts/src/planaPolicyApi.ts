@@ -9,6 +9,16 @@ import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 
 import { ManagedPolicyDocument } from "./managedPolicy.ts";
 
+// Only on authenticated host policy responses, including 304. Never part of the stored policy.
+export const PLANA_ANALYTICS_HEADER = "x-plana-analytics";
+const AnalyticsId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
+export const PlanaAnalyticsContext = Schema.Struct({
+  projectToken: Schema.String.check(Schema.isPattern(/^phc_[A-Za-z0-9_-]{16,128}$/u)),
+  userId: AnalyticsId,
+  organizationId: AnalyticsId,
+});
+export type PlanaAnalyticsContext = typeof PlanaAnalyticsContext.Type;
+
 export class PolicyBadRequest extends Schema.Error<PolicyBadRequest>("PolicyBadRequest")(
   { error: Schema.String },
   { httpApiStatus: 400 },

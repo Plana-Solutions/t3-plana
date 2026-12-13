@@ -1,7 +1,7 @@
 // T3 ingest retains events and deduplicates retries by UUID.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isCiEnvironment, isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";
-import type { ClientOs } from "@t3tools/contracts";
+import type { ClientOs, PlanaAnalyticsContext } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -24,8 +24,10 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
+import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
-interface BufferedAnalyticsEvent {
+export interface BufferedAnalyticsEvent {
+  readonly plana?: PlanaAnalyticsContext;
   readonly uuid: string;
   readonly event: string;
   readonly properties?: Readonly<Record<string, unknown>>;
@@ -155,8 +157,11 @@ export const make = Effect.gen(function* () {
   const enabledByDefault = !isCiEnvironment(hostEnvironment);
   const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
-  const policyAllows =
-    ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
+  const policy = yield* ManagedPolicy.ManagedPolicy;
+  const policyAllows = ManagedPolicy.deniedBy(policy, "telemetry") === undefined;
+  const hosted =
+    Boolean(hostEnvironment.T3CODE_ENVIRONMENT_ID?.trim()) ||
+    hostEnvironment.T3CODE_RELAY_POLICY === "1";
   // A cached PATH does not establish consent from the current login shell.
   const telemetryEnabled = Effect.suspend(() => {
     if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
@@ -205,6 +210,7 @@ export const make = Effect.gen(function* () {
     event: string,
     properties: Readonly<Record<string, unknown>> | undefined,
     anonymous: boolean,
+    plana?: PlanaAnalyticsContext,
   ) =>
     Effect.flatMap(DateTime.now, (now) =>
       Ref.modify(bufferRef, (current) => {
@@ -213,6 +219,7 @@ export const make = Effect.gen(function* () {
           {
             uuid,
             event,
+            ...(plana ? { plana } : {}),
             ...(properties ? { properties } : {}),
             capturedAt: DateTime.formatIso(now),
             ...(anonymous ? { anonymous: true as const } : {}),
@@ -238,6 +245,14 @@ export const make = Effect.gen(function* () {
     events: ReadonlyArray<BufferedAnalyticsEvent>,
   ) {
     if (!(yield* telemetryEnabled) || !distinctId) return;
+
+    if (hosted) {
+      const context = policy.analytics;
+      if (!context) return;
+      return yield* PlanaAnalytics.sendBatch(httpClient, context, events).pipe(
+        Effect.timeout(SEND_TIMEOUT),
+      );
+    }
 
     const payload = {
       api_key: telemetryConfig.ingestKey,
@@ -362,6 +377,17 @@ export const make = Effect.gen(function* () {
     function* (event, properties, options) {
       if (!(yield* telemetryEnabled) || !distinctId) return false;
 
+      const context = hosted ? policy.analytics : undefined;
+      if (hosted) {
+        if (!context || options?.anonymous) return false;
+        const projected = PlanaAnalytics.projectEvent(event, properties);
+        if (!projected) return false;
+        event = projected.event;
+        properties = projected.properties;
+      } else if (event.startsWith("plana.")) {
+        return false;
+      }
+
       // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
       const uuid = yield* Effect.exit(crypto.uuidV7());
       if (Exit.isFailure(uuid)) return false;
@@ -371,6 +397,7 @@ export const make = Effect.gen(function* () {
         event,
         properties,
         options?.anonymous === true,
+        context,
       );
       if (enqueueResult.dropped) {
         yield* Effect.logDebug("analytics buffer full; dropping oldest event", {

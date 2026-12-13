@@ -1,7 +1,7 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -19,7 +20,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { type ManagedPolicyDocument, PLANA_ANALYTICS_HEADER } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -170,6 +171,106 @@ const sendFor = (
   });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
+  it.effect("only sends approved Plana fields to EU under the current relay membership", () =>
+    Effect.gen(function* () {
+      const projectToken = "phc_0123456789abcdef";
+      const userId = "1".repeat(64);
+      const organizationId = "2".repeat(64);
+      const binding = { projectToken, userId, organizationId };
+      let header = "invalid";
+      let denied = false;
+      const fetchPolicy: typeof globalThis.fetch = async () => {
+        const headers = { [PLANA_ANALYTICS_HEADER]: header, etag: '"v1"' };
+        return denied
+          ? Response.json(
+              { schemaVersion: 1, organization: "Acme", limits: { telemetry: false } },
+              { headers },
+            )
+          : header === "invalid"
+            ? Response.json({ schemaVersion: 1, organization: "Acme" }, { headers })
+            : new Response(null, { status: 304, headers });
+      };
+      const policyLayer = ManagedPolicy.layerFromSource.pipe(
+        Layer.provide(
+          Layer.effect(
+            ManagedPolicy.PolicySource,
+            ManagedPolicy.makeRemotePolicySource({
+              url: "https://relay.example/v1/host/policy",
+              resolveHeaders: () => Effect.succeed({}),
+            }),
+          ),
+        ),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchPolicy)),
+      );
+      const sent: Array<{ url: string; body: unknown }> = [];
+      const client = HttpClient.make((request) => {
+        if (request.body._tag === "Uint8Array") {
+          sent.push({
+            url: request.url,
+            body: JSON.parse(new TextDecoder().decode(request.body.body)),
+          });
+        }
+        return respondWithStatus(200)(request);
+      });
+      const runtime = AnalyticsService.layer.pipe(
+        Layer.provideMerge(policyLayer),
+        Layer.provide(
+          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "plana-analytics-" }),
+        ),
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+        Layer.provide(
+          ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_TELEMETRY_ENABLED: true })),
+        ),
+        Layer.provide(Layer.succeed(HostProcess.Environment, { T3CODE_RELAY_POLICY: "1" })),
+      );
+      yield* Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        const policy = yield* ManagedPolicy.ManagedPolicy;
+        assert.isFalse(yield* analytics.record("client.turn.requested"));
+        header = JSON.stringify({ ...binding, organizationId: "3".repeat(64) });
+        yield* policy.reload;
+        assert.isTrue(yield* analytics.record("client.turn.requested"));
+        header = JSON.stringify(binding);
+        yield* policy.reload;
+        assert.isFalse(
+          yield* analytics.record("agent.feedback", { text: "private" }, { anonymous: true }),
+        );
+        assert.isFalse(yield* analytics.record("future.event", { text: "private" }));
+        assert.isTrue(
+          yield* analytics.record("provider.request.completed", {
+            requestKind: "user",
+            terminalStatus: "completed",
+            durationMs: 123,
+            prompt: "private",
+          }),
+        );
+        yield* analytics.flush;
+        denied = true;
+        yield* policy.reload;
+        assert.isFalse(yield* analytics.record("client.turn.requested"));
+      }).pipe(Effect.provide(runtime));
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0]?.url, "https://eu.i.posthog.com/batch/");
+      expect(sent[0]?.body).toMatchObject({
+        api_key: projectToken,
+        batch: [
+          {
+            event: "chat_reply_completed",
+            distinct_id: userId,
+            properties: {
+              organization_id: organizationId,
+              durationMs: 123,
+              $process_person_profile: false,
+            },
+          },
+        ],
+      });
+      assert.notInclude(JSON.stringify(sent), "private");
+      assert.notInclude(JSON.stringify(sent), "installId");
+    }),
+  );
+
   it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };

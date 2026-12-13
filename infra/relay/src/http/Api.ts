@@ -19,6 +19,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiError from "effect/http-api/HttpApiError";
+import { PLANA_ANALYTICS_HEADER, PlanaAnalyticsContext } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
@@ -96,6 +97,8 @@ import * as RelayDb from "../db.ts";
 export const RELAY_HTTP_ROUTER_CONFIG = {
   maxParamLength: 512,
 } as const;
+
+const encodeAnalytics = Schema.encodeSync(Schema.fromJsonString(PlanaAnalyticsContext));
 
 const appendRelayCredentialResponseHeaders = HttpEffect.appendPreResponseHandler(
   (_request, response) =>
@@ -1810,23 +1813,22 @@ export const layerServerApi = HttpApiBuilder.group(
                 ),
               ),
             );
-          switch (result._tag) {
-            case "NotFound":
-              return yield* new HttpApiError.NotFound({});
-            case "NotModified":
-              return HttpServerResponse.empty({
-                status: 304,
-                headers: result.etag === undefined ? {} : { etag: result.etag },
-              });
-            case "Loaded":
-              return yield* HttpServerResponse.json(result.document, {
-                status: 200,
-                headers: {
-                  ...(result.etag === undefined ? {} : { etag: result.etag }),
-                  "cache-control": "private, no-store",
-                },
-              }).pipe(Effect.orDie);
+          if (result._tag === "NotFound") return yield* new HttpApiError.NotFound({});
+          const responseHeaders = {
+            ...(result.etag === undefined ? {} : { etag: result.etag }),
+            "cache-control": "private, no-store",
+            ...(result.analytics &&
+            sandboxEnvironmentIdForUser(owner.userId) === principal.environmentId
+              ? { [PLANA_ANALYTICS_HEADER]: encodeAnalytics(result.analytics) }
+              : {}),
+          };
+          if (result._tag === "NotModified") {
+            return HttpServerResponse.empty({ status: 304, headers: responseHeaders });
           }
+          return yield* HttpServerResponse.json(result.document, {
+            status: 200,
+            headers: responseHeaders,
+          }).pipe(Effect.orDie);
         }, mapRelayCommonApiErrors("not_authorized")),
       );
   }),

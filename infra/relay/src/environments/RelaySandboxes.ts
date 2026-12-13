@@ -98,6 +98,9 @@ export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLay
   return Layer.succeed(
     RelayPolicyProxy.RelayPolicyProxy,
     RelayPolicyProxy.makeLive({
+      projectToken: Option.getOrUndefined(
+        yield* Config.option(Config.Redacted("PLANA_POSTHOG_PROJECT_TOKEN")),
+      ),
       policySigningKey: signingKey.value,
       policyBaseUrl,
       policyClient,

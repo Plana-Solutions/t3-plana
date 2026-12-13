@@ -244,10 +244,33 @@ export const layer = PolicyApi.make(
         ),
       };
       const buckets = new Map<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>();
+      const writers = new Map<string, Cloudflare.R2.WriteBucketClient>();
       for (const { orgId, bucket } of yield* companyFileBuckets) {
+        writers.set(orgId, yield* Cloudflare.R2.WriteBucket(bucket));
         buckets.set(orgId, yield* bindCredentials(bucket));
       }
-      projectFilesConfig = { tokenKey, buckets };
+      projectFilesConfig = {
+        tokenKey,
+        buckets,
+        upload: (orgId, key, body) => {
+          const writer = writers.get(orgId);
+          if (!writer) return Effect.succeed(404);
+          return writer
+            .put(key, body, {
+              onlyIf: new Headers({ "If-None-Match": "*" }),
+              httpMetadata: {
+                contentType: key.toLowerCase().endsWith(".pdf")
+                  ? "application/pdf"
+                  : "application/octet-stream",
+              },
+            })
+            .pipe(
+              Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+              Effect.map((result) => (result === null ? 409 : 201)),
+              Effect.orElseSucceed(() => 502),
+            );
+        },
+      };
     }
 
     const aiGatewayBindings = (yield* PlanaAiGateway.EnabledAiGatewayProviders).includes(
@@ -364,6 +387,7 @@ export const layer = PolicyApi.make(
       OrgPolicyObject.layerObject,
       CloudflareD1(PlanaAuthDb),
       Cloudflare.Workers.RateLimitBinding,
+      Cloudflare.R2.WriteBucketBinding,
     ]),
   ),
 );

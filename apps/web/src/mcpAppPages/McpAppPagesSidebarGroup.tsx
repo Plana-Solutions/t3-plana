@@ -258,10 +258,12 @@ export function AppPagesMenu({
   apps,
   onNavigate,
   layout,
+  children,
 }: {
   readonly environmentId: EnvironmentId;
   readonly apps: ReadonlyArray<McpAppPagesApp>;
   readonly onNavigate: () => void;
+  readonly children?: ReactNode;
   readonly layout: "flat" | "grouped";
 }) {
   const link = useAppPageLink(environmentId);
@@ -312,6 +314,7 @@ export function AppPagesMenu({
           </Fragment>
         );
       })}
+      {children}
     </SidebarMenu>
   );
 }

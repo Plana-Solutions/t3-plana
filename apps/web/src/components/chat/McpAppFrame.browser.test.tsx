@@ -213,7 +213,7 @@ describe("McpAppFrameView as a page", () => {
           tool: "items.show_items",
           resourceUri: "ui://items/list",
         }}
-        toolCall={{ arguments: {}, result: { content: [] } }}
+        toolCall={{ tool: { name: "items.show_items" }, arguments: {}, result: { content: [] } }}
         active={false}
         handlers={{ sendMessage: undefined, updateModelContext }}
       />,
@@ -231,7 +231,9 @@ describe("McpAppFrameView as a page", () => {
       injectMcpAppDocumentBootstrap(
         `<script>
 addEventListener("message", (event) => {
-  if (event.data?.id === "init") parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+  if (event.data?.id === "init" && event.data.result.hostContext.toolInfo?.tool.name === "items.show_item") {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+  }
   if (event.data?.method !== "ui/notifications/tool-input") return;
   const text = event.data.params.arguments.id;
   parent.postMessage({ jsonrpc: "2.0", id: text, method: "ui/update-model-context", params: { content: [{ type: "text", text }] } }, "*");
@@ -257,7 +259,11 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
             tool: "items.show_item",
             resourceUri: "ui://items/list",
           }}
-          toolCall={{ arguments: { id }, result: { content: [] } }}
+          toolCall={{
+            tool: { name: "items.show_item" },
+            arguments: { id },
+            result: { content: [] },
+          }}
           active
           handlers={{ sendMessage: undefined, updateModelContext }}
         />

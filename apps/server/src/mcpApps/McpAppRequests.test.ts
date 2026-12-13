@@ -293,6 +293,10 @@ describe("McpAppRequests", () => {
         });
         assert.isTrue(info.callable);
         assert.isFalse(info.readOnly);
+        const read = (readOnlyName: string) =>
+          requests.callTool({ pageTool: "mcp-apps-inbox.list_inbox", readOnlyName, arguments: {} });
+        assert.equal(yield* reason(read("mcp-apps-inbox.mark_read")), "tool-not-callable");
+        yield* read("mcp-apps-inbox.list_inbox");
         assert.strictEqual(Object.getPrototypeOf(info.tool), Object.prototype);
       }).pipe(withToken, Effect.provide(pageLayer())),
     );

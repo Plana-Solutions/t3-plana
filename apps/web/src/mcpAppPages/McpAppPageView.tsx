@@ -52,7 +52,7 @@ import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { enterPlanaPage } from "../plana/projectSidebarState";
+import { enterPlanaPage, caseResultForPage, projectFilesRead } from "../plana/projectSidebarState";
 import { STARTING_LOOK } from "../plana/startingLook";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
@@ -291,7 +291,26 @@ function PooledPage({
       );
       heldContext.current = text ? { rowId: scope.rowId, toolCall: scope.toolCall, text } : null;
     },
-    afterChange: () => appAtomRegistry.update(mcpAppPages.appChanges(environmentId), (c) => c + 1),
+    sharedRead: (name, args) => {
+      const project = toolCall?.arguments;
+      if (!isContext(project) || project.desk !== args.desk || project.key !== args.caseKey)
+        return undefined;
+      const read = projectFilesRead(environmentId, pageTool, name, args);
+      if (!read) return undefined;
+      // Daytona writes directly to R2 without an app event. Only join an in-flight listing.
+      if (!appAtomRegistry.get(read).waiting) appAtomRegistry.refresh(read);
+      return Effect.runPromise(
+        AtomRegistry.getResult(appAtomRegistry, read, { suspendOnWaiting: true }),
+      );
+    },
+    afterChange: () => {
+      // The project header shares its data with the case frame, even without a webhook.
+      if (caseResultForPage(environmentId, pageTool, toolCall?.arguments)) {
+        mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { app: appId });
+      } else {
+        mcpAppPages.invalidateRows(appAtomRegistry, environmentId, appId);
+      }
+    },
     openAppLink: async (url) => {
       let target = resolveMcpAppPageLink(state, url, pageTool, hidden);
       if (target && "rowApps" in target) {
@@ -424,11 +443,11 @@ export function McpAppPageView({
     if (!appHidden) enterPlanaPage(appAtomRegistry, environmentId, pageTool, sidebarArguments);
   }, [appHidden, environmentId, pageTool, sidebarArguments]);
   const active = want === undefined ? undefined : pooled;
-  const activeMatches =
+  const sameRecord =
     active !== undefined &&
     active.rowId === rowId &&
-    (active.refreshGeneration ?? 0) === refreshGeneration &&
     (openArguments === undefined || Equal.equals(active.toolCall.arguments ?? {}, openArguments));
+  const activeMatches = sameRecord && (active.refreshGeneration ?? 0) === refreshGeneration;
   const openResult = useAtomValue(
     want !== undefined && openArguments !== undefined && !activeMatches
       ? mcpAppPages.openedPage({ ...want, arguments: openArguments, refreshGeneration })
@@ -442,6 +461,20 @@ export function McpAppPageView({
     keepAliveKeys({ environmentId, connection, state, hidden, pool }),
   );
   const failureMessage = outcome?._tag === "Failed" ? outcome.message : null;
+  const pageResult = (outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined)
+    ?.toolCall.result;
+  const caseResult = appHidden
+    ? null
+    : caseResultForPage(environmentId, pageTool, sidebarArguments);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState shares the visible frame result with the sidebar, independently of navigation
+  useLayoutEffect(() => {
+    if (!caseResult || (!pageResult && !failureMessage)) return;
+    const data = pageResult?.structuredContent;
+    appAtomRegistry.set(caseResult, {
+      case: data && typeof data === "object" && "case" in data ? data.case : null,
+    });
+    return () => appAtomRegistry.set(caseResult, null);
+  }, [caseResult, pageResult, failureMessage]);
   const reopen = () => {
     mcpAppPages.reopen(appAtomRegistry, environmentId, wantKey);
   };

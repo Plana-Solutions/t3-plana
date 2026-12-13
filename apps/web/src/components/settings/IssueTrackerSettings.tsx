@@ -343,7 +343,7 @@ function TrackerRow({
                   refreshFailed={refreshFailed}
                 />
               ) : null}
-              {canAddAccount ? (
+              {!keyless && canAddAccount ? (
                 <AddAccountRow
                   tracker={tracker}
                   failure={failure?.adding ? failure.text : null}

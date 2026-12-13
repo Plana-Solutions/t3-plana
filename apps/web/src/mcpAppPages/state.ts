@@ -52,6 +52,7 @@ export function createMcpAppPagesAtoms<R, E>(
         readonly environmentId: EnvironmentId;
         readonly input: {
           readonly pageTool: string;
+          readonly reuseCatalog?: boolean;
           readonly arguments: Readonly<Record<string, unknown>>;
         };
       },
@@ -67,20 +68,35 @@ export function createMcpAppPagesAtoms<R, E>(
   const catalogChanges = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(0).pipe(Atom.withLabel(`environment-data:mcp-apps:catalog-changes:${environmentId}`)),
   );
-  const pagesConfig = Atom.family((environmentId: EnvironmentId) =>
+  const scopedChanges = Atom.family((_key: string) => Atom.make(0));
+  const changesFor = (environmentId: EnvironmentId, app?: string) =>
+    scopedChanges(JSON.stringify([environmentId, app]));
+  const invalidateRows = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    app?: string,
+  ) => {
+    registry.update(appChanges(environmentId), (count) => count + 1);
+    registry.update(changesFor(environmentId, app), (count) => count + 1);
+  };
+  const pagesConfig = (environmentId: EnvironmentId, rowApps?: ReadonlyArray<string>) =>
     Atom.make((get) => {
-      const changes = get(appChanges(environmentId));
       const settings = get(settingsValueAtom(environmentId));
-      return settings
-        ? JSON.stringify([
-            mcpAppPagesConnectionKey(settings),
-            settings.mcpAppPages.hidden,
-            get(catalogChanges(environmentId)),
-            changes,
-          ])
-        : null;
-    }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`)),
-  );
+      if (settings === null) return null;
+      const changes =
+        rowApps === undefined
+          ? get(appChanges(environmentId))
+          : [
+              get(changesFor(environmentId)),
+              ...rowApps.map((app) => get(changesFor(environmentId, app))),
+            ];
+      return JSON.stringify([
+        mcpAppPagesConnectionKey(settings),
+        settings.mcpAppPages.hidden,
+        get(catalogChanges(environmentId)),
+        changes,
+      ]);
+    }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`));
   const openPage = createEnvironmentRpcCommand(runtime, {
     label: "environment-command:mcp-apps:open-page",
     tag: WS_METHODS.mcpAppsOpenPage,
@@ -118,7 +134,7 @@ export function createMcpAppPagesAtoms<R, E>(
       registry.update(catalogChanges(environmentId), (c) => c + 1);
       return;
     }
-    registry.update(appChanges(environmentId), (c) => c + 1);
+    invalidateRows(registry, environmentId, event.app);
     const activeKey = registry.get(activePoolKeyAtom);
     const stale = new Set<string>();
     for (const entry of registry.get(framePool)) {
@@ -178,9 +194,16 @@ export function createMcpAppPagesAtoms<R, E>(
           options.executeOpenPage ??
           ((registry, input) =>
             runAtomCommand(registry, openPage, input, { reportFailure: false }));
+        const pooled = get.registry
+          .get(framePool)
+          .some((entry) => poolKey(entry) === poolKey(descriptor));
         const result = await invoke(get.registry, {
           environmentId: descriptor.environmentId,
-          input: { pageTool: descriptor.pageTool, arguments: descriptor.arguments },
+          input: {
+            pageTool: descriptor.pageTool,
+            arguments: descriptor.arguments,
+            ...(pooled || descriptor.refreshGeneration === 0 ? { reuseCatalog: true } : {}),
+          },
         });
         if (result._tag !== "Success") {
           const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
@@ -235,7 +258,7 @@ export function createMcpAppPagesAtoms<R, E>(
     environmentId: EnvironmentId,
     key: string | null,
   ) => {
-    registry.update(appChanges(environmentId), (count) => count + 1);
+    invalidateRows(registry, environmentId);
     if (key === null) return;
     refreshInPlace(registry, key);
     registry.update(framePool, (c) => c.filter((entry) => poolKey(entry) !== key));
@@ -245,8 +268,11 @@ export function createMcpAppPagesAtoms<R, E>(
     pages: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp-apps:pages",
       tag: WS_METHODS.mcpAppsListPages,
-      refreshTrigger: ({ environmentId }) => pagesConfig(environmentId),
+      refreshTrigger: ({ environmentId, input }) => pagesConfig(environmentId, input.rowApps),
     }),
+    invalidateRows,
+    catalogChanges,
+    changesFor,
     appChanges,
     framePool,
     refreshGeneration,

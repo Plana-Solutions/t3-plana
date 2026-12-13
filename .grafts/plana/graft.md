@@ -117,8 +117,14 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   monochrome invert on dark surfaces").
 - **App pages run on upstream's MCP app frame.** The host sends theme variables and control CSS,
   forwards `http(s)` and `ui://` links, and hands a running app a replacement call (input
-  first) without reloading it. App page requests resolve only the app's own page tools. Page
+  first) without reloading it. Page apps receive the opening tool in `ui/initialize` so their
+  first action can address the right app. App page requests resolve only the app's own page tools. Page
   headers strip raw tool name prefixes for sidebar rows and humanize raw tool identifiers.
+  A live catalog subscription lets page switches reuse the signed-in connection’s current
+  tool list and snapshot of the app document. Reload and catalog changes force fresh discovery.
+  The server rechecks guarded reads against the listed tool before execution.
+  Executor discovery and recognized reads leave pages alone. A known single-app edit refreshes that app’s
+  lists without invalidating the tool catalog. Opaque calls still refresh all apps.
   `packages/client-runtime/src/mcpApps/host.test.ts` ("forwards ui:// links only to openAppLink",
   "hands a running app a replacement call, input first"),
   `apps/server/src/mcpApps/McpAppRequests.test.ts` ("page target"),
@@ -129,7 +135,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/web/src/mcpAppPages/state.test.ts` ("pools a late answer after switching pages mid-open
   without firing a duplicate tool call", "refreshes an active page in place without changing
   frameKey on pagesChanged, marks background pages stale until revisited, and bumps appChanges"),
-  `apps/server/src/mcpApps/McpAppEvents.test.ts` ("Layer 1 emits pagesChanged when an agent
+  `apps/server/src/mcpApps/McpAppEvents.test.ts` ("skips only Executor discovery and scopes known
+  gateway batches", "Layer 1 emits pagesChanged when an agent
   completes a configured MCP server tool call", "Layer 2 verifies Standard Webhooks challenge,
   rejects invalid HMAC, delivers executor.app_event, and unsubscribes on scope close", "Layer 2
   degrades silently when MCP server does not support events/subscribe"),
@@ -220,7 +227,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 - **A sandbox can only request files for its own organization.** The policy Worker verifies
   current membership for signed policy reads and file grants. It selects the company's R2 bucket
   from the signed organization ID and denies grants for unmapped organizations. Only output
-  prefixes receive write access.
+  prefixes receive write access. Browser imports require an owner or admin role in both the
+  signed session and current membership. They create new source objects without replacing originals.
   `infra/plana/src/service.test.ts`, `infra/plana/src/projectFiles.test.ts`.
 - **A sandbox is born linked, with a grant instead of an approval.** The sandbox is the
   account's own, so the relay's ensure (in the queue and in the app alike) issues a single-use,

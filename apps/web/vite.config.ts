@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Vite indexes the built assets before the app runtime starts.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import { vite as gtCompiler } from "@generaltranslation/compiler";
@@ -48,8 +51,22 @@ const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || 
 const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
 const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
 const configuredPlanaPolicyUrl = repoEnv.VITE_PLANA_POLICY_URL?.trim() || "";
-const previewHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-const previewCookie = `plana-dev-${port}.`;
+const previewOrigins = new Map([
+  [`127.0.0.1:${port}`, `http://127.0.0.1:${port}`],
+  [`localhost:${port}`, `http://localhost:${port}`],
+]);
+const devServer = URL.parse(process.env.VITE_DEV_SERVER_URL ?? "");
+if (
+  devServer?.protocol === "https:" &&
+  devServer.hostname.endsWith(".ts.net") &&
+  devServer.port === String(port)
+) {
+  previewOrigins.set(devServer.host, devServer.origin);
+}
+function previewCookies(host: string | undefined) {
+  const secure = previewOrigins.get(host ?? "")?.startsWith("https:");
+  return { secure, prefix: `${secure ? "__Secure-" : ""}plana-dev-${port}.` };
+}
 const workerCookie = "__Secure-better-auth.";
 
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
@@ -413,8 +430,9 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
 export default defineConfig(({ command, mode }) => {
+  const sharedBuild = mode === "shared-preview";
   const previewAuth =
-    command === "serve" &&
+    (command === "serve" || sharedBuild) &&
     mode !== "test" &&
     host === "127.0.0.1" &&
     configuredHostedAppChannel !== "" &&
@@ -444,6 +462,23 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
+      sharedBuild && {
+        name: "t3code:shared-preview-cache",
+        configurePreviewServer(server) {
+          const assets = NodePath.resolve(server.config.root, server.config.build.outDir, "assets");
+          const built = new Set(NodeFS.readdirSync(assets).map((file) => `/assets/${file}`));
+          server.middlewares.use((request, response, next) => {
+            if (
+              /^\/assets\/[^/?]+-[\w-]{8}\.(?:js|css|woff2)$/u.test(request.url ?? "") &&
+              built.has(request.url ?? "") &&
+              !request.headers.accept?.includes("text/html")
+            ) {
+              response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+            }
+            next();
+          });
+        },
+      },
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
@@ -531,7 +566,8 @@ export default defineConfig(({ command, mode }) => {
                 changeOrigin: true,
                 bypass(req) {
                   const { host, origin } = req.headers;
-                  if (!host || !previewHosts.has(host) || (origin && origin !== `http://${host}`)) {
+                  const expected = previewOrigins.get(host ?? "");
+                  if (!expected || (origin && origin !== expected)) {
                     return false;
                   }
                 },
@@ -540,30 +576,34 @@ export default defineConfig(({ command, mode }) => {
                     if (incoming.headers.origin) {
                       request.setHeader("origin", configuredPlanaAuthUrl);
                     }
+                    const { prefix } = previewCookies(incoming.headers.host);
                     const cookies = (incoming.headers.cookie ?? "")
                       .split(/;\s*/)
-                      .filter((cookie) => cookie.startsWith(previewCookie))
-                      .map((cookie) => workerCookie + cookie.slice(previewCookie.length));
+                      .filter((cookie) => cookie.startsWith(prefix))
+                      .map((cookie) => workerCookie + cookie.slice(prefix.length));
                     request.removeHeader("cookie");
                     if (cookies.length) request.setHeader("cookie", cookies.join("; "));
                   });
                   // Safari rejects the HTTPS worker's __Secure- cookies on HTTP loopback.
-                  proxy.on("proxyRes", (response) => {
+                  proxy.on("proxyRes", (response, incoming) => {
                     const cookies = response.headers["set-cookie"];
                     if (!cookies) return;
+                    const { secure, prefix } = previewCookies(incoming.headers.host);
                     response.headers["set-cookie"] = cookies
                       .filter((cookie) => cookie.startsWith(workerCookie))
-                      .map((cookie) =>
-                        (previewCookie + cookie.slice(workerCookie.length))
-                          .replace(/;\s*Secure(?=;|$)/i, "")
-                          .replace(/;\s*Path=\/(?=;|$)/i, "; Path=/api/plana-auth"),
-                      );
+                      .map((cookie) => {
+                        const scoped = (prefix + cookie.slice(workerCookie.length)).replace(
+                          /;\s*Path=\/(?=;|$)/i,
+                          "; Path=/api/plana-auth",
+                        );
+                        return secure ? scoped : scoped.replace(/;\s*Secure(?=;|$)/i, "");
+                      });
                   });
                 },
               },
             },
           }
-        : devProxyTarget && mode !== "test"
+        : devProxyTarget && mode !== "test" && !sharedBuild
           ? {
               // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
               proxy: Object.fromEntries(
@@ -595,15 +635,23 @@ export default defineConfig(({ command, mode }) => {
     css: {
       devSourcemap: buildSourcemap !== false,
     },
+    ...(sharedBuild ? { preview: { host, port, strictPort: true } } : {}),
     build: {
-      outDir: "dist",
+      outDir: sharedBuild ? `build/shared-preview-${port}` : "dist",
       emptyOutDir: true,
       manifest: true,
-      sourcemap: buildSourcemap,
+      sourcemap: sharedBuild ? false : buildSourcemap,
       ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         input: ["index.html", "epub-preview.html"],
         output: {
+          // Keep shared startup code separate from the EPUB viewer and Safari bootstrap.
+          codeSplitting: {
+            groups: [
+              { name: "entry", tags: ["$initial"], entriesAware: true, priority: 1 },
+              { name: "app", test: /\/src\/main\.tsx$/ },
+            ],
+          },
           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.
           assetFileNames: (asset) =>
             asset.originalFileNames.some((path) => /[/\\]pdfjs-dist[/\\]wasm[/\\]/.test(path))

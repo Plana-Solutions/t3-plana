@@ -9348,6 +9348,28 @@
       "v": "v"
     }
   ],
+  "cc6da158de92bd5f": [
+    "Fichiers importés : ",
+    ["added"],
+    ". Fichiers existants ignorés : ",
+    ["skipped"],
+    "."
+  ],
+  "0f705520c86b7816": "Choisissez un dossier contenant des fichiers visibles de 100 Mo maximum chacun.",
+  "e4cdb23798a61462": "Fichiers ignorés en raison de leur taille (plus de 100 Mo) ou d’un chemin non valide",
+  "2932d299f18de6af": "Le stockage de fichiers n’est pas connecté.",
+  "efe494823426a7f9": "Se reconnecter",
+  "ca71e4b273db06da": "Seuls les propriétaires et les administrateurs peuvent importer des dossiers.",
+  "efe833e6f67afbf4": "Importation…",
+  "30a4172d9773c4ff": "Importer un dossier",
+  "dea7a8285b4d189b": [
+    "Tous les membres de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " peuvent lire ces fichiers. Les fichiers existants seront ignorés."
+  ],
   "d8845dd7a67b22d2": "Not connected.",
   "f8ea31b057ce7ef8": [
     "Connected to ",
@@ -9450,12 +9472,12 @@
   "ce9a4284583ec40b": "Nouveau projet",
   "12d42d168d61430a": "Impossible de créer le projet.",
   "baaf07d893736ec8": "Créer",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
-  "8c832a04815bdfdd": "Chats",
-  "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "Chargement…",
   "958b7d1b19df19af": "Impossible de charger les fichiers.",
@@ -18089,7 +18111,6 @@
   "e395a22746810e5d": "Cette connexion OpenRouter a expiré. Reconnectez-vous.",
   "f4abbd30baa9742f": "OpenRouter n’a pas accepté ce code. Reconnectez-vous.",
   "3b93e2367d454a12": "Code d’OpenRouter",
-  "efe494823426a7f9": "Se reconnecter",
   "fa06965dfd9ea0d0": "Se connecter avec OpenRouter",
   "afbadb4e8f9cf280": "Terminez la connexion sur OpenRouter, puis revenez ici.",
   "394673f8222519ae": "ou collez une clé d’API",

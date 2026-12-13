@@ -9329,6 +9329,28 @@
       "v": "v"
     }
   ],
+  "cc6da158de92bd5f": [
+    "Arquivos enviados: ",
+    ["added"],
+    ". Arquivos existentes ignorados: ",
+    ["skipped"],
+    "."
+  ],
+  "0f705520c86b7816": "Escolha uma pasta com arquivos visíveis de até 100 MB cada.",
+  "e4cdb23798a61462": "Ignorados por tamanho (mais de 100 MB) ou caminho inválido",
+  "2932d299f18de6af": "O armazenamento de arquivos não está conectado.",
+  "efe494823426a7f9": "Entrar novamente",
+  "ca71e4b273db06da": "Somente proprietários e administradores podem enviar pastas.",
+  "efe833e6f67afbf4": "Enviando…",
+  "30a4172d9773c4ff": "Enviar pasta",
+  "dea7a8285b4d189b": [
+    "Todos em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " podem ler estes arquivos. Os arquivos existentes serão ignorados."
+  ],
   "d8845dd7a67b22d2": "Not connected.",
   "f8ea31b057ce7ef8": [
     "Connected to ",
@@ -9431,12 +9453,12 @@
   "ce9a4284583ec40b": "Novo projeto",
   "12d42d168d61430a": "Não foi possível criar o projeto.",
   "baaf07d893736ec8": "Criar",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
-  "8c832a04815bdfdd": "Chats",
-  "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "Carregando…",
   "958b7d1b19df19af": "Não foi possível carregar os arquivos.",
@@ -18033,7 +18055,6 @@
   "e395a22746810e5d": "Este login do OpenRouter expirou. Entre novamente.",
   "f4abbd30baa9742f": "O OpenRouter não aceitou este código. Entre novamente.",
   "3b93e2367d454a12": "Código do OpenRouter",
-  "efe494823426a7f9": "Entrar novamente",
   "fa06965dfd9ea0d0": "Entrar com o OpenRouter",
   "afbadb4e8f9cf280": "Conclua o login no OpenRouter e depois volte aqui.",
   "394673f8222519ae": "ou cole uma chave de API",

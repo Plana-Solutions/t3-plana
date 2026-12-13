@@ -8507,6 +8507,21 @@
       "v": "v"
     }
   ],
+  "cc6da158de92bd5f": ["已上传 ", ["added"], " 个文件，跳过了 ", ["skipped"], " 个已有文件。"],
+  "0f705520c86b7816": "请选择包含可见文件的文件夹，每个文件不超过 100 MB。",
+  "e4cdb23798a61462": "因大小超过 100 MB 或路径无效而跳过",
+  "2932d299f18de6af": "文件存储未连接。",
+  "efe494823426a7f9": "重新登录",
+  "ca71e4b273db06da": "只有所有者和管理员可以上传文件夹。",
+  "efe833e6f67afbf4": "正在上传…",
+  "30a4172d9773c4ff": "上传文件夹",
+  "dea7a8285b4d189b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 的所有成员都可以读取这些文件。已存在的文件将被跳过。"
+  ],
   "d8845dd7a67b22d2": "Not connected.",
   "f8ea31b057ce7ef8": [
     "Connected to ",
@@ -8605,12 +8620,12 @@
   "ce9a4284583ec40b": "新建项目",
   "12d42d168d61430a": "无法创建项目。",
   "baaf07d893736ec8": "创建",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
-  "8c832a04815bdfdd": "Chats",
-  "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "加载中…",
   "958b7d1b19df19af": "无法加载文件。",
@@ -16738,7 +16753,6 @@
   "e395a22746810e5d": "此次 OpenRouter 登录已过期。请重新登录。",
   "f4abbd30baa9742f": "OpenRouter 不接受此代码。请重新登录。",
   "3b93e2367d454a12": "来自 OpenRouter 的代码",
-  "efe494823426a7f9": "重新登录",
   "fa06965dfd9ea0d0": "使用 OpenRouter 登录",
   "afbadb4e8f9cf280": "在 OpenRouter 上完成登录，然后回到这里。",
   "394673f8222519ae": "或粘贴 API 密钥",

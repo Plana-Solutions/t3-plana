@@ -89,6 +89,8 @@ function saveBlob(blob: Blob, name: string) {
 }
 
 export interface McpAppToolCall {
+  readonly readOnlyTools?: ReadonlyArray<string>;
+  readonly tool?: unknown;
   readonly arguments: unknown;
   readonly result: McpAppCallToolResult | undefined;
 }
@@ -105,6 +107,10 @@ export interface McpAppFrameHandlers {
   readonly openAppLink?: (url: string) => Promise<void>;
   /** Runs after a tool that is not read-only succeeds. */
   readonly afterChange?: () => void;
+  readonly sharedRead?: (
+    name: string,
+    args: Record<string, unknown>,
+  ) => Promise<McpAppCallToolResult | null> | undefined;
 }
 
 /** Upstream's thread frame: the app item's tool call and the thread's model context. */
@@ -242,10 +248,27 @@ export function McpAppFrameView(props: {
     renderIntent: "mcp-app" as const,
     mcpAppDocumentId: documentId,
   };
+  const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
+  const lookup = useEnvironmentQuery(
+    toolCall?.tool === undefined
+      ? mcpAppEnvironment.toolInfoQuery({
+          environmentId: props.environmentId,
+          input: { ...props.target, name: app.tool },
+        })
+      : null,
+  );
+  const toolDefinition = toolCall?.tool ?? lookup.data?.tool;
+  // Older servers omit the page tool. Apps can read its namespace just once, during ui/initialize.
+  const waitingForPageTool = page && lookup.isPending && lookup.data === null;
   // The frame keeps its first URL: a re-minted one would reload the app.
   const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
   const asset = useLongLivedAssetUrl(appDocument === null ? props.environmentId : null, resource);
-  if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
+  if (
+    appDocument === null &&
+    !waitingForPageTool &&
+    asset._tag === "Success" &&
+    asset.mcpAppDocumentProof !== undefined
+  ) {
     // The app paints before `ui/initialize`, so it reads the initial scheme from its URL.
     const url = new URL(asset.url);
     url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
@@ -253,13 +276,6 @@ export function McpAppFrameView(props: {
   }
 
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
-  const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
-  const toolDefinition = useEnvironmentQuery(
-    mcpAppEnvironment.toolInfoQuery({
-      environmentId: props.environmentId,
-      input: { ...props.target, name: app.tool },
-    }),
-  ).data?.tool;
   const readResource = useAtomCommand(mcpAppEnvironment.readResource, { reportFailure: false });
 
   // Read live values without rebuilding the host and losing the app session.
@@ -406,6 +422,29 @@ export function McpAppFrameView(props: {
       callTool: async ({ name, arguments: args }) => {
         requireActive();
         const { environmentId, input } = scope();
+        const current = readLive().props;
+        if (isMcpAppPageTarget(input) && current.toolCall?.readOnlyTools?.includes(name)) {
+          const checkRead = () => {
+            requireCurrentDocument();
+            requireActive();
+            if (readLive().props.toolCall !== current.toolCall) {
+              throw new McpAppHostRefusal({ message: "The app page changed." });
+            }
+          };
+          const shared = current.handlers.sharedRead?.(name, args);
+          if (shared) {
+            const result = await shared;
+            checkRead();
+            if (result !== null) return result;
+          }
+          const result = await readLive().callTool({
+            environmentId,
+            input: { ...input, readOnlyName: name, arguments: args },
+          });
+          checkRead();
+          if (result._tag !== "Success") throw commandFailure(result);
+          return result.value;
+        }
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
         requireCurrentDocument();
         requireActive();

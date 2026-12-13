@@ -13,6 +13,7 @@ export const McpAppPage = Schema.Struct({
   resourceUri: TrimmedNonEmptyString,
   /** Needs no arguments, so the sidebar can open it bare. Others open only from a row or link. */
   sidebar: Schema.Boolean,
+  readOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type McpAppPage = typeof McpAppPage.Type;
 
@@ -64,6 +65,7 @@ export type McpAppListPagesInput = typeof McpAppListPagesInput.Type;
 
 export const McpAppOpenPageInput = Schema.Struct({
   ...McpAppPageTarget,
+  reuseCatalog: Schema.optionalKey(Schema.Boolean),
   arguments: ToolArguments,
 });
 export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;
@@ -71,7 +73,13 @@ export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;
 export const McpAppPageOpened = Schema.Struct({
   /** A `McpAppReference`, read with `readMcpAppReference` as thread items are. */
   document: Schema.Unknown,
-  toolCall: Schema.Struct({ arguments: ToolArguments, result: McpAppCallToolResult }),
+  toolCall: Schema.Struct({
+    /** The tool that opened this page, for hostContext.toolInfo in ui/initialize. */
+    tool: Schema.optionalKey(Schema.Unknown),
+    readOnlyTools: Schema.optionalKey(Schema.Array(Schema.String)),
+    arguments: ToolArguments,
+    result: McpAppCallToolResult,
+  }),
 });
 export type McpAppPageOpened = typeof McpAppPageOpened.Type;
 

@@ -42,18 +42,60 @@ const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schem
 
 export type MatchedMcpToolCall = { readonly matched: true; readonly app?: string };
 
+function executorCallApp(input: unknown, reads?: ReadonlySet<string>): string | undefined | false {
+  if (!Predicate.isObject(input)) return undefined;
+  const calls = Array.isArray(input.calls) ? input.calls : [input.calls];
+  let app: string | undefined;
+  let allReads = true;
+  for (const call of calls) {
+    if (!Predicate.isObject(call) || typeof call.path !== "string") return undefined;
+    const match = /^tools(?:\.([\w-]+)|\["([\w-]+)"\])(\.[\w$]+(?:\.[\w$]+)*)$/u.exec(call.path);
+    const slug = match?.[1] ?? match?.[2];
+    if (!slug || slug === "executor" || (app !== undefined && app !== slug)) return undefined;
+    app = slug;
+    if (!reads?.has(slug + match?.[3])) allReads = false;
+  }
+  return app && allReads ? false : app;
+}
+
+/**
+ * Matches a provider tool name like `mcp__executor__linear.create_issue` against the
+ * configured `mcpAppPages.server` name (allowing `-` → `_` normalization by providers).
+ */
 export function matchMcpAppPageToolCall(
   serverName: string,
   toolName: string,
+  input?: unknown,
+  reads?: ReadonlySet<string>,
 ): MatchedMcpToolCall | { readonly matched: false } {
-  const s = serverName.trim();
-  if (!s) return { matched: false };
-  for (const prefix of new Set([`${s}.`, `mcp__${s}__`, `mcp__${s.replaceAll("-", "_")}__`])) {
+  const normalizedServer = serverName.trim();
+  if (normalizedServer.length === 0) return { matched: false };
+  const prefixes = new Set([
+    `${normalizedServer}.`,
+    `mcp__${normalizedServer}__`,
+    `mcp__${normalizedServer.replaceAll("-", "_")}__`,
+  ]);
+  for (const prefix of prefixes) {
     if (!toolName.startsWith(prefix)) continue;
     const inner = toolName.slice(prefix.length);
-    if (!inner) return { matched: false };
+    if (inner.length === 0) return { matched: false };
+    if (normalizedServer === "executor") {
+      if (inner === "search" || inner === "describe" || inner === "skills") {
+        return { matched: false };
+      }
+      if (inner === "call") {
+        const app = executorCallApp(input, reads);
+        if (app === false) return { matched: false };
+        return app ? { matched: true, app } : { matched: true };
+      }
+      if (inner.startsWith("executor.")) return { matched: true };
+    }
+    if (reads?.has(inner)) return { matched: false };
     const dot = inner.indexOf(".");
-    return dot > 0 ? { matched: true, app: inner.slice(0, dot) } : { matched: true };
+    if (dot > 0) {
+      return { matched: true, app: inner.slice(0, dot) };
+    }
+    return { matched: true };
   }
   return { matched: false };
 }
@@ -245,18 +287,27 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       ) {
         return Effect.void;
       }
-      const { id, toolName } = event.payload;
+      const { id, toolName, input } = event.payload;
       return settings.getSettings.pipe(
         Effect.orElseSucceed(() => undefined),
-        Effect.flatMap((current) => {
-          const match = matchMcpAppPageToolCall(current?.mcpAppPages.server ?? "", toolName);
-          if (!match.matched || seenToolIds.has(id)) return Effect.void;
-          seenToolIds.add(id);
-          if (seenToolIds.size > MAX_SEEN_TOOL_IDS) {
-            seenToolIds.delete(seenToolIds.values().next().value!);
-          }
-          return pages.notifyChanged(match.app);
-        }),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (current) {
+            const serverName = current?.mcpAppPages.server;
+            if (!serverName) return;
+            const match = matchMcpAppPageToolCall(
+              serverName,
+              toolName,
+              input,
+              yield* pages.knownReads(serverName),
+            );
+            if (!match.matched || seenToolIds.has(id)) return;
+            seenToolIds.add(id);
+            if (seenToolIds.size > MAX_SEEN_TOOL_IDS) {
+              seenToolIds.delete(seenToolIds.values().next().value!);
+            }
+            yield* pages.notifyChanged(match.app);
+          }),
+        ),
       );
     }),
     Effect.ignoreCause,
@@ -418,19 +469,31 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
             : ("ended" as const);
         }
         // The catalog may have changed while the event stream was disconnected.
+        const rotated = yield* pages.watchCatalog(server);
         if (reconnecting) yield* pages.notifyCatalogChanged;
-        yield* sseMessages(res.stream).pipe(
+        const notifications = sseMessages(res.stream).pipe(
           Stream.filter(
             (msg) => Predicate.isObject(msg) && msg.method === "notifications/tools/list_changed",
           ),
+          Stream.tap(() => pages.invalidateCatalog),
           Stream.debounce("250 millis"),
           Stream.runForEach(() => pages.notifyCatalogChanged),
+          Effect.as("ended" as const),
         );
-        return "ended" as const;
-      }).pipe(Effect.catchCause(() => Effect.succeed("ended" as const)));
+        return yield* Effect.raceFirst(notifications, rotated.pipe(Effect.as("rotated" as const)));
+      }).pipe(
+        Effect.scoped,
+        Effect.catchCause(() => Effect.succeed("ended" as const)),
+      );
       if (outcome === "unsupported") {
         unsupportedListeners.add(server.fingerprint);
         return;
+      }
+      if (outcome === "rotated") {
+        const next = yield* pages.resolveActiveServer;
+        if (!next || next.fingerprint !== initial.fingerprint) return;
+        server = next;
+        continue;
       }
       const refusedHeaders = outcome === "denied" ? server.headers : undefined;
       do {

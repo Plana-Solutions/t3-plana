@@ -9289,6 +9289,28 @@
       "v": "v"
     }
   ],
+  "cc6da158de92bd5f": [
+    "Archivos subidos: ",
+    ["added"],
+    ". Archivos existentes omitidos: ",
+    ["skipped"],
+    "."
+  ],
+  "0f705520c86b7816": "Elige una carpeta con archivos visibles de hasta 100 MB cada uno.",
+  "e4cdb23798a61462": "Omitidos por tamaño (más de 100 MB) o ruta no válida",
+  "2932d299f18de6af": "El almacenamiento de archivos no está conectado.",
+  "efe494823426a7f9": "Volver a iniciar sesión",
+  "ca71e4b273db06da": "Solo los propietarios y administradores pueden subir carpetas.",
+  "efe833e6f67afbf4": "Subiendo…",
+  "30a4172d9773c4ff": "Subir carpeta",
+  "dea7a8285b4d189b": [
+    "Todos en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pueden leer estos archivos. Se omitirán los archivos existentes."
+  ],
   "d8845dd7a67b22d2": "Not connected.",
   "f8ea31b057ce7ef8": [
     "Connected to ",
@@ -9391,12 +9413,12 @@
   "ce9a4284583ec40b": "Nuevo proyecto",
   "12d42d168d61430a": "No se pudo crear el proyecto.",
   "baaf07d893736ec8": "Crear",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
-  "8c832a04815bdfdd": "Chats",
-  "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "Cargando…",
   "958b7d1b19df19af": "No se pudieron cargar los archivos.",
@@ -17999,7 +18021,6 @@
   "e395a22746810e5d": "Este inicio de sesión de OpenRouter caducó. Vuelve a iniciar sesión.",
   "f4abbd30baa9742f": "OpenRouter no aceptó este código. Vuelve a iniciar sesión.",
   "3b93e2367d454a12": "Código de OpenRouter",
-  "efe494823426a7f9": "Volver a iniciar sesión",
   "fa06965dfd9ea0d0": "Iniciar sesión con OpenRouter",
   "afbadb4e8f9cf280": "Termina de iniciar sesión en OpenRouter y luego vuelve aquí.",
   "394673f8222519ae": "o pega una clave de API",

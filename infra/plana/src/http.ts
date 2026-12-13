@@ -36,6 +36,7 @@ import { isOrgAdminRole } from "./auth/roles.ts";
 import {
   orgProjectsPrefix,
   projectFilesPrefix,
+  projectFileKey,
   projectOutputsPrefix,
   verifyProjectFilesToken,
 } from "./projectFiles.ts";
@@ -76,6 +77,11 @@ export interface PolicyHttpAuthConfig {
     | {
         readonly tokenKey: Redacted.Redacted<string>;
         readonly buckets: ReadonlyMap<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>;
+        readonly upload?: (
+          orgId: string,
+          key: string,
+          body: ReadableStream<Uint8Array> | null,
+        ) => Effect.Effect<number>;
       }
     | undefined;
 }
@@ -397,6 +403,52 @@ const layerUserOrganizationsRoute = (auth: PolicyHttpAuthConfig) =>
     }),
   );
 
+const uploadSource = (auth: PolicyHttpAuthConfig) =>
+  HttpRouter.add(
+    "PUT",
+    "/v1/orgs/:orgId/files",
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const { params } = yield* HttpRouter.RouteContext;
+      const token = request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
+      if (!token) return HttpServerResponse.empty({ status: 401 });
+      const claims = yield* auth
+        .verifyPlanaToken(token)
+        .pipe(Effect.catchTags({ PlanaTokenRejected: () => Effect.succeed(null) }));
+      if (!claims) return HttpServerResponse.empty({ status: 401 });
+      const { orgId, userId } = claims;
+      if (
+        !orgId ||
+        orgId !== params.orgId ||
+        !isOrgAdminRole(claims.orgRole) ||
+        !auth.resolveUserOrgRole ||
+        !isOrgAdminRole(yield* auth.resolveUserOrgRole({ userId, orgId }))
+      ) {
+        return HttpServerResponse.empty({ status: 403 });
+      }
+      const upload = auth.projectFiles?.upload;
+      if (!upload) return HttpServerResponse.empty({ status: 503 });
+      const url = new URL(request.url, "https://policy.plana.local");
+      const path = url.searchParams.get("path")?.normalize("NFC");
+      if (
+        !path ||
+        path.split("/").some((part) => !part || part.startsWith(".")) ||
+        /[\\\p{Cc}]/u.test(path)
+      )
+        return HttpServerResponse.empty({ status: 400 });
+      const key = projectFileKey(orgId, undefined, path);
+      if (new TextEncoder().encode(key).length > 1024)
+        return HttpServerResponse.empty({ status: 400 });
+      const length = Number(request.headers["content-length"]);
+      if (!Number.isSafeInteger(length) || length < 0)
+        return HttpServerResponse.empty({ status: 411 });
+      if (length > 100_000_000) return HttpServerResponse.empty({ status: 413 });
+      const source = request.source;
+      if (!(source instanceof Request)) return HttpServerResponse.empty({ status: 500 });
+      return HttpServerResponse.empty({ status: yield* upload(orgId, key, source.body) });
+    }),
+  );
+
 export const layer = (auth: PolicyHttpAuthConfig) =>
   Layer.mergeAll(
     HttpApiBuilder.layer(PolicyHttpApi).pipe(
@@ -438,6 +490,7 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
         }),
       }),
     ),
+    uploadSource(auth),
     layerUserOrganizationsRoute(auth),
     layerNotFoundRoute,
   );

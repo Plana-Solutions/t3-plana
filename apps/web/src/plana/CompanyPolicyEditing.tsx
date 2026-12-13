@@ -185,15 +185,28 @@ export function CompanyPolicyEditButton(): ReactNode {
 const isAdminRole = (role: string | undefined) =>
   role?.split(",").some((part) => part.trim() === "owner" || part.trim() === "admin") === true;
 
-function PlanaCompanyPolicyEditButton({ apiUrl }: { readonly apiUrl: string }): ReactNode {
-  const gt = useGT();
-  const controller = useCompanyPolicy();
+export function useAdminOrganization(apiUrl: string) {
   const activeOrganization = authClient.useActiveOrganization();
   const activeMember = authClient.useActiveMember();
   const organization: AdminOrganization | null =
     activeOrganization.data && isAdminRole(activeMember.data?.role)
       ? { id: activeOrganization.data.id, name: activeOrganization.data.name }
       : null;
+
+  // The token carries the session's organization, the one the policy service checks.
+  const connect = (target: AdminOrganization): ControlPlaneConnection => ({
+    apiUrl,
+    orgId: target.id,
+    getBearerToken: getPlanaToken,
+  });
+
+  return { organization, connect };
+}
+
+function PlanaCompanyPolicyEditButton(props: { readonly apiUrl: string }): ReactNode {
+  const gt = useGT();
+  const controller = useCompanyPolicy();
+  const { organization, connect } = useAdminOrganization(props.apiUrl);
   if (organization === null) return null;
 
   const { session, problem, busy } = controller;
@@ -203,13 +216,7 @@ function PlanaCompanyPolicyEditButton({ apiUrl }: { readonly apiUrl: string }): 
         size="xs"
         variant="outline"
         disabled={busy}
-        onClick={() =>
-          void controller.open(organization, {
-            apiUrl,
-            orgId: organization.id,
-            getBearerToken: getPlanaToken,
-          })
-        }
+        onClick={() => void controller.open(organization, connect(organization))}
       >
         <ShieldCheckIcon className="size-3.5" />
         <span className="max-sm:sr-only">

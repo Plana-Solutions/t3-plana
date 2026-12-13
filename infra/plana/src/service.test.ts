@@ -556,16 +556,25 @@ const projectFilesToken = signProjectFilesToken(projectFilesTokenKey, {
 
 const makeProjectFilesClient = Effect.fn(function* (
   resolveUserOrgRole?: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
+  uploaded?: string[],
 ) {
   const { layer } = makeTestLayer();
   const { handler } = yield* Effect.acquireRelease(
     Effect.sync(() =>
       HttpRouter.toWebHandler(
         PolicyHttp.layer({
-          verifyPlanaToken: makePlanaVerifier({}),
+          verifyPlanaToken: makePlanaVerifier({
+            admin: { userId: "user_acme", orgId: "acme", orgRole: "admin" },
+            member: { userId: "user_acme", orgId: "acme", orgRole: "member" },
+          }),
           resolveUserOrgRole,
           projectFiles: {
             tokenKey: projectFilesTokenKey,
+            upload: (_orgId, key) =>
+              Effect.sync(() => {
+                uploaded?.push(key);
+                return 201;
+              }),
             buckets: new Map([
               [
                 "acme",
@@ -585,15 +594,47 @@ const makeProjectFilesClient = Effect.fn(function* (
     ),
     ({ dispose }) => Effect.promise(dispose),
   );
-  return (path: string, authorization?: string) =>
+  return (path: string, authorization?: string, uploadBytes?: number) =>
     Effect.promise(() =>
       handler(
         new Request(`https://policy.plana.local${path}`, {
-          headers: authorization === undefined ? {} : { authorization },
+          method: uploadBytes === undefined ? "GET" : "PUT",
+          headers: {
+            ...(authorization === undefined ? {} : { authorization }),
+            ...(uploadBytes === undefined ? {} : { "content-length": String(uploadBytes) }),
+          },
         }),
       ),
     );
 });
+
+it.effect(
+  "restricts source uploads to current admins and valid paths within their organization",
+  () =>
+    Effect.gen(function* () {
+      const uploaded: string[] = [];
+      let role: OrgRole | null = "owner";
+      const request = yield* makeProjectFilesClient(() => Effect.sync(() => role), uploaded);
+      const put = (path: string, token = "admin", org = "acme", bytes = 0) =>
+        request(`/v1/orgs/${org}/files?path=${encodeURIComponent(path)}`, `Bearer ${token}`, bytes);
+      const path = "A\u030A/plan.pdf";
+      assert.equal((yield* put(path, "invalid")).status, 401);
+      assert.equal((yield* put(path, "admin", "other")).status, 403);
+      assert.equal((yield* put(path, "member")).status, 403);
+      role = "member";
+      assert.equal((yield* put(path)).status, 403);
+      role = null;
+      assert.equal((yield* put(path)).status, 403);
+      role = "admin";
+      for (const invalid of ["../out", "a/.private", "a//b", "a\\b", "å".repeat(510)]) {
+        assert.equal((yield* put(invalid)).status, 400);
+      }
+      assert.equal((yield* put(path, "admin", "acme", 100_000_001)).status, 413);
+      assert.deepEqual(uploaded, []);
+      assert.equal((yield* put(path)).status, 201);
+      assert.deepEqual(uploaded, ["orgs/acme/files/Å/plan.pdf"]);
+    }),
+);
 
 it.effect("scopes /v1/project-files credentials to the token's org and project outputs", () =>
   Effect.gen(function* () {

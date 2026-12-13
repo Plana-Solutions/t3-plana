@@ -52,6 +52,10 @@ export const applyAiGatewayPolicy = (
   const allowed = document.limits?.providers?.allowedDrivers;
   if (allowed && !allowed.includes(CLAUDE_DRIVER)) return document;
   const gatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
+    // The managed provider uses the TypeScript Agent SDK. Anthropic classifies usage by
+    // entrypoint, and the SDK has a separate field for the calling application.
+    { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
+    { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
     { name: "ANTHROPIC_BASE_URL", value: aiGatewayAnthropicBaseUrl(context) },
     // Empty API key keeps x-api-key off the request; non-secret sentinel satisfies Claude Code's auth gate.
     { name: "ANTHROPIC_API_KEY", value: "" },

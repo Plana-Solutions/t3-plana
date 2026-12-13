@@ -10242,6 +10242,28 @@
       "v": "v"
     }
   ],
+  "cc6da158de92bd5f": [
+    "Przesłane pliki: ",
+    ["added"],
+    ". Pominięte istniejące pliki: ",
+    ["skipped"],
+    "."
+  ],
+  "0f705520c86b7816": "Wybierz folder z widocznymi plikami o rozmiarze do 100 MB każdy.",
+  "e4cdb23798a61462": "Pominięto ze względu na rozmiar (ponad 100 MB) lub nieprawidłową ścieżkę",
+  "2932d299f18de6af": "Magazyn plików nie jest połączony.",
+  "efe494823426a7f9": "Zaloguj się ponownie",
+  "ca71e4b273db06da": "Tylko właściciele i administratorzy mogą przesyłać foldery.",
+  "efe833e6f67afbf4": "Przesyłanie…",
+  "30a4172d9773c4ff": "Prześlij folder",
+  "dea7a8285b4d189b": [
+    "Wszyscy w ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " mogą czytać te pliki. Istniejące pliki zostaną pominięte."
+  ],
   "d8845dd7a67b22d2": "Not connected.",
   "f8ea31b057ce7ef8": [
     "Connected to ",
@@ -10344,12 +10366,12 @@
   "ce9a4284583ec40b": "Nowy projekt",
   "12d42d168d61430a": "Nie udało się utworzyć projektu.",
   "baaf07d893736ec8": "Utwórz",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
-  "8c832a04815bdfdd": "Chats",
-  "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "Wczytywanie…",
   "958b7d1b19df19af": "Nie udało się wczytać plików.",
@@ -19432,7 +19454,6 @@
   "e395a22746810e5d": "To logowanie przez OpenRouter wygasło. Zaloguj się ponownie.",
   "f4abbd30baa9742f": "OpenRouter nie zaakceptował tego kodu. Zaloguj się ponownie.",
   "3b93e2367d454a12": "Kod z OpenRouter",
-  "efe494823426a7f9": "Zaloguj się ponownie",
   "fa06965dfd9ea0d0": "Zaloguj się przez OpenRouter",
   "afbadb4e8f9cf280": "Dokończ logowanie w OpenRouter, a potem wróć tutaj.",
   "394673f8222519ae": "lub wklej klucz API",

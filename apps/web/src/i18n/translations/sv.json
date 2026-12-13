@@ -9245,6 +9245,28 @@
       "v": "v"
     }
   ],
+  "cc6da158de92bd5f": [
+    "Uppladdade filer: ",
+    ["added"],
+    ". Överhoppade befintliga filer: ",
+    ["skipped"],
+    "."
+  ],
+  "0f705520c86b7816": "Välj en mapp med synliga filer på högst 100 MB vardera.",
+  "e4cdb23798a61462": "Hoppas över på grund av storlek (över 100 MB) eller ogiltig sökväg",
+  "2932d299f18de6af": "Fillagring är inte ansluten.",
+  "efe494823426a7f9": "Logga in igen",
+  "ca71e4b273db06da": "Endast ägare och administratörer kan ladda upp mappar.",
+  "efe833e6f67afbf4": "Laddar upp…",
+  "30a4172d9773c4ff": "Ladda upp mapp",
+  "dea7a8285b4d189b": [
+    "Alla i ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kan läsa filerna. Befintliga filer hoppas över."
+  ],
   "d8845dd7a67b22d2": "Inte ansluten.",
   "f8ea31b057ce7ef8": [
     "Ansluten till ",
@@ -9347,12 +9369,12 @@
   "ce9a4284583ec40b": "Nytt projekt",
   "12d42d168d61430a": "Kunde inte skapa projektet.",
   "baaf07d893736ec8": "Skapa",
+  "8c832a04815bdfdd": "Chattar",
+  "40dd8ed894fb6039": "Inga chattar utanför projekt.",
   "3a16e63273d7d383": "Projekt",
   "2a63e8ae6c452300": "Inga öppna projekt.",
   "f2308757ebc94c9d": "Fastigheter",
   "98a7c1a47c931ca6": "Inga fastigheter än.",
-  "8c832a04815bdfdd": "Chattar",
-  "40dd8ed894fb6039": "Inga chattar utanför projekt.",
   "c574f729548f136b": "Inga kopplade fastigheter.",
   "5a0125dd9241cdec": "Läser in…",
   "958b7d1b19df19af": "Kunde inte läsa in filerna.",
@@ -17903,7 +17925,6 @@
   "e395a22746810e5d": "Den här OpenRouter-inloggningen har gått ut. Logga in igen.",
   "f4abbd30baa9742f": "OpenRouter godtog inte den här koden. Logga in igen.",
   "3b93e2367d454a12": "Kod från OpenRouter",
-  "efe494823426a7f9": "Logga in igen",
   "fa06965dfd9ea0d0": "Logga in med OpenRouter",
   "afbadb4e8f9cf280": "Slutför inloggningen hos OpenRouter och kom sedan tillbaka hit.",
   "394673f8222519ae": "eller klistra in en API-nyckel",

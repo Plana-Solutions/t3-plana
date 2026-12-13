@@ -9146,6 +9146,22 @@
       "v": "v"
     }
   ],
+  "cc6da158de92bd5f": ["Uploaded ", ["added"], " files. Skipped ", ["skipped"], " existing files."],
+  "0f705520c86b7816": "Choose a folder with visible files up to 100 MB each.",
+  "e4cdb23798a61462": "Skipped because of size (over 100 MB) or invalid path",
+  "2932d299f18de6af": "File storage is not connected.",
+  "efe494823426a7f9": "Sign in again",
+  "ca71e4b273db06da": "Only owners and admins can upload folders.",
+  "efe833e6f67afbf4": "Uploading…",
+  "30a4172d9773c4ff": "Upload folder",
+  "dea7a8285b4d189b": [
+    "Everyone in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " can read these files. Existing files are skipped."
+  ],
   "d8845dd7a67b22d2": "Not connected.",
   "f8ea31b057ce7ef8": [
     "Connected to ",
@@ -9244,12 +9260,12 @@
   "ce9a4284583ec40b": "New project",
   "12d42d168d61430a": "Could not create project.",
   "baaf07d893736ec8": "Create",
+  "8c832a04815bdfdd": "Chats",
+  "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
-  "8c832a04815bdfdd": "Chats",
-  "40dd8ed894fb6039": "No chats outside a project.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "Loading…",
   "958b7d1b19df19af": "Could not load files.",
@@ -17788,7 +17804,6 @@
   "e395a22746810e5d": "This OpenRouter sign-in expired. Sign in again.",
   "f4abbd30baa9742f": "OpenRouter didn’t accept this code. Sign in again.",
   "3b93e2367d454a12": "Code from OpenRouter",
-  "efe494823426a7f9": "Sign in again",
   "fa06965dfd9ea0d0": "Sign in with OpenRouter",
   "afbadb4e8f9cf280": "Finish signing in on OpenRouter, then come back here.",
   "394673f8222519ae": "or paste an API key",

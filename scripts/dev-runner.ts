@@ -206,7 +206,7 @@ export class DevRunnerBuiltNeedsShareError extends Schema.TaggedError<DevRunnerB
   },
 ) {
   override get message(): string {
-    return `--built only works with \`dev --share\` (got ${this.mode}${this.mode === "dev" ? " without --share" : ""}): the backend serves the built client on the tailnet URL.`;
+    return `--built requires --share in dev or dev:web mode (got ${this.mode}).`;
   }
 }
 
@@ -784,7 +784,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     return yield* new DevRunnerHostNotProxiableError({ mode: input.mode, host: input.host });
   }
 
-  if (input.built && (input.mode !== "dev" || !input.share)) {
+  if (input.built && ((input.mode !== "dev" && input.mode !== "dev:web") || !input.share)) {
     return yield* new DevRunnerBuiltNeedsShareError({ mode: input.mode });
   }
 
@@ -857,7 +857,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   }
 
   const sharedWebPort = BASE_WEB_PORT + webOffset;
-  let built = false;
+  let task: readonly string[] = MODE_ARGS[input.mode];
   if (input.share) {
     if (input.mode === "dev:server") {
       yield* Effect.logInfo("[dev-runner] --share has no effect for dev:server (no web server).");
@@ -875,7 +875,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
           webPort: sharedWebPort,
           // The backend binds 127.0.0.1 unless --host changes it. A wildcard
           // or `localhost` still answers there; `--host ::1` binds only the IPv6 loopback.
-          ...(input.built
+          ...(input.built && input.mode === "dev"
             ? {
                 localTarget: {
                   port: Number(env.T3CODE_PORT),
@@ -922,8 +922,12 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
           env.VITE_DEV_SERVER_URL = shared.url;
         }
         if (input.built) {
-          built = true;
-          env.T3CODE_BUILT_DEV = "1";
+          if (input.mode === "dev:web") {
+            task = ["run", "--filter=@t3tools/web", "preview:built"];
+          } else {
+            task = BUILT_DEV_ARGS;
+            env.T3CODE_BUILT_DEV = "1";
+          }
         } else if (env.T3CODE_BUNDLED_DEV === undefined) {
           // A shared origin serves a remote browser, where unbundled dev's
           // per-module requests each pay a tailnet round trip — a cold module
@@ -948,7 +952,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     env,
   });
 
-  const args = [...(built ? BUILT_DEV_ARGS : MODE_ARGS[input.mode]), ...input.runArgs];
+  const args = [...task, ...input.runArgs];
   const spawnCommand = yield* resolveSpawnCommand("vp", args, { env });
   const processContext = {
     mode: input.mode,
@@ -1072,7 +1076,7 @@ const devRunnerCli = Command.make("dev-runner", {
   ),
   built: Flag.Boolean("built").pipe(
     Flag.withDescription(
-      "With --share: serve a production web build from the backend instead of the Vite dev server. Rebuilds on change, no HMR, much smaller remote loads.",
+      "With --share, serve a production web build. dev rebuilds on change and serves from the backend. dev:web builds once and uses Vite preview.",
     ),
     Flag.withDefault(false),
   ),

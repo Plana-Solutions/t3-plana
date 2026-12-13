@@ -216,6 +216,16 @@ const sidebarViews = Atom.family((scope: string) =>
 export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
   sidebarViews(`${environmentId}:${appId}`);
 
+export const activeCaseResult = (
+  environmentId: EnvironmentId,
+  app: string,
+  desk: string,
+  key: string,
+) => caseResults(JSON.stringify([environmentId, app, desk, key]));
+const caseResults = Atom.family((_scope: string) =>
+  Atom.make<{ readonly case: unknown } | null>(null),
+);
+
 const isPageArguments = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 const isPageProject = Schema.is(
   Schema.Struct({
@@ -224,6 +234,15 @@ const isPageProject = Schema.is(
     key: Schema.NonEmptyString,
   }),
 );
+
+export function caseResultForPage(environmentId: EnvironmentId, pageTool: string, input: unknown) {
+  const app = pageAppId(pageTool);
+  if (pageTool !== `${app}.show_case` || !isPageArguments(input)) return null;
+  const { desk, key } = input;
+  return typeof desk === "string" && typeof key === "string"
+    ? activeCaseResult(environmentId, app, desk, key)
+    : null;
+}
 
 export function enterPlanaPage(
   registry: AtomRegistry.AtomRegistry,
@@ -320,25 +339,67 @@ const callTool = createEnvironmentRpcCommand(connectionAtomRuntime, {
 
 type PageRequest = {
   readonly environmentId: EnvironmentId;
-  readonly input: Extract<McpAppCallToolInput, { pageTool: string }>;
+  readonly input: Extract<McpAppCallToolInput, { pageTool: string; name: string }>;
 };
 
-async function invoke(registry: AtomRegistry.AtomRegistry, request: PageRequest) {
+async function invoke(
+  registry: AtomRegistry.AtomRegistry,
+  request: { environmentId: EnvironmentId; input: McpAppCallToolInput },
+) {
   const result = await runAtomCommand(registry, callTool, request, { reportFailure: false });
   return result._tag === "Success" && !result.value.isError ? result.value : null;
 }
 
 const appToolResult = Atom.family((request: PageRequest) =>
   Atom.make((get) => {
-    get(mcpAppPages.appChanges(request.environmentId));
-    get(pagesConnection(request.environmentId));
-    get(environmentSessionGenerationAtom(connectionAtomRuntime, request.environmentId));
-    return Effect.promise(
-      async (): Promise<unknown> =>
-        (await invoke(get.registry, request))?.structuredContent ?? null,
+    const {
+      environmentId,
+      input: { pageTool, name, arguments: args },
+    } = request;
+    const files = name === pageAppId(pageTool) + ".show_files";
+    if (files) get(mcpAppPages.catalogChanges(environmentId));
+    get(mcpAppPages.changesFor(environmentId));
+    get(mcpAppPages.changesFor(environmentId, pageAppId(pageTool)));
+    get(pagesConnection(environmentId));
+    get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId));
+    return Effect.promise(() =>
+      invoke(
+        get.registry,
+        files
+          ? { environmentId, input: { pageTool, readOnlyName: name, arguments: args } }
+          : request,
+      ),
     );
   }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),
 );
+
+export function projectFilesRead(
+  environmentId: EnvironmentId,
+  pageTool: string,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  const app = pageAppId(pageTool);
+  if (
+    pageTool !== `${app}.show_case` ||
+    name !== `${app}.show_files` ||
+    typeof args.desk !== "string" ||
+    typeof args.caseKey !== "string" ||
+    (args.cursor !== undefined && typeof args.cursor !== "string") ||
+    Object.keys(args).some(
+      (key) => args[key] !== undefined && key !== "desk" && key !== "caseKey" && key !== "cursor",
+    )
+  )
+    return undefined;
+  return appToolResult({
+    environmentId,
+    input: {
+      pageTool,
+      name,
+      arguments: { desk: args.desk, caseKey: args.caseKey, cursor: args.cursor },
+    },
+  });
+}
 
 const pageLimits = Atom.family((key: PageRequest) =>
   Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.name}`)),
@@ -352,7 +413,10 @@ const pageChain = Atom.family((key: PageRequest) =>
     const items: unknown[] = [];
     let lastPage: Record<string, unknown> | undefined;
     for (;;) {
-      const result = get(request);
+      const result = AsyncResult.map(
+        get(request),
+        (value): unknown => value?.structuredContent ?? null,
+      );
       const page = result._tag === "Success" ? result.value : null;
       if (!page || typeof page !== "object" || !("items" in page) || !Array.isArray(page.items)) {
         return lastPage

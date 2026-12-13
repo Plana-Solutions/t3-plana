@@ -108,12 +108,18 @@ export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const PlanaChatRecipients = Schema.Array(
-  Schema.String.check(
-    Schema.isMaxLength(254),
-    Schema.isPattern(/^[a-zA-Z0-9._+%-]+@[a-zA-Z0-9.-]+$/),
-  ),
-).check(Schema.isMinLength(1), Schema.isMaxLength(32));
+const PlanaChatRecipient = Schema.String.check(
+  Schema.isMaxLength(254),
+  Schema.isPattern(/^[a-zA-Z0-9._+%-]+@[a-zA-Z0-9.-]+$/),
+);
+export const PlanaChatRecipients = Schema.Array(PlanaChatRecipient).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(32),
+);
+export const GuestAttributionName = Schema.Union([
+  TrimmedNonEmptyString.check(Schema.isMaxLength(GUEST_NAME_MAX_LENGTH)),
+  PlanaChatRecipient,
+]);
 export const PLANA_SHARED_CHATS = "/api/plana-auth/shared-chats";
 export const PlanaSharedChat = Schema.Struct({
   shareId: GuestShareId,

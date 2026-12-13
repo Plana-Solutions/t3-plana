@@ -3,7 +3,6 @@ import {
   EnvironmentTheme,
   ProviderDriverKind,
   UiSurface,
-  type ManagedPolicyDocument,
   type ManagedProviderInstance,
   type RuntimeMode,
 } from "@t3tools/contracts";
@@ -43,11 +42,13 @@ import {
   withProviderInstance,
   withPublishedTheme,
   withUi,
-  type RemoteAuditRow,
+  type ManagedSettingRef,
 } from "./companyPolicy.logic";
 import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
 
 const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
+const UNSET = "__unset";
+type OptionItem = { readonly value: string; readonly label: string };
 
 function toPolicyEnvironmentTheme(theme: ThemeDefinition): EnvironmentTheme | null {
   try {
@@ -58,8 +59,6 @@ function toPolicyEnvironmentTheme(theme: ThemeDefinition): EnvironmentTheme | nu
     return null;
   }
 }
-
-type Update = (change: (document: ManagedPolicyDocument) => ManagedPolicyDocument) => void;
 
 const SURFACE_LABELS = {
   git: {
@@ -104,555 +103,59 @@ const SURFACE_LABELS = {
   },
 } satisfies Record<UiSurface, { readonly title: string; readonly detail: string }>;
 
-const UNSET = "__unset";
-
-/** Policy parts with no upstream Settings row: look, limits, provider pins, history. */
-export function CompanyPolicyPage(): ReactNode {
-  const { session, update } = useCompanyPolicy();
-  if (session === null) {
-    return (
-      <SettingsPageContainer>
-        <PlanaOrganizationMembers />
-        <p className="text-sm text-muted-foreground">
-          <T>
-            Organization admins manage their organization here after choosing Edit company policy at
-            the top of Settings.
-          </T>
-        </p>
-      </SettingsPageContainer>
-    );
-  }
-  const { document } = session;
+function PolicySelect({
+  value,
+  ariaLabel,
+  options,
+  placeholder,
+  triggerSize = "sm",
+  triggerContent,
+  onChange,
+}: {
+  readonly value: string | null;
+  readonly ariaLabel: string;
+  readonly options: ReadonlyArray<OptionItem>;
+  readonly placeholder?: string;
+  readonly triggerSize?: "sm" | "xs";
+  readonly triggerContent?: ReactNode;
+  readonly onChange: (value: string) => void;
+}) {
   return (
-    <SettingsPageContainer>
-      <OrganizationSection document={document} update={update} />
-      <LookSection document={document} update={update} />
-      <HiddenSurfacesSection document={document} update={update} />
-      <LimitsSection document={document} update={update} />
-      <AllowedProvidersSection document={document} update={update} />
-      <ProviderPinsSection document={document} update={update} />
-      <HistorySection entries={session.saved.auditEntries} />
-      <PlanaOrganizationMembers />
-    </SettingsPageContainer>
-  );
-}
-
-function OrganizationSection(props: { document: ManagedPolicyDocument; update: Update }) {
-  const gt = useGT();
-  const { document, update } = props;
-  return (
-    <SettingsSection title={gt`Organization`}>
-      <SettingsRow
-        title={gt`Name`}
-        description={gt`Shown on every setting the policy locks.`}
-        control={
-          <Input
-            size="sm"
-            aria-label={gt`Organization name`}
-            value={document.organization}
-            onChange={(event) => {
-              const organization = event.target.value;
-              update((doc) => ({ ...doc, organization }));
-            }}
-          />
-        }
-      />
-      <SettingsRow
-        title={gt`Support link`}
-        description={gt`Where people go with questions about a locked setting.`}
-        control={
-          <Input
-            size="sm"
-            aria-label={gt`Support link`}
-            placeholder="https://"
-            value={document.supportUrl ?? ""}
-            onChange={(event) => {
-              const supportUrl = event.target.value;
-              update(({ supportUrl: _old, ...doc }) =>
-                supportUrl === "" ? doc : { ...doc, supportUrl },
-              );
-            }}
-            onBlur={(event) => {
-              const supportUrl = event.target.value.trim();
-              if (supportUrl === (document.supportUrl ?? "")) return;
-              update(({ supportUrl: _old, ...doc }) =>
-                supportUrl === "" ? doc : { ...doc, supportUrl },
-              );
-            }}
-          />
-        }
-      />
-    </SettingsSection>
-  );
-}
-
-function LookSection(props: { document: ManagedPolicyDocument; update: Update }) {
-  const gt = useGT();
-  const { document, update } = props;
-  const ui = document.ui ?? {};
-  const environmentThemes = useEnvironmentThemeDefinitions();
-  const customThemes = useCustomThemes();
-  const publishableThemes = [...customThemes, ...environmentThemes].filter(
-    (candidate, index, list) =>
-      list.findIndex((other) => other.id === candidate.id) === index &&
-      toPolicyEnvironmentTheme(candidate) !== null,
-  );
-  const theme = policyEntry(document, { scope: "server", key: "defaultTheme" });
-  const currentThemeId = typeof theme?.value === "string" ? theme.value : null;
-  const seenThemeIds = new Set<string>();
-  const availableThemes = [...environmentThemes, ...BUILT_IN_THEMES]
-    .filter((candidate) => {
-      if (seenThemeIds.has(candidate.id)) return false;
-      seenThemeIds.add(candidate.id);
-      return true;
-    })
-    .map((candidate) => ({ id: candidate.id, label: candidate.label }));
-  const themeOptions =
-    currentThemeId !== null && !seenThemeIds.has(currentThemeId)
-      ? [{ id: currentThemeId, label: currentThemeId }, ...availableThemes]
-      : availableThemes;
-  const threadOrder = policyEntry(document, { scope: "client", key: "sidebarThreadSortOrder" });
-  const threadOrderLabels: Readonly<Record<string, string>> = {
-    [UNSET]: gt`Users choose`,
-    updated_at: gt`Recently updated`,
-    created_at: gt`Recently created`,
-  };
-  return (
-    <SettingsSection title={gt`Look`}>
-      <SettingsRow
-        title={gt`App name`}
-        description={gt`Replaces T3 Code in the window title and at the top of the sidebar.`}
-        control={
-          <Input
-            size="sm"
-            aria-label={gt`App name`}
-            placeholder="T3 Code"
-            value={ui.appName ?? ""}
-            onChange={(event) => {
-              const appName = event.target.value;
-              update((doc) =>
-                withUi(doc, { appName: appName.trim() === "" ? undefined : appName }),
-              );
-            }}
-          />
-        }
-      />
-      <SettingsRow
-        title={gt`Logo`}
-        description={gt`An https image used as the favicon and at the top of the sidebar.`}
-        control={
-          <Input
-            size="sm"
-            aria-label={gt`Logo address`}
-            placeholder="https://"
-            value={ui.logoUrl ?? ""}
-            onChange={(event) => {
-              const logoUrl = event.target.value;
-              update((doc) => withUi(doc, { logoUrl: logoUrl === "" ? undefined : logoUrl }));
-            }}
-            onBlur={(event) => {
-              const logoUrl = event.target.value.trim();
-              if (logoUrl === (ui.logoUrl ?? "")) return;
-              update((doc) => withUi(doc, { logoUrl: logoUrl === "" ? undefined : logoUrl }));
-            }}
-          />
-        }
-      />
-      <SettingsRow
-        title={gt`Dark mode logo`}
-        description={gt`Optional https image used in dark mode instead of the main logo.`}
-        control={
-          <Input
-            size="sm"
-            aria-label={gt`Dark mode logo address`}
-            placeholder="https://"
-            value={ui.darkLogoUrl ?? ""}
-            onChange={(event) => {
-              const darkLogoUrl = event.target.value;
-              update((doc) =>
-                withUi(doc, { darkLogoUrl: darkLogoUrl === "" ? undefined : darkLogoUrl }),
-              );
-            }}
-            onBlur={(event) => {
-              const darkLogoUrl = event.target.value.trim();
-              if (darkLogoUrl === (ui.darkLogoUrl ?? "")) return;
-              update((doc) =>
-                withUi(doc, { darkLogoUrl: darkLogoUrl === "" ? undefined : darkLogoUrl }),
-              );
-            }}
-          />
-        }
-      />
-      <SettingsRow
-        title={gt`Invert logo in dark mode`}
-        description={gt`For a single dark monochrome logo when no dark mode logo is set.`}
-        control={
-          <Switch
-            aria-label={gt`Invert logo in dark mode`}
-            checked={ui.monochromeLogo === true}
-            onCheckedChange={(checked) =>
-              update((doc) => withUi(doc, { monochromeLogo: checked ? true : undefined }))
+    <Select value={value} onValueChange={(next) => next !== null && onChange(next)}>
+      <SelectTrigger size={triggerSize} aria-label={ariaLabel}>
+        {triggerContent ?? (
+          <SelectValue>
+            {(v: string | null) =>
+              options.find((o) => o.value === v)?.label ?? placeholder ?? v ?? ""
             }
-          />
-        }
-      />
-      <SettingsRow
-        title={gt`Default theme`}
-        description={
-          theme?.locked
-            ? gt`Locked: every client uses this theme.`
-            : gt`The theme every client starts on. People can still pick their own.`
-        }
-        control={
-          <div className="flex items-center gap-2">
-            <Select
-              value={currentThemeId ?? UNSET}
-              onValueChange={(value) => {
-                if (value === null) return;
-                update((doc) =>
-                  withPolicyEntry(
-                    doc,
-                    { scope: "server", key: "defaultTheme" },
-                    value === UNSET ? undefined : { value, locked: theme?.locked ?? false },
-                  ),
-                );
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Default theme`}>
-                <SelectValue>
-                  {(value: string) =>
-                    value === UNSET
-                      ? gt`Users choose`
-                      : (themeOptions.find((candidate) => candidate.id === value)?.label ?? value)
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value={UNSET}>{gt`Users choose`}</SelectItem>
-                {themeOptions.map((candidate) => (
-                  <SelectItem key={candidate.id} value={candidate.id}>
-                    {candidate.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            {currentThemeId !== null ? (
-              <Toggle
-                size="compact"
-                variant="outline"
-                aria-label={gt`Lock default theme`}
-                pressed={theme?.locked === true}
-                onPressedChange={(locked) =>
-                  update((doc) =>
-                    withPolicyEntry(
-                      doc,
-                      { scope: "server", key: "defaultTheme" },
-                      { value: currentThemeId, locked },
-                    ),
-                  )
-                }
-              >
-                {gt({ context: "policy rule" })`Locked`}
-              </Toggle>
-            ) : null}
-          </div>
-        }
-      />
-      {publishableThemes.length > 0 ? (
-        <SettingsRow
-          title={gt`Publish as company theme`}
-          description={gt`Embed a theme from the Theme Editor into the company policy and lock it as the default.`}
-          control={
-            <Select
-              value={null}
-              onValueChange={(themeId) => {
-                if (!themeId) return;
-                const selected = publishableThemes.find((candidate) => candidate.id === themeId);
-                if (selected === undefined) return;
-                const encoded = toPolicyEnvironmentTheme(selected);
-                if (encoded !== null) {
-                  update((doc) => withPublishedTheme(doc, encoded));
-                }
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Publish as company theme`}>
-                <SelectValue>{() => gt`Choose a theme…`}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {publishableThemes.map((candidate) => (
-                  <SelectItem key={candidate.id} value={candidate.id}>
-                    {candidate.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-      ) : null}
-      <SettingsRow
-        title={gt`Thread order`}
-        description={
-          threadOrder?.locked
-            ? gt`Locked: conversations in the sidebar always use this order.`
-            : gt`How conversations are ordered in the sidebar. People can still pick their own.`
-        }
-        control={
-          <div className="flex items-center gap-2">
-            <Select
-              value={typeof threadOrder?.value === "string" ? threadOrder.value : UNSET}
-              onValueChange={(value) => {
-                if (value === null) return;
-                update((doc) =>
-                  withPolicyEntry(
-                    doc,
-                    { scope: "client", key: "sidebarThreadSortOrder" },
-                    value === UNSET ? undefined : { value, locked: threadOrder?.locked ?? false },
-                  ),
-                );
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Thread order`}>
-                <SelectValue>{(value: string) => threadOrderLabels[value] ?? value}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {Object.entries(threadOrderLabels).map(([value, label]) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            {typeof threadOrder?.value === "string" ? (
-              <Toggle
-                size="compact"
-                variant="outline"
-                aria-label={gt`Lock thread order`}
-                pressed={threadOrder.locked === true}
-                onPressedChange={(locked) =>
-                  update((doc) =>
-                    withPolicyEntry(
-                      doc,
-                      { scope: "client", key: "sidebarThreadSortOrder" },
-                      { value: threadOrder.value, locked },
-                    ),
-                  )
-                }
-              >
-                {gt({ context: "policy rule" })`Locked`}
-              </Toggle>
-            ) : null}
-          </div>
-        }
-      />
-    </SettingsSection>
+          </SelectValue>
+        )}
+      </SelectTrigger>
+      <SelectPopup>
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }
 
-function HiddenSurfacesSection(props: { document: ManagedPolicyDocument; update: Update }) {
-  const gt = useGT();
-  const messages = useMessages();
-  const hidden = props.document.ui?.hidden ?? [];
-  return (
-    <SettingsSection
-      title={gt`Hidden parts of the app`}
-      description={gt`Hiding removes controls, shortcuts and command palette entries. Agents keep every capability.`}
-    >
-      {UiSurface.literals.map((surface) => (
-        <SettingsRow
-          key={surface}
-          title={messages(SURFACE_LABELS[surface].title)}
-          description={messages(SURFACE_LABELS[surface].detail)}
-          control={
-            <Switch
-              aria-label={gt`Hide ${{ part: messages(SURFACE_LABELS[surface].title) }}`}
-              checked={hidden.includes(surface)}
-              onCheckedChange={(checked) =>
-                props.update((doc) => {
-                  const rest = (doc.ui?.hidden ?? []).filter((item) => item !== surface);
-                  const next = checked ? [...rest, surface] : rest;
-                  return withUi(doc, { hidden: next.length === 0 ? undefined : next });
-                })
-              }
-            />
-          }
-        />
-      ))}
-    </SettingsSection>
-  );
-}
-
-function LimitsSection(props: { document: ManagedPolicyDocument; update: Update }) {
-  const gt = useGT();
-  const messages = useMessages();
-  const limits = props.document.limits ?? {};
-  const capability = (
-    key: "telemetry" | "connect" | "webhookTasks",
-    title: string,
-    detail: string,
-  ) => (
-    <SettingsRow
-      title={title}
-      description={detail}
-      control={
-        <Switch
-          aria-label={title}
-          checked={limits[key] !== false}
-          onCheckedChange={(checked) =>
-            props.update((doc) => withLimits(doc, { [key]: checked ? undefined : false }))
-          }
-        />
-      }
-    />
-  );
-  return (
-    <SettingsSection title={gt`Limits`}>
-      <SettingsRow
-        title={gt`Highest permission mode`}
-        description={gt`No thread runs with more access than this.`}
-        control={
-          <Select
-            value={limits.maxRuntimeMode ?? UNSET}
-            onValueChange={(value) => {
-              if (value === null) return;
-              props.update((doc) =>
-                withLimits(doc, {
-                  maxRuntimeMode: value === UNSET ? undefined : (value as RuntimeMode),
-                }),
-              );
-            }}
-          >
-            <SelectTrigger size="sm" aria-label={gt`Highest permission mode`}>
-              <SelectValue>
-                {(value: string) =>
-                  value === UNSET
-                    ? gt`No limit`
-                    : messages(runtimeModeConfig[value as RuntimeMode].label)
-                }
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value={UNSET}>{gt`No limit`}</SelectItem>
-              {runtimeModeOptions.map((mode) => (
-                <SelectItem key={mode} value={mode}>
-                  {messages(runtimeModeConfig[mode].label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        }
-      />
-      {capability("telemetry", gt`Product analytics`, gt`Off stops usage data and relay tracing.`)}
-      {capability("connect", gt`T3 Connect`, gt`Off turns T3 Connect off and unlinks machines.`)}
-      {capability(
-        "webhookTasks",
-        gt`Webhook tasks`,
-        gt`Off stops scheduled tasks and workflows from taking webhooks.`,
-      )}
-    </SettingsSection>
-  );
-}
-
-function AllowedProvidersSection(props: { document: ManagedPolicyDocument; update: Update }) {
-  const gt = useGT();
-  const allowedDrivers = props.document.limits?.providers?.allowedDrivers;
-  const allDrivers = providerClients.definitions.map((definition) => definition.driverKind);
-  return (
-    <SettingsSection
-      title={gt`Allowed providers`}
-      description={gt`Only enabled providers can run in this organization. Turn off providers you do not route through your gateway.`}
-    >
-      {providerClients.definitions.map((definition) => {
-        const allowed =
-          allowedDrivers === undefined || allowedDrivers.includes(definition.driverKind);
-        const isLastAllowed =
-          allowed && allowedDrivers !== undefined && allowedDrivers.length === 1;
-        return (
-          <SettingsRow
-            key={definition.driverKind}
-            title={definition.label}
-            control={
-              <Switch
-                aria-label={gt`Allow ${{ provider: definition.label }}`}
-                checked={allowed}
-                disabled={isLastAllowed}
-                onCheckedChange={(checked) =>
-                  props.update((doc) =>
-                    toggleAllowedDriver(doc, definition.driverKind, checked, allDrivers),
-                  )
-                }
-              />
-            }
-          />
-        );
-      })}
-    </SettingsSection>
-  );
-}
-
-function ProviderPinsSection(props: { document: ManagedPolicyDocument; update: Update }) {
-  const gt = useGT();
-  const instances: Readonly<Record<string, ManagedProviderInstance>> =
-    props.document.limits?.providers?.instances ?? {};
-  const setInstance = (driver: string, instance: ManagedProviderInstance | undefined) =>
-    props.update((doc) => withProviderInstance(doc, driver, instance));
-  const unpinned = providerClients.definitions.filter(
-    (definition) => instances[definition.driverKind] === undefined,
-  );
-  return (
-    <SettingsSection
-      title={gt`Provider pins`}
-      description={gt`Environment variables and launch arguments every instance of a provider gets, such as an AI gateway or Braintrust tracing. Every user can read them: keep keys out.`}
-      headerAction={
-        unpinned.length > 0 ? (
-          <Select
-            value={null}
-            onValueChange={(driver) => {
-              if (driver) setInstance(driver, { locked: true });
-            }}
-          >
-            <SelectTrigger size="xs" aria-label={gt`Pin a provider`}>
-              <PlusIcon />
-              <T>Pin a provider</T>
-            </SelectTrigger>
-            <SelectPopup>
-              {unpinned.map((definition) => (
-                <SelectItem key={definition.driverKind} value={definition.driverKind}>
-                  {definition.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        ) : null
-      }
-    >
-      {Object.keys(instances).length === 0 ? (
-        <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">
-          <T>No provider is pinned.</T>
-        </p>
-      ) : null}
-      {Object.entries(instances).map(([driver, instance]) => (
-        <ProviderPinRow
-          key={driver}
-          driver={driver}
-          instance={instance}
-          onChange={(next) => setInstance(driver, next)}
-        />
-      ))}
-    </SettingsSection>
-  );
-}
-
-function ProviderPinRow(props: {
-  driver: string;
-  instance: ManagedProviderInstance;
-  onChange: (instance: ManagedProviderInstance | undefined) => void;
+function ProviderPinRow({
+  driver,
+  instance,
+  onChange,
+}: {
+  readonly driver: string;
+  readonly instance: ManagedProviderInstance;
+  readonly onChange: (instance: ManagedProviderInstance | undefined) => void;
 }) {
   const gt = useGT();
-  const { driver, instance, onChange } = props;
   const client = providerClients.get(ProviderDriverKind.make(driver));
   const name = client?.label ?? driver;
   const environment = instance.environment ?? [];
-  const setEnvironment = (next: NonNullable<ManagedProviderInstance["environment"]>) => {
+  const setEnv = (next: NonNullable<ManagedProviderInstance["environment"]>) => {
     const { environment: _old, ...rest } = instance;
     onChange(next.length === 0 ? rest : { ...rest, environment: next });
   };
@@ -691,11 +194,9 @@ function ProviderPinRow(props: {
               aria-label={gt`Variable name`}
               placeholder="NAME"
               value={variable.name}
-              onChange={(event) =>
-                setEnvironment(
-                  environment.map((item, at) =>
-                    at === index ? { ...item, name: event.target.value } : item,
-                  ),
+              onChange={(e) =>
+                setEnv(
+                  environment.map((it, i) => (i === index ? { ...it, name: e.target.value } : it)),
                 )
               }
             />
@@ -704,11 +205,9 @@ function ProviderPinRow(props: {
               aria-label={gt`Variable value`}
               placeholder={gt`Value`}
               value={variable.value}
-              onChange={(event) =>
-                setEnvironment(
-                  environment.map((item, at) =>
-                    at === index ? { ...item, value: event.target.value } : item,
-                  ),
+              onChange={(e) =>
+                setEnv(
+                  environment.map((it, i) => (i === index ? { ...it, value: e.target.value } : it)),
                 )
               }
             />
@@ -716,7 +215,7 @@ function ProviderPinRow(props: {
               size="icon-xs"
               variant="ghost"
               aria-label={gt`Remove ${{ variable: variable.name }}`}
-              onClick={() => setEnvironment(environment.filter((_, at) => at !== index))}
+              onClick={() => setEnv(environment.filter((_, i) => i !== index))}
             >
               <Trash2Icon />
             </Button>
@@ -726,23 +225,23 @@ function ProviderPinRow(props: {
           <Button
             size="xs"
             variant="outline"
-            onClick={() => setEnvironment([...environment, { name: "", value: "" }])}
+            onClick={() => setEnv([...environment, { name: "", value: "" }])}
           >
             <PlusIcon />
             <T>Add variable</T>
           </Button>
         </div>
-        {/* Servers refuse a policy that pins a field the driver's settings lack. */}
         {client !== undefined && "launchArgs" in client.settingsSchema.fields ? (
           <Textarea
             size="sm"
             aria-label={gt`Launch arguments for ${{ provider: name }}`}
             placeholder={gt`Launch arguments`}
             value={instance.launchArgs ?? ""}
-            onChange={(event) => {
+            onChange={(e) => {
               const { launchArgs: _old, ...rest } = instance;
-              const launchArgs = event.target.value;
-              onChange(launchArgs.trim() === "" ? rest : { ...rest, launchArgs });
+              onChange(
+                e.target.value.trim() === "" ? rest : { ...rest, launchArgs: e.target.value },
+              );
             }}
           />
         ) : null}
@@ -751,27 +250,391 @@ function ProviderPinRow(props: {
   );
 }
 
-function HistorySection(props: { entries: ReadonlyArray<RemoteAuditRow> }) {
+export function CompanyPolicyPage(): ReactNode {
+  const { session, update } = useCompanyPolicy();
   const gt = useGT();
-  return (
-    <SettingsSection title={gt`History`}>
-      {props.entries.length === 0 ? (
-        <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">
-          <T>Nothing has changed yet.</T>
+  const messages = useMessages();
+  const environmentThemes = useEnvironmentThemeDefinitions();
+  const customThemes = useCustomThemes();
+
+  if (session === null) {
+    return (
+      <SettingsPageContainer>
+        <PlanaOrganizationMembers />
+        <p className="text-sm text-muted-foreground">
+          <T>
+            Organization admins manage their organization here after choosing Edit company policy at
+            the top of Settings.
+          </T>
         </p>
-      ) : (
-        props.entries.map((entry) => (
+      </SettingsPageContainer>
+    );
+  }
+
+  const { document } = session;
+  const ui = document.ui ?? {};
+  const hidden = ui.hidden ?? [];
+  const limits = document.limits ?? {};
+  const allowedDrivers = limits.providers?.allowedDrivers;
+  const allDrivers = providerClients.definitions.map((d) => d.driverKind);
+  const instances: Readonly<Record<string, ManagedProviderInstance>> =
+    limits.providers?.instances ?? {};
+  const unpinned = providerClients.definitions.filter((d) => instances[d.driverKind] === undefined);
+
+  const publishableThemes = [...customThemes, ...environmentThemes].filter(
+    (c, i, list) =>
+      list.findIndex((o) => o.id === c.id) === i && toPolicyEnvironmentTheme(c) !== null,
+  );
+  const currentTheme = policyEntry(document, { scope: "server", key: "defaultTheme" })?.value;
+  const themeMap = new Map(
+    [...environmentThemes, ...BUILT_IN_THEMES].map((item) => [item.id, item.label]),
+  );
+  if (typeof currentTheme === "string" && !themeMap.has(currentTheme)) {
+    themeMap.set(currentTheme, currentTheme);
+  }
+
+  const textRow = (
+    title: string,
+    description: string,
+    value: string,
+    onChange: (next: string) => void,
+    opts?: {
+      readonly ariaLabel?: string;
+      readonly placeholder?: string;
+      readonly trimOnBlur?: boolean;
+    },
+  ) => (
+    <SettingsRow
+      title={title}
+      description={description}
+      control={
+        <Input
+          size="sm"
+          aria-label={opts?.ariaLabel ?? title}
+          placeholder={opts?.placeholder}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={
+            opts?.trimOnBlur
+              ? (e) => {
+                  const trimmed = e.target.value.trim();
+                  if (trimmed !== value) onChange(trimmed);
+                }
+              : undefined
+          }
+        />
+      }
+    />
+  );
+
+  const switchRow = (
+    key: string,
+    title: string,
+    checked: boolean,
+    onChange: (checked: boolean) => void,
+    opts?: {
+      readonly description?: string;
+      readonly ariaLabel?: string;
+      readonly disabled?: boolean;
+    },
+  ) => (
+    <SettingsRow
+      key={key}
+      title={title}
+      description={opts?.description}
+      control={
+        <Switch
+          aria-label={opts?.ariaLabel ?? title}
+          checked={checked}
+          disabled={opts?.disabled}
+          onCheckedChange={onChange}
+        />
+      }
+    />
+  );
+
+  const lockableSelectRow = (
+    setting: ManagedSettingRef,
+    title: string,
+    lockedDesc: string,
+    unlockedDesc: string,
+    lockAria: string,
+    options: ReadonlyArray<OptionItem>,
+  ) => {
+    const entry = policyEntry(document, setting);
+    const current = typeof entry?.value === "string" ? entry.value : null;
+    return (
+      <SettingsRow
+        title={title}
+        description={entry?.locked ? lockedDesc : unlockedDesc}
+        control={
+          <div className="flex items-center gap-2">
+            <PolicySelect
+              value={current ?? UNSET}
+              ariaLabel={title}
+              options={[{ value: UNSET, label: gt`Users choose` }, ...options]}
+              onChange={(v) =>
+                update((doc) =>
+                  withPolicyEntry(
+                    doc,
+                    setting,
+                    v === UNSET ? undefined : { value: v, locked: entry?.locked ?? false },
+                  ),
+                )
+              }
+            />
+            {current !== null ? (
+              <Toggle
+                size="compact"
+                variant="outline"
+                aria-label={lockAria}
+                pressed={entry?.locked === true}
+                onPressedChange={(locked) =>
+                  update((doc) => withPolicyEntry(doc, setting, { value: current, locked }))
+                }
+              >
+                {gt({ context: "policy rule" })`Locked`}
+              </Toggle>
+            ) : null}
+          </div>
+        }
+      />
+    );
+  };
+
+  return (
+    <SettingsPageContainer>
+      <SettingsSection title={gt`Organization`}>
+        {textRow(
+          gt`Name`,
+          gt`Shown on every setting the policy locks.`,
+          document.organization,
+          (organization) => update((doc) => ({ ...doc, organization })),
+          { ariaLabel: gt`Organization name` },
+        )}
+        {textRow(
+          gt`Support link`,
+          gt`Where people go with questions about a locked setting.`,
+          document.supportUrl ?? "",
+          (supportUrl) =>
+            update(({ supportUrl: _old, ...doc }) => (supportUrl ? { ...doc, supportUrl } : doc)),
+          { placeholder: "https://", trimOnBlur: true },
+        )}
+      </SettingsSection>
+      <SettingsSection title={gt`Look`}>
+        {textRow(
+          gt`App name`,
+          gt`Replaces T3 Code in the window title and at the top of the sidebar.`,
+          ui.appName ?? "",
+          (appName) =>
+            update((doc) => withUi(doc, { appName: appName.trim() ? appName : undefined })),
+          { placeholder: "T3 Code" },
+        )}
+        {textRow(
+          gt`Logo`,
+          gt`An https image used as the favicon and at the top of the sidebar.`,
+          ui.logoUrl ?? "",
+          (v) => update((doc) => withUi(doc, { logoUrl: v || undefined })),
+          { ariaLabel: gt`Logo address`, placeholder: "https://", trimOnBlur: true },
+        )}
+        {textRow(
+          gt`Dark mode logo`,
+          gt`Optional https image used in dark mode instead of the main logo.`,
+          ui.darkLogoUrl ?? "",
+          (v) => update((doc) => withUi(doc, { darkLogoUrl: v || undefined })),
+          { ariaLabel: gt`Dark mode logo address`, placeholder: "https://", trimOnBlur: true },
+        )}
+        {switchRow(
+          "monochromeLogo",
+          gt`Invert logo in dark mode`,
+          ui.monochromeLogo === true,
+          (checked) => update((doc) => withUi(doc, { monochromeLogo: checked ? true : undefined })),
+          { description: gt`For a single dark monochrome logo when no dark mode logo is set.` },
+        )}
+        {lockableSelectRow(
+          { scope: "server", key: "defaultTheme" },
+          gt`Default theme`,
+          gt`Locked: every client uses this theme.`,
+          gt`The theme every client starts on. People can still pick their own.`,
+          gt`Lock default theme`,
+          [...themeMap].map(([value, label]) => ({ value, label })),
+        )}
+        {publishableThemes.length > 0 ? (
           <SettingsRow
-            key={entry.id}
-            title={entry.summary}
-            description={
-              <T>
-                <Var>{entry.actor}</Var>, <Var>{new Date(entry.createdAt).toLocaleString()}</Var>
-              </T>
+            title={gt`Publish as company theme`}
+            description={gt`Embed a theme from the Theme Editor into the company policy and lock it as the default.`}
+            control={
+              <PolicySelect
+                value={null}
+                ariaLabel={gt`Publish as company theme`}
+                placeholder={gt`Choose a theme…`}
+                options={publishableThemes.map((t) => ({ value: t.id, label: t.label }))}
+                onChange={(id) => {
+                  const sel = publishableThemes.find((t) => t.id === id);
+                  const encoded = sel ? toPolicyEnvironmentTheme(sel) : null;
+                  if (encoded) update((doc) => withPublishedTheme(doc, encoded));
+                }}
+              />
             }
           />
-        ))
-      )}
-    </SettingsSection>
+        ) : null}
+        {lockableSelectRow(
+          { scope: "client", key: "sidebarThreadSortOrder" },
+          gt`Thread order`,
+          gt`Locked: conversations in the sidebar always use this order.`,
+          gt`How conversations are ordered in the sidebar. People can still pick their own.`,
+          gt`Lock thread order`,
+          [
+            { value: "updated_at", label: gt`Recently updated` },
+            { value: "created_at", label: gt`Recently created` },
+          ],
+        )}
+      </SettingsSection>
+      <SettingsSection
+        title={gt`Hidden parts of the app`}
+        description={gt`Hiding removes controls, shortcuts and command palette entries. Agents keep every capability.`}
+      >
+        {UiSurface.literals.map((surface) => {
+          const title = messages(SURFACE_LABELS[surface].title);
+          return switchRow(
+            surface,
+            title,
+            hidden.includes(surface),
+            (checked) =>
+              update((doc) => {
+                const rest = (doc.ui?.hidden ?? []).filter((item) => item !== surface);
+                const next = checked ? [...rest, surface] : rest;
+                return withUi(doc, { hidden: next.length === 0 ? undefined : next });
+              }),
+            {
+              ariaLabel: gt`Hide ${{ part: title }}`,
+              description: messages(SURFACE_LABELS[surface].detail),
+            },
+          );
+        })}
+      </SettingsSection>
+      <SettingsSection title={gt`Limits`}>
+        <SettingsRow
+          title={gt`Highest permission mode`}
+          description={gt`No thread runs with more access than this.`}
+          control={
+            <PolicySelect
+              value={limits.maxRuntimeMode ?? UNSET}
+              ariaLabel={gt`Highest permission mode`}
+              options={[
+                { value: UNSET, label: gt`No limit` },
+                ...runtimeModeOptions.map((mode) => ({
+                  value: mode,
+                  label: messages(runtimeModeConfig[mode].label),
+                })),
+              ]}
+              onChange={(value) =>
+                update((doc) =>
+                  withLimits(doc, {
+                    maxRuntimeMode: value === UNSET ? undefined : (value as RuntimeMode),
+                  }),
+                )
+              }
+            />
+          }
+        />
+        {(
+          [
+            ["telemetry", gt`Product analytics`, gt`Off stops usage data and relay tracing.`],
+            ["connect", gt`T3 Connect`, gt`Off turns T3 Connect off and unlinks machines.`],
+            [
+              "webhookTasks",
+              gt`Webhook tasks`,
+              gt`Off stops scheduled tasks and workflows from taking webhooks.`,
+            ],
+          ] as const
+        ).map(([key, title, description]) =>
+          switchRow(
+            key,
+            title,
+            limits[key] !== false,
+            (checked) => update((doc) => withLimits(doc, { [key]: checked ? undefined : false })),
+            { description },
+          ),
+        )}
+      </SettingsSection>
+      <SettingsSection
+        title={gt`Allowed providers`}
+        description={gt`Only enabled providers can run in this organization. Turn off providers you do not route through your gateway.`}
+      >
+        {providerClients.definitions.map((d) => {
+          const allowed = allowedDrivers === undefined || allowedDrivers.includes(d.driverKind);
+          return switchRow(
+            d.driverKind,
+            d.label,
+            allowed,
+            (checked) =>
+              update((doc) => toggleAllowedDriver(doc, d.driverKind, checked, allDrivers)),
+            {
+              ariaLabel: gt`Allow ${{ provider: d.label }}`,
+              disabled: allowed && allowedDrivers?.length === 1,
+            },
+          );
+        })}
+      </SettingsSection>
+      <SettingsSection
+        title={gt`Provider pins`}
+        description={gt`Environment variables and launch arguments every instance of a provider gets, such as an AI gateway or Braintrust tracing. Every user can read them: keep keys out.`}
+        headerAction={
+          unpinned.length > 0 ? (
+            <PolicySelect
+              value={null}
+              ariaLabel={gt`Pin a provider`}
+              triggerSize="xs"
+              triggerContent={
+                <>
+                  <PlusIcon />
+                  <T>Pin a provider</T>
+                </>
+              }
+              options={unpinned.map((d) => ({ value: d.driverKind, label: d.label }))}
+              onChange={(driver) =>
+                update((doc) => withProviderInstance(doc, driver, { locked: true }))
+              }
+            />
+          ) : null
+        }
+      >
+        {Object.keys(instances).length === 0 ? (
+          <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">
+            <T>No provider is pinned.</T>
+          </p>
+        ) : (
+          Object.entries(instances).map(([driver, instance]) => (
+            <ProviderPinRow
+              key={driver}
+              driver={driver}
+              instance={instance}
+              onChange={(next) => update((doc) => withProviderInstance(doc, driver, next))}
+            />
+          ))
+        )}
+      </SettingsSection>
+      <SettingsSection title={gt`History`}>
+        {session.saved.auditEntries.length === 0 ? (
+          <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">
+            <T>Nothing has changed yet.</T>
+          </p>
+        ) : (
+          session.saved.auditEntries.map((entry) => (
+            <SettingsRow
+              key={entry.id}
+              title={entry.summary}
+              description={
+                <T>
+                  <Var>{entry.actor}</Var>, <Var>{new Date(entry.createdAt).toLocaleString()}</Var>
+                </T>
+              }
+            />
+          ))
+        )}
+      </SettingsSection>
+      <PlanaOrganizationMembers />
+    </SettingsPageContainer>
   );
 }

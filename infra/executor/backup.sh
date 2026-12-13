@@ -25,6 +25,11 @@ tar -C "$DATA_DIR" --exclude=./lost+found -cf - . | zstd -q -T0 | age -r "$AGE_R
 systemctl start "$EXECUTOR_UNIT"
 echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }') s"
 
+if [ ! -s "$ARCHIVE" ]; then
+  echo "Refusing to upload an empty Executor backup" >&2
+  exit 1
+fi
+
 # Upload before the health check, so a restart that broke Executor still leaves this copy.
 # Pass credentials via curl config on stdin so they never appear in process argv.
 printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" | \

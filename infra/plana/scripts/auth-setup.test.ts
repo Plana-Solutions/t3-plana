@@ -173,7 +173,7 @@ it.layer(testLayer)("auth-setup", (it) => {
       assert.isTrue((yield* runSetup(true, owner)).invited);
       assert.isFalse((yield* runSetup(true, owner)).invited);
       assert.equal(sent.length, 1);
-      assert.equal(sent[0]?.template === "invitation" && sent[0].variables.role, "Ägare");
+      assert.include(sent[0]?.text, "Din roll är Ägare.");
 
       const again = yield* runSetup(true);
       assert.equal(again.organizationId, created.organizationId);

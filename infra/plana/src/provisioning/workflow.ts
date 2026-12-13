@@ -14,7 +14,7 @@ import { Activity, DurableDeferred, Workflow } from "effect/workflow";
 
 import { companyFileId } from "../projectFiles.ts";
 import { checkParent } from "./parent.ts";
-import { tokensEqual } from "../auth/customers.ts";
+import { tokensEqual } from "../sandboxBackup.ts";
 import * as OrgPolicyObject from "../orgPolicyObject.ts";
 import {
   Executor,
@@ -280,7 +280,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
       !runnerToken ||
       !token ||
       request.method !== "POST" ||
-      !(yield* Effect.promise(() => tokensEqual(token, Redacted.value(runnerToken))))
+      !(yield* tokensEqual(token, Redacted.value(runnerToken)))
     ) {
       return HttpServerResponse.empty({ status: 404 });
     }

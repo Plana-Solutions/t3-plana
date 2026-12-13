@@ -8,10 +8,6 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-/**
- * Every account's sandbox backups, each under its own `<environmentId>/` prefix. Retained across
- * stack teardowns so account workspaces are not lost on redeploys.
- */
 export const PlanaSandboxBackups = Cloudflare.R2.Bucket("PlanaSandboxBackups", {
   jurisdiction: "eu",
 }).pipe(RemovalPolicy.retain());
@@ -20,47 +16,56 @@ const TOKEN_DOMAIN = "sandbox-backup-v1:";
 const encoder = new TextEncoder();
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
-const importHmacKey = (secret: string, usages: ReadonlyArray<KeyUsage>) =>
+const importHmacKey = (secret: string | Uint8Array, usage: KeyUsage) =>
   Effect.promise(() =>
     crypto.subtle.importKey(
       "raw",
-      encoder.encode(secret),
+      typeof secret === "string" ? encoder.encode(secret) : new Uint8Array(secret),
       { name: "HMAC", hash: "SHA-256" },
       false,
-      [...usages],
+      [usage],
     ),
   );
 
-export const hmacSign = (key: string, data: string) =>
-  importHmacKey(key, ["sign"]).pipe(
-    Effect.flatMap((cryptoKey) =>
-      Effect.promise(() => crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(data))),
+export const hmacSign = (key: string | Uint8Array, data: string) =>
+  importHmacKey(key, "sign").pipe(
+    Effect.flatMap((k) =>
+      Effect.promise(() => crypto.subtle.sign("HMAC", k, encoder.encode(data))),
     ),
     Effect.map((buf) => new Uint8Array(buf)),
   );
 
-export const hmacVerify = (key: string, signature: Uint8Array, data: string) =>
-  importHmacKey(key, ["verify"]).pipe(
-    Effect.flatMap((cryptoKey) =>
+export const hmacVerify = (key: string | Uint8Array, signature: Uint8Array, data: string) =>
+  importHmacKey(key, "verify").pipe(
+    Effect.flatMap((k) =>
       Effect.promise(() =>
-        crypto.subtle.verify("HMAC", cryptoKey, new Uint8Array(signature), encoder.encode(data)),
+        crypto.subtle.verify("HMAC", k, new Uint8Array(signature), encoder.encode(data)),
       ),
     ),
   );
 
-/**
- * Names the one account whose backups a sandbox may reach: `<environmentId>.<HMAC>`. Derived
- * deterministically so a sandbox's env stays identical across concurrent creates.
- */
+export const tokensEqualPromise = async (left: string, right: string): Promise<boolean> => {
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(left)),
+    crypto.subtle.digest("SHA-256", encoder.encode(right)),
+  ]);
+  const x = new Uint8Array(a);
+  const y = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i]! ^ y[i]!;
+  return diff === 0;
+};
+
+export const tokensEqual = (left: string, right: string) =>
+  Effect.promise(() => tokensEqualPromise(left, right));
+
 export const signSandboxBackupToken = Effect.fn("SandboxBackup.signToken")(function* (
   key: Redacted.Redacted<string>,
   environmentId: EnvironmentId,
 ) {
-  const signature = yield* hmacSign(Redacted.value(key), `${TOKEN_DOMAIN}${environmentId}`);
-  return `${environmentId}.${Hex.encode(signature)}`;
+  return `${environmentId}.${Hex.encode(yield* hmacSign(Redacted.value(key), `${TOKEN_DOMAIN}${environmentId}`))}`;
 });
 
-/** The environment id a token was signed for, or undefined when the signature doesn't match. */
 export const verifySandboxBackupToken = Effect.fn("SandboxBackup.verifyToken")(function* (
   key: Redacted.Redacted<string>,
   token: string,
@@ -68,11 +73,12 @@ export const verifySandboxBackupToken = Effect.fn("SandboxBackup.verifyToken")(f
   const dot = token.lastIndexOf(".");
   const tag = Hex.decode(token.slice(dot + 1));
   if (dot <= 0 || Result.isFailure(tag)) return undefined;
-  const environmentId = decodeEnvironmentId(token.slice(0, dot));
-  if (Option.isNone(environmentId)) return undefined;
+  const envId = decodeEnvironmentId(token.slice(0, dot));
+  if (Option.isNone(envId)) return undefined;
   const secret = Redacted.value(key);
-  const valid = yield* hmacVerify(secret, tag.success, `${TOKEN_DOMAIN}${environmentId.value}`);
   // Accept legacy tokens signed over bare environmentId for already-provisioned sandboxes.
-  const validLegacy = valid ? false : yield* hmacVerify(secret, tag.success, environmentId.value);
-  return valid || validLegacy ? environmentId.value : undefined;
+  const valid =
+    (yield* hmacVerify(secret, tag.success, `${TOKEN_DOMAIN}${envId.value}`)) ||
+    (yield* hmacVerify(secret, tag.success, envId.value));
+  return valid ? envId.value : undefined;
 });

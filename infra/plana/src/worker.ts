@@ -2,6 +2,7 @@ import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { PLANA_SHARED_CHATS, type ManagedPolicyDocument } from "@t3tools/contracts";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
+import { isPlainRecord } from "@t3tools/shared/managedPolicySettings";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -16,7 +17,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import { sharedChats } from "./sharedChats.ts";
 import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
-import { makeInfraEmailSender, makeLogEmailSender } from "./auth/email.ts";
+import { makeResendEmailSender, makeLogEmailSender } from "./auth/email.ts";
 import * as PlanaAuth from "./auth/planaAuth.ts";
 import { makePlanaTokenVerifier } from "./auth/planaToken.ts";
 import { PLANA_AUTH_RATE_LIMIT, guardAuthRateLimit } from "./auth/rateLimit.ts";
@@ -131,43 +132,42 @@ export function executorOverlayForOrg(input: {
  */
 export function applyPlanaReadOverlay(
   document: ManagedPolicyDocument,
-  options: {
-    readonly executor?: { readonly url: string };
-  },
+  options: { readonly executor?: { readonly url: string } },
 ): ManagedPolicyDocument {
   const existingThemes = document.themes ?? [];
-  const hasPlanaTheme = existingThemes.some((theme) => theme.id === PLANA_ENVIRONMENT_THEME.id);
-  const themes = hasPlanaTheme ? existingThemes : [PLANA_ENVIRONMENT_THEME, ...existingThemes];
+  const themes = existingThemes.some((t) => t.id === PLANA_ENVIRONMENT_THEME.id)
+    ? existingThemes
+    : [PLANA_ENVIRONMENT_THEME, ...existingThemes];
+  if (!options.executor) return { ...document, themes };
 
-  let settings = document.settings;
-  if (options.executor !== undefined) {
-    settings = {
-      ...settings,
-      mcpGatewayEnabled: { value: true, locked: true },
-      "mcpServers.executor": {
-        value: {
-          enabled: true,
-          transport: {
-            type: "http",
-            url: options.executor.url,
-            headers: [],
-            alwaysLoad: true,
-          },
-        },
-        locked: true,
-      },
-      "mcpAppPages.server": {
-        value: "executor",
-        locked: true,
-      },
-    };
+  const settings = { ...document.settings };
+  // Parent settings must round-trip exactly. Keep unlocked siblings as defaults.
+  function lock(parent: string, key: string, value: unknown) {
+    const path = `${parent}.${key}`;
+    for (const name of Object.keys(settings)) {
+      if (name.startsWith(`${path}.`)) delete settings[name];
+    }
+    const entry = settings[parent];
+    if (entry && isPlainRecord(entry.value)) {
+      if (entry.locked) {
+        settings[parent] = { locked: true, value: { ...entry.value, [key]: value } };
+        delete settings[path];
+        return;
+      }
+      delete settings[parent];
+      for (const [field, sibling] of Object.entries(entry.value)) {
+        settings[`${parent}.${field}`] ??= { value: sibling, locked: false };
+      }
+    }
+    settings[path] = { value, locked: true };
   }
-
-  return {
-    ...document,
-    themes,
-    ...(settings === undefined ? {} : { settings }),
-  };
+  settings.mcpGatewayEnabled = { value: true, locked: true };
+  lock("mcpServers", "executor", {
+    enabled: true,
+    transport: { type: "http", url: options.executor.url, headers: [], alwaysLoad: true },
+  });
+  lock("mcpAppPages", "server", "executor");
+  return { ...document, themes, settings };
 }
 
 export const layer = PolicyApi.make(
@@ -200,21 +200,45 @@ export const layer = PolicyApi.make(
     const orgPolicyObjects = yield* OrgPolicyObject.OrgPolicyObject;
     const configuredAuthBaseUrl = yield* nonEmptyStringConfig("PLANA_AUTH_BASE_URL");
     const configuredAuthAudience = yield* nonEmptyStringConfig("PLANA_AUTH_AUDIENCE");
-    const betterAuthApiKey = yield* nonEmptyRedactedConfig("BETTER_AUTH_API_KEY");
+    const resendKey = yield* nonEmptyRedactedConfig("RESEND_API_KEY");
+    const emailFrom = yield* nonEmptyStringConfig("AUTH_EMAIL_FROM");
+    const recipients = yield* nonEmptyStringConfig("AUTH_EMAIL_RECIPIENTS");
     if (isProd && Option.isNone(configuredAuthBaseUrl)) {
       return yield* Effect.die("PLANA_AUTH_BASE_URL is required and must be non-empty in prod");
     }
     if (isProd && Option.isNone(configuredAuthAudience)) {
       return yield* Effect.die("PLANA_AUTH_AUDIENCE is required and must be non-empty in prod");
     }
-    if (isProd && Option.isNone(betterAuthApiKey)) {
-      return yield* Effect.die("BETTER_AUTH_API_KEY is required and must be non-empty in prod");
-    }
-    // Emails link to `<baseURL>/set-password`, which only the dashboard host serves.
-    if (Option.isSome(betterAuthApiKey) && Option.isNone(configuredAuthBaseUrl)) {
-      return yield* Effect.die(
-        "PLANA_AUTH_BASE_URL must be set to the dashboard origin when BETTER_AUTH_API_KEY is configured",
+    const deliveryEnabled =
+      isProd || Option.isSome(resendKey) || Option.isSome(emailFrom) || Option.isSome(recipients);
+    let sendEmail = makeLogEmailSender();
+    if (deliveryEnabled) {
+      if (
+        Option.isNone(resendKey) ||
+        Option.isNone(emailFrom) ||
+        Option.isNone(configuredAuthBaseUrl)
+      ) {
+        return yield* Effect.die(
+          "Email delivery requires RESEND_API_KEY, AUTH_EMAIL_FROM and the dashboard origin in PLANA_AUTH_BASE_URL",
+        );
+      }
+      const allowed = new Set(
+        Option.getOrElse(recipients, () => "")
+          .toLowerCase()
+          .split(",")
+          .map((address) => address.trim())
+          .filter(Boolean),
       );
+      if (!isProd && !allowed.size) {
+        return yield* Effect.die(
+          "Set AUTH_EMAIL_RECIPIENTS to approved test addresses outside prod",
+        );
+      }
+      sendEmail = makeResendEmailSender({
+        apiKey: resendKey.value,
+        from: emailFrom.value,
+        ...(!isProd && { recipients: allowed }),
+      });
     }
     const authBaseUrl = Option.getOrElse(
       configuredAuthBaseUrl,
@@ -341,26 +365,22 @@ export const layer = PolicyApi.make(
       new Set(projectFilesConfig?.buckets.keys()),
     );
     const runSetup = Effect.runPromiseWith(yield* Effect.context<never>());
+    const sendAccountEvent = makeAccountWebhookSender({
+      relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
+      secret: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET")),
+    });
     const auth = yield* PlanaAuth.make({
       baseURL: authBaseUrl,
       setup: {
         stage,
-        email: Option.isSome(betterAuthApiKey),
+        email: deliveryEnabled,
         provisioning: (orgId, action) => runSetup(provisioning.command(orgId, action)),
         files: (orgId) => projectFilesConfig?.buckets.has(orgId) ?? false,
         executor: (orgId) => !!executorConnections && Object.hasOwn(executorConnections, orgId),
       },
       audience: authAudience,
-      sendEmail: Option.match(betterAuthApiKey, {
-        onSome: makeInfraEmailSender,
-        onNone: makeLogEmailSender,
-      }),
-      sendAccountEvent: makeAccountWebhookSender({
-        relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
-        secret: Option.getOrUndefined(
-          yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET"),
-        ),
-      }),
+      sendEmail,
+      sendAccountEvent,
       setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
@@ -484,6 +504,7 @@ export const layer = PolicyApi.make(
 
     const chats = Option.isSome(filesKey)
       ? sharedChats({
+          sendAccountEvent,
           auth,
           key: filesKey.value,
           db: yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb),

@@ -1,6 +1,5 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import {
-  EnvironmentId,
   GUEST_ACCESS_MESSAGES,
   GUEST_BAD_REQUEST,
   guestAccessStatus,
@@ -8,6 +7,7 @@ import {
   PLANA_SHARED_CHATS,
   PlanaChatRecipients,
 } from "@t3tools/contracts";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -26,6 +26,7 @@ import {
   managedEndpointDigestInput,
   managedEndpointHostname,
 } from "../../relay/src/deploymentConfig.ts";
+import type { SendAccountEvent } from "./auth/accountWebhook.ts";
 import type { PlanaAuthInstance } from "./auth/planaAuth.ts";
 import {
   signProjectFilesToken,
@@ -44,7 +45,6 @@ const registration = Schema.decodeUnknownOption(
   }),
 );
 const encodeColleagues = Schema.encodeEffect(Schema.fromJsonString(PlanaChatRecipients));
-const validEnvironment = Schema.is(EnvironmentId);
 const denied = HttpServerResponse.empty({ status: 403 });
 const noStore = { "cache-control": "private, no-store, no-transform" };
 const decodeGuestError = Schema.decodeUnknownOption(
@@ -71,6 +71,7 @@ const access = ` FROM plana_chat_access a
 
 export const sharedChats = (config: {
   auth: PlanaAuthInstance;
+  sendAccountEvent: SendAccountEvent;
   db: Cloudflare.D1.QueryDatabaseClient;
   key: Redacted.Redacted<string>;
   stage: string;
@@ -170,11 +171,25 @@ export const sharedChats = (config: {
       .bind(viewer, id)
       .first<ProjectFilesIdentity>();
     const owner = yield* lookup;
-    if (!owner || !validEnvironment(owner.environmentId)) return denied;
+    if (!owner || owner.environmentId !== sandboxEnvironmentIdForUser(owner.userId)) return denied;
+    const wake = yield* config
+      .sendAccountEvent({ type: "sandbox.wake", data: { id: owner.userId } })
+      .pipe(Effect.result);
+    if (wake._tag === "Failure") return HttpServerResponse.empty({ status: 503, headers: noStore });
+    // The owner can revoke access while the relay waits. Mint a fresh proof only after readiness.
+    const active = yield* current;
+    const confirmed = yield* lookup;
+    if (
+      active?.user.id !== viewer ||
+      confirmed?.userId !== owner.userId ||
+      confirmed.orgId !== owner.orgId ||
+      confirmed.environmentId !== owner.environmentId
+    )
+      return denied;
     const host = yield* endpoint(owner);
     const token = yield* signProjectFilesToken(key, owner);
     const now = yield* Clock.currentTimeMillis;
-    const claims = `org-chat-v1:${id}:${now}:${session.user.email}`;
+    const claims = `org-chat-v1:${id}:${now}:${active.user.email}`;
     const proof = Hex.encode(yield* hmacSign(token, claims));
     const headers = new Headers({ "x-plana-guest": claims + ":" + proof });
     if (request.method === "POST")

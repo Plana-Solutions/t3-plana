@@ -1,3 +1,4 @@
+import { tokensEqualPromise } from "../sandboxBackup.ts";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint } from "better-auth/api";
 import * as DateTime from "effect/DateTime";
@@ -195,20 +196,6 @@ const provisionCustomer = async (
   return { ...result, owner: "pending", invited: true };
 };
 
-const encoder = new TextEncoder();
-
-export const tokensEqual = async (left: string, right: string) => {
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(left)),
-    crypto.subtle.digest("SHA-256", encoder.encode(right)),
-  ]);
-  const x = new Uint8Array(a);
-  const y = new Uint8Array(b);
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) diff |= x[i]! ^ y[i]!;
-  return diff === 0;
-};
-
 export const planaProvisionPlugin = (
   deps: InviteDeps & {
     readonly setup: SetupConfig;
@@ -226,7 +213,7 @@ export const planaProvisionPlugin = (
           if (
             deps.setupToken === undefined ||
             presented.length === 0 ||
-            !(await tokensEqual(presented, Redacted.value(deps.setupToken)))
+            !(await tokensEqualPromise(presented, Redacted.value(deps.setupToken)))
           ) {
             throw new APIError("NOT_FOUND");
           }

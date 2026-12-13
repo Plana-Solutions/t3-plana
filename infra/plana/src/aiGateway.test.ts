@@ -2,6 +2,20 @@ import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
 
 import { aiGatewayAnthropicBaseUrl, applyAiGatewayPolicy } from "./aiGateway.ts";
+import { spendWindows } from "./aiSpend.ts";
+
+it("closes the old UTC month without counting midnight twice and rechecks late usage", () => {
+  const midnight = Date.parse("2027-01-01T00:00:00Z");
+  const december = { start: "2026-12-01T00:00:00.000Z", end: "2027-01-01T00:00:00.000Z" };
+  assert.deepEqual(spendWindows(midnight), [december]);
+  assert.deepEqual(spendWindows(midnight + 900_000), [
+    december,
+    { start: december.end, end: "2027-01-01T00:15:00.000Z" },
+  ]);
+  assert.deepEqual(spendWindows(midnight + 86_400_000), [
+    { start: december.end, end: "2027-01-02T00:00:00.000Z" },
+  ]);
+});
 
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");

@@ -98,24 +98,29 @@ function makeFakeR2(initial: Record<string, string | Uint8Array> = {}, pageSize 
 }
 
 describe("sandboxBackupSync", () => {
-  it("signs path-style R2 requests with AWS4-HMAC-SHA256 and sorted query params", () => {
-    const signed = signS3Request({
-      method: "GET",
-      credentials: TEST_CREDS,
-      query: { prefix: "env-1/files/", "list-type": "2" },
-      nowMs: Date.UTC(2026, 11, 10, 12, 0, 0),
-    });
-    expect(signed.url).toBe(
-      "https://acct.eu.r2.cloudflarestorage.com/plana-backups?list-type=2&prefix=env-1%2Ffiles%2F",
-    );
-    expect(signed.headers["x-amz-date"]).toBe("20261210T120000Z");
-    expect(signed.headers.authorization).toContain(
-      "Credential=AKIA_TEST_KEY/20261210/auto/s3/aws4_request",
-    );
-    expect(signed.headers.authorization).toContain(
-      "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token",
-    );
-  });
+  it.effect("signs path-style R2 requests with AWS4-HMAC-SHA256 and sorted query params", () =>
+    Effect.gen(function* () {
+      const signed = yield* signS3Request({
+        method: "GET",
+        credentials: TEST_CREDS,
+        query: { prefix: "env-1/files/", "list-type": "2" },
+        nowMs: Date.UTC(2026, 11, 10, 12, 0, 0),
+      });
+      expect(signed.url).toBe(
+        "https://acct.eu.r2.cloudflarestorage.com/plana-backups?list-type=2&prefix=env-1%2Ffiles%2F",
+      );
+      expect(signed.headers["x-amz-date"]).toBe("20261210T120000Z");
+      expect(signed.headers.authorization).toContain(
+        "Signature=803c3bdf0b70c8c7a5aa719a4d7661d5b39f2314bb5df73a2ec5de4b8fc8d6d5",
+      );
+      expect(signed.headers.authorization).toContain(
+        "Credential=AKIA_TEST_KEY/20261210/auto/s3/aws4_request",
+      );
+      expect(signed.headers.authorization).toContain(
+        "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token",
+      );
+    }),
+  );
 
   it.effect(
     "restores paginated objects with private permissions, blocks traversal, and populates digests",

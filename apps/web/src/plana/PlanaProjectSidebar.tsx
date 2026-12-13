@@ -14,7 +14,6 @@ import {
   AuthOrchestrationOperateScope,
   PLANA_SHARED_CHATS,
   PlanaSharedChat,
-  EXECUTOR_HOST,
   EXECUTOR_TRACKER,
   executorDeskScope,
   issueTrackerBindingScopes,
@@ -24,14 +23,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import {
-  deepEqual,
-  Link,
-  useMatchRoute,
-  useParams,
-  useRouter,
-  useSearch,
-} from "@tanstack/react-router";
+import { Link, useParams, useRouter, useSearch } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -46,14 +38,7 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import {
-  Fragment,
-  use,
-  useLayoutEffect,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { use, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
 
 import { BackgroundThreadContext } from "../components/chat/backgroundThread";
 import {
@@ -80,7 +65,12 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
-import { ManageAppsButton, McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
+import {
+  AppPagesMenu,
+  useAppPageLink,
+  ManageAppsButton,
+  McpAppPagesSidebarGroup,
+} from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
@@ -100,6 +90,7 @@ import { useEnvironmentScope } from "../state/session";
 import { FolderImport } from "./FolderImport";
 import {
   caseDisplayKey,
+  isExecutorAppLink,
   caseIssueKey,
   decodeProjectCase,
   decodeProjectCases,
@@ -192,20 +183,15 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   };
 }
 
-function linkedCase(thread: EnvironmentThreadShell, prefix: string) {
-  const links = thread.issues?.filter(
-    (link) =>
-      link.tracker === EXECUTOR_TRACKER &&
-      link.host === EXECUTOR_HOST &&
-      link.scope.startsWith(prefix),
-  );
+function linkedCase(thread: EnvironmentThreadShell, appId: string | null) {
+  const links = thread.issues?.filter((link) => isExecutorAppLink(link, appId));
   return links?.length === 1 ? links[0] : undefined;
 }
 
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const target = useAtomValue(planaCatalog);
   const pending = useAtomValue(caseLinks.pending);
-  const prefix = target?.app ? target.app.id + "/" : "";
+  const appId = target?.app?.id ?? null;
   const draft =
     thread &&
     pending.find(
@@ -213,9 +199,9 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
         link.threadRef.environmentId === thread.environmentId &&
         link.threadRef.threadId === thread.id &&
         link.projectId === thread.projectId &&
-        link.key.scope.startsWith(prefix),
+        isExecutorAppLink(link.key, appId),
     )?.link;
-  const project = thread && (linkedCase(thread, prefix) ?? (draft && { ...draft, ...draft.key }));
+  const project = thread && (linkedCase(thread, appId) ?? (draft && { ...draft, ...draft.key }));
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =
@@ -226,7 +212,6 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       ? target.environmentId
       : null;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const appId = target?.app?.id;
   const desk = scope?.desk;
   const key = project?.key;
   const title = project?.title;
@@ -285,39 +270,21 @@ function PageRow(props: {
   readonly detail?: string | undefined;
   readonly onClick?: () => void;
 }) {
-  const matchRoute = useMatchRoute();
-  const { args: openArgs, row: openRow } = useSearch({ strict: false });
-  const canOpenPages = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
-  const isActive =
-    (openRow ?? null) === null &&
-    matchRoute({
-      to: "/$environmentId/pages/$pageTool",
-      params: { environmentId: props.environmentId, pageTool: props.pageTool },
-    }) !== false &&
-    deepEqual(openArgs ?? {}, props.args ?? {});
+  const link = useAppPageLink(props.environmentId);
   return (
     <SidebarMenuItem className={props.action ? "flex items-center" : undefined}>
       <SidebarMenuButton
         size="sm"
-        disabled={!canOpenPages}
-        isActive={isActive}
-        {...(canOpenPages
-          ? {
-              render: (
-                <Link
-                  to="/$environmentId/pages/$pageTool"
-                  params={{ environmentId: props.environmentId, pageTool: props.pageTool }}
-                  search={props.args === undefined ? {} : { args: props.args }}
-                  onClick={props.onClick}
-                />
-              ),
-            }
-          : {})}
+        {...link(
+          props.pageTool,
+          props.onClick,
+          props.args === undefined ? {} : { args: props.args },
+        )}
       >
         {props.icon}
         <span className="min-w-0 flex-1 truncate">{props.label}</span>
         {props.detail === undefined ? null : (
-          <span className="shrink-0 text-muted-foreground text-xs">{props.detail}</span>
+          <span className="max-w-[45%] truncate text-muted-foreground text-xs">{props.detail}</span>
         )}
       </SidebarMenuButton>
       {props.action}
@@ -331,22 +298,16 @@ function ChatRow(props: {
   readonly title: string;
   readonly onNavigate: () => void;
 }) {
-  const matchRoute = useMatchRoute();
-  const isActive =
-    matchRoute({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: props.environmentId, threadId: props.threadId },
-      fuzzy: false,
-    }) !== false && !matchRoute({ to: "/$environmentId/pages/$pageTool" });
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         size="sm"
-        isActive={isActive}
         render={
           <Link
             to="/$environmentId/$threadId"
             params={{ environmentId: props.environmentId, threadId: props.threadId }}
+            activeOptions={{ exact: true, includeSearch: false }}
+            activeProps={{ "data-active": true }}
             onClick={props.onNavigate}
           />
         }
@@ -419,13 +380,7 @@ function AppsSection(props: {
   readonly onNavigate: () => void;
 }) {
   const { environmentId } = props.target;
-  const matchRoute = useMatchRoute();
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const openRow = useSearch({ strict: false }).row ?? null;
-  const isRowOpen = (pageTool: string, rowId: string) =>
-    openRow === rowId &&
-    matchRoute({ to: "/$environmentId/pages/$pageTool", params: { environmentId, pageTool } }) !==
-      false;
   return (
     <SidebarGroup>
       <SectionLabel
@@ -440,54 +395,14 @@ function AppsSection(props: {
       >
         <T>Apps</T>
       </SectionLabel>
-      <SidebarMenu>
-        {props.target.sidebarApps.map((app) => (
-          <Fragment key={app.id}>
-            {app.pages
-              .filter((page) => page.sidebar)
-              .map((page) => (
-                <PageRow
-                  key={page.pageTool}
-                  environmentId={environmentId}
-                  pageTool={page.pageTool}
-                  icon={<AppWindowIcon className="size-4" />}
-                  label={formatAppPageTitle(page.title, page.pageTool)}
-                  onClick={props.onNavigate}
-                />
-              ))}
-            {app.rows.map((row) => (
-              <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
-                <SidebarMenuButton
-                  size="sm"
-                  disabled={!canOpenPages}
-                  isActive={isRowOpen(row.pageTool, row.id)}
-                  {...(canOpenPages
-                    ? {
-                        render: (
-                          <Link
-                            to="/$environmentId/pages/$pageTool"
-                            params={{ environmentId, pageTool: row.pageTool }}
-                            search={{ row: row.id }}
-                            onClick={props.onNavigate}
-                          />
-                        ),
-                      }
-                    : {})}
-                >
-                  <AppWindowIcon className="size-4" />
-                  <span className="max-w-full shrink-0 truncate">{row.title}</span>
-                  {row.subtitle === undefined ? null : (
-                    <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
-                      {row.subtitle}
-                    </span>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </Fragment>
-        ))}
+      <AppPagesMenu
+        environmentId={environmentId}
+        apps={props.target.sidebarApps}
+        onNavigate={props.onNavigate}
+        layout="flat"
+      >
         {canOpenPages && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
-      </SidebarMenu>
+      </AppPagesMenu>
     </SidebarGroup>
   );
 }
@@ -736,6 +651,10 @@ const sharedChats = Atom.family((user: string) =>
   ).pipe(Atom.refreshOnWindowFocus, Atom.withLabel("plana:shared-chats:" + user)),
 );
 
+export function PlanaSharedChats() {
+  return isPlanaAuthConfigured() ? <SharedChats /> : null;
+}
+
 function SharedChats() {
   const { userId } = usePlanaAuth();
   return userId ? <SharedChatRows userId={userId} /> : null;
@@ -942,7 +861,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
         </SidebarMenu>
       </SidebarGroup>
       <AppsSection target={target} onNavigate={props.onNavigate} />
-      {isPlanaAuthConfigured() ? <SharedChats /> : null}
+      <PlanaSharedChats />
       <LooseChats
         key={environmentId}
         environmentId={environmentId}
@@ -1317,7 +1236,7 @@ export function PlanaProjectSidebar(props: {
           onNavigate={onNavigate}
         />
       )}
-      {isPlanaAuthConfigured() ? <SharedChats /> : null}
+      <PlanaSharedChats />
       <LooseChats
         key={target.environmentId}
         environmentId={target.environmentId}
@@ -1348,7 +1267,7 @@ function useProjectView(target: PlanaSidebarTarget, onCasePage: boolean) {
   )
     return openProjectView({ desk: args.desk, key: args.key, title: `#${args.key}` });
   if (thread?.environmentId === environmentId) {
-    const link = linkedCase(thread, app.id + "/");
+    const link = linkedCase(thread, app.id);
     const scope = link && parseExecutorDeskScope(link.scope);
     if (link && scope)
       return openProjectView({ desk: scope.desk, key: link.key, title: link.title });

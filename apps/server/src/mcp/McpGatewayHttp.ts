@@ -24,6 +24,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import { gatewayThread } from "./worktreeExecutor.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 
@@ -103,7 +104,9 @@ const makeHandler = Effect.gen(function* () {
     function* (threadId: ThreadId, upstream: McpGateway.McpGatewayUpstream) {
       return gatewayStillAllows(
         yield* settings.getSettings,
-        yield* projections.getThreadShell(threadId),
+        yield* projections
+          .getThreadShell(threadId)
+          .pipe(Effect.flatMap(gatewayThread(upstream.name, settings.managedPolicy))),
         upstream,
       );
     },

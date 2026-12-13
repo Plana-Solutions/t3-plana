@@ -1,3 +1,8 @@
+import * as Exit from "effect/Exit";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { reserveOutputs, publishOutputs } from "@t3tools/shared/sandboxOutputs";
+import * as FileSystem from "effect/FileSystem";
+import * as Scope from "effect/Scope";
 import { describe, expect, it } from "@effect/vitest";
 import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import * as DateTime from "effect/DateTime";
@@ -66,6 +71,38 @@ const supervise = (harness: ReturnType<typeof makeHarness>, mount = filesMount) 
   });
 
 describe("superviseSandboxFilesMount", () => {
+  it.effect(
+    "protects the output path before mount and after revocation without losing local files",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const path = root + "/outputs";
+        const save = fs.writeFileString(path + "/result", "new");
+        yield* fs.makeDirectory(path);
+        yield* fs.writeFileString(path + "/result", "legacy");
+        yield* reserveOutputs(path);
+        const recovery = (yield* fs.readDirectory(root)).find((name) =>
+          name.startsWith(".local-recovery-"),
+        );
+        expect(yield* fs.readFileString(root + "/" + recovery + "/outputs/result")).toBe("legacy");
+        expect(yield* Effect.isFailure(fs.makeDirectory(path, { recursive: true }))).toBe(true);
+        expect(yield* Effect.isFailure(save)).toBe(true);
+
+        const first = yield* Scope.make();
+        const second = yield* Scope.make();
+        const oldTarget = yield* fs.makeTempDirectoryScoped({ directory: root });
+        const newTarget = yield* fs.makeTempDirectoryScoped({ directory: root });
+        yield* publishOutputs(path, oldTarget).pipe(Effect.provideService(Scope.Scope, first));
+        yield* publishOutputs(path, newTarget).pipe(Effect.provideService(Scope.Scope, second));
+        yield* Scope.close(first, Exit.void);
+        yield* save;
+        expect(yield* fs.readFileString(newTarget + "/result")).toBe("new");
+        yield* Scope.close(second, Exit.void);
+        expect(yield* Effect.isFailure(save)).toBe(true);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("mounts read-only files and read-write outputs under their granted prefix", () =>
     Effect.gen(function* () {
       const files = makeHarness(() => Effect.succeed(credentialsExpiringAt(HOUR, "a")));

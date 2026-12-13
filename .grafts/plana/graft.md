@@ -214,6 +214,10 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `apps/server/src/background/KeepAwake.test.ts` ("uses relay keep-awake for provisioned sandboxes
   and OS inhibitor only for local hosts").
+- **Owner and member invitations and password resets open the Plana dashboard.** Better Auth
+  generates the token. The Resend message links to `/set-password?reset=…` so T3 cannot
+  consume the credential as a pairing token. `infra/plana/src/auth/planaAuth.test.ts`
+  exercises the links from the message text through password setup and sign-in.
 - **A new account's sandbox is made and linked per organization.** Where the relay runs sandboxes,
   the policy Worker's signed `user.created` event (`/v1/webhooks/plana`) queues an ensure when an
   invite adds someone to an organization; on-demand ensure resolves `orgId` from the verified Plana
@@ -370,9 +374,9 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   the web component that renders an app frame, and the server's MCP app request handlers.
 - **Issue trackers.** Upstream's standalone tracker registry, its connection service and its
   Settings rows. The fork registers the Executor tracker there, lets a tracker declare itself
-  `keyless` in the contract, and renders such a tracker with its own row
-  (`apps/web/src/plana/KeylessTrackerRow.tsx`). The tracker reaches Executor through two members
-  the fork adds to its own `McpAppPages`.
+  `keyless` in the contract, and renders keyless trackers inline in
+  `apps/web/src/components/settings/IssueTrackerSettings.tsx`. The tracker reaches Executor through
+  two members the fork adds to its own `McpAppPages`.
 - **Relay.** The relay Worker's environment connector (where a client connects to an
   environment), its HTTP API and its Worker entry. The fork binds a sandbox wake Worker there and
   adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox, and a

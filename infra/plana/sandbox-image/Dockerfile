@@ -23,12 +23,14 @@ RUN curl -fsSL https://github.com/benbjohnson/litestream/releases/download/v0.5.
 # The organization's R2 files are mounted by `plana-sandbox-files`, which `t3 sandbox-boot`
 # supervises. `R2_MOUNT_INSTALL` is Alchemy's install of the FUSE mount client it needs.
 RUN eval "$R2_MOUNT_INSTALL"
+# Pinned, so an image rebuild never moves a provider CLI; bump these on purpose.
+RUN npm install -g @anthropic-ai/claude-code@2.1.332 @openai/codex@0.174.0 \
+  && rm -rf /root/.npm
 COPY sandbox-files /usr/local/lib/plana/sandbox-files
 RUN ln -s /usr/local/lib/plana/sandbox-files/sandboxFiles.main.mjs /usr/local/bin/plana-sandbox-files \
   && chmod +x /usr/local/lib/plana/sandbox-files/sandboxFiles.main.mjs
 COPY t3.tgz /tmp/t3.tgz
-# Pinned, so an image rebuild never moves a provider CLI; bump these on purpose.
-RUN npm install -g /tmp/t3.tgz @anthropic-ai/claude-code@2.1.332 @openai/codex@0.174.0 \
+RUN npm install -g /tmp/t3.tgz \
   && rm -rf /tmp/t3.tgz /root/.npm
 # Daytona runs this on every boot with the sandbox's env, which names everything per sandbox.
 # `t3 sandbox-boot` restores/backs up state and supervises `t3`.

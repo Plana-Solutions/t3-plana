@@ -308,6 +308,7 @@ catalogs:
       version: 11.0.5
 
 overrides:
+  blume@2.2.7>@astrojs/mdx: 8.1.6
   alchemy: file:packages/sandbox-core/deps/alchemy-f505005.tgz
   '@alchemy.run/acme': file:packages/sandbox-core/deps/alchemy-acme-f505005.tgz
   '@alchemy.run/axiom': file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz

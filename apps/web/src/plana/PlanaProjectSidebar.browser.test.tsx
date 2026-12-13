@@ -126,6 +126,7 @@ const cases = [
   {
     key: "1",
     displayKey: "#1",
+    sidebarSections: [{ id: "schedule", label: "Tidsplan" }],
     title: "#1 Gustavshem 6 – veterinärklinik",
     desk: "general",
     url: null,
@@ -369,6 +370,14 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByText(cases[1]!.title).elements()).toHaveLength(0);
     await expect.element(screen.getByText("Projekt · 1 fastighet")).toBeVisible();
     await expect.element(screen.getByText("Översikt", { exact: true })).toBeVisible();
+    const schedule = screen.getByRole("link", { name: "Tidsplan" });
+    await expect.element(schedule).toBeVisible();
+    const href = new URL(schedule.element().getAttribute("href")!, window.location.href);
+    expect(JSON.parse(href.searchParams.get("args")!)).toEqual({
+      desk: "general",
+      key: "1",
+      section: "schedule",
+    });
     for (const name of ["Chattar", "Fastigheter", "Filer", "Appar"]) {
       await expect.element(heading(name)).toBeVisible();
     }

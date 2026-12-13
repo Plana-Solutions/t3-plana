@@ -54,6 +54,9 @@ const ProjectCase = Schema.Struct({
   desk: Schema.String,
   state: Schema.Struct({ name: Schema.String, displayName: Text, category: Schema.String }),
   properties: Schema.optional(Schema.Array(PropertyRef)),
+  sidebarSections: Schema.optional(
+    Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+  ),
 });
 export type ProjectCase = typeof ProjectCase.Type;
 

@@ -27,13 +27,16 @@ import { Link, useParams, useRouter, useSearch } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
+  ActivityIcon,
   AppWindowIcon,
   ArrowLeftIcon,
   Building2Icon,
+  CalendarDaysIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FileIcon,
   FolderIcon,
+  InfoIcon,
   LayoutDashboardIcon,
   MessageSquareIcon,
   PlusIcon,
@@ -881,6 +884,13 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   );
 }
 
+const sectionIcons = new Map([
+  ["schedule", CalendarDaysIcon],
+  ["files", FolderIcon],
+  ["activity", ActivityIcon],
+  ["details", InfoIcon],
+]);
+
 function ProjectView(props: {
   readonly desk: string;
   readonly target: PlanaSidebarTarget;
@@ -1037,6 +1047,20 @@ function ProjectView(props: {
             label={gt`Overview`}
             onClick={props.onNavigate}
           />
+          {project?.sidebarSections?.map(({ id, label }) => {
+            const Icon = sectionIcons.get(id) ?? FileIcon;
+            return (
+              <PageRow
+                key={id}
+                environmentId={environmentId}
+                pageTool={app.showCaseTool}
+                args={{ desk: props.desk, key: props.caseKey, section: id }}
+                icon={<Icon className="size-4" />}
+                label={label}
+                onClick={props.onNavigate}
+              />
+            );
+          })}
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>

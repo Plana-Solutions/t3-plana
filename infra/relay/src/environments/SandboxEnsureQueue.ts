@@ -106,6 +106,7 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
   readonly userId: string;
   readonly orgId?: string | undefined;
 }) {
+  const started = yield* DateTime.now;
   if (yield* hasPendingDeletion(userId)) return { status: "unavailable" as const };
   const environmentId = sandboxEnvironmentIdForUser(userId);
   const links = yield* EnvironmentLinks.EnvironmentLinks;
@@ -115,7 +116,6 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
     if (orgId === undefined) {
       return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: "org_required" });
     }
-    const started = yield* DateTime.now;
     const result = yield* ensureUnlinkedSandbox(userId, orgId);
     if (result.status !== "starting") return result;
     // Leave room for the readiness probe and database reads within the 65s request deadline.
@@ -127,7 +127,7 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
   }
   const wake = yield* SandboxWake.SandboxWake;
   if (orgId !== undefined) {
-    if (wake.setSelectedOrgId) yield* wake.setSelectedOrgId(userId, orgId);
+    if (existing && wake.setSelectedOrgId) yield* wake.setSelectedOrgId(userId, orgId);
     const policyProxy = yield* Effect.serviceOption(RelayPolicyProxy.RelayPolicyProxy);
     if (Option.isSome(policyProxy)) yield* policyProxy.value.invalidate(userId);
   }

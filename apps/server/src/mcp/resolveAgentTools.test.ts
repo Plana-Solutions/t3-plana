@@ -46,6 +46,25 @@ const settings = {
 } satisfies ServerSettings;
 
 describe("listAgentTools", () => {
+  it("withholds the host Executor even when a stopped worktree has a thread override", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: {
+        executor: {
+          enabled: true,
+          transport: { type: "http", url: "https://shared.example/mcp", headers: [] },
+        },
+      },
+    } satisfies ServerSettings;
+    const overrides = { mcpServers: { executor: true } };
+    expect(
+      listAgentTools({ settings, projectId, overrides, providers: [], localExecutor: null })
+        .mcpServers,
+    ).toEqual([]);
+    expect(resolveAgentTools(settings, projectId, overrides, null).servers).toEqual([]);
+    expect(resolveAgentTools(settings, projectId).servers).toHaveLength(1);
+  });
+
   it("shows a local-only Executor with the thread switch and no credentials", () => {
     const listed = listAgentTools({
       settings: DEFAULT_SERVER_SETTINGS,

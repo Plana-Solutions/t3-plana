@@ -90,7 +90,13 @@ export const worktreeExecutor = Effect.fn("WorktreeExecutor.resolve")(function* 
   let local = yield* readLive;
   if (!local) {
     const url = Option.getOrUndefined(yield* readPrivate("resume-url"));
-    if (!url || !Schema.is(loopback)(url) || !URL.canParse(url)) return undefined;
+    if (url === undefined) {
+      // Older manual stops removed resume-url but left the imported app state behind.
+      return (yield* fs.exists(dataDir + "/seed-state.json").pipe(Effect.orElseSucceed(() => true)))
+        ? null
+        : undefined;
+    }
+    if (!Schema.is(loopback)(url) || !URL.canParse(url)) return null;
     if (intent === "gateway") return null;
     if (intent === "prepare") {
       if (yield* restart(dataDir)) local = yield* readLive;

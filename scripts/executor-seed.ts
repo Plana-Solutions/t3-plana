@@ -427,7 +427,8 @@ const command = Command.make(
       const resume = path.join(dataDir, "resume-url");
       if (stop || settle) {
         if (stop) {
-          yield* fs.remove(resume, { force: true });
+          // An empty resume file keeps a stopped worktree isolated without allowing a restart.
+          if (yield* fs.exists(dataDir)) yield* writePrivateFile(resume, "");
         } else if (!(yield* fs.exists(resume))) {
           // Worktrees seeded before resume was recorded at setup still need their first settlement.
           const registration = yield* readJsonFile(

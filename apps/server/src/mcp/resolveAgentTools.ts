@@ -21,6 +21,10 @@ function projectTools(
   localExecutor?: ResolvedMcpServer | null,
 ) {
   const base = resolveProjectSettings(settings, projectId).settings;
+  if (localExecutor === null) {
+    const { executor: _executor, ...mcpServers } = base.mcpServers;
+    return { ...base, mcpServers };
+  }
   return localExecutor
     ? {
         ...base,

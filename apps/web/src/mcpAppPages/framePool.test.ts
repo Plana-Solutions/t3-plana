@@ -1,6 +1,7 @@
 import { EnvironmentId, type McpAppPagesApp, type McpAppPagesState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { maySkipPlanaPageConfirmation } from "./pageConfirmation";
 import { frameKey, keepAliveKeys, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
 import { formatAppHeading, formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
@@ -263,5 +264,56 @@ describe("app page labels", () => {
     expect(formatAppPageTitle(undefined, "notes.show_note")).toBe("Show note");
     expect(formatAppHeading("mcp-apps-inbox")).toBe("Inbox");
     expect(formatAppHeading("property-notes")).toBe("Property notes");
+  });
+});
+
+describe("Plana page write confirmation", () => {
+  it("only skips confirmation for ordinary writes from the active managed property app", () => {
+    const input = {
+      plana: true,
+      active: true,
+      pageTool: "property.show_case",
+      appServer: "executor",
+      propertyAppId: "property",
+      settings: {
+        mcpAppPages: { server: "executor" },
+        mcpServers: { executor: { enabled: true } },
+      },
+      policy: {
+        organization: "Plana",
+        lockedSettings: ["mcpAppPages.server", "mcpServers.executor"],
+      },
+      name: "property.cases.create",
+    };
+    for (const name of [
+      "cases.create",
+      "cases.update",
+      "cases.comment",
+      "properties.create",
+      "properties.update",
+      "files.presign",
+    ]) {
+      expect(maySkipPlanaPageConfirmation({ ...input, name: `property.${name}` })).toBe(true);
+    }
+    for (const change of [
+      { plana: false },
+      { active: false },
+      { appServer: "other" },
+      { propertyAppId: "other" },
+      { pageTool: "other.show_case" },
+      { name: "other.cases.create" },
+      { name: "property.cases.setState" },
+      { name: "property.cases.delete" },
+      { name: "property.unknown" },
+      { settings: null },
+      { policy: undefined },
+      {
+        policy: {
+          organization: "Plana",
+          lockedSettings: ["mcpAppPages.server", "mcpServers.executor.transport.url"],
+        },
+      },
+    ])
+      expect(maySkipPlanaPageConfirmation({ ...input, ...change })).toBe(false);
   });
 });

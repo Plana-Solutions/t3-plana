@@ -56,6 +56,9 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { enterPlanaPage, caseResultForPage, projectFilesRead } from "../plana/projectSidebarState";
 import { STARTING_LOOK } from "../plana/startingLook";
+import { findPropertyApp } from "../plana/projectSidebar.logic";
+import { useManagedPolicy } from "../state/managedPolicy";
+import { maySkipPlanaPageConfirmation } from "./pageConfirmation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
@@ -193,6 +196,10 @@ function PooledPage({
   const { environmentId, pageTool, rowId, toolCall } = entry;
   const appId = pageAppId(pageTool);
   const found = findPage(state, pageTool);
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const policy = useManagedPolicy(environmentId);
+  const propertyApp =
+    state?._tag === "ready" && state.server === "executor" ? findPropertyApp(state.apps) : null;
   const gt = useGT();
   const navigate = useNavigate();
   const { openScratchProject, startUnlinkedThread } = useScratchProject();
@@ -219,6 +226,17 @@ function PooledPage({
   }, [active]);
 
   const handlers: McpAppFrameHandlers = {
+    skipToolConfirmation: (name) =>
+      maySkipPlanaPageConfirmation({
+        plana: STARTING_LOOK !== null,
+        active,
+        pageTool,
+        appServer: entry.document.server,
+        propertyAppId: propertyApp?.id,
+        settings,
+        policy,
+        name,
+      }),
     sendMessage: async (text, stillCurrent) => {
       if (pendingAnswerRef.current) {
         throw new McpAppHostRefusal({ message: "Another message is waiting for approval." });

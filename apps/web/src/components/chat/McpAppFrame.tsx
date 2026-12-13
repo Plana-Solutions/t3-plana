@@ -107,6 +107,7 @@ export interface McpAppFrameHandlers {
   readonly openAppLink?: (url: string) => Promise<void>;
   /** Runs after a tool that is not read-only succeeds. */
   readonly afterChange?: () => void;
+  readonly skipToolConfirmation?: (name: string) => boolean;
   readonly sharedRead?: (
     name: string,
     args: Record<string, unknown>,
@@ -423,6 +424,11 @@ export function McpAppFrameView(props: {
         requireActive();
         const { environmentId, input } = scope();
         const current = readLive().props;
+        const activated =
+          isMcpAppPageTarget(input) &&
+          document.activeElement === frameRef.current &&
+          navigator.userActivation?.isActive === true &&
+          performance.now() - lastPageInputAt >= PAGE_ACTIVATION_MS;
         if (isMcpAppPageTarget(input) && current.toolCall?.readOnlyTools?.includes(name)) {
           const checkRead = () => {
             requireCurrentDocument();
@@ -451,7 +457,14 @@ export function McpAppFrameView(props: {
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly) {
+        if (
+          !info.value.readOnly &&
+          !(
+            activated &&
+            current.toolCall === readLive().props.toolCall &&
+            readLive().props.handlers.skipToolConfirmation?.(name)
+          )
+        ) {
           const approved = await ask(
             `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
           );

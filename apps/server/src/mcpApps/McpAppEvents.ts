@@ -6,6 +6,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Sse from "effect/encoding/Sse";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -192,54 +193,25 @@ function parseJsonRpcResponse(text: string): unknown {
   return undefined;
 }
 
-const readJsonRpcSseBody = Effect.fn("McpAppEvents.readJsonRpcSseBody")(function* <E>(
-  stream: Stream.Stream<Uint8Array, E>,
-  id: number,
-) {
-  let dataLines: Array<string> = [];
-  let matched: unknown = undefined;
-  let found = false;
-
-  const tryFlush = () => {
-    if (dataLines.length === 0) return false;
-    const payload = dataLines.join("\n").trim();
-    dataLines = [];
-    const parsed = decodeUnknownJson(payload);
-    if (Option.isSome(parsed) && isMatchingJsonRpcReply(parsed.value, id)) {
-      matched = parsed.value;
-      found = true;
-      return true;
+// A retry field is a reconnect hint. It must not end a healthy MCP subscription.
+const sseMessages = <E>(stream: Stream.Stream<Uint8Array, E>) => {
+  const messages: Array<unknown> = [];
+  const parser = Sse.makeParser((event) => {
+    if (event._tag === "Event") {
+      const parsed = decodeUnknownJson(event.data);
+      if (Option.isSome(parsed)) messages.push(parsed.value);
     }
-    return false;
-  };
-
-  yield* stream.pipe(
+  });
+  return stream.pipe(
     Stream.decodeText(),
-    Stream.splitLines,
-    Stream.takeUntil((line) => {
-      if (line === "") {
-        return tryFlush();
-      }
-      if (line.startsWith("data:")) {
-        const chunk = line.slice(5).trimStart();
-        const direct = decodeUnknownJson(chunk);
-        if (Option.isSome(direct) && isMatchingJsonRpcReply(direct.value, id)) {
-          matched = direct.value;
-          found = true;
-          return true;
-        }
-        dataLines.push(chunk);
-      }
-      return false;
+    Stream.concat(Stream.make("\n\n")),
+    Stream.mapEffect((chunk) => {
+      const error = parser.feed(chunk);
+      return error ? Effect.fail(error) : Effect.succeed(messages.splice(0));
     }),
-    Stream.runDrain,
+    Stream.flattenIterable,
   );
-
-  if (!found) {
-    tryFlush();
-  }
-  return matched;
-});
+};
 
 function isUnsupportedSubscribeResponse(status: number, body: unknown): boolean {
   if (status === 400 || status === 404 || status === 405 || status === 501) return true;
@@ -289,17 +261,6 @@ function statelessRequest(
       },
     }),
   );
-}
-
-/** The `method` of each JSON-RPC message in an SSE `data:` line. */
-function sseMessageMethod(line: string): string | undefined {
-  if (!line.startsWith("data:")) return undefined;
-  const parsed = decodeUnknownJson(line.slice(5).trim());
-  return Option.isSome(parsed) &&
-    Predicate.isObject(parsed.value) &&
-    typeof parsed.value.method === "string"
-    ? parsed.value.method
-    : undefined;
 }
 
 interface ActiveSubscription {
@@ -436,7 +397,11 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       const response = yield* http.execute(request);
       const contentType = response.headers["content-type"]?.toLowerCase() ?? "";
       const body = contentType.includes("text/event-stream")
-        ? yield* readJsonRpcSseBody(response.stream, id)
+        ? yield* sseMessages(response.stream).pipe(
+            Stream.filter((msg) => isMatchingJsonRpcReply(msg, id)),
+            Stream.runHead,
+            Effect.map(Option.getOrUndefined),
+          )
         : parseJsonRpcResponse(yield* response.text);
       return { status: response.status, body };
     }).pipe(
@@ -639,10 +604,8 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     // A successful reconnect can have missed changes during the gap.
     const rotated = yield* pages.watchCatalog(server);
     if (reconnecting) yield* pages.notifyCatalogChanged;
-    const notifications = response.stream.pipe(
-      Stream.decodeText(),
-      Stream.splitLines,
-      Stream.filter((line) => sseMessageMethod(line) === TOOLS_LIST_CHANGED_METHOD),
+    const notifications = sseMessages(response.stream).pipe(
+      Stream.filter((msg) => Predicate.isObject(msg) && msg.method === TOOLS_LIST_CHANGED_METHOD),
       Stream.tap(() => pages.invalidateCatalog),
       // An install can send several notifications in a burst; one re-list answers them all.
       Stream.debounce(LISTEN_DEBOUNCE),

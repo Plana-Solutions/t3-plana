@@ -456,15 +456,14 @@ export function McpAppPageView({
       : mcpAppPages.idleOpenResultAtom,
   );
   const outcome = openResult._tag === "Success" ? openResult.value : null;
-  const displayActive = outcome?._tag === "Ready" ? outcome.frame : active;
+  const displayActive = outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined;
   const visiblePool = nextFramePool(
     pool,
     displayActive,
     keepAliveKeys({ environmentId, connection, state, hidden, pool }),
   );
   const failureMessage = outcome?._tag === "Failed" ? outcome.message : null;
-  const pageResult = (outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined)
-    ?.toolCall.result;
+  const pageResult = displayActive?.toolCall.result;
   const caseResult = appHidden
     ? null
     : caseResultForPage(environmentId, pageTool, sidebarArguments);

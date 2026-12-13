@@ -6,17 +6,13 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { usePlanaAuth } from "../auth/planaAuthClient";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { issueTrackerBindings } from "@t3tools/client-runtime/state/issue-trackers";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   PLANA_SHARED_CHATS,
   PlanaSharedChat,
-  EXECUTOR_TRACKER,
   executorDeskScope,
-  issueTrackerBindingScopes,
   parseExecutorDeskScope,
   type EnvironmentId,
   type McpAppPagesApp,
@@ -77,19 +73,17 @@ import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
   useHiddenThreadKeys,
-  useProjects,
   useQuietThreadShell,
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { issueEnvironment } from "../state/issues";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { FolderImport } from "./FolderImport";
+import { planaDeskProjects, startProjectChat } from "./projectChat";
 import {
-  caseDisplayKey,
   isExecutorAppLink,
   caseIssueKey,
   decodeProjectCase,
@@ -141,29 +135,9 @@ interface PendingCatalog {
 
 export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   const catalog = useAtomValue(planaCatalog);
-  const projects = useProjects();
-  const connections = useEnvironmentQuery(
-    catalog?.app
-      ? issueTrackerEnvironment.connections({ environmentId: catalog.environmentId, input: {} })
-      : null,
-  );
+  const deskProjects = useAtomValue(planaDeskProjects);
   if (!catalog?.app) return catalog;
   const { environmentId, pages, hidden, shown, app } = catalog;
-  const bindings = issueTrackerBindings(connections.data);
-  const deskProjects = new Map<string, ScopedProjectRef | null>();
-  const primary = new Set<string>();
-  for (const project of projects) {
-    if (project.environmentId !== environmentId) continue;
-    const binding = bindings[project.id];
-    if (binding?.tracker !== EXECUTOR_TRACKER) continue;
-    for (const scope of new Set(issueTrackerBindingScopes(binding))) {
-      const exact = binding.scope === scope;
-      if (!exact && primary.has(scope)) continue;
-      const ambiguous = exact ? primary.has(scope) : deskProjects.has(scope);
-      if (exact) primary.add(scope);
-      deskProjects.set(scope, ambiguous ? null : scopeProjectRef(environmentId, project.id));
-    }
-  }
   return {
     environmentId,
     app,
@@ -179,7 +153,7 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
     apps: pages.apps,
     hidden,
     server: pages.server,
-    deskProjects: connections.data === null ? null : deskProjects,
+    deskProjects,
   };
 }
 
@@ -600,8 +574,9 @@ function NewProjectDialog(props: {
         if (!open && !saving) props.onClose();
       }}
     >
-      <DialogPopup showCloseButton={!saving}>
+      <DialogPopup showCloseButton={!saving} className="sm:max-w-md">
         <form
+          className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -949,33 +924,15 @@ function ProjectView(props: {
 
   const startChat = async () => {
     if (!project || !key || !target.deskProjects || deskProject === null) return;
-    let workspace = deskProject;
-    if (!workspace) {
-      const scratch = await openScratchProject(environmentId);
-      if (!scratch) return;
-      workspace = scopeProjectRef(environmentId, scratch.id);
-    }
-    props.onNavigate();
-    const started = await handleNewThread(workspace);
-    if (started === null) return;
-    const caseArgs = { desk: project.desk, key: project.key };
-    caseLinks.request(appAtomRegistry, {
-      threadRef: scopeThreadRef(environmentId, started.threadId),
-      projectId: workspace.projectId,
-      key,
-      url:
-        project.url ??
-        new URL(
-          router.buildLocation({
-            to: "/$environmentId/pages/$pageTool",
-            params: { environmentId, pageTool: app.showCaseTool },
-            search: { args: caseArgs },
-          }).href,
-          window.location.origin,
-        ).href,
-      displayKey: caseDisplayKey(project),
-      title: project.title,
-    });
+    await startProjectChat(
+      { environmentId, app, project, deskProject },
+      {
+        router,
+        handleNewThread,
+        openScratchProject,
+        onNavigate: props.onNavigate,
+      },
+    );
   };
 
   return (

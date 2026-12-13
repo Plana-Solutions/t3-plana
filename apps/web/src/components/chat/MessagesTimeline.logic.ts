@@ -1772,6 +1772,7 @@ export function deriveMessagesTimelineRows(
     expandedRunIds?: ReadonlySet<RunId>;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
+    compactActivity?: boolean;
     isWorking: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
@@ -2625,12 +2626,38 @@ export function deriveMessagesTimelineRows(
         unsettledRunId === null
           ? 0
           : runningSubagentsAtRunTail(input.timelineEntries, unsettledRunId);
+      let groupId: string | undefined;
+      let expanded = false;
+      const details: WorkLogEntry[] = [];
+      if (input.compactActivity && input.toolCallVisibility === "zen") {
+        const entries = input.timelineEntries;
+        for (let index = lastResponseBoundaryIndex(entries) + 1; index < entries.length; index++) {
+          const entry = entries[index]!;
+          if (
+            entry.kind === "work" &&
+            (entry.entry.runId ?? null) === unsettledRunId &&
+            !workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds) &&
+            workEntryIsVisibleInGroup(entry.entry, true)
+          ) {
+            if (groupId === undefined) {
+              groupId = workGroupId(entry.id);
+              expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
+              if (!expanded) break;
+            }
+            details.push(entry.entry);
+          }
+        }
+      }
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
         createdAt: input.activeTurnStartedAt ?? null,
+        ...(groupId ? { groupId, expanded } : {}),
         ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn, resolve) } : {}),
       });
+      if (groupId && details[0]) {
+        nextRows.push(expandedWorkGroupRow(groupId, details[0].createdAt, details));
+      }
     }
   }
 

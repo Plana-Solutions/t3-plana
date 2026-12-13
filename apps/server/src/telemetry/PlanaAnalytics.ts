@@ -3,16 +3,12 @@ import type {
   McpAppCallToolResult,
   McpAppOpenPageInput,
   McpAppPageOpened,
-  PlanaAnalyticsContext,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import type * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 
-import type { AnalyticsService, BufferedAnalyticsEvent } from "./AnalyticsService.ts";
+import type { AnalyticsService } from "./AnalyticsService.ts";
 
 const Interaction = Schema.Literals([
   "workspace_authenticated",
@@ -30,8 +26,18 @@ export function recordInteraction(
   analytics: AnalyticsService["Service"],
   event: Interaction | undefined,
 ) {
-  return event === undefined ? Effect.void : analytics.record(`plana.${event}`).pipe(Effect.asVoid);
+  return event === undefined ? Effect.succeed(false) : analytics.record(`plana.${event}`);
 }
+
+// Catalog refreshes can race, and the first one can precede a valid relay policy.
+export const makeWorkspaceReady = Effect.fn("PlanaAnalytics.makeWorkspaceReady")(function* (
+  analytics: AnalyticsService["Service"],
+) {
+  const recorded = yield* SynchronizedRef.make(false);
+  return SynchronizedRef.updateEffect(recorded, (done) =>
+    done ? Effect.succeed(true) : recordInteraction(analytics, "workspace_ready"),
+  );
+});
 
 export function pageOpened(
   input: McpAppOpenPageInput,
@@ -63,7 +69,7 @@ const Request = Schema.Struct({
 });
 const isRequest = Schema.is(Request);
 
-type PlanaEvent =
+export type PlanaEvent =
   | {
       readonly event: Interaction | "chat_started" | "chat_message_sent";
       readonly properties?: never;
@@ -104,38 +110,3 @@ export function projectEvent(
     }
   }
 }
-
-// Enforce the capture-time membership again on retries, even when two orgs share a policy ETag.
-export const sendBatch = Effect.fn("PlanaAnalytics.sendBatch")(function* (
-  client: HttpClient.HttpClient,
-  context: PlanaAnalyticsContext,
-  events: ReadonlyArray<BufferedAnalyticsEvent>,
-) {
-  const batch = events
-    .filter(
-      ({ plana }) =>
-        plana?.userId === context.userId &&
-        plana.organizationId === context.organizationId &&
-        plana.projectToken === context.projectToken,
-    )
-    .map((event) => ({
-      uuid: event.uuid,
-      event: event.event,
-      timestamp: event.capturedAt,
-      distinct_id: context.userId,
-      properties: {
-        ...event.properties,
-        organization_id: context.organizationId,
-        source: "plana_t3",
-        $process_person_profile: false,
-        $geoip_disable: true,
-      },
-    }));
-  if (!batch.length) return;
-  yield* HttpClientRequest.post("https://eu.i.posthog.com/batch/").pipe(
-    HttpClientRequest.bodyJson({ api_key: context.projectToken, batch }),
-    Effect.flatMap(client.execute),
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-  );
-});

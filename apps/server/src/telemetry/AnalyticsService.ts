@@ -24,17 +24,26 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
+import * as EventSink from "./EventSink.ts";
 import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
-export interface BufferedAnalyticsEvent {
-  readonly plana?: PlanaAnalyticsContext;
+type PendingEvent =
+  | (PlanaAnalytics.PlanaEvent & {
+      readonly plana: PlanaAnalyticsContext;
+      readonly anonymous?: never;
+    })
+  | {
+      readonly plana?: never;
+      readonly event: string;
+      readonly properties?: Readonly<Record<string, unknown>>;
+      /** Sent under its own id, without the install id, so it links to nothing else. */
+      readonly anonymous?: true;
+    };
+
+type BufferedAnalyticsEvent = PendingEvent & {
   readonly uuid: string;
-  readonly event: string;
-  readonly properties?: Readonly<Record<string, unknown>>;
   readonly capturedAt: string;
-  /** Sent under its own id, without the install id, so it links to nothing else. */
-  readonly anonymous?: true;
-}
+};
 
 interface DeliveryState {
   readonly failedBatch: ReadonlyArray<BufferedAnalyticsEvent>;
@@ -182,6 +191,7 @@ export const make = Effect.gen(function* () {
     );
   });
   const httpClient = yield* HttpClient.HttpClient;
+  const sink = yield* EventSink.EventSink;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const { distinctId, installId } = yield* getTelemetryIdentity;
   const crypto = yield* SecureRandom.SecureRandom;
@@ -205,26 +215,10 @@ export const make = Effect.gen(function* () {
     Option.flatMapNullishOr(telemetryConfig.wslDistroName, wslDistroFamily),
   );
 
-  const enqueueBufferedEvent = (
-    uuid: string,
-    event: string,
-    properties: Readonly<Record<string, unknown>> | undefined,
-    anonymous: boolean,
-    plana?: PlanaAnalyticsContext,
-  ) =>
+  const enqueueBufferedEvent = (uuid: string, pending: PendingEvent) =>
     Effect.flatMap(DateTime.now, (now) =>
       Ref.modify(bufferRef, (current) => {
-        const appended = [
-          ...current,
-          {
-            uuid,
-            event,
-            ...(plana ? { plana } : {}),
-            ...(properties ? { properties } : {}),
-            capturedAt: DateTime.formatIso(now),
-            ...(anonymous ? { anonymous: true as const } : {}),
-          } satisfies BufferedAnalyticsEvent,
-        ];
+        const appended = [...current, { ...pending, uuid, capturedAt: DateTime.formatIso(now) }];
 
         const next =
           appended.length > telemetryConfig.maxBufferedEvents
@@ -249,9 +243,18 @@ export const make = Effect.gen(function* () {
     if (hosted) {
       const context = policy.analytics;
       if (!context) return;
-      return yield* PlanaAnalytics.sendBatch(httpClient, context, events).pipe(
-        Effect.timeout(SEND_TIMEOUT),
-      );
+      // Recheck identity and destination on every retry, even when two orgs share a policy ETag.
+      const current = events.flatMap((event) => {
+        if (!event.plana) return [];
+        const { plana, ...captured } = event;
+        return plana.userId === context.userId &&
+          plana.organizationId === context.organizationId &&
+          plana.projectToken === context.projectToken
+          ? [captured]
+          : [];
+      });
+      if (current.length === 0) return;
+      return yield* sink.send(context, current).pipe(Effect.timeout(SEND_TIMEOUT));
     }
 
     const payload = {
@@ -377,28 +380,27 @@ export const make = Effect.gen(function* () {
     function* (event, properties, options) {
       if (!(yield* telemetryEnabled) || !distinctId) return false;
 
-      const context = hosted ? policy.analytics : undefined;
+      let pending: PendingEvent;
       if (hosted) {
+        const context = policy.analytics;
         if (!context || options?.anonymous) return false;
         const projected = PlanaAnalytics.projectEvent(event, properties);
         if (!projected) return false;
-        event = projected.event;
-        properties = projected.properties;
-      } else if (event.startsWith("plana.")) {
-        return false;
+        pending = { ...projected, plana: context };
+      } else {
+        if (event.startsWith("plana.")) return false;
+        pending = {
+          event,
+          ...(properties ? { properties } : {}),
+          ...(options?.anonymous ? { anonymous: true } : {}),
+        };
       }
 
       // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
       const uuid = yield* Effect.exit(crypto.uuidV7());
       if (Exit.isFailure(uuid)) return false;
 
-      const enqueueResult = yield* enqueueBufferedEvent(
-        uuid.value,
-        event,
-        properties,
-        options?.anonymous === true,
-        context,
-      );
+      const enqueueResult = yield* enqueueBufferedEvent(uuid.value, pending);
       if (enqueueResult.dropped) {
         yield* Effect.logDebug("analytics buffer full; dropping oldest event", {
           size: enqueueResult.size,

@@ -26,6 +26,10 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
+import * as EventSink from "./EventSink.ts";
+import * as PlanaAnalytics from "./PlanaAnalytics.ts";
+
+const analyticsLayer = AnalyticsService.layer.pipe(Layer.provide(EventSink.layerPostHog));
 
 interface RecordedBatchRequest {
   readonly path: string;
@@ -107,7 +111,7 @@ const analyticsLayerWith = (
     T3CODE_TELEMETRY_ENABLED: true,
   },
 ) =>
-  AnalyticsService.layer.pipe(
+  analyticsLayer.pipe(
     Layer.provideMerge(
       ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-retry-" }),
     ),
@@ -213,7 +217,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         }
         return respondWithStatus(200)(request);
       });
-      const runtime = AnalyticsService.layer.pipe(
+      const runtime = analyticsLayer.pipe(
         Layer.provideMerge(policyLayer),
         Layer.provide(
           ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "plana-analytics-" }),
@@ -227,12 +231,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       yield* Effect.gen(function* () {
         const analytics = yield* AnalyticsService.AnalyticsService;
         const policy = yield* ManagedPolicy.ManagedPolicy;
+        const ready = yield* PlanaAnalytics.makeWorkspaceReady(analytics);
+        yield* ready;
         assert.isFalse(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify({ ...binding, organizationId: "3".repeat(64) });
         yield* policy.reload;
         assert.isTrue(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify(binding);
         yield* policy.reload;
+        yield* Effect.all([ready, ready], { concurrency: "unbounded" });
         assert.isFalse(
           yield* analytics.record("agent.feedback", { text: "private" }, { anonymous: true }),
         );
@@ -255,6 +262,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       expect(sent[0]?.body).toMatchObject({
         api_key: projectToken,
         batch: [
+          { event: "workspace_ready", distinct_id: userId },
           {
             event: "chat_reply_completed",
             distinct_id: userId,
@@ -383,7 +391,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         prefix: "t3-telemetry-base-",
       });
 
-      const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
+      const layerTelemetry = analyticsLayer.pipe(Layer.provideMerge(layerServerConfig));
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromUnknown({
           T3CODE_TELEMETRY_ENABLED: true,
@@ -490,7 +498,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-telemetry-disabled-",
       });
-      const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
+      const layerTelemetry = analyticsLayer.pipe(Layer.provideMerge(layerServerConfig));
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromUnknown({
           T3CODE_TELEMETRY_ENABLED: false,

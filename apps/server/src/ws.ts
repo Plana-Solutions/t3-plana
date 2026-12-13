@@ -2032,10 +2032,7 @@ export const layerWsRpc = (
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const analytics = yield* AnalyticsService.AnalyticsService;
-      // Catalog refreshes after edits and reconnects. Count readiness once per authenticated socket.
-      const workspaceReady = yield* Effect.cached(
-        PlanaAnalytics.recordInteraction(analytics, "workspace_ready"),
-      );
+      const workspaceReady = yield* PlanaAnalytics.makeWorkspaceReady(analytics);
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);

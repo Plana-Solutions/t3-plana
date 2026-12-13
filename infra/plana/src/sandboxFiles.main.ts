@@ -76,7 +76,10 @@ const program = Effect.gen(function* () {
     yield* mount({ ...options, path: target, cacheDir });
     // rclone buffers random-access writes for five seconds after close.
     yield* Effect.addFinalizer(() => Effect.sleep("7 seconds"));
-    yield* publishOutputs(path, target);
+    yield* publishOutputs(path, target).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, paths),
+    );
     return path;
   });
   yield* runSandboxFiles(

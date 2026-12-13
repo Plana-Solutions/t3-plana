@@ -315,7 +315,7 @@ overrides:
   alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz
   '@alchemy.run/acme': file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz
   '@alchemy.run/axiom': file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz
-  '@alchemy.run/cloudflare': file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
+  '@alchemy.run/cloudflare': file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz
   '@alchemy.run/cloudflare-runtime': file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz
   '@alchemy.run/daytona': file:packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz
   '@alchemy.run/docker': file:packages/sandbox-core/deps/alchemy-docker-9d6ed7b.tgz
@@ -1667,8 +1667,8 @@ importers:
   infra/executor:
     dependencies:
       '@alchemy.run/cloudflare':
-        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
-        version: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(4cbd07c0e62e62a5ec2c5c44ba0be213)
+        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz
+        version: file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz(4cbd07c0e62e62a5ec2c5c44ba0be213)
       '@alchemy.run/hetzner':
         specifier: 'catalog:'
         version: 2.0.0-beta.88(patch_hash=f577a0fd6090f24e264745b5e1766e07d9c28c358f48fc9971f83a915543a571)(27d4e7acf85007eddc65124793ae9e34)
@@ -1699,10 +1699,10 @@ importers:
         version: file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/better-auth':
         specifier: 'catalog:'
-        version: 2.0.0-beta.88(bfb21a65aeb60f811e57fd57c73601c4)
+        version: 2.0.0-beta.88(c33cfedaf3ad9a9126ac962a1699e7c0)
       '@alchemy.run/cloudflare':
-        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
-        version: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
+        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz
+        version: file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz(b1569664de2c5a95bc32aca28831a969)
       '@alchemy.run/daytona':
         specifier: file:../../packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz
         version: file:packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz(27d4e7acf85007eddc65124793ae9e34)
@@ -1759,11 +1759,11 @@ importers:
         specifier: file:../../packages/sandbox-core/deps/alchemy-axiom-f505005.tgz
         version: file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/cloudflare':
-        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
-        version: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
+        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz
+        version: file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz(b1569664de2c5a95bc32aca28831a969)
       '@alchemy.run/drizzle':
         specifier: file:../../packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz
-        version: file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz(0d9dc3ae964c637f1b0cdf4b4adc2ef5)
+        version: file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz(f084c4a9f047c0180f514ada2c91fc3a)
       '@alchemy.run/infisical':
         specifier: file:../../packages/sandbox-core/deps/alchemy-infisical-f505005.tgz
         version: file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -1841,8 +1841,8 @@ importers:
         specifier: file:../../packages/sandbox-core/deps/alchemy-axiom-f505005.tgz
         version: file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/cloudflare':
-        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz
-        version: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
+        specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz
+        version: file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz(b1569664de2c5a95bc32aca28831a969)
       alchemy:
         specifier: file:../../packages/sandbox-core/deps/alchemy-9d6ed7b.tgz
         version: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
@@ -3188,8 +3188,8 @@ packages:
       rolldown:
         optional: true
 
-  '@alchemy.run/cloudflare@file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz':
-    resolution: {integrity: sha512-4sdQUCxbuNmZxvhsTLdH9m57bzyfIFt2ScB1KlECN4QIP4C9FQoRj/qUo/AOqGfTu1U4Y4/LLjh2K2g0n7iJiA==, tarball: file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz}
+  '@alchemy.run/cloudflare@file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz':
+    resolution: {integrity: sha512-70DHD+UsB6KaUOZus7qigxtIRbqwZnwit+LVeRw7jGOHWHYvdqyBP858WDa2a5dxjTf5WWrEIILjXvtKLe7lCw==, tarball: file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz}
     version: 2.0.0-beta.88
     peerDependencies:
       '@alchemy.run/frontend-frameworks': 2.0.0-beta.88
@@ -15844,7 +15844,7 @@ snapshots:
       alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@alchemy.run/better-auth@2.0.0-beta.88(bfb21a65aeb60f811e57fd57c73601c4)':
+  '@alchemy.run/better-auth@2.0.0-beta.88(c33cfedaf3ad9a9126ac962a1699e7c0)':
     dependencies:
       '@alchemy.run/sql': file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz(4a2c09f81466252e4f363b4a71ea2fd2)
       '@distilled.cloud/aws': file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -15852,7 +15852,7 @@ snapshots:
       better-auth: 1.7.27(drizzle-kit@1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df)))(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df))(pg@8.23.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@5.1.1)
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
     optionalDependencies:
-      '@alchemy.run/cloudflare': file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
+      '@alchemy.run/cloudflare': file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz(b1569664de2c5a95bc32aca28831a969)
       '@better-auth/drizzle-adapter': 1.7.27(@better-auth/core@1.7.27(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.17)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df))
       '@cloudflare/workers-types': 5.20261117.1
       drizzle-orm: 1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df)
@@ -15909,7 +15909,7 @@ snapshots:
       - vue-tsc
       - yaml
 
-  '@alchemy.run/cloudflare@file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(4cbd07c0e62e62a5ec2c5c44ba0be213)':
+  '@alchemy.run/cloudflare@file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz(4cbd07c0e62e62a5ec2c5c44ba0be213)':
     dependencies:
       '@alchemy.run/acme': file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/cloudflare-runtime': file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz(@distilled.cloud/cloudflare@file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(rolldown@1.2.16)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)
@@ -15963,7 +15963,7 @@ snapshots:
       - vue-tsc
       - yaml
 
-  '@alchemy.run/cloudflare@file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)':
+  '@alchemy.run/cloudflare@file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz(b1569664de2c5a95bc32aca28831a969)':
     dependencies:
       '@alchemy.run/acme': file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/cloudflare-runtime': file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz(@distilled.cloud/cloudflare@file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(rolldown@1.2.16)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)
@@ -16039,7 +16039,7 @@ snapshots:
     optionalDependencies:
       '@effect/platform-bun': 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6)
 
-  '@alchemy.run/drizzle@file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz(0d9dc3ae964c637f1b0cdf4b4adc2ef5)':
+  '@alchemy.run/drizzle@file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz(f084c4a9f047c0180f514ada2c91fc3a)':
     dependencies:
       '@alchemy.run/sql': file:packages/sandbox-core/deps/alchemy-sql-9d6ed7b.tgz(4a2c09f81466252e4f363b4a71ea2fd2)
       '@effect/sql-d1': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -16048,7 +16048,7 @@ snapshots:
       drizzle-orm: 1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df)
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
     optionalDependencies:
-      '@alchemy.run/cloudflare': file:packages/sandbox-core/deps/alchemy-cloudflare-9d6ed7b.tgz(b1569664de2c5a95bc32aca28831a969)
+      '@alchemy.run/cloudflare': file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz(b1569664de2c5a95bc32aca28831a969)
       '@effect/sql-pg': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       drizzle-kit: 1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(4e5a71e8d3e887b744cf26da4e4974df))
     transitivePeerDependencies:

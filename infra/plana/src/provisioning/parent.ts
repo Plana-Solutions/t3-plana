@@ -7,8 +7,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schema from "effect/Schema";
 
 import { sign } from "@distilled.cloud/aws4signer";
-import * as Clock from "effect/Clock";
-import { mintR2PrefixCredentials } from "../sandboxBackup.ts";
+import { R2 } from "@alchemy.run/cloudflare";
 import { companyFileId, projectFilesPrefix, projectOutputsPrefix } from "../projectFiles.ts";
 import { projectId, type Runtime } from "./model.ts";
 
@@ -77,22 +76,20 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
   ) {
     const prefix = projectFilesPrefix(parent.orgId);
     if (!key.startsWith(prefix)) return 403;
-    const grant = yield* mintR2PrefixCredentials(
-      parent,
+    const grant = yield* R2.signTempCredentials(parent, {
       prefix,
-      "object-read-write",
-      yield* Clock.currentTimeMillis,
-    );
+      permission: "object-read-write",
+    });
     const path = key.split("/").map(encodeURIComponent).join("/");
     const signed = yield* sign({
       method: "PUT",
-      url: `${grant.Endpoint}/${grant.Bucket}/${path}`,
+      url: `${grant.endpoint}/${grant.bucketName}/${path}`,
       headers: { "if-none-match": "*", "content-type": contentType },
       service: "s3",
       region: "auto",
-      accessKeyId: grant.AccessKeyId,
-      secretAccessKey: Redacted.make(grant.SecretAccessKey),
-      sessionToken: Redacted.make(grant.Token),
+      accessKeyId: grant.accessKeyId,
+      secretAccessKey: grant.secretAccessKey,
+      sessionToken: grant.sessionToken,
     });
     // Keep the incoming fixed-length stream intact. Buffering a whole folder can exhaust the isolate.
     const response = yield* HttpClientRequest.put(signed.url, {
@@ -118,25 +115,24 @@ export const checkParent = Effect.fn("Provisioning.checkParent")(
   ) {
     const parent = yield* readParent(runtime, token);
     if (!parent) return false;
-    const grant = yield* mintR2PrefixCredentials(
-      parent,
-      projectOutputsPrefix(runtime.orgId),
-      "object-read-write",
-      yield* Clock.currentTimeMillis,
-    );
-    const url = new URL(grant.Endpoint + "/" + grant.Bucket);
+    const prefix = projectOutputsPrefix(runtime.orgId);
+    const grant = yield* R2.signTempCredentials(parent, {
+      prefix,
+      permission: "object-read-write",
+    });
+    const url = new URL(grant.endpoint + "/" + grant.bucketName);
     url.search = new URLSearchParams({
       "list-type": "2",
-      prefix: grant.Prefix,
+      prefix,
       "max-keys": "1",
     }).toString();
     const signed = yield* sign({
       url: url.href,
       service: "s3",
       region: "auto",
-      accessKeyId: grant.AccessKeyId,
-      secretAccessKey: Redacted.make(grant.SecretAccessKey),
-      sessionToken: Redacted.make(grant.Token),
+      accessKeyId: grant.accessKeyId,
+      secretAccessKey: grant.secretAccessKey,
+      sessionToken: grant.sessionToken,
     });
     const res = yield* HttpClientRequest.get(signed.url).pipe(
       HttpClientRequest.setHeaders(signed.headers),

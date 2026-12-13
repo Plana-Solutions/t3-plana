@@ -1,11 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { EnvironmentId } from "@t3tools/contracts";
-import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Base64 from "effect/encoding/Base64";
-import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -16,11 +12,9 @@ export const PlanaSandboxBackups = Cloudflare.R2.Bucket("PlanaSandboxBackups", {
   jurisdiction: "eu",
 }).pipe(RemovalPolicy.retain());
 
-const CREDENTIALS_TTL_SECONDS = 3600;
 const TOKEN_DOMAIN = "sandbox-backup-v1:";
 const encoder = new TextEncoder();
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const importHmacKey = (secret: string | Uint8Array, usage: KeyUsage) =>
   Effect.promise(() =>
@@ -87,38 +81,4 @@ export const verifySandboxBackupToken = Effect.fn("SandboxBackup.verifyToken")(f
     (yield* hmacVerify(secret, tag.success, `${TOKEN_DOMAIN}${envId.value}`)) ||
     (yield* hmacVerify(secret, tag.success, envId.value));
   return valid ? envId.value : undefined;
-});
-
-/** R2 temporary credentials signed locally with the parent key, limited to `prefix`. */
-export const mintR2PrefixCredentials = Effect.fn("SandboxBackup.mintPrefixCredentials")(function* (
-  parent: Cloudflare.R2.S3CredentialsValue,
-  prefix: string,
-  scope: "object-read-only" | "object-read-write",
-  now: number,
-): Effect.fn.Return<SandboxBackupCredentials> {
-  const host = new URL(parent.endpoint).hostname;
-  const iat = Math.floor(now / 1000);
-  const exp = iat + CREDENTIALS_TTL_SECONDS;
-  const claims = {
-    bucket: parent.bucketName,
-    scope,
-    paths: { prefixPaths: [prefix], objectPaths: [] },
-    sub: host.split(".")[0],
-    iss: parent.accessKeyId,
-    aud: host,
-    iat,
-    exp,
-  };
-  const unsigned = `${Base64Url.encode(encodeJson({ alg: "HS256", typ: "JWT" }))}.${Base64Url.encode(encodeJson(claims))}`;
-  const jwt = `${unsigned}.${Base64Url.encode(yield* hmacSign(parent.secretAccessKey, unsigned))}`;
-  const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", encoder.encode(jwt)));
-  return {
-    AccessKeyId: parent.accessKeyId,
-    SecretAccessKey: Hex.encode(new Uint8Array(digest)),
-    Token: Base64.encode(`jwt/${jwt}`),
-    Expiration: DateTime.formatIso(DateTime.makeUnsafe(exp * 1000)),
-    Bucket: parent.bucketName,
-    Endpoint: parent.endpoint,
-    Prefix: prefix,
-  };
 });

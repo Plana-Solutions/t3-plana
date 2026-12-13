@@ -237,7 +237,6 @@ describe("McpAppEvents", () => {
         }> = [];
         let capturedSecret = "";
 
-        const nowMs = yield* Clock.currentTimeMillis;
         const http = makeFakeHttpClient(({ headers, body }) => {
           rpcCalls.push({
             method: body.method,
@@ -253,7 +252,6 @@ describe("McpAppEvents", () => {
                 id: body.id,
                 result: {
                   subscriptionId: "sub_123",
-                  refreshBefore: nowMs + 3_600_000,
                 },
               },
             };
@@ -354,11 +352,17 @@ describe("McpAppEvents", () => {
         assert.deepEqual(eventResult, { status: 200, body: { ok: true } });
         assert.deepEqual(fakePages.notified, [{ app: "linear" }]);
 
+        yield* TestClock.adjust(Duration.minutes(15));
+        assert.deepEqual(
+          rpcCalls.map((call) => call.method),
+          ["events/subscribe", "events/unsubscribe", "events/subscribe"],
+        );
+
         // Scope close sends events/unsubscribe cleanly.
         yield* Scope.close(serviceScope, Exit.void);
-        assert.equal(rpcCalls.length, 2);
-        assert.equal(rpcCalls[1]?.method, "events/unsubscribe");
-        assert.equal(rpcCalls[1]?.params.subscriptionId, "sub_123");
+        assert.equal(rpcCalls.length, 4);
+        assert.equal(rpcCalls[3]?.method, "events/unsubscribe");
+        assert.equal(rpcCalls[3]?.params.subscriptionId, "sub_123");
       }),
   );
 

@@ -30,7 +30,7 @@
     },
     {
       "name": "Stop Executor",
-      "command": "vp run executor:seed --stop",
+      "command": "vp run executor:seed --settle",
       "icon": "configure",
       "runOnSettle": true
     }

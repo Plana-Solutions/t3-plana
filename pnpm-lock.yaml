@@ -311,6 +311,7 @@ catalogs:
       version: 11.0.5
 
 overrides:
+  blume@2.2.7>@astrojs/mdx: 8.1.6
   alchemy: file:packages/sandbox-core/deps/alchemy-f505005.tgz
   '@alchemy.run/acme': file:packages/sandbox-core/deps/alchemy-acme-f505005.tgz
   '@alchemy.run/axiom': file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz
@@ -1321,6 +1322,9 @@ importers:
       effect-codex-app-server:
         specifier: workspace:*
         version: link:../../packages/effect-codex-app-server
+      executor:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.83
       graphql:
         specifier: 16.14.1
         version: 16.14.1

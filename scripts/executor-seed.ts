@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { McpAppPagesSettings, McpServers } from "@t3tools/contracts";
+import { readMcpServerSnippets } from "@t3tools/shared/agentTools";
 import * as Net from "@t3tools/shared/Net";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Config from "effect/Config";
@@ -70,7 +71,8 @@ const DevSettings = Schema.StructWithRest(
 const decodeCliFailure = Schema.decodeOption(Schema.fromJsonString(CliFailure));
 const encodeSeedState = Schema.encodeEffect(Schema.fromJsonString(SeedState));
 const encodeLocalExecutor = Schema.encodeEffect(Schema.fromJsonString(LocalExecutor));
-const decodeDevSettings = Schema.decodeEffect(fromLenientJson(DevSettings));
+const decodeDevSettings = Schema.decodeEffect(fromLenientJson(Schema.Unknown));
+const parseDevSettings = Schema.decodeUnknownEffect(DevSettings);
 const encodeDevSettings = Schema.encodeEffect(Schema.fromJsonString(DevSettings));
 
 export class ExecutorCommandError extends Schema.TaggedError<ExecutorCommandError>()(
@@ -240,6 +242,8 @@ const writeWorktreeDevSettings = Effect.fn("executor-seed.writeWorktreeDevSettin
   const file = path.join(dir, "settings.json");
   const settings = (yield* fs.exists(file))
     ? yield* decodeDevSettings(yield* fs.readFileString(file)).pipe(
+        Effect.map(readMcpServerSnippets),
+        Effect.flatMap(parseDevSettings),
         Effect.mapError(
           () =>
             new ExecutorCommandError({
@@ -399,17 +403,34 @@ const command = Command.make(
       Flag.withDescription("Source organization. Required with EXECUTOR_ACCESS_TOKEN."),
       Flag.optional,
     ),
+    settle: Flag.Boolean("settle").pipe(Flag.withDefault(false)),
     stop: Flag.Boolean("stop").pipe(
       Flag.withDescription("Stop this worktree's Executor instead of seeding it."),
       Flag.withDefault(false),
     ),
   },
-  ({ slugs, sourceHost, organization, stop }) =>
+  ({ slugs, sourceHost, organization, stop, settle }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const root = path.dirname(import.meta.dirname);
       const dataDir = path.join(root, ".local", "executor");
-      if (stop) {
+      const fs = yield* FileSystem.FileSystem;
+      const resume = path.join(dataDir, "resume-url");
+      if (stop || settle) {
+        if (settle) {
+          const registration = yield* readJsonFile(
+            ServerRegistration,
+            path.join(dataDir, "server.json"),
+          );
+          if (Option.isSome(registration)) {
+            const temp = yield* fs.makeTempFileScoped({ directory: dataDir });
+            yield* fs.chmod(temp, 0o600);
+            yield* fs.writeFileString(temp, registration.value.url);
+            yield* fs.rename(temp, resume);
+          }
+        } else {
+          yield* fs.remove(resume, { force: true });
+        }
         yield* executor(["service", "stop"], localServiceEnv(dataDir));
         yield* Console.error("Stopped this worktree's Executor.");
         return;
@@ -428,7 +449,6 @@ const command = Command.make(
               .split(",")
               .map((slug) => slug.trim())
               .filter(Boolean);
-      const fs = yield* FileSystem.FileSystem;
       const alreadyRegistered = yield* fs.exists(path.join(dataDir, "server.json"));
       const seeded = yield* seedExecutor({
         sourceHost: resolvedHost,

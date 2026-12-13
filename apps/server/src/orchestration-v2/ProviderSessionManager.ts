@@ -3,9 +3,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-  isManagedSettingPath,
   isOrchestrationV2WorkActive,
-  McpServerName,
   ModelSelection,
   type OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
@@ -66,7 +64,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
-import { isProcessAlive } from "../serverRuntimeState.ts";
+import { worktreeExecutor } from "../mcp/worktreeExecutor.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -481,16 +479,6 @@ function providerThreadLoadKey(input: {
   });
 }
 
-const decodeLocalExecutorServer = Schema.decodeOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      url: Schema.String.check(Schema.isPattern(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/)),
-      password: Schema.NonEmptyString,
-      pid: Schema.Int,
-    }),
-  ),
-);
-
 export const layerWithOptions = (
   options: ProviderSessionManagerV2LayerOptions = {},
 ): Layer.Layer<
@@ -590,50 +578,32 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             const thread = yield* projectionStore.getThread(threadId);
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
+            const enabled =
+              thread.toolOverrides?.mcpServers?.executor ??
+              effective.mcpServers.executor?.enabled ??
+              true;
+            const local = enabled
+              ? yield* worktreeExecutor(
+                  fileSystem,
+                  thread.worktreePath,
+                  serverSettings.value.managedPolicy,
+                  true,
+                )
+              : undefined;
+            const resolved = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+            // Generated loopback credentials are literal, even if they contain shell syntax.
             const expanded = yield* withEnvironmentReferences(
               threadId,
-              resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+              local === undefined
+                ? resolved
+                : agentTools(
+                    resolved.servers.filter((server) => server.name !== "executor"),
+                    resolved.disabledSkills,
+                  ),
             );
-            let tools = expanded;
-            if (
-              thread.worktreePath &&
-              (thread.toolOverrides?.mcpServers?.executor ??
-                effective.mcpServers.executor?.enabled ??
-                true) &&
-              !isManagedSettingPath(serverSettings.value.managedPolicy, "mcpServers.executor")
-            ) {
-              const file = `${thread.worktreePath}/.local/executor/server.json`;
-              // Executor writes a private registration. A file checked into a repository must not register an MCP server.
-              const local = yield* fileSystem.stat(file).pipe(
-                Effect.filterOrFail((info) => info.type === "File" && (info.mode & 0o077) === 0),
-                Effect.andThen(fileSystem.readFileString(file)),
-                Effect.map(decodeLocalExecutorServer),
-                Effect.orElseSucceed(() => Option.none()),
-              );
-              if (
-                Option.isSome(local) &&
-                isProcessAlive(local.value.pid) &&
-                URL.canParse(local.value.url)
-              ) {
-                const { url, password } = local.value;
-                tools = agentTools(
-                  [
-                    ...expanded.servers.filter((server) => server.name !== "executor"),
-                    {
-                      name: McpServerName.make("executor"),
-                      transport: {
-                        type: "http",
-                        url: `${url}/mcp`,
-                        headers: [
-                          { name: "Authorization", value: `Bearer ${password}`, sensitive: true },
-                        ],
-                      },
-                    },
-                  ],
-                  expanded.disabledSkills,
-                );
-              }
-            }
+            const tools = local
+              ? agentTools([...expanded.servers, local], expanded.disabledSkills)
+              : expanded;
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,

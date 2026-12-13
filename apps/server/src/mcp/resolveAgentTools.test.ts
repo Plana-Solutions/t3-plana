@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
+  McpServerName,
   ProviderInstanceId,
   type ServerProvider,
   type ServerSettings,
@@ -45,6 +46,32 @@ const settings = {
 } satisfies ServerSettings;
 
 describe("listAgentTools", () => {
+  it("shows a local-only Executor with the thread switch and no credentials", () => {
+    const listed = listAgentTools({
+      settings: DEFAULT_SERVER_SETTINGS,
+      projectId,
+      overrides: { mcpServers: { executor: false } },
+      providers: [],
+      localExecutor: {
+        name: McpServerName.make("executor"),
+        transport: {
+          type: "http",
+          url: "http://127.0.0.1:41234/mcp",
+          headers: [{ name: "Authorization", value: "Bearer private", sensitive: true }],
+        },
+      },
+    });
+    expect(listed.mcpServers).toEqual([
+      {
+        name: "executor",
+        summary: "http://127.0.0.1:41234/mcp",
+        definedBy: "project",
+        settingsEnabled: true,
+        enabled: false,
+      },
+    ]);
+  });
+
   it("shows the thread's switches next to what settings give", () => {
     const overrides = { mcpServers: { github: true, docs: false }, skills: { "grill-me": true } };
     const listed = listAgentTools({

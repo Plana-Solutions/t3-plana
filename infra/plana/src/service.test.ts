@@ -396,6 +396,22 @@ it.effect(
       });
       assert.equal(unmanageableServerSetting.status, 400);
 
+      const unsupportedPin = yield* runRequest({
+        method: "PUT",
+        url: "/v1/orgs/acme/policy",
+        headers: { authorization: "Bearer acme-admin-jwt" },
+        body: {
+          schemaVersion: 1,
+          organization: "Acme",
+          limits: {
+            providers: {
+              instances: { claudeAgent: { locked: true, authMethod: "agent-platform" } },
+            },
+          },
+        },
+      });
+      assert.equal(unsupportedPin.status, 400);
+
       // Sandboxes reject a policy holding a credential, so the service must too.
       const credentialSetting = yield* runRequest({
         method: "PUT",

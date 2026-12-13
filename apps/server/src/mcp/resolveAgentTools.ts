@@ -57,6 +57,7 @@ const byName = (left: { readonly name: string }, right: { readonly name: string 
  * since T3 can only add "off" rules.
  */
 export function listAgentTools(input: {
+  readonly localExecutor?: ResolvedMcpServer | null | undefined;
   readonly settings: ServerSettings;
   readonly projectId: ProjectId | null;
   readonly overrides: ThreadToolOverrides | undefined;
@@ -64,7 +65,19 @@ export function listAgentTools(input: {
   /** The folder the thread's agents work in; its scanned skills replace the machine's, as in the composer. */
   readonly cwd?: string | undefined;
 }): AgentToolsList {
-  const project = resolveProjectSettings(input.settings, input.projectId).settings;
+  const base = resolveProjectSettings(input.settings, input.projectId).settings;
+  const project = input.localExecutor
+    ? {
+        ...base,
+        mcpServers: {
+          ...base.mcpServers,
+          executor: {
+            enabled: base.mcpServers.executor?.enabled ?? true,
+            transport: input.localExecutor.transport,
+          },
+        },
+      }
+    : base;
   const effective = applyThreadToolOverrides(project, input.overrides);
   const projectEntries =
     input.projectId === null
@@ -76,7 +89,11 @@ export function listAgentTools(input: {
       return {
         name,
         summary: mcpServerTransportSummary(server.transport),
-        definedBy: own && projectEntries[name]!.transport !== undefined ? "project" : "settings",
+        definedBy:
+          (name === "executor" && input.localExecutor) ||
+          (own && projectEntries[name]!.transport !== undefined)
+            ? "project"
+            : "settings",
         settingsEnabled: server.enabled,
         enabled: effective.mcpServers[name]!.enabled,
       };

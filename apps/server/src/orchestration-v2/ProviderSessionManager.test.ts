@@ -2674,6 +2674,14 @@ it.effect(
         },
       ]);
 
+      const disabled = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        worktreePath: worktree,
+        toolOverrides: { mcpServers: { executor: false } },
+      });
+      assert.deepEqual(disabled?.tools?.servers ?? [], []);
+
       const locked = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: true,
         projectOverride: true,

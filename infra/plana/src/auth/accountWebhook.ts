@@ -14,6 +14,10 @@ import { hmacSign } from "../sandboxBackup.ts";
 
 export const AccountEvent = Schema.Union([
   Schema.Struct({
+    type: Schema.Literal("sandbox.wake"),
+    data: Schema.Struct({ id: Schema.NonEmptyString }),
+  }),
+  Schema.Struct({
     type: Schema.Literal("user.created"),
     data: Schema.Struct({ id: Schema.String, orgId: Schema.String }),
   }),
@@ -72,6 +76,7 @@ export const makeAccountWebhookSender = ({
       const timestamp = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
       const body = yield* encodeAccountEvent(event);
       const signature = yield* signAccountWebhook({ secret, id, timestamp, body });
+      const wake = event.type === "sandbox.wake";
       yield* HttpClientRequest.post(url).pipe(
         HttpClientRequest.setHeaders({
           "webhook-id": id,
@@ -80,8 +85,15 @@ export const makeAccountWebhookSender = ({
         }),
         HttpClientRequest.bodyText(body, "application/json"),
         HttpClient.execute,
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(
+          wake
+            ? HttpClientResponse.filterStatus((status) => status === 200 || status === 202)
+            : HttpClientResponse.filterStatusOk,
+        ),
         Effect.timeout(Duration.seconds(10)),
+        // Each 202 follows a bounded wait on the same relay wake. Never replay a guest upload.
+        Effect.repeat({ while: (response) => wake && response.status === 202 }),
+        Effect.timeout(Duration.seconds(45)),
       );
     },
     (effect, event) =>

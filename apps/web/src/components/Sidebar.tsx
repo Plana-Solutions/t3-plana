@@ -273,7 +273,12 @@ import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { PlanaDrafts, PlanaProjectSidebar, usePlanaSidebar } from "../plana/PlanaProjectSidebar";
+import {
+  PlanaDrafts,
+  PlanaProjectSidebar,
+  PlanaSharedChats,
+  usePlanaSidebar,
+} from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -3585,6 +3590,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         {plana && !isSearchingThreads && draftIds.length > 0 ? (
           <PlanaDrafts {...draftBlockProps} />
         ) : null}
+        {plana === null && !isSearchingThreads ? <PlanaSharedChats /> : null}
         {plana === null ? (
           <McpAppPagesSidebarGroup
             onNavigate={() => {

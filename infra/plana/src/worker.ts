@@ -17,7 +17,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import { sharedChats } from "./sharedChats.ts";
 import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
-import { makeInfraEmailSender, makeLogEmailSender } from "./auth/email.ts";
+import { makeResendEmailSender, makeLogEmailSender } from "./auth/email.ts";
 import * as PlanaAuth from "./auth/planaAuth.ts";
 import { makePlanaTokenVerifier } from "./auth/planaToken.ts";
 import { PLANA_AUTH_RATE_LIMIT, guardAuthRateLimit } from "./auth/rateLimit.ts";
@@ -200,21 +200,45 @@ export const layer = PolicyApi.make(
     const orgPolicyObjects = yield* OrgPolicyObject.OrgPolicyObject;
     const configuredAuthBaseUrl = yield* nonEmptyStringConfig("PLANA_AUTH_BASE_URL");
     const configuredAuthAudience = yield* nonEmptyStringConfig("PLANA_AUTH_AUDIENCE");
-    const betterAuthApiKey = yield* nonEmptyRedactedConfig("BETTER_AUTH_API_KEY");
+    const resendKey = yield* nonEmptyRedactedConfig("RESEND_API_KEY");
+    const emailFrom = yield* nonEmptyStringConfig("AUTH_EMAIL_FROM");
+    const recipients = yield* nonEmptyStringConfig("AUTH_EMAIL_RECIPIENTS");
     if (isProd && Option.isNone(configuredAuthBaseUrl)) {
       return yield* Effect.die("PLANA_AUTH_BASE_URL is required and must be non-empty in prod");
     }
     if (isProd && Option.isNone(configuredAuthAudience)) {
       return yield* Effect.die("PLANA_AUTH_AUDIENCE is required and must be non-empty in prod");
     }
-    if (isProd && Option.isNone(betterAuthApiKey)) {
-      return yield* Effect.die("BETTER_AUTH_API_KEY is required and must be non-empty in prod");
-    }
-    // Emails link to `<baseURL>/set-password`, which only the dashboard host serves.
-    if (Option.isSome(betterAuthApiKey) && Option.isNone(configuredAuthBaseUrl)) {
-      return yield* Effect.die(
-        "PLANA_AUTH_BASE_URL must be set to the dashboard origin when BETTER_AUTH_API_KEY is configured",
+    const deliveryEnabled =
+      isProd || Option.isSome(resendKey) || Option.isSome(emailFrom) || Option.isSome(recipients);
+    let sendEmail = makeLogEmailSender();
+    if (deliveryEnabled) {
+      if (
+        Option.isNone(resendKey) ||
+        Option.isNone(emailFrom) ||
+        Option.isNone(configuredAuthBaseUrl)
+      ) {
+        return yield* Effect.die(
+          "Email delivery requires RESEND_API_KEY, AUTH_EMAIL_FROM and the dashboard origin in PLANA_AUTH_BASE_URL",
+        );
+      }
+      const allowed = new Set(
+        Option.getOrElse(recipients, () => "")
+          .toLowerCase()
+          .split(",")
+          .map((address) => address.trim())
+          .filter(Boolean),
       );
+      if (!isProd && !allowed.size) {
+        return yield* Effect.die(
+          "Set AUTH_EMAIL_RECIPIENTS to approved test addresses outside prod",
+        );
+      }
+      sendEmail = makeResendEmailSender({
+        apiKey: resendKey.value,
+        from: emailFrom.value,
+        ...(!isProd && { recipients: allowed }),
+      });
     }
     const authBaseUrl = Option.getOrElse(
       configuredAuthBaseUrl,
@@ -341,26 +365,22 @@ export const layer = PolicyApi.make(
       new Set(projectFilesConfig?.buckets.keys()),
     );
     const runSetup = Effect.runPromiseWith(yield* Effect.context<never>());
+    const sendAccountEvent = makeAccountWebhookSender({
+      relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
+      secret: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET")),
+    });
     const auth = yield* PlanaAuth.make({
       baseURL: authBaseUrl,
       setup: {
         stage,
-        email: Option.isSome(betterAuthApiKey),
+        email: deliveryEnabled,
         provisioning: (orgId, action) => runSetup(provisioning.command(orgId, action)),
         files: (orgId) => projectFilesConfig?.buckets.has(orgId) ?? false,
         executor: (orgId) => !!executorConnections && Object.hasOwn(executorConnections, orgId),
       },
       audience: authAudience,
-      sendEmail: Option.match(betterAuthApiKey, {
-        onSome: makeInfraEmailSender,
-        onNone: makeLogEmailSender,
-      }),
-      sendAccountEvent: makeAccountWebhookSender({
-        relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
-        secret: Option.getOrUndefined(
-          yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET"),
-        ),
-      }),
+      sendEmail,
+      sendAccountEvent,
       setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
@@ -484,6 +504,7 @@ export const layer = PolicyApi.make(
 
     const chats = Option.isSome(filesKey)
       ? sharedChats({
+          sendAccountEvent,
           auth,
           key: filesKey.value,
           db: yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb),

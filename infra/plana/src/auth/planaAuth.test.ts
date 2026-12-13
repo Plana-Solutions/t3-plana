@@ -154,9 +154,7 @@ const lastEmailTo = (to: string, template: PlanaEmail["template"]) => {
 
 /** The emailed link opens the web app's set-password page, never a `?token=` T3 reads as pairing. */
 const tokenFromEmailedLink = (email: PlanaEmail) => {
-  const link = new URL(
-    email.template === "invitation" ? email.variables.inviteLink : email.variables.resetLink,
-  );
+  const link = new URL(email.text.split("\n").find((line) => line.startsWith(AUTH_URL)) ?? "");
   assert.equal(link.origin + link.pathname, `${AUTH_URL}/set-password`);
   assert.isFalse(link.searchParams.has("token"));
   const token = link.searchParams.get("reset");
@@ -364,7 +362,13 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal(requested.status, 200);
       const reset = lastEmailTo("fia@forgetful.test", "reset-password");
       assert.equal(reset.subject, "Återställ ditt lösenord för Plana");
-      tokenFromEmailedLink(reset);
+      const newPassword = PASSWORD + "-new";
+      const changed = yield* callAuth(
+        "/api/plana-auth/reset-password",
+        postJson({ newPassword, token: tokenFromEmailedLink(reset) }, newClient()),
+      );
+      assert.equal(changed.status, 200);
+      assert.equal((yield* signIn(reset.to, newPassword)).status, 200);
     }),
   );
 
@@ -380,10 +384,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal(invited.status, 200);
       const member = yield* acceptInvitation("member@acme.test");
       const memberInvitation = lastEmailTo("member@acme.test", "invitation");
-      assert.equal(
-        memberInvitation.template === "invitation" && memberInvitation.variables.role,
-        "Medlem",
-      );
+      assert.include(memberInvitation.text, "Din roll är Medlem.");
 
       const ownerToken = yield* tokenFor(owner.cookie);
       const memberToken = yield* tokenFor(member.cookie);

@@ -214,6 +214,10 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `apps/server/src/background/KeepAwake.test.ts` ("uses relay keep-awake for provisioned sandboxes
   and OS inhibitor only for local hosts").
+- **Owner and member invitations and password resets open the Plana dashboard.** Better Auth
+  generates the token. The Resend message links to `/set-password?reset=…` so T3 cannot
+  consume the credential as a pairing token. `infra/plana/src/auth/planaAuth.test.ts`
+  exercises the links from the message text through password setup and sign-in.
 - **A new account's sandbox is made and linked per organization.** Where the relay runs sandboxes,
   the policy Worker's signed `user.created` event (`/v1/webhooks/plana`) queues an ensure when an
   invite adds someone to an organization; on-demand ensure resolves `orgId` from the verified Plana

@@ -461,13 +461,13 @@ const AccountEvent = Schema.fromJsonString(
   Schema.Struct({ type: Schema.String, data: Schema.Unknown }),
 );
 const decodeAccountEvent = Schema.decodeUnknownEffect(AccountEvent);
-const DeletedUser = Schema.Struct({
+const AccountUser = Schema.Struct({
   id: Schema.String.check(Schema.isNonEmpty()),
   email: Schema.optional(Schema.String),
 });
-const decodeDeletedUser = Schema.decodeUnknownEffect(DeletedUser);
+const decodeAccountUser = Schema.decodeUnknownEffect(AccountUser);
 
-/** Account lifecycle events the Plana policy Worker sends when it creates or deletes a user. */
+/** Signed account events and linked sandbox wakes from the Plana policy Worker. */
 export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(function* (
   request: HttpServerRequest.HttpServerRequest,
 ) {
@@ -489,13 +489,24 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
     return HttpServerResponse.empty({ status: 400 });
   }
   yield* Effect.annotateCurrentSpan({ "relay.account_webhook.type": event.value.type });
+  if (event.value.type === "sandbox.wake") {
+    const owner = yield* decodeAccountUser(event.value.data).pipe(Effect.option);
+    if (owner._tag === "None") return HttpServerResponse.empty({ status: 400 });
+    // No orgId: a share may wake an existing link, never create one or change its organization.
+    const result = yield* SandboxEnsureQueue.ensureForAccount({ userId: owner.value.id }).pipe(
+      Effect.orElseSucceed(() => ({ status: "unavailable" as const })),
+    );
+    return HttpServerResponse.empty({
+      status: result.status === "ready" ? 200 : result.status === "starting" ? 202 : 503,
+    });
+  }
   if (event.value.type === "user.created") {
     return yield* SandboxEnsureQueue.handleUserCreated(event.value.data);
   }
   if (event.value.type !== "user.deleted") {
     return HttpServerResponse.empty({ status: 204 });
   }
-  const user = yield* decodeDeletedUser(event.value.data).pipe(Effect.option);
+  const user = yield* decodeAccountUser(event.value.data).pipe(Effect.option);
   if (user._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
@@ -515,17 +526,10 @@ export const layerApi = HttpApiBuilder.group(
   RelayApi,
   "accountWebhooks",
   Effect.fnUntraced(function* (handlers) {
-    const config = yield* RelayConfiguration.RelayConfiguration;
-    const accounts = yield* AccountDeletion;
-    const mac = yield* Mac.Mac;
-    const ensures = yield* SandboxEnsureQueue.SandboxEnsureQueue;
+    const services =
+      yield* Effect.context<Effect.Services<ReturnType<typeof handleAccountWebhook>>>();
     return handlers.handleRaw("plana", ({ request }) =>
-      handleAccountWebhook(request).pipe(
-        Effect.provideService(RelayConfiguration.RelayConfiguration, config),
-        Effect.provideService(AccountDeletion, accounts),
-        Effect.provideService(Mac.Mac, mac),
-        Effect.provideService(SandboxEnsureQueue.SandboxEnsureQueue, ensures),
-      ),
+      handleAccountWebhook(request).pipe(Effect.provide(services)),
     );
   }),
 );

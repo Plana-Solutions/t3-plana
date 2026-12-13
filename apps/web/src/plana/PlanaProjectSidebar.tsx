@@ -651,6 +651,10 @@ const sharedChats = Atom.family((user: string) =>
   ).pipe(Atom.refreshOnWindowFocus, Atom.withLabel("plana:shared-chats:" + user)),
 );
 
+export function PlanaSharedChats() {
+  return isPlanaAuthConfigured() ? <SharedChats /> : null;
+}
+
 function SharedChats() {
   const { userId } = usePlanaAuth();
   return userId ? <SharedChatRows userId={userId} /> : null;
@@ -857,7 +861,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
         </SidebarMenu>
       </SidebarGroup>
       <AppsSection target={target} onNavigate={props.onNavigate} />
-      {isPlanaAuthConfigured() ? <SharedChats /> : null}
+      <PlanaSharedChats />
       <LooseChats
         key={environmentId}
         environmentId={environmentId}
@@ -1232,7 +1236,7 @@ export function PlanaProjectSidebar(props: {
           onNavigate={onNavigate}
         />
       )}
-      {isPlanaAuthConfigured() ? <SharedChats /> : null}
+      <PlanaSharedChats />
       <LooseChats
         key={target.environmentId}
         environmentId={target.environmentId}

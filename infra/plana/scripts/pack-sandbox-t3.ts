@@ -12,7 +12,10 @@ import { isRuntimeExternalCliDependency } from "../../../scripts/lib/cli-externa
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
 const serverDir = NodePath.join(repoRoot, "apps/server");
-const tarball = NodePath.join(import.meta.dirname, "../sandbox-image/t3.tgz");
+const hostedDev = process.env.PLANA_HOSTED_DEV_PACKAGE === "1";
+const tarball = hostedDev
+  ? NodePath.join(repoRoot, ".local/hosted/t3.tgz")
+  : NodePath.join(import.meta.dirname, "../sandbox-image/t3.tgz");
 
 const serverManifest = JSON.parse(
   NodeFS.readFileSync(NodePath.join(serverDir, "package.json"), "utf8"),
@@ -21,13 +24,14 @@ const serverManifest = JSON.parse(
 // build hash stays put.
 const version = `${serverManifest.version}-plana`;
 
-NodeChildProcess.execFileSync("vp", ["pack"], {
-  cwd: NodePath.join(repoRoot, "infra/plana"),
-  stdio: "inherit",
-});
-
-NodeChildProcess.execFileSync("vp", ["run", "--filter", "t3", "build"], {
-  cwd: repoRoot,
+if (!hostedDev) {
+  NodeChildProcess.execFileSync("vp", ["pack"], {
+    cwd: NodePath.join(repoRoot, "infra/plana"),
+    stdio: "inherit",
+  });
+}
+NodeChildProcess.execFileSync("vp", hostedDev ? ["pack"] : ["run", "--filter", "t3", "build"], {
+  cwd: hostedDev ? serverDir : repoRoot,
   stdio: "inherit",
   env: { ...process.env, APP_VERSION: version },
 });
@@ -54,6 +58,23 @@ try {
     recursive: true,
     filter: (source) => source !== NodePath.join(distDir, "client") && !source.endsWith(".map"),
   });
+  const files = ["dist"];
+  if (hostedDev) {
+    const fixtures = "src/orchestration-v2/testkit/fixtures";
+    for (const relative of [
+      "scripts/dev-replay-agent.ts",
+      "scripts/dev-replay",
+      ...["todo_list", "tool_call_read_only_on_request", "acp_elicitation", "multi_turn"].map(
+        (name) => `${fixtures}/${name}/registry_transcript.ndjson`,
+      ),
+    ]) {
+      NodeFS.cpSync(NodePath.join(serverDir, relative), NodePath.join(stageDir, relative), {
+        recursive: true,
+      });
+      files.push(relative);
+    }
+    NodeFS.mkdirSync(NodePath.dirname(tarball), { recursive: true });
+  }
   NodeFS.writeFileSync(
     NodePath.join(stageDir, "package.json"),
     `${JSON.stringify(
@@ -62,7 +83,7 @@ try {
         version,
         type: "module",
         bin: { t3: "./dist/bin.mjs" },
-        files: ["dist"],
+        files,
         engines: serverManifest.engines,
         dependencies,
       },

@@ -117,6 +117,19 @@ export default defineConfig({
     cache: taskCacheConfig,
     tasks: {
       ...cachedTestTasks(process.env.T3_CACHED_TESTS),
+      "build:hosted-server": {
+        command: "PLANA_HOSTED_DEV_PACKAGE=1 node infra/plana/scripts/pack-sandbox-t3.ts",
+        cache: {
+          input: [
+            { auto: true },
+            "pnpm-lock.yaml",
+            "pnpm-workspace.yaml",
+            "!apps/server/dist/**",
+            "!.local/**",
+          ],
+          output: [".local/hosted/t3.tgz"],
+        },
+      },
     },
   },
   resolve: {

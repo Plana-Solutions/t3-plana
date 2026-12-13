@@ -46,7 +46,10 @@ const BACKUP_KEY = Redacted.make("backup-key");
 
 type GetOrCreateInput = Parameters<Daytona.CreateSandboxClient["getOrCreate"]>[1];
 
-const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
+const makeDaytona = (options?: {
+  readonly provisioning?: boolean;
+  readonly development?: boolean;
+}) => {
   const state = {
     status: "running",
     server: "serving" as "starting" | "serving" | "never",
@@ -69,6 +72,7 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
     searchCalls: 0,
     findFails: false,
     idleResets: 0,
+    renewals: [] as number[],
     bootStatusFile: undefined as string | undefined,
     readTextCalls: [] as Array<string>,
     backups: new Set([`${ENVIRONMENT_ID}/db`, `${ENVIRONMENT_ID}/secrets/key`, "env-other/db"]),
@@ -99,6 +103,8 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
         state.status = "stopped";
         return { id: "sbx_acme_1", status: "stopping" };
       }),
+    updateSandboxLifecyclePolicy: ({ timeout_seconds }: { timeout_seconds: number }) =>
+      Effect.sync(() => state.renewals.push(timeout_seconds)),
     resetSandboxIdleTimer: () => Effect.sync(() => void (state.idleResets += 1)),
     files: {
       readText: (path: string) =>
@@ -205,6 +211,7 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
       ? {}
       : {
           provisioning: {
+            development: options?.development === true,
             relayUrl: "https://relay.example.com",
             env: { T3CODE_RELAY_POLICY: "1" },
             backup: {
@@ -221,6 +228,32 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
 };
 
 describe("daytonaWake", () => {
+  it.effect("recreates an expired dev sandbox with its linked identity and backup scope", () => {
+    const { state, handlers } = makeDaytona({ development: true });
+    state.found = undefined;
+    return Effect.gen(function* () {
+      const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+      yield* rpc.ensureSandbox({ userId: USER_ID, orgId: "org_acme", linked: true });
+      expect(state.getOrCreates).toHaveLength(1);
+      const created = state.getOrCreates[0]!;
+      expect(created.name).toBe(ENVIRONMENT_ID);
+      expect(created.input?.lifecyclePolicy).toEqual({
+        idleExpiry: "15 minutes",
+        onIdleTimeout: "delete",
+        timeout: "3600 seconds",
+        onTimeout: "delete",
+        wakeOnRequest: false,
+      });
+      expect(created.input?.env?.PLANA_BACKUP_TOKEN).toBeTruthy();
+      state.found = "running";
+      yield* rpc.keepSandboxAwake({ userId: USER_ID });
+      expect(state.renewals).toEqual([3600]);
+      expect(state.idleResets).toBe(1);
+      expect(state.restarts).toBe(0);
+      expect(state.execs).toEqual([]);
+    }).pipe(Effect.provide(handlers), Effect.scoped);
+  });
+
   it.effect("round-trips EnvironmentWakeRpcs over NDJSON RpcServer <-> RpcClient", () => {
     const { state, handlers } = makeDaytona();
     return Effect.gen(function* () {
@@ -256,6 +289,7 @@ describe("daytonaWake", () => {
 
       yield* client.keepSandboxAwake({ userId: USER_ID });
       expect(state.idleResets).toBe(1);
+      expect(state.renewals).toEqual([]);
       yield* client.restartSandbox({ userId: USER_ID });
       expect(state.restarts).toBe(1);
     }).pipe(Effect.scoped);

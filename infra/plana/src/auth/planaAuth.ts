@@ -11,6 +11,7 @@ import type { SendAccountEvent } from "./accountWebhook.ts";
 import { planaProvisionPlugin, type SetupConfig } from "./customers.ts";
 import type { SendPlanaEmail } from "./email.ts";
 import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
+import { worktreeAuth } from "./worktree.ts";
 import { primaryRole } from "./roles.ts";
 
 export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
@@ -72,6 +73,19 @@ export const make = (settings: PlanaAuthSettings) => {
           .pipe(Effect.ignore),
       ),
   };
+  const jwtOptions = {
+    jwks: { keyPairConfig: { alg: "EdDSA", crv: "Ed25519" } },
+    jwt: {
+      issuer: baseURL,
+      audience: settings.audience,
+      definePayload: ({ user, session }) => ({
+        email: user.email,
+        org_id:
+          typeof session.activeOrganizationId === "string" ? session.activeOrganizationId : null,
+        org_role: primaryRole(session.activeOrganizationRole),
+      }),
+    },
+  } satisfies NonNullable<Parameters<typeof jwt>[0]>;
   return BetterAuth({
     basePath: PLANA_AUTH_BASE_PATH,
     baseURL,
@@ -139,21 +153,8 @@ export const make = (settings: PlanaAuthSettings) => {
           },
         },
       }),
-      jwt({
-        jwks: { keyPairConfig: { alg: "EdDSA", crv: "Ed25519" } },
-        jwt: {
-          issuer: baseURL,
-          audience: settings.audience,
-          definePayload: ({ user, session }) => ({
-            email: user.email,
-            org_id:
-              typeof session.activeOrganizationId === "string"
-                ? session.activeOrganizationId
-                : null,
-            org_role: primaryRole(session.activeOrganizationRole),
-          }),
-        },
-      }),
+      jwt(jwtOptions),
+      ...(settings.setup.stage === "dev" ? [worktreeAuth(jwtOptions)] : []),
       planaInvitePlugin(inviteDeps),
       planaProvisionPlugin({
         ...inviteDeps,

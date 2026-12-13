@@ -15,7 +15,22 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
-import { createDevRunnerEnv, resolveModePortOffsets, runDevRunnerWithInput } from "./dev-runner.ts";
+import {
+  DevRunnerLocalStackDisabledError,
+  createDevRunnerEnv,
+  missingHostedDevSettings,
+  resolveModePortOffsets,
+  runDevRunnerWithInput,
+} from "./dev-runner.ts";
+
+it("checks public hosted endpoints without requiring worker secrets", () => {
+  const missing = missingHostedDevSettings({
+    VITE_PLANA_AUTH_URL: "https://auth.example.com",
+    VITE_T3CODE_RELAY_URL: "http://localhost:3000",
+    VITE_PLANA_POLICY_URL: "https://user:private@policy.example.com",
+  });
+  assert.deepEqual(missing, ["VITE_PLANA_POLICY_URL", "VITE_T3CODE_RELAY_URL"]);
+});
 
 const emptyConfigLayer = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
 const netServiceLayer = Layer.succeed(NetService.NetService, {
@@ -64,6 +79,7 @@ const devServerInput = {
   dryRun: false,
   share: false,
   built: false,
+  allowLocalDevStack: true,
   runArgs: ["--inspect", "secret-token-value"],
 } as const;
 
@@ -188,6 +204,33 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
   });
 
   describe("runDevRunnerWithInput", () => {
+    it.effect.each(["dev", "dev:server", "dev:desktop"] as const)(
+      "refuses %s under Plana defaults before spawning child processes",
+      (mode) =>
+        Effect.gen(function* () {
+          let spawned = false;
+          const spawnerLayer = Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => {
+              spawned = true;
+              return Effect.succeed(mockProcess(0));
+            }),
+          );
+          const error = yield* Effect.flip(
+            runDevRunnerWithInput({
+              ...devServerInput,
+              mode,
+              allowLocalDevStack: undefined,
+            }).pipe(
+              Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
+            ),
+          );
+          assert.instanceOf(error, DevRunnerLocalStackDisabledError);
+          assert.include(error.message, "vp run dev:hosted");
+          assert.equal(spawned, false);
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("expands a home-relative T3 home the way the server does", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

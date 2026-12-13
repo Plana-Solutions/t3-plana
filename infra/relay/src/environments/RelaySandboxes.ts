@@ -152,6 +152,7 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
       consumeEnsureQueue: <E, R>(_services: Layer.Layer<EnsureQueueServices, E, R>) => Effect.void,
     };
   }
+  const { stage } = yield* Alchemy.Stack;
   const queue = yield* RelaySandboxEnsureQueue;
   const deadLetterQueue = yield* RelaySandboxEnsureDeadLetterQueue;
   const sender = yield* Cloudflare.Queues.WriteQueue(queue);
@@ -211,14 +212,17 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
         callObj(userId, (o) => o.clear(), "Sandbox wake object clear failed", undefined),
       ),
     }),
-    Layer.succeed(SandboxEnsureQueue.SandboxEnsureQueue, {
-      send: Effect.fn("SandboxEnsureQueue.send")(
-        function* (job) {
-          return yield* sender.send(job);
-        },
-        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-      ),
-    }),
+    // Dev provisions on the first authenticated ensure, never on an invitation or signup.
+    stage === "dev"
+      ? SandboxEnsureQueue.layerNoop
+      : Layer.succeed(SandboxEnsureQueue.SandboxEnsureQueue, {
+          send: Effect.fn("SandboxEnsureQueue.send")(
+            function* (job) {
+              return yield* sender.send(job);
+            },
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+          ),
+        }),
   );
 
   const consumeEnsureQueue = <E, R>(services: Layer.Layer<EnsureQueueServices, E, R>) =>

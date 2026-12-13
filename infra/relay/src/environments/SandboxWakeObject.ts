@@ -1,4 +1,4 @@
-import type * as Alchemy from "alchemy";
+import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -33,6 +33,7 @@ const SELECTED_ORG_ID_KEY = "selectedOrgId";
 
 export const layer = SandboxWakeObject.make(
   Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
     const state = yield* Cloudflare.DurableObjectState;
     const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
     return Effect.sync(() => {
@@ -60,10 +61,14 @@ export const layer = SandboxWakeObject.make(
       const stepFailed = (step: "run" | "restart") => (cause: unknown) =>
         new SandboxWake.SandboxWakeStepFailed({ step, cause });
       const waker = SandboxWake.makeSandboxWaker<Alchemy.RuntimeContext>({
-        run: (userId) =>
-          client
-            .ensureSandbox({ userId, linked: true })
-            .pipe(Effect.asVoid, Effect.mapError(stepFailed("run"))),
+        run: Effect.fn("SandboxWakeObject.run")(
+          function* (userId: string) {
+            // The dev sandbox may have expired while the relay link survived.
+            const orgId = stage === "dev" ? yield* getSelectedOrgId() : null;
+            yield* client.ensureSandbox({ userId, linked: true, ...(orgId ? { orgId } : {}) });
+          },
+          Effect.mapError(stepFailed("run")),
+        ),
         ensureUnlinked: (userId, orgId, linkGrant) =>
           client.ensureSandbox({ userId, orgId, linked: false, linkGrant }),
         restart: (userId) =>

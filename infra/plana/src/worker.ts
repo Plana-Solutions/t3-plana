@@ -25,6 +25,7 @@ import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import { companyFileBuckets } from "./projectFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
+import { worktreeIdentity } from "./auth/worktree.ts";
 import { executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
 import * as PolicyControlPlane from "./service.ts";
@@ -210,7 +211,11 @@ export const layer = PolicyApi.make(
       return yield* Effect.die("PLANA_AUTH_AUDIENCE is required and must be non-empty in prod");
     }
     const deliveryEnabled =
-      isProd || Option.isSome(resendKey) || Option.isSome(emailFrom) || Option.isSome(recipients);
+      isProd ||
+      stage === "dev" ||
+      Option.isSome(resendKey) ||
+      Option.isSome(emailFrom) ||
+      Option.isSome(recipients);
     let sendEmail = makeLogEmailSender();
     if (deliveryEnabled) {
       if (
@@ -401,26 +406,36 @@ export const layer = PolicyApi.make(
     );
 
     const overlayReadPolicy = Effect.fn("PolicyWorker.overlayReadPolicy")(function* (input: {
+      readonly worktree: boolean;
       readonly orgId: string;
       readonly document: ManagedPolicyDocument;
       readonly orgScoped: boolean;
     }) {
-      const runtime =
-        input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
-          ? yield* runtimeFor(input.orgId)
-          : null;
-      const legacy =
-        input.orgScoped && executorConnections && Object.hasOwn(executorConnections, input.orgId)
-          ? executorConnections[input.orgId]
-          : undefined;
-      if (legacy && !(yield* provisioning.legacyAvailable(legacy)))
-        return yield* Effect.die("Duplicate Executor connection");
-      const executor = executorOverlayForOrg({
-        orgId: input.orgId,
-        orgScoped: input.orgScoped,
-        url: runtime ? DEFAULT_EXECUTOR_MCP_URL : executorMcpUrl,
-        connections: runtime ? { [input.orgId]: runtime.executor.connection } : executorConnections,
-      });
+      const executor =
+        input.worktree && stage === "dev"
+          ? { url: "http://127.0.0.1:49173/mcp" }
+          : yield* Effect.gen(function* () {
+              const runtime =
+                input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
+                  ? yield* runtimeFor(input.orgId)
+                  : null;
+              const legacy =
+                input.orgScoped &&
+                executorConnections &&
+                Object.hasOwn(executorConnections, input.orgId)
+                  ? executorConnections[input.orgId]
+                  : undefined;
+              if (legacy && !(yield* provisioning.legacyAvailable(legacy)))
+                return yield* Effect.die("Duplicate Executor connection");
+              return executorOverlayForOrg({
+                orgId: input.orgId,
+                orgScoped: input.orgScoped,
+                url: runtime ? DEFAULT_EXECUTOR_MCP_URL : executorMcpUrl,
+                connections: runtime
+                  ? { [input.orgId]: runtime.executor.connection }
+                  : executorConnections,
+              });
+            });
       const withOverlay = applyPlanaReadOverlay(
         input.document,
         executor === undefined ? {} : { executor },
@@ -448,6 +463,8 @@ export const layer = PolicyApi.make(
       Effect.provideService(PlanaAuth.PlanaAuth, auth),
       Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
     );
+    const accountId = (id: string) =>
+      stage === "dev" ? (worktreeIdentity(id)?.account ?? id) : id;
     const listUserOrganizations = Effect.fn("PolicyWorker.listUserOrganizations")(
       function* (userId: string) {
         const context = yield* auth.auth.pipe(
@@ -456,7 +473,7 @@ export const layer = PolicyApi.make(
         const members = yield* Effect.promise(() =>
           context.adapter.findMany<{ organizationId: string }>({
             model: "member",
-            where: [{ field: "userId", value: userId }],
+            where: [{ field: "userId", value: accountId(userId) }],
           }),
         );
         return members.map((member) => member.organizationId);
@@ -474,7 +491,7 @@ export const layer = PolicyApi.make(
           context.adapter.findOne<{ role: string }>({
             model: "member",
             where: [
-              { field: "userId", value: userId },
+              { field: "userId", value: accountId(userId) },
               { field: "organizationId", value: orgId },
             ],
           }),
@@ -486,6 +503,7 @@ export const layer = PolicyApi.make(
     );
 
     const policyFetch = PolicyHttp.layer({
+      development: stage === "dev",
       verifyPlanaToken,
       resolveUserOrgRole,
       listUserOrganizations,

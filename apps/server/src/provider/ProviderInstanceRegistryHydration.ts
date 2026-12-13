@@ -88,19 +88,26 @@ export const deriveProviderInstanceConfigMap = (
 
 const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
-/**
- * Dev servers run from source keep a free ACP agent that replays recorded turns, so UI checks
- * need no paid model. Bundled servers, such as desktop dev, have no agent script and skip it.
- */
+// The hosted development package includes Replay alongside dist. Production packages omit it.
+export const resolveDevReplayAgentPath = Effect.fn(
+  "ProviderInstanceRegistryHydration.resolveDevReplayAgentPath",
+)(function* (input: { readonly devUrl: URL | undefined; readonly moduleUrl?: string }) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const baseUrl = input.moduleUrl ?? import.meta.url;
+  const relativePath =
+    input.devUrl !== undefined
+      ? "../../scripts/dev-replay-agent.ts"
+      : "../scripts/dev-replay-agent.ts";
+  const agentPath = yield* path.fromFileUrl(new URL(relativePath, baseUrl));
+  return (yield* fs.exists(agentPath)) ? agentPath : undefined;
+});
+
 const seedDevReplayInstance = Effect.fn("ProviderInstanceRegistryHydration.seedDevReplayInstance")(
   function* () {
     const config = yield* ServerConfig.ServerConfig;
-    if (config.devUrl === undefined) return;
-    const path = yield* Path.Path;
-    const agentPath = yield* path.fromFileUrl(
-      new URL("../../scripts/dev-replay-agent.ts", import.meta.url),
-    );
-    if (!(yield* (yield* FileSystem.FileSystem).exists(agentPath))) return;
+    const agentPath = yield* resolveDevReplayAgentPath({ devUrl: config.devUrl });
+    if (agentPath === undefined) return;
     const commandPath = yield* HostProcess.ExecutablePath;
     const serverSettings = yield* Settings.ServerSettingsService;
     const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];

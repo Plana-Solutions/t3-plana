@@ -3,6 +3,12 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { isLocalDevModeAllowed, localDevDisabledMessage } from "@t3tools/shared/planaConfig";
+
+if (!isLocalDevModeAllowed("dev:server")) {
+  console.error(localDevDisabledMessage("dev:server"));
+  process.exit(1);
+}
 
 const serverDir = NodePath.resolve(import.meta.dirname, "..");
 const entry = "src/bin.ts";

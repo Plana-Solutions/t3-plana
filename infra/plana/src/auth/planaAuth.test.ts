@@ -340,6 +340,31 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         assert.equal(verified.claims.org_id, orgId);
         assert.equal(verified.claims.org_role, "owner");
 
+        const probe = yield* callAuth("/api/plana-auth/get-session", {
+          headers: { "x-plana-worktree": "a".repeat(32) },
+        });
+        assert.equal(probe.headers.get("x-plana-worktree"), "a".repeat(32));
+        assert.equal(probe.headers.get("x-plana-worktree-subject"), null);
+        for (const scope of ["a".repeat(32), "b".repeat(32)]) {
+          const headers = {
+            cookie: session.cookie,
+            "x-plana-worktree": scope,
+            "cf-connecting-ip": newClient(),
+          };
+          const current = yield* callAuth("/api/plana-auth/get-session", { headers });
+          const expected = `wt-${scope}-${verified.claims.sub}`;
+          assert.equal(current.headers.get("x-plana-worktree-subject"), expected);
+          assert.equal(((yield* readJson(current)) as { user: { id: string } }).user.id, expected);
+          const renewed = yield* callAuth("/api/plana-auth/token", { headers });
+          for (const token of [
+            current.headers.get("set-auth-jwt")!,
+            ((yield* readJson(renewed)) as { token: string }).token,
+          ]) {
+            const scoped = yield* verifyFromJwks(token, AUDIENCE);
+            assert.equal(scoped.claims.sub, expected);
+            assert.equal(scoped.claims.org_id, orgId);
+          }
+        }
         const reused = yield* callAuth(
           "/api/plana-auth/reset-password",
           postJson({ newPassword: PASSWORD, token: "reused-or-forged" }, newClient()),

@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Vite indexes the built assets before the app runtime starts.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
@@ -444,6 +445,37 @@ export default defineConfig(({ command, mode }) => {
     configuredPlanaPolicyUrl !== "" &&
     configuredPlanaAuthUrl !== "" &&
     process.env.PLANA_LOCAL_PREVIEW === "1";
+  const worktree = process.env.PLANA_WORKTREE_ID;
+  if (previewAuth && !/^[a-f0-9]{32}$/.test(worktree ?? "")) {
+    throw new Error("Missing worktree identity. Launch with vp run dev:hosted.");
+  }
+  const sessions = new Map<string, NodeChildProcess.ChildProcess>();
+  function syncSession(subject: string) {
+    if (
+      !worktree ||
+      !subject.startsWith(`wt-${worktree}-`) ||
+      !/^wt-[a-f0-9]{32}-[A-Za-z0-9_-]+$/.test(subject) ||
+      sessions.has(subject)
+    )
+      return;
+    const child = NodeChildProcess.fork("scripts/hosted/sync.mjs", [], {
+      cwd: NodePath.resolve(import.meta.dirname, "../.."),
+      execArgv: [],
+      env: {
+        HOME: process.env.HOME,
+        PATH: process.env.PATH,
+        USER: process.env.USER,
+        PLANA_DEV_SUBJECT: subject,
+      },
+    });
+    sessions.set(subject, child);
+    child.once("exit", () => sessions.delete(subject));
+    child.once("error", () => console.error("Could not start hosted sandbox synchronization."));
+  }
+  function stopSessions() {
+    for (const child of sessions.values()) if (child.connected) child.disconnect();
+    sessions.clear();
+  }
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
   // manifest version. Only a production build is paired with a packed server.
   const configuredAppVersion =
@@ -465,6 +497,36 @@ export default defineConfig(({ command, mode }) => {
     // Safari can fail before React mounts if Vite serves native `using` declarations.
     ...(command === "serve" ? { oxc: { target: "es2024" } } : {}),
     plugins: [
+      previewAuth && {
+        name: "plana:hosted-sandbox",
+        // An open tab and periodic JWT renewal must never keep an unused sandbox alive.
+        transformIndexHtml() {
+          return [
+            {
+              tag: "script",
+              children: `(() => {
+              let next = 0;
+              function activity(event) {
+                if (!event.isTrusted || Date.now() < next) return;
+                next = Date.now() + 240000;
+                fetch("/api/plana-auth/get-session", {
+                  headers: { "x-plana-activity": "1" }, cache: "no-store"
+                }).catch(() => {});
+              }
+              for (const type of ["pointerdown", "keydown", "wheel"]) {
+                addEventListener(type, activity, { passive: true, capture: true });
+              }
+            })();`,
+            },
+          ];
+        },
+        configureServer(server) {
+          server.httpServer?.once("close", stopSessions);
+        },
+        configurePreviewServer(server) {
+          server.httpServer?.once("close", stopSessions);
+        },
+      },
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       sharedBuild && {
@@ -565,6 +627,9 @@ export default defineConfig(({ command, mode }) => {
       // Tests render against an in-process fake environment; a session's T3CODE_PORT would route them to a live server.
       ...(previewAuth
         ? {
+            fs: {
+              deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.local/**", "**/.t3/**"],
+            },
             proxy: {
               "/api/plana-auth/": {
                 target: configuredPlanaPolicyUrl,
@@ -578,6 +643,8 @@ export default defineConfig(({ command, mode }) => {
                 },
                 configure(proxy) {
                   proxy.on("proxyReq", (request, incoming) => {
+                    request.removeHeader("x-plana-activity");
+                    request.setHeader("x-plana-worktree", worktree!);
                     if (incoming.headers.origin) {
                       request.setHeader("origin", configuredPlanaAuthUrl);
                     }
@@ -591,6 +658,29 @@ export default defineConfig(({ command, mode }) => {
                   });
                   // Safari rejects the HTTPS worker's __Secure- cookies on HTTP loopback.
                   proxy.on("proxyRes", (response, incoming) => {
+                    if (
+                      response.statusCode === 200 &&
+                      /^\/api\/plana-auth\/(get-session|token)(?:[/?]|$)/.test(
+                        incoming.url ?? "",
+                      ) &&
+                      response.headers["x-plana-worktree"] !== worktree
+                    ) {
+                      delete response.headers["set-auth-jwt"];
+                      response.statusCode = 503;
+                    }
+                    const subject = response.headers["x-plana-worktree-subject"];
+                    delete response.headers["x-plana-worktree-subject"];
+                    if (
+                      response.statusCode === 200 &&
+                      response.headers["x-plana-worktree"] === worktree &&
+                      typeof subject === "string"
+                    ) {
+                      syncSession(subject);
+                      const child = sessions.get(subject);
+                      if (child?.connected && incoming.headers["x-plana-activity"] === "1") {
+                        child.send("activity");
+                      }
+                    }
                     const cookies = response.headers["set-cookie"];
                     if (!cookies) return;
                     const { secure, prefix } = previewCookies(incoming.headers.host);

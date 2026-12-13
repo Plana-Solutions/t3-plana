@@ -2,6 +2,14 @@
 
 Plana runs T3 Code as a hosted product for working on projects through chats, files and apps. Executor owns the organization's records and relationships. T3 owns conversations, navigation and agent execution.
 
+## Hosted development
+
+Use `vp run dev:hosted` for the checkout’s web UI and `vp run dev:hosted:share` for the existing tailnet preview. Plana disables local T3 backend and desktop development, including agent tests. Keep dev auth, relay, policy, storage, and sandbox credentials separate from production. Never connect an unverified worktree to a shared Executor.
+
+The launcher needs a signed-in Infisical EU CLI, Tailscale on the Plana tailnet, and the Plana Tailscale skill’s `scripts/mintkey` helper with access to mint ephemeral sandbox keys. It seeds the worktree’s local Executor once from the working property-base source and keeps local edits. A private connection carries only MCP requests while Vite is running. Stop Vite to disconnect it. Use `vp run executor:seed --stop` to stop the local Executor process too. Relaunch after backend changes. The ignored `.local/hosted/worktree` file identifies this checkout. Never copy it between checkouts.
+
+The dev sandbox lifecycle uses Daytona’s 15-minute idle deletion policy. A running command, traffic or an explicit idle reset can extend that period. Daytona also requires a wall-clock deadline. Dev sets it to one hour and renews it on browser interaction and relay keep-awake signals during agent work. Idle tabs and token refreshes do not renew it. Explicit pause is separate. Production retains its pause policy and 24-hour timeout.
+
 ## Product model
 
 Use the [Plana glossary](docs/internals/00_glossary.md#plana) when explaining the product. The [fork invariants](.grafts/plana/graft.md#invariants) identify tested behavior.

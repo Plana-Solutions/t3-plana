@@ -1,3 +1,4 @@
+import { isLocalDevModeAllowed, localDevDisabledMessage } from "@t3tools/shared/planaConfig";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -9,6 +10,10 @@ import {
   resolveElectronLaunchCommand,
 } from "./electron-launcher.mjs";
 import { waitForResources } from "./wait-for-resources.mjs";
+
+if (!isLocalDevModeAllowed("dev:desktop")) {
+  throw new Error(localDevDisabledMessage("dev:desktop"));
+}
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
 if (!devServerUrl) {

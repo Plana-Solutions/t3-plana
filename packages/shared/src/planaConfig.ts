@@ -9,6 +9,8 @@ export const PLANA_PRODUCT_CONFIG = {
   manualPairing: false,
   /** Relay-provisioned sandboxes do not serve web UI HTML directly by default. */
   directWebUiOnProvisionedSandbox: false,
+  /** Local T3 server and desktop dev launchers are disabled in Plana; use `vp run dev:hosted`. */
+  localDevStack: false,
 } as const;
 
 export interface PlanaServerCapabilitiesInput {
@@ -50,4 +52,20 @@ export function isDirectWebUiAllowed(input: PlanaServerCapabilitiesInput): boole
  */
 export function directWebUiRedirectUrl(input: PlanaServerCapabilitiesInput): string | null {
   return normalizeSecureRelayUrl(input.hostedAppUrl ?? "");
+}
+
+/**
+ * Whether a dev-runner mode is allowed in Plana.
+ * `dev:web` (used by `vp run dev:hosted`) is always allowed; local server and desktop modes
+ * follow `PLANA_PRODUCT_CONFIG.localDevStack` (`false`) unless a unit test passes an explicit override.
+ */
+export function isLocalDevModeAllowed(mode: string, override?: boolean): boolean {
+  if (mode === "dev:web") {
+    return true;
+  }
+  return override ?? PLANA_PRODUCT_CONFIG.localDevStack;
+}
+
+export function localDevDisabledMessage(mode: string): string {
+  return `Mode "${mode}" starts a local T3 server or desktop app, which is disabled in Plana. Use \`vp run dev:hosted\` (or \`vp run dev:hosted:share\` for Tailscale) instead.`;
 }

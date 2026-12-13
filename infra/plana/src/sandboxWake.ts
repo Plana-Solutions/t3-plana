@@ -56,6 +56,15 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
         .trim()
         .replace(/\/+$/, "")}/v1/sandbox-backup-credentials`;
 
+  if (
+    stage === "dev" &&
+    (Option.isNone(backupKey) ||
+      new URL(backupCredentialsUrl).origin !==
+        "https://plana-policy-api-dev.plana-marketing-site.workers.dev" ||
+      relayUrl.value !== "https://relay-dev.planasolutions.ai")
+  ) {
+    return yield* Effect.die("Hosted dev requires the dev backup key, dev Policy and dev Relay.");
+  }
   const env: Record<string, string> = {
     T3CODE_ENVIRONMENT_LABEL: "Plana",
     // Sandboxes fetch org policy through the relay's GET /v1/host/policy using their existing
@@ -69,6 +78,7 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
   return {
     relayUrl: relayUrl.value,
     env,
+    development: stage === "dev",
     requireBackup: stage === "prod",
     ...(Option.isSome(backupKey)
       ? {

@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
@@ -9,6 +10,8 @@ import {
 } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -17,6 +20,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import {
   deriveProviderInstanceConfigMap,
   layerSettingsWatcher,
+  resolveDevReplayAgentPath,
 } from "./ProviderInstanceRegistryHydration.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
 
@@ -107,5 +111,24 @@ describe("layerSettingsWatcher", () => {
         yield* change(yield* settings.updateSettings({ secretProviders: provider("Renamed") }));
         expect(reloads()).toBe(1);
       }).pipe(Effect.scoped, Effect.provide(ServerSettingsService.layerTest())),
+  );
+});
+
+describe("resolveDevReplayAgentPath", () => {
+  effectIt.effect(
+    "resolves bundled dev-sandbox replay script only when present next to dist/",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-replay-path-" });
+        const moduleUrl = (yield* path.toFileUrl(path.join(root, "dist/bin.mjs"))).href;
+        const input = { devUrl: undefined, moduleUrl };
+        expect(yield* resolveDevReplayAgentPath(input)).toBeUndefined();
+        const agentPath = path.join(root, "scripts/dev-replay-agent.ts");
+        yield* fs.makeDirectory(path.dirname(agentPath), { recursive: true });
+        yield* fs.writeFileString(agentPath, "// replay");
+        expect(yield* resolveDevReplayAgentPath(input)).toBe(agentPath);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

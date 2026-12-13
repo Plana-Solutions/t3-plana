@@ -6,6 +6,9 @@ import { CLOUDFLARED_RELEASE_ASSETS } from "@t3tools/shared/cloudflaredRelease";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+// Daytona requires a wall clock timeout and defaults to pausing after five minutes.
+// Active turns renew this deadline through the relay's existing keep-awake signal.
+export const DEV_SANDBOX_TIMEOUT_SECONDS = 3600;
 const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
 const SANDBOX_PORT = 3773;
 const SANDBOX_LOCAL_STATE_ROOT = "/var/lib/t3";
@@ -61,20 +64,32 @@ export function planaSandboxInput(input: {
   readonly relayUrl: string;
   readonly backup?: { readonly credentialsUrl: string; readonly token: string };
   readonly projectFiles?: { readonly url: string; readonly token: string };
+  readonly development?: boolean;
   readonly extraEnv?: Readonly<Record<string, string>>;
 }): Omit<Daytona.CreateSandboxInput, "name" | "wait" | "idempotencyKey"> {
+  const worktree =
+    input.development && /^wt-([a-f0-9]{32})-[A-Za-z0-9_-]+$/.exec(input.ownerUserId)?.[1];
   return {
     regionId: "earth",
     persistent: true,
-    lifecyclePolicy: {
-      idleExpiry: "15 minutes",
-      onIdleTimeout: "pause",
-      timeout: "24 hours",
-      onTimeout: "pause",
-      wakeOnRequest: false,
-    },
+    lifecyclePolicy: input.development
+      ? {
+          idleExpiry: "15 minutes",
+          onIdleTimeout: "delete",
+          timeout: `${DEV_SANDBOX_TIMEOUT_SECONDS} seconds`,
+          onTimeout: "delete",
+          wakeOnRequest: false,
+        }
+      : {
+          idleExpiry: "15 minutes",
+          onIdleTimeout: "pause",
+          timeout: "24 hours",
+          onTimeout: "pause",
+          wakeOnRequest: false,
+        },
     env: {
       ...input.extraEnv,
+      ...(worktree ? { PLANA_WORKTREE_ID: worktree } : {}),
       T3CODE_HOST: SANDBOX_LOOPBACK_HOST,
       T3CODE_PORT: String(SANDBOX_PORT),
       T3CODE_HOME: sandboxHome(input.environmentId),
@@ -96,6 +111,7 @@ export function planaSandboxInput(input: {
         : {}),
     },
     labels: {
+      ...(worktree ? { "plana.worktree": worktree } : {}),
       "plana.org_id": input.orgId,
       "t3.environment_id": input.environmentId,
       "t3.user_id": input.ownerUserId,

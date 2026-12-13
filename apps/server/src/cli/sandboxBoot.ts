@@ -50,6 +50,7 @@ export class SandboxBootStepError extends Schema.TaggedError<SandboxBootStepErro
 export interface SandboxBootConfig {
   readonly stateDir: string;
   readonly statusPath: string;
+  readonly worktreeServer?: string;
   readonly serverArgs: ReadonlyArray<string>;
   readonly serverPort: number;
   readonly backupToken: string | undefined;
@@ -68,7 +69,7 @@ type LongLivedHandle = {
 };
 
 export interface SandboxBootDeps {
-  readonly dbExists: (dbPath: string) => Effect.Effect<boolean>;
+  readonly fileExists: (dbPath: string) => Effect.Effect<boolean>;
   readonly writeStatus: (statusPath: string, phase: SandboxBootPhase) => Effect.Effect<void>;
   readonly fetchBackupTarget: (
     url: string,
@@ -137,7 +138,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     config.backupToken?.trim() && config.backupCredentialsUrl?.trim()
       ? deps.fetchBackupTarget(config.backupCredentialsUrl, config.backupToken)
       : undefined;
-  const needsRestore = fetchTarget && !(yield* deps.dbExists(dbPath));
+  const needsRestore = fetchTarget && !(yield* deps.fileExists(dbPath));
 
   let backupTarget: SandboxBackupTarget | undefined;
   if (fetchTarget) {
@@ -247,7 +248,15 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
   let booted = false;
   const serve = Effect.scoped(
     Effect.gen(function* () {
-      const server = yield* start({ command: "t3", args: config.serverArgs });
+      const entry = config.worktreeServer;
+      if (entry) {
+        while (!(yield* deps.fileExists(entry))) yield* Effect.sleep("500 millis");
+      }
+      const server = yield* start(
+        entry
+          ? { command: process.execPath, args: [entry, ...config.serverArgs] }
+          : { command: "t3", args: config.serverArgs },
+      );
       const first = yield* Effect.raceFirst(waitReady, server.exited);
       if (typeof first === "number") {
         if (booted) return first;
@@ -315,7 +324,7 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
     new SandboxBootStepError({ reason: "backup_restore_failed", detail: e.detail });
 
   return {
-    dbExists: (dbPath) => Effect.sync(() => NodeFS.existsSync(dbPath)),
+    fileExists: (dbPath) => Effect.sync(() => NodeFS.existsSync(dbPath)),
     writeStatus: (statusPath, phase) =>
       Effect.sync(() => {
         const tmpPath = `${statusPath}.tmp.${process.pid}`;
@@ -432,6 +441,9 @@ export async function runSandboxBootCli(args: ReadonlyArray<string>): Promise<vo
     stateDir: NodePath.join(home, "userdata"),
     statusPath: SANDBOX_BOOT_STATUS_PATH,
     serverArgs: args,
+    ...(/^[a-f0-9]{32}$/.test(process.env.PLANA_WORKTREE_ID ?? "")
+      ? { worktreeServer: "/opt/plana-dev/current/server.mjs" }
+      : {}),
     serverPort: Number.isInteger(port) && port > 0 ? port : 3773,
     backupToken: process.env.PLANA_BACKUP_TOKEN,
     backupCredentialsUrl: process.env.PLANA_BACKUP_CREDENTIALS_URL,

@@ -1,5 +1,7 @@
 # Development
 
+> **Plana fork** — Use `vp run dev:hosted` or `vp run dev:hosted:share` for the browser. The local backend, desktop and pairing instructions below are for upstream T3 only. See [Plana development](../../PLANA.md#hosted-development).
+
 ## First checkout
 
 Install [Vite+](https://viteplus.dev/guide/) (`vp` provides the pinned Node version from `package.json`):

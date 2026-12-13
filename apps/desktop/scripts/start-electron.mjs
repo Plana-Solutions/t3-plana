@@ -1,3 +1,4 @@
+import { isLocalDevModeAllowed, localDevDisabledMessage } from "@t3tools/shared/planaConfig";
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
@@ -13,6 +14,10 @@ NodeChildProcess.execFileSync(
   [NodePath.join(desktopDir, "scripts/build-apple-speech.mjs")],
   { stdio: "inherit" },
 );
+
+if (!isLocalDevModeAllowed("dev:desktop")) {
+  throw new Error(localDevDisabledMessage("dev:desktop"));
+}
 
 const childEnv = { ...process.env };
 delete childEnv.ELECTRON_RUN_AS_NODE;

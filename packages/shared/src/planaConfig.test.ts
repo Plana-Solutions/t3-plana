@@ -4,7 +4,9 @@ import {
   PLANA_PRODUCT_CONFIG,
   directWebUiRedirectUrl,
   isDirectWebUiAllowed,
+  isLocalDevModeAllowed,
   isManualPairingAllowed,
+  localDevDisabledMessage,
 } from "./planaConfig.ts";
 
 describe("planaConfig", () => {
@@ -35,5 +37,15 @@ describe("planaConfig", () => {
         hostedAppUrl: "http://insecure.example.com",
       }),
     ).toBe(null);
+  });
+
+  it("disables local server and desktop dev modes while allowing dev:web", () => {
+    expect(PLANA_PRODUCT_CONFIG.localDevStack).toBe(false);
+    expect(isLocalDevModeAllowed("dev:web")).toBe(true);
+    expect(isLocalDevModeAllowed("dev")).toBe(false);
+    expect(isLocalDevModeAllowed("dev:server")).toBe(false);
+    expect(isLocalDevModeAllowed("dev:desktop")).toBe(false);
+    expect(isLocalDevModeAllowed("dev", true)).toBe(true);
+    expect(localDevDisabledMessage("dev")).toContain("vp run dev:hosted");
   });
 });

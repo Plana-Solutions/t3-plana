@@ -34,7 +34,7 @@ const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
   const stopped = yield* Ref.make<ReadonlyArray<string>>([]);
 
   const deps: SandboxBootDeps = {
-    dbExists: () => Effect.succeed(false),
+    fileExists: () => Effect.succeed(false),
     writeStatus: (_path, phase) => Ref.update(phases, (list) => [...list, phase]),
     fetchBackupTarget: () =>
       Effect.succeed({
@@ -104,7 +104,7 @@ describe("runSandboxBoot", () => {
 
   it.effect("flushes before stopping a recovered replica and unmounts files last", () =>
     Effect.gen(function* () {
-      const harness = yield* makeDeps({ dbExists: () => Effect.succeed(true) });
+      const harness = yield* makeDeps({ fileExists: () => Effect.succeed(true) });
       const order: Array<string> = [];
       let attempts = 0;
       const deps: SandboxBootDeps = {
@@ -212,7 +212,7 @@ describe("runSandboxBoot", () => {
   it.effect("skips restore when statev2.sqlite already exists", () =>
     Effect.gen(function* () {
       const harness = yield* makeDeps({
-        dbExists: () => Effect.succeed(true),
+        fileExists: () => Effect.succeed(true),
       });
       const fiber = yield* Effect.forkChild(runSandboxBoot(BASE_CONFIG, harness.deps));
       yield* Effect.yieldNow;

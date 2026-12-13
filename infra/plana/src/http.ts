@@ -16,6 +16,8 @@ import {
   PolicyUnauthorized,
 } from "@t3tools/contracts";
 import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
+import * as Context from "effect/Context";
+import { worktreeIdentity } from "./auth/worktree.ts";
 import * as Http from "alchemy/Http";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -42,7 +44,17 @@ import {
 import { tokensEqual, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
+const WorktreePolicy = Context.Reference<boolean>("plana/WorktreePolicy", {
+  defaultValue: () => false,
+});
+
+const worktreePrefix = (auth: PolicyHttpAuthConfig, userId: string) => {
+  const identity = auth.development && worktreeIdentity(userId);
+  return identity ? `worktrees/${identity.scope}/` : "";
+};
+
 type ReadPolicyOverlay = (input: {
+  readonly worktree: boolean;
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
   readonly orgScoped: boolean;
@@ -59,6 +71,7 @@ export interface OrgScopedTokens {
 }
 
 export interface PolicyHttpAuthConfig {
+  readonly development?: boolean;
   readonly verifyPlanaToken: PlanaTokenVerifier;
   readonly resolveUserOrgRole?:
     | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
@@ -120,6 +133,7 @@ const layerNotFoundRoute = HttpRouter.add(
 );
 
 interface AuthPrincipal {
+  readonly worktree?: boolean;
   readonly level: "none" | "read" | "admin";
   readonly scopedOrgId: string | null;
   readonly identity: string;
@@ -137,6 +151,7 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
         auth.resolveUserOrgRole !== undefined &&
         (yield* auth.resolveUserOrgRole(verified)) === null;
       return {
+        worktree: !!worktreePrefix(auth, verified.userId),
         level: removed ? "none" : "read",
         scopedOrgId: verified.orgId,
         identity: `sandbox-policy:${verified.orgId}:${verified.userId}`,
@@ -206,6 +221,7 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Ser
         PolicyActor,
         sanitizeActorLabel(principal.identity, request.headers["x-actor"]),
       ),
+      Effect.provideService(WorktreePolicy, principal.worktree === true),
       Effect.provideService(PolicyAccessLevel, principal.level),
       Effect.provideService(PolicyOrgScoped, principal.scopedOrgId !== null),
     );
@@ -254,6 +270,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             const document =
               accessLevel === "read" && overlayReadPolicy
                 ? yield* overlayReadPolicy({
+                    worktree: yield* WorktreePolicy,
                     orgId: params.orgId,
                     document: stored.document,
                     orgScoped,
@@ -384,7 +401,9 @@ const projectFilesRoute = (
       const { params } = yield* HttpRouter.RouteContext;
       const granted = grant(identity.orgId, params);
       if (!granted) return HttpServerResponse.text("invalid project slug", { status: 400 });
+      const root = worktreePrefix(auth, identity.userId);
       const credentials = config.buckets.get(identity.orgId);
+      if (root && !credentials) return HttpServerResponse.empty({ status: 503 });
       const s3 = credentials
         ? yield* credentials
         : config.resolve && auth.resolveUserOrgRole
@@ -396,7 +415,7 @@ const projectFilesRoute = (
       }
       if (!s3)
         return HttpServerResponse.text("organization files are not provisioned", { status: 403 });
-      return yield* issueGrant(s3, granted);
+      return yield* issueGrant(s3, { ...granted, prefix: root + granted.prefix });
     }),
   );
 
@@ -456,7 +475,10 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
         /[\\\p{Cc}]/u.test(path)
       )
         return HttpServerResponse.empty({ status: 400 });
-      const key = projectFileKey(orgId, undefined, path);
+      const root = worktreePrefix(auth, userId);
+      if (root && !auth.projectFiles?.buckets.has(orgId))
+        return HttpServerResponse.empty({ status: 503 });
+      const key = root + projectFileKey(orgId, undefined, path);
       if (new TextEncoder().encode(key).length > 1024)
         return HttpServerResponse.empty({ status: 400 });
       const length = Number(request.headers["content-length"]);

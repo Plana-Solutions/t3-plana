@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import { signProjectFilesToken } from "./projectFiles.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
 import {
+  DEV_SANDBOX_TIMEOUT_SECONDS,
   buildServerAnswersProbeArgv,
   buildT3ConnectGrantArgv,
   decodeSandboxBootPhase,
@@ -55,6 +56,7 @@ export interface DaytonaWakeHandlersOptions {
     | {
         readonly relayUrl: string;
         readonly env?: Readonly<Record<string, string>>;
+        readonly development?: boolean;
         readonly requireBackup?: boolean | undefined;
         readonly backup?: {
           readonly key: Redacted.Redacted<string>;
@@ -174,6 +176,7 @@ export const makeDaytonaWakeHandlers = ({
         ownerUserId: input.userId,
         orgId: input.orgId,
         relayUrl: provisioning.relayUrl,
+        development: provisioning.development === true,
         ...(provisioning.env ? { extraEnv: provisioning.env } : {}),
         ...(backup ? { backup } : {}),
         ...(projectFiles ? { projectFiles } : {}),
@@ -186,16 +189,14 @@ export const makeDaytonaWakeHandlers = ({
     environmentId: EnvironmentId,
     linkGrant: string,
   ) {
+    const timeout = provisioning?.development ? Duration.seconds(45) : SERVER_ANSWER_TIMEOUT;
     yield* sandbox
-      .waitUntilReady(
-        { command: buildServerAnswersProbeArgv({ environmentId }) },
-        { timeout: SERVER_ANSWER_TIMEOUT },
-      )
+      .waitUntilReady({ command: buildServerAnswersProbeArgv({ environmentId }) }, { timeout })
       .pipe(
         Effect.mapError(
           (cause) =>
             new DaytonaWakeError({
-              message: `Sandbox '${sandbox.sandboxId}' server did not answer within ${Duration.format(SERVER_ANSWER_TIMEOUT)}`,
+              message: `Sandbox '${sandbox.sandboxId}' server did not answer within ${Duration.format(timeout)}`,
               cause,
             }),
         ),
@@ -330,7 +331,13 @@ export const makeDaytonaWakeHandlers = ({
         "keep_awake_failed",
         Effect.gen(function* () {
           const found = yield* client.find(environmentId);
-          if (found?.status === "running") yield* found.sandbox.resetSandboxIdleTimer();
+          if (found?.status !== "running") return;
+          yield* found.sandbox.resetSandboxIdleTimer();
+          if (provisioning.development) {
+            yield* found.sandbox.updateSandboxLifecyclePolicy({
+              timeout_seconds: DEV_SANDBOX_TIMEOUT_SECONDS,
+            });
+          }
         }),
       );
     }),

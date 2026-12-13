@@ -347,7 +347,12 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
   const localBySlug = new Map(localAppList.map((app) => [app.slug, app.id]));
   const localIds = new Set(localAppList.map((app) => app.id));
 
+  const hosted = (yield* Config.String("PLANA_LOCAL_PREVIEW").pipe(Config.withDefault(""))) === "1";
   const copy = Effect.fn("executor-seed.copy")(function* (state: SeedState, app: App) {
+    if (hosted && localBySlug.has(app.slug)) {
+      yield* Console.error(`${app.slug}: keeping the existing worktree app`);
+      return state;
+    }
     const out = path.join(work, app.id);
     const { commit } = (yield* executorJson(
       AppSource,

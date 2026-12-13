@@ -15,6 +15,29 @@ describe("sandbox blueprint", () => {
     );
   });
 
+  it("deletes idle dev sandboxes without the default five-minute pause or implicit wake", () => {
+    const input = {
+      environmentId: EnvironmentId.make("env-dev-1"),
+      ownerUserId: "user-1",
+      orgId: "org-1",
+      relayUrl: "https://relay.example.com",
+    };
+    expect(planaSandboxInput({ ...input, development: true }).lifecyclePolicy).toEqual({
+      idleExpiry: "15 minutes",
+      onIdleTimeout: "delete",
+      timeout: "3600 seconds",
+      onTimeout: "delete",
+      wakeOnRequest: false,
+    });
+    expect(planaSandboxInput(input).lifecyclePolicy).toEqual({
+      idleExpiry: "15 minutes",
+      onIdleTimeout: "pause",
+      timeout: "24 hours",
+      onTimeout: "pause",
+      wakeOnRequest: false,
+    });
+  });
+
   it("builds the sandbox input and the t3 connect --grant command", () => {
     const environmentId = EnvironmentId.make("env-user-sandbox-1");
 

@@ -547,6 +547,7 @@ it.effect("returns 503 for /v1/sandbox-backup-credentials when backups are not c
   }),
 );
 
+const testWorktree = "f".repeat(32);
 const projectFilesTokenKey = Redacted.make("backup-hmac-secret");
 const projectFilesToken = signProjectFilesToken(projectFilesTokenKey, {
   environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
@@ -569,7 +570,9 @@ const makeProjectFilesClient = Effect.fn(function* (
     Effect.sync(() =>
       HttpRouter.toWebHandler(
         PolicyHttp.layer({
+          development: true,
           verifyPlanaToken: makePlanaVerifier({
+            scoped: { userId: `wt-${testWorktree}-user_acme`, orgId: "acme", orgRole: "member" },
             admin: { userId: "user_acme", orgId: "acme", orgRole: "admin" },
             member: { userId: "user_acme", orgId: "acme", orgRole: "member" },
           }),
@@ -639,6 +642,8 @@ it.effect(
       assert.equal((yield* put(path)).status, 201);
       role = "member";
       assert.equal((yield* put("employee.pdf", "member")).status, 201);
+      assert.equal((yield* put("preview.pdf", "scoped")).status, 201);
+      assert.equal(uploaded.pop(), `worktrees/${testWorktree}/orgs/acme/files/preview.pdf`);
       role = null;
       assert.equal((yield* put("removed.pdf", "member")).status, 403);
       assert.deepEqual(uploaded, ["orgs/acme/files/Å/plan.pdf", "orgs/acme/files/employee.pdf"]);
@@ -658,6 +663,15 @@ it.effect("scopes /v1/project-files credentials to the token's org and project o
         return { bucket: creds.Bucket, prefix: creds.Prefix, scope: claims.scope, claims };
       });
 
+    const scoped = yield* signProjectFilesToken(projectFilesTokenKey, {
+      environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
+      orgId: "acme",
+      userId: `wt-${testWorktree}-user_acme`,
+    });
+    const isolated = yield* grantOf(yield* get("/v1/project-files/outputs/r2-credentials", scoped));
+    assert.deepEqual(isolated.claims.paths.prefixPaths, [
+      `worktrees/${testWorktree}/orgs/acme/outputs/`,
+    ]);
     const token = yield* projectFilesToken;
     assert.equal((yield* get("/v1/project-files/r2-credentials")).status, 401);
     assert.equal((yield* get("/v1/project-files/r2-credentials", "Bearer forged")).status, 401);

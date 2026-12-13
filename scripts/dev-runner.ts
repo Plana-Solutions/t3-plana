@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
 import { resolveGitWorktreePath, resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isLocalDevModeAllowed, localDevDisabledMessage } from "@t3tools/shared/planaConfig";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as HttpClient from "effect/http/HttpClient";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ChildProcess } from "effect/process";
 
 import { defaultDevMemoryLimitBytes, enforceDevMemoryLimit } from "./lib/dev-memory-limit.ts";
@@ -207,6 +211,32 @@ export class DevRunnerBuiltNeedsShareError extends Schema.TaggedError<DevRunnerB
 ) {
   override get message(): string {
     return `--built requires --share in dev or dev:web mode (got ${this.mode}).`;
+  }
+}
+
+export class HostedDevSetupError extends Schema.TaggedError<HostedDevSetupError>()(
+  "HostedDevSetupError",
+  { message: Schema.String },
+) {}
+
+export function missingHostedDevSettings(env: NodeJS.ProcessEnv) {
+  const missing: string[] = [];
+  for (const name of ["VITE_PLANA_AUTH_URL", "VITE_PLANA_POLICY_URL", "VITE_T3CODE_RELAY_URL"]) {
+    const url = URL.parse(env[name] ?? "");
+    if (url?.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+      missing.push(name);
+  }
+  return missing;
+}
+
+export class DevRunnerLocalStackDisabledError extends Schema.TaggedError<DevRunnerLocalStackDisabledError>()(
+  "DevRunnerLocalStackDisabledError",
+  {
+    mode: Schema.Literals(["dev", "dev:server", "dev:web", "dev:desktop"]),
+  },
+) {
+  override get message(): string {
+    return localDevDisabledMessage(this.mode);
   }
 }
 
@@ -760,12 +790,16 @@ interface DevRunnerCliInput {
   readonly seed?: boolean | undefined;
   readonly built: boolean;
   readonly memoryLimitGb?: number | undefined;
+  readonly allowLocalDevStack?: boolean | undefined;
   readonly runArgs: ReadonlyArray<string>;
 }
 
 export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput")(function* (
   input: DevRunnerCliInput,
 ) {
+  if (!isLocalDevModeAllowed(input.mode, input.allowLocalDevStack)) {
+    return yield* new DevRunnerLocalStackDisabledError({ mode: input.mode });
+  }
   const { portOffset, devInstance } = yield* OffsetConfig.pipe(
     Effect.mapError(
       (cause) =>
@@ -845,6 +879,103 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   // surprising side effect from a command documented as inert.
   if (input.dryRun) {
     return;
+  }
+
+  if (input.mode === "dev:web" && env.PLANA_LOCAL_PREVIEW === "1") {
+    const missing = missingHostedDevSettings(env);
+    if (missing.length) {
+      return yield* new HostedDevSetupError({
+        message: `Incomplete Infisical dev settings: ${missing.join(", ")}. Hosted preview stopped before sharing or starting Vite.`,
+      });
+    }
+    if (
+      env.VITE_PLANA_POLICY_URL !==
+        "https://plana-policy-api-dev.plana-marketing-site.workers.dev" ||
+      env.VITE_T3CODE_RELAY_URL !== "https://relay-dev.planasolutions.ai"
+    ) {
+      return yield* new HostedDevSetupError({
+        message: "Hosted previews require the Plana dev Policy and Relay.",
+      });
+    }
+    const root = (yield* Path.Path).dirname(import.meta.dirname);
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const state = path.join(root, ".local", "hosted");
+    const identity = path.join(state, "worktree");
+    yield* fs.makeDirectory(state, { recursive: true, mode: 0o700 });
+    if (!(yield* fs.exists(identity))) {
+      yield* fs.writeFileString(
+        identity,
+        (yield* SecureRandom.SecureRandom.pipe(
+          Effect.flatMap((random) => random.uuidV4()),
+          Effect.provide(SecureRandom.layerWebCrypto),
+        )).replaceAll("-", ""),
+        { flag: "wx", mode: 0o600 },
+      );
+    }
+    const worktree = yield* fs.readFileString(identity);
+    if (!/^[a-f0-9]{32}$/.test(worktree))
+      return yield* new HostedDevSetupError({ message: "Invalid hosted worktree identity." });
+    env.PLANA_WORKTREE_ID = worktree;
+    const supported = yield* HttpClient.get(
+      new URL("/api/plana-auth/get-session", env.VITE_PLANA_POLICY_URL).href,
+      {
+        headers: { "x-plana-worktree": worktree },
+      },
+    ).pipe(
+      Effect.flatMap((response) =>
+        response.text.pipe(
+          Effect.as(response.status === 200 && response.headers["x-plana-worktree"] === worktree),
+        ),
+      ),
+      Effect.timeout("10 seconds"),
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.mapError(
+        () =>
+          new HostedDevSetupError({
+            message: "Cannot verify hosted dev Policy. Check the dev endpoint.",
+          }),
+      ),
+    );
+    if (!supported)
+      return yield* new HostedDevSetupError({
+        message: "Deploy worktree-aware dev Policy before launching. Refusing an unscoped session.",
+      });
+    const build = yield* resolveSpawnCommand("vp", ["run", "build:hosted-server"], { env });
+    for (const step of [
+      { command: build.command, args: build.args, shell: build.shell, label: "server build" },
+      {
+        command: yield* HostProcess.ExecutablePath,
+        args: [
+          "scripts/executor-seed.ts",
+          "property-base",
+          "--source-host",
+          "https://executor-next.planasolutions.ai",
+        ],
+        shell: false,
+        label: "worktree Executor setup",
+      },
+    ]) {
+      const code = yield* ChildProcess.make(step.command, step.args, {
+        cwd: root,
+        env,
+        extendEnv: false,
+        stdin: "ignore",
+        // The seeder prints its local registration, including the private password.
+        stdout: "ignore",
+        stderr: "inherit",
+        shell: step.shell,
+      }).pipe(
+        Effect.flatMap((process) => process.exitCode),
+        Effect.scoped,
+        Effect.mapError(
+          () => new HostedDevSetupError({ message: `Unable to start ${step.label}.` }),
+        ),
+      );
+      if (code !== 0)
+        return yield* new HostedDevSetupError({ message: `Hosted ${step.label} failed.` });
+    }
   }
 
   // Same state directory as the server's deriveServerPaths, so `dev:web` (no server) skips it.

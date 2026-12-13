@@ -49,6 +49,8 @@ import { Spinner } from "../components/ui/spinner";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
+import { cn } from "../lib/utils";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -541,11 +543,16 @@ export function McpAppPageView({
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {isElectron ? <WorkspacePageHeader electron /> : null}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-border border-b px-4">
+        <header
+          className={cn(
+            "flex h-12 shrink-0 items-center justify-between gap-3 border-border border-b px-4",
+            !isElectron && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          )}
+        >
           <h1 className="min-w-0 flex-1 truncate font-semibold text-foreground text-sm">
             {heading}
           </h1>
-          <div className="flex min-w-0 empty:hidden" ref={setActions} />
+          <div className="flex max-w-[60%] min-w-0 empty:hidden" ref={setActions} />
           <Button
             aria-label={gt`Reload ${{ page: heading }}`}
             onClick={reopen}
@@ -554,7 +561,9 @@ export function McpAppPageView({
             variant="ghost"
           >
             <RefreshCwIcon className="size-3.5" />
-            <T>Reload</T>
+            <span className="max-sm:hidden">
+              <T>Reload</T>
+            </span>
           </Button>
         </header>
         {status === null ? null : (

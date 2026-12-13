@@ -284,7 +284,7 @@ function PageRow(props: {
         {props.icon}
         <span className="min-w-0 flex-1 truncate">{props.label}</span>
         {props.detail === undefined ? null : (
-          <span className="shrink-0 text-muted-foreground text-xs">{props.detail}</span>
+          <span className="max-w-[45%] truncate text-muted-foreground text-xs">{props.detail}</span>
         )}
       </SidebarMenuButton>
       {props.action}

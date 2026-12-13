@@ -1,3 +1,10 @@
+import * as Schema from "effect/Schema";
+import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
+import { usePlanaAuth } from "../auth/planaAuthClient";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -5,6 +12,8 @@ import { issueTrackerBindings } from "@t3tools/client-runtime/state/issue-tracke
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
+  PLANA_SHARED_CHATS,
+  PlanaSharedChat,
   EXECUTOR_TRACKER,
   executorDeskScope,
   issueTrackerBindingScopes,
@@ -632,6 +641,47 @@ function NewProjectDialog(props: {
   );
 }
 
+const sharedChats = Atom.family((user: string) =>
+  Atom.make(
+    HttpClient.get(new URL(PLANA_SHARED_CHATS, window.location.origin)).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Array(PlanaSharedChat))),
+      Effect.provide(FetchHttpClient.layer),
+    ),
+  ).pipe(Atom.refreshOnWindowFocus, Atom.withLabel("plana:shared-chats:" + user)),
+);
+
+function SharedChats() {
+  const { userId } = usePlanaAuth();
+  return userId ? <SharedChatRows userId={userId} /> : null;
+}
+
+function SharedChatRows({ userId }: { readonly userId: string }) {
+  const list = useAtomValue(sharedChats(userId));
+  if (!AsyncResult.isSuccess(list) || list.value.length === 0) return null;
+  return (
+    <SidebarGroup>
+      <SectionLabel>
+        <T>Shared with me</T>
+      </SectionLabel>
+      <SidebarMenu>
+        {list.value.map(({ shareId, owner, title }) => (
+          <SidebarMenuItem key={shareId}>
+            <SidebarMenuButton
+              size="sm"
+              aria-label={title + " · " + owner}
+              render={<a href={"/guest?share=" + encodeURIComponent(shareId)} />}
+            >
+              <MessageSquareIcon className="size-4" />
+              <span className="min-w-0 flex-1 truncate">{title}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        ))}
+      </SidebarMenu>
+    </SidebarGroup>
+  );
+}
+
 function LooseChats(props: {
   readonly environmentId: EnvironmentId;
   readonly appId: string | null;
@@ -807,6 +857,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
         </SidebarMenu>
       </SidebarGroup>
       <AppsSection target={target} onNavigate={props.onNavigate} />
+      {isPlanaAuthConfigured() ? <SharedChats /> : null}
       <LooseChats
         key={environmentId}
         environmentId={environmentId}
@@ -1181,6 +1232,7 @@ export function PlanaProjectSidebar(props: {
           onNavigate={onNavigate}
         />
       )}
+      {isPlanaAuthConfigured() ? <SharedChats /> : null}
       <LooseChats
         key={target.environmentId}
         environmentId={target.environmentId}

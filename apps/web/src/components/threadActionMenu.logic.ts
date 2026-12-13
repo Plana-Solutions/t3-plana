@@ -1,3 +1,4 @@
+import { isPlanaAuthConfigured } from "~/auth/planaAuthConfig";
 import type { ContextMenuItem, UiSurface } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
@@ -252,7 +253,15 @@ export function buildThreadActionMenuItems(
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
     ...(state.canShareWithGuest
-      ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
+      ? [
+          {
+            id: "share-guest" as const,
+            label: isPlanaAuthConfigured()
+              ? resolve(msg("Share with colleagues"))
+              : resolve(msg("Share with guest")),
+            icon: "user-plus",
+          },
+        ]
       : []),
     ...(state.canMoveWorkspace
       ? [
@@ -392,7 +401,10 @@ export function withoutHiddenThreadActions(
   visible: (surface: UiSurface) => boolean,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return items.flatMap((item): Array<ContextMenuItem<ThreadActionMenuId>> => {
-    const surface = THREAD_ACTION_SURFACES[item.id];
+    const surface =
+      item.id === "share-guest" && isPlanaAuthConfigured()
+        ? undefined
+        : THREAD_ACTION_SURFACES[item.id];
     if (surface !== undefined && !visible(surface)) return [];
     if (item.children === undefined) return [item];
     const children = withoutHiddenThreadActions(item.children, visible);

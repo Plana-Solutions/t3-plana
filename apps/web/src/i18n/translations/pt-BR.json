@@ -6696,6 +6696,7 @@
   "646a8bc95b317f8c": "Copiar thread",
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
+  "8abb96649d65d4af": "Compartilhar com colegas",
   "ee6c5844f9bfa854": "Compartilhar com convidado",
   "2d3d7b18b952105e": "Reiniciar a sessão do agente",
   "9f8126ae246984b2": "A sessão do agente será reiniciada",
@@ -9340,7 +9341,6 @@
   "e4cdb23798a61462": "Ignorados por tamanho (mais de 100 MB) ou caminho inválido",
   "2932d299f18de6af": "O armazenamento de arquivos não está conectado.",
   "efe494823426a7f9": "Entrar novamente",
-  "ca71e4b273db06da": "Somente proprietários e administradores podem enviar pastas.",
   "efe833e6f67afbf4": "Enviando…",
   "30a4172d9773c4ff": "Enviar pasta",
   "dea7a8285b4d189b": [
@@ -9453,6 +9453,7 @@
   "ce9a4284583ec40b": "Novo projeto",
   "12d42d168d61430a": "Não foi possível criar o projeto.",
   "baaf07d893736ec8": "Criar",
+  "777bcd512498bc96": "Compartilhados comigo",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
@@ -10245,7 +10246,6 @@
   "ec5e89ce54bc1048": "Criar link",
   "e2b5f170e6809236": [["guestName"], " é convidado"],
   "012e3236dca5e881": "Link de convidado ativo",
-  "46215f972e430c49": "Convidado",
   "360366a33f235a20": [
     [
       "count",
@@ -10256,10 +10256,14 @@
       }
     ]
   ],
+  "46215f972e430c49": "Convidado",
   "ff14af278ec777a8": ["Dispensar a mensagem de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar a mensagem de ", ["guestName"]],
+  "3713464ad11a4575": "Compartilhar com colegas",
   "1b8e5125412bfefb": "Compartilhar com convidado",
+  "3479c72c97b1663b": "Seus colegas podem ver esta conversa, incluindo as mensagens anteriores, o raciocínio e a saída dos comandos. Você aprova ou descarta cada mensagem proposta.",
   "356ec2ce33231586": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Cada mensagem enviada por ele aguarda você.",
+  "a87e4c3f2589d1c1": "E-mails profissionais separados por vírgulas",
   "abd89e9eefedf11b": "Concluído",
   "18d166056c1ab6ff": "Parar de compartilhar",
   "7a2d510eac9e4587": "Link de convidado expirado",
@@ -12946,6 +12950,8 @@
   "ef4769c41092fcfd": "Mensagem",
   "9d6809340878123a": "Arquivos para anexar",
   "da213f610a6cea88": "Enviar",
+  "0d870abf737891c1": "Esta conversa está indisponível. Tente novamente mais tarde ou peça ao proprietário para verificar o compartilhamento.",
+  "f59522cc23b6e622": "Voltar às conversas",
   "cca4308fd3271348": "Entrar em uma thread compartilhada",
   "5ff008032f77bf33": "Entrar",
   "bbdf85f06b8cc315": "O proprietário vê seu nome e aprova cada mensagem antes que o agente a receba.",

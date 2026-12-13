@@ -185,7 +185,7 @@ export function CompanyPolicyEditButton(): ReactNode {
 const isAdminRole = (role: string | undefined) =>
   role?.split(",").some((part) => part.trim() === "owner" || part.trim() === "admin") === true;
 
-export function useAdminOrganization(apiUrl: string) {
+function useAdminOrganization(apiUrl: string) {
   const activeOrganization = authClient.useActiveOrganization();
   const activeMember = authClient.useActiveMember();
   const organization: AdminOrganization | null =

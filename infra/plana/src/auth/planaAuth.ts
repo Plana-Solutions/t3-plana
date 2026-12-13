@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 
 import type { SendAccountEvent } from "./accountWebhook.ts";
-import { planaProvisionPlugin } from "./customers.ts";
+import { planaProvisionPlugin, type SetupConfig } from "./customers.ts";
 import type { SendPlanaEmail } from "./email.ts";
 import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
 import { primaryRole } from "./roles.ts";
@@ -24,6 +24,7 @@ export interface PlanaAuthSettings {
   readonly audience: string;
   readonly sendEmail: SendPlanaEmail;
   readonly sendAccountEvent: SendAccountEvent;
+  readonly setup: SetupConfig;
   readonly setupToken?: Redacted.Redacted<string> | undefined;
   readonly secret?: Redacted.Redacted<string> | undefined;
 }
@@ -155,7 +156,11 @@ export const make = (settings: PlanaAuthSettings) => {
         },
       }),
       planaInvitePlugin(inviteDeps),
-      planaProvisionPlugin({ ...inviteDeps, setupToken: settings.setupToken }),
+      planaProvisionPlugin({
+        ...inviteDeps,
+        setup: settings.setup,
+        setupToken: settings.setupToken,
+      }),
       endSessionsOnMembershipChange,
     ],
   }).pipe(

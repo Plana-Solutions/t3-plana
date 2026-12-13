@@ -9,8 +9,8 @@ import type { SendPlanaEmail } from "./email.ts";
 import { isOrgAdminRole } from "./roles.ts";
 
 type AuthContext = Awaited<Auth["$context"]>;
-type MemberRow = { id: string; organizationId: string; role: string };
 
+/** The slice of the auth context that inviting uses, so any configured instance fits. */
 export interface InviteContext {
   readonly baseURL: AuthContext["baseURL"];
   readonly adapter: Pick<AuthContext["adapter"], "findOne" | "findMany" | "create" | "update">;
@@ -22,11 +22,14 @@ export interface InviteContext {
 
 const INVITE_LINK_DAYS = 7;
 const ROLE_LABELS = { owner: "Ägare", admin: "Administratör", member: "Medlem" } as const;
+
 export type InviteRole = keyof typeof ROLE_LABELS;
 
 export interface InviteDeps {
   readonly sendEmail: SendPlanaEmail;
+  /** Builds the emailed link to the web app's set-password page for a reset token. */
   readonly setPasswordLink: (token: string) => string;
+  /** Called once a person joins an organization; must not reject. */
   readonly onMemberAdded?: (member: {
     readonly userId: string;
     readonly organizationId: string;
@@ -34,6 +37,7 @@ export interface InviteDeps {
 }
 
 export interface InviteInput {
+  readonly ownerAction?: "invite" | "resend";
   readonly organizationId: string;
   readonly email: string;
   readonly role: InviteRole;
@@ -41,11 +45,11 @@ export interface InviteInput {
 }
 
 export class InviteError extends Schema.TaggedError<InviteError>()("InviteError", {
-  reason: Schema.Literals([
-    "organization_not_found",
-    "already_member",
-    "in_other_organization",
-    "email_failed",
+  reason: Schema.Union([
+    Schema.Literal("organization_not_found"),
+    Schema.Literal("already_member"),
+    Schema.Literal("in_other_organization"),
+    Schema.Literal("email_failed"),
   ]),
   cause: Schema.optional(Schema.Defect()),
 }) {
@@ -56,25 +60,36 @@ export class InviteError extends Schema.TaggedError<InviteError>()("InviteError"
 
 export const isInviteError = Schema.is(InviteError);
 
-const newToken = () =>
+const newToken = (): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
+/** Finds or creates the user without a password; the account row appears when they set one. */
 export const ensureInvitedUser = async (context: InviteContext, email: string) => {
   const existing = await context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
   if (existing !== null) return existing;
   try {
     const user = await context.internalAdapter.createUser(
-      { email, name: email.split("@")[0] ?? email, emailVerified: false },
+      {
+        email,
+        name: email.split("@")[0] ?? email,
+        emailVerified: false,
+      },
       { method: "plana-invite" },
     );
     return { user, accounts: [] };
   } catch (error) {
+    // A concurrent invite for the same email may have won the unique-email insert.
     const winner = await context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
     if (winner !== null) return winner;
     throw error;
   }
 };
 
+/**
+ * Invites `email` into an organization: creates the user if needed, makes them a member, and mails
+ * a link where they choose a password. The link is a normal password-reset token, so inviting an
+ * invitee again just sends a fresh one.
+ */
 export const inviteMember = async (
   context: InviteContext,
   deps: InviteDeps,
@@ -88,44 +103,95 @@ export const inviteMember = async (
   if (organization === null) throw new InviteError({ reason: "organization_not_found" });
 
   const { user, accounts } = await ensureInvitedUser(context, email);
-  const hasPassword = accounts.some((a) => a.providerId === "credential" && a.password);
-  const readSingleOrgMember = async () => {
-    const rows = await context.adapter.findMany<MemberRow>({
-      model: "member",
-      where: [{ field: "userId", value: user.id }],
-    });
-    if (rows.some((m) => m.organizationId !== organization.id)) {
-      throw new InviteError({ reason: "in_other_organization" });
-    }
-    return rows[0];
-  };
+  const memberships = await context.adapter.findMany<{
+    id: string;
+    organizationId: string;
+    role: string;
+  }>({
+    model: "member",
+    where: [{ field: "userId", value: user.id }],
+  });
+  // A person belongs to one organization.
+  if (memberships.some((member) => member.organizationId !== organization.id)) {
+    throw new InviteError({ reason: "in_other_organization" });
+  }
+  const current = memberships[0];
+  const initialOwner = input.ownerAction === "invite";
+  if (
+    (input.ownerAction === "resend" && current?.role !== "owner") ||
+    (initialOwner && (user.emailVerified || accounts.length > 0))
+  ) {
+    throw new InviteError({ reason: "already_member" });
+  }
+  const hasPassword = accounts.some(
+    (account) => account.providerId === "credential" && account.password,
+  );
+  if (current !== undefined && (hasPassword || initialOwner))
+    throw new InviteError({ reason: "already_member" });
+  // Resending an invitation never demotes an owner who has not set a password yet.
+  let role: InviteRole = current?.role === "owner" ? "owner" : input.role;
 
-  let existing = await readSingleOrgMember();
-  let role: InviteRole = existing?.role === "owner" ? "owner" : input.role;
-  if (existing === undefined) {
+  if (current === undefined) {
+    let created = false;
+    let winner: { id: string; organizationId: string; role: string } | undefined;
     try {
       await context.adapter.create({
         model: "member",
+        // Concurrent first invites to different addresses must contend for one D1 primary key.
+        forceAllowId: initialOwner,
         data: {
+          ...(initialOwner ? { id: `initial-owner-${organization.id}` } : {}),
           organizationId: organization.id,
           userId: user.id,
           role,
           createdAt: DateTime.toDate(DateTime.nowUnsafe()),
         },
       });
-      await deps.onMemberAdded?.({ userId: user.id, organizationId: organization.id });
+      created = true;
     } catch (error) {
-      // `plana_member_userId_unique` enforces one membership per user; re-read winning row.
-      existing = await readSingleOrgMember();
-      if (existing === undefined) throw error;
+      // `plana_member_userId_unique` enforces one membership per user; re-read the winning row.
+      const raced = await context.adapter.findMany<{
+        id: string;
+        organizationId: string;
+        role: string;
+      }>({
+        model: "member",
+        where: [{ field: "userId", value: user.id }],
+      });
+      if (raced.length === 0) {
+        if (
+          initialOwner &&
+          (await context.adapter.findOne({
+            model: "member",
+            where: [
+              { field: "organizationId", value: organization.id },
+              { field: "role", value: "owner" },
+            ],
+          }))
+        )
+          throw new InviteError({ reason: "already_member" });
+        throw error;
+      }
+      if (raced.some((member) => member.organizationId !== organization.id)) {
+        throw new InviteError({ reason: "in_other_organization" });
+      }
+      winner = raced[0];
     }
-  }
-  if (existing !== undefined) {
-    if (hasPassword) throw new InviteError({ reason: "already_member" });
-    role = existing.role === "owner" ? "owner" : input.role;
+    if (created) {
+      await deps.onMemberAdded?.({ userId: user.id, organizationId: organization.id });
+    } else if (winner !== undefined) {
+      if (hasPassword || initialOwner) throw new InviteError({ reason: "already_member" });
+      role = winner.role === "owner" ? "owner" : input.role;
+      await context.adapter.update({
+        model: "member",
+        where: [{ field: "id", value: winner.id }],
+        update: { role },
+      });
+    }
+  } else if (role !== current.role) {
     await context.adapter.update({
       model: "member",
-      where: [{ field: "id", value: existing.id }],
+      where: [{ field: "id", value: current.id }],
       update: { role },
     });
   }
@@ -136,13 +202,14 @@ export const inviteMember = async (
     identifier: `reset-password:${token}`,
     expiresAt: DateTime.toDate(DateTime.add(DateTime.nowUnsafe(), { days: INVITE_LINK_DAYS })),
   });
+  const inviteLink = deps.setPasswordLink(token);
   const sent = await Effect.runPromiseExit(
     deps.sendEmail({
       template: "invitation",
       to: email,
       subject: `Du har blivit inbjuden till ${organization.name} på Plana`,
       variables: {
-        inviteLink: deps.setPasswordLink(token),
+        inviteLink,
         inviterName: input.inviter.name,
         inviterEmail: input.inviter.email,
         organizationName: organization.name,
@@ -158,7 +225,7 @@ export const inviteMember = async (
 const InviteBody = Schema.toStandardSchemaV1(
   Schema.Struct({
     email: Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)),
-    role: Schema.Literals(["admin", "member"]),
+    role: Schema.Union([Schema.Literal("admin"), Schema.Literal("member")]),
   }),
 );
 
@@ -169,9 +236,12 @@ const REFUSALS = {
   email_failed: ["INTERNAL_SERVER_ERROR", "The invitation email could not be sent."],
 } as const;
 
+/** `POST /plana/invite-member`: how an organization owner or admin adds a person. */
 export const planaInvitePlugin = (deps: InviteDeps) =>
   ({
     id: "plana-invite",
+    // Enforce Plana's single-organization invariant at the D1 level so concurrent invites cannot
+    // attach one user to two organizations or create duplicate memberships.
     schema: {
       member: {
         fields: {},
@@ -195,7 +265,11 @@ export const planaInvitePlugin = (deps: InviteDeps) =>
                   ],
                 })
               : null;
-          if (typeof organizationId !== "string" || !caller || !isOrgAdminRole(caller.role)) {
+          if (
+            typeof organizationId !== "string" ||
+            caller === null ||
+            !isOrgAdminRole(caller.role)
+          ) {
             throw new APIError("FORBIDDEN", { message: "Only organization admins can invite." });
           }
           await inviteMember(ctx.context, deps, {

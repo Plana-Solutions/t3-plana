@@ -7424,6 +7424,7 @@
   "646a8bc95b317f8c": "Skopiuj wątek",
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
+  "8abb96649d65d4af": "Udostępnij współpracownikom",
   "ee6c5844f9bfa854": "Udostępnij gościowi",
   "2d3d7b18b952105e": "Uruchom ponownie sesję agenta",
   "9f8126ae246984b2": "Sesja agenta zostanie uruchomiona ponownie",
@@ -10253,7 +10254,6 @@
   "e4cdb23798a61462": "Pominięto ze względu na rozmiar (ponad 100 MB) lub nieprawidłową ścieżkę",
   "2932d299f18de6af": "Magazyn plików nie jest połączony.",
   "efe494823426a7f9": "Zaloguj się ponownie",
-  "ca71e4b273db06da": "Tylko właściciele i administratorzy mogą przesyłać foldery.",
   "efe833e6f67afbf4": "Przesyłanie…",
   "30a4172d9773c4ff": "Prześlij folder",
   "dea7a8285b4d189b": [
@@ -10366,6 +10366,7 @@
   "ce9a4284583ec40b": "Nowy projekt",
   "12d42d168d61430a": "Nie udało się utworzyć projektu.",
   "baaf07d893736ec8": "Utwórz",
+  "777bcd512498bc96": "Udostępnione mi",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
@@ -11184,7 +11185,6 @@
   "ec5e89ce54bc1048": "Utwórz link",
   "e2b5f170e6809236": [["guestName"], " jest gościem"],
   "012e3236dca5e881": "Link gościa aktywny",
-  "46215f972e430c49": "Gość",
   "360366a33f235a20": [
     [
       "count",
@@ -11197,10 +11197,14 @@
       }
     ]
   ],
+  "46215f972e430c49": "Gość",
   "ff14af278ec777a8": ["Zamknij wiadomość od ", ["guestName"]],
   "8f08cbfce09b2162": ["Wyślij wiadomość od ", ["guestName"]],
+  "3713464ad11a4575": "Udostępnij współpracownikom",
   "1b8e5125412bfefb": "Udostępnij gościowi",
+  "3479c72c97b1663b": "Współpracownicy zobaczą ten czat wraz z wcześniejszymi wiadomościami, rozumowaniem i wynikami poleceń. Każdą proponowaną wiadomość zatwierdzasz lub odrzucasz.",
   "356ec2ce33231586": "Gość widzi wątek tak jak Ty, łącznie z wynikami poleceń i rozumowaniem agenta. Każda wiadomość od niego czeka na Ciebie.",
+  "a87e4c3f2589d1c1": "Służbowe adresy e-mail oddzielone przecinkami",
   "abd89e9eefedf11b": "Gotowe",
   "18d166056c1ab6ff": "Przestań udostępniać",
   "7a2d510eac9e4587": "Link gościa wygasł",
@@ -13994,6 +13998,8 @@
   "ef4769c41092fcfd": "Wiadomość",
   "9d6809340878123a": "Pliki do załączenia",
   "da213f610a6cea88": "Wyślij",
+  "0d870abf737891c1": "Ten czat jest niedostępny. Spróbuj ponownie później lub poproś właściciela o sprawdzenie ustawień udostępniania.",
+  "f59522cc23b6e622": "Wróć do czatów",
   "cca4308fd3271348": "Dołącz do udostępnionego wątku",
   "5ff008032f77bf33": "Dołącz",
   "bbdf85f06b8cc315": "Właściciel widzi Twoje imię i zatwierdza każdą wiadomość, zanim dotrze ona do agenta.",

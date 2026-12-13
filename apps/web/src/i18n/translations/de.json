@@ -6763,6 +6763,7 @@
   "646a8bc95b317f8c": "Thread kopieren",
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
+  "8abb96649d65d4af": "Mit Kollegen teilen",
   "ee6c5844f9bfa854": "Mit Gast teilen",
   "2d3d7b18b952105e": "Agentensitzung neu starten",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
@@ -9389,7 +9390,6 @@
   "e4cdb23798a61462": "Übersprungen wegen Größe (über 100 MB) oder ungültigem Pfad",
   "2932d299f18de6af": "Dateispeicher ist nicht verbunden.",
   "efe494823426a7f9": "Erneut anmelden",
-  "ca71e4b273db06da": "Nur Inhaber und Administratoren können Ordner hochladen.",
   "efe833e6f67afbf4": "Wird hochgeladen…",
   "30a4172d9773c4ff": "Ordner hochladen",
   "dea7a8285b4d189b": [
@@ -9502,6 +9502,7 @@
   "ce9a4284583ec40b": "Neues Projekt",
   "12d42d168d61430a": "Projekt konnte nicht erstellt werden.",
   "baaf07d893736ec8": "Erstellen",
+  "777bcd512498bc96": "Mit mir geteilt",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
@@ -10299,7 +10300,6 @@
   "ec5e89ce54bc1048": "Link erstellen",
   "e2b5f170e6809236": [["guestName"], " ist Gast"],
   "012e3236dca5e881": "Gastlink aktiv",
-  "46215f972e430c49": "Gast",
   "360366a33f235a20": [
     [
       "count",
@@ -10310,10 +10310,14 @@
       }
     ]
   ],
+  "46215f972e430c49": "Gast",
   "ff14af278ec777a8": ["Nachricht von ", ["guestName"], " verwerfen"],
   "8f08cbfce09b2162": ["Nachricht von ", ["guestName"], " senden"],
+  "3713464ad11a4575": "Mit Kollegen teilen",
   "1b8e5125412bfefb": "Mit Gast teilen",
+  "3479c72c97b1663b": "Kollegen sehen diesen Chat samt früheren Nachrichten, Gedankengängen und Befehlsausgaben. Du bestätigst jeden Nachrichtenvorschlag oder lehnst ihn ab.",
   "356ec2ce33231586": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgabe und Überlegungen des Agenten. Jede Nachricht, die er sendet, wartet auf dich.",
+  "a87e4c3f2589d1c1": "Geschäftliche E-Mail-Adressen, durch Kommas getrennt",
   "abd89e9eefedf11b": "Fertig",
   "18d166056c1ab6ff": "Freigabe beenden",
   "7a2d510eac9e4587": "Gastlink abgelaufen",
@@ -13043,6 +13047,8 @@
   "ef4769c41092fcfd": "Nachricht",
   "9d6809340878123a": "Anzuhängende Dateien",
   "da213f610a6cea88": "Senden",
+  "0d870abf737891c1": "Dieser Chat ist nicht verfügbar. Versuche es später erneut oder bitte den Eigentümer, die Freigabe zu prüfen.",
+  "f59522cc23b6e622": "Zurück zu den Chats",
   "cca4308fd3271348": "Einem geteilten Thread beitreten",
   "5ff008032f77bf33": "Beitreten",
   "bbdf85f06b8cc315": "Der Besitzer sieht deinen Namen und genehmigt jede Nachricht, bevor der Agent sie erhält.",

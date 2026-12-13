@@ -4198,6 +4198,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     shareId: GuestShareId,
     host: TrimmedNonEmptyString,
+    colleagues: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
     expiresAt: IsoDateTime,
   }),
   Schema.Struct({
@@ -4213,6 +4214,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     shareId: GuestShareId,
     guestMessageId: GuestMessageId,
+    author: Schema.optionalKey(TrimmedNonEmptyString),
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),

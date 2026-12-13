@@ -1,3 +1,4 @@
+import { isPlanaAuthConfigured } from "~/auth/planaAuthConfig";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -1706,9 +1707,11 @@ function OpenCommandPaletteDialog(props: {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",
-      value: "action:share-thread-with-guest",
-      searchTerms: ["share", "guest", "invite", "link", "teammate"],
-      title: gt`Share with guest`,
+      value: isPlanaAuthConfigured()
+        ? "action:share-thread-with-colleagues"
+        : "action:share-thread-with-guest",
+      searchTerms: ["share", "guest", "invite", "link", "teammate", "colleague"],
+      title: isPlanaAuthConfigured() ? gt`Share with colleagues` : gt`Share with guest`,
       icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openGuestShareDialog(threadRef);

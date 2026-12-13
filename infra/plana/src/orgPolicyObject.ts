@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { Runtime } from "./provisioning/model.ts";
 import {
   PolicyStorage,
   PolicyStoreError,
@@ -21,6 +22,10 @@ export type { WritePolicyAndAuditInput, WritePolicyAndAuditOutcome };
 
 type Call<A> = Effect.Effect<A, never, Alchemy.RuntimeContext>;
 
+const RuntimeJson = Schema.fromJsonString(Runtime);
+const encodeRuntime = Schema.encodeEffect(RuntimeJson);
+const decodeRuntime = Schema.decodeUnknownEffect(RuntimeJson);
+
 const PolicyJson = Schema.fromJsonString(ManagedPolicyDocument);
 const encodePolicyJson = Schema.encodeEffect(PolicyJson);
 const decodePolicyJson = Schema.decodeUnknownEffect(PolicyJson);
@@ -29,6 +34,8 @@ const decodePolicyJson = Schema.decodeUnknownEffect(PolicyJson);
 export class OrgPolicyObject extends Cloudflare.DurableObject<
   OrgPolicyObject,
   {
+    readonly getRuntime: () => Call<Runtime | null>;
+    readonly activate: (runtime: Runtime) => Call<boolean>;
     readonly getPolicy: () => Call<StoredOrgPolicy | null>;
     readonly writePolicyAndAudit: (
       input: WritePolicyAndAuditInput,
@@ -63,7 +70,44 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
     )
     .pipe(Effect.asVoid);
 
+  yield* state.storage.sql
+    .exec(`CREATE TABLE IF NOT EXISTS company_runtime (
+    id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL, config TEXT NOT NULL
+  )`)
+    .pipe(Effect.asVoid);
+  const getRuntime = Effect.fn("OrgPolicyObject.getRuntime")(function* () {
+    const rows = yield* state.storage.sql
+      .exec<{ config: string }>("SELECT config FROM company_runtime WHERE id = 1")
+      .pipe(Effect.flatMap((cursor) => cursor.toArray()));
+    return rows[0] ? yield* decodeRuntime(rows[0].config) : null;
+  }, Effect.orDie);
   return {
+    getRuntime,
+    activate: Effect.fn("OrgPolicyObject.activate")(function* (runtime: Runtime) {
+      const encoded = yield* encodeRuntime(runtime);
+      return yield* state.storage.transaction(
+        Effect.gen(function* () {
+          const previous = yield* getRuntime();
+          if (
+            previous &&
+            (previous.orgId !== runtime.orgId ||
+              previous.stage !== runtime.stage ||
+              previous.version > runtime.version)
+          )
+            return false;
+          if (previous?.version === runtime.version)
+            return (yield* encodeRuntime(previous)) === encoded;
+          yield* state.storage.sql
+            .exec(
+              "INSERT OR REPLACE INTO company_runtime (id, version, config) VALUES (1, ?, ?)",
+              runtime.version,
+              encoded,
+            )
+            .pipe(Effect.asVoid);
+          return true;
+        }),
+      );
+    }, Effect.orDie),
     getPolicy: Effect.fn("OrgPolicyObject.getPolicy")(function* () {
       const [row] = yield* query<{
         readonly orgId: string;

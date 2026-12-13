@@ -556,7 +556,13 @@ const projectFilesToken = signProjectFilesToken(projectFilesTokenKey, {
 
 const makeProjectFilesClient = Effect.fn(function* (
   resolveUserOrgRole?: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
-  uploaded?: string[],
+  {
+    uploaded,
+    resolve,
+  }: {
+    uploaded?: string[];
+    resolve?: NonNullable<PolicyHttp.PolicyHttpAuthConfig["projectFiles"]>["resolve"];
+  } = {},
 ) {
   const { layer } = makeTestLayer();
   const { handler } = yield* Effect.acquireRelease(
@@ -575,6 +581,7 @@ const makeProjectFilesClient = Effect.fn(function* (
                 uploaded?.push(key);
                 return 201;
               }),
+            ...(resolve ? { resolve } : {}),
             buckets: new Map([
               [
                 "acme",
@@ -609,20 +616,18 @@ const makeProjectFilesClient = Effect.fn(function* (
 });
 
 it.effect(
-  "restricts source uploads to current admins and valid paths within their organization",
+  "restricts source uploads to current members and valid paths within their organization",
   () =>
     Effect.gen(function* () {
       const uploaded: string[] = [];
       let role: OrgRole | null = "owner";
-      const request = yield* makeProjectFilesClient(() => Effect.sync(() => role), uploaded);
+      const request = yield* makeProjectFilesClient(() => Effect.sync(() => role), { uploaded });
       const put = (path: string, token = "admin", org = "acme", bytes = 0) =>
         request(`/v1/orgs/${org}/files?path=${encodeURIComponent(path)}`, `Bearer ${token}`, bytes);
       const path = "A\u030A/plan.pdf";
       assert.equal((yield* put(path, "invalid")).status, 401);
       assert.equal((yield* put(path, "admin", "other")).status, 403);
-      assert.equal((yield* put(path, "member")).status, 403);
-      role = "member";
-      assert.equal((yield* put(path)).status, 403);
+      assert.equal((yield* put(path, "member", "other")).status, 403);
       role = null;
       assert.equal((yield* put(path)).status, 403);
       role = "admin";
@@ -632,7 +637,11 @@ it.effect(
       assert.equal((yield* put(path, "admin", "acme", 100_000_001)).status, 413);
       assert.deepEqual(uploaded, []);
       assert.equal((yield* put(path)).status, 201);
-      assert.deepEqual(uploaded, ["orgs/acme/files/Å/plan.pdf"]);
+      role = "member";
+      assert.equal((yield* put("employee.pdf", "member")).status, 201);
+      role = null;
+      assert.equal((yield* put("removed.pdf", "member")).status, 403);
+      assert.deepEqual(uploaded, ["orgs/acme/files/Å/plan.pdf", "orgs/acme/files/employee.pdf"]);
     }),
 );
 
@@ -1071,5 +1080,51 @@ it.effect("lists a user's organizations only for the relay's internal token", ()
     assert.deepEqual(yield* Effect.promise(() => none.json()), { organizationIds: [] });
     assert.equal((yield* get("user_acme")).status, 401);
     assert.equal((yield* get("user_acme", "acme-admin-jwt")).status, 401);
+  }),
+);
+
+it.effect("only resolves a private file parent after verifying current membership", () =>
+  Effect.gen(function* () {
+    const token = yield* signProjectFilesToken(projectFilesTokenKey, {
+      environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
+      orgId: "new-org",
+      userId: "user_new",
+    });
+    const requests: string[] = [];
+    const resolve = (orgId: string) =>
+      Effect.sync(() => {
+        requests.push(orgId);
+        return {
+          bucketName: "single-company",
+          endpoint: "https://acct.eu.r2.cloudflarestorage.com",
+          region: "auto" as const,
+          accessKeyId: "restricted",
+          secretAccessKey: "private-parent",
+        };
+      });
+    const path = "/v1/project-files/outputs/r2-credentials";
+    const missing = yield* makeProjectFilesClient(undefined, { resolve });
+    assert.equal((yield* missing(path, token)).status, 403);
+    let member = false;
+    const get = yield* makeProjectFilesClient(
+      ({ orgId, userId }) =>
+        Effect.succeed(member && orgId === "new-org" && userId === "user_new" ? "member" : null),
+      { resolve },
+    );
+    assert.equal((yield* get(path, token)).status, 403);
+    assert.deepEqual(requests, []);
+    member = true;
+    const outage = yield* makeProjectFilesClient(() => Effect.succeed("member"), {
+      resolve: () => Effect.fail("unavailable" as const),
+    });
+    assert.equal((yield* outage(path, token)).status, 503);
+    const grant = yield* get(path, token);
+    assert.equal(grant.status, 200);
+    const data = yield* Effect.promise(() => grant.text());
+    assert.include(data, "orgs/new-org/outputs/");
+    assert.notInclude(data, "private-parent");
+    member = false;
+    assert.equal((yield* get(path, token)).status, 403);
+    assert.deepEqual(requests, ["new-org"]);
   }),
 );

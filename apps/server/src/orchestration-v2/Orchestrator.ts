@@ -4621,25 +4621,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
-  // Deleted after the share change commits: the files of waiting messages it dismissed or dropped.
-  const releaseGuestAttachments = (
+  // Directory entries and pending files are released only after the share change commits.
+  const releaseGuestResources = (
     command: { readonly commandId: CommandId; readonly threadId: ThreadId },
     before: OrchestrationV2AppThread["guestShare"],
     after: OrchestrationV2AppThread["guestShare"],
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) => {
     const attachmentIds = releasedGuestAttachmentIds(before ?? null, after ?? null);
-    return attachmentIds.length === 0
+    const released: Array<PendingOrchestrationEffectV2> = [];
+    if (before?.colleagues && before.id !== after?.id) {
+      released.push({
+        id: `effect:${command.commandId}:guest-share.cleanup`,
+        commandId: command.commandId,
+        threadId: command.threadId,
+        request: { type: "guest-share.cleanup", shareId: before.id },
+      });
+    }
+    if (attachmentIds.length > 0) {
+      released.push({
+        id: `effect:${command.commandId}:guest-attachment.cleanup`,
+        commandId: command.commandId,
+        threadId: command.threadId,
+        request: { type: "attachment.cleanup", attachmentIds: [...attachmentIds] },
+      });
+    }
+    return released.length === 0
       ? Effect.void
-      : Ref.update(effects, (existing) => [
-          ...existing,
-          {
-            id: `effect:${command.commandId}:guest-attachment.cleanup`,
-            commandId: command.commandId,
-            threadId: command.threadId,
-            request: { type: "attachment.cleanup", attachmentIds: [...attachmentIds] },
-          } satisfies PendingOrchestrationEffectV2,
-        ]);
+      : Ref.update(effects, (existing) => [...existing, ...released]);
   };
 
   const dispatchGuestShare = Effect.fn("orchestrationV2.dispatch.guestShare")(function* (
@@ -4682,7 +4691,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: decided.success,
     });
-    yield* releaseGuestAttachments(command, thread.guestShare, decided.success.guestShare, effects);
+    yield* releaseGuestResources(command, thread.guestShare, decided.success.guestShare, effects);
   });
 
   // Emitted before the message so the send and the status change commit together, and so
@@ -6107,7 +6116,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: updatedThread,
     });
     // Archiving ends the guest share, so its waiting files go too.
-    yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
+    yield* releaseGuestResources(command, thread.guestShare, updatedThread.guestShare, effects);
 
     if (
       command.type === "thread.model-selection.set" &&

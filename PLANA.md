@@ -10,7 +10,7 @@ Use the [Plana glossary](docs/internals/00_glossary.md#plana) when explaining th
 - **Project access.** For now, every member of an organization can see all its projects from creation. Executor records and project files share that boundary. There is no per-project sharing choice.
 - **Chat privacy.** Chats are private by default, including chats inside a project. Colleagues can see a chat only when its owner explicitly shares it.
 - **Shared chats.** Extend [T3 guest links](docs/user/guest-links.md) so invited colleagues have persistent access through their organization accounts and can find the chat in the sidebar. Keep one live conversation in the owner's sandbox. Guests see the history and live agent activity, including displayed reasoning and command output. The owner approves or dismisses each proposed message before it runs.
-- **File visibility.** Everyone in the organization can read project files, including outputs an agent saves to a project from a private chat. A file attached only to a private chat stays private.
+- **File visibility.** Everyone in the organization can upload and read files. Uploads preserve existing originals and skip duplicate paths. Members can read project files, including outputs an agent saves to a project from a private chat. A file attached only to a private chat stays private.
 - **Projects and chats.** Starting a chat inside a project links the chat to that project. Outside a project you can ask about any accessible property. A heating project can span Fålhagen 12:3 and Kungsängen 25:1, so its chats belong to the project even when a question concerns only one property.
 - **Properties.** Opening a property keeps the current sidebar. Its standalone MCP page shows details, files and linked projects without a separate chat history. Adding a property to a message supplies context for that question.
 - **Workspaces.** Each person has a [separate sandbox](docs/operations/06_plana-auth.md#terms). Keep T3 workspaces hidden. A linked workspace can provide skills and instructions without asking the user to classify their project. Creating a project or property never requires creating a workspace for that record.
@@ -24,7 +24,7 @@ Use the [Plana glossary](docs/internals/00_glossary.md#plana) when explaining th
 
 ## Open decisions
 
-File management rights remain open. Before letting members create apps, decide separately who can install a private app and who can publish it externally.
+Before letting members create apps, decide separately who can install a private app and who can publish it externally.
 
 ## Changing product decisions
 

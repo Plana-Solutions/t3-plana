@@ -6560,6 +6560,7 @@
   "646a8bc95b317f8c": "Copy thread",
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
+  "8abb96649d65d4af": "Share with colleagues",
   "ee6c5844f9bfa854": "Share with guest",
   "2d3d7b18b952105e": "Restart agent session",
   "9f8126ae246984b2": "Agent session will restart",
@@ -9151,7 +9152,6 @@
   "e4cdb23798a61462": "Skipped because of size (over 100 MB) or invalid path",
   "2932d299f18de6af": "File storage is not connected.",
   "efe494823426a7f9": "Sign in again",
-  "ca71e4b273db06da": "Only owners and admins can upload folders.",
   "efe833e6f67afbf4": "Uploading…",
   "30a4172d9773c4ff": "Upload folder",
   "dea7a8285b4d189b": [
@@ -9260,6 +9260,7 @@
   "ce9a4284583ec40b": "New project",
   "12d42d168d61430a": "Could not create project.",
   "baaf07d893736ec8": "Create",
+  "777bcd512498bc96": "Shared with me",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
@@ -10040,7 +10041,6 @@
   "ec5e89ce54bc1048": "Create link",
   "e2b5f170e6809236": [["guestName"], " is a guest"],
   "012e3236dca5e881": "Guest link active",
-  "46215f972e430c49": "Guest",
   "360366a33f235a20": [
     [
       "count",
@@ -10051,10 +10051,14 @@
       }
     ]
   ],
+  "46215f972e430c49": "Guest",
   "ff14af278ec777a8": ["Dismiss message from ", ["guestName"]],
   "8f08cbfce09b2162": ["Send message from ", ["guestName"]],
+  "3713464ad11a4575": "Share with colleagues",
   "1b8e5125412bfefb": "Share with guest",
+  "3479c72c97b1663b": "Colleagues can see this chat, including earlier messages, reasoning and command output. You approve or dismiss each proposed message.",
   "356ec2ce33231586": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
+  "a87e4c3f2589d1c1": "Work email addresses, separated by commas",
   "abd89e9eefedf11b": "Done",
   "18d166056c1ab6ff": "Stop sharing",
   "7a2d510eac9e4587": "Guest link expired",
@@ -12705,6 +12709,8 @@
   "ef4769c41092fcfd": "Message",
   "9d6809340878123a": "Files to attach",
   "da213f610a6cea88": "Send",
+  "0d870abf737891c1": "This chat is unavailable. Try again later or ask the owner to check sharing.",
+  "f59522cc23b6e622": "Back to chats",
   "cca4308fd3271348": "Join a shared thread",
   "5ff008032f77bf33": "Join",
   "bbdf85f06b8cc315": "The owner sees your name and approves each message before the agent gets it.",

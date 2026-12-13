@@ -1,0 +1,276 @@
+import type * as Cloudflare from "@alchemy.run/cloudflare";
+import {
+  EnvironmentId,
+  GUEST_ACCESS_MESSAGES,
+  GUEST_BAD_REQUEST,
+  guestAccessStatus,
+  GuestAccessReason,
+  PLANA_SHARED_CHATS,
+  PlanaChatRecipients,
+} from "@t3tools/contracts";
+import { sha256 } from "alchemy/Util/sha256";
+import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
+import * as Option from "effect/Option";
+import type * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import {
+  managedEndpointDigestInput,
+  managedEndpointHostname,
+} from "../../relay/src/deploymentConfig.ts";
+import type { PlanaAuthInstance } from "./auth/planaAuth.ts";
+import {
+  signProjectFilesToken,
+  verifyProjectFilesToken,
+  type ProjectFilesIdentity,
+} from "./projectFiles.ts";
+import { hmacSign } from "./sandboxBackup.ts";
+
+const organizationShareId = Schema.String.check(Schema.isPattern(/^org_[A-Za-z0-9_-]{22}$/));
+const registration = Schema.decodeUnknownOption(
+  Schema.Struct({
+    shareId: organizationShareId,
+    host: Schema.String,
+    title: Schema.String.check(Schema.isMaxLength(512)),
+    colleagues: PlanaChatRecipients,
+  }),
+);
+const encodeColleagues = Schema.encodeEffect(Schema.fromJsonString(PlanaChatRecipients));
+const validEnvironment = Schema.is(EnvironmentId);
+const denied = HttpServerResponse.empty({ status: 403 });
+const noStore = { "cache-control": "private, no-store, no-transform" };
+const decodeGuestError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ reason: GuestAccessReason })),
+);
+const allowed = new Set([
+  "session",
+  "messages",
+  "stream",
+  "item",
+  "history",
+  "command-output",
+  "attachment",
+  "media",
+  "render",
+]);
+
+// Both membership ids are pinned. A removed viewer or owner immediately disappears from this join.
+const access = ` FROM plana_chat_access a
+  JOIN member v ON a.viewer_member=v.id
+  JOIN member o ON a.owner_member=o.id AND o.organizationId=v.organizationId
+  JOIN user u ON u.id=o.userId
+  WHERE v.userId=?`;
+
+export const sharedChats = (config: {
+  auth: PlanaAuthInstance;
+  db: Cloudflare.D1.QueryDatabaseClient;
+  key: Redacted.Redacted<string>;
+  stage: string;
+  zone: string;
+  origin: string;
+}) => {
+  const { db, key, auth, stage, zone, origin } = config;
+  // Never send a colleague's request to a URL supplied by a sandbox.
+  const endpoint = Effect.fn("SharedChats.endpoint")(function* ({
+    environmentId,
+    userId,
+  }: ProjectFilesIdentity) {
+    const hash = yield* sha256(managedEndpointDigestInput(stage, userId, environmentId));
+    return managedEndpointHostname(stage, zone, hash);
+  });
+
+  const register = Effect.fn("SharedChats.register")(function* (
+    request: HttpServerRequest.HttpServerRequest,
+  ) {
+    const token = request.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+    if (!token) return denied;
+    const owner = yield* verifyProjectFilesToken(key, token);
+    if (!owner) return denied;
+    if (request.method === "DELETE") {
+      const id = new URL(request.url, origin).searchParams.get("share");
+      if (!id || !Schema.is(organizationShareId)(id)) return denied;
+      yield* db
+        .prepare(
+          `DELETE FROM plana_chat_access WHERE share_id=? AND environment_id=?
+         AND owner_member IN (SELECT id FROM member WHERE userId=? AND organizationId=?)`,
+        )
+        .bind(id, owner.environmentId, owner.userId, owner.orgId)
+        .run();
+      return HttpServerResponse.empty({ status: 204 });
+    }
+    if (request.method !== "POST") return denied;
+    const body = registration(yield* request.json.pipe(Effect.orElseSucceed(() => null)));
+    if (Option.isNone(body) || body.value.host !== (yield* endpoint(owner))) return denied;
+    const { shareId, title, colleagues } = body.value;
+    const rows = yield* db
+      .prepare(`SELECT o.id AS owner, v.id AS viewer FROM member o
+      JOIN member v ON o.organizationId=v.organizationId AND v.id<>o.id
+      JOIN user u ON u.id=v.userId
+      WHERE o.organizationId=? AND o.userId=? AND u.email IN (SELECT value FROM json_each(?))`)
+      .bind(owner.orgId, owner.userId, yield* encodeColleagues(colleagues).pipe(Effect.orDie))
+      .all<{ owner: string; viewer: string }>();
+    if (rows.results.length !== colleagues.length) return denied;
+    yield* db.batch(
+      rows.results.map(({ owner: member, viewer }) =>
+        db
+          .prepare(
+            "INSERT INTO plana_chat_access(share_id,environment_id,owner_member,viewer_member,title) VALUES(?,?,?,?,?)",
+          )
+          .bind(shareId, owner.environmentId, member, viewer, title),
+      ),
+    );
+    return HttpServerResponse.empty({ status: 204 });
+  });
+
+  return Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = new URL(request.url, origin);
+    if (url.pathname === "/v1/internal/share-chat") return yield* register(request);
+    if (!(request.source instanceof Request)) return denied;
+    const source = request.source;
+    if (
+      (request.method !== "GET" || source.headers.has("origin")) &&
+      source.headers.get("origin") !== origin
+    )
+      return denied;
+    const current = auth.getSession(source.headers).pipe(Effect.orElseSucceed(() => null));
+    const session = yield* current;
+    if (!session) return denied;
+    const viewer = session.user.id;
+    const id = url.searchParams.get("share");
+    if (url.pathname === PLANA_SHARED_CHATS) {
+      if (request.method !== "GET") return denied;
+      const rows = yield* db
+        .prepare(
+          "SELECT a.share_id AS shareId, a.title, u.email AS owner" +
+            access +
+            " ORDER BY a.rowid DESC",
+        )
+        .bind(viewer)
+        .all();
+      return HttpServerResponse.jsonUnsafe(rows.results, { headers: noStore });
+    }
+    const route = url.pathname.slice(PLANA_SHARED_CHATS.length + 1);
+    if (!id || !allowed.has(route) || request.method !== (route === "messages" ? "POST" : "GET"))
+      return denied;
+    const lookup = db
+      .prepare(
+        "SELECT a.environment_id AS environmentId,o.userId,o.organizationId AS orgId" +
+          access +
+          " AND a.share_id=?",
+      )
+      .bind(viewer, id)
+      .first<ProjectFilesIdentity>();
+    const owner = yield* lookup;
+    if (!owner || !validEnvironment(owner.environmentId)) return denied;
+    const host = yield* endpoint(owner);
+    const token = yield* signProjectFilesToken(key, owner);
+    const now = yield* Clock.currentTimeMillis;
+    const claims = `org-chat-v1:${id}:${now}:${session.user.email}`;
+    const proof = Hex.encode(yield* hmacSign(token, claims));
+    const headers = new Headers({ "x-plana-guest": claims + ":" + proof });
+    if (request.method === "POST")
+      headers.set("content-type", request.headers["content-type"] ?? "");
+    const target = `https://${host}/api/guest/${route}${url.search}`;
+    const upstream = yield* (
+      request.method === "POST"
+        ? HttpClientRequest.post(target, { body: HttpBody.raw(source.body) })
+        : HttpClientRequest.get(target)
+    ).pipe(
+      HttpClientRequest.setHeaders(headers),
+      HttpClient.execute,
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.orElseSucceed(() => null),
+    );
+    if (!upstream || (upstream.status >= 300 && upstream.status < 400))
+      return HttpServerResponse.empty({ status: 503, headers: noStore });
+    if (
+      route === "messages" &&
+      (upstream.status === 400 || upstream.status === 403 || upstream.status === 409)
+    ) {
+      // Only the reason crosses the sandbox boundary. The dashboard owns the text and headers.
+      const error = yield* upstream.stream.pipe(
+        Stream.decodeText(),
+        Stream.runFoldEffect(
+          () => "",
+          (body, chunk) =>
+            body.length + chunk.length <= 1024
+              ? Effect.succeed(body + chunk)
+              : Effect.fail("oversized"),
+        ),
+        Effect.timeout("5 seconds"),
+        Effect.map(decodeGuestError),
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      if (Option.isSome(error)) {
+        const { reason } = error.value;
+        const malformed = upstream.status === 400 && reason === GUEST_BAD_REQUEST.reason;
+        if (!malformed && guestAccessStatus(reason) !== upstream.status)
+          return HttpServerResponse.empty({ status: upstream.status, headers: noStore });
+        return HttpServerResponse.jsonUnsafe(
+          malformed ? GUEST_BAD_REQUEST : { reason, message: GUEST_ACCESS_MESSAGES[reason] },
+          {
+            status: upstream.status,
+            headers: {
+              ...noStore,
+              "x-content-type-options": "nosniff",
+              "content-security-policy": "sandbox; default-src 'none'",
+            },
+          },
+        );
+      }
+    }
+    if (upstream.status !== 200)
+      return HttpServerResponse.empty({ status: upstream.status, headers: noStore });
+    // A sandbox cannot set dashboard cookies, redirect a user, or run scripts on the dashboard origin.
+    const stream = route === "stream" || route === "command-output";
+    const type = upstream.headers["content-type"]?.split(";")[0] ?? "";
+    const contentType = stream
+      ? "text/event-stream"
+      : route === "render"
+        ? "text/html"
+        : route === "media" || route === "attachment"
+          ? /^image\/(png|jpeg|gif|webp)$/.test(type)
+            ? type
+            : "application/octet-stream"
+          : "application/json";
+    const disposition = upstream.headers["content-disposition"];
+    let body = upstream.stream;
+    if (stream) {
+      const ctx = yield* Effect.context<import("alchemy").RuntimeContext>();
+      let checked = now;
+      body = body.pipe(
+        Stream.takeWhileEffect(() =>
+          Effect.gen(function* () {
+            const time = yield* Clock.currentTimeMillis;
+            if (time - checked < 30000) return true;
+            checked = time;
+            const active = yield* current;
+            return active?.user.id === viewer && !!(yield* lookup);
+          }).pipe(Effect.provideContext(ctx)),
+        ),
+      );
+    }
+    return HttpServerResponse.stream(body, {
+      headers: {
+        ...noStore,
+        "content-type": contentType,
+        "x-content-type-options": "nosniff",
+        "content-security-policy":
+          route === "render"
+            ? "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:"
+            : "sandbox; default-src 'none'",
+        ...(disposition?.startsWith("attachment;") ? { "content-disposition": disposition } : {}),
+      },
+    });
+  });
+};

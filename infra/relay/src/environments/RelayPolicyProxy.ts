@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import type * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -44,9 +45,17 @@ export const layerNoop = Layer.succeed(
   }),
 );
 
-const decodeOrgMemberships = Schema.decodeUnknownExit(
-  Schema.fromJsonString(Schema.Struct({ organizationIds: Schema.Array(Schema.NonEmptyString) })),
-);
+const OrgMemberships = Schema.Struct({
+  organizationIds: Schema.Array(Schema.NonEmptyString),
+  membership: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.NonEmptyString,
+      organizationId: Schema.NonEmptyString,
+      joinedAt: Schema.Finite,
+    }),
+  ),
+});
+const decodeOrgMemberships = Schema.decodeUnknownExit(Schema.fromJsonString(OrgMemberships));
 const decodePolicyDocument = Schema.decodeUnknownExit(
   Schema.fromJsonString(ManagedPolicyDocument),
   { onExcessProperty: "error" },
@@ -172,11 +181,26 @@ export const makeLive = (options: {
   });
 };
 
+export class PolicyBinding extends Context.Service<
+  PolicyBinding,
+  {
+    readonly client: Option.Option<HttpClient.HttpClient>;
+    readonly options:
+      | {
+          policySigningKey: Redacted.Redacted<string>;
+          policyBaseUrl: string;
+          policyClient: HttpClient.HttpClient;
+          resolveMemberships: ReturnType<typeof makeOrgMembershipsResolver>;
+        }
+      | undefined;
+  }
+>()("t3code-relay/environments/RelayPolicyProxy/PolicyBinding") {}
+
 export const makeOrgMembershipsResolver = (input: {
   readonly policyToken: Redacted.Redacted<string>;
   readonly policyBaseUrl: string;
   readonly policyClient: HttpClient.HttpClient;
-}): ((userId: string) => Effect.Effect<ReadonlyArray<string>, RelayPolicyProxyError>) =>
+}): ((userId: string) => Effect.Effect<typeof OrgMemberships.Type, RelayPolicyProxyError>) =>
   Effect.fn("RelayPolicyProxy.resolveOrgMemberships")(function* (userId: string) {
     const response = yield* executePolicyGet(
       input.policyClient,
@@ -185,7 +209,7 @@ export const makeOrgMembershipsResolver = (input: {
       Redacted.value(input.policyToken),
       "org membership lookup failed",
     );
-    if (response.status === 404) return [];
+    if (response.status === 404) return { organizationIds: [] };
     if (response.status < 200 || response.status >= 300) {
       return yield* new RelayPolicyProxyError({
         reason: `org membership lookup returned HTTP ${response.status}`,
@@ -197,5 +221,5 @@ export const makeOrgMembershipsResolver = (input: {
       ),
     );
     const decoded = decodeOrgMemberships(text);
-    return Exit.isFailure(decoded) ? [] : decoded.value.organizationIds;
+    return Exit.isFailure(decoded) ? { organizationIds: [] } : decoded.value;
   });

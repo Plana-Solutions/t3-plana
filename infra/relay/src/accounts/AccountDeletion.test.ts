@@ -6,6 +6,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
@@ -76,6 +77,8 @@ const deletionLookup = (isDeleted: () => boolean) =>
 describe("Plana account webhook", () => {
   it.effect("records a deletion only for a signed user.deleted event", () => {
     const requested: Array<string> = [];
+    const revoked: string[] = [];
+    let stopped = false;
     const respond = (request: ReturnType<typeof webhookRequest>) =>
       request.pipe(
         Effect.flatMap(AccountDeletion.handleAccountWebhook),
@@ -94,6 +97,12 @@ describe("Plana account webhook", () => {
           webhookRequest({ type: "user.created", data: { id: "user_2", orgId: "org_1" } }),
         ),
       ).toBe(200);
+      const removal = { type: "member.removed", data: { id: "user_2", orgId: "org_1" } };
+      expect(yield* respond(webhookRequest(removal))).toBe(503);
+      expect(revoked).toEqual([]);
+      stopped = true;
+      expect(yield* respond(webhookRequest(removal))).toBe(200);
+      expect(revoked).toEqual(["user_2"]);
       expect(requested).toEqual([]);
       expect(yield* respond(webhookRequest(userDeleted))).toBe(200);
       const withUser = {
@@ -107,6 +116,7 @@ describe("Plana account webhook", () => {
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(AccountDeletion.AccountDeletion, {
+            unlinkSandbox: (userId) => Effect.sync(() => void revoked.push(userId)),
             request: ({ userId, notifyEmail }) =>
               Effect.sync(
                 () => void requested.push([userId, notifyEmail].filter(Boolean).join(" ")),
@@ -117,7 +127,9 @@ describe("Plana account webhook", () => {
           deletionLookup(() => false),
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
           Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
-          SandboxWake.layerNoop,
+          Layer.mock(SandboxWake.SandboxWake, {
+            changeMembership: ({ removed }) => Effect.succeed(!removed || stopped),
+          }),
           SecureRandom.layerWebCrypto,
         ),
       ),
@@ -228,7 +240,9 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
               Effect.succeed(`grant:${userId}:${environmentId}`),
           }),
           Layer.mock(SandboxWake.SandboxWake, {
-            awaitReady: (target) => {
+            changeMembership: () => Effect.succeed(true),
+            awaitReady: (target, wait) => {
+              expect(Duration.toMillis(wait)).toBeLessThan(9_000);
               expect(target.userId).toBe("user_new");
               return Effect.succeed(
                 state.ready ? { status: "ready" as const } : { status: "starting" as const },

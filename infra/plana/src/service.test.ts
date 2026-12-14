@@ -1068,7 +1068,9 @@ it.effect("lists a user's organizations only for the relay's internal token", ()
             }),
             policySigningKey: Redacted.make("internal-relay-secret"),
             listUserOrganizations: (userId) =>
-              Effect.succeed(userId === "user_acme" ? ["acme"] : []),
+              Effect.succeed(
+                userId === "user_acme" ? [{ id: "m1", organizationId: "acme", joinedAt: 123 }] : [],
+              ),
           }).pipe(Layer.provide([layer, HttpServer.layerServices])),
           { disableLogger: true },
         ),
@@ -1086,7 +1088,10 @@ it.effect("lists a user's organizations only for the relay's internal token", ()
 
     const listed = yield* get("user_acme", "internal-relay-secret");
     assert.equal(listed.status, 200);
-    assert.deepEqual(yield* Effect.promise(() => listed.json()), { organizationIds: ["acme"] });
+    assert.deepEqual(yield* Effect.promise(() => listed.json()), {
+      organizationIds: ["acme"],
+      membership: { id: "m1", organizationId: "acme", joinedAt: 123 },
+    });
     const none = yield* get("user_other", "internal-relay-secret");
     assert.deepEqual(yield* Effect.promise(() => none.json()), { organizationIds: [] });
     assert.equal((yield* get("user_acme")).status, 401);

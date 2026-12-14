@@ -36,6 +36,7 @@ export const SandboxEnsureErrorReason = Schema.Literals([
   "ensure_failed",
   "link_failed",
   "restart_failed",
+  "stop_failed",
   "delete_failed",
   "delete_pending",
   "keep_awake_failed",
@@ -107,6 +108,7 @@ export class EnvironmentWakeRpcs extends RpcGroup.make(
     error: SandboxEnsureRpcError,
   }),
   Rpc.make("restartSandbox", { payload: SandboxRestartRequest, error: SandboxEnsureRpcError }),
+  Rpc.make("stopSandbox", { payload: SandboxAccountRequest, error: SandboxEnsureRpcError }),
   Rpc.make("deleteSandbox", { payload: SandboxDeleteRequest, error: SandboxEnsureRpcError }),
   Rpc.make("keepSandboxAwake", { payload: SandboxKeepAwakeRequest, error: SandboxEnsureRpcError }),
   Rpc.make("probeBootPhase", {

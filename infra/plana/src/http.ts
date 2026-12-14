@@ -70,7 +70,9 @@ export interface PolicyHttpAuthConfig {
     | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
     | undefined;
   readonly listUserOrganizations?:
-    | ((userId: string) => Effect.Effect<ReadonlyArray<string>>)
+    | ((
+        userId: string,
+      ) => Effect.Effect<ReadonlyArray<{ id: string; organizationId: string; joinedAt: number }>>)
     | undefined;
   readonly policySigningKey?: Redacted.Redacted<string> | undefined;
   readonly internalOrgId?: string | undefined;
@@ -456,8 +458,10 @@ const layerUserOrganizationsRoute = (auth: PolicyHttpAuthConfig) =>
         return HttpServerResponse.jsonUnsafe({ error: "Not found" }, { status: 404 });
       }
       const { params } = yield* HttpRouter.RouteContext;
-      const organizationIds = yield* auth.listUserOrganizations(params.userId ?? "");
-      return HttpServerResponse.jsonUnsafe({ organizationIds }, { headers: NO_STORE });
+      const members = yield* auth.listUserOrganizations(params.userId ?? "");
+      const organizationIds = members.map((member) => member.organizationId);
+      const membership = members.length === 1 ? members[0] : undefined;
+      return HttpServerResponse.jsonUnsafe({ organizationIds, membership }, { headers: NO_STORE });
     }),
   );
 

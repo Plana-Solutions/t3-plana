@@ -17,6 +17,8 @@ const allowed = [
   "content-type",
   "mcp-session-id",
   "mcp-protocol-version",
+  "mcp-method",
+  "mcp-name",
   "last-event-id",
   "cache-control",
 ];

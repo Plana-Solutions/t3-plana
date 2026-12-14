@@ -320,7 +320,7 @@ describe("McpAppEvents", () => {
                 jsonrpc: "2.0",
                 id: body.id,
                 result: {
-                  subscriptionId: "sub_123",
+                  id: "sub_123",
                   ...(rpcCalls.length === 1 ? { refreshBefore: nowMs + 3_600_000 } : {}),
                 },
               },
@@ -435,7 +435,13 @@ describe("McpAppEvents", () => {
         for (const index of [0, 2, 4]) {
           assert.equal(rpcCalls[index]?.method, "events/subscribe");
           assert.equal(rpcCalls[index + 1]?.method, "events/unsubscribe");
-          assert.equal(rpcCalls[index + 1]?.params.subscriptionId, "sub_123");
+          const params = rpcCalls[index + 1]?.params;
+          assert.equal(params.name, "executor.app_event");
+          assert.deepEqual(params.arguments, {});
+          assert.deepEqual(params.delivery, {
+            mode: "webhook",
+            url: "https://env.example.test/api/mcp-apps/events",
+          });
         }
       }),
   );

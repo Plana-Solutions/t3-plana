@@ -164,6 +164,18 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   of age, including after undoing a discard. `apps/web/src/lib/discardComposerDraft.test.ts`,
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
   and `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Property links belong to the selected project.** Linking and unlinking send only the
+  chosen property IDs to the current app, desk and case. A missing property can be created
+  and linked in a single action. `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
+- **Project files open in the right panel.** Previewing a file from a project needs no
+  chat. The file key, app, desk and case identify the selection. Only a matching Executor
+  response can supply the file context for a message.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` and
+  `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Closing and deleting projects are reversible.** Closed projects can still start chats.
+  Deleting requires confirmation. Deleted projects keep existing chats and files accessible
+  but cannot start new project chats or change property links until restored.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
 - **Executor cases list as issues without an API key.** The Executor tracker finds case apps by their
   tools, reads and writes one desk's cases through Executor's `call` tool, and leaves hidden apps
   alone. A tracker marked `keyless` reports its status without a stored credential, and connecting

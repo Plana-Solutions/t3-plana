@@ -1,0 +1,139 @@
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { issueTrackerBindings } from "@t3tools/client-runtime/state/issue-trackers";
+import {
+  AuthOrchestrationOperateScope,
+  EXECUTOR_TRACKER,
+  issueTrackerBindingScopes,
+  type EnvironmentId,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
+import type { AnyRouter } from "@tanstack/react-router";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import type { NewThreadHandler } from "../hooks/useHandleNewThread";
+import type { createScratchProjectActions } from "../hooks/useScratchProject";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { issueTrackerEnvironment } from "../state/issueTrackers";
+import { environmentProjects } from "../state/projects";
+import { environmentSession, sessionHasScope } from "../state/session";
+import {
+  caseDisplayKey,
+  caseIssueKey,
+  decodeProjectCase,
+  type ProjectCase,
+  type PropertyApp,
+} from "./projectSidebar.logic";
+import {
+  activeCaseResult,
+  appTool,
+  caseLinks,
+  planaCatalog,
+  planaSidebarView,
+} from "./projectSidebarState";
+
+export const planaDeskProjects = Atom.make((get) => {
+  const catalog = get(planaCatalog);
+  if (!catalog?.app) return null;
+  const { environmentId } = catalog;
+  const connections = AsyncResult.getOrElse(
+    get(issueTrackerEnvironment.connections({ environmentId, input: {} })),
+    () => null,
+  );
+  if (!connections) return null;
+  const projects = get(environmentProjects.projectsAtom);
+  const bindings = issueTrackerBindings(connections);
+  const deskProjects = new Map<string, ScopedProjectRef | null>();
+  const primary = new Set<string>();
+  for (const project of projects) {
+    if (project.environmentId !== environmentId) continue;
+    const binding = bindings[project.id];
+    if (binding?.tracker !== EXECUTOR_TRACKER) continue;
+    for (const scope of new Set(issueTrackerBindingScopes(binding))) {
+      const exact = binding.scope === scope;
+      if (!exact && primary.has(scope)) continue;
+      const ambiguous = exact ? primary.has(scope) : deskProjects.has(scope);
+      if (exact) primary.add(scope);
+      deskProjects.set(scope, ambiguous ? null : scopeProjectRef(environmentId, project.id));
+    }
+  }
+  return deskProjects;
+});
+
+interface ProjectChat {
+  readonly environmentId: EnvironmentId;
+  readonly app: PropertyApp;
+  readonly project: ProjectCase;
+  readonly deskProject: ScopedProjectRef | undefined;
+}
+
+export const planaNewChat = Atom.make((get): ProjectChat | null => {
+  const catalog = get(planaCatalog);
+  if (!catalog) return null;
+  const { environmentId, app } = catalog;
+  if (
+    !sessionHasScope(
+      get(environmentSession.sessionStateAtom(environmentId)),
+      AuthOrchestrationOperateScope,
+    )
+  )
+    return null;
+  const view = app && get(planaSidebarView(environmentId, app.id));
+  if (!app || view?._tag !== "project") return null;
+  const { desk, caseKey: key } = view;
+  const current = get(activeCaseResult(environmentId, app.id, desk, key));
+  const result =
+    current?.case ??
+    AsyncResult.getOrElse(
+      get(appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key })),
+      () => null,
+    );
+  const project = decodeProjectCase(result).find((item) => item.desk === desk && item.key === key);
+  if (!project || project.deletedAt) return null;
+  const desks = get(planaDeskProjects);
+  if (!desks) return null;
+  const deskProject = desks.get(caseIssueKey(app.id, project).scope);
+  if (deskProject === null) return null;
+  return { environmentId, app, project, deskProject };
+});
+
+type ScratchActions = ReturnType<typeof createScratchProjectActions>;
+type ChatActions = {
+  readonly router: AnyRouter;
+  readonly handleNewThread: NewThreadHandler;
+  readonly openScratchProject: ScratchActions["openScratchProject"];
+  readonly onNavigate?: () => void;
+};
+
+export async function startProjectChat(
+  { environmentId, app, project, deskProject }: ProjectChat,
+  { router, handleNewThread, openScratchProject, onNavigate }: ChatActions,
+) {
+  if (project.deletedAt) return;
+  let workspace = deskProject;
+  if (!workspace) {
+    const scratch = await openScratchProject(environmentId);
+    if (!scratch) return;
+    workspace = scopeProjectRef(environmentId, scratch.id);
+  }
+  onNavigate?.();
+  const started = await handleNewThread(workspace);
+  if (!started) return;
+  caseLinks.request(appAtomRegistry, {
+    threadRef: scopeThreadRef(environmentId, started.threadId),
+    projectId: workspace.projectId,
+    key: caseIssueKey(app.id, project),
+    url:
+      project.url ??
+      new URL(
+        router.buildLocation({
+          to: "/$environmentId/pages/$pageTool",
+          params: { environmentId, pageTool: app.showCaseTool },
+          search: { args: { desk: project.desk, key: project.key } },
+        }).href,
+        window.location.origin,
+      ).href,
+    displayKey: caseDisplayKey(project),
+    title: project.title,
+  });
+  return started;
+}

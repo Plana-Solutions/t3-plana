@@ -34,11 +34,12 @@ import { pageAppId } from "@t3tools/shared/mcpApp";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import {
-  decodePresignedUrl,
+  decodeProjectFileAccess,
   decodeProjectCase,
   findPropertyApp,
   ROOT_VIEW,
   type PlanaSidebarView,
+  type ProjectFileTarget,
 } from "./projectSidebar.logic";
 import { STARTING_LOOK } from "./startingLook";
 
@@ -216,6 +217,10 @@ const sidebarViews = Atom.family((scope: string) =>
 export const planaSidebarView = (environmentId: EnvironmentId, appId: string) =>
   sidebarViews(`${environmentId}:${appId}`);
 
+export const projectPageFile = Atom.make<
+  (ProjectFileTarget & { readonly environmentId: EnvironmentId }) | null
+>(null);
+
 export const activeCaseResult = (
   environmentId: EnvironmentId,
   app: string,
@@ -253,7 +258,11 @@ export function enterPlanaPage(
   const args = isPageArguments(input) ? input : undefined;
   const owner = pageAppId(pageTool);
   const isCase = pageTool === `${owner}.show_case`;
-  const project = isCase ? { app: owner, desk: args?.desk, key: args?.key } : args?.project;
+  const project = isCase
+    ? { app: owner, desk: args?.desk, key: args?.key }
+    : pageTool === `${owner}.show_files`
+      ? { app: owner, desk: args?.desk, key: args?.caseKey }
+      : args?.project;
   if (!isPageProject(project)) {
     if (isCase || pageTool === `${owner}.overview`) {
       registry.set(planaSidebarView(environmentId, owner), ROOT_VIEW);
@@ -489,6 +498,37 @@ export async function createBlankProject(
   return decodeProjectCase(result.structuredContent)[0] ?? null;
 }
 
+export type ProjectLifecycleChange =
+  | { readonly action: "setState"; readonly state: "Open" | "Done" }
+  | { readonly action: "delete" | "restore" };
+
+export async function changeProject(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  appId: string,
+  project: { readonly desk: string; readonly key: string },
+  change:
+    | ProjectLifecycleChange
+    | {
+        readonly action: "linkProperties" | "unlinkProperties";
+        readonly properties: readonly string[];
+        readonly create?: { title: string };
+      },
+) {
+  const { action, ...args } = change;
+  const result = await invoke(registry, {
+    environmentId,
+    input: {
+      pageTool: `${appId}.show_case`,
+      name: `${appId}.cases.${action}`,
+      arguments: { desk: project.desk, key: project.key, ...args },
+    },
+  });
+  if (!result) return false;
+  mcpAppPages.applyPagesChanged(registry, environmentId, { app: appId });
+  return true;
+}
+
 export async function presignProjectFile(
   registry: AtomRegistry.AtomRegistry,
   {
@@ -504,10 +544,10 @@ export async function presignProjectFile(
     readonly caseKey: string;
     readonly key: string;
   },
-): Promise<string | null> {
+) {
   const result = await invoke(registry, {
     environmentId,
     input: { pageTool, name, arguments: args },
   });
-  return result ? decodePresignedUrl(result.structuredContent ?? null) : null;
+  return result ? decodeProjectFileAccess(result.structuredContent, args) : null;
 }

@@ -54,8 +54,16 @@ import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { enterPlanaPage, caseResultForPage, projectFilesRead } from "../plana/projectSidebarState";
+import {
+  enterPlanaPage,
+  caseResultForPage,
+  projectFilesRead,
+  projectPageFile,
+} from "../plana/projectSidebarState";
 import { STARTING_LOOK } from "../plana/startingLook";
+import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
+import { ProjectPropertyAction } from "../plana/ProjectPropertyAction";
+import { decodeProjectCase, findPropertyApp } from "../plana/projectSidebar.logic";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
@@ -181,12 +189,14 @@ function PooledPage({
   entry,
   actions,
   active,
+  propertyAppId,
   state,
   hidden,
 }: {
   readonly entry: PooledPageFrame;
   readonly actions: HTMLDivElement | null;
   readonly active: boolean;
+  readonly propertyAppId: string | undefined;
   readonly state: McpAppPagesState | null;
   readonly hidden: ReadonlyArray<string>;
 }) {
@@ -218,7 +228,12 @@ function PooledPage({
     };
   }, [active]);
 
+  const projectFiles =
+    entry.document.server === "executor" &&
+    appId === propertyAppId &&
+    (pageTool === `${appId}.show_case` || pageTool === `${appId}.show_files`);
   const handlers: McpAppFrameHandlers = {
+    ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
     sendMessage: async (text, stillCurrent) => {
       if (pendingAnswerRef.current) {
         throw new McpAppHostRefusal({ message: "Another message is waiting for approval." });
@@ -332,6 +347,32 @@ function PooledPage({
       if (!target || "rowApps" in target) {
         throw new McpAppHostRefusal({ message: "That page is not available." });
       }
+      if (target.pageTool === `${appId}.show_case` && target.args && "fileKey" in target.args) {
+        const { desk, key, fileKey, fileName } = target.args;
+        const source = toolCall?.arguments;
+        if (
+          !projectFiles ||
+          !active ||
+          !isContext(source) ||
+          !desk ||
+          !key ||
+          !fileKey ||
+          !fileName ||
+          source.desk !== desk ||
+          (pageTool === target.pageTool ? source.key : source.caseKey) !== key
+        ) {
+          throw new McpAppHostRefusal({ message: "That project file is not available." });
+        }
+        appAtomRegistry.set(projectPageFile, {
+          environmentId,
+          appId,
+          desk,
+          caseKey: key,
+          key: fileKey,
+          name: fileName,
+        });
+        return;
+      }
       await navigate({
         to: "/$environmentId/pages/$pageTool",
         params: { environmentId, pageTool: target.pageTool },
@@ -420,6 +461,10 @@ export function McpAppPageView({
   const state = pagesQuery.data;
   const connection = settings === null ? null : mcpAppPagesConnectionKey(settings);
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
+  const propertyAppId =
+    canOperate && state?._tag === "ready" && state.server === "executor"
+      ? findPropertyApp(state.apps.filter((entry) => !hidden.includes(entry.id)))?.id
+      : undefined;
   const found = findPage(state, pageTool);
   const appHidden = hidden.includes(pageAppId(pageTool));
   const row =
@@ -456,15 +501,14 @@ export function McpAppPageView({
       : mcpAppPages.idleOpenResultAtom,
   );
   const outcome = openResult._tag === "Success" ? openResult.value : null;
-  const displayActive = outcome?._tag === "Ready" ? outcome.frame : active;
+  const displayActive = outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined;
   const visiblePool = nextFramePool(
     pool,
     displayActive,
     keepAliveKeys({ environmentId, connection, state, hidden, pool }),
   );
   const failureMessage = outcome?._tag === "Failed" ? outcome.message : null;
-  const pageResult = (outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined)
-    ?.toolCall.result;
+  const pageResult = displayActive?.toolCall.result;
   const caseResult = appHidden
     ? null
     : caseResultForPage(environmentId, pageTool, sidebarArguments);
@@ -477,6 +521,16 @@ export function McpAppPageView({
     });
     return () => appAtomRegistry.set(caseResult, null);
   }, [caseResult, pageResult, failureMessage]);
+  const content = pageResult?.structuredContent;
+  const project =
+    hosted &&
+    canOperate &&
+    caseResult &&
+    content &&
+    typeof content === "object" &&
+    "case" in content
+      ? decodeProjectCase(content.case)[0]
+      : undefined;
   const reopen = () => {
     mcpAppPages.reopen(appAtomRegistry, environmentId, wantKey);
   };
@@ -539,7 +593,7 @@ export function McpAppPageView({
     <SidebarInset
       {...workspaceAreaProps("home", 1, heading)}
       role="main"
-      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+      className="h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {isElectron ? <WorkspacePageHeader electron /> : null}
@@ -552,6 +606,19 @@ export function McpAppPageView({
           <h1 className="min-w-0 flex-1 truncate font-semibold text-foreground text-sm">
             {heading}
           </h1>
+          {shown &&
+            project?.supportsPropertyLinks &&
+            !project.deletedAt &&
+            isContext(sidebarArguments) &&
+            project.key === sidebarArguments.key &&
+            project.desk === sidebarArguments.desk && (
+              <ProjectPropertyAction
+                key={JSON.stringify([environmentId, pageTool, project.desk, project.key])}
+                appId={pageAppId(pageTool)}
+                environmentId={environmentId}
+                project={project}
+              />
+            )}
           <div className="flex max-w-[60%] min-w-0 empty:hidden" ref={setActions} />
           <Button
             aria-label={gt`Reload ${{ page: heading }}`}
@@ -586,6 +653,7 @@ export function McpAppPageView({
                 }
                 entry={entry}
                 active={visible}
+                propertyAppId={propertyAppId}
                 state={state}
                 hidden={hidden}
               />
@@ -593,6 +661,9 @@ export function McpAppPageView({
           );
         })}
       </div>
+      {propertyAppId && !appHidden ? (
+        <ProjectPageFilePanel environmentId={environmentId} appId={propertyAppId} />
+      ) : null}
     </SidebarInset>
   );
 }

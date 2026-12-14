@@ -7,6 +7,7 @@ import { assert, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   caseDisplayKey,
+  decodeProjectFileAccess,
   caseIssueKey,
   openProjectView,
   ROOT_VIEW,
@@ -51,6 +52,36 @@ const succeed = () =>
   );
 
 describe("Plana project sidebar", () => {
+  it("uses only the selected object and project for file previews and composer context", () => {
+    const path = "projects/case-1/outputs/Förslag 2.md";
+    const file = { desk: "general", caseKey: "1", key: `orgs/org-1/${path}` };
+    const grant = {
+      url: "https://files.example/grant",
+      sandboxPath: path,
+      modelContext: { ...file, name: "Förslag 2.md" },
+    };
+    expect(decodeProjectFileAccess(grant, file)).toEqual(grant);
+    expect(decodeProjectFileAccess({ ...grant, url: "javascript:alert(1)" }, file)).toBeNull();
+    expect(decodeProjectFileAccess(grant, { ...file, caseKey: "2" })?.modelContext).toBeNull();
+    for (const sandboxPath of [
+      "/etc/passwd",
+      "files/../secret",
+      "files/a\\b",
+      "files//b",
+      "other/a",
+    ]) {
+      expect(
+        decodeProjectFileAccess(
+          { ...grant, sandboxPath },
+          { ...file, key: `orgs/org-1/${sandboxPath}` },
+        )?.sandboxPath,
+      ).toBeNull();
+    }
+    expect(
+      decodeProjectFileAccess({ ...grant, sandboxPath: "outputs/Förslag 2.md" }, file)?.sandboxPath,
+    ).toBeNull();
+  });
+
   it("shares the frame's first file page with the sidebar and keeps later pages separate", () => {
     const page = "property-base.show_case";
     const tool = "property-base.show_files";
@@ -97,6 +128,11 @@ describe("Plana project sidebar", () => {
       key: "2",
     });
     expect(registry.get(view)).toMatchObject({ _tag: "project", desk: "bygglov", caseKey: "2" });
+    enterPlanaPage(registry, environmentId, "property-base.show_files", {
+      desk: "general",
+      caseKey: "7",
+    });
+    expect(registry.get(view)).toMatchObject({ _tag: "project", desk: "general", caseKey: "7" });
     enterPlanaPage(registry, environmentId, "property-base.overview", {});
     expect(registry.get(view)).toEqual({ _tag: "root" });
     enterPlanaPage(registry, environmentId, "journal.history", {

@@ -4512,7 +4512,8 @@ export default function ChatView(props: ChatViewProps) {
                     !(
                       rightPanelOpen &&
                       renderedRightPanelSurface?.kind === "file" &&
-                      renderedRightPanelSurface.attachment === undefined
+                      renderedRightPanelSurface.attachment === undefined &&
+                      !renderedRightPanelSurface.projectFile
                     )
                   }
                   gitCwd={gitCwd}

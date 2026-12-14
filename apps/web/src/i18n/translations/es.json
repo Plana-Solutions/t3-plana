@@ -23246,5 +23246,40 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "ff9b71ac1fb5a900": "Desvincular inmueble",
+  "4564aaafeb198a15": "Vincular inmueble",
+  "4fdae16f6bd4c614": "Buscar inmuebles",
+  "944c158c116e8ea2": "Crear y vincular",
+  "89d78f39e9542fc0": [
+    "¿Desvincular ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de este proyecto? Se conservarán el inmueble y sus archivos."
+  ],
+  "919cc093139c4743": "No se pudieron cargar los inmuebles.",
+  "d57344b61e27b12d": [
+    "¿Crear ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " y vincularlo a este proyecto?"
+  ],
+  "75b277a4a60c9eba": "No se encontraron inmuebles.",
+  "9e0e71048f2e77ca": "Archivado",
+  "58a56cb3f0905132": "Mostrar más",
+  "ef6d3e1bec38205f": "No se pudieron actualizar los vínculos de los inmuebles.",
+  "f38dfab64e689e56": "Proyectos eliminados",
+  "6732783eb49f39de": "¿Eliminar el proyecto?",
+  "07a2e424b4303486": "Se eliminará el proyecto para toda la organización. Se conservarán los chats, los archivos y los vínculos a los inmuebles. Puedes restaurarlo en Proyectos eliminados.",
+  "190a93912cd6f8e5": "No se pudo actualizar el proyecto.",
+  "fc63d8a53889b8b7": "No hay proyectos eliminados.",
+  "ae941769cc6d8b56": "Restaurar proyecto",
+  "574d769b71b6aade": "Cerrar proyecto",
+  "719dc840fb34f05c": "Reabrir proyecto",
+  "8a71aa97fd850811": "Eliminar proyecto",
+  "d6c8fad26b565faa": "Eliminado"
 }

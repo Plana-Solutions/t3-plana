@@ -16,6 +16,7 @@
     "@alchemy.run/depot": "file:../../packages/sandbox-core/deps/alchemy-depot-21f397f.tgz",
     "@alchemy.run/infisical": "catalog:",
     "@better-auth/infra": "0.4.31",
+    "@distilled.cloud/infisical": "catalog:",
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",

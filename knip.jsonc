@@ -173,6 +173,8 @@
       "entry": [
         "alchemy.run.ts!",
         "sandboxWake.run.ts!",
+        // Admin-deployed CI identity and variable stack.
+        "ci.run.ts!",
         // Run by hand before a deploy, to pack the sandbox image's `t3`.
         "scripts/pack-sandbox-t3.ts",
         // Run by hand to create a customer organization and invite its first admin.

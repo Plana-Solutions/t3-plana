@@ -122,7 +122,7 @@ const loadLegacyConnectionIds = Effect.gen(function* () {
 const provideOutboundHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.provide(FetchHttpClient.layer),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
   );
 
 const noRetries = Cloudflare.Workflows.withStepConfig({

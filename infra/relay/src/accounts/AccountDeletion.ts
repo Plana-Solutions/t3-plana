@@ -529,6 +529,7 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
       userId,
       orgId,
       removed,
+      memberId: member.value.memberId,
       signedAt: Number(request.headers["webhook-timestamp"]),
     });
     if (!updated) return HttpServerResponse.empty({ status: 503 });

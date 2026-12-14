@@ -82,6 +82,7 @@ it.effect(
       let saved: SandboxWake.MembershipChange | undefined;
       const load = () =>
         SandboxWake.makeSandboxAccess({
+          liveMembership: () => Effect.undefined,
           read: Effect.sync(() => saved),
           write: (change) =>
             Effect.sync(() => {
@@ -102,6 +103,41 @@ it.effect(
       expect(yield* access.changeMembership({ ...invite, signedAt: 21 }, stop)).toBe(true);
       expect(yield* access.whenActive(Effect.succeed("ready"))).toBe("ready");
     }),
+);
+
+it.effect("recovers a missed invitation only from a new live membership in the same company", () =>
+  Effect.gen(function* () {
+    let saved: SandboxWake.MembershipChange = {
+      userId: TARGET.userId,
+      orgId: "acme",
+      signedAt: 20,
+      removed: true,
+      memberId: "old",
+    };
+    let live = { id: "old", organizationId: "acme", joinedAt: 20000 };
+    const access = SandboxWake.makeSandboxAccess({
+      read: Effect.sync(() => saved),
+      write: (change) =>
+        Effect.sync(() => {
+          saved = change;
+        }),
+      liveMembership: (userId) =>
+        Effect.sync(() => {
+          expect(userId).toBe(TARGET.userId);
+          return live;
+        }),
+    });
+    const denied = (orgId?: string) =>
+      Effect.isFailure(access.whenActive(Effect.die("unexpected wake"), orgId));
+    expect(yield* denied("acme")).toBe(true);
+    live = { ...live, id: "new", organizationId: "other" };
+    expect(yield* denied("acme")).toBe(true);
+    live = { ...live, organizationId: "acme" };
+    expect(yield* denied("other")).toBe(true);
+    expect(yield* denied()).toBe(true);
+    expect(yield* access.whenActive(Effect.succeed("linked"), "acme")).toBe("linked");
+    expect(yield* access.whenActive(Effect.succeed("ready"))).toBe("ready");
+  }),
 );
 
 describe("SandboxWake.makeSandboxWaker", () => {

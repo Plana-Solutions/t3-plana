@@ -31,7 +31,11 @@ export const SandboxEnsureJob = Schema.Struct({
 export type SandboxEnsureJob = typeof SandboxEnsureJob.Type;
 const decodeJob = Schema.decodeUnknownEffect(SandboxEnsureJob);
 export const decodeCreatedUser = Schema.decodeUnknownEffect(
-  Schema.Struct({ id: TrimmedNonEmptyString, orgId: TrimmedNonEmptyString }),
+  Schema.Struct({
+    id: TrimmedNonEmptyString,
+    orgId: TrimmedNonEmptyString,
+    memberId: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
 );
 
 export class SandboxEnsureQueue extends Context.Service<

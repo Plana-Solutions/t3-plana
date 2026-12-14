@@ -77,31 +77,50 @@ const layerWakeBinding = Layer.effect(
   }).pipe(Effect.orDie),
 );
 
-export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLayer")(function* (
+const layerPolicyBinding = Layer.effect(
+  RelayPolicyProxy.PolicyBinding,
+  Effect.gen(function* () {
+    const policyClientOption = yield* makeWorkerClient(
+      "PlanaPolicyApi",
+      "RELAY_POLICY_STACK",
+      yield* Cloudflare.Worker,
+    );
+    const signingKey = Option.filter(
+      yield* Config.option(Config.Redacted("PLANA_POLICY_SIGNING_KEY")),
+      (v) => Redacted.value(v).trim().length > 0,
+    );
+    if (Option.isNone(policyClientOption) || Option.isNone(signingKey)) {
+      return { client: policyClientOption, options: undefined };
+    }
+    const policyClient = policyClientOption.value;
+    const policyBaseUrl = "http://plana-policy/";
+    const resolveMemberships = RelayPolicyProxy.makeOrgMembershipsResolver({
+      policyToken: signingKey.value,
+      policyBaseUrl,
+      policyClient,
+    });
+    return {
+      client: policyClientOption,
+      options: {
+        policySigningKey: signingKey.value,
+        policyBaseUrl,
+        policyClient,
+        resolveMemberships,
+      },
+    };
+  }).pipe(Effect.orDie),
+);
+
+const makePolicyProxyLayer = (
   runtimeContext: Alchemy.BaseRuntimeContext,
   wakeObjects: Effect.Success<typeof SandboxWakeObject.SandboxWakeObject>,
-  policyClientOption: Option.Option<HttpClient.HttpClient>,
-) {
-  const signingKey = Option.filter(
-    yield* Config.option(Config.Redacted("PLANA_POLICY_SIGNING_KEY")),
-    (v) => Redacted.value(v).trim().length > 0,
-  );
-  if (Option.isNone(policyClientOption) || Option.isNone(signingKey)) {
-    return RelayPolicyProxy.layerNoop;
-  }
-  const policyClient = policyClientOption.value;
-  const policyBaseUrl = "http://plana-policy/";
-  const resolveMemberships = RelayPolicyProxy.makeOrgMembershipsResolver({
-    policyToken: signingKey.value,
-    policyBaseUrl,
-    policyClient,
-  });
+  options: RelayPolicyProxy.PolicyBinding["Service"]["options"],
+) => {
+  if (!options) return RelayPolicyProxy.layerNoop;
   return Layer.succeed(
     RelayPolicyProxy.RelayPolicyProxy,
     RelayPolicyProxy.makeLive({
-      policySigningKey: signingKey.value,
-      policyBaseUrl,
-      policyClient,
+      ...options,
       resolveOrgId: Effect.fn("RelaySandboxes.resolveOrgId")(function* (userId: string) {
         const [selected, memberships] = yield* Effect.all(
           [
@@ -112,7 +131,7 @@ export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLay
                 Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
                 Effect.orElseSucceed(() => null),
               ),
-            resolveMemberships(userId),
+            options.resolveMemberships(userId).pipe(Effect.map((result) => result.organizationIds)),
           ],
           { concurrency: 2 },
         );
@@ -123,10 +142,11 @@ export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLay
       }),
     }),
   );
-});
+};
 
 export const layerBindings = SandboxWakeObject.layer.pipe(
   Layer.provideMerge(layerWakeBinding),
+  Layer.provideMerge(layerPolicyBinding),
   Layer.provideMerge(Cloudflare.Workers.FetchBinding),
 );
 
@@ -135,12 +155,8 @@ type EnsureQueueServices = Effect.Services<ReturnType<typeof SandboxEnsureQueue.
 export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRuntimeContext) {
   const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
   const wakeObjects = yield* SandboxWakeObject.SandboxWakeObject;
-  const policyClient = yield* makeWorkerClient(
-    "PlanaPolicyApi",
-    "RELAY_POLICY_STACK",
-    runtimeContext,
-  );
-  const policyProxyLayer = yield* makePolicyProxyLayer(runtimeContext, wakeObjects, policyClient);
+  const { client: policyClient, options } = yield* RelayPolicyProxy.PolicyBinding;
+  const policyProxyLayer = makePolicyProxyLayer(runtimeContext, wakeObjects, options);
   if (Option.isNone(binding)) {
     return {
       layer: Layer.mergeAll(

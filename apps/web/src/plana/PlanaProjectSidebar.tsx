@@ -112,6 +112,7 @@ import {
   appTool,
   showMoreItems,
   createBlankProject,
+  createProperty,
   changeProject,
   type ProjectLifecycleChange,
   caseLinks,
@@ -673,7 +674,8 @@ function PropertyRow({
   );
 }
 
-function NewProjectDialog(props: {
+function NewItemDialog(props: {
+  readonly kind: "project" | "property";
   readonly target: PlanaSidebarTarget;
   readonly onClose: () => void;
   readonly onCreate: (project: ProjectCase) => void;
@@ -682,20 +684,32 @@ function NewProjectDialog(props: {
   const formId = useId();
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const property = props.kind === "property";
+  const label = property ? gt`Property name or designation` : gt`Project name`;
   const { environmentId, app } = props.target;
   const submit = async () => {
     if (saving || !name.trim()) return;
     setSaving(true);
-    setFailed(false);
-    const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
-    if (!project) {
-      setSaving(false);
-      setFailed(true);
-      return;
+    setError(null);
+    if (property) {
+      const result = await createProperty(appAtomRegistry, environmentId, app, name.trim());
+      if (result === "created") return props.onClose();
+      setError(
+        result === "duplicate"
+          ? gt`A property with this name already exists.`
+          : gt`Could not create property.`,
+      );
+    } else {
+      const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
+      if (project) {
+        props.onClose();
+        props.onCreate(project);
+        return;
+      }
+      setError(gt`Could not create project.`);
     }
-    props.onClose();
-    props.onCreate(project);
+    setSaving(false);
   };
   return (
     <Dialog
@@ -706,9 +720,7 @@ function NewProjectDialog(props: {
     >
       <DialogPopup showCloseButton={!saving}>
         <DialogHeader>
-          <DialogTitle>
-            <T>New project</T>
-          </DialogTitle>
+          <DialogTitle>{property ? gt`New property` : gt`New project`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <form
@@ -719,19 +731,20 @@ function NewProjectDialog(props: {
             }}
           >
             <Input
-              aria-label={gt`Project name`}
-              placeholder={gt`Project name`}
+              aria-label={label}
+              placeholder={label}
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                setName(event.target.value);
+                setError(null);
+              }}
               disabled={saving}
               required
             />
           </form>
-          {failed ? (
+          {error ? (
             <Alert variant="error">
-              <AlertDescription>
-                <T>Could not create project.</T>
-              </AlertDescription>
+              <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
         </DialogPanel>
@@ -872,7 +885,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const { target } = props;
   const { environmentId, app } = target;
   const gt = useGT();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<"project" | "property" | null>(null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
@@ -881,9 +894,10 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   return (
     <>
       {creating ? (
-        <NewProjectDialog
+        <NewItemDialog
+          kind={creating}
           target={target}
-          onClose={() => setCreating(false)}
+          onClose={() => setCreating(null)}
           onCreate={openProject}
         />
       ) : null}
@@ -895,7 +909,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
               size="icon-xs"
               variant="ghost"
               disabled={!canOperate}
-              onClick={() => setCreating(true)}
+              onClick={() => setCreating("project")}
             >
               <PlusIcon className="size-3.5" />
             </Button>
@@ -931,7 +945,20 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>
-        <SectionLabel>
+        <SectionLabel
+          action={
+            <Button
+              aria-label={gt`New property`}
+              title={gt`New property`}
+              size="icon-xs"
+              variant="ghost"
+              disabled={!canOperate}
+              onClick={() => setCreating("property")}
+            >
+              <PlusIcon className="size-3.5" />
+            </Button>
+          }
+        >
           <T>Properties</T>
         </SectionLabel>
         {properties.loading && properties.items.length === 0 ? <LoadingRows /> : null}

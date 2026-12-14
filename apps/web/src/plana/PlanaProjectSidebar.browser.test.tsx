@@ -29,6 +29,7 @@ import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.l
 import {
   appTool,
   changeProject,
+  createProperty,
   caseLinks,
   planaSidebarView,
   presignProjectFile,
@@ -66,6 +67,7 @@ vi.mock(import("./projectSidebarState"), async (original) => {
     ...actual,
     appTool: vi.fn(),
     changeProject: vi.fn(),
+    createProperty: vi.fn(),
     presignProjectFile: vi.fn(),
     caseLinks: actual.createCaseLinkAtoms({
       threadShellAtom: () => shell,
@@ -335,6 +337,24 @@ describe("PlanaProjectSidebar in Chromium", () => {
     for (const name of ["Projekt", "Fastigheter", "Appar", "Chattar"]) {
       await expect.element(heading(name)).toBeVisible();
     }
+    const create = vi
+      .mocked(createProperty)
+      .mockResolvedValueOnce("duplicate")
+      .mockResolvedValueOnce("created");
+    await userEvent.click(screen.getByRole("button", { name: "Ny fastighet" }));
+    const newProperty = page.getByRole("dialog");
+    const save = newProperty.getByRole("button", { name: "Skapa", exact: true });
+    await expect.element(save).toBeDisabled();
+    await userEvent.fill(newProperty.getByRole("textbox"), "Gustavshem 6");
+    await userEvent.click(save);
+    await expect
+      .element(newProperty.getByText("Det finns redan en fastighet med det namnet."))
+      .toBeVisible();
+    await userEvent.fill(newProperty.getByRole("textbox"), "  Ängen 2:1  ");
+    await userEvent.click(save);
+    await expect.element(newProperty).not.toBeInTheDocument();
+    expect(create).toHaveBeenLastCalledWith(appAtomRegistry, environmentId, app, "Ängen 2:1");
+    expect(changeProject).not.toHaveBeenCalled();
     await expect.element(heading("Projekt")).toHaveStyle({ textTransform: "uppercase" });
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
     await expect.element(screen.getByText(cases[1]!.title)).toBeVisible();

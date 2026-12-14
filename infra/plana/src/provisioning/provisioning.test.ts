@@ -442,7 +442,10 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
             available = true;
             return yield* Effect.fail("lost response");
           }
-          return available ? [base, copy] : [base];
+          return [];
+        }
+        if (path === company.api + "/resources?view=managed") {
+          return { apps: (available ? [base, copy] : [base]).map((app) => ({ app })) };
         }
         if (path.endsWith("/app_base/source"))
           return { files, id: "running", sourceCommit: "approved" };

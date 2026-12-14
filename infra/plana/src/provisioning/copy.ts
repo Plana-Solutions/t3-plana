@@ -15,16 +15,20 @@ const workspace = Schema.decodeUnknownEffect(
   Schema.Struct({ revision: Schema.Struct({ commit: Schema.NonEmptyString }), files }),
 );
 const created = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.NonEmptyString }));
-const list = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      id: Schema.NonEmptyString,
-      name: Schema.String,
-      slug: Schema.NonEmptyString,
-      repository: Schema.NullOr(Schema.String),
-      hostDeployment: Schema.optional(Schema.NullOr(Schema.String)),
-    }),
-  ),
+const managed = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    apps: Schema.Array(
+      Schema.Struct({
+        app: Schema.Struct({
+          id: Schema.NonEmptyString,
+          name: Schema.String,
+          slug: Schema.NonEmptyString,
+          repository: Schema.NullOr(Schema.String),
+          hostDeployment: Schema.optional(Schema.NullOr(Schema.String)),
+        }),
+      }),
+    ),
+  }),
 );
 
 const identical = (original: typeof files.Type, candidate: typeof files.Type) => {
@@ -58,7 +62,12 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
 ) {
   const { api, key, source, commit, intent, expected } = input;
   const root = api + "/apps";
-  const available = yield* list(yield* request(root));
+  // Executor's /apps omits managed apps outside the caller's usage groups.
+  const listManaged = Effect.gen(function* () {
+    const directory = yield* managed(yield* request(api + "/resources?view=managed"));
+    return directory.apps.map(({ app }) => app);
+  });
+  const available = yield* listManaged;
   const base = available.find((a) => a.id === source);
   if (!base?.hostDeployment || !base.repository) return yield* Effect.fail("Base unavailable");
   const matches = available.filter((a) => a.name === key);
@@ -88,7 +97,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   if (!intent && !copy) {
     yield* remember(source + "/" + commit);
     const saved = yield* created(yield* request(root, { name: key, files: running.files }));
-    copy = (yield* list(yield* request(root))).find((a) => a.id === saved.id && a.name === key);
+    copy = (yield* listManaged).find((a) => a.id === saved.id && a.name === key);
   } else if (!intent) return yield* Effect.fail("Untracked app");
   if (!copy || copy.id === source || copy.repository === base.repository)
     return yield* Effect.fail("Check independent copy");

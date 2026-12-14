@@ -89,6 +89,16 @@ import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 const NO_ARGUMENTS = {};
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
 const MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
+const isPropertyPage = Schema.is(
+  Schema.Struct({
+    view: Schema.Literal("property"),
+    property: Schema.Struct({
+      id: Schema.NonEmptyString,
+      title: Schema.String,
+      sourceFolder: Schema.NonEmptyString,
+    }),
+  }),
+);
 const isContext = Schema.is(McpAppContextObject);
 const hasPageTarget = Schema.is(
   Schema.Struct({
@@ -245,6 +255,18 @@ function PooledPage({
     entry.document.server === "executor" &&
     appId === propertyAppId &&
     (pageTool === `${appId}.show_case` || pageTool === `${appId}.show_files`);
+  const [upload, setUpload] = useState<{ id: string; folder: string; title: string } | null>(null);
+  const data = toolCall.result?.structuredContent;
+  const property =
+    active &&
+    appId === managedPropertyAppId &&
+    entry.document.server === "executor" &&
+    pageTool === appId + ".show_property" &&
+    isPropertyPage(data)
+      ? data.property
+      : null;
+  if (upload && (property?.id !== upload.id || property.sourceFolder !== upload.folder))
+    setUpload(null);
   const handlers: McpAppFrameHandlers = {
     skipToolConfirmation: (name, args) =>
       active &&
@@ -340,13 +362,20 @@ function PooledPage({
     },
     afterChange: () => {
       // The project header shares its data with the case frame, even without a webhook.
-      if (caseResultForPage(environmentId, pageTool, toolCall?.arguments)) {
+      if (
+        (appId === managedPropertyAppId && pageTool === appId + ".show_property" && !property) ||
+        caseResultForPage(environmentId, pageTool, toolCall?.arguments)
+      ) {
         mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { app: appId });
       } else {
         mcpAppPages.invalidateRows(appAtomRegistry, environmentId, appId);
       }
     },
     openAppLink: async (url) => {
+      if (property && url === "ui://plana/upload/" + encodeURIComponent(property.id)) {
+        setUpload({ id: property.id, folder: property.sourceFolder, title: property.title });
+        return;
+      }
       let target = resolveMcpAppPageLink(state, url, pageTool, hidden);
       if (target && "rowApps" in target) {
         const nextState = await Effect.runPromise(
@@ -432,6 +461,14 @@ function PooledPage({
             actions,
           )
         : null}
+      {upload && property?.id === upload.id && property.sourceFolder === upload.folder && (
+        <FolderImport
+          key={upload.id}
+          environmentId={environmentId}
+          app={appId}
+          destination={{ ...upload, close: () => setUpload(null) }}
+        />
+      )}
       <McpAppFrameView
         environmentId={environmentId}
         target={{ pageTool }}

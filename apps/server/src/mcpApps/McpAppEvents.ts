@@ -226,7 +226,7 @@ interface ActiveSubscription {
   readonly server: McpAppPagesResolvedServer;
   readonly webhookUrl: string;
   readonly secret: string;
-  readonly subscriptionId: string;
+  readonly unsubscribe: Record<string, unknown>;
   readonly renewAtMs: number;
 }
 
@@ -363,12 +363,9 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     const current = active;
     active = pendingSecret = undefined;
     if (!current) return;
-    yield* postJsonRpc(
-      current.server,
-      "events/unsubscribe",
-      { subscriptionId: current.subscriptionId },
-      "5 seconds",
-    ).pipe(Effect.ignoreCause);
+    yield* postJsonRpc(current.server, "events/unsubscribe", current.unsubscribe, "5 seconds").pipe(
+      Effect.ignoreCause,
+    );
   });
 
   const scheduleNextSync = (delayMs: number) =>
@@ -426,11 +423,18 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     }
     const result =
       Predicate.isObject(body) && Predicate.isObject(body.result) ? body.result : undefined;
-    const subscriptionId =
-      typeof result?.subscriptionId === "string" && result.subscriptionId
-        ? result.subscriptionId
-        : undefined;
-    if (status < 200 || status >= 300 || !subscriptionId) {
+    // Current Executor identifies the subscription by event, filters and callback URL.
+    const unsubscribe =
+      typeof result?.id === "string" && result.id
+        ? {
+            name: "executor.app_event",
+            arguments: {},
+            delivery: { mode: "webhook", url: webhookUrl },
+          }
+        : typeof result?.subscriptionId === "string" && result.subscriptionId
+          ? { subscriptionId: result.subscriptionId }
+          : undefined;
+    if (status < 200 || status >= 300 || !unsubscribe) {
       return yield* scheduleNextSync(RETRY_DELAY_MS);
     }
     const rawRefresh =
@@ -442,7 +446,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     const delay = Number.isFinite(rawRefresh)
       ? Math.max(MIN_RENEW_DELAY_MS, rawRefresh - nowMs - RENEW_LEAD_MS)
       : DEFAULT_RENEW_DELAY_MS;
-    active = { server, webhookUrl, secret, subscriptionId, renewAtMs: nowMs + delay };
+    active = { server, webhookUrl, secret, unsubscribe, renewAtMs: nowMs + delay };
     yield* scheduleNextSync(delay);
   });
 

@@ -177,6 +177,8 @@ function startDocumentTitle(router: AppRouter): void {
             ),
           );
     const policyAppName = appAtomRegistry.get(globalUiPolicyAtom)?.appName;
+    const { screenReaderWindowTitle } = getClientSettings();
+    const appNameOnly = policyAppName != null && !isElectron && !screenReaderWindowTitle;
     const title = resolveWindowTitle({
       appDisplayName:
         policyAppName ??
@@ -188,8 +190,8 @@ function startDocumentTitle(router: AppRouter): void {
             appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
         }),
       projectTitle: project?.title ?? null,
-      threadTitle: thread?.title ?? null,
-      ...(getClientSettings().screenReaderWindowTitle && {
+      threadTitle: appNameOnly ? null : (thread?.title ?? null),
+      ...(screenReaderWindowTitle && {
         screenReader: {
           threadStatus: windowTitleThreadStatus(thread),
         },

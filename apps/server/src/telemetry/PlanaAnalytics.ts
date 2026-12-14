@@ -15,8 +15,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import { lookupRate, priceUsage, type RateTable } from "../usage/usagePricing.ts";
 import type { AnalyticsService } from "./AnalyticsService.ts";
@@ -96,7 +96,7 @@ export function caseWritten(
     : Effect.succeed(false);
 }
 
-export function recordInteraction(
+function recordInteraction(
   analytics: AnalyticsService["Service"],
   event: Interaction,
   plana?: Attribution,
@@ -104,30 +104,49 @@ export function recordInteraction(
   return analytics.record(`plana.${event}`, undefined, { plana });
 }
 
-// Catalog refreshes can race, and the first one can precede a valid relay policy.
-export const makeWorkspaceReady = Effect.fn("PlanaAnalytics.makeWorkspaceReady")(function* (
+// Authentication and catalog loads can both precede the first live binding. Keep them
+// ordered even when the binding stream and concurrent catalog requests race.
+export const trackWorkspace = Effect.fn("PlanaAnalytics.trackWorkspace")(function* (
   analytics: AnalyticsService["Service"],
 ) {
-  const recorded = yield* SynchronizedRef.make(false);
-  const attempt = (binding: symbol) =>
-    SynchronizedRef.updateAndGetEffect(recorded, (done) =>
-      done ? Effect.succeed(true) : recordInteraction(analytics, "workspace_ready", { binding }),
-    );
   const scope = yield* Effect.scope;
-  const waitForBinding = yield* Effect.cached(
-    (analytics.planaBindings ?? Stream.empty).pipe(
-      Stream.runForEachWhile((binding) => Effect.map(attempt(binding), (done) => !done)),
-      Effect.forkIn(scope),
-      Effect.asVoid,
-    ),
-  );
-  return Effect.suspend(() => {
-    const binding = analytics.planaBinding;
-    if (!binding) return waitForBinding;
-    return Effect.flatMap(attempt(binding), (done) =>
-      done || analytics.planaBinding === binding ? Effect.void : waitForBinding,
+  const lock = yield* Semaphore.make(1);
+  let authenticated = false;
+  let ready = false;
+  const attempt = (binding: symbol, catalog: boolean) =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        if (!authenticated) {
+          authenticated = yield* recordInteraction(analytics, "workspace_authenticated", {
+            binding,
+          });
+        }
+        if (!authenticated || !catalog) return authenticated;
+        if (!ready) ready = yield* recordInteraction(analytics, "workspace_ready", { binding });
+        return ready;
+      }),
     );
+
+  const whenBound = Effect.fnUntraced(function* (catalog: boolean) {
+    const wait = yield* Effect.cached(
+      (analytics.planaBindings ?? Stream.empty).pipe(
+        Stream.runForEachWhile((current) => Effect.map(attempt(current, catalog), (done) => !done)),
+        Effect.forkIn(scope),
+        Effect.asVoid,
+      ),
+    );
+    return Effect.suspend(() => {
+      const binding = analytics.planaBinding;
+      if (!binding) return wait;
+      return Effect.flatMap(attempt(binding, catalog), (done) =>
+        done || analytics.planaBinding === binding ? Effect.void : wait,
+      );
+    });
   });
+
+  const authenticate = yield* whenBound(false);
+  yield* authenticate;
+  return yield* whenBound(true);
 });
 
 export function pageOpened(

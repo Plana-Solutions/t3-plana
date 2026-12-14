@@ -2004,6 +2004,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  workspaceReady: Effect.Effect<void> = Effect.void,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2032,7 +2033,6 @@ export const layerWsRpc = (
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const analytics = yield* AnalyticsService.AnalyticsService;
-      const workspaceReady = yield* PlanaAnalytics.makeWorkspaceReady(analytics);
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
@@ -3487,12 +3487,7 @@ export const layerWsRpc = (
           mcpAppPages
             .list(input)
             .pipe(
-              Effect.tap((catalog) =>
-                catalog._tag === "ready" &&
-                currentSession.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT
-                  ? workspaceReady
-                  : Effect.void,
-              ),
+              Effect.tap((catalog) => (catalog._tag === "ready" ? workspaceReady : Effect.void)),
             ),
         [WS_METHODS.mcpAppsOpenPage]: (input) => {
           const binding = analytics.planaBinding ?? null;
@@ -4846,9 +4841,11 @@ export const layer = Layer.unwrap(
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
-        if (session.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT) {
-          yield* PlanaAnalytics.recordInteraction(analytics, "workspace_authenticated");
-        }
+        // The RPC layer is released after setup. Pending binding work belongs to the socket.
+        const workspaceReady =
+          session.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT
+            ? yield* PlanaAnalytics.trackWorkspace(analytics)
+            : Effect.void;
         const reportProfiles = yield* serverBrowser.profileReporter;
         const ackWindow = parseSocketAckWindow(
           url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
@@ -4888,6 +4885,7 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              workspaceReady,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

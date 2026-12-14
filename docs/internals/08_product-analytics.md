@@ -11,8 +11,9 @@ establish current membership. The authenticated relay policy response supplies t
 project token and hashed owner and organization IDs, even on a 304. Only a live, accepted response
 enables delivery. A failed refresh keeps policy enforcement but suspends analytics. Losing or
 changing the binding permanently invalidates pending events and retries, even if the same IDs
-return. A ready catalog can precede the first live binding. The socket waits for that binding
-independently of policy document changes and records readiness once.
+return. Both authentication and a ready catalog can precede the first live binding. The socket
+waits for that binding independently of policy document changes, then records authentication
+before readiness, once each.
 
 [PlanaAnalytics](../../apps/server/src/telemetry/PlanaAnalytics.ts) projects a closed set of
 workspace events into the existing queue. The sandbox owner hash is the PostHog distinct ID.

@@ -326,8 +326,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       yield* Effect.gen(function* () {
         const analytics = yield* AnalyticsService.AnalyticsService;
         const policy = yield* ManagedPolicy.ManagedPolicy;
+        // A socket that closes before the first live binding must leave no pending events.
+        yield* Effect.scoped(PlanaAnalytics.trackWorkspace(analytics).pipe(Effect.flatten));
         const queued = yield* Deferred.make<void>();
-        const ready = yield* PlanaAnalytics.makeWorkspaceReady({
+        const ready = yield* PlanaAnalytics.trackWorkspace({
           ...analytics,
           get planaBinding() {
             return analytics.planaBinding ?? null;
@@ -335,7 +337,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           record: (...args) =>
             analytics
               .record(...args)
-              .pipe(Effect.tap((ok) => (ok ? Deferred.succeed(queued, undefined) : Effect.void))),
+              .pipe(
+                Effect.tap((ok) =>
+                  ok && args[0] === "plana.workspace_ready"
+                    ? Deferred.succeed(queued, undefined)
+                    : Effect.void,
+                ),
+              ),
         });
         yield* Effect.all([ready, ready], { concurrency: "unbounded" });
         assert.isFalse(yield* analytics.record("client.turn.requested"));
@@ -344,7 +352,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         yield* Deferred.await(queued);
         yield* ready;
         yield* analytics.flush;
-        expect(sent[0]?.body).toMatchObject({ batch: [{ event: "workspace_ready" }] });
+        expect(sent[0]?.body).toMatchObject({
+          batch: [{ event: "workspace_authenticated" }, { event: "workspace_ready" }],
+        });
         // Both the failed batch and new buffered events belong to the old assignment.
         const stale = analytics.planaBinding ?? null;
         assert.isTrue(yield* analytics.record("client.turn.requested"));
@@ -355,7 +365,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         yield* policy.reload;
         yield* analytics.flush;
         assert.equal(sent.length, 1);
-        const nextReady = yield* PlanaAnalytics.makeWorkspaceReady(analytics);
+        const nextReady = yield* PlanaAnalytics.trackWorkspace(analytics);
         yield* Effect.all([nextReady, nextReady], { concurrency: "unbounded" });
         yield* policy.reload;
         assert.isFalse(
@@ -448,16 +458,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       assert.equal(sent.length, 2);
       assert.equal(sent[1]?.url, "https://eu.i.posthog.com/batch/");
       const body = yield* decodePlanaBatch(sent[1]?.body);
-      const projectId = body.batch[1]?.properties.project_id;
-      const questionId = body.batch[2]?.properties.question_id;
-      const assessmentId = body.batch[4]?.properties.assessment_id;
-      for (const value of [projectId, questionId, assessmentId, body.batch[3]?.properties.run_id]) {
+      const projectId = body.batch[2]?.properties.project_id;
+      const questionId = body.batch[3]?.properties.question_id;
+      const assessmentId = body.batch[5]?.properties.assessment_id;
+      for (const value of [projectId, questionId, assessmentId, body.batch[4]?.properties.run_id]) {
         expect(value).toMatch(/^[a-f0-9]{64}$/u);
       }
       for (const event of body.batch) expect(event.properties.schema_version).toBe(1);
       expect(sent[1]?.body).toMatchObject({
         api_key: projectToken,
         batch: [
+          { event: "workspace_authenticated", distinct_id: userId },
           { event: "workspace_ready", distinct_id: userId },
           { event: "case_created" },
           { event: "chat_message_sent" },

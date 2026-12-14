@@ -1,7 +1,7 @@
 // T3 ingest retains events and deduplicates retries by UUID.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isCiEnvironment, isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";
-import type { ClientOs } from "@t3tools/contracts";
+import type { ClientOs, PlanaFeedbackInput } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -139,6 +139,7 @@ export class AnalyticsService extends Context.Service<
       },
     ) => Effect.Effect<boolean>;
 
+    readonly submitFeedback?: (input: PlanaFeedbackInput) => Effect.Effect<boolean>;
     readonly planaBinding?: symbol | null;
     readonly planaBindings?: Stream.Stream<symbol> | undefined;
     readonly flush: Effect.Effect<void>;
@@ -464,6 +465,27 @@ export const make = Effect.gen(function* () {
     record,
     flush,
     recordOwners,
+    submitFeedback: Effect.fn("AnalyticsService.submitFeedback")(
+      function* (input) {
+        if (!hosted || !(yield* telemetryEnabled) || !distinctId) return false;
+        const uuid = yield* crypto.uuidV7();
+        const capturedAt = DateTime.formatIso(yield* DateTime.now);
+        const binding = policy.analytics;
+        if (!binding) return false;
+        const { category, message, page, version } = input;
+        return yield* sink
+          .send(binding.context, [
+            {
+              event: "plana_feedback_submitted",
+              properties: { schema_version: 1, category, message, page, version },
+              uuid,
+              capturedAt,
+            },
+          ])
+          .pipe(Effect.timeout(SEND_TIMEOUT), Effect.as(true));
+      },
+      Effect.orElseSucceed(() => false),
+    ),
     get planaBinding() {
       return hosted ? (policy.analytics?.generation ?? null) : null;
     },

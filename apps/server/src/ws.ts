@@ -3506,6 +3506,8 @@ export const layerWsRpc = (
               Effect.tap((catalog) => (catalog._tag === "ready" ? workspaceReady : Effect.void)),
             ),
         [WS_METHODS.mcpAppsOpenPage]: (input) => mcpAppPages.open(input),
+        [WS_METHODS.planaSubmitFeedback]: (input) =>
+          analytics.submitFeedback?.(input) ?? Effect.succeed(false),
         [WS_METHODS.mcpAppsPageVisited]: (visit) =>
           PlanaAnalytics.pageVisited(analytics, visit).pipe(Effect.asVoid),
         [WS_METHODS.mcpAppsPagesChanged]: () => mcpAppPages.subscribeChanges,

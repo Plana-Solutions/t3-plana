@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { parseRateTable } from "../usage/usagePricing.ts";
 import { ModelResponses } from "./ModelResponses.ts";
 import { responseSpans, spanFor } from "./PlanaTracing.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
@@ -243,6 +244,39 @@ it("links Executor tools to their agent turn without exporting private content o
     "claudeAgent",
     revision,
   );
+  const command = (isWorkspacePreparation?: true) =>
+    spanFor(
+      {
+        ...base,
+        type: "turn-item.updated",
+        payload: {
+          id: TurnItemId.make("setup"),
+          threadId: base.threadId,
+          runId: base.runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          type: "command_execution",
+          isWorkspacePreparation,
+          title: null,
+          input: "Preparing workspace",
+          status: "completed",
+          startedAt: at(100),
+          completedAt: at(900),
+          updatedAt: at(900),
+        },
+      },
+      "claudeAgent",
+      revision,
+    );
+  expect(command(true)).toMatchObject({
+    name: "workspace.prepare",
+    parentSpanId: agent?.parentSpanId,
+  });
+  expect(command()).toMatchObject({ name: "tool.command" });
   const tool = spanFor(
     {
       ...base,
@@ -319,8 +353,77 @@ it("links Executor tools to their agent turn without exporting private content o
   });
   expect(spans.every(isTraceSpan)).toBe(true);
   expect(JSON.stringify(spans)).not.toContain("private");
+  expect(
+    responseSpans(
+      agent!,
+      [{ ...observations[0]!, reportedCostUsd: 0.03 }, observations[1]!],
+      providers,
+    )[1]?.cost,
+  ).toEqual({ source: "provider", usd: 0.03 });
   expect(responseSpans(agent!, observations.slice(1), providers)).toEqual([agent]);
   expect(responseSpans({ ...agent!, cachedTokens: 2 }, observations, providers)).toHaveLength(1);
+});
+
+it("allocates a Claude turn once across cache writes and reads", () => {
+  const model = "claude-haiku-5-5";
+  const rates = parseRateTable({
+    [model]: {
+      input_cost_per_token: 1e-7,
+      output_cost_per_token: 5e-7,
+      cache_read_input_token_cost: 1e-8,
+      cache_creation_input_token_cost: 1.25e-7,
+      cache_creation_input_token_cost_above_1hr: 2e-7,
+    },
+  });
+  const agent = spanFor(
+    {
+      type: "provider-turn.updated",
+      id: EventId.make("turn"),
+      threadId: ThreadId.make("thread"),
+      runId: RunId.make("run"),
+      occurredAt: at(4000),
+      payload: turn(
+        "turn",
+        complete(131053, 289, {
+          models: [model],
+          cachedInputTokens: 63266,
+          cacheCreationTokens: 67783,
+          reportedCostUsd: 0.01433416,
+        }),
+      ),
+    },
+    "claudeAgent",
+    "a".repeat(64),
+    providers,
+  )!;
+  const responses = [
+    {
+      model,
+      inputTokens: 63268,
+      outputTokens: 281,
+      cacheCreationTokens: 63266,
+      cacheCreation1hTokens: 63266,
+      endedAt: 2000,
+    },
+    {
+      model,
+      inputTokens: 67785,
+      outputTokens: 8,
+      cachedInputTokens: 63266,
+      cacheCreationTokens: 4517,
+      cacheCreation1hTokens: 4517,
+      endedAt: 3000,
+    },
+  ];
+  const spans = responseSpans(agent, responses, providers, rates);
+  expect(spans).toHaveLength(3);
+  expect(spans[0]?.cost).toBeUndefined();
+  expect(spans[1]?.cost?.source).toBe("provider_allocated");
+  expect(spans[1]?.cost?.usd).toBeCloseTo(0.0127939, 10);
+  expect(spans[2]?.cost?.usd).toBeCloseTo(0.00154026, 10);
+  expect(spans.reduce((sum, span) => sum + (span.cost?.usd ?? 0), 0)).toBeCloseTo(0.01433416, 12);
+  expect(responseSpans(agent, responses, providers, new Map())).toEqual([agent]);
+  expect(responseSpans(agent, responses.slice(1), providers, rates)).toEqual([agent]);
 });
 
 it("groups runs by thread and prices only attributable turn usage across drivers", () => {

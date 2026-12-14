@@ -1302,7 +1302,9 @@ it.effect(
             inputTokens: 10,
             outputTokens: 4,
             cachedTokens: 3,
+            cost: { source: "provider", usd: 0.01433416 },
           },
+          { ...span, spanId: "b".repeat(16), name: "workspace.prepare" },
           { ...span, spanId: "d".repeat(16), name: "tool.executor", tool: "executor.search" },
           { ...span, spanId: "e".repeat(16), name: "tool.command", status: "failed", exitCode: 1 },
         ]),
@@ -1310,6 +1312,9 @@ it.effect(
       );
       const detail = yield* Effect.promise(() => sent[3]!.text());
       assert.include(detail, "chat claude-opus-5-5");
+      assert.include(detail, "workspace.prepare");
+      assert.include(detail, "braintrust.metrics.estimated_cost");
+      assert.include(detail, "plana.cost_source");
       assert.include(detail, "gen_ai.usage.cache_read.input_tokens");
       assert.include(detail, "executor.search");
       assert.include(detail, "exit 1");

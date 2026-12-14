@@ -73,6 +73,9 @@ export const TurnTokenUsage = Schema.Union([
   Schema.Struct({
     ...TurnTokenUsageCommonFields,
     usageStatus: Schema.Literal("complete"),
+    reportedCostUsd: Schema.optional(
+      Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+    ),
     inputTokens: NonNegativeInt,
     outputTokens: NonNegativeInt,
   }),

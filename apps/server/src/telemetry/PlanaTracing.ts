@@ -36,6 +36,8 @@ import * as OtlpExportFailures from "../observability/OtlpExportFailures.ts";
 import { ModelResponses, ResponseObservers } from "./ModelResponses.ts";
 import type { ProviderModelResponse } from "@t3tools/provider-core/server/ProviderAdapter";
 import { scrubFeedbackText } from "../feedback/scrubFeedback.ts";
+import { priceUsage, type RateTable } from "../usage/usagePricing.ts";
+import { UsageService } from "../usage/UsageService.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -85,6 +87,10 @@ function turnUsage(
     usageStatus: usage?.usageStatus ?? "unavailable",
     ...(models.size > 1 ? { mixedModels: true } : {}),
     ...(model ? { model } : {}),
+    ...(usage?.usageStatus === "complete" &&
+      usage.reportedCostUsd !== undefined && {
+        cost: { source: "provider" as const, usd: usage.reportedCostUsd },
+      }),
     ...(usage?.inputTokens === undefined ? {} : { inputTokens: usage.inputTokens }),
     ...(usage?.outputTokens === undefined ? {} : { outputTokens: usage.outputTokens }),
     ...(usage?.cachedInputTokens === undefined ? {} : { cachedTokens: usage.cachedInputTokens }),
@@ -127,7 +133,7 @@ function tool(item: OrchestrationV2TurnItem): TraceSpan["name"] | undefined {
         ? "tool.mcp"
         : "tool.other";
     case "command_execution":
-      return "tool.command";
+      return item.isWorkspacePreparation ? "workspace.prepare" : "tool.command";
     case "file_change":
       return "tool.file";
     case "web_search":
@@ -210,12 +216,63 @@ export function spanFor(
   };
 }
 
+// Some SDKs only price the whole turn. Weight its cost by T3's per-request rates,
+// including context tiers and cache lifetimes. Keep the turn intact if a rate is missing.
+function responseCosts(
+  turn: TraceSpan,
+  responses: readonly ProviderModelResponse[],
+  rates: RateTable,
+) {
+  if (!turn.cost)
+    return responses.map(({ reportedCostUsd: usd }) =>
+      usd !== undefined && Number.isFinite(usd) && usd >= 0
+        ? { source: "provider" as const, usd }
+        : undefined,
+    );
+  if (responses.length === 1) return [turn.cost];
+  const weights: number[] = [];
+  let total = 0;
+  for (const response of responses) {
+    const model = response.model ?? turn.model;
+    if (!model) return;
+    const cachedInputTokens = response.cachedInputTokens ?? 0;
+    const cacheCreationTokens = response.cacheCreationTokens ?? 0;
+    const uncachedInputTokens = response.inputTokens - cachedInputTokens - cacheCreationTokens;
+    if (uncachedInputTokens < 0) return;
+    const priced = priceUsage(rates, {
+      model,
+      speed: "standard",
+      reportedCostUsd: null,
+      ...(response.cacheCreation1hTokens !== undefined && {
+        cacheCreation1hTokens: response.cacheCreation1hTokens,
+      }),
+      totals: {
+        uncachedInputTokens,
+        cachedInputTokens,
+        cacheCreationTokens,
+        outputTokens: response.outputTokens,
+        reasoningTokens: response.reasoningTokens ?? 0,
+      },
+    });
+    if (priced.costSource === "unpriced") return;
+    weights.push(priced.costUsd);
+    total += priced.costUsd;
+  }
+  if (total <= 0 || !Number.isFinite(total)) return;
+  const amount = turn.cost.usd;
+  return weights.map((weight) => ({
+    source: "provider_allocated" as const,
+    usd: amount * (weight / total),
+  }));
+}
+
 // Only replace the turn ledger when all billable totals reconcile. A missing stream event
 // must not silently lower the price, or charge both the turn and its responses.
 export function responseSpans(
   turn: TraceSpan,
   responses: readonly ProviderModelResponse[],
   providers: readonly ServerProvider[],
+  rates: RateTable = new Map(),
 ): TraceSpan[] {
   if (!responses.length || turn.usageStatus !== "complete") return [turn];
   const sum = (
@@ -228,6 +285,8 @@ export function responseSpans(
     sum("cacheCreationTokens") !== (turn.cacheCreationTokens ?? 0)
   )
     return [turn];
+  const costs = responseCosts(turn, responses, rates);
+  if (!costs) return [turn];
   const parent: TraceSpan = {
     revision: turn.revision,
     driver: turn.driver,
@@ -260,6 +319,7 @@ export function responseSpans(
       spanId: hashTelemetryId(turn.spanId + ":chat:" + index).slice(0, 16),
       parentSpanId: turn.spanId,
       name: "chat",
+      ...(costs[index] && { cost: costs[index] }),
       status: response.failed ? "failed" : "completed",
       start,
       end,
@@ -304,6 +364,7 @@ export const layer = Layer.effect(
     const policy = yield* ManagedPolicy.ManagedPolicy;
     const engine = yield* Orchestrator.OrchestratorV2;
     const registry = yield* ProviderRegistry.ProviderRegistry;
+    const usage = yield* UsageService;
     const observers = yield* ResponseObservers;
     type TracedRun = {
       responses?: ModelResponses;
@@ -464,6 +525,7 @@ export const layer = Layer.effect(
               if (!kind) return;
               tracked = track(run.id, event.threadId, traceDriver(kind));
             }
+            if (tracked?.driver === "claudeAgent") yield* usage.prepareRates;
             // Queue delivery can change providers and does not replay message.updated.
             if (event.type === "run.updated" && tracked && canCapture(tracked)) {
               const messages = yield* engine
@@ -518,6 +580,7 @@ export const layer = Layer.effect(
               span,
               run.responses?.take(event.payload.id) ?? [],
               providers,
+              yield* usage.cachedRates,
             );
             if (
               event.payload.runAttemptId &&

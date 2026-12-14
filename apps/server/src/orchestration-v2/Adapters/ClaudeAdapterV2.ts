@@ -379,6 +379,7 @@ function mergeClaudeStreamUsage(
   return {
     ...current,
     iterations: delta.iterations ?? current.iterations,
+    cache_creation: delta.cache_creation ?? current.cache_creation,
     input_tokens:
       optionalClaudeUsageTokenCount(delta.input_tokens) ??
       optionalClaudeUsageTokenCount(current.input_tokens) ??
@@ -7639,6 +7640,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             outputTokens: usage.output_tokens,
             cachedInputTokens: usage.cache_read_input_tokens ?? 0,
             cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
+            cacheCreation1hTokens: usage.cache_creation?.ephemeral_1h_input_tokens,
           });
         };
 
@@ -15571,7 +15573,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               nativeSessionTitle: null,
               steeredSegmentUsage: [],
               steersClosed: false,
-              steeredLedgerUsage: { inputTokens: 0, outputTokens: 0 },
+              steeredLedgerUsage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
               rootModels: new Set(),
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),

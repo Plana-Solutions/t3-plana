@@ -91,6 +91,10 @@ function traceData(
                   ]);
                 if (hasUsage) {
                   attributes["gen_ai.operation.name"] = "chat";
+                  if (span.cost && span.usageStatus === "complete") {
+                    attributes["braintrust.metrics.estimated_cost"] = span.cost.usd;
+                    attributes["plana.cost_source"] = span.cost.source;
+                  }
                   attributes["plana.usage_scope"] = span.name === "chat" ? "response" : "turn";
                 }
                 if (span.timing) attributes["plana.timing"] = span.timing;

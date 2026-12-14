@@ -70,6 +70,7 @@ import {
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { reportedCostUsd } from "./reportedCost.ts";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -219,7 +220,7 @@ type TerminalTurnStatus = Extract<
 
 type OpenCodeStepUsage = Pick<
   Extract<OpenCodePart, { readonly type: "step-finish" }>,
-  "id" | "tokens"
+  "id" | "tokens" | "cost"
 > & { readonly endedAt: number };
 
 interface OpenCodeTurnTokenUsageAccumulator {
@@ -2811,7 +2812,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   : usage.promptMessageIds.has(message.parentID)
                     ? "owned"
                     : "other";
-            const model = message.modelID;
+            const model = `${message.providerID}/${message.modelID}`;
             usage.assistantOwnershipByMessageId.set(message.id, { ownership, model });
             if (ownership !== "unknown") {
               if (ownership === "owned") {
@@ -2865,6 +2866,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             const step = {
               id: part.id,
               tokens: part.tokens,
+              cost: part.cost,
               endedAt: DateTime.toEpochMillis(yield* DateTime.now),
             };
             if (assistant?.ownership === "owned")
@@ -3956,10 +3958,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 itemOrdinals: new Map(),
                 usage: {
                   ...makeOpenCodeTurnTokenUsageAccumulator(),
-                  observe: ({ tokens, endedAt }, model) =>
+                  observe: ({ tokens, endedAt, cost }, model) =>
                     turnInput.onModelResponse?.(providerTurnId, {
                       endedAt,
                       model,
+                      reportedCostUsd: reportedCostUsd(cost, model),
                       inputTokens: tokens.input + tokens.cache.read + tokens.cache.write,
                       outputTokens: tokens.output + tokens.reasoning,
                       cachedInputTokens: tokens.cache.read,

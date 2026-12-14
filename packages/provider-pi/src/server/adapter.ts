@@ -2456,7 +2456,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (usage.inputTokens === undefined || usage.outputTokens === undefined) {
               totals.complete = false;
             } else {
+              const cost = recordNumber(recordField(raw, "cost"), "total");
               turn.turnInput.onModelResponse?.(turn.providerTurn.id, {
+                reportedCostUsd: cost !== undefined && cost > 0 ? cost : undefined,
                 model:
                   reportedProvider && reportedModelId
                     ? (turn.reportedModel ?? undefined)

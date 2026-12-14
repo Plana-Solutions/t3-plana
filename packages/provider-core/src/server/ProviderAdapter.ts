@@ -594,6 +594,8 @@ export interface ProviderModelResponse {
   readonly model?: string | undefined;
   readonly startedAt?: number | undefined;
   readonly endedAt: number;
+  readonly reportedCostUsd?: number | undefined;
+  readonly cacheCreation1hTokens?: number | undefined;
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cachedInputTokens?: number | undefined;

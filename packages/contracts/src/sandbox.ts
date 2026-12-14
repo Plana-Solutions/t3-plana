@@ -193,6 +193,7 @@ export const TraceSpan = Schema.Struct({
   name: Schema.Literals([
     "t3.run",
     "agent.turn",
+    "workspace.prepare",
     "chat",
     "executor.request",
     "agent.error",
@@ -223,6 +224,12 @@ export const TraceSpan = Schema.Struct({
       "validation_error",
       "unknown",
     ]),
+  ),
+  cost: Schema.optionalKey(
+    Schema.Struct({
+      usd: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+      source: Schema.Literals(["provider", "provider_allocated"]),
+    }),
   ),
   responseCount: Schema.optionalKey(measure),
   timing: Schema.optionalKey(Schema.Literals(["stream", "completion"])),

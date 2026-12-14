@@ -9406,6 +9406,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               completedAt: null,
               updatedAt: now,
               type: "command_execution",
+              isWorkspacePreparation: true,
               input: WORKSPACE_PREPARATION_INPUT,
             }
           : null;

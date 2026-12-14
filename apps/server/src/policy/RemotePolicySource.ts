@@ -119,7 +119,6 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
 ) {
   const client = yield* HttpClient.HttpClient;
   let cache: CacheEntry | undefined;
-  let analytics: PlanaAnalyticsContext | undefined;
   let hasCompletedInitialRead = false;
   const pollInterval = Duration.fromInputUnsafe(options.pollInterval ?? Duration.seconds(30));
   const bootRetries = options.bootRetries ?? 3;
@@ -189,8 +188,8 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
   ) => ({
     path: entry.url,
     document: entry.document,
+    analytics: entry.document.limits?.telemetry === false ? undefined : context,
     accept: () => {
-      analytics = entry.document.limits?.telemetry === false ? undefined : context;
       cache = entry;
       hasCompletedInitialRead = true;
       if (origin === "network") writePersistedCache(options.cachePath, entry);
@@ -212,8 +211,6 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     const path = options.url;
     switch (outcome._tag) {
       case "Loaded": {
-        // A decoded document can still fail policy validation before accept runs.
-        analytics = undefined;
         const { document, etag } = outcome;
         return candidate(
           { url: path, document, ...(etag ? { etag } : {}) },
@@ -230,7 +227,6 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         }
         return candidate(cache, "unchanged", outcome.analytics);
       case "Deferred":
-        analytics = undefined;
         return { path, document: cache?.document };
       case "NoPolicy":
         // Never drop live locks on a transient 404.
@@ -254,12 +250,6 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
       }
     }
   }).pipe(
-    // Keep enforcing the cached policy on failure, but never assume the same membership.
-    Effect.tapError(() =>
-      Effect.sync(() => {
-        analytics = undefined;
-      }),
-    ),
     Effect.withSpan("RemotePolicySource.read"),
     // Refuse redirects so an HTTPS policy endpoint cannot redirect to cleartext HTTP.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
@@ -267,9 +257,6 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
 
   return {
     read,
-    get analytics() {
-      return analytics;
-    },
     watch: Stream.tick(pollInterval).pipe(Stream.drop(1), Stream.as(undefined)),
   };
 });

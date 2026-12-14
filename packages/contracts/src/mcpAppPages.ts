@@ -66,6 +66,7 @@ export type McpAppListPagesInput = typeof McpAppListPagesInput.Type;
 export const McpAppOpenPageInput = Schema.Struct({
   ...McpAppPageTarget,
   reuseCatalog: Schema.optionalKey(Schema.Boolean),
+  refresh: Schema.optionalKey(Schema.Boolean),
   arguments: ToolArguments,
 });
 export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;

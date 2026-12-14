@@ -2039,10 +2039,20 @@ export const layerWsRpc = (
         return Effect.all(
           [
             command.type === "message.dispatch"
-              ? analytics.record("client.turn.requested", originProps, {
-                  plana: {
-                    question: { threadId: command.threadId, messageId: command.messageId },
-                  },
+              ? Effect.gen(function* () {
+                  const binding = analytics.planaBinding ?? null;
+                  const records = binding
+                    ? yield* threadManagement
+                        .getThreadRecords(command.threadId, [])
+                        .pipe(Effect.orElseSucceed(() => null))
+                    : null;
+                  return yield* analytics.record("client.turn.requested", originProps, {
+                    plana: {
+                      binding,
+                      project: PlanaAnalytics.linkedProject(records?.thread.issues),
+                      question: { threadId: command.threadId, messageId: command.messageId },
+                    },
+                  });
                 })
               : Effect.void,
             usage === undefined

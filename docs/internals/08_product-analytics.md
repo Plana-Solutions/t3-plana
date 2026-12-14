@@ -9,8 +9,10 @@ count as product use.
 A Plana sandbox can outlive an organization switch. Its creation labels and cached policy cannot
 establish current membership. The authenticated relay policy response supplies the PostHog EU
 project token and hashed owner and organization IDs, even on a 304. Only a live, accepted response
-enables delivery. A failed refresh keeps policy enforcement but suspends analytics. Discard queued
-events if their identity or destination no longer matches.
+enables delivery. A failed refresh keeps policy enforcement but suspends analytics. Losing or
+changing the binding permanently invalidates pending events and retries, even if the same IDs
+return. A ready catalog can precede the first live binding. The socket waits for that binding
+independently of policy document changes and records readiness once.
 
 [PlanaAnalytics](../../apps/server/src/telemetry/PlanaAnalytics.ts) projects a closed set of
 workspace events into the existing queue. The sandbox owner hash is the PostHog distinct ID.
@@ -28,8 +30,9 @@ A run that starts without a binding or settles under another membership is exclu
 
 Cost is a main-agent USD estimate at the cached public model rates. Each observed root turn
 contributes once, including continuations. Cache reads and writes are part of input, and reasoning
-is part of output. Missing cache breakdowns use ordinary input rates. Unpriced runs carry no
-amount. Report pricing coverage alongside spend. Child work, negotiated rates and invoices
+is part of output. Missing cache breakdowns use ordinary input rates. A turn that exceeds a
+per-request pricing threshold stays unpriced because it can combine multiple requests. Unpriced
+runs carry no amount. Report pricing coverage alongside spend. Child work, negotiated rates and invoices
 are outside this measure. Count saved assessments by distinct `assessment_id` and use the highest
 confirmed revision for each outcome. [Executor receipts](../operations/07_plana-mcp-apps.md#6-assessment-receipts)
 are the only evidence of those outcomes.

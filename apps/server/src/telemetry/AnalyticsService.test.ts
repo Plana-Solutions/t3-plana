@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -29,7 +30,7 @@ import {
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { createOverrideRateTable } from "../usage/usagePricing.ts";
+import { parseRateTable } from "../usage/usagePricing.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import * as EventSink from "./EventSink.ts";
@@ -43,12 +44,13 @@ const decodePlanaBatch = Schema.decodeUnknownEffect(
   }),
 );
 
-const testRates = createOverrideRateTable({
+const testRates = parseRateTable({
   "gpt-6-sol": {
-    inputCostPerMillionTokens: 2,
-    outputCostPerMillionTokens: 10,
-    cacheReadCostPerMillionTokens: 1,
-    cacheWriteCostPerMillionTokens: 3,
+    input_cost_per_token: 0.000002,
+    output_cost_per_token: 0.00001,
+    cache_read_input_token_cost: 0.000001,
+    cache_creation_input_token_cost: 0.000003,
+    input_cost_per_token_above_200k_tokens: 0.000004,
   },
 });
 const analyticsLayer = AnalyticsService.layer.pipe(
@@ -222,6 +224,7 @@ it("leaves incomplete, ambiguous or unknown spend unpriced and never sends arbit
     undefined,
     { ...testTurn, usageStatus: "partial" as const },
     { ...testTurn, cachedInputTokens: 100 },
+    { ...testTurn, inputTokens: 240_000 },
     { ...testTurn, models: ["private-model"] },
     { ...testTurn, models: ["gpt-6-sol", "private-model"] },
     { ...testTurn, localCommand: true },
@@ -307,7 +310,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
             body: JSON.parse(new TextDecoder().decode(request.body.body)),
           });
         }
-        return respondWithStatus(200)(request);
+        return respondWithStatus(sent.length === 1 ? 503 : 200)(request);
       });
       const runtime = analyticsLayer.pipe(
         Layer.provideMerge(policyLayer),
@@ -323,19 +326,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       yield* Effect.gen(function* () {
         const analytics = yield* AnalyticsService.AnalyticsService;
         const policy = yield* ManagedPolicy.ManagedPolicy;
-        const ready = yield* PlanaAnalytics.makeWorkspaceReady(analytics);
-        yield* ready;
+        const queued = yield* Deferred.make<void>();
+        const ready = yield* PlanaAnalytics.makeWorkspaceReady({
+          ...analytics,
+          get planaBinding() {
+            return analytics.planaBinding ?? null;
+          },
+          record: (...args) =>
+            analytics
+              .record(...args)
+              .pipe(Effect.tap((ok) => (ok ? Deferred.succeed(queued, undefined) : Effect.void))),
+        });
+        yield* Effect.all([ready, ready], { concurrency: "unbounded" });
         assert.isFalse(yield* analytics.record("client.turn.requested"));
-        header = JSON.stringify({ ...binding, organizationId: "3".repeat(64) });
+        header = JSON.stringify(binding);
         yield* policy.reload;
-        assert.isTrue(yield* analytics.record("client.turn.requested"));
+        yield* Deferred.await(queued);
+        yield* ready;
+        yield* analytics.flush;
+        expect(sent[0]?.body).toMatchObject({ batch: [{ event: "workspace_ready" }] });
+        // Both the failed batch and new buffered events belong to the old assignment.
         const stale = analytics.planaBinding ?? null;
+        assert.isTrue(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify({ ...binding, reportingId: "5".repeat(64) });
         yield* policy.reload;
         assert.isTrue(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify(binding);
         yield* policy.reload;
-        yield* Effect.all([ready, ready], { concurrency: "unbounded" });
+        yield* analytics.flush;
+        assert.equal(sent.length, 1);
+        const nextReady = yield* PlanaAnalytics.makeWorkspaceReady(analytics);
+        yield* Effect.all([nextReady, nextReady], { concurrency: "unbounded" });
+        yield* policy.reload;
         assert.isFalse(
           yield* analytics.record("agent.feedback", { text: "private" }, { anonymous: true }),
         );
@@ -409,14 +431,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
             outcome: { active_minutes: 42, tenant_notified_on: "2026-03-01", notes: "private" },
           }),
         );
+        const open = (refresh: boolean) =>
+          PlanaAnalytics.pageOpened(
+            analytics,
+            { pageTool: "other.show_case", arguments: { project }, refresh },
+            { document: {}, toolCall: { arguments: { project }, result: { content: [] } } },
+            analytics.planaBinding ?? null,
+          );
+        assert.isFalse(yield* open(true));
+        assert.isTrue(yield* open(false));
         yield* analytics.flush;
         denied = true;
         yield* policy.reload;
         assert.isFalse(yield* analytics.record("client.turn.requested"));
       }).pipe(Effect.provide(runtime));
-      assert.equal(sent.length, 1);
-      assert.equal(sent[0]?.url, "https://eu.i.posthog.com/batch/");
-      const body = yield* decodePlanaBatch(sent[0]?.body);
+      assert.equal(sent.length, 2);
+      assert.equal(sent[1]?.url, "https://eu.i.posthog.com/batch/");
+      const body = yield* decodePlanaBatch(sent[1]?.body);
       const projectId = body.batch[1]?.properties.project_id;
       const questionId = body.batch[2]?.properties.question_id;
       const assessmentId = body.batch[4]?.properties.assessment_id;
@@ -424,7 +455,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         expect(value).toMatch(/^[a-f0-9]{64}$/u);
       }
       for (const event of body.batch) expect(event.properties.schema_version).toBe(1);
-      expect(sent[0]?.body).toMatchObject({
+      expect(sent[1]?.body).toMatchObject({
         api_key: projectToken,
         batch: [
           { event: "workspace_ready", distinct_id: userId },
@@ -464,6 +495,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
               tenant_notified_on: "2026-03-01",
             },
           },
+          { event: "case_opened", properties: { project_id: projectId } },
         ],
       });
       assert.notInclude(JSON.stringify(sent), "private");

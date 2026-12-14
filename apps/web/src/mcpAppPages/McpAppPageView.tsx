@@ -497,7 +497,12 @@ export function McpAppPageView({
   const activeMatches = sameRecord && (active.refreshGeneration ?? 0) === refreshGeneration;
   const openResult = useAtomValue(
     want !== undefined && openArguments !== undefined && !activeMatches
-      ? mcpAppPages.openedPage({ ...want, arguments: openArguments, refreshGeneration })
+      ? mcpAppPages.openedPage({
+          ...want,
+          arguments: openArguments,
+          refreshGeneration,
+          refresh: sameRecord,
+        })
       : mcpAppPages.idleOpenResultAtom,
   );
   const outcome = openResult._tag === "Success" ? openResult.value : null;

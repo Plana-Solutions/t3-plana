@@ -9,6 +9,7 @@ import {
 import {
   WS_METHODS,
   type EnvironmentId,
+  type McpAppOpenPageInput,
   type McpAppPageOpened,
   type McpAppPagesChangedEvent,
   type ServerSettings,
@@ -30,6 +31,7 @@ interface McpAppPageOpenDescriptor {
   readonly rowId: string | null;
   readonly arguments: Readonly<Record<string, unknown>>;
   readonly refreshGeneration: number;
+  readonly refresh?: boolean;
 }
 
 export type McpAppPageOpenOutcome =
@@ -50,11 +52,7 @@ export function createMcpAppPagesAtoms<R, E>(
       registry: AtomRegistry.AtomRegistry,
       input: {
         readonly environmentId: EnvironmentId;
-        readonly input: {
-          readonly pageTool: string;
-          readonly reuseCatalog?: boolean;
-          readonly arguments: Readonly<Record<string, unknown>>;
-        };
+        readonly input: McpAppOpenPageInput;
       },
     ) => Promise<AsyncResult.AsyncResult<McpAppPageOpened, unknown>>;
   } = {},
@@ -202,6 +200,7 @@ export function createMcpAppPagesAtoms<R, E>(
           input: {
             pageTool: descriptor.pageTool,
             arguments: descriptor.arguments,
+            ...(descriptor.refresh && { refresh: true }),
             ...(pooled || descriptor.refreshGeneration === 0 ? { reuseCatalog: true } : {}),
           },
         });

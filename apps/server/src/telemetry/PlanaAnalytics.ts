@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import { lookupRate, priceUsage, type RateTable } from "../usage/usagePricing.ts";
@@ -36,7 +37,9 @@ const isInteraction = Schema.is(Interaction);
 
 const Case = Schema.Struct({ desk: Schema.NonEmptyString, key: Schema.NonEmptyString });
 const isCase = Schema.is(Case);
-type Project = typeof Case.Type & { readonly app: string };
+const Project = Schema.Struct({ ...Case.fields, app: Schema.NonEmptyString });
+const isProject = Schema.is(Project);
+type Project = typeof Project.Type;
 
 export function linkedProject(issues: ReadonlyArray<ThreadIssueKey> = []): Project | undefined {
   const cases = issues.filter(
@@ -49,7 +52,7 @@ export function linkedProject(issues: ReadonlyArray<ThreadIssueKey> = []): Proje
 
 // Only the projected pseudonyms enter the buffer. Project identity is shared across the org.
 export interface Attribution {
-  readonly binding?: string | null;
+  readonly binding?: symbol | null;
   readonly project?: Project | undefined;
   readonly question?: { readonly threadId: string; readonly messageId: string } | undefined;
   readonly runId?: string;
@@ -66,17 +69,6 @@ export function initialQuestion(
   const runs = result.projection.runs;
   const messageId = supplied ?? (runs.length === 1 ? runs[0]?.userMessageId : undefined);
   return messageId ? { threadId: result.threadId, messageId } : undefined;
-}
-
-export function binding(context: PlanaAnalyticsContext) {
-  return hashTelemetryId(
-    JSON.stringify([
-      context.organizationId,
-      context.userId,
-      context.projectToken,
-      context.reportingId,
-    ]),
-  );
 }
 
 function identifiers(context: PlanaAnalyticsContext, attribution?: Attribution) {
@@ -96,7 +88,7 @@ export function caseWritten(
   analytics: AnalyticsService["Service"],
   event: "case_created" | "case_state_set",
   link: ThreadIssueKey,
-  started: string | null,
+  started: symbol | null,
 ) {
   const project = linkedProject([link]);
   return project
@@ -117,25 +109,43 @@ export const makeWorkspaceReady = Effect.fn("PlanaAnalytics.makeWorkspaceReady")
   analytics: AnalyticsService["Service"],
 ) {
   const recorded = yield* SynchronizedRef.make(false);
-  return SynchronizedRef.updateEffect(recorded, (done) =>
-    done ? Effect.succeed(true) : recordInteraction(analytics, "workspace_ready"),
+  const attempt = (binding: symbol) =>
+    SynchronizedRef.updateAndGetEffect(recorded, (done) =>
+      done ? Effect.succeed(true) : recordInteraction(analytics, "workspace_ready", { binding }),
+    );
+  const scope = yield* Effect.scope;
+  const waitForBinding = yield* Effect.cached(
+    (analytics.planaBindings ?? Stream.empty).pipe(
+      Stream.runForEachWhile((binding) => Effect.map(attempt(binding), (done) => !done)),
+      Effect.forkIn(scope),
+      Effect.asVoid,
+    ),
   );
+  return Effect.suspend(() => {
+    const binding = analytics.planaBinding;
+    if (!binding) return waitForBinding;
+    return Effect.flatMap(attempt(binding), (done) =>
+      done || analytics.planaBinding === binding ? Effect.void : waitForBinding,
+    );
+  });
 });
 
 export function pageOpened(
   analytics: AnalyticsService["Service"],
   input: McpAppOpenPageInput,
   page: McpAppPageOpened,
-  started: string | null,
+  started: symbol | null,
 ) {
-  if (page.toolCall.result.isError) return Effect.succeed(false);
+  if (input.refresh || page.toolCall.result.isError) return Effect.succeed(false);
   const app = input.pageTool.split(".")[0]!;
   const args = page.toolCall.arguments;
-  if (input.pageTool === `${app}.show_case` && isCase(args)) {
-    return recordInteraction(analytics, "case_opened", {
-      binding: started,
-      project: { app, desk: args.desk, key: args.key },
-    });
+  if (input.pageTool === `${app}.show_case`) {
+    const project = isProject(args.project)
+      ? args.project
+      : isCase(args)
+        ? { app, desk: args.desk, key: args.key }
+        : undefined;
+    if (project) return recordInteraction(analytics, "case_opened", { binding: started, project });
   }
   return recordInteraction(
     analytics,
@@ -192,7 +202,7 @@ export const toolCompleted = Effect.fn("PlanaAnalytics.toolCompleted")(function 
   analytics: AnalyticsService["Service"],
   input: McpAppCallToolInput,
   result: McpAppCallToolResult,
-  started: string | null,
+  started: symbol | null,
 ) {
   if (result.isError || !("pageTool" in input) || !("name" in input)) return Effect.succeed(false);
   const app = input.pageTool.split(".")[0]!;
@@ -287,7 +297,10 @@ function estimate(request: typeof Request.Type, turns: Attribution["turns"], rat
     )
       return undefined;
     const model = turn.models[0]!;
-    if (speed !== "standard" && !lookupRate(rates, model)?.[speed]) return undefined;
+    const rate = lookupRate(rates, model);
+    if (!rate || (speed !== "standard" && !rate[speed])) return undefined;
+    // Provider totals can combine several calls. Only individual prompts qualify for a tier.
+    if (rate.contextTiers.some((tier) => turn.inputTokens > tier.thresholdTokens)) return undefined;
     const {
       inputTokens,
       outputTokens,
@@ -325,8 +338,6 @@ export function projectEvent(
   attribution: Attribution | undefined,
   rates: RateTable,
 ) {
-  if (attribution?.binding !== undefined && attribution.binding !== binding(context))
-    return undefined;
   const common = { schema_version: 1, ...identifiers(context, attribution) } as const;
   switch (name) {
     case "client.thread.started":

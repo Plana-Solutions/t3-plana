@@ -1,7 +1,7 @@
 // T3 ingest retains events and deduplicates retries by UUID.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isCiEnvironment, isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";
-import type { ClientOs, PlanaAnalyticsContext } from "@t3tools/contracts";
+import type { ClientOs } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -16,6 +16,7 @@ import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import type * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -30,7 +31,7 @@ import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
 type PendingEvent =
   | (PlanaAnalytics.PlanaEvent & {
-      readonly plana: PlanaAnalyticsContext;
+      readonly plana: symbol;
       readonly anonymous?: never;
     })
   | {
@@ -138,7 +139,8 @@ export class AnalyticsService extends Context.Service<
       },
     ) => Effect.Effect<boolean>;
 
-    readonly planaBinding?: string | null;
+    readonly planaBinding?: symbol | null;
+    readonly planaBindings?: Stream.Stream<symbol> | undefined;
     readonly flush: Effect.Effect<void>;
 
     /**
@@ -168,7 +170,6 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
   }
 }
 
-/** @public */
 /** @public */
 export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
@@ -253,21 +254,15 @@ export const make = Effect.gen(function* () {
     if (!(yield* telemetryEnabled) || !distinctId) return;
 
     if (hosted) {
-      const context = policy.analytics;
-      if (!context) return;
-      // Recheck identity and destination on every retry, even when two orgs share a policy ETag.
+      const binding = policy.analytics;
+      if (!binding) return;
       const current = events.flatMap((event) => {
-        if (!event.plana) return [];
-        const { plana, ...captured } = event;
-        return plana.userId === context.userId &&
-          plana.organizationId === context.organizationId &&
-          plana.reportingId === context.reportingId &&
-          plana.projectToken === context.projectToken
-          ? [captured]
-          : [];
+        if (event.plana !== binding.generation) return [];
+        const { plana: _generation, ...captured } = event;
+        return [captured];
       });
       if (current.length === 0) return;
-      return yield* sink.send(context, current).pipe(Effect.timeout(SEND_TIMEOUT));
+      return yield* sink.send(binding.context, current).pipe(Effect.timeout(SEND_TIMEOUT));
     }
 
     const payload = {
@@ -395,10 +390,12 @@ export const make = Effect.gen(function* () {
 
       let pending: PendingEvent;
       if (hosted) {
-        const context = policy.analytics;
-        if (!context || options?.anonymous) return false;
+        const binding = policy.analytics;
+        if (!binding || options?.anonymous) return false;
+        const started = options?.plana?.binding;
+        if (started !== undefined && started !== binding.generation) return false;
         const projected = PlanaAnalytics.projectEvent(
-          context,
+          binding.context,
           event,
           properties,
           options?.plana,
@@ -406,7 +403,7 @@ export const make = Effect.gen(function* () {
         );
         if (!projected) return false;
         if (projected.event === "chat_message_sent") yield* usage.prepareRates;
-        pending = { ...projected, plana: context };
+        pending = { ...projected, plana: binding.generation };
       } else {
         if (event.startsWith("plana.")) return false;
         pending = {
@@ -419,6 +416,7 @@ export const make = Effect.gen(function* () {
       // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
       const uuid = yield* Effect.exit(crypto.uuidV7());
       if (Exit.isFailure(uuid)) return false;
+      if (pending.plana && pending.plana !== policy.analytics?.generation) return false;
 
       const enqueueResult = yield* enqueueBufferedEvent(uuid.value, pending);
       if (enqueueResult.dropped) {
@@ -467,9 +465,9 @@ export const make = Effect.gen(function* () {
     flush,
     recordOwners,
     get planaBinding() {
-      const current = hosted && policy.analytics;
-      return current ? PlanaAnalytics.binding(current) : null;
+      return hosted ? (policy.analytics?.generation ?? null) : null;
     },
+    planaBindings: hosted ? policy.analyticsChanges : undefined,
   });
 });
 

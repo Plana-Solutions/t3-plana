@@ -2,33 +2,36 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { planaOrganizationId } from "@t3tools/shared/telemetryId";
 import * as Alchemy from "alchemy";
 import * as Workflows from "alchemy/Workflows";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Activity, DurableDeferred, Workflow } from "effect/workflow";
 
 import { companyFileId } from "../projectFiles.ts";
-import { checkParent } from "./parent.ts";
-import { tokensEqual } from "../sandboxBackup.ts";
 import * as OrgPolicyObject from "../orgPolicyObject.ts";
+import { reconcileExecutor } from "./executor.ts";
 import {
+  ConsentChallenge,
   Executor,
   OrgId,
-  type ReportingSelection,
   Progress,
-  Receipt,
   Stage,
-  Step,
   Storage,
-  Task,
+  StorageBlock,
+  executorNextOrigin,
   type Block,
+  type ProvisioningConfig,
+  type ReportingSelection,
 } from "./model.ts";
+import { checkParent } from "./parent.ts";
+import { provisionStorage } from "./storage.ts";
+import { completeVerification, prepareConsent } from "./verify.ts";
 
 export const PlanaAuthDb = Cloudflare.D1.Database("PlanaAuthDb", {
   jurisdiction: "eu",
@@ -39,8 +42,10 @@ const Onboard = Workflow.make("PlanaOnboard", {
   payload: { orgId: OrgId, stage: Stage, generation: Schema.Int },
   idempotencyKey: ({ orgId, stage, generation }) => `${stage}/${orgId}/${generation}`,
 });
-const completed = (step: typeof Step.Type) => DurableDeferred.make(step, { success: Receipt });
 
+const consentSubmitted = DurableDeferred.make("consent", { success: Schema.NonEmptyString });
+
+const isStorageBlock = Schema.is(StorageBlock);
 const decodeStage = Schema.decodeUnknownEffect(Stage);
 const encodeStorage = Schema.encodeEffect(Schema.fromJsonString(Storage));
 const encodeExecutor = Schema.encodeEffect(Schema.fromJsonString(Executor));
@@ -50,125 +55,395 @@ const decodeProgress = Schema.decodeUnknownEffect(
     storage: Schema.NullOr(Schema.fromJsonString(Storage)),
     executor: Schema.NullOr(Schema.fromJsonString(Executor)),
     execution: Schema.NullOr(Schema.String),
-    claimed_at: Schema.NullOr(Schema.Int),
   }),
 );
+
+const nonEmptyString = (name: string) =>
+  Config.option(Config.String(name)).pipe(
+    Effect.map(Option.filter((value) => value.trim().length > 0)),
+    Effect.map(Option.map((value) => value.trim())),
+  );
+
+const nonEmptyRedacted = (name: string) =>
+  Config.option(Config.Redacted(name)).pipe(
+    Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
+  );
+
+export const loadProvisioningConfig = Effect.gen(function* () {
+  const accountId = yield* nonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID");
+  const cloudflareToken = yield* nonEmptyRedacted("PLANA_PROVISION_CF_TOKEN");
+  const infisicalToken = yield* nonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN");
+  const nextOrg = yield* nonEmptyString("PLANA_NEXT_ORG");
+  const nextDevelopers = yield* nonEmptyString("PLANA_NEXT_DEVELOPERS");
+  const nextMaintainer = yield* nonEmptyString("PLANA_NEXT_MAINTAINER");
+  const nextPassword = yield* nonEmptyRedacted("PLANA_NEXT_PASSWORD");
+  const propertyBase = yield* nonEmptyString("PLANA_PROPERTY_BASE");
+  const propertyCommit = yield* nonEmptyString("PLANA_PROPERTY_COMMIT");
+  const nextOrigin = Option.getOrElse(
+    yield* nonEmptyString("PLANA_NEXT_ORIGIN"),
+    () => executorNextOrigin,
+  );
+  if (
+    Option.isNone(accountId) ||
+    Option.isNone(cloudflareToken) ||
+    Option.isNone(infisicalToken) ||
+    Option.isNone(nextOrg) ||
+    Option.isNone(nextDevelopers) ||
+    Option.isNone(nextMaintainer) ||
+    Option.isNone(nextPassword) ||
+    Option.isNone(propertyBase) ||
+    Option.isNone(propertyCommit)
+  ) {
+    return null;
+  }
+  return {
+    accountId: accountId.value,
+    cloudflareToken: cloudflareToken.value,
+    infisicalToken: infisicalToken.value,
+    nextOrigin,
+    nextOrg: nextOrg.value,
+    nextDevelopers: nextDevelopers.value,
+    nextMaintainer: nextMaintainer.value,
+    nextPassword: nextPassword.value,
+    propertyBase: propertyBase.value,
+    propertyCommit: propertyCommit.value,
+  } satisfies ProvisioningConfig;
+});
+
+const decodeLegacyMap = Schema.decodeUnknownExit(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.NonEmptyString)),
+);
+
+const loadLegacyConnectionIds = Effect.gen(function* () {
+  const raw = yield* nonEmptyString("PLANA_EXECUTOR_CONNECTIONS");
+  if (Option.isNone(raw)) return new Set<string>();
+  const decoded = decodeLegacyMap(raw.value);
+  return Exit.isSuccess(decoded) ? new Set(Object.values(decoded.value)) : new Set<string>();
+});
+
+const provideOutboundHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+  );
+
+const noRetries = Cloudflare.Workflows.withStepConfig({
+  retries: { limit: 0, delay: "1 second" },
+});
+
 const read = Effect.fn("Provisioning.read")(function* (
   db: Cloudflare.D1.QueryDatabaseClient,
   orgId: string,
 ) {
   const row = yield* db
     .prepare(
-      "SELECT *, verified_at AS verifiedAt, reporting_id AS reportingId, outcome_profile AS outcomeProfile FROM plana_provisioning WHERE org_id = ?",
+      "SELECT step, generation, blocked, verified_at AS verifiedAt, storage, executor, consent_url AS consentUrl, reporting_id AS reportingId, outcome_profile AS outcomeProfile, execution FROM plana_provisioning WHERE org_id = ?",
     )
     .bind(orgId)
     .first();
   return row ? yield* decodeProgress(row).pipe(Effect.orDie) : null;
 });
 
+const setBlocked = (
+  db: Cloudflare.D1.QueryDatabaseClient,
+  orgId: string,
+  generation: number,
+  reason: Block,
+) =>
+  db
+    .prepare(
+      "UPDATE plana_provisioning SET blocked=?, consent_url=NULL, lease=NULL, claimed_at=NULL WHERE org_id=? AND generation=?",
+    )
+    .bind(reason, orgId, generation)
+    .run()
+    .pipe(Effect.as(false));
+
 const implementation = Workflows.layer(
   Onboard,
   Effect.gen(function* () {
     const db = yield* Cloudflare.D1.QueryDatabase(yield* PlanaAuthDb);
     const objects = yield* OrgPolicyObject.OrgPolicyObject;
+    const config = yield* loadProvisioningConfig;
+    const parentToken = Option.getOrUndefined(yield* nonEmptyRedacted("PLANA_PARENT_READER"));
+    const legacyIds = yield* loadLegacyConnectionIds;
+
     return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }, execution) {
-      for (const step of ["storage", "executor", "verify"] as const) {
-        const queued = yield* Activity.make({
-          name: `request-${step}`,
+      if (!config || !parentToken) {
+        yield* Activity.make({
+          name: "reject-unconfigured",
           success: Schema.Boolean,
-          execute: Effect.gen(function* () {
-            const row = yield* read(db, orgId);
-            if (!row || row.generation !== generation || row.step === "ready" || row.blocked)
-              return false;
-            if ((step === "storage" && row.storage) || (step === "executor" && row.executor))
-              return false;
-            if (row.step === step) return row.execution === execution;
-            const update = yield* db
-              .prepare(`UPDATE plana_provisioning SET step=?, execution=?, lease=NULL, claimed_at=NULL
-            WHERE org_id=? AND generation=? AND step=? AND blocked IS NULL`)
-              .bind(step, execution, orgId, generation, row.step)
-              .run();
-            return update.meta.changes === 1;
-          }),
-        });
-        if (!queued) continue;
-        const receipt = yield* DurableDeferred.await(completed(step));
-        const proceed = yield* Activity.make({
-          name: `record-${step}`,
-          success: Schema.Boolean,
-          execute: Effect.gen(function* () {
-            const row = yield* read(db, orgId);
-            if (!row || row.generation !== generation || row.step !== step || row.blocked)
-              return false;
-            const block = (reason: Block) =>
-              db
-                .prepare(
-                  "UPDATE plana_provisioning SET blocked=?,lease=NULL WHERE org_id=? AND generation=?",
-                )
-                .bind(reason, orgId, generation)
-                .run()
-                .pipe(Effect.as(false));
-            if (receipt.kind === "blocked") return yield* block(receipt.reason);
-            if (receipt.kind !== step) return yield* block("conflict");
-            if (receipt.kind === "verify") {
-              if (!row.executor || !row.storage) return yield* block("conflict");
-              const now = yield* Clock.currentTimeMillis;
-              const verifiedAt = yield* db
-                .prepare(`UPDATE plana_provisioning
-              SET verified_at=coalesce(verified_at,?) WHERE org_id=? AND generation=? RETURNING verified_at`)
-                .bind(now, orgId, generation)
-                .first<number>("verified_at");
-              if (verifiedAt === null) return false;
-              const activated = yield* objects
-                .jurisdiction("eu")
-                .getByName(orgId)
-                .activate({
-                  orgId,
-                  stage,
-                  version: generation,
-                  storage: row.storage,
-                  executor: row.executor,
-                  verifiedAt,
-                  ...(row.reportingId && { reportingId: row.reportingId }),
-                });
-              if (!activated) return yield* block("conflict");
-              yield* db
-                .prepare(
-                  "UPDATE plana_provisioning SET step='ready',lease=NULL WHERE org_id=? AND generation=?",
-                )
-                .bind(orgId, generation)
-                .run();
-              return true;
-            }
-            const update =
-              receipt.kind === "storage"
-                ? db
-                    .prepare(`UPDATE OR IGNORE plana_provisioning SET storage=?,bucket=?
-                WHERE org_id=? AND generation=?`)
-                    .bind(
-                      yield* encodeStorage(receipt.storage).pipe(Effect.orDie),
-                      receipt.storage.bucket,
-                      orgId,
-                      generation,
-                    )
-                : db
-                    .prepare(`UPDATE OR IGNORE plana_provisioning SET executor=?,connection_id=?,app_id=?,bot_id=?,group_id=?
-                WHERE org_id=? AND generation=?`)
-                    .bind(
-                      yield* encodeExecutor(receipt.executor).pipe(Effect.orDie),
-                      receipt.executor.connection,
-                      receipt.executor.app,
-                      receipt.executor.bot,
-                      receipt.executor.group,
-                      orgId,
-                      generation,
-                    );
-            if (!(yield* update.run()).meta.changes) return yield* block("conflict");
-            return true;
-          }),
-        });
-        if (!proceed) return;
+          execute: setBlocked(db, orgId, generation, "conflict"),
+        }).pipe(noRetries);
+        return;
       }
+
+      const storageReady = yield* Activity.make({
+        name: "provision-storage",
+        success: Schema.Boolean,
+        execute: Effect.gen(function* () {
+          const row = yield* read(db, orgId);
+          if (!row || row.generation !== generation || row.step === "ready" || row.blocked)
+            return false;
+          if (row.storage) return true;
+          yield* db
+            .prepare(
+              "UPDATE plana_provisioning SET step='storage', execution=?, consent_url=NULL, lease=NULL, claimed_at=NULL WHERE org_id=? AND generation=? AND blocked IS NULL",
+            )
+            .bind(execution, orgId, generation)
+            .run();
+          const id = yield* companyFileId(orgId);
+          const outcome = yield* provideOutboundHttp(
+            provisionStorage(config, { orgId, stage }),
+          ).pipe(
+            Effect.map((storage) => ({ ok: true as const, storage })),
+            Effect.catchCause((cause) => {
+              const first = cause.reasons[0];
+              const reason =
+                first?._tag === "Fail" && isStorageBlock(first.error)
+                  ? first.error
+                  : ("storage" as const);
+              return Effect.succeed({ ok: false as const, reason });
+            }),
+          );
+          if (!outcome.ok) return yield* setBlocked(db, orgId, generation, outcome.reason);
+          const { storage } = outcome;
+          if (
+            storage.bucket !== `plana-files-${stage}-${id}` ||
+            storage.secret !== `R2_${id.toUpperCase()}` ||
+            storage.reader === storage.parent
+          ) {
+            return yield* setBlocked(db, orgId, generation, "conflict");
+          }
+          const updated = yield* db
+            .prepare(
+              "UPDATE OR IGNORE plana_provisioning SET storage=?, bucket=? WHERE org_id=? AND generation=?",
+            )
+            .bind(
+              yield* encodeStorage(storage).pipe(Effect.orDie),
+              storage.bucket,
+              orgId,
+              generation,
+            )
+            .run();
+          if (!updated.meta.changes) return yield* setBlocked(db, orgId, generation, "conflict");
+          return true;
+        }),
+      }).pipe(noRetries);
+      if (!storageReady) return;
+
+      const executorReady = yield* Activity.make({
+        name: "provision-executor",
+        success: Schema.Boolean,
+        execute: Effect.gen(function* () {
+          const row = yield* read(db, orgId);
+          if (
+            !row ||
+            row.generation !== generation ||
+            !row.storage ||
+            row.step === "ready" ||
+            row.blocked
+          )
+            return false;
+          if (row.executor) return true;
+          yield* db
+            .prepare(
+              "UPDATE plana_provisioning SET step='executor', execution=?, consent_url=NULL, lease=NULL, claimed_at=NULL WHERE org_id=? AND generation=? AND blocked IS NULL",
+            )
+            .bind(execution, orgId, generation)
+            .run();
+          const id = yield* companyFileId(orgId);
+          const displayName = yield* db
+            .prepare("SELECT name FROM organization WHERE id=?")
+            .bind(orgId)
+            .first<string>("name");
+          if (!displayName) return yield* setBlocked(db, orgId, generation, "directory");
+          const outcome = yield* provideOutboundHttp(
+            reconcileExecutor(config, {
+              orgId,
+              stage,
+              storage: row.storage,
+              outcomeProfile: row.reportingId ? row.outcomeProfile : null,
+              executor: null,
+              displayName,
+            }),
+          ).pipe(
+            Effect.map((executor) => ({ ok: true as const, executor })),
+            Effect.catch((reason) => Effect.succeed({ ok: false as const, reason })),
+          );
+          if (!outcome.ok) return yield* setBlocked(db, orgId, generation, outcome.reason);
+          const { executor } = outcome;
+          if (
+            legacyIds.has(executor.connection) ||
+            executor.connection !== `plana-${stage}-${id}` ||
+            executor.app === executor.source
+          ) {
+            return yield* setBlocked(db, orgId, generation, "conflict");
+          }
+          const updated = yield* db
+            .prepare(
+              `UPDATE OR IGNORE plana_provisioning
+               SET executor=?, connection_id=?, app_id=?, bot_id=?, group_id=?,
+                   step='verify', blocked=NULL, consent_url=NULL, lease=NULL, claimed_at=NULL
+               WHERE org_id=? AND generation=?`,
+            )
+            .bind(
+              yield* encodeExecutor(executor).pipe(Effect.orDie),
+              executor.connection,
+              executor.app,
+              executor.bot,
+              executor.group,
+              orgId,
+              generation,
+            )
+            .run();
+          if (!updated.meta.changes) return yield* setBlocked(db, orgId, generation, "conflict");
+          return true;
+        }),
+      }).pipe(noRetries);
+      if (!executorReady) return;
+
+      const challenge = yield* Activity.make({
+        name: "prepare-consent",
+        success: Schema.NullOr(ConsentChallenge),
+        execute: Effect.gen(function* () {
+          const row = yield* read(db, orgId);
+          if (
+            !row ||
+            row.generation !== generation ||
+            !row.storage ||
+            !row.executor ||
+            row.step === "ready" ||
+            row.blocked
+          )
+            return null;
+          yield* db
+            .prepare(
+              "UPDATE plana_provisioning SET step='verify', execution=?, consent_url=NULL, lease=NULL, claimed_at=NULL WHERE org_id=? AND generation=? AND blocked IS NULL",
+            )
+            .bind(execution, orgId, generation)
+            .run();
+          const outcome = yield* provideOutboundHttp(
+            prepareConsent(config, {
+              orgId,
+              stage,
+              storage: row.storage,
+              outcomeProfile: row.reportingId ? row.outcomeProfile : null,
+              executor: row.executor,
+            }),
+          ).pipe(
+            Effect.map((prepared) => ({ ok: true as const, prepared })),
+            Effect.catch((reason) => Effect.succeed({ ok: false as const, reason })),
+          );
+          if (!outcome.ok) {
+            yield* setBlocked(db, orgId, generation, outcome.reason);
+            return null;
+          }
+          yield* db
+            .prepare(
+              "UPDATE plana_provisioning SET blocked='consent', consent_url=? WHERE org_id=? AND generation=?",
+            )
+            .bind(outcome.prepared.authorizeUrl, orgId, generation)
+            .run();
+          return outcome.prepared;
+        }),
+      }).pipe(noRetries);
+      if (!challenge) return;
+
+      const callbackUrl = yield* DurableDeferred.await(consentSubmitted);
+
+      yield* Activity.make({
+        name: "complete-verify",
+        success: Schema.Boolean,
+        execute: Effect.gen(function* () {
+          const row = yield* read(db, orgId);
+          if (
+            !row ||
+            row.generation !== generation ||
+            row.step !== "verify" ||
+            !row.storage ||
+            !row.executor
+          )
+            return false;
+          // A rejected callback also sets the consent block, but has no pending URL.
+          if (row.blocked !== null) {
+            const claimed = yield* db
+              .prepare(
+                "UPDATE plana_provisioning SET blocked=NULL, consent_url=NULL WHERE org_id=? AND generation=? AND step='verify' AND blocked='consent' AND consent_url IS NOT NULL",
+              )
+              .bind(orgId, generation)
+              .run();
+            if (claimed.meta.changes !== 1) return false;
+          }
+          const app = row.executor.app;
+          const bindKey = (key: string) =>
+            db
+              .prepare(
+                `UPDATE plana_provisioning SET executor=json_set(executor,'$.fileKey',?)
+             WHERE org_id=? AND generation=? AND app_id=? AND step='verify' AND blocked IS NULL
+             AND (json_extract(executor,'$.fileKey') IS NULL OR json_extract(executor,'$.fileKey')=?)
+             AND NOT EXISTS (SELECT 1 FROM plana_provisioning WHERE org_id<>? AND json_extract(executor,'$.fileKey')=?)`,
+              )
+              .bind(key, orgId, generation, app, key, orgId, key)
+              .run()
+              .pipe(Effect.map((result) => result.meta.changes === 1));
+          const verified = yield* provideOutboundHttp(
+            completeVerification(
+              { orgId, storage: row.storage, app, bindKey, reporting: row.reportingId !== null },
+              challenge,
+              callbackUrl,
+            ),
+          ).pipe(
+            Effect.map((grant) => ({ ok: true as const, grant })),
+            Effect.catch((reason) => Effect.succeed({ ok: false as const, reason })),
+          );
+          if (!verified.ok) return yield* setBlocked(db, orgId, generation, verified.reason);
+          if (
+            legacyIds.has(row.executor.connection) ||
+            !(yield* checkParent({ orgId, stage, storage: row.storage }, parentToken))
+          ) {
+            return yield* setBlocked(db, orgId, generation, "storage");
+          }
+          const now = yield* Clock.currentTimeMillis;
+          const verifiedAt = yield* db
+            .prepare(
+              "UPDATE plana_provisioning SET verified_at=coalesce(verified_at,?) WHERE org_id=? AND generation=? RETURNING verified_at",
+            )
+            .bind(now, orgId, generation)
+            .first<number>("verified_at");
+          if (verifiedAt === null) return false;
+          const current = yield* read(db, orgId);
+          if (
+            !current ||
+            current.generation !== generation ||
+            current.executor?.app !== app ||
+            current.blocked
+          )
+            return false;
+          const activated = yield* objects
+            .jurisdiction("eu")
+            .getByName(orgId)
+            .activate(
+              {
+                orgId,
+                stage,
+                version: generation,
+                storage: row.storage,
+                ...(current.reportingId && { reportingId: current.reportingId }),
+                executor: current.executor,
+                verifiedAt,
+              },
+              verified.grant,
+            );
+          if (!activated) return yield* setBlocked(db, orgId, generation, "conflict");
+          yield* db
+            .prepare(
+              "UPDATE plana_provisioning SET step='ready', blocked=NULL, consent_url=NULL, lease=NULL, claimed_at=NULL WHERE org_id=? AND generation=?",
+            )
+            .bind(orgId, generation)
+            .run();
+          return true;
+        }),
+      }).pipe(noRetries);
     });
   }),
 ).pipe(Layer.provideMerge(Cloudflare.Workflows.layerNativeEngine({ jurisdiction: "eu" })));
@@ -178,29 +453,18 @@ export const layer = implementation.pipe(
   Layer.provideMerge(Cloudflare.D1.QueryDatabaseBinding),
 );
 
-const runnerInput = Schema.decodeUnknownOption(
-  Schema.Union([
-    Schema.Struct({ action: Schema.Literal("claim"), stage: Stage }),
-    Schema.Struct({
-      action: Schema.Literal("complete"),
-      stage: Stage,
-      orgId: OrgId,
-      step: Step,
-      lease: Schema.String,
-      receipt: Receipt,
-    }),
-  ]),
-);
-const decodeTask = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    ...Task.fields,
-    storage: Schema.NullOr(Schema.fromJsonString(Storage)),
-    executor: Schema.NullOr(Schema.fromJsonString(Executor)),
-  }),
-);
+const isValidConsentCallback = (raw: string) => {
+  const url = URL.parse(raw.trim());
+  return (
+    !!url &&
+    url.origin + url.pathname === "http://127.0.0.1:49217/callback" &&
+    (url.searchParams.has("code") || url.searchParams.has("error"))
+  );
+};
+
 export const make = Effect.fn("Provisioning.make")(function* (
   stage: string,
-  runnerToken: Redacted.Redacted<string> | undefined,
+  enabled: boolean,
   legacy: Readonly<Record<string, string>> | undefined,
   parentToken: Redacted.Redacted<string> | undefined,
   legacyBuckets: ReadonlySet<string>,
@@ -209,23 +473,39 @@ export const make = Effect.fn("Provisioning.make")(function* (
   const client = yield* Workflows.RunWorkflow(Onboard);
   const context: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
   const legacyIds = new Set(Object.values(legacy ?? {}));
+
   const command = Effect.fn("Provisioning.command")(
     function* (
       orgId: string,
-      action: "start" | "resume" | "verify" | "status",
+      action: "start" | "resume" | "verify" | "consent" | "status",
+      consentCallback?: string,
       selection: ReportingSelection = {},
     ) {
       const current = yield* read(db, orgId);
       if (action !== "status") {
         const environment = yield* decodeStage(stage).pipe(Effect.orDie);
         if (
-          !runnerToken ||
+          !enabled ||
           !parentToken ||
           legacyBuckets.has(orgId) ||
           (legacy && Object.hasOwn(legacy, orgId))
         )
           return null;
-        if (action === "start" && !current) {
+
+        if (action === "consent") {
+          if (
+            !current ||
+            current.step !== "verify" ||
+            current.blocked !== "consent" ||
+            !current.consentUrl ||
+            !current.execution ||
+            !consentCallback ||
+            !isValidConsentCallback(consentCallback)
+          ) {
+            return null;
+          }
+          yield* client.get(current.execution).signal(consentSubmitted, consentCallback.trim());
+        } else if (action === "start" && !current) {
           yield* db
             .prepare(
               "INSERT OR IGNORE INTO plana_provisioning(org_id,reporting_id,outcome_profile) VALUES (?,?,?)",
@@ -237,11 +517,8 @@ export const make = Effect.fn("Provisioning.make")(function* (
             )
             .run();
         } else if (current && (action === "resume" || action === "verify")) {
-          const expired =
-            current.claimed_at !== null &&
-            (yield* Clock.currentTimeMillis) - current.claimed_at > 900_000;
           let failed = false;
-          if (action === "resume" && current.step !== "ready" && !current.blocked && !expired) {
+          if (action === "resume" && current.step !== "ready" && !current.blocked) {
             // The first activity may have failed before it could record the execution in D1.
             const id =
               current.execution ??
@@ -257,26 +534,34 @@ export const make = Effect.fn("Provisioning.make")(function* (
           if (
             action === "verify"
               ? current.step === "ready"
-              : current.step !== "ready" && (current.blocked || expired || failed)
+              : current.step !== "ready" && (current.blocked || failed)
           ) {
             yield* db
-              .prepare(`UPDATE plana_provisioning SET generation=generation+1,step='starting',
-            blocked=NULL, execution=NULL,lease=NULL,claimed_at=NULL,verified_at=NULL
-            WHERE org_id=? AND generation=? AND step=? AND claimed_at IS ? AND blocked IS ?`)
-              .bind(orgId, current.generation, current.step, current.claimed_at, current.blocked)
+              .prepare(
+                `UPDATE plana_provisioning
+                 SET generation=generation+1, step='starting', blocked=NULL,
+                     consent_url=NULL, execution=NULL, lease=NULL, claimed_at=NULL, verified_at=NULL
+                 WHERE org_id=? AND generation=? AND step=? AND blocked IS ?`,
+              )
+              .bind(orgId, current.generation, current.step, current.blocked)
               .run();
           }
         }
-        const pending = yield* read(db, orgId);
-        if (
-          action === "start" &&
-          ((selection.reportingId && pending?.reportingId !== selection.reportingId) ||
-            (selection.outcomeProfile && pending?.outcomeProfile !== selection.outcomeProfile))
-        )
-          return null;
-        if (pending?.step === "starting")
-          yield* client.start({ orgId, stage: environment, generation: pending.generation });
+
+        if (action !== "consent") {
+          const pending = yield* read(db, orgId);
+          if (
+            action === "start" &&
+            ((selection.reportingId && pending?.reportingId !== selection.reportingId) ||
+              (selection.outcomeProfile && pending?.outcomeProfile !== selection.outcomeProfile))
+          )
+            return null;
+          if (pending?.step === "starting") {
+            yield* client.start({ orgId, stage: environment, generation: pending.generation });
+          }
+        }
       }
+
       const row = action === "status" ? current : yield* read(db, orgId);
       if (!row) return null;
       const { storage, executor } = row;
@@ -285,89 +570,28 @@ export const make = Effect.fn("Provisioning.make")(function* (
         generation: row.generation,
         blocked: row.blocked,
         verifiedAt: row.verifiedAt,
-        reportingId: row.reportingId,
-        outcomeProfile: row.outcomeProfile,
         storage,
         executor,
+        consentUrl: row.consentUrl,
+        reportingId: row.reportingId,
+        outcomeProfile: row.outcomeProfile,
       });
       if (
         row.step === "ready" &&
         (!parentToken || !storage || !executor || legacyIds.has(executor.connection))
-      )
-        return { ...progress, blocked: "conflict" as const, verifiedAt: null };
+      ) {
+        return {
+          ...progress,
+          blocked: "conflict" as const,
+          verifiedAt: null,
+          consentUrl: null,
+        };
+      }
       return progress;
     },
     Effect.provideService(Alchemy.RuntimeContext, context),
   );
-  const runner = Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const token = request.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
-    if (
-      !runnerToken ||
-      !token ||
-      request.method !== "POST" ||
-      !(yield* tokensEqual(token, Redacted.value(runnerToken)))
-    ) {
-      return HttpServerResponse.empty({ status: 404 });
-    }
-    const parsed = runnerInput(yield* request.json.pipe(Effect.orElseSucceed(() => null)));
-    if (Option.isNone(parsed) || parsed.value.stage !== stage)
-      return HttpServerResponse.empty({ status: 400 });
-    const input = parsed.value;
-    if (input.action === "claim") {
-      const row = yield* db
-        .prepare(`UPDATE plana_provisioning SET lease=?,claimed_at=?
-        WHERE org_id=(SELECT org_id FROM plana_provisioning WHERE step IN ('storage','executor','verify')
-          AND blocked IS NULL AND lease IS NULL ORDER BY rowid LIMIT 1)
-        RETURNING org_id AS orgId,generation,step,lease,storage,executor,reporting_id AS reportingId,outcome_profile AS outcomeProfile`)
-        .bind(yield* (yield* SecureRandom.SecureRandom).uuidV4(), yield* Clock.currentTimeMillis)
-        .first();
-      return HttpServerResponse.jsonUnsafe(
-        row ? yield* decodeTask({ ...row, stage }).pipe(Effect.orDie) : null,
-      );
-    }
-    const { orgId, lease, step, receipt } = input;
-    const execution = yield* db
-      .prepare(
-        "SELECT execution FROM plana_provisioning WHERE org_id=? AND lease=? AND step=? AND blocked IS NULL",
-      )
-      .bind(orgId, lease, step)
-      .first<string>("execution");
-    if (!execution || (receipt.kind !== "blocked" && receipt.kind !== step))
-      return HttpServerResponse.empty({ status: 409 });
-    let result = receipt;
-    const id = yield* companyFileId(orgId);
-    if (
-      receipt.kind === "storage" &&
-      (receipt.storage.bucket !== "plana-files-" + stage + "-" + id ||
-        receipt.storage.secret !== "R2_" + id.toUpperCase() ||
-        receipt.storage.reader === receipt.storage.parent)
-    )
-      result = { kind: "blocked", reason: "conflict" };
-    if (
-      receipt.kind === "executor" &&
-      (legacyIds.has(receipt.executor.connection) ||
-        receipt.executor.connection !== "plana-" + stage + "-" + id ||
-        receipt.executor.app === receipt.executor.source)
-    )
-      result = { kind: "blocked", reason: "conflict" };
-    if (receipt.kind === "verify") {
-      const row = yield* read(db, orgId);
-      if (
-        !parentToken ||
-        !row?.storage ||
-        !row.executor ||
-        legacyIds.has(row.executor.connection) ||
-        !(yield* checkParent({ orgId, stage: input.stage, storage: row.storage }, parentToken))
-      )
-        result = { kind: "blocked", reason: "storage" };
-    }
-    yield* client.get(execution).signal(completed(step), result);
-    return HttpServerResponse.jsonUnsafe({
-      accepted: true,
-      blocked: result.kind === "blocked" ? result.reason : null,
-    });
-  });
+
   const legacyAvailable = Effect.fn("Provisioning.legacyAvailable")(
     function* (connection: string) {
       return !(yield* db
@@ -377,5 +601,6 @@ export const make = Effect.fn("Provisioning.make")(function* (
     },
     Effect.provideService(Alchemy.RuntimeContext, context),
   );
-  return { command, runner, legacyAvailable };
+
+  return { command, legacyAvailable };
 });

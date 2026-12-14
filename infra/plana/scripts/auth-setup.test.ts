@@ -17,6 +17,7 @@ const sent: PlanaEmail[] = [];
 const connected = new Set<string>();
 const verified = new Set<string>();
 const started = new Map<string, ReportingSelection>();
+const submittedConsent: Array<{ orgId: string; callback: string }> = [];
 const testLayer = PlanaAuth.layer({
   baseURL: BASE_URL,
   audience: "https://relay.plana.test",
@@ -25,19 +26,24 @@ const testLayer = PlanaAuth.layer({
     files: () => true,
     executor: (id) => connected.has(id),
     email: true,
-    provisioning: async (id, action, selection) => {
+    provisioning: async (id, action, consentCallback, selection) => {
       if (action === "start" && !started.has(id)) started.set(id, selection ?? {});
       const current = started.get(id);
+      if (action === "consent" && consentCallback) {
+        submittedConsent.push({ orgId: id, callback: consentCallback });
+        verified.add(id);
+      }
       return verified.has(id)
         ? {
             step: "ready",
             generation: 1,
-            reportingId: null,
-            outcomeProfile: "standard",
+            reportingId: current?.reportingId ?? null,
+            outcomeProfile: current?.outcomeProfile ?? "standard",
             blocked: null,
             verifiedAt: 1,
             storage: null,
             executor: null,
+            consentUrl: null,
           }
         : started.has(id)
           ? {
@@ -49,6 +55,8 @@ const testLayer = PlanaAuth.layer({
               verifiedAt: null,
               storage: null,
               executor: null,
+              consentUrl:
+                "https://executor-next.planasolutions.ai/api/auth/oauth2/authorize?state=test",
             }
           : null;
     },
@@ -150,7 +158,7 @@ it.layer(testLayer)("auth-setup", (it) => {
         adminEmail: "one@fresh.test",
         inviterEmail: "sender@plana.test",
       } as const;
-      for (const action of ["resume", "verify"] as const) {
+      for (const action of ["resume", "verify", "consent"] as const) {
         assert.isTrue(yield* Effect.isFailure(runSetup(true, { ...identity, action })));
         assert.isTrue(
           yield* Effect.isFailure(
@@ -158,11 +166,39 @@ it.layer(testLayer)("auth-setup", (it) => {
           ),
         );
       }
+      assert.isTrue(
+        yield* Effect.isFailure(runSetup(true, { ...identity, organizationId, action: "consent" })),
+      );
+      assert.isTrue(
+        yield* Effect.isFailure(
+          runSetup(true, {
+            ...identity,
+            organizationId,
+            action: "resume",
+            consentCallback: "http://127.0.0.1:49217/callback?code=abc&state=test",
+          }),
+        ),
+      );
       connected.add(organizationId);
       assert.isTrue(
         yield* Effect.isFailure(runSetup(true, { ...identity, organizationId, invitation })),
       );
       assert.equal(sent.length, before);
+      const consented = yield* runSetup(true, {
+        ...identity,
+        organizationId,
+        action: "consent",
+        consentCallback: "http://127.0.0.1:49217/callback?code=abc&state=test",
+      });
+      assert.equal(consented.progress?.step, "ready");
+      assert.equal(consented.progress?.reportingId, created.progress?.reportingId);
+      assert.equal(consented.progress?.outcomeProfile, "property");
+      assert.deepEqual(submittedConsent, [
+        {
+          orgId: organizationId,
+          callback: "http://127.0.0.1:49217/callback?code=abc&state=test",
+        },
+      ]);
     }),
   );
 

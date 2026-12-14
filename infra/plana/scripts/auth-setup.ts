@@ -2,7 +2,7 @@
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Command, Flag } from "effect/cli";
+import { Command, Flag, Prompt } from "effect/cli";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -70,6 +70,7 @@ const command = Command.make(
       "status",
       "resume",
       "verify",
+      "consent",
       "invite",
       "resend",
     ]).pipe(Flag.withDefault("start" as const)),
@@ -96,6 +97,12 @@ const command = Command.make(
     if ((invites ? !adminEmail : Option.isSome(admin)) || (action !== "start" && !organizationId)) {
       return yield* Effect.fail("Pin --org after start. Supply --admin only for invite or resend.");
     }
+    const consentCallback =
+      action === "consent" && apply
+        ? Redacted.value(
+            yield* Prompt.Password({ message: "Paste the loopback redirect URL here" }),
+          )
+        : undefined;
     const baseURL = yield* Config.NonEmptyString("PLANA_POLICY_URL");
     const result = yield* setupCustomer({
       ...identity,
@@ -104,6 +111,7 @@ const command = Command.make(
       stage,
       apply: apply && action !== "status",
       ...(!invites ? { action } : {}),
+      ...(consentCallback !== undefined ? { consentCallback } : {}),
       baseURL,
       ...(organizationId !== undefined ? { organizationId } : {}),
       ...(invites && adminEmail

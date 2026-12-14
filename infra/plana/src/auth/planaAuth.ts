@@ -2,6 +2,7 @@ import { BetterAuth } from "@alchemy.run/better-auth";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
+import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +12,7 @@ import type { SendAccountEvent } from "./accountWebhook.ts";
 import { planaProvisionPlugin, type SetupConfig } from "./customers.ts";
 import type { SendPlanaEmail } from "./email.ts";
 import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
-import { primaryRole } from "./roles.ts";
+import { hasDeveloperRole, primaryRole, withDeveloperRole } from "@t3tools/shared/planaRoles";
 
 export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
 
@@ -109,6 +110,14 @@ export const make = (settings: PlanaAuthSettings) => {
       },
     },
     databaseHooks: {
+      account: {
+        create: {
+          after: async (account, ctx) => {
+            if (ctx?.path !== "/reset-password") return;
+            await ctx.context.internalAdapter.updateUser(account.userId, { emailVerified: true });
+          },
+        },
+      },
       session: {
         create: {
           before: async (session, ctx) => {
@@ -131,7 +140,17 @@ export const make = (settings: PlanaAuthSettings) => {
       organization({
         allowUserToCreateOrganization: false,
         disableOrganizationDeletion: true,
+        roles: { ...defaultRoles, developer: memberAc },
         organizationHooks: {
+          beforeUpdateMemberRole: async ({ member, newRole }) => {
+            const developer = hasDeveloperRole(member.role);
+            if (hasDeveloperRole(newRole) && !developer) {
+              throw new APIError("FORBIDDEN", {
+                message: "The developer role is assigned by Plana maintainers.",
+              });
+            }
+            if (developer) return { data: { role: withDeveloperRole(newRole, true) } };
+          },
           beforeRemoveMember: async ({ member }) => {
             const stopped = await Effect.runPromise(
               settings

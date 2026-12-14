@@ -12,3 +12,7 @@ export const planaOrganizationId = (orgId: string): string => hashTelemetryId(`p
 
 /** True for a `hashTelemetryId` result. The server accepts only this shape from clients. */
 export const isTelemetryIdHash = (value: string): boolean => /^[0-9a-f]{64}$/u.test(value);
+
+// The Worker and Executor gateway must agree on the W3C trace even when two organizations reuse a run ID.
+export const agentTraceId = (revision: string, runHash: string) =>
+  hashTelemetryId(revision + ":" + runHash).slice(0, 32);

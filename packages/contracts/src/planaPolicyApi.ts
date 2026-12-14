@@ -110,7 +110,10 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
     .add(
       HttpApiEndpoint.get("getPolicy", "/v1/orgs/:orgId/policy", {
         params: OrgParams,
-        headers: { "if-none-match": Schema.optional(Schema.String) },
+        headers: {
+          "if-none-match": Schema.optional(Schema.String),
+          "x-t3-agent-traces": Schema.optional(Schema.String),
+        },
         success: [
           HttpApiSchema.WithHeaders(ManagedPolicyDocument, {
             ...ReadHeaders,

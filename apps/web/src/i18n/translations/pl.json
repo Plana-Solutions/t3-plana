@@ -10243,6 +10243,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Podgląd widoku klienta",
+  "491523e0a5acb2f8": "Deweloper",
+  "99afca88f813c94a": "Ukryj dane wejściowe i wyjściowe narzędzi, czasy wykonania, błędy i podsumowania rozumowania w swoich czatach. Udostępnione czaty zawsze korzystają z widoku klienta.",
   "cc6da158de92bd5f": [
     "Przesłane pliki: ",
     ["added"],
@@ -21011,6 +21014,9 @@
   "8467ff4782eb3d00": "Panel boczny",
   "2843b5e02c1d158e": "Widok główny",
   "67ade6d93560c517": "Czytnik ekranu",
+  "26a14c6453cfe33a": "Pokazuj podgląd na żywo w trybie Zen",
+  "3067a7f662043222": "Wyświetla podgląd podczas pracy agenta. Wyłącz tę opcję, aby zwinąć aktywność do jednego wiersza, który możesz rozwinąć, by zobaczyć szczegóły.",
+  "4ca8dcf78a6d65b9": "Przywróć domyślne ustawienie podglądu na żywo w trybie Zen",
   "f81a46ae2bdf1781": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko ostateczne odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
   "d9507e2ba61f5d8a": "Zresetuj wywołania narzędzi w czacie do domyślnych",
   "c805c04e419a7bda": "To, co czytnik ekranu słyszy z otwartego wątku: początek tury, moment, gdy potrzebuje Cię, oraz jej zakończenie. Status i komunikaty dodają to, co agent pisze przed swoją ostatnią wiadomością. Wszystko dodaje każdy krok.",

@@ -26,6 +26,7 @@ import {
   mcpAppFileName,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
+import * as Predicate from "effect/Predicate";
 import { msg, T, useGT, Var } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
@@ -108,6 +109,7 @@ export interface McpAppFrameHandlers {
   readonly openAppLink?: (url: string) => Promise<void>;
   /** Runs after a tool that is not read-only succeeds. */
   readonly afterChange?: () => void;
+  readonly skipToolConfirmation?: (name: string, args: Record<string, unknown>) => boolean;
   readonly sharedRead?: (
     name: string,
     args: Record<string, unknown>,
@@ -431,6 +433,11 @@ export function McpAppFrameView(props: {
         requireActive();
         const { environmentId, input } = scope();
         const current = readLive().props;
+        const activated =
+          isMcpAppPageTarget(input) &&
+          documentLink.consumeClick() &&
+          document.activeElement === frameRef.current &&
+          navigator.userActivation?.isActive === true;
         if (isMcpAppPageTarget(input) && current.toolCall?.readOnlyTools?.includes(name)) {
           const checkRead = () => {
             requireCurrentDocument();
@@ -459,7 +466,20 @@ export function McpAppFrameView(props: {
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly) {
+        const tool = info.value.tool;
+        const destructive =
+          Predicate.isObject(tool) &&
+          Predicate.isObject(tool.annotations) &&
+          tool.annotations.destructiveHint === true;
+        if (
+          !info.value.readOnly &&
+          !(
+            activated &&
+            !destructive &&
+            current.toolCall === readLive().props.toolCall &&
+            readLive().props.handlers.skipToolConfirmation?.(name, args)
+          )
+        ) {
           const approved = await ask(
             `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
           );

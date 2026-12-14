@@ -1,18 +1,29 @@
 import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, type AuditLogEntry, type StoredOrgPolicy } from "@t3tools/contracts";
+import {
+  agentTraceRevisionFor,
+  EnvironmentId,
+  type AuditLogEntry,
+  type StoredOrgPolicy,
+} from "@t3tools/contracts";
+import { TraceDriver } from "@t3tools/contracts/sandbox";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as AgentTraces from "./agentTraces.ts";
+import { applyBraintrustPolicy, type Project } from "./braintrust.ts";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
 import { applyAiGatewayPolicy } from "./aiGateway.ts";
 import { PlanaTokenRejected } from "./auth/planaToken.ts";
-import type { OrgRole } from "./auth/roles.ts";
+import type { OrgRole } from "@t3tools/shared/planaRoles";
 import * as PolicyHttp from "./http.ts";
 import { signProjectFilesToken } from "./projectFiles.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
@@ -1136,4 +1147,104 @@ it.effect("only resolves a private file parent after verifying current membershi
     assert.equal((yield* get(path, token)).status, 403);
     assert.deepEqual(requests, ["new-org"]);
   }),
+);
+
+it.effect(
+  "shares one stage project while keeping signed organizations and conversations distinct",
+  () =>
+    Effect.gen(function* () {
+      const project: Project = {
+        stage: "dev",
+        projectId: "3e7dc540-4149-4dbb-8c2c-b0e42d75f563",
+        token: Redacted.make("test-writer"),
+        prompts: { claudeAgent: [], codex: [] },
+      };
+      const first = applyBraintrustPolicy(STARTING_ORG_POLICY, project, "first-private-org");
+      const second = applyBraintrustPolicy(STARTING_ORG_POLICY, project, "second-private-org");
+      assert.notEqual(first.organizationId, second.organizationId);
+      assert.notEqual(first.document.agentTraceRevision, second.document.agentTraceRevision);
+      assert.notInclude(JSON.stringify(first.document), "test-writer");
+      assert.notInclude(JSON.stringify(first.document), "launchArgs");
+      assert.deepEqual(first.document.limits, STARTING_ORG_POLICY.limits);
+      const off = applyBraintrustPolicy(
+        { ...STARTING_ORG_POLICY, limits: { telemetry: false } },
+        project,
+        "first-private-org",
+      );
+      assert.isUndefined(off.document.agentTraceRevision);
+      const all = applyBraintrustPolicy(
+        { schemaVersion: 1, organization: "test" },
+        project,
+        "first-private-org",
+      );
+      for (const driver of TraceDriver.literals)
+        assert.isString(agentTraceRevisionFor(all.document, driver));
+      assert.isUndefined(all.document.limits);
+      const key = Redacted.make("test-key");
+      const sign = (orgId: string) =>
+        signProjectFilesToken(key, {
+          orgId,
+          userId: "user",
+          environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
+        });
+      const token = yield* sign("first-private-org");
+      const other = yield* sign("second-private-org");
+      const span = {
+        driver: "claudeAgent",
+        revision: first.document.agentTraceRevision,
+        conversationId: "a".repeat(64),
+        name: "t3.run",
+        runHash: "b".repeat(64),
+        spanId: "c".repeat(16),
+        start: 100,
+        end: 200,
+        status: "completed",
+      };
+      const { layer } = makeTestLayer();
+      const sent: Request[] = [];
+      const send = (bearer: string, body: object, member = true) =>
+        AgentTraces.ingest(
+          HttpServerRequest.fromWeb(
+            new Request("https://policy.example/v1/internal/agent-traces", {
+              method: "POST",
+              headers: { authorization: "Bearer " + bearer },
+              body: JSON.stringify([body]),
+            }),
+          ),
+          key,
+          project,
+          () => Effect.succeed(member ? "member" : null),
+        ).pipe(
+          Effect.provide(layer),
+          Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+            sent.push(new Request(input, init));
+            return new Response(null, { status: 204 });
+          }),
+          Effect.map((response) => response.status),
+        );
+      assert.equal(yield* send(other, span), 403);
+      assert.equal(yield* send(token, span, false), 403);
+      assert.equal(yield* send(token, { ...span, revision: "d".repeat(64) }), 403);
+      assert.equal(yield* send(token, { ...span, input: "private" }), 400);
+      assert.equal(yield* send(token, { ...span, model: "/private/path" }), 400);
+      assert.equal(yield* send(token, { ...span, driver: "pi" }), 403);
+      assert.equal(yield* send(token, span), 204);
+      assert.equal(
+        yield* send(other, { ...span, revision: second.document.agentTraceRevision }),
+        204,
+      );
+      assert.lengthOf(sent, 2);
+      for (const [index, view] of [first, second].entries()) {
+        const request = sent[index]!;
+        assert.equal(request.url, "https://api-eu.braintrust.dev/otel/v1/traces");
+        assert.equal(request.headers.get("x-bt-parent"), "project_id:" + project.projectId);
+        assert.equal(request.headers.get("authorization"), "Bearer test-writer");
+        assert.equal(request.headers.get("content-type"), "application/x-protobuf");
+        const body = yield* Effect.promise(() => request.text());
+        assert.include(body, "braintrust.metadata.organization_id");
+        assert.include(body, view.organizationId);
+        assert.include(body, hashTelemetryId(view.organizationId + ":" + span.conversationId));
+        assert.notInclude(body, "private-org");
+      }
+    }),
 );

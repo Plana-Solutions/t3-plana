@@ -226,6 +226,25 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `apps/server/src/background/KeepAwake.test.ts` ("uses relay keep-awake for provisioned sandboxes
   and OS inhibitor only for local hosts").
+- **Company roles cannot grant inspection.** The relay checks the current membership in the
+  stage's pinned organization. A developer must also have the explicit role. The internal
+  endpoint denies unknown users and unconfigured stages. Invitations use verified email or
+  a linked account to determine activation. `infra/plana/src/auth/planaAuth.test.ts` and
+  `infra/plana/scripts/developer-role.test.ts` exercise these boundaries.
+- **Chat inspection is private to the authorized sandbox owner.** Hosted thread snapshots,
+  replay and live updates preserve progress without sending diagnostics to customers.
+  Command output requires a separate inspection grant. A guest always gets the customer view.
+  `apps/server/src/ws.test.ts` ("settled reasoning keeps its final chunk as a delta before compaction, live and on replay"),
+  `apps/server/src/auth/RpcAuthorization.test.ts` ("protects the separate command output stream only in restricted environments"),
+  `apps/server/src/orchestration-v2/CustomerProjection.test.ts`,
+  `apps/server/src/orchestration-v2/ThreadSearch.test.ts`,
+  `apps/server/src/guest/GuestShareService.test.ts` and
+  `apps/server/src/orchestration-v2/ThreadFind.test.ts`,
+  `apps/server/src/peer/PeerThreadRelay.test.ts`,
+  `apps/server/src/mcp/OrchestratorMcpService.activity.test.ts` and
+  `apps/web/src/plana/DeveloperSettings.browser.test.tsx` cover delivery, search, sharing and preview.
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` checks that hosted Claude
+  queries omit summaries without active inspection and never promote thinking to chat text.
 - **Owner and member invitations and password resets open the Plana dashboard.** Better Auth
   generates the token. The Resend message links to `/set-password?reset=…` so T3 cannot
   consume the credential as a pairing token. `infra/plana/src/auth/planaAuth.test.ts`
@@ -247,6 +266,10 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
   `infra/relay/src/http/Api.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
+- **Executor owns the company connection's permissions.** Provisioning runs inside the Cloudflare
+  Effect Workflow, creates EU R2 storage and a scoped connection for the company's app copy, and on
+  retry and verification checks the binding while preserving the apps, accounts, tools and events
+  chosen in Executor. `infra/plana/src/provisioning/provisioning.test.ts`.
 - **Only invited colleagues can open a shared company chat.** Plana uses the guest timeline
   with account access instead of a public invitation. Policy checks both current memberships.
   The owner server checks the signed viewer and the live share, attributes each proposal and
@@ -366,6 +389,15 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/server/src/policy/ManagedPolicy.test.ts` ("starts unmanaged while remote policy is
   missing/unreachable and does not advertise recovered limits until restart", "keeps the last
   valid remote policy active on a mid-run 404 or outage", "serializes concurrent reload calls").
+- **Inspection is short-lived and only for your own sandbox.** `orchestration:inspect` comes only
+  from T3 Connect: the relay signs it into a mint when the environment id is the account's own
+  sandbox and the policy service says yes, and the host checks the id again. No pairing, MCP or
+  default grant carries it, and its session and open sockets end within 10 minutes unless a
+  reconnect grants it again.
+  `infra/relay/src/environments/EnvironmentConnector.test.ts`,
+  `infra/relay/src/environments/RelayPolicyProxy.test.ts`,
+  `apps/server/src/cloud/CloudLink.test.ts`,
+  `apps/server/src/auth/EnvironmentAuth.test.ts`.
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
   change can only break them through shared code. Run the tests in `infra/plana` and
   `infra/executor`.

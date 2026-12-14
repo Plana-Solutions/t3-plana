@@ -9147,6 +9147,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Preview customer experience",
+  "491523e0a5acb2f8": "Developer",
+  "99afca88f813c94a": "Hide tool inputs, outputs, timings, errors and reasoning summaries in your chats. Shared chats always use the customer view.",
   "cc6da158de92bd5f": ["Uploaded ", ["added"], " files. Skipped ", ["skipped"], " existing files."],
   "0f705520c86b7816": "Choose a folder with visible files up to 100 MB each.",
   "e4cdb23798a61462": "Skipped because of size (over 100 MB) or invalid path",
@@ -19335,6 +19338,9 @@
   "8467ff4782eb3d00": "Side panel",
   "2843b5e02c1d158e": "Main view",
   "67ade6d93560c517": "Screen reader",
+  "26a14c6453cfe33a": "Show live previews in Zen",
+  "3067a7f662043222": "Show a preview while the agent works. Turn this off to collapse activity into a row you can expand for details.",
+  "4ca8dcf78a6d65b9": "Reset live previews in Zen to default",
   "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "d9507e2ba61f5d8a": "Reset tool calls in chat to default",
   "c805c04e419a7bda": "What a screen reader hears from the open thread: a turn starting, needing you, and ending. Status and messages adds what the agent writes before its last message. Everything adds each step.",

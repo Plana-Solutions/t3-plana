@@ -9290,6 +9290,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Vista previa del cliente",
+  "491523e0a5acb2f8": "Desarrollador",
+  "99afca88f813c94a": "Oculta las entradas y salidas de las herramientas, los tiempos, los errores y los resúmenes de razonamiento en tus chats. Los chats compartidos siempre usan la vista del cliente.",
   "cc6da158de92bd5f": [
     "Archivos subidos: ",
     ["added"],
@@ -19564,6 +19567,9 @@
   "8467ff4782eb3d00": "Panel lateral",
   "2843b5e02c1d158e": "Vista principal",
   "67ade6d93560c517": "Lector de pantalla",
+  "26a14c6453cfe33a": "Mostrar vistas previas en tiempo real en modo Zen",
+  "3067a7f662043222": "Muestra una vista previa mientras trabaja el agente. Desactiva esta opción para agrupar la actividad en una fila que puedes desplegar para ver los detalles.",
+  "4ca8dcf78a6d65b9": "Restablecer las vistas previas en tiempo real del modo Zen al valor predeterminado",
   "f81a46ae2bdf1781": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
   "d9507e2ba61f5d8a": "Restablecer las llamadas a herramientas en el chat al valor predeterminado",
   "c805c04e419a7bda": "Lo que oye un lector de pantalla del hilo abierto: el inicio de un turno, cuando te necesita y su final. Estado y mensajes añade lo que el agente escribe antes de su último mensaje. Todo añade cada paso.",

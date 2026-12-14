@@ -247,7 +247,11 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
   let booted = false;
   const serve = Effect.scoped(
     Effect.gen(function* () {
-      const server = yield* start({ command: "t3", args: config.serverArgs });
+      const server = yield* start({
+        command: "t3",
+        args: config.serverArgs,
+        env: { T3CODE_RESTRICT_THREAD_DETAILS: "1" },
+      });
       const first = yield* Effect.raceFirst(waitReady, server.exited);
       if (typeof first === "number") {
         if (booted) return first;

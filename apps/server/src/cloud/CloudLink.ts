@@ -38,6 +38,7 @@ import {
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1756,6 +1757,9 @@ const make = Effect.gen(function* () {
       const issued = yield* environmentAuth.issueConnectCredential({
         proofKeyThumbprint: proof.clientProofKeyThumbprint,
         requireApproval: settings.requireConnectDeviceApproval,
+        inspect:
+          proof.inspect === true &&
+          environmentId === sandboxEnvironmentIdForUser(linkedCloudUserId),
       });
       const responsePayload = {
         iss: `t3-env:${environmentId}`,

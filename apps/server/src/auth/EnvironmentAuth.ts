@@ -2,6 +2,7 @@ import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthMcpClientAccess,
+  AuthOrchestrationInspectScope,
   AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
@@ -94,6 +95,7 @@ const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 // the device stays signed in while used. One idle for the whole window pairs again.
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
+const INSPECTION_SESSION_TTL = Duration.minutes(10);
 const PAIRING_LINK_SUBJECT = "one-time-token";
 
 export interface McpClientSession {
@@ -561,6 +563,7 @@ export class EnvironmentAuth extends Context.Service<
     readonly issueConnectCredential: (input: {
       readonly proofKeyThumbprint: string;
       readonly requireApproval: boolean;
+      readonly inspect?: boolean;
     }) => Effect.Effect<
       { readonly credential: string; readonly expiresAt: DateTime.Utc },
       ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
@@ -1159,10 +1162,16 @@ export const make = Effect.gen(function* () {
           ),
           Effect.flatMap((grant) =>
             Effect.gen(function* () {
+              const permittedScopes =
+                requestMetadata.deviceType === "desktop"
+                  ? grant.scopes
+                  : grant.scopes.filter((scope) => scope !== AuthOrchestrationInspectScope);
               const grantedScopes =
                 requestedScopes === undefined
-                  ? grant.scopes
-                  : [...new Set(requestedScopes)].filter((scope) => grant.scopes.includes(scope));
+                  ? permittedScopes
+                  : [...new Set(requestedScopes)].filter((scope) =>
+                      permittedScopes.includes(scope),
+                    );
               if (grantedScopes.length === 0) {
                 return yield* new ServerAuthScopeNotGrantedError({});
               }
@@ -1180,7 +1189,11 @@ export const make = Effect.gen(function* () {
                   ...(input?.proofKeyThumbprint
                     ? {
                         proofKeyThumbprint: input.proofKeyThumbprint,
-                        ttl: renewable ? RENEWABLE_ACCESS_TOKEN_TTL : Duration.hours(1),
+                        ttl: renewable
+                          ? RENEWABLE_ACCESS_TOKEN_TTL
+                          : grantedScopes.includes(AuthOrchestrationInspectScope)
+                            ? INSPECTION_SESSION_TTL
+                            : Duration.hours(1),
                       }
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
@@ -1293,15 +1306,14 @@ export const make = Effect.gen(function* () {
 
   const issueConnectCredential: EnvironmentAuth["Service"]["issueConnectCredential"] = Effect.fn(
     "EnvironmentAuth.issueConnectCredential",
-  )(function* ({ proofKeyThumbprint, requireApproval }) {
-    return yield* issueConnectCredentialLocked({ proofKeyThumbprint, requireApproval }).pipe(
-      connectTrustLock.withPermits(1),
-    );
+  )(function* (input) {
+    return yield* issueConnectCredentialLocked(input).pipe(connectTrustLock.withPermits(1));
   });
   // Untraced: the issueConnectCredential span above already covers it.
   const issueConnectCredentialLocked = Effect.fnUntraced(function* ({
     proofKeyThumbprint,
     requireApproval,
+    inspect,
   }: Parameters<EnvironmentAuth["Service"]["issueConnectCredential"]>[0]) {
     const mustWait =
       requireApproval &&
@@ -1317,7 +1329,10 @@ export const make = Effect.gen(function* () {
       }
     }
     const issued = yield* createPairingLink({
-      scopes: AuthStandardClientScopes,
+      scopes:
+        inspect && !mustWait
+          ? [...AuthStandardClientScopes, AuthOrchestrationInspectScope]
+          : AuthStandardClientScopes,
       subject: CLOUD_CONNECT_SUBJECT,
       // Long enough for someone to notice the request and approve it.
       ttl: mustWait ? Duration.minutes(10) : Duration.minutes(2),

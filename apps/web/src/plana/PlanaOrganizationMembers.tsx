@@ -1,3 +1,4 @@
+import { primaryRole, isOrgAdminRole } from "@t3tools/shared/planaRoles";
 import { T, useGT } from "gt-react";
 import { useState, type ReactNode, type SubmitEvent } from "react";
 
@@ -28,7 +29,7 @@ function PlanaOrganizationMembersContent(): ReactNode {
   if (organization.isPending || activeMember.isPending || !organization.data) return null;
 
   const members = organization.data.members ?? [];
-  const canManage = activeMember.data?.role === "owner" || activeMember.data?.role === "admin";
+  const canManage = isOrgAdminRole(activeMember.data?.role);
   const roleLabel = (role: string) =>
     role === "owner" ? gt`Owner` : role === "admin" ? gt`Admin` : gt`Member`;
 
@@ -100,8 +101,9 @@ function PlanaOrganizationMembersContent(): ReactNode {
       </div>
       <ul className="flex flex-col divide-y divide-border/60 rounded-md border border-border/60">
         {members.map((member) => {
+          const companyRole = primaryRole(member.role) ?? "member";
           const editable =
-            canManage && member.id !== activeMember.data?.id && member.role !== "owner";
+            canManage && member.id !== activeMember.data?.id && companyRole !== "owner";
           return (
             <li
               className="flex flex-wrap items-center justify-between gap-3 px-3 py-2"
@@ -116,9 +118,9 @@ function PlanaOrganizationMembersContent(): ReactNode {
                   <>
                     {renderRoleSelect(
                       gt`Role of ${{ name: member.user.name }}`,
-                      member.role,
+                      companyRole,
                       (role) => {
-                        if (role !== member.role) {
+                        if (role !== companyRole) {
                           void run(() =>
                             authClient.organization.updateMemberRole({ memberId: member.id, role }),
                           );
@@ -141,7 +143,7 @@ function PlanaOrganizationMembersContent(): ReactNode {
                   </>
                 ) : (
                   <Badge size="sm" variant="secondary">
-                    {roleLabel(member.role)}
+                    {roleLabel(companyRole)}
                   </Badge>
                 )}
               </div>

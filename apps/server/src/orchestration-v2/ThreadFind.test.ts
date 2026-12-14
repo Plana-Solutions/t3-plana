@@ -1,3 +1,4 @@
+import * as ConfigProvider from "effect/ConfigProvider";
 import { assert, it, describe } from "@effect/vitest";
 import {
   EventId,
@@ -341,6 +342,29 @@ describe("V2 thread find", () => {
         3,
       );
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("excludes automated prompts from hosted find", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const prompt = item("private", 1, "privateautomation", "user_message");
+      if (prompt.type !== "user_message") return assert.fail("Expected user prompt");
+      yield* putItems([{ ...prompt, createdBy: "agent" }, item("reply", 2, "visibleanswer")]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "privateautomation" })).totalMatches,
+        0,
+      );
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "visibleanswer" })).totalMatches,
+        1,
+      );
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnv({ env: { T3CODE_RESTRICT_THREAD_DETAILS: "1" } }),
+      ),
+    ),
   );
 
   it.effect("starts at the reading position and wraps when no later match exists", () =>

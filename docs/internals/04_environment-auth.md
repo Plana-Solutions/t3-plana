@@ -41,6 +41,12 @@ model.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`
   alongside exact `permissions` so older clients and servers stay compatible.
 
+## Restricted thread details
+
+Hosted sandboxes restrict thread details at the server. An authenticated `orchestration:inspect` grant adds diagnostics to the owner's thread reads. Ordinary reads, peer links and guest shares must apply the customer view before encoding bodies or computing deltas. A stored event can feed several viewers, so keep the shared event cache independent of the viewer. Only provider items explicitly marked as summaries qualify for inspection. Historical reasoning without that marker stays hidden.
+
+This controls what the chat API delivers. Anyone with OS-user execution can still read provider logs and stored projections. Keep diagnostics outside the sandbox if they must remain confidential from its operator.
+
 ## Non-standard principals
 
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)

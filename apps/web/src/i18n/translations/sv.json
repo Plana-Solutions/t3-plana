@@ -9246,6 +9246,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Förhandsvisa kundvyn",
+  "491523e0a5acb2f8": "Utvecklare",
+  "99afca88f813c94a": "Dölj verktygens indata, utdata, tidsåtgång, fel och resonemangssammanfattningar i dina chattar. Delade chattar visas alltid i kundvyn.",
   "cc6da158de92bd5f": [
     "Uppladdade filer: ",
     ["added"],
@@ -19455,6 +19458,9 @@
   "8467ff4782eb3d00": "Sidopanel",
   "2843b5e02c1d158e": "Huvudvy",
   "67ade6d93560c517": "Skärmläsare",
+  "26a14c6453cfe33a": "Visa förhandsvisningar i realtid i Zen",
+  "3067a7f662043222": "Visa en förhandsvisning medan agenten arbetar. Stäng av för att samla aktiviteten på en rad som du kan öppna för att se detaljer.",
+  "4ca8dcf78a6d65b9": "Återställ förhandsvisningar i Zen till standardinställningen",
   "f81a46ae2bdf1781": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
   "d9507e2ba61f5d8a": "Återställ verktygsanrop i chatten till standard",
   "c805c04e419a7bda": "Vad en skärmläsare hör från den öppna tråden: när en omgång startar, behöver dig och avslutas. Status och meddelanden lägger till vad agenten skriver före sitt sista meddelande. Allt lägger till varje steg.",

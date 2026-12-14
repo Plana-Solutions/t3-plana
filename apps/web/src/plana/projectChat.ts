@@ -66,7 +66,32 @@ interface ProjectChat {
   readonly deskProject: ScopedProjectRef | undefined;
 }
 
-export const planaNewChat = Atom.make((get): ProjectChat | null => {
+type NewChat = ProjectChat | { environmentId: EnvironmentId; project: null };
+
+export const selectedProject = Atom.family(
+  ({ environmentId, app }: { environmentId: EnvironmentId; app: PropertyApp }) =>
+    Atom.make((get) => {
+      const view = get(planaSidebarView(environmentId, app.id));
+      if (view._tag !== "project") return null;
+      const { desk, caseKey: key } = view;
+      const current = get(activeCaseResult(environmentId, app.id, desk, key));
+      const matches = (item: ProjectCase) => item.desk === desk && item.key === key;
+      const displayed = decodeProjectCase(current?.case).find(matches);
+      if (displayed?.states || displayed?.deletedAt) return { ...view, project: displayed };
+      const result = AsyncResult.getOrElse(
+        get(appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key })),
+        () => null,
+      );
+      const fetched = decodeProjectCase(result).find(matches);
+      const project =
+        displayed && fetched?.states
+          ? { ...displayed, states: fetched.states }
+          : (displayed ?? fetched);
+      return { ...view, project };
+    }),
+);
+
+export const planaNewChat = Atom.make((get): NewChat | null => {
   const catalog = get(planaCatalog);
   if (!catalog) return null;
   const { environmentId, app } = catalog;
@@ -77,20 +102,11 @@ export const planaNewChat = Atom.make((get): ProjectChat | null => {
     )
   )
     return null;
-  const view = app && get(planaSidebarView(environmentId, app.id));
-  if (!app || view?._tag !== "project") return null;
-  const { desk, caseKey: key } = view;
-  const current = get(activeCaseResult(environmentId, app.id, desk, key));
-  const result =
-    current?.case ??
-    AsyncResult.getOrElse(
-      get(appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key })),
-      () => null,
-    );
-  const project = decodeProjectCase(result).find((item) => item.desk === desk && item.key === key);
-  if (!project || project.deletedAt) return null;
+  const selected = app && get(selectedProject({ environmentId, app }));
+  if (!app || !selected) return { environmentId, project: null };
+  const { project } = selected;
   const desks = get(planaDeskProjects);
-  if (!desks) return null;
+  if (!project || project.deletedAt || !desks) return null;
   const deskProject = desks.get(caseIssueKey(app.id, project).scope);
   if (deskProject === null) return null;
   return { environmentId, app, project, deskProject };
@@ -136,4 +152,16 @@ export async function startProjectChat(
     title: project.title,
   });
   return started;
+}
+
+export async function startPlanaChat(
+  target: NewChat,
+  actions: ChatActions & Pick<ScratchActions, "startScratchThread">,
+) {
+  if (target.project) {
+    await startProjectChat(target, actions);
+    return;
+  }
+  actions.onNavigate?.();
+  return actions.startScratchThread(target.environmentId);
 }

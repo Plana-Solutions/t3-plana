@@ -9380,6 +9380,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Kundenansicht testen",
+  "491523e0a5acb2f8": "Entwickler",
+  "99afca88f813c94a": "Blende Werkzeugein- und -ausgaben, Laufzeiten, Fehler und Zusammenfassungen der Überlegungen in deinen Chats aus. Geteilte Chats verwenden immer die Kundenansicht.",
   "cc6da158de92bd5f": [
     ["added"],
     " Dateien hochgeladen. ",
@@ -19630,6 +19633,9 @@
   "8467ff4782eb3d00": "Seitenleiste",
   "2843b5e02c1d158e": "Hauptansicht",
   "67ade6d93560c517": "Screenreader",
+  "26a14c6453cfe33a": "Live-Vorschau im Zen-Modus anzeigen",
+  "3067a7f662043222": "Zeigt eine Vorschau, während der Agent arbeitet. Wenn du diese Option deaktivierst, wird die Aktivität in einer Zeile zusammengefasst, die du für Details aufklappen kannst.",
+  "4ca8dcf78a6d65b9": "Live-Vorschau im Zen-Modus auf den Standardwert zurücksetzen",
   "f81a46ae2bdf1781": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "d9507e2ba61f5d8a": "Tool-Aufrufe im Chat auf Standard zurücksetzen",
   "c805c04e419a7bda": "Was ein Screenreader vom geöffneten Thread hört: wenn eine Runde beginnt, dich braucht und endet. „Status und Nachrichten“ ergänzt, was der Agent vor seiner letzten Nachricht schreibt. „Alles“ ergänzt jeden Schritt.",

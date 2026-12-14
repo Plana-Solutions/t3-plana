@@ -151,17 +151,34 @@ it.effect("activates only a newer runtime for the same company outside the edita
           commit: "rev",
         },
       } as const;
+      const grant = {
+        resource: "https://executor-next.planasolutions.ai/mcp?connection=conn",
+        clientId: "test",
+        clientSecret: null,
+        access: "access",
+        refresh: "refresh",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      };
+      assert.isFalse(
+        yield* handler.activate(runtime, { ...grant, resource: grant.resource + "2" }),
+      );
       assert.isNull(yield* handler.getRuntime());
-      assert.isTrue(yield* handler.activate(runtime));
-      assert.isTrue(yield* handler.activate(runtime));
-      assert.isFalse(yield* handler.activate({ ...runtime, verifiedAt: 456 }));
-      assert.isFalse(yield* handler.activate({ ...runtime, version: 1 }));
-      assert.isFalse(yield* handler.activate({ ...runtime, orgId: "south", version: 3 }));
-      assert.isFalse(yield* handler.activate({ ...runtime, stage: "prod", version: 3 }));
+      assert.isTrue(yield* handler.activate(runtime, grant));
+      assert.isTrue(yield* handler.activate(runtime, grant));
+      assert.isFalse(yield* handler.activate({ ...runtime, verifiedAt: 456 }, grant));
+      assert.isFalse(yield* handler.activate({ ...runtime, version: 1 }, grant));
+      assert.isFalse(yield* handler.activate({ ...runtime, orgId: "south", version: 3 }, grant));
+      assert.isFalse(yield* handler.activate({ ...runtime, stage: "prod", version: 3 }, grant));
       assert.isNull(yield* handler.getPolicy());
       assert.deepEqual(yield* handler.listAuditLog(10), []);
       assert.deepEqual(yield* (yield* makeHandler).getRuntime(), runtime);
-      assert.isTrue(yield* handler.activate({ ...runtime, version: 3 }));
+      assert.isTrue(yield* handler.activate({ ...runtime, version: 3 }, grant));
+      assert.isNull(yield* handler.workspaceAccess("south", runtime.stage));
+      assert.isNull(yield* handler.workspaceAccess(runtime.orgId, "prod"));
+      assert.deepEqual(yield* (yield* makeHandler).workspaceAccess(runtime.orgId, runtime.stage), {
+        resource: grant.resource,
+        access: "access",
+      });
     } finally {
       db.close();
     }
@@ -185,9 +202,15 @@ it("keeps a company assignment intact on a conflicting D1 claim", () => {
     db.exec(
       NodeFS.readFileSync(new URL("../migrations/0001_onboarding.sql", import.meta.url), "utf8"),
     );
+    db.exec(
+      NodeFS.readFileSync(
+        new URL("../migrations/0003_native_onboarding.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     db.exec("INSERT INTO plana_provisioning(org_id) VALUES ('north'),('south')");
     db.exec(
-      NodeFS.readFileSync(new URL("../migrations/0003_reporting.sql", import.meta.url), "utf8"),
+      NodeFS.readFileSync(new URL("../migrations/0004_reporting.sql", import.meta.url), "utf8"),
     );
     assert.equal(
       db.prepare("SELECT outcome_profile FROM plana_provisioning WHERE org_id='north'").get()

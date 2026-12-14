@@ -15,17 +15,18 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 - **Data.** Users, sessions and organizations are in the `PlanaAuthDb` D1 database, created with `jurisdiction: "eu"`. The deploy creates BetterAuth's tables. Changing the jurisdiction replaces the database and loses every account.
 - **Signing secret.** Alchemy provisions BetterAuth's secret on the first deploy and keeps it. Rotating it signs everyone out.
 - **Tokens.** The web app gets an EdDSA token from `/api/plana-auth/token` carrying `org_id` and `org_role`. The relay and the policy API verify it against `/api/plana-auth/jwks`. Owners and admins manage their organization's policy and members.
+- **Sandbox inspection.** When a client connects to its own sandbox, the relay also asks `GET /v1/internal/users/:userId/inspection` (same key). Only `{"inspect": true}` adds `orchestration:inspect` to that device's session; a missing route, an error or a slow answer connects without it. The session lasts 10 minutes, open sockets included, unless a reconnect is granted again, so withdrawing the permission takes effect within 12 minutes. A device still waiting for [connect approval](../user/remote-access.md) is not granted it until the reconnect after approval.
 - **Relay.** The relay asks the policy Worker for a user's current organizations (`GET /v1/internal/users/:userId/organizations`, authenticated with `PLANA_POLICY_SIGNING_KEY` over the `PlanaPolicyApi` service binding), so a removed member's sandbox stops getting the policy. The policy Worker tells the relay at `/v1/webhooks/plana` when an invite adds someone to an organization (the relay then makes and links their sandbox before first launch) and when a user is deleted.
 
 ## Configuration
 
 Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 
-| Deployable                    | Where                           | Keys                                                                                                                                                                                                                                                               |
-| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`, `PLANA_RUNNER_TOKEN`, `PLANA_PARENT_READER`                |
-| Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy; or explicit `PLANA_AUTH_JWKS_URL`), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value) |
-| Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                                                                                       |
+| Deployable                    | Where                           | Keys                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Policy Worker (`infra/plana`) | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `PLANA_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`, `PLANA_PARENT_READER`, `PLANA_PROVISION_CF_ACCOUNT_ID`, `PLANA_PROVISION_CF_TOKEN`, `PLANA_PROVISION_INFISICAL_TOKEN`, `PLANA_NEXT_ORG`, `PLANA_NEXT_DEVELOPERS`, `PLANA_NEXT_MAINTAINER`, `PLANA_NEXT_PASSWORD`, `PLANA_PROPERTY_BASE`, `PLANA_PROPERTY_COMMIT` |
+| Relay (`infra/relay`)         | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy; or explicit `PLANA_AUTH_JWKS_URL`), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value)                                                                                                                                                                                                       |
+| Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 `PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `PLANA_RELAY_URL`, a new member gets their sandbox when the app first asks for it. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
 
@@ -47,16 +48,16 @@ the relay. An organization can also deny telemetry in managed policy.
 ### Customer reporting
 
 First setup reserves a report ID for the company. Leave the key blank for a new report.
-For a dashboard prepared before onboarding, use its reserved UUID v4 in Operations or pass
-`--report-key` to `auth-setup --action start`. The [report ID](../../infra/plana/src/provisioning/model.ts)
+For a dashboard prepared before onboarding, use its reserved UUID v4 with
+`auth-setup --action start --report-key <uuid>`. The [report ID](../../infra/plana/src/provisioning/model.ts)
 binds that key to the stage and initial slug. Check the ID in status. Keep the reservation with
 the customer's private onboarding record. Never derive it from a display name or copy it from dev.
 An existing assignment cannot be changed by repeating start, resume or verify.
 
-Standard assessments support confirmed active minutes. Choose **Property and leasing**
-(`--outcomes property`) at first setup to add municipal review, tenant notification, use and
+Standard assessments support confirmed active minutes. Pass
+`--outcomes property` at first setup to add municipal review, tenant notification, use and
 leasing measurements. Pin a compatible running property template with the `ASSESSMENT_OUTCOMES`
-setting and the file access contract expected by the runner. Copies are independent. Verify
+setting and a generated file signing seed. Copies are independent. Verify
 the template version before starting the copy. Existing copies need a separate upgrade.
 
 Use the [activity](../../infra/plana/reporting/plana_t3_activity.sql) and
@@ -69,7 +70,17 @@ controls. Use explicit `{filters.dateRange.from}` and `{filters.dateRange.to}` b
 one whole snapshot with the highest revision in the period so clearing a field takes effect.
 Count priced runs alongside total runs and leave unpriced amounts null.
 
+## Developer access
+
+Set `PLANA_INTERNAL_ORG_ID` to the Better Auth organization ID for Plana Internal in each stage. Follow the [maintainer procedure](../../infra/plana/DEVELOPER_ROLE.md) to grant or revoke the additional `developer` role. With no ID configured, nobody can inspect. A company owner or admin can manage members without gaining access to diagnostics.
+
+On a desktop computer, open **Settings → Chat → Developer** in your own Plana sandbox to preview the customer experience. Turning preview off restores inspection while you still have permission. Phones, tablets, unrecognized devices and guests get the customer view. The client reports its device type. Device type alone cannot grant access.
+
+Hosted Plana asks Claude to omit summaries when opening a query without an active inspection session. Codex checks on each turn. Existing Claude queries can keep their initial display setting until reopened. A provider may label progress as thinking. Plana keeps that text private and shows ordinary progress and results. Filtering chat responses does not isolate provider logs or local files from people who can run commands inside the sandbox.
+
 ## Invitation and password reset email
+
+An account is active once its email is verified or it has a linked sign-in account. A pending invite can be resent until then.
 
 Better Auth issues the links. The policy Worker sends Swedish plain text through Resend using [Alchemy’s email and password integration](https://alchemy.run/better-auth/sign-in-providers/email-password/). Verify the sending domain in Resend, disable open and click tracking and create a sending-only key restricted to that domain. Use a separate key per stage. Store `RESEND_API_KEY` and `AUTH_EMAIL_FROM` in the stage's Infisical configuration. Set `PLANA_AUTH_BASE_URL` to the dashboard origin serving both `/set-password` and `/api/plana-auth/*` before deploying.
 
@@ -108,13 +119,17 @@ Use `t3 environment name --reset --base-dir "$T3CODE_HOME"` to remove the saved 
 
 Policy locks the organization's Executor Next URL on scoped sandbox reads. The URL names a connection and carries no credentials. Cross-organization reads and admin policy edits never expose the private runtime record. Existing `PLANA_EXECUTOR_CONNECTIONS`, `PLANA_EXECUTOR_MCP_URL` and `PLANA_FILE_ORGS` belong to the legacy deployment. Preserve them and their resources. Never add a new customer to those settings.
 
-The dedicated member bot owns a [scoped connection](https://executor.sh/docs/mcp/scoped-connections) to a single approved property app. Keep the bot's password and browser outside every sandbox. For each sandbox, open **Settings → Tools**, use native OAuth as the owning bot and check the exact connection before consenting. T3 stores and refreshes that grant for the locked URL. Never share a maintainer session, a personal token or an unscoped connection with a customer.
+The dedicated member bot owns a [scoped connection](https://executor.sh/docs/mcp/scoped-connections). New connections start with all tools and events on the company's own property app copy. Plana leaves existing connection policies intact, including older selections of individual tools.
 
-When a member leaves, remove their Plana membership and revoke their OAuth grant in Executor. Removal first blocks new wakes, stops the sandbox and disconnects its relay link. It keeps the sandbox disk and backups. If the relay misses a re-invitation, signing in again after service recovers lets the relay verify the new membership before relinking the sandbox. If the relay or Daytona is unavailable, retry removal once service recovers. Deploy the sandbox wake Worker and relay before enabling removal on the policy Worker. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.
+Manage access in Executor Next. Share an additional app with the company's group, then open **Connections** as the owning bot and edit the company's existing connection. Choose apps, accounts, tools and events there. Saved changes apply on the next authorization check, including for existing OAuth grants. Keep the company's copy available for project and file reads and keep the shared base and management tools out of the connection.
+
+Approve **Plana company workspaces** once as the dedicated bot during company setup. Policy keeps the scoped refresh grant in the EU organization object. Each signed sandbox policy carries a short-lived, member-specific credential for the Policy MCP endpoint. Each request checks current membership and uses the company's assigned connection. Keep bot passwords and OAuth tokens outside sandboxes.
+
+When a member leaves, remove their Plana membership. Removal first blocks new wakes, stops the sandbox and disconnects its relay link. It keeps the sandbox disk and backups. If the relay misses a re-invitation, signing in again after service recovers lets the relay verify the new membership before relinking the sandbox. If the relay or Daytona is unavailable, retry removal once service recovers. Deploy the sandbox wake Worker and relay before enabling removal on the policy Worker. Revoke any earlier per-sandbox OAuth grants separately. Revoking the company grant in Executor disconnects the whole company. Use **Verify again** and approve a new grant to restore service. After replacing a grant, revoke the superseded client in Executor.
 
 ## Sharing a company chat
 
-In hosted Plana, choose **Share with colleagues** from the chat menu or command palette. Enter work email addresses from the same organization. Saving replaces the recipient list. Resolve pending messages before changing recipients. Colleagues can open the chat in **Shared with me** and propose messages or files. The owner chooses which ones to send. Sharing includes earlier messages, command output and displayed reasoning.
+In hosted Plana, choose **Share with colleagues** from the chat menu or command palette. Enter work email addresses from the same organization. Saving replaces the recipient list. Resolve pending messages before changing recipients. Colleagues can open the chat in **Shared with me** and propose messages or files. The owner chooses which ones to send. Sharing includes earlier messages, live progress and app results. Guests never receive command output, tool arguments, technical errors or reasoning summaries.
 
 The dashboard proxies guest routes to the owner's managed tunnel. Policy and the relay must use the same stage and tunnel zone. The owner needs a server with organization sharing support and its own signed files token. The conversation remains in that sandbox. With the [account webhook](02_connect-setup.md#account-webhook) configured, opening a shared chat asks the relay to wake the owner's linked sandbox. Only the owner can establish the initial link. Without the webhook, the owner must keep the sandbox online.
 
@@ -124,13 +139,13 @@ Before a pilot, share a test chat with a second member, pause the owner's sandbo
 
 ## Company file storage
 
-A protected Alchemy stack per organization and stage owns an EU bucket, a bucket-only reader for the app and a separate bucket-only read/write parent for Policy. The latter signs temporary grants under `orgs/<organizationId>/` only after a live membership check. The trusted runner writes the credentials to separate Infisical folders. Keep all three provisioning folders out of sandbox environments.
+The onboarding workflow creates a dedicated EU R2 bucket per organization and stage, a bucket-only reader for the app and a separate bucket-only read/write parent for Policy. The latter signs temporary grants under `orgs/<organizationId>/` only after a live membership check. Credentials are written to separate Infisical folders. Keep all three provisioning folders out of sandbox environments.
 
 Every member can upload a folder. Policy checks live membership and streams each new original with an atomic create-only condition. A duplicate path keeps the original bytes. A new company uses the private parent for its own bucket without requiring a Worker binding.
 
 For maintainer imports use [the seed command](../../infra/plana/scripts/seed-project-files.ts) with the exact organization ID. For migrations, pause writes and copy only that organization's prefix. Compare keys and bytes, and reconcile late writes from previously issued grants. Keep the original data until verification is complete.
 
-Removing a membership blocks new policy reads and file grants. Already issued R2 credentials can remain valid for up to an hour. Follow the Executor revocation steps above separately.
+Removing a membership blocks new policy reads and file grants. Already issued R2 credentials can remain valid for up to an hour. Previously authorized direct Executor sessions require separate revocation.
 
 ## Sandbox files
 
@@ -143,28 +158,27 @@ For project results, resolve the project's folder through its Executor app. Run 
 Deploy the platform once for each authorized stage. Review the Policy plan for an additive migration on the existing EU auth database, the EU native workflow and the existing per-organization Durable Object. Stop on any proposed replacement or removal of legacy resources. Customer setup runs separately and requires no shared deployment.
 
 - In Infisical EU create private folders `/executor-files`, `/executor-bots` and `/plana-parents`. Give the Worker a stage-specific, read-only service token for **only** `/plana-parents` as `PLANA_PARENT_READER`. Keep it valid and rotate before expiry. Use the existing sandbox backup signing key shared with SandboxWake. An isolated dev Worker without backups can use `PLANA_FILES_SIGNING_KEY` with its dev grant issuer.
-- Configure separate, random `PLANA_AUTH_SETUP_TOKEN` and `PLANA_RUNNER_TOKEN` values. Setup can request work and explicitly invite an owner. Only the runner can claim a step and return its result. Neither token is a customer credential.
-- Run [the trusted Node runner](../../infra/plana/scripts/provision.ts) from `infra/plana` on a maintainer host with outbound HTTPS. Supply `PLANA_POLICY_URL`, `PLANA_RUNNER_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `INFISICAL_API_URL=https://eu.infisical.com` and `INFISICAL_TOKEN` through secure environment injection. It needs Alchemy state, R2 provisioning and account token management, plus read/create access to the three provisioning folders. Restrict its Infisical identity to the intended project and stage.
-- For customer automation configure `PLANA_NEXT_ORG`, `PLANA_NEXT_DEVELOPERS`, `PLANA_NEXT_MAINTAINER`, `PLANA_NEXT_PASSWORD`, `PLANA_PROPERTY_BASE` and `PLANA_PROPERTY_COMMIT` on that host. Use a dedicated maintainer of the approved running base. The runner targets `executor-next.planasolutions.ai`. For isolated dev, set `PLANA_NEXT_ORIGIN` to a separate loopback self-host running the same upstream release. A loopback connection is for rehearsal only.
-- Publish [Plana Operations](../../infra/plana/operations) as a **private** Apps v2 app on an internal maintainer instance supporting its pinned framework. Keep `executor.planasolutions.ai` separate from the customer host. Check the installed framework release first. Use an isolated internal v2 host if the internal production instance runs an older release. Configure `MAINTAINER_ORG`, `STAGE`, `POLICY_ORIGIN` and secret `SETUP_TOKEN` there. The latter is the stage's setup token. Never put runner, cloud, parent, bot or Infisical credentials in Operations. Verify its audience before enabling the app. Tools and dashboard require an owner or admin in the pinned internal organization.
+- Configure a random `PLANA_AUTH_SETUP_TOKEN` so Operations and `auth-setup.ts` can request onboarding status, transitions, consent submission and owner invitations without holding cloud or Executor credentials.
+- Configure scoped provisioning credentials in the stage's Infisical `/` folder for the `PlanaOnboard` Cloudflare Effect Workflow: `PLANA_PROVISION_CF_ACCOUNT_ID`, `PLANA_PROVISION_CF_TOKEN` (scoped strictly to R2 Bucket Edit and Account API Tokens Edit, distinct from any deploy token), `PLANA_PROVISION_INFISICAL_TOKEN` (stage-scoped read/create access to `/executor-files`, `/executor-bots` and `/plana-parents`), and Executor settings `PLANA_NEXT_ORG`, `PLANA_NEXT_DEVELOPERS`, `PLANA_NEXT_MAINTAINER`, `PLANA_NEXT_PASSWORD`, `PLANA_PROPERTY_BASE` and `PLANA_PROPERTY_COMMIT`. The workflow targets `executor-next.planasolutions.ai` (for isolated dev, set `PLANA_NEXT_ORIGIN` to a loopback self-host). No standalone Node runner, container or polling cron is required.
+- [Plana Operations](https://plana-operations.executor.apps.planasolutions.ai) is a private Apps v2 app on the internal Executor host. Its [private Git repository](https://executor.planasolutions.ai/git/yGSGpADRfmwNNG40TGFjalqaL1PzbPFc/plana-operations.git) owns the dashboard, tools and bundled skill. Rebuild `ui/dist` with Vite before deploying UI changes because the internal host lacks the page build dependencies. Keep Operations separate from the customer host. Use a separate private app for another stage so the production app stays pinned to production.
+- Verify the audience before configuring `MAINTAINER_ORG`, `STAGE`, `POLICY_ORIGIN` and the stage's secret `SETUP_TOKEN`. Tools and dashboard require an owner or admin in the pinned internal organization with access to the app. Never put cloud, parent, bot or Infisical credentials in Operations.
 
 ## Create a customer
 
-Use the [maintainer onboarding skill](../../.agents/skills/plana-onboard/SKILL.md) and Operations on the authorized stage. Check the exact slug and name, start setup, then save the Better Auth ID. The workflow resumes from completed resource assignments. The runner can process one item with `--once` or stay attached. Start it with `--interactive` for verification.
+Use the [maintainer onboarding skill](../../.agents/skills/plana-onboard/SKILL.md) and Operations on the authorized stage. Check the exact slug and name, start setup, then save the Better Auth ID. The Cloudflare Effect Workflow automatically provisions EU R2 storage, tokens, Infisical secrets, the Executor bot, group, pinned property-base copy, audience and scoped connection, then prepares bot consent.
 
-```sh
-node scripts/provision.ts --stage dev --interactive
-```
+1. The workflow verifies storage and Executor state, registers a company PKCE client and sets `blocked: "consent"` with `consentUrl`.
+2. Open `consentUrl` on a trusted machine in a private browser signed in as the dedicated bot. Verify the host and connection and approve the native prompt. Copy the full loopback redirect URL (even if the browser reports no listener) and submit it via Operations or `node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --org "$org" --action consent --apply`. Keep this URL out of chat and logs.
+3. The workflow wakes immediately, checks refreshed access to the copy, registers its generated public key against the assigned app ID, verifies the presigned reader path and denial of management tools, verifies temporary parent R2 access and activates the company runtime and scoped workspace grant together.
 
-Open the consent URL on the trusted machine in a private browser signed in as the dedicated bot. Verify the host and connection and approve the native prompt. Copy the full loopback redirect into the masked prompt, even if the browser reports no listener. Keep this URL out of chat and logs. The runner checks refreshed access to the copy and denial of management tools, revokes the verification grant and checks rejection. Policy separately checks temporary R2 access before activating the private runtime. Sandbox OAuth remains separate.
-
-Use **Resume** after resolving a blocker, recovering an abandoned runner lease or seeing a failed initial workflow. A run can fail before its first database write. Resume checks the deterministic execution ID and preserves a healthy generation. **Verify again** performs fresh checks on a ready company. The last active configuration continues serving members during verification. Invitations require a successful current run and configured email delivery. Verify sender, templates and dashboard link origin separately.
+Use **Resume** after resolving a blocker or seeing a failed workflow. A run can fail before its first database write. Resume checks the deterministic execution ID and preserves a healthy generation. **Verify again** performs fresh checks on a ready company. The last active configuration continues serving members during verification. Invitations require a successful current run and configured email delivery. Verify sender, templates and dashboard link origin separately.
 
 The CLI supports the same operations with `PLANA_POLICY_URL` and `PLANA_AUTH_SETUP_TOKEN`. It defaults to a dry run. Add `--apply` for an authorized change. Pin the ID after start.
 
 ```sh
 node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --action start
 node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --action status --org "$org"
+node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --org "$org" --action consent --apply
 ```
 
 Legacy bucket and connection bindings alone never authorize an invitation. Preserve existing companies and their original configuration. Use the existing owner account to manage employees.
@@ -186,3 +200,17 @@ The policy service creates a new organization's policy from [`packages/shared/sr
 ## Check
 
 Open the invitation in a private window, set a password, and sign in on `dashboard.planasolutions.ai`. **Settings → Organization** lists the members. A member gets `Forbidden` when publishing a policy. `https://dashboard.planasolutions.ai/api/plana-auth/jwks` returns a key set.
+
+## Braintrust tracing
+
+Each deployment environment has one internal Braintrust EU project. Organizations share the project's access and retention settings. Restrict access to maintainers who may see metadata across all organizations. The policy Worker verifies the sandbox signature and current membership, then derives a stage-specific hash for `metadata.organization_id`. Conversation and trace IDs are scoped to that organization. Never give customers project access as a way to filter by organization.
+
+The policy stack reads `BRAINTRUST_PROJECT_ID` and `BRAINTRUST_TRACE_TOKEN` from the stage's `/braintrust` folder in Infisical EU. Give the writer only `update` on that project's logs. Deploy the policy Worker, relay and sandbox server through the normal release process. Hosts with signed project-files identity and the trace capability automatically participate. Preview stages stay off. For a stage-wide shutdown remove the project ID and redeploy policy. For one organization set managed `limits.telemetry` to `false`. The Worker checks current policy on every batch and the server honors local telemetry opt-outs.
+
+Check the next completed hosted run in Traces. New sandboxes use the deployed image. Resuming an older sandbox keeps its installed server, so check the image before diagnosing a missing trace. After an export failure, check a new turn because the exporter drops the failed batch.
+
+The run, provider turns, subagents and tool categories should link without chat text, commands or tool arguments. A provider turn can aggregate several calls. Braintrust estimates costs from reported turn usage for one known model. Missing counts, mixed models, subscriptions and volume or context pricing can make estimates differ from invoices.
+
+### Optional prompt references
+
+Leave `BRAINTRUST_PROMPTS` unset to preserve launch arguments. If configured in `/braintrust`, this JSON object applies across the stage. Its optional `claudeAgent` and `codex` arrays contain existing prompt IDs (`id`) with exactly one of `version` (decimal transaction ID as a string) or `environment`. The deployment reads static text or a single system/developer message from the same project with a separate prompt-only reader (`BRAINTRUST_API_KEY`). Redeploy policy to pick up a promotion. Existing instruction flags take precedence. Prompt text is visible in managed policy and launch arguments. Never put secrets in it. The integration creates and edits no prompts.

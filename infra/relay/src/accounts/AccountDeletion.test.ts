@@ -6,6 +6,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
@@ -240,7 +241,8 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
           }),
           Layer.mock(SandboxWake.SandboxWake, {
             changeMembership: () => Effect.succeed(true),
-            awaitReady: (target) => {
+            awaitReady: (target, wait) => {
+              expect(Duration.toMillis(wait)).toBeLessThan(9_000);
               expect(target.userId).toBe("user_new");
               return Effect.succeed(
                 state.ready ? { status: "ready" as const } : { status: "starting" as const },

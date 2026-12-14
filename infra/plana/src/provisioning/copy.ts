@@ -1,0 +1,136 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const files = Schema.NonEmptyArray(
+  Schema.Struct({
+    path: Schema.NonEmptyString,
+    content: Schema.String,
+    encoding: Schema.optionalKey(Schema.Literal("base64")),
+  }),
+);
+const deployment = Schema.decodeUnknownEffect(
+  Schema.Struct({ id: Schema.NonEmptyString, sourceCommit: Schema.NonEmptyString, files }),
+);
+const workspace = Schema.decodeUnknownEffect(
+  Schema.Struct({ revision: Schema.Struct({ commit: Schema.NonEmptyString }), files }),
+);
+const created = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.NonEmptyString }));
+const managed = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    apps: Schema.Array(
+      Schema.Struct({
+        app: Schema.Struct({
+          id: Schema.NonEmptyString,
+          name: Schema.String,
+          slug: Schema.NonEmptyString,
+          repository: Schema.NullOr(Schema.String),
+          hostDeployment: Schema.optional(Schema.NullOr(Schema.String)),
+        }),
+      }),
+    ),
+  }),
+);
+
+const identical = (
+  original: ReadonlyArray<(typeof files.Type)[number]>,
+  candidate: typeof files.Type,
+) => {
+  const paths = new Map(original.map((file) => [file.path, file]));
+  return (
+    paths.size === original.length &&
+    candidate.length === original.length &&
+    candidate.every((file) => {
+      const match = paths.get(file.path);
+      return (
+        match &&
+        match.content === file.content &&
+        match.encoding === file.encoding &&
+        paths.delete(file.path)
+      );
+    })
+  );
+};
+
+export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, R>(
+  request: (path: string, body?: unknown) => Effect.Effect<unknown, E>,
+  remember: (intent: string) => Effect.Effect<unknown, F, R>,
+  input: {
+    api: string;
+    key: string;
+    displayName?: string;
+    stage?: "dev" | "staging" | "prod";
+    source: string;
+    commit: string;
+    intent: string | null;
+    expected?: { app: string; deployment: string; slug: string } | undefined;
+  },
+) {
+  const { api, key, source, commit, intent, expected } = input;
+  const root = api + "/apps";
+  // Executor's /apps omits managed apps outside the caller's usage groups.
+  const listManaged = Effect.gen(function* () {
+    const directory = yield* managed(yield* request(api + "/resources?view=managed"));
+    return directory.apps.map(({ app }) => app);
+  });
+  const available = yield* listManaged;
+  const base = available.find((a) => a.id === source);
+  if (!base?.hostDeployment || !base.repository) return yield* Effect.fail("Base unavailable");
+  const name = input.displayName ?? key;
+  const matches = available.filter((a) => (expected ? a.id === expected.app : a.name === name));
+  if (matches.length > 1 || (intent !== null && intent !== source + "/" + commit))
+    return yield* Effect.fail("Check copy intent");
+  if (expected) {
+    const copy = matches[0];
+    if (
+      intent &&
+      copy &&
+      copy.id === expected.app &&
+      copy.id !== source &&
+      copy.repository !== base.repository &&
+      copy.hostDeployment === expected.deployment &&
+      copy.slug === expected.slug
+    )
+      return { ...copy, hostDeployment: expected.deployment };
+    return yield* Effect.fail("Company assignment changed");
+  }
+
+  // Apps v2 can have a host deployment but no SDK activeVersion. In that case
+  // /apps/copies takes the working branch, including unpublished edits.
+  const running = yield* deployment(yield* request(root + "/" + source + "/source"));
+  if (running.id !== base.hostDeployment || running.sourceCommit !== commit)
+    return yield* Effect.fail("Base deployment changed");
+  const snapshotFiles = running.files.map((file) =>
+    file.path === "policy.ts" && input.stage && input.stage !== "prod"
+      ? {
+          ...file,
+          content: file.content.replace(
+            "https://policy.planasolutions.ai",
+            "https://plana-policy-api-" + input.stage + ".plana-marketing-site.workers.dev",
+          ),
+        }
+      : file,
+  );
+  let copy = matches[0];
+  if (!intent && !copy) {
+    yield* remember(source + "/" + commit);
+    const saved = yield* created(yield* request(root, { name, files: snapshotFiles }));
+    copy = (yield* listManaged).find((a) => a.id === saved.id && a.name === name);
+  } else if (!intent) return yield* Effect.fail("Untracked app");
+  if (!copy || copy.id === source || copy.repository === base.repository)
+    return yield* Effect.fail("Check independent copy");
+
+  const target = root + "/" + copy.id;
+  const snapshot = yield* workspace(yield* request(target + "/workspace"));
+  if (!identical(snapshotFiles, snapshot.files)) return yield* Effect.fail("Working files changed");
+  if (!copy.hostDeployment) {
+    yield* request(target + "/deploy", { commit: snapshot.revision.commit });
+  }
+  const deployed = yield* deployment(yield* request(target + "/source"));
+  if (
+    (copy.hostDeployment && copy.hostDeployment !== deployed.id) ||
+    deployed.sourceCommit !== snapshot.revision.commit ||
+    !identical(snapshotFiles, deployed.files)
+  )
+    return yield* Effect.fail("Check deployed copy");
+  return { ...copy, hostDeployment: deployed.id };
+});

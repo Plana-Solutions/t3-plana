@@ -272,6 +272,7 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
+import { planaNewChat, startPlanaChat } from "../plana/projectChat";
 import { useScratchProject } from "../hooks/useScratchProject";
 import {
   PlanaDrafts,
@@ -1053,11 +1054,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const plana = usePlanaSidebar();
-  const { startScratchThread } = useScratchProject();
-  const canStartPlanaChat = useEnvironmentScope(
-    plana?.environmentId ?? null,
-    AuthOrchestrationOperateScope,
-  );
+  const scratch = useScratchProject();
+  const chatTarget = useAtomValue(planaNewChat);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -3556,11 +3554,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 plana === null
                   ? handleNewThreadClick
                   : () => {
-                      if (isMobile) setOpenMobile(false);
-                      void startScratchThread(plana.environmentId);
+                      if (!chatTarget) return;
+                      void startPlanaChat(chatTarget, {
+                        ...scratch,
+                        router,
+                        handleNewThread,
+                        onNavigate: () => {
+                          if (isMobile) setOpenMobile(false);
+                        },
+                      });
                     }
               }
-              newThreadDisabled={plana ? !canStartPlanaChat : projects.length === 0}
+              newThreadDisabled={plana ? !chatTarget : projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={

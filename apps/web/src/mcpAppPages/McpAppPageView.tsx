@@ -62,6 +62,8 @@ import {
   projectPageFile,
 } from "../plana/projectSidebarState";
 import { STARTING_LOOK } from "../plana/startingLook";
+import { useManagedPolicy } from "../state/managedPolicy";
+import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfirmation";
 import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
 import { ProjectPropertyAction } from "../plana/ProjectPropertyAction";
 import { decodeProjectCase, findPropertyApp } from "../plana/projectSidebar.logic";
@@ -197,6 +199,7 @@ function PooledPage({
   entry,
   actions,
   active,
+  managedPropertyAppId,
   propertyAppId,
   state,
   hidden,
@@ -204,6 +207,7 @@ function PooledPage({
   readonly entry: PooledPageFrame;
   readonly actions: HTMLDivElement | null;
   readonly active: boolean;
+  readonly managedPropertyAppId: string | undefined;
   readonly propertyAppId: string | undefined;
   readonly state: McpAppPagesState | null;
   readonly hidden: ReadonlyArray<string>;
@@ -241,6 +245,11 @@ function PooledPage({
     appId === propertyAppId &&
     (pageTool === `${appId}.show_case` || pageTool === `${appId}.show_files`);
   const handlers: McpAppFrameHandlers = {
+    skipToolConfirmation: (name, args) =>
+      active &&
+      entry.document.server === "executor" &&
+      appId === managedPropertyAppId &&
+      isOrdinaryPropertyAction(appId, name, args),
     ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
     sendMessage: async (text, stillCurrent) => {
       if (pendingAnswerRef.current) {
@@ -467,6 +476,15 @@ export function McpAppPageView({
     }),
   );
   const state = pagesQuery.data;
+  const policy = useManagedPolicy(environmentId);
+  const managedPropertyAppId =
+    hosted &&
+    canOperate &&
+    state?._tag === "ready" &&
+    state.server === "executor" &&
+    isManagedExecutor(settings, policy)
+      ? findPropertyApp(state.apps)?.id
+      : undefined;
   const connection = settings === null ? null : mcpAppPagesConnectionKey(settings);
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const propertyAppId =
@@ -675,6 +693,7 @@ export function McpAppPageView({
                 }
                 entry={entry}
                 active={visible}
+                managedPropertyAppId={managedPropertyAppId}
                 propertyAppId={propertyAppId}
                 state={state}
                 hidden={hidden}

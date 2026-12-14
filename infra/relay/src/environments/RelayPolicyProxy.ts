@@ -34,8 +34,10 @@ export class RelayPolicyProxy extends Context.Service<
     readonly getForUser: (input: {
       readonly userId: string;
       readonly ifNoneMatch?: string | undefined;
+      readonly agentTraces?: boolean;
     }) => Effect.Effect<RelayHostPolicyResult, RelayPolicyProxyError>;
     readonly invalidate: (userId: string) => Effect.Effect<void>;
+    readonly canInspect: (userId: string) => Effect.Effect<boolean>;
   }
 >()("t3code-relay/environments/RelayPolicyProxy") {}
 
@@ -46,6 +48,7 @@ export const layerNoop = Layer.succeed(
       Effect.succeed({ _tag: "NotFound" as const }),
     ),
     invalidate: Effect.fn("RelayPolicyProxy.invalidate")(() => Effect.void),
+    canInspect: Effect.fn("RelayPolicyProxy.canInspect")(() => Effect.succeed(false)),
   }),
 );
 
@@ -66,7 +69,12 @@ const decodePolicyDocument = Schema.decodeUnknownExit(
   { onExcessProperty: "error" },
 );
 
+const decodeInspection = Schema.decodeUnknownExit(
+  Schema.fromJsonString(Schema.Struct({ inspect: Schema.Boolean })),
+);
+
 const ORG_CACHE_TTL_MS = 30_000;
+const INSPECTION_LOOKUP_TIMEOUT = "2 seconds";
 
 const executePolicyGet = (
   client: HttpClient.HttpClient,
@@ -74,11 +82,13 @@ const executePolicyGet = (
   bearer: string,
   failLabel: string,
   ifNoneMatch?: string,
+  agentTraces = false,
 ) => {
   let req = HttpClientRequest.get(url).pipe(
     HttpClientRequest.setHeader("accept", "application/json"),
     HttpClientRequest.bearerToken(bearer),
   );
+  if (agentTraces) req = HttpClientRequest.setHeader(req, "x-t3-agent-traces", "1");
   if (ifNoneMatch?.trim()) req = HttpClientRequest.setHeader(req, "if-none-match", ifNoneMatch);
   return client
     .execute(req)
@@ -104,7 +114,11 @@ export const makeLive = (options: {
   });
 
   return RelayPolicyProxy.of({
-    getForUser: Effect.fn("RelayPolicyProxy.getForUser")(function* ({ userId, ifNoneMatch }) {
+    getForUser: Effect.fn("RelayPolicyProxy.getForUser")(function* ({
+      userId,
+      ifNoneMatch,
+      agentTraces,
+    }) {
       const orgId = yield* cachedOrgId(userId);
       if (orgId === null) return { _tag: "NotFound" };
       const token = yield* signPolicyReadToken(options.policySigningKey, { orgId, userId });
@@ -114,6 +128,7 @@ export const makeLive = (options: {
         token,
         "policy service request failed",
         ifNoneMatch,
+        agentTraces,
       );
       const etag = response.headers.etag ?? undefined;
       const reportingId = response.headers[PLANA_REPORTING_HEADER];
@@ -153,6 +168,35 @@ export const makeLive = (options: {
       Effect.sync(() => {
         orgCache.delete(userId);
       }),
+    ),
+    canInspect: Effect.fn("RelayPolicyProxy.canInspect")(
+      function* (userId: string) {
+        const response = yield* executePolicyGet(
+          options.policyClient,
+          new URL(
+            `/v1/internal/users/${encodeURIComponent(userId)}/inspection`,
+            options.policyBaseUrl,
+          ).href,
+          Redacted.value(options.policySigningKey),
+          "inspection lookup failed",
+        );
+        if (response.status !== 200) {
+          return yield* new RelayPolicyProxyError({
+            reason: `inspection lookup returned HTTP ${response.status}`,
+          });
+        }
+        const decoded = decodeInspection(yield* response.text);
+        return Exit.isSuccess(decoded) && decoded.value.inspect;
+      },
+      Effect.timeout(INSPECTION_LOOKUP_TIMEOUT),
+      Effect.catch((error) =>
+        Effect.logWarning("Inspection policy unavailable", { error: error.message }).pipe(
+          Effect.as(false),
+        ),
+      ),
+      Effect.catchDefect((defect) =>
+        Effect.logWarning("Inspection policy unavailable", { defect }).pipe(Effect.as(false)),
+      ),
     ),
   });
 };

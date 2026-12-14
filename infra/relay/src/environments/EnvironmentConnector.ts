@@ -28,6 +28,7 @@ import {
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import { stableStringify } from "@t3tools/shared/relaySigning";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -45,6 +46,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
 import * as SandboxWake from "./SandboxWake.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
@@ -373,6 +375,7 @@ const make = Effect.gen(function* () {
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const sandboxWake = yield* SandboxWake.SandboxWake;
+  const policy = yield* RelayPolicyProxy.RelayPolicyProxy;
   const settings = yield* RelayConfiguration.RelayConfiguration;
   const httpClient = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
@@ -601,6 +604,9 @@ const make = Effect.gen(function* () {
         environmentId: link.environmentId,
         httpBaseUrl: endpoint.httpBaseUrl,
       });
+      const inspect =
+        link.environmentId === sandboxEnvironmentIdForUser(input.userId) &&
+        (yield* policy.canInspect(input.userId));
       const now = yield* DateTime.now;
       const expiresAt = DateTime.add(now, { minutes: 2 });
       const nonce = yield* random.uuidV4().pipe(
@@ -635,6 +641,7 @@ const make = Effect.gen(function* () {
         ...(input.deviceId ? { deviceId: input.deviceId } : {}),
         nonce,
         scope: ["environment:connect"],
+        ...(inspect ? { inspect } : {}),
       } satisfies RelayCloudMintCredentialProofPayload;
       const proof = yield* mint
         .sign({

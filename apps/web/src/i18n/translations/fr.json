@@ -9349,6 +9349,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Aperçu de la vue client",
+  "491523e0a5acb2f8": "Développeur",
+  "99afca88f813c94a": "Masquez les entrées et sorties des outils, les durées, les erreurs et les résumés du raisonnement dans vos discussions. Les discussions partagées utilisent toujours la vue client.",
   "cc6da158de92bd5f": [
     "Fichiers importés : ",
     ["added"],
@@ -19664,6 +19667,9 @@
   "8467ff4782eb3d00": "Panneau latéral",
   "2843b5e02c1d158e": "Vue principale",
   "67ade6d93560c517": "Lecteur d’écran",
+  "26a14c6453cfe33a": "Afficher un aperçu en direct en mode Zen",
+  "3067a7f662043222": "Affiche un aperçu pendant que l’agent travaille. Désactivez cette option pour regrouper l’activité sur une ligne que vous pouvez déplier pour voir les détails.",
+  "4ca8dcf78a6d65b9": "Rétablir le réglage par défaut de l’aperçu en direct en mode Zen",
   "f81a46ae2bdf1781": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
   "d9507e2ba61f5d8a": "Réinitialiser les appels d’outils dans la discussion à la valeur par défaut",
   "c805c04e419a7bda": "Ce que le lecteur d’écran annonce du fil ouvert : le début d’un tour, quand il a besoin de vous, et sa fin. Statut et messages ajoute ce que l’agent écrit avant son dernier message. Tout ajoute chaque étape.",

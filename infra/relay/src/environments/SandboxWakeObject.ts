@@ -22,6 +22,7 @@ export class SandboxWakeObject extends Cloudflare.DurableObject<
       orgId: string,
       linkGrant: string,
     ) => Call<SandboxWake.SandboxUnlinkedEnsureResult>;
+    readonly changeMembership: (change: SandboxWake.MembershipChange) => Call<boolean>;
     readonly getSelectedOrgId: () => Call<string | null>;
     readonly setSelectedOrgId: (orgId: string) => Call<void>;
     readonly clear: () => Call<void>;
@@ -51,23 +52,30 @@ export const layer = SandboxWakeObject.make(
             }),
           ensureUnlinked: () =>
             Effect.succeed<SandboxWake.SandboxUnlinkedEnsureResult>({ status: "unavailable" }),
+          changeMembership: () => Effect.succeed(false),
           getSelectedOrgId,
           setSelectedOrgId,
           clear: () => state.storage.deleteAll(),
         };
       }
       const client = binding.value;
+      const access = SandboxWake.makeSandboxAccess({
+        read: state.storage.get<SandboxWake.MembershipChange>("membership"),
+        write: (change) => state.storage.put("membership", change),
+      });
       const stepFailed = (step: "run" | "restart") => (cause: unknown) =>
         new SandboxWake.SandboxWakeStepFailed({ step, cause });
       const waker = SandboxWake.makeSandboxWaker<Alchemy.RuntimeContext>({
         run: (userId) =>
-          client
-            .ensureSandbox({ userId, linked: true })
+          access
+            .whenActive(client.ensureSandbox({ userId, linked: true }))
             .pipe(Effect.asVoid, Effect.mapError(stepFailed("run"))),
         ensureUnlinked: (userId, orgId, linkGrant) =>
-          client.ensureSandbox({ userId, orgId, linked: false, linkGrant }),
+          access.whenActive(client.ensureSandbox({ userId, orgId, linked: false, linkGrant })),
         restart: (userId) =>
-          client.restartSandbox({ userId }).pipe(Effect.mapError(stepFailed("restart"))),
+          access
+            .whenActive(client.restartSandbox({ userId }))
+            .pipe(Effect.mapError(stepFailed("restart"))),
         serverAnswers: (target) =>
           SandboxWake.serverAnswers(target).pipe(Effect.provide(FetchHttpClient.layer)),
         probeBootPhase: (userId) => client.probeBootPhase(userId),
@@ -83,6 +91,11 @@ export const layer = SandboxWakeObject.make(
         background: (effect) => state.waitUntil(effect),
       });
       return {
+        changeMembership: (change: SandboxWake.MembershipChange) =>
+          access.changeMembership(
+            change,
+            waker.clear().pipe(Effect.andThen(client.stopSandbox({ userId: change.userId }))),
+          ),
         awaitReady: (target: SandboxWake.SandboxWakeTarget, waitMs: number) =>
           waker.awaitReady(target, Duration.millis(waitMs)).pipe(
             Effect.withSpan("relay.sandbox_wake.await_ready", {

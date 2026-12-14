@@ -68,6 +68,7 @@ const layerWakeBinding = Layer.effect(
         retainIdleTunnel: (t) => call((c) => c.retainIdleTunnel(t)),
         ensureSandbox: (r) => call((c) => c.ensureSandbox(r)),
         restartSandbox: (r) => call((c) => c.restartSandbox(r)),
+        stopSandbox: (r) => call((c) => c.stopSandbox(r)),
         deleteSandbox: (r) => call((c) => c.deleteSandbox(r)),
         keepSandboxAwake: (r) => call((c) => c.keepSandboxAwake(r)),
         probeBootPhase: (r) => call((c) => c.probeBootPhase?.(r) ?? Effect.succeed(null)),
@@ -199,6 +200,14 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
         }
         return result;
       }),
+      changeMembership: Effect.fn("SandboxWake.changeMembership")((change) =>
+        callObj(
+          change.userId,
+          (o) => o.changeMembership(change),
+          "Sandbox membership update failed",
+          false,
+        ),
+      ),
       setSelectedOrgId: Effect.fn("SandboxWake.setSelectedOrgId")((userId, orgId) =>
         callObj(
           userId,

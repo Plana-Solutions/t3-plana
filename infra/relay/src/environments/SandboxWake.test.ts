@@ -9,6 +9,7 @@ import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import { SandboxEnsureError } from "./EnvironmentWakeClient.ts";
 import * as SandboxWake from "./SandboxWake.ts";
 
 const TARGET: SandboxWake.SandboxWakeTarget = {
@@ -73,6 +74,35 @@ const makeSandbox = (options: {
     clear: waker.clear,
   };
 };
+
+it.effect(
+  "blocks delayed wakes across stop failure and eviction until a newer same-company invitation",
+  () =>
+    Effect.gen(function* () {
+      let saved: SandboxWake.MembershipChange | undefined;
+      const load = () =>
+        SandboxWake.makeSandboxAccess({
+          read: Effect.sync(() => saved),
+          write: (change) =>
+            Effect.sync(() => {
+              saved = change;
+            }),
+        });
+      const removed = { userId: TARGET.userId, orgId: "acme", signedAt: 20, removed: true };
+      const stop = Effect.fail(new SandboxEnsureError({ reason: "stop_failed" }));
+      expect(yield* load().changeMembership(removed, stop)).toBe(false);
+      const access = load();
+      expect(yield* Effect.isFailure(access.whenActive(Effect.die("unexpected wake")))).toBe(true);
+      expect(yield* access.changeMembership(removed, Effect.void)).toBe(true);
+      const invite = { ...removed, removed: false };
+      expect(yield* access.changeMembership(invite, stop)).toBe(false);
+      expect(
+        yield* access.changeMembership({ ...invite, orgId: "other", signedAt: 21 }, stop),
+      ).toBe(false);
+      expect(yield* access.changeMembership({ ...invite, signedAt: 21 }, stop)).toBe(true);
+      expect(yield* access.whenActive(Effect.succeed("ready"))).toBe("ready");
+    }),
+);
 
 describe("SandboxWake.makeSandboxWaker", () => {
   it.effect("concurrent calls for one account share one Daytona wake", () =>

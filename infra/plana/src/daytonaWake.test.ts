@@ -93,6 +93,10 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
         state.status = "running";
         return { id: "sbx_acme_1", status: "running" };
       }),
+    stopSandbox: () =>
+      Effect.sync(() => {
+        state.found = "stopped";
+      }),
     restartSandbox: () =>
       Effect.sync(() => {
         state.restarts += 1;
@@ -352,6 +356,21 @@ describe("daytonaWake", () => {
       }).pipe(Effect.provide(handlers), Effect.scoped);
     },
   );
+
+  it.effect("stops a removed member's sandbox without deleting it or its backup", () => {
+    const { state, handlers } = makeDaytona();
+    return Effect.gen(function* () {
+      const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+      state.foundSequence = [undefined, "running"];
+      const stopping = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
+      yield* TestClock.adjust(Duration.seconds(2));
+      yield* Fiber.join(stopping);
+      expect(state.found).toBe("stopped");
+      yield* rpc.stopSandbox({ userId: USER_ID });
+      expect(state.deleted).toEqual([]);
+      expect(state.backupDeleteCalls).toBe(0);
+    }).pipe(Effect.provide(handlers), Effect.scoped);
+  });
 
   it.effect(
     "wakes linked sandboxes with resumeSandbox when paused and startSandbox when stopped",

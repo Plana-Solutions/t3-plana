@@ -326,6 +326,10 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/web/src/components/settings/TypographySettings.browser.test.tsx` ("renders the interface
   font size half inert in policy edit mode while keeping family editable"),
   `infra/plana/src/auth/planaAuth.test.ts`.
+- **Member removal stops and unlinks the sandbox without deleting its backup.** Failed revocation
+  leaves removal retryable. Only a newer invitation from the same company can unblock wakes.
+  `infra/plana/src/auth/planaAuth.test.ts`, `infra/plana/src/daytonaWake.test.ts`,
+  `infra/relay/src/accounts/AccountDeletion.test.ts`, `infra/relay/src/environments/SandboxWake.test.ts`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
   folders. `node scripts/release-smoke.ts` from the repo root.

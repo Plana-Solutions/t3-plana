@@ -10,11 +10,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
-import type * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
+import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 
 export type SandboxReadiness =
   | { readonly status: "ready" }
@@ -34,6 +35,51 @@ export type SandboxUnlinkedEnsureResult =
   | SandboxEnsureResult
   | { readonly status: "failed"; readonly reason: EnvironmentWakeClient.SandboxEnsureErrorReason };
 
+export interface MembershipChange {
+  readonly userId: string;
+  readonly orgId: string;
+  readonly removed: boolean;
+  readonly signedAt: number;
+}
+
+// One lock per user's Durable Object orders removal after any in-flight Daytona mutation.
+export const makeSandboxAccess = <R>(storage: {
+  readonly read: Effect.Effect<MembershipChange | null | undefined, never, R>;
+  readonly write: (change: MembershipChange) => Effect.Effect<void, never, R>;
+}) => {
+  const exclusive = Semaphore.makeUnsafe(1).withPermits(1);
+  return {
+    whenActive: <A>(call: Effect.Effect<A, EnvironmentWakeClient.SandboxEnsureError>) =>
+      exclusive(
+        Effect.gen(function* () {
+          if ((yield* storage.read)?.removed) {
+            return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: "org_required" });
+          }
+          return yield* call;
+        }),
+      ),
+    changeMembership: (
+      change: MembershipChange,
+      stop: Effect.Effect<void, EnvironmentWakeClient.SandboxEnsureError, R>,
+    ) =>
+      exclusive(
+        Effect.gen(function* () {
+          const previous = yield* storage.read;
+          // A replayed invite cannot reopen a removed sandbox or transfer it to another company.
+          if (
+            previous &&
+            (previous.orgId !== change.orgId ||
+              previous.signedAt > change.signedAt ||
+              (previous.removed && !change.removed && previous.signedAt === change.signedAt))
+          )
+            return false;
+          yield* storage.write(change);
+          return change.removed ? yield* Effect.isSuccess(stop) : true;
+        }),
+      ),
+  };
+};
+
 export class SandboxWake extends Context.Service<
   SandboxWake,
   {
@@ -46,6 +92,7 @@ export class SandboxWake extends Context.Service<
       readonly orgId: string;
       readonly linkGrant: string;
     }) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError>;
+    readonly changeMembership: (change: MembershipChange) => Effect.Effect<boolean>;
     readonly setSelectedOrgId?: (userId: string, orgId: string) => Effect.Effect<void>;
     readonly clear: (userId: string) => Effect.Effect<void>;
   }
@@ -87,6 +134,9 @@ export const layerNoop = Layer.succeed(
     ),
     ensureUnlinked: Effect.fn("SandboxWake.ensureUnlinked")(() =>
       Effect.succeed<SandboxEnsureResult>({ status: "unavailable" }),
+    ),
+    changeMembership: Effect.fn("SandboxWake.changeMembership")(({ removed }) =>
+      Effect.succeed(!removed),
     ),
     setSelectedOrgId: Effect.fn("SandboxWake.setSelectedOrgId")(() => Effect.void),
     clear: Effect.fn("SandboxWake.clear")(() => Effect.void),

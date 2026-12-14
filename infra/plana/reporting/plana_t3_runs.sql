@@ -6,7 +6,8 @@ SELECT
     latest.2 AS project_key,
     latest.3 AS result,
     latest.4 AS elapsed_ms,
-    latest.5 AS usd
+    latest.5 AS usd,
+    latest.6 AS question_key
 FROM (
     SELECT
         toString(properties.reporting_id) AS reporting_id,
@@ -17,7 +18,8 @@ FROM (
             toString(properties.project_id),
             event,
             toFloat(properties.durationMs),
-            if(properties.cost_source = 'estimated', toFloat(properties.estimated_cost_usd), null)
+            if(properties.cost_source = 'estimated', toFloat(properties.estimated_cost_usd), null),
+            toString(properties.question_id)
         ), timestamp) AS latest
     FROM events
     WHERE properties.source = 'plana_t3'

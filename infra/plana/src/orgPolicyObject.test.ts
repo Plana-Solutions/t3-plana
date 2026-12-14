@@ -163,6 +163,11 @@ it.effect("activates only a newer runtime for the same company outside the edita
         yield* handler.activate(runtime, { ...grant, resource: grant.resource + "2" }),
       );
       assert.isNull(yield* handler.getRuntime());
+      db.prepare("INSERT INTO company_runtime (id, version, config) VALUES (1, ?, ?)").run(
+        runtime.version,
+        JSON.stringify(runtime),
+      );
+      assert.deepEqual(yield* handler.getRuntime(), { ...runtime, hasWorkspaceGrant: false });
       assert.isTrue(yield* handler.activate(runtime, grant));
       assert.isTrue(yield* handler.activate(runtime, grant));
       assert.isFalse(yield* handler.activate({ ...runtime, verifiedAt: 456 }, grant));
@@ -171,7 +176,10 @@ it.effect("activates only a newer runtime for the same company outside the edita
       assert.isFalse(yield* handler.activate({ ...runtime, stage: "prod", version: 3 }, grant));
       assert.isNull(yield* handler.getPolicy());
       assert.deepEqual(yield* handler.listAuditLog(10), []);
-      assert.deepEqual(yield* (yield* makeHandler).getRuntime(), runtime);
+      assert.deepEqual(yield* (yield* makeHandler).getRuntime(), {
+        ...runtime,
+        hasWorkspaceGrant: true,
+      });
       assert.isTrue(yield* handler.activate({ ...runtime, version: 3 }, grant));
       assert.isNull(yield* handler.workspaceAccess("south", runtime.stage));
       assert.isNull(yield* handler.workspaceAccess(runtime.orgId, "prod"));

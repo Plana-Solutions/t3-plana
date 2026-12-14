@@ -9,6 +9,8 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+export const workspacePath = "/v1/executor/mcp";
+
 const TOKEN_DOMAIN = "plana-policy-read-v1:";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

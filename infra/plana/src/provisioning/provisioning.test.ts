@@ -553,6 +553,7 @@ it.effect("only a current workspace member can forward MCP to the assigned compa
   Effect.gen(function* () {
     const key = Redacted.make("test-key");
     const who = { orgId: "north", userId: "alice" };
+    const traceparent = "00-abc123abc123abc123abc123abc123ab-1234567890abcdef-01";
     const now = yield* Clock.currentTimeMillis;
     const token = yield* workspaceToken(key, who, now);
     let member = true;
@@ -565,6 +566,7 @@ it.effect("only a current workspace member can forward MCP to the assigned compa
           req.headers.authorization ?? "",
           req.headers["mcp-session-id"] ?? "",
           req.headers.cookie ?? "",
+          req.headers.traceparent ?? "",
         );
         return HttpClientResponse.fromWeb(
           req,
@@ -589,6 +591,7 @@ it.effect("only a current workspace member can forward MCP to the assigned compa
                 authorization: "Bearer " + auth,
                 "mcp-session-id": "client",
                 cookie: "other",
+                traceparent,
               },
               body: "{}",
             }),
@@ -603,6 +606,6 @@ it.effect("only a current workspace member can forward MCP to the assigned compa
     assert.equal((yield* run(yield* workspaceToken(key, who, now - 1800000))).status, 403);
     member = false;
     assert.equal((yield* run(token)).status, 403);
-    assert.deepEqual(seen, [resource, "Bearer scoped", "client", ""]);
+    assert.deepEqual(seen, [resource, "Bearer scoped", "client", "", traceparent]);
   }),
 );

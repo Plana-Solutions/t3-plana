@@ -255,7 +255,10 @@ const makeHandler = Effect.gen(function* () {
         route.ended.pipe(Effect.as(undefined)),
       );
 
-    const token = yield* whileRouted(oauth.accessToken(upstream));
+    const workspace = McpGateway.workspaceBearer(upstream);
+    const token = yield* whileRouted(
+      workspace ? Effect.succeed(workspace) : oauth.accessToken(upstream),
+    );
     if (token === undefined) return revokedResponse;
     if (token.value === undefined) return yield* signInRequired;
     const access = yield* authorized;
@@ -263,7 +266,7 @@ const makeHandler = Effect.gen(function* () {
     const sent = yield* whileRouted(send(token.value, access.traceparent));
     if (sent === undefined) return revokedResponse;
     let response = sent.value;
-    if (response.status === 401) {
+    if (response.status === 401 && !workspace) {
       // The upstream may have revoked it early: refresh once, then ask for a new sign-in.
       const next = yield* whileRouted(oauth.accessToken(upstream, token.value));
       if (next === undefined) return revokedResponse;

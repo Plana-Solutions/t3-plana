@@ -29,7 +29,8 @@ import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import { companyFileBuckets } from "./projectFiles.ts";
 import * as Clock from "effect/Clock";
-import { workspaceMcp, workspaceToken, workspacePath } from "./provisioning/workspace.ts";
+import { workspacePath } from "@t3tools/shared/planaPolicyToken";
+import { workspaceMcp, workspaceToken } from "./provisioning/workspace.ts";
 import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { executorNextOrigin } from "./provisioning/model.ts";
@@ -438,7 +439,7 @@ export const layer = PolicyApi.make(
       if (legacy && !(yield* provisioning.legacyAvailable(legacy)))
         return yield* Effect.die("Duplicate Executor connection");
       const executor =
-        runtime && input.sandboxUser && Option.isSome(policySigningKey)
+        runtime?.hasWorkspaceGrant && input.sandboxUser && Option.isSome(policySigningKey)
           ? {
               url:
                 (isProd

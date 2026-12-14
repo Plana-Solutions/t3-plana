@@ -37,7 +37,7 @@ const decodePolicyJson = Schema.decodeUnknownEffect(PolicyJson);
 export class OrgPolicyObject extends Cloudflare.DurableObject<
   OrgPolicyObject,
   {
-    readonly getRuntime: () => Call<Runtime | null>;
+    readonly getRuntime: () => Call<(Runtime & { readonly hasWorkspaceGrant: boolean }) | null>;
     readonly workspaceAccess: (
       orgId: string,
       stage: string,
@@ -83,10 +83,11 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
   )`)
     .pipe(Effect.asVoid);
   const getRuntime = Effect.fn("OrgPolicyObject.getRuntime")(function* () {
-    const rows = yield* state.storage.sql
-      .exec<{ config: string }>("SELECT config FROM company_runtime WHERE id = 1")
-      .pipe(Effect.flatMap((cursor) => cursor.toArray()));
-    return rows[0] ? yield* decodeRuntime(rows[0].config) : null;
+    const [row] = yield* query<{ config: string; granted: number }>(
+      `SELECT r.config, g.id IS NOT NULL AS granted FROM company_runtime r
+       LEFT JOIN workspace_grant g ON g.id=r.id AND g.version=r.version WHERE r.id=1`,
+    );
+    return row ? { ...(yield* decodeRuntime(row.config)), hasWorkspaceGrant: !!row.granted } : null;
   }, Effect.orDie);
   yield* sql
     .exec(
@@ -141,8 +142,10 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
                 previous.version > runtime.version)
             )
               return false;
-            if (previous?.version === runtime.version)
-              return (yield* encodeRuntime(previous)) === encoded;
+            if (previous?.version === runtime.version) {
+              if ((yield* encodeRuntime(previous)) !== encoded) return false;
+              if (previous.hasWorkspaceGrant) return true;
+            }
             yield* state.storage.sql
               .exec(
                 "INSERT OR REPLACE INTO company_runtime (id, version, config) VALUES (1, ?, ?)",

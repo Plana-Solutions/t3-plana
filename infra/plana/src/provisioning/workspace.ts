@@ -56,7 +56,6 @@ export const renewGrant = Effect.fn("Workspace.renew")(function* (
   };
 });
 
-export const workspacePath = "/v1/executor/mcp";
 const epoch = (now: number) => Math.floor(now / 900_000);
 const workspaceKey = (key: Redacted.Redacted<string>, slot: number) =>
   Redacted.make("plana-workspace-mcp-v1:" + slot + ":" + Redacted.value(key));
@@ -97,6 +96,7 @@ export const workspaceMcp = Effect.fn("Workspace.mcp")(
       "last-event-id",
       "mcp-method",
       "mcp-name",
+      "traceparent",
     ]) {
       const value = request.headers[name];
       if (value) headers.set(name, value);
@@ -108,7 +108,10 @@ export const workspaceMcp = Effect.fn("Workspace.mcp")(
             contentType: request.headers["content-type"],
           })
         : upstream,
-    ).pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
+    ).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    );
     if (response.status >= 300 && response.status < 400) return denied;
     const out = new Headers({ "cache-control": "no-store" });
     for (const name of ["content-type", "mcp-session-id", "mcp-protocol-version", "retry-after"]) {

@@ -64,6 +64,11 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../components/ui/sidebar";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { useThreadActions } from "../hooks/useThreadActions";
+import { threadEnvironment } from "../state/threads";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { ThreadRenameInput } from "../components/sidebar/SidebarThreadRow";
 import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
@@ -276,20 +281,78 @@ function PageRow(props: {
   );
 }
 
+type Chat = Pick<ReturnType<typeof looseChats>[number], "id" | "title">;
+
+function useChatActions(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { deleteThread } = useThreadActions();
+  const update = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
+  if (!canOperate) return null;
+  return {
+    async rename(chat: Chat, value: string) {
+      const title = value.trim();
+      if (!title) {
+        toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
+        return;
+      }
+      if (title === chat.title) return;
+      const result = await update({ environmentId, input: { threadId: chat.id, title } });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        toastManager.add({ type: "error", title: gt`Failed to rename thread` });
+      }
+    },
+    async remove(chat: Chat) {
+      const confirmed = await requestConfirmDialog(
+        [
+          gt`Delete thread "${{ title: chat.title }}"?`,
+          gt`This permanently clears conversation history for this thread.`,
+        ].join("\n\n"),
+        { variant: "destructive" },
+      );
+      if (!confirmed) return;
+      const result = await deleteThread(scopeThreadRef(environmentId, chat.id));
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        toastManager.add({ type: "error", title: gt`Failed to delete thread` });
+      }
+    },
+  };
+}
+
 function ChatRow(props: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ReturnType<typeof looseChats>[number]["id"];
-  readonly title: string;
+  readonly chat: Chat;
+  readonly actions: ReturnType<typeof useChatActions>;
   readonly onNavigate: () => void;
 }) {
+  const { chat, actions } = props;
+  const gt = useGT();
+  const [editing, setEditing] = useState<string | null>(null);
+  if (editing !== null && actions) {
+    return (
+      <SidebarMenuItem className="flex h-7 items-center">
+        <ThreadRenameInput
+          title={editing}
+          onTitleChange={setEditing}
+          onCancel={() => setEditing(null)}
+          onCommit={() => {
+            setEditing(null);
+            void actions.rename(chat, editing);
+          }}
+        />
+      </SidebarMenuItem>
+    );
+  }
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem className="flex items-center">
       <SidebarMenuButton
         size="sm"
         render={
           <Link
             to="/$environmentId/$threadId"
-            params={{ environmentId: props.environmentId, threadId: props.threadId }}
+            params={{ environmentId: props.environmentId, threadId: chat.id }}
             activeOptions={{ exact: true, includeSearch: false }}
             activeProps={{ "data-active": true }}
             onClick={props.onNavigate}
@@ -297,8 +360,26 @@ function ChatRow(props: {
         }
       >
         <MessageSquareIcon className="size-4" />
-        <span className="min-w-0 flex-1 truncate">{props.title}</span>
+        <span className="min-w-0 flex-1 truncate">{chat.title}</span>
       </SidebarMenuButton>
+      {actions && (
+        <div className="shrink-0 pointer-fine:opacity-0 group-hover/menu-item:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100">
+          <Menu>
+            <MenuTrigger
+              render={<Button size="icon-xs" variant="ghost" />}
+              aria-label={gt`Thread actions for ${{ title: chat.title }}`}
+            >
+              <EllipsisIcon className="size-4" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={() => setEditing(chat.title)}>{gt`Rename`}</MenuItem>
+              <MenuItem variant="destructive" onClick={() => void actions.remove(chat)}>{gt({
+                context: "verb, delete the thread",
+              })`Delete`}</MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+      )}
     </SidebarMenuItem>
   );
 }
@@ -816,6 +897,7 @@ function LooseChats(props: {
   const [requested, setRequested] = useState<number | null>(null);
   const chatLimit = requested ?? LOOSE_CHAT_LIMIT;
   const shells = useQuietThreadShells();
+  const chatActions = useChatActions(environmentId);
   const chats = looseChats(shells, environmentId, appId);
   const shelf = useOlderSettledShelf({
     scopes: [{ environmentId, projectIds: null }],
@@ -837,8 +919,8 @@ function LooseChats(props: {
           <ChatRow
             key={chat.id}
             environmentId={environmentId}
-            threadId={chat.id}
-            title={chat.title}
+            chat={chat}
+            actions={chatActions}
             onNavigate={props.onNavigate}
           />
         ))}
@@ -1108,6 +1190,7 @@ function ProjectView(props: {
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
+  const chatActions = useChatActions(environmentId);
   const chats =
     key === null
       ? []
@@ -1280,8 +1363,8 @@ function ProjectView(props: {
             <ChatRow
               key={chat.id}
               environmentId={environmentId}
-              threadId={chat.id}
-              title={chat.title}
+              chat={chat}
+              actions={chatActions}
               onNavigate={props.onNavigate}
             />
           ))}

@@ -324,6 +324,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await using screen = await render(
       <AppAtomRegistryProvider>
         <SidebarProvider>
+          <ConfirmDialogHost />
           <div className="w-72 bg-sidebar text-sidebar-foreground">
             <PlanaProjectSidebar target={target} onNavigate={onNavigate} />
             <ProjectPageFilePanel environmentId={environmentId} appId={APP_ID} />
@@ -376,6 +377,17 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByText("Geoteknik för Gustavshem 6").elements()).toHaveLength(0);
     expect(screen.getByText("plana-hidden-t3-project").elements()).toHaveLength(0);
 
+    const menu = screen.getByRole("button", { name: "Trådåtgärder för Snabbfråga om taxering" });
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Byt namn" }).click();
+    const title = screen.getByRole("textbox", { name: "Trådtitel" });
+    await expect.element(title).toHaveFocus();
+    await title.fill("Changed");
+    await userEvent.keyboard("{Escape}");
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Ta bort" }).click();
+    await expect.element(page.getByRole("alertdialog", { name: /om taxering/ })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
     const looseChat = screen.getByRole("link", { name: "Snabbfråga om taxering" });
     const threadId = ThreadId.make("chat-loose");
     await screen.router!.navigate({

@@ -347,6 +347,16 @@ const implementation = Workflows.layer(
             !row.executor
           )
             return false;
+          // A rejected callback also sets the consent block, but has no pending URL.
+          if (row.blocked !== null) {
+            const claimed = yield* db
+              .prepare(
+                "UPDATE plana_provisioning SET blocked=NULL, consent_url=NULL WHERE org_id=? AND generation=? AND step='verify' AND blocked='consent' AND consent_url IS NOT NULL",
+              )
+              .bind(orgId, generation)
+              .run();
+            if (claimed.meta.changes !== 1) return false;
+          }
           const verified = yield* provideOutboundHttp(
             completeVerification({ orgId, storage: row.storage }, challenge, callbackUrl),
           ).pipe(
@@ -438,6 +448,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
             !current ||
             current.step !== "verify" ||
             current.blocked !== "consent" ||
+            !current.consentUrl ||
             !current.execution ||
             !consentCallback ||
             !isValidConsentCallback(consentCallback)
@@ -445,12 +456,6 @@ export const make = Effect.fn("Provisioning.make")(function* (
             return null;
           }
           yield* client.get(current.execution).signal(consentSubmitted, consentCallback.trim());
-          yield* db
-            .prepare(
-              "UPDATE plana_provisioning SET blocked=NULL, consent_url=NULL WHERE org_id=? AND generation=? AND step='verify' AND blocked='consent'",
-            )
-            .bind(orgId, current.generation)
-            .run();
         } else if (action === "start" && !current) {
           yield* db
             .prepare("INSERT OR IGNORE INTO plana_provisioning(org_id) VALUES (?)")

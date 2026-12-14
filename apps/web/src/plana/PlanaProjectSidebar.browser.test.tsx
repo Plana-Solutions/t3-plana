@@ -520,9 +520,16 @@ describe("PlanaProjectSidebar in Chromium", () => {
     style.textContent = appCss;
     document.head.append(style);
     stack.defer(() => style.remove());
-    const project = Atom.make<ProjectCase>({ ...cases[0]!, supportsProjectDeletion: true }).pipe(
-      Atom.keepAlive,
-    );
+    const states = [
+      cases[0]!.state,
+      { name: "Avbruten", category: "closed", closeReason: "canceled" },
+      { ...closedCase.state, closeReason: "completed" },
+    ];
+    const project = Atom.make<ProjectCase>({
+      ...cases[0]!,
+      states,
+      supportsProjectDeletion: true,
+    }).pipe(Atom.keepAlive);
     const detail = Atom.map(project, (item) => AsyncResult.success<unknown>(item));
     const list = Atom.family((state: string) =>
       Atom.map(project, (item) =>
@@ -551,10 +558,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
           if (mutation.action === "setState") {
             return {
               ...item,
-              state: {
-                name: mutation.state,
-                category: mutation.state === "Open" ? "open" : "closed",
-              },
+              state: states.find((state) => state.name === mutation.state)!,
             };
           }
           return { ...item, deletedAt: mutation.action === "delete" ? "2026-12-10" : null };
@@ -579,10 +583,10 @@ describe("PlanaProjectSidebar in Chromium", () => {
     const title = screen.getByText(cases[0]!.title, { exact: true });
     await userEvent.click(title);
     await choose("Close project");
-    await expect.element(screen.getByText("Done", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Avslutad", { exact: true })).toBeVisible();
     await expect.element(button("New chat")).toBeEnabled();
     await choose("Reopen project");
-    await expect.element(screen.getByText("Open", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Öppen", { exact: true })).toBeVisible();
     await choose("Delete project");
     const dialog = page.getByRole("alertdialog");
     await expect.element(dialog).toBeVisible();
@@ -617,8 +621,8 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await userEvent.click(button("Restore project"));
     await expect.element(button("New chat")).toBeEnabled();
     expect(change.mock.calls.map((call) => call[4])).toEqual([
-      { action: "setState", state: "Done" },
-      { action: "setState", state: "Open" },
+      { action: "setState", state: "Avslutad" },
+      { action: "setState", state: "Öppen" },
       { action: "delete" },
       { action: "restore" },
     ]);

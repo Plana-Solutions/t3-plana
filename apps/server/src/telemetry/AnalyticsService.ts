@@ -25,6 +25,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
 import * as EventSink from "./EventSink.ts";
+import type { UsageService } from "../usage/UsageService.ts";
 import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
 type PendingEvent =
@@ -118,6 +119,12 @@ const wslDistroFamily = (distroName: string): string | undefined => {
   return WSL_DISTRO_FAMILIES.find(([prefix]) => name.startsWith(prefix))?.[1] ?? "other";
 };
 
+// Importing the usage readers here would load the provider registry while its drivers initialize.
+export class ModelRates extends Context.Service<
+  ModelRates,
+  Pick<UsageService["Service"], "prepareRates" | "cachedRates">
+>()("t3/telemetry/AnalyticsService/ModelRates") {}
+
 export class AnalyticsService extends Context.Service<
   AnalyticsService,
   {
@@ -125,9 +132,13 @@ export class AnalyticsService extends Context.Service<
     readonly record: (
       event: string,
       properties?: Readonly<Record<string, unknown>>,
-      options?: { readonly anonymous?: boolean },
+      options?: {
+        readonly anonymous?: boolean;
+        readonly plana?: PlanaAnalytics.Attribution | undefined;
+      },
     ) => Effect.Effect<boolean>;
 
+    readonly planaBinding?: string | null;
     readonly flush: Effect.Effect<void>;
 
     /**
@@ -192,6 +203,7 @@ export const make = Effect.gen(function* () {
   });
   const httpClient = yield* HttpClient.HttpClient;
   const sink = yield* EventSink.EventSink;
+  const usage = yield* ModelRates;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const { distinctId, installId } = yield* getTelemetryIdentity;
   const crypto = yield* SecureRandom.SecureRandom;
@@ -384,8 +396,15 @@ export const make = Effect.gen(function* () {
       if (hosted) {
         const context = policy.analytics;
         if (!context || options?.anonymous) return false;
-        const projected = PlanaAnalytics.projectEvent(event, properties);
+        const projected = PlanaAnalytics.projectEvent(
+          context,
+          event,
+          properties,
+          options?.plana,
+          yield* usage.cachedRates,
+        );
         if (!projected) return false;
+        if (projected.event === "chat_message_sent") yield* usage.prepareRates;
         pending = { ...projected, plana: context };
       } else {
         if (event.startsWith("plana.")) return false;
@@ -442,7 +461,15 @@ export const make = Effect.gen(function* () {
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
   );
 
-  return AnalyticsService.of({ record, flush, recordOwners });
+  return AnalyticsService.of({
+    record,
+    flush,
+    recordOwners,
+    get planaBinding() {
+      const current = hosted && policy.analytics;
+      return current ? PlanaAnalytics.binding(current) : null;
+    },
+  });
 });
 
 export const layer = Layer.effect(AnalyticsService, make);

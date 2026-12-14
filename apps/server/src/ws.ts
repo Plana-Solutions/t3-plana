@@ -2039,7 +2039,11 @@ export const layerWsRpc = (
         return Effect.all(
           [
             command.type === "message.dispatch"
-              ? analytics.record("client.turn.requested", originProps)
+              ? analytics.record("client.turn.requested", originProps, {
+                  plana: {
+                    question: { threadId: command.threadId, messageId: command.messageId },
+                  },
+                })
               : Effect.void,
             usage === undefined
               ? Effect.void
@@ -3017,23 +3021,36 @@ export const layerWsRpc = (
                 )
                 .pipe(
                   // A resumed launch is a retry of one already counted.
-                  Effect.tap((result) =>
-                    result.resumed
-                      ? Effect.void
-                      : analytics
-                          .record("client.thread.started", {
-                            ...originProps,
-                            workspaceStrategy: input.workspaceStrategy.type,
-                          })
-                          .pipe(
-                            Effect.andThen(
-                              input.initialMessage === undefined
-                                ? Effect.void
-                                : analytics.record("client.turn.requested", originProps),
-                            ),
-                            Effect.ignore,
-                          ),
-                  ),
+                  Effect.tap((result) => {
+                    if (result.resumed) return Effect.void;
+                    const project = PlanaAnalytics.linkedProject(result.projection.thread.issues);
+                    const message = input.initialMessage;
+                    return analytics
+                      .record(
+                        "client.thread.started",
+                        {
+                          ...originProps,
+                          workspaceStrategy: input.workspaceStrategy.type,
+                        },
+                        { plana: { project } },
+                      )
+                      .pipe(
+                        Effect.andThen(
+                          message === undefined
+                            ? Effect.void
+                            : analytics.record("client.turn.requested", originProps, {
+                                plana: {
+                                  project,
+                                  question: PlanaAnalytics.initialQuestion(
+                                    result,
+                                    message.messageId,
+                                  ),
+                                },
+                              }),
+                        ),
+                        Effect.ignore,
+                      );
+                  }),
                   Effect.map((result) => ({
                     ...result,
                     projection: projectThreadProjectionForWire(result.projection),
@@ -3443,17 +3460,16 @@ export const layerWsRpc = (
             }),
           };
         }),
-        [WS_METHODS.mcpAppsCallTool]: (input) =>
-          mcpAppRequests
+        [WS_METHODS.mcpAppsCallTool]: (input) => {
+          const binding = analytics.planaBinding ?? null;
+          return mcpAppRequests
             .callTool(input)
             .pipe(
               Effect.tap((result) =>
-                PlanaAnalytics.recordInteraction(
-                  analytics,
-                  PlanaAnalytics.toolCompleted(input, result),
-                ),
+                PlanaAnalytics.toolCompleted(analytics, input, result, binding),
               ),
-            ),
+            );
+        },
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
@@ -3468,14 +3484,12 @@ export const layerWsRpc = (
                   : Effect.void,
               ),
             ),
-        [WS_METHODS.mcpAppsOpenPage]: (input) =>
-          mcpAppPages
+        [WS_METHODS.mcpAppsOpenPage]: (input) => {
+          const binding = analytics.planaBinding ?? null;
+          return mcpAppPages
             .open(input)
-            .pipe(
-              Effect.tap((page) =>
-                PlanaAnalytics.recordInteraction(analytics, PlanaAnalytics.pageOpened(input, page)),
-              ),
-            ),
+            .pipe(Effect.tap((page) => PlanaAnalytics.pageOpened(analytics, input, page, binding)));
+        },
         [WS_METHODS.mcpAppsPagesChanged]: () => mcpAppPages.subscribeChanges,
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),

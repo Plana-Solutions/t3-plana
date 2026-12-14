@@ -59,6 +59,8 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
+import * as PlanaAnalytics from "../telemetry/PlanaAnalytics.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -240,6 +242,7 @@ export class IssueService extends Context.Service<
 >()("t3/issue/IssueService") {}
 
 const make = Effect.gen(function* () {
+  const analytics = yield* AnalyticsService;
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -725,8 +728,9 @@ const make = Effect.gen(function* () {
 
   const create: IssueService["Service"]["create"] = (input) =>
     requireWritable(input, "create").pipe(
-      Effect.flatMap((project) =>
-        project.api.create === undefined || !project.api.capabilities.create
+      Effect.flatMap((project) => {
+        const binding = analytics.planaBinding ?? null;
+        return project.api.create === undefined || !project.api.capabilities.create
           ? Effect.fail(unsupported("create", "filing issues"))
           : project.api
               .create({
@@ -738,8 +742,18 @@ const make = Effect.gen(function* () {
                 labels: input.labels,
                 assignees: input.assignees,
               })
-              .pipe(Effect.mapError(toIssueError("create"))),
-      ),
+              .pipe(
+                Effect.mapError(toIssueError("create")),
+                Effect.tap(({ key }) =>
+                  PlanaAnalytics.caseWritten(
+                    analytics,
+                    "case_created",
+                    { ...project, key },
+                    binding,
+                  ),
+                ),
+              );
+      }),
     );
 
   const comment: IssueService["Service"]["comment"] = (input) =>
@@ -809,6 +823,7 @@ const make = Effect.gen(function* () {
   const setState: IssueService["Service"]["setState"] = (input) =>
     requireWritable(input, "setState").pipe(
       Effect.flatMap((project) => {
+        const binding = analytics.planaBinding ?? null;
         if (project.api.setState === undefined)
           return Effect.fail(unsupported("setState", "changing an issue's state"));
         return project.api
@@ -821,6 +836,14 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.mapError(toIssueError("setState")),
+            Effect.tap(() =>
+              PlanaAnalytics.caseWritten(
+                analytics,
+                "case_state_set",
+                { ...project, key: input.key },
+                binding,
+              ),
+            ),
             Effect.ensuring(invalidateDetail(project, input.key)),
           );
       }),

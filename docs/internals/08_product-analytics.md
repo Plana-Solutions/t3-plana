@@ -18,6 +18,20 @@ The organization hash is an event property. A connection measures workspace auth
 including reconnections, and cannot measure failed sign-ins or identify individual guests.
 Anonymous feedback stays local. The install-based rules below apply to standard T3 ingestion.
 
+Hosted rows carry `schema_version`. Bump it when a field changes meaning. Join submissions to
+settled runs by `question_id` and count each `run_id` once. Steering can add messages to an
+existing run. Only the starting question owns its cost. Projects use the organization, Executor
+app, desk and case key. Omit the project on ambiguous links. Never join by proximity in time.
+A run that starts without a binding or settles under another membership is excluded.
+
+Cost is a main-agent USD estimate at the cached public model rates. Each observed root turn
+contributes once, including continuations. Cache reads and writes are part of input, and reasoning
+is part of output. Missing cache breakdowns use ordinary input rates. Unpriced runs carry no
+amount. Report pricing coverage alongside spend. Child work, negotiated rates and invoices
+are outside this measure. Count saved assessments by distinct `assessment_id` and use the highest
+confirmed revision for each outcome. [Executor receipts](../operations/07_plana-mcp-apps.md#6-assessment-receipts)
+are the only evidence of those outcomes.
+
 ## Identity
 
 - **`distinct_id` is the install id.** Both are the hash of a random id persisted in the state

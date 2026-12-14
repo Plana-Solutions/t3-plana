@@ -20,16 +20,46 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { type ManagedPolicyDocument, PLANA_ANALYTICS_HEADER } from "@t3tools/contracts";
+import {
+  EXECUTOR_HOST,
+  EXECUTOR_TRACKER,
+  type ManagedPolicyDocument,
+  PLANA_ANALYTICS_HEADER,
+} from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { createOverrideRateTable } from "../usage/usagePricing.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
-const analyticsLayer = AnalyticsService.layer.pipe(Layer.provide(EventSink.layerPostHog));
+const decodePlanaBatch = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    batch: Schema.Array(
+      Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) }),
+    ),
+  }),
+);
+
+const testRates = createOverrideRateTable({
+  "gpt-6-sol": {
+    inputCostPerMillionTokens: 2,
+    outputCostPerMillionTokens: 10,
+    cacheReadCostPerMillionTokens: 1,
+    cacheWriteCostPerMillionTokens: 3,
+  },
+});
+const analyticsLayer = AnalyticsService.layer.pipe(
+  Layer.provide([
+    EventSink.layerPostHog,
+    Layer.succeed(AnalyticsService.ModelRates, {
+      prepareRates: Effect.void,
+      cachedRates: Effect.succeed(testRates),
+    }),
+  ]),
+);
 
 interface RecordedBatchRequest {
   readonly path: string;
@@ -174,6 +204,68 @@ const sendFor = (
     return batches;
   });
 
+const testTurn = {
+  usageStatus: "complete",
+  usageScope: "main_agent",
+  hasSubagents: false,
+  models: ["gpt-6-sol"],
+  inputTokens: 100,
+  cachedInputTokens: 30,
+  cacheCreationTokens: 10,
+  outputTokens: 20,
+  reasoningTokens: 5,
+} as const;
+
+it("leaves incomplete, ambiguous or unknown spend unpriced and never sends arbitrary models", () => {
+  const context = { projectToken: "test", userId: "owner", organizationId: "org" };
+  for (const turn of [
+    undefined,
+    { ...testTurn, usageStatus: "partial" as const },
+    { ...testTurn, cachedInputTokens: 100 },
+    { ...testTurn, models: ["private-model"] },
+    { ...testTurn, models: ["gpt-6-sol", "private-model"] },
+    { ...testTurn, localCommand: true },
+  ]) {
+    const event = PlanaAnalytics.projectEvent(
+      context,
+      "provider.request.completed",
+      {
+        requestKind: "user",
+        terminalStatus: "failed",
+        usageStatus: "complete",
+        providerTurns: 1,
+        provider: "private-driver",
+        observedModel: "private-model",
+      },
+      { turns: [turn] },
+      testRates,
+    );
+    expect(event).toMatchObject({
+      event: "chat_reply_incomplete",
+      properties: { cost_source: "unpriced", provider: "unknown" },
+    });
+    expect(event?.properties).not.toHaveProperty("estimated_cost_usd");
+    assert.notInclude(JSON.stringify(event), "private");
+  }
+});
+
+it("scopes shared projects by organization, app, desk and case and skips ambiguous links", () => {
+  const link = { tracker: EXECUTOR_TRACKER, host: EXECUTOR_HOST, scope: "app/desk", key: "7" };
+  const other = { ...link, scope: "app/other" };
+  assert.isUndefined(PlanaAnalytics.linkedProject([link, other]));
+  const projectId = (organizationId: string, userId: string, issue = link) =>
+    PlanaAnalytics.projectEvent(
+      { projectToken: "test", organizationId, userId },
+      "client.thread.started",
+      undefined,
+      { project: PlanaAnalytics.linkedProject([issue]) },
+      testRates,
+    )?.properties.project_id;
+  assert.equal(projectId("one", "a"), projectId("one", "b"));
+  assert.notEqual(projectId("one", "a"), projectId("two", "a"));
+  assert.notEqual(projectId("one", "a"), projectId("one", "a", other));
+});
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
   it.effect("only sends approved Plana fields to EU under the current relay membership", () =>
     Effect.gen(function* () {
@@ -237,6 +329,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         header = JSON.stringify({ ...binding, organizationId: "3".repeat(64) });
         yield* policy.reload;
         assert.isTrue(yield* analytics.record("client.turn.requested"));
+        const stale = analytics.planaBinding ?? null;
         header = JSON.stringify(binding);
         yield* policy.reload;
         yield* Effect.all([ready, ready], { concurrency: "unbounded" });
@@ -244,12 +337,73 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.record("agent.feedback", { text: "private" }, { anonymous: true }),
         );
         assert.isFalse(yield* analytics.record("future.event", { text: "private" }));
+        const question = { threadId: "private thread", messageId: "private message" };
+        const item = { desk: "private desk", key: "private case" };
+        const project = { app: "private", ...item };
+        const receipt = {
+          ...item,
+          assessmentId: "private assessment",
+          revision: 1,
+          persisted: true,
+          sourceQuestion: question,
+        };
+        const call = (name: string, structuredContent: unknown, isError = false) =>
+          PlanaAnalytics.toolCompleted(
+            analytics,
+            { pageTool: "private.show_case", name: `private.${name}`, arguments: {} },
+            { content: [], structuredContent, isError },
+            analytics.planaBinding ?? null,
+          );
+        assert.isTrue(yield* call("cases.create", item));
         assert.isTrue(
-          yield* analytics.record("provider.request.completed", {
-            requestKind: "user",
-            terminalStatus: "completed",
-            durationMs: 123,
-            prompt: "private",
+          yield* analytics.record("client.turn.requested", {}, { plana: { question } }),
+        );
+        const request = {
+          requestKind: "user",
+          terminalStatus: "completed",
+          durationMs: 123,
+          provider: "codex",
+          observedModel: "gpt-6-sol",
+          usageStatus: "complete",
+          providerTurns: 1,
+          inputTokens: 100,
+          outputTokens: 20,
+          prompt: "private",
+          estimated_cost_usd: 1000,
+        };
+        const plana = { question, project, runId: "private run", turns: [testTurn] };
+        assert.isFalse(
+          yield* analytics.record("provider.request.completed", request, {
+            plana: { ...plana, binding: stale },
+          }),
+        );
+        assert.isTrue(yield* analytics.record("provider.request.completed", request, { plana }));
+        assert.isFalse(yield* call("assessments.save", receipt, true));
+        assert.isFalse(yield* call("assessments.save", { ...receipt, persisted: false }));
+        assert.isTrue(yield* call("assessments.save", receipt));
+        assert.isFalse(
+          yield* call("assessments.recordOutcome", { ...receipt, outcome: { active_minutes: 42 } }),
+        );
+        assert.isFalse(
+          yield* call("assessments.recordOutcome", {
+            ...receipt,
+            confirmed: true,
+            outcome: { notes: "private" },
+          }),
+        );
+        assert.isFalse(
+          yield* call("assessments.recordOutcome", {
+            ...receipt,
+            confirmed: true,
+            outcome: { tenant_notified_on: "2026-02-31" },
+          }),
+        );
+        assert.isTrue(
+          yield* call("assessments.recordOutcome", {
+            ...receipt,
+            revision: 2,
+            confirmed: true,
+            outcome: { active_minutes: 42, tenant_notified_on: "2026-03-01", notes: "private" },
           }),
         );
         yield* analytics.flush;
@@ -259,17 +413,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       }).pipe(Effect.provide(runtime));
       assert.equal(sent.length, 1);
       assert.equal(sent[0]?.url, "https://eu.i.posthog.com/batch/");
+      const body = yield* decodePlanaBatch(sent[0]?.body);
+      const projectId = body.batch[1]?.properties.project_id;
+      const questionId = body.batch[2]?.properties.question_id;
+      const assessmentId = body.batch[4]?.properties.assessment_id;
+      for (const value of [projectId, questionId, assessmentId, body.batch[3]?.properties.run_id]) {
+        expect(value).toMatch(/^[a-f0-9]{64}$/u);
+      }
+      for (const event of body.batch) expect(event.properties.schema_version).toBe(1);
       expect(sent[0]?.body).toMatchObject({
         api_key: projectToken,
         batch: [
           { event: "workspace_ready", distinct_id: userId },
+          { event: "case_created" },
+          { event: "chat_message_sent" },
           {
             event: "chat_reply_completed",
             distinct_id: userId,
             properties: {
               organization_id: organizationId,
               durationMs: 123,
+              provider: "codex",
+              model: "gpt-6-sol",
+              project_id: projectId,
+              question_id: questionId,
+              cost_scope: "main_agent",
+              cost_source: "estimated",
+              estimated_cost_usd: expect.closeTo(0.00038, 9),
               $process_person_profile: false,
+            },
+          },
+          {
+            event: "assessment_saved",
+            properties: {
+              project_id: projectId,
+              question_id: questionId,
+              assessment_id: assessmentId,
+            },
+          },
+          {
+            event: "assessment_outcome_recorded",
+            properties: {
+              assessment_id: assessmentId,
+              revision: 2,
+              active_minutes: 42,
+              tenant_notified_on: "2026-03-01",
             },
           },
         ],

@@ -1,20 +1,32 @@
-import type {
-  McpAppCallToolInput,
-  McpAppCallToolResult,
-  McpAppOpenPageInput,
-  McpAppPageOpened,
+import {
+  EXECUTOR_HOST,
+  EXECUTOR_TRACKER,
+  parseExecutorDeskScope,
+  type McpAppCallToolInput,
+  type McpAppCallToolResult,
+  type McpAppOpenPageInput,
+  type McpAppPageOpened,
+  type PlanaAnalyticsContext,
+  type ThreadIssueKey,
+  type TurnTokenUsage,
 } from "@t3tools/contracts";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
+import { lookupRate, priceUsage, type RateTable } from "../usage/usagePricing.ts";
 import type { AnalyticsService } from "./AnalyticsService.ts";
+import { modelLabel } from "./ProviderDimensions.ts";
 
 const Interaction = Schema.Literals([
   "workspace_authenticated",
   "workspace_ready",
   "case_created",
   "case_opened",
+  "case_state_set",
   "file_link_issued",
   "files_opened",
   "app_opened",
@@ -22,11 +34,77 @@ const Interaction = Schema.Literals([
 type Interaction = typeof Interaction.Type;
 const isInteraction = Schema.is(Interaction);
 
+const Case = Schema.Struct({ desk: Schema.NonEmptyString, key: Schema.NonEmptyString });
+const isCase = Schema.is(Case);
+type Project = typeof Case.Type & { readonly app: string };
+
+export function linkedProject(issues: ReadonlyArray<ThreadIssueKey> = []): Project | undefined {
+  const cases = issues.filter(
+    (link) => link.tracker === EXECUTOR_TRACKER && link.host === EXECUTOR_HOST,
+  );
+  const link = cases.length === 1 ? cases[0] : undefined;
+  const scope = link && parseExecutorDeskScope(link.scope);
+  return scope ? { ...scope, key: link.key } : undefined;
+}
+
+// Only the projected pseudonyms enter the buffer. Project identity is shared across the org.
+export interface Attribution {
+  readonly binding?: string | null;
+  readonly project?: Project | undefined;
+  readonly question?: { readonly threadId: string; readonly messageId: string } | undefined;
+  readonly runId?: string;
+  readonly turns?: ReadonlyArray<TurnTokenUsage | undefined>;
+}
+
+export function initialQuestion(
+  result: {
+    readonly threadId: string;
+    readonly projection: { readonly runs: readonly { readonly userMessageId: string }[] };
+  },
+  supplied?: string,
+) {
+  const runs = result.projection.runs;
+  const messageId = supplied ?? (runs.length === 1 ? runs[0]?.userMessageId : undefined);
+  return messageId ? { threadId: result.threadId, messageId } : undefined;
+}
+
+export function binding(context: PlanaAnalyticsContext) {
+  return hashTelemetryId(
+    JSON.stringify([context.organizationId, context.userId, context.projectToken]),
+  );
+}
+
+function identifiers(context: PlanaAnalyticsContext, attribution?: Attribution) {
+  const { project, question, runId } = attribution ?? {};
+  const hash = (...parts: string[]) =>
+    hashTelemetryId(JSON.stringify([context.organizationId, ...parts]));
+  return {
+    ...(project && { project_id: hash("project", project.app, project.desk, project.key) }),
+    ...(question && {
+      question_id: hash("question", context.userId, question.threadId, question.messageId),
+    }),
+    ...(runId && { run_id: hash("run", context.userId, runId) }),
+  };
+}
+
+export function caseWritten(
+  analytics: AnalyticsService["Service"],
+  event: "case_created" | "case_state_set",
+  link: ThreadIssueKey,
+  started: string | null,
+) {
+  const project = linkedProject([link]);
+  return project
+    ? recordInteraction(analytics, event, { binding: started, project })
+    : Effect.succeed(false);
+}
+
 export function recordInteraction(
   analytics: AnalyticsService["Service"],
-  event: Interaction | undefined,
+  event: Interaction,
+  plana?: Attribution,
 ) {
-  return event === undefined ? Effect.succeed(false) : analytics.record(`plana.${event}`);
+  return analytics.record(`plana.${event}`, undefined, { plana });
 }
 
 // Catalog refreshes can race, and the first one can precede a valid relay policy.
@@ -40,73 +118,277 @@ export const makeWorkspaceReady = Effect.fn("PlanaAnalytics.makeWorkspaceReady")
 });
 
 export function pageOpened(
+  analytics: AnalyticsService["Service"],
   input: McpAppOpenPageInput,
   page: McpAppPageOpened,
-): Interaction | undefined {
-  if (page.toolCall.result.isError) return undefined;
-  if (input.pageTool.endsWith(".show_case")) return "case_opened";
-  if (input.pageTool.endsWith(".show_files")) return "files_opened";
-  return "app_opened";
+  started: string | null,
+) {
+  if (page.toolCall.result.isError) return Effect.succeed(false);
+  const app = input.pageTool.split(".")[0]!;
+  const args = page.toolCall.arguments;
+  if (input.pageTool === `${app}.show_case` && isCase(args)) {
+    return recordInteraction(analytics, "case_opened", {
+      binding: started,
+      project: { app, desk: args.desk, key: args.key },
+    });
+  }
+  return recordInteraction(
+    analytics,
+    input.pageTool.endsWith(".show_files") ? "files_opened" : "app_opened",
+    { binding: started },
+  );
 }
 
-export function toolCompleted(
+const State = Schema.Literals(["open", "closed"]);
+const isCaseState = Schema.is(
+  Schema.Struct({ ...Case.fields, state: Schema.Struct({ category: State }) }),
+);
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Day = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u),
+  Schema.makeFilter((day) => {
+    const date = DateTime.make(day);
+    return Option.isSome(date) && DateTime.formatIsoDateUtc(date.value) === day;
+  }),
+);
+const Outcome = Schema.Struct({
+  tenant_notified_on: Schema.optionalKey(Day),
+  active_minutes: Schema.optionalKey(Count),
+  new_use_explored: Schema.optionalKey(Schema.Boolean),
+  municipal_review: Schema.optionalKey(
+    Schema.Literals(["supplement_requested", "no_supplement_requested"]),
+  ),
+  vacant_since: Schema.optionalKey(Day),
+  lease_signed_on: Schema.optionalKey(Day),
+  rent_started_on: Schema.optionalKey(Day),
+});
+const Assessment = Schema.Struct({
+  ...Case.fields,
+  assessmentId: Schema.NonEmptyString,
+  revision: Schema.Int.check(Schema.isGreaterThan(0)),
+  persisted: Schema.Literal(true),
+  sourceQuestion: Schema.optionalKey(
+    Schema.Struct({
+      threadId: Schema.NonEmptyString,
+      messageId: Schema.NonEmptyString,
+    }),
+  ),
+});
+const decodeSave = Schema.decodeUnknownOption(Assessment);
+const decodeConfirmation = Schema.decodeUnknownOption(
+  Schema.Struct({
+    ...Assessment.fields,
+    confirmed: Schema.Literal(true),
+    outcome: Outcome,
+  }),
+);
+
+export const toolCompleted = Effect.fn("PlanaAnalytics.toolCompleted")(function (
+  analytics: AnalyticsService["Service"],
   input: McpAppCallToolInput,
   result: McpAppCallToolResult,
-): Interaction | undefined {
-  if (result.isError || !("pageTool" in input) || !("name" in input)) return undefined;
-  const app = input.pageTool.split(".")[0];
-  if (input.name === `${app}.cases.create`) return "case_created";
-  if (input.name === `${app}.files.presign`) return "file_link_issued";
-  return undefined;
-}
+  started: string | null,
+) {
+  if (result.isError || !("pageTool" in input) || !("name" in input)) return Effect.succeed(false);
+  const app = input.pageTool.split(".")[0]!;
+  const content = result.structuredContent;
+  const project = (item: typeof Case.Type) => ({ app, desk: item.desk, key: item.key });
+  if (input.name === `${app}.cases.create` && isCase(content)) {
+    return recordInteraction(analytics, "case_created", {
+      binding: started,
+      project: project(content),
+    });
+  }
+  if (input.name === `${app}.cases.setState` && isCaseState(content)) {
+    return analytics.record(
+      "plana.case_state_set",
+      { category: content.state.category },
+      { plana: { binding: started, project: project(content) } },
+    );
+  }
+  if (input.name === `${app}.files.presign`) {
+    const file = { desk: input.arguments.desk, key: input.arguments.caseKey };
+    return recordInteraction(analytics, "file_link_issued", {
+      binding: started,
+      project: isCase(file) ? project(file) : undefined,
+    });
+  }
+  if (
+    input.name === `${app}.assessments.save` ||
+    input.name === `${app}.assessments.recordOutcome`
+  ) {
+    if (!isCase(content)) return Effect.succeed(false);
+    const saved = input.name === `${app}.assessments.save`;
+    return analytics.record(
+      saved ? "plana.assessment_saved" : "plana.assessment_outcome_recorded",
+      content,
+      { plana: { binding: started, project: project(content) } },
+    );
+  }
+  return Effect.succeed(false);
+});
 
 const Request = Schema.Struct({
   requestKind: Schema.Literal("user"),
   terminalStatus: Schema.Literals(["completed", "failed", "cancelled", "interrupted"]),
-  durationMs: Schema.optionalKey(Schema.Finite),
-  inputTokens: Schema.optionalKey(Schema.Finite),
-  outputTokens: Schema.optionalKey(Schema.Finite),
+  durationMs: Schema.optionalKey(Count),
+  usageStatus: Schema.optionalKey(Schema.Literals(["complete", "partial", "unavailable"])),
+  childUsageStatus: Schema.optionalKey(
+    Schema.Literals(["none", "complete", "partial", "unavailable"]),
+  ),
+  providerTurns: Schema.optionalKey(Count),
+  inputTokens: Schema.optionalKey(Count),
+  cachedInputTokens: Schema.optionalKey(Count),
+  cacheCreationTokens: Schema.optionalKey(Count),
+  outputTokens: Schema.optionalKey(Count),
+  reasoningTokens: Schema.optionalKey(Count),
+  mixedModels: Schema.optionalKey(Schema.Boolean),
+  serviceTier: Schema.optionalKey(Schema.Literals(["standard", "fast", "ultrafast", "flex"])),
 });
-const isRequest = Schema.is(Request);
+const decodeRequest = Schema.decodeUnknownOption(Request);
+const isProvider = Schema.is(
+  Schema.Literals([
+    "codex",
+    "claudeAgent",
+    "cursor",
+    "grok",
+    "opencode",
+    "antigravity",
+    "kiro",
+    "pi",
+    "muse",
+    "fx",
+  ]),
+);
+const isState = Schema.is(State);
 
-export type PlanaEvent =
-  | {
-      readonly event: Interaction | "chat_started" | "chat_message_sent";
-      readonly properties?: never;
-    }
-  | {
-      readonly event: "chat_reply_completed" | "chat_reply_incomplete";
-      readonly properties: typeof Request.Type;
-    };
+// Price each main-agent turn once. A missing rate or an incomplete turn invalidates the estimate.
+function estimate(request: typeof Request.Type, turns: Attribution["turns"], rates: RateTable) {
+  if (
+    request.usageStatus !== "complete" ||
+    !turns?.length ||
+    turns.length !== request.providerTurns ||
+    request.serviceTier === "flex"
+  )
+    return undefined;
+  const speed = request.serviceTier ?? "standard";
+  let total = 0;
+  for (const turn of turns) {
+    if (
+      turn?.usageStatus !== "complete" ||
+      turn.localCommand ||
+      !turn.models?.length ||
+      new Set(turn.models).size !== 1
+    )
+      return undefined;
+    const model = turn.models[0]!;
+    if (speed !== "standard" && !lookupRate(rates, model)?.[speed]) return undefined;
+    const {
+      inputTokens,
+      outputTokens,
+      cachedInputTokens = 0,
+      cacheCreationTokens = 0,
+      reasoningTokens = 0,
+    } = turn;
+    const uncachedInputTokens = inputTokens - cachedInputTokens - cacheCreationTokens;
+    if (uncachedInputTokens < 0 || reasoningTokens > outputTokens) return undefined;
+    const priced = priceUsage(rates, {
+      model,
+      speed,
+      reportedCostUsd: null,
+      totals: {
+        uncachedInputTokens,
+        cachedInputTokens,
+        cacheCreationTokens,
+        outputTokens,
+        reasoningTokens,
+      },
+    });
+    if (priced.costSource !== "modelPriced") return undefined;
+    total += priced.costUsd;
+  }
+  return Number.isFinite(total) && total >= 0 ? total : undefined;
+}
 
-// Project fields explicitly. Upstream events can carry anonymous feedback, owner IDs or future fields.
+export type PlanaEvent = NonNullable<ReturnType<typeof projectEvent>>;
+
+// Decode with excess fields stripped. Raw attribution is never spread onto event properties.
 export function projectEvent(
+  context: PlanaAnalyticsContext,
   name: string,
-  properties?: Readonly<Record<string, unknown>>,
-): PlanaEvent | undefined {
+  properties: Readonly<Record<string, unknown>> | undefined,
+  attribution: Attribution | undefined,
+  rates: RateTable,
+) {
+  if (attribution?.binding !== undefined && attribution.binding !== binding(context))
+    return undefined;
+  const common = { schema_version: 1, ...identifiers(context, attribution) } as const;
   switch (name) {
     case "client.thread.started":
-      return { event: "chat_started" };
+      return { event: "chat_started", properties: common } as const;
     case "client.turn.requested":
-      return { event: "chat_message_sent" };
+      return { event: "chat_message_sent", properties: common } as const;
     case "provider.request.completed": {
-      if (!isRequest(properties)) return undefined;
-      const { requestKind, terminalStatus, durationMs, inputTokens, outputTokens } = properties;
+      const request = Option.getOrUndefined(decodeRequest(properties));
+      if (!request) return undefined;
+      const provider = isProvider(properties?.provider) ? properties.provider : "unknown";
+      const model =
+        typeof properties?.observedModel === "string"
+          ? modelLabel([], provider, properties.observedModel)
+          : undefined;
+      const cost = estimate(request, attribution?.turns, rates);
       return {
-        event: terminalStatus === "completed" ? "chat_reply_completed" : "chat_reply_incomplete",
+        event:
+          request.terminalStatus === "completed" ? "chat_reply_completed" : "chat_reply_incomplete",
         properties: {
-          requestKind,
-          terminalStatus,
-          ...(durationMs === undefined ? {} : { durationMs }),
-          ...(inputTokens === undefined ? {} : { inputTokens }),
-          ...(outputTokens === undefined ? {} : { outputTokens }),
+          ...common,
+          ...request,
+          provider,
+          ...(model && { model }),
+          cost_scope: "main_agent",
+          ...(cost === undefined
+            ? { cost_source: "unpriced" }
+            : { cost_source: "estimated", estimated_cost_usd: cost }),
         },
+      } as const;
+    }
+    case "plana.assessment_saved":
+    case "plana.assessment_outcome_recorded": {
+      const projectId = common.project_id;
+      const confirmed =
+        name === "plana.assessment_outcome_recorded"
+          ? Option.getOrUndefined(decodeConfirmation(properties))
+          : undefined;
+      const receipt =
+        name === "plana.assessment_saved"
+          ? Option.getOrUndefined(decodeSave(properties))
+          : confirmed;
+      if (!projectId || !receipt) return undefined;
+      const assessment_id = hashTelemetryId(
+        JSON.stringify(["assessment", projectId, receipt.assessmentId]),
+      );
+      const fields = {
+        ...common,
+        ...identifiers(context, { question: receipt.sourceQuestion }),
+        assessment_id,
+        revision: receipt.revision,
       };
+      if (!confirmed) return { event: "assessment_saved", properties: fields } as const;
+      if (Object.keys(confirmed.outcome).length === 0) return undefined;
+      return {
+        event: "assessment_outcome_recorded",
+        properties: { ...fields, ...confirmed.outcome },
+      } as const;
     }
     default: {
       if (!name.startsWith("plana.")) return undefined;
       const event = name.slice("plana.".length);
-      return isInteraction(event) ? { event } : undefined;
+      if (!isInteraction(event)) return undefined;
+      const state =
+        event === "case_state_set" && isState(properties?.category)
+          ? { category: properties.category }
+          : {};
+      return { event, properties: { ...common, ...state } } as const;
     }
   }
 }

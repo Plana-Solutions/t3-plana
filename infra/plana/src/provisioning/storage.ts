@@ -1,12 +1,16 @@
+import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
+import * as Retry from "@distilled.cloud/cloudflare/Retry";
+import * as accounts from "@distilled.cloud/cloudflare/accounts";
+import * as r2 from "@distilled.cloud/cloudflare/r2";
+import * as infisical from "@distilled.cloud/infisical";
+import { sha256 } from "alchemy/Util/sha256";
+import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
-import { projectId, Storage, type ProvisioningConfig, type Stage } from "./model.ts";
+import { projectId, Storage, StorageBlock, type ProvisioningConfig, type Stage } from "./model.ts";
 
 const READ_PERMISSION_NAME = "Workers R2 Storage Bucket Item Read";
 const WRITE_PERMISSION_NAME = "Workers R2 Storage Bucket Item Write";
@@ -18,44 +22,6 @@ const tokenName = (stage: Stage, id: string, role: "reader" | "parent") =>
 const bucketResource = (account: string, bucket: string) =>
   `com.cloudflare.edge.r2.bucket.${account}_eu_${bucket}`;
 const euEndpoint = (account: string) => `https://${account}.eu.r2.cloudflarestorage.com`;
-
-const TokenPage = Schema.Struct({
-  result_info: Schema.Struct({ total_pages: Schema.Int }),
-  result: Schema.Array(
-    Schema.Struct({
-      name: Schema.String,
-      id: Schema.String,
-      status: Schema.String,
-      policies: Schema.Array(
-        Schema.Struct({
-          effect: Schema.String,
-          resources: Schema.Record(Schema.String, Schema.Unknown),
-          permission_groups: Schema.Array(Schema.Struct({ name: Schema.String })),
-        }),
-      ),
-    }),
-  ),
-});
-
-const CreatedToken = Schema.Struct({
-  success: Schema.Literal(true),
-  result: Schema.Struct({
-    id: Schema.NonEmptyString,
-    value: Schema.NonEmptyString,
-  }),
-});
-
-const BucketResponse = Schema.Struct({
-  success: Schema.Literal(true),
-  result: Schema.Struct({
-    name: Schema.NonEmptyString,
-    jurisdiction: Schema.optional(Schema.NullOr(Schema.String)),
-  }),
-});
-
-const SecretEnvelope = Schema.Struct({
-  secret: Schema.Struct({ secretValue: Schema.NonEmptyString }),
-});
 
 const ReaderSecret = Schema.fromJsonString(
   Schema.Struct({
@@ -78,33 +44,28 @@ const ParentSecret = Schema.fromJsonString(
   }),
 );
 
-const parseTokenPage = HttpClientResponse.schemaBodyJson(TokenPage);
-const parseCreatedToken = HttpClientResponse.schemaBodyJson(CreatedToken);
-const parseBucket = HttpClientResponse.schemaBodyJson(BucketResponse);
-const parseSecretEnvelope = Schema.decodeUnknownEffect(SecretEnvelope);
 const decodeReaderSecret = Schema.decodeUnknownOption(ReaderSecret);
 const decodeParentSecret = Schema.decodeUnknownOption(ParentSecret);
 const encodeReaderSecret = Schema.encodeEffect(ReaderSecret);
 const encodeParentSecret = Schema.encodeEffect(ParentSecret);
 const decodeStorage = Schema.decodeUnknownEffect(Storage);
 
-const sha256Hex = (value: string) =>
-  Effect.promise(async () => {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
-      "",
-    );
-  });
-
 export type StorageConfig = Pick<
   ProvisioningConfig,
   "accountId" | "cloudflareToken" | "infisicalToken"
 >;
 
-const cfRequest = (
-  token: Redacted.Redacted<string>,
-  request: HttpClientRequest.HttpClientRequest,
-) => request.pipe(HttpClientRequest.bearerToken(Redacted.value(token)), HttpClient.execute);
+const storageFailure = (operation: typeof StorageBlock.Type) =>
+  Effect.catch((error: { readonly _tag: string }) =>
+    Effect.logError("Provisioning storage failed", {
+      operation,
+      error: error._tag,
+      code: "code" in error && typeof error.code === "number" ? error.code : undefined,
+    }).pipe(Effect.andThen(Effect.fail(operation))),
+  );
+
+const cloudflare = (config: Pick<StorageConfig, "cloudflareToken">) =>
+  Credentials.fromApiToken({ apiToken: config.cloudflareToken });
 
 const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
   token: Redacted.Redacted<string>,
@@ -113,80 +74,96 @@ const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
   name: string,
   create?: string,
 ) {
-  const params = { projectId, environment: stage, secretPath: path };
-  const url = `https://eu.infisical.com/api/v4/secrets/${name}`;
-  const request =
-    create === undefined
-      ? HttpClientRequest.get(url).pipe(
-          HttpClientRequest.setUrlParams({ ...params, expandSecretReferences: false }),
-        )
-      : HttpClientRequest.post(url).pipe(
-          HttpClientRequest.bodyJsonUnsafe({
-            ...params,
-            secretValue: create,
-            skipMultilineEncoding: true,
-          }),
-        );
-  const response = yield* request.pipe(
-    HttpClientRequest.bearerToken(Redacted.value(token)),
-    HttpClient.execute,
-  );
-  if (response.status === 404 && create === undefined) return null;
-  if (response.status !== 200 && response.status !== 201) {
-    return yield* Effect.fail("Secret unavailable");
+  const params = {
+    projectId,
+    environment: stage,
+    secretPath: path,
+    secretName: name,
+    type: "shared" as const,
+  };
+  const credentials = infisical.fromApiKey({
+    apiKey: token,
+    apiBaseUrl: "https://eu.infisical.com",
+  });
+  if (create !== undefined) {
+    const result = yield* infisical
+      .createSecretV4({
+        ...params,
+        secretValue: Redacted.make(create),
+        skipMultilineEncoding: true,
+      })
+      .pipe(
+        infisical.Retry.none,
+        Effect.provide(credentials),
+        storageFailure("Infisical secret creation"),
+      );
+    if ("approval" in result) return yield* Effect.fail("Secret approval pending");
+    return create;
   }
-  return (yield* parseSecretEnvelope(yield* response.json)).secret.secretValue;
+  const result = yield* infisical
+    .getSecretByNameV4({
+      ...params,
+      viewSecretValue: true,
+      expandSecretReferences: false,
+      includeImports: false,
+    })
+    .pipe(
+      Effect.catchTags({ NotFound: () => Effect.succeed(null) }),
+      infisical.Retry.none,
+      Effect.provide(credentials),
+      storageFailure("Infisical secret lookup"),
+    );
+  if (!result) return null;
+  if (result.secret.secretValueHidden) return yield* Effect.fail("Secret unavailable");
+  const value = result.secret.secretValue;
+  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
 });
 
 const ensureEuBucket = Effect.fn("Storage.ensureEuBucket")(function* (
   config: StorageConfig,
   bucketName: string,
 ) {
-  const base = `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/r2/buckets`;
-  const existing = yield* cfRequest(
-    config.cloudflareToken,
-    HttpClientRequest.get(`${base}/${bucketName}`).pipe(
-      HttpClientRequest.setHeader("cf-r2-jurisdiction", "eu"),
-    ),
-  );
-  if (existing.status === 200) {
-    const parsed = yield* parseBucket(existing);
-    if (parsed.result.name !== bucketName || parsed.result.jurisdiction !== "eu") {
-      return yield* Effect.fail("Bucket jurisdiction mismatch");
-    }
-    return bucketName;
-  }
-  if (existing.status !== 404) return yield* Effect.fail("Bucket lookup failed");
-  const created = yield* cfRequest(
-    config.cloudflareToken,
-    HttpClientRequest.post(base).pipe(
-      HttpClientRequest.setHeader("cf-r2-jurisdiction", "eu"),
-      HttpClientRequest.bodyJsonUnsafe({ name: bucketName }),
-    ),
-  );
-  if (created.status !== 200 && created.status !== 201) {
-    return yield* Effect.fail("Bucket creation failed");
-  }
-  const parsed = yield* parseBucket(created);
-  if (parsed.result.name !== bucketName || parsed.result.jurisdiction !== "eu") {
+  const request = { accountId: config.accountId, bucketName, jurisdiction: "eu" } as const;
+  const observed = yield* r2
+    .getBucket(request)
+    .pipe(
+      Effect.catchTags({ NoSuchBucket: () => Effect.succeed(null) }),
+      Retry.none,
+      Effect.provide(cloudflare(config)),
+      storageFailure("R2 bucket lookup"),
+    );
+  const bucket =
+    observed ??
+    (yield* r2
+      .createBucket({ accountId: config.accountId, name: bucketName, jurisdiction: "eu" })
+      .pipe(
+        Effect.catchTags({ BucketAlreadyExists: () => r2.getBucket(request) }),
+        Retry.none,
+        Effect.provide(cloudflare(config)),
+        storageFailure("R2 bucket creation"),
+      ));
+  if (bucket.name !== bucketName || bucket.jurisdiction !== "eu") {
     return yield* Effect.fail("Bucket jurisdiction mismatch");
   }
-  return bucketName;
 });
 
 const inventory = Effect.fn("Storage.inventory")(function* (
   config: Pick<StorageConfig, "accountId" | "cloudflareToken">,
 ) {
-  const tokens = new Map<string, (typeof TokenPage.Type)["result"][number]>();
-  for (let page = 1; ; page++) {
-    const data = yield* cfRequest(
-      config.cloudflareToken,
-      HttpClientRequest.get(
-        `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/tokens`,
-      ).pipe(HttpClientRequest.setUrlParams({ page, per_page: 1000 })),
-    ).pipe(Effect.flatMap(parseTokenPage));
-    for (const token of data.result) tokens.set(token.id, token);
-    if (page >= data.result_info.total_pages) break;
+  const tokens = new Map<string, accounts.TokensListResultItem>();
+  const pages = yield* accounts.listTokens
+    .pages({ accountId: config.accountId, perPage: 1000 })
+    .pipe(
+      Stream.runCollect,
+      Retry.none,
+      Effect.provide(cloudflare(config)),
+      storageFailure("Cloudflare token listing"),
+    );
+  for (const page of pages) {
+    for (const token of page.result) {
+      if (!token.id || !token.name) return yield* Effect.fail("Incomplete token inventory");
+      tokens.set(token.id, token);
+    }
   }
   return { account: config.accountId, tokens: [...tokens.values()] };
 });
@@ -198,19 +175,19 @@ export const verifyAccess = Effect.fn("Storage.verifyAccess")(function* (
   const { account, tokens } = yield* inventory(config);
   for (const role of ["reader", "parent"] as const) {
     const token = tokens.find((x) => x.id === storage[role]);
-    const policy = token?.policies[0];
+    const policy = token?.policies?.[0];
     const expected =
       role === "reader" ? [READ_PERMISSION_NAME] : [READ_PERMISSION_NAME, WRITE_PERMISSION_NAME];
     const resource = bucketResource(account, storage.bucket);
     if (
       storage.account !== account ||
       token?.status !== "active" ||
-      token.policies.length !== 1 ||
+      token.policies?.length !== 1 ||
       policy?.effect !== "allow" ||
       Object.keys(policy.resources).length !== 1 ||
       policy.resources[resource] !== "*" ||
-      policy.permission_groups.length !== expected.length ||
-      !expected.every((name) => policy.permission_groups.some((group) => group.name === name))
+      policy.permissionGroups.length !== expected.length ||
+      !expected.every((name) => policy.permissionGroups.some((group) => group.name === name))
     ) {
       return yield* Effect.fail("Token policy mismatch");
     }
@@ -250,10 +227,9 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
   const id = yield* companyFileId(input.orgId);
   const bucket = `plana-files-${input.stage}-${id}`;
   const secret = `R2_${id.toUpperCase()}`;
-  yield* ensureEuBucket(config, bucket);
   const { tokens } = yield* inventory(config);
 
-  const ensureRole = Effect.fn("Storage.ensureRole")(function* (role: "reader" | "parent") {
+  const planRole = Effect.fn("Storage.planRole")(function* (role: "reader" | "parent") {
     const name = tokenName(input.stage, id, role);
     const path = role === "reader" ? "/executor-files" : "/plana-parents";
     const matches = tokens.filter((t) => t.name === name);
@@ -263,6 +239,7 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
     if (matches.length === 1 && saved !== null) {
       const existing = matches[0]!;
       if (
+        !existing.id ||
         !matchesSavedSecret(role, saved, {
           account: config.accountId,
           bucket,
@@ -272,38 +249,45 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
       ) {
         return yield* Effect.fail("Ambiguous one-time token");
       }
-      return existing.id;
+      return Effect.succeed(existing.id);
     }
     if (matches.length !== 0 || saved !== null) {
       return yield* Effect.fail("Ambiguous one-time token");
     }
 
+    return createRole(role, name, path);
+  });
+
+  const createRole = Effect.fn("Storage.createRole")(function* (
+    role: "reader" | "parent",
+    name: string,
+    path: "/executor-files" | "/plana-parents",
+  ) {
     const permissionGroups =
       role === "reader"
         ? [{ id: READ_PERMISSION_ID }]
         : [{ id: READ_PERMISSION_ID }, { id: WRITE_PERMISSION_ID }];
-    const response = yield* cfRequest(
-      config.cloudflareToken,
-      HttpClientRequest.post(
-        `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/tokens`,
-      ).pipe(
-        HttpClientRequest.bodyJsonUnsafe({
-          name,
-          policies: [
-            {
-              effect: "allow",
-              permission_groups: permissionGroups,
-              resources: { [bucketResource(config.accountId, bucket)]: "*" },
-            },
-          ],
-        }),
-      ),
+    const created = yield* accounts
+      .createToken({
+        accountId: config.accountId,
+        name,
+        policies: [
+          {
+            effect: "allow",
+            permissionGroups,
+            resources: { [bucketResource(config.accountId, bucket)]: "*" },
+          },
+        ],
+      })
+      .pipe(
+        Retry.none,
+        Effect.provide(cloudflare(config)),
+        storageFailure("Cloudflare token creation"),
+      );
+    if (!created.id || !created.value) return yield* Effect.fail("Ambiguous one-time token");
+    const secretAccessKey = yield* sha256(
+      Redacted.isRedacted(created.value) ? Redacted.value(created.value) : created.value,
     );
-    if (response.status !== 200 && response.status !== 201) {
-      return yield* Effect.fail("Token creation failed");
-    }
-    const created = (yield* parseCreatedToken(response)).result;
-    const secretAccessKey = yield* sha256Hex(created.value);
     const endpoint = euEndpoint(config.accountId);
     const payload =
       role === "reader"
@@ -326,13 +310,14 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
     return created.id;
   });
 
-  const reader = yield* ensureRole("reader");
-  const parent = yield* ensureRole("parent");
+  const reader = yield* planRole("reader");
+  const parent = yield* planRole("parent");
+  yield* ensureEuBucket(config, bucket);
   const result = yield* decodeStorage({
     bucket,
     account: config.accountId,
-    reader,
-    parent,
+    reader: yield* reader,
+    parent: yield* parent,
     secret,
   });
   yield* verifyAccess(config, result);

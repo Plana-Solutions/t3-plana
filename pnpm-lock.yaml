@@ -1712,6 +1712,12 @@ importers:
       '@distilled.cloud/aws4signer':
         specifier: file:../../packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz
         version: file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/cloudflare':
+        specifier: file:../../packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz
+        version: file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/infisical':
+        specifier: file:../../packages/sandbox-core/deps/distilled-infisical-346a99f.tgz
+        version: file:packages/sandbox-core/deps/distilled-infisical-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime

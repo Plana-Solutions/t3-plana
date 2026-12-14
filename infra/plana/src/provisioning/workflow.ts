@@ -22,6 +22,7 @@ import {
   Progress,
   Stage,
   Storage,
+  StorageBlock,
   executorNextOrigin,
   type Block,
   type ProvisioningConfig,
@@ -42,6 +43,7 @@ const Onboard = Workflow.make("PlanaOnboard", {
 
 const consentSubmitted = DurableDeferred.make("consent", { success: Schema.NonEmptyString });
 
+const isStorageBlock = Schema.is(StorageBlock);
 const decodeStage = Schema.decodeUnknownEffect(Stage);
 const encodeStorage = Schema.encodeEffect(Schema.fromJsonString(Storage));
 const encodeExecutor = Schema.encodeEffect(Schema.fromJsonString(Executor));
@@ -192,9 +194,16 @@ const implementation = Workflows.layer(
             provisionStorage(config, { orgId, stage }),
           ).pipe(
             Effect.map((storage) => ({ ok: true as const, storage })),
-            Effect.catchCause(() => Effect.succeed({ ok: false as const })),
+            Effect.catchCause((cause) => {
+              const first = cause.reasons[0];
+              const reason =
+                first?._tag === "Fail" && isStorageBlock(first.error)
+                  ? first.error
+                  : ("storage" as const);
+              return Effect.succeed({ ok: false as const, reason });
+            }),
           );
-          if (!outcome.ok) return yield* setBlocked(db, orgId, generation, "storage");
+          if (!outcome.ok) return yield* setBlocked(db, orgId, generation, outcome.reason);
           const { storage } = outcome;
           if (
             storage.bucket !== `plana-files-${stage}-${id}` ||

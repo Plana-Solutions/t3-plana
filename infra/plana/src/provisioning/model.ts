@@ -39,7 +39,23 @@ export const Runtime = Schema.Struct({
 });
 export type Runtime = typeof Runtime.Type;
 
+export const StorageBlock = Schema.Literals([
+  "R2 bucket lookup",
+  "R2 bucket creation",
+  "Bucket jurisdiction mismatch",
+  "Cloudflare token listing",
+  "Incomplete token inventory",
+  "Cloudflare token creation",
+  "Ambiguous one-time token",
+  "Token policy mismatch",
+  "Infisical secret lookup",
+  "Infisical secret creation",
+  "Secret approval pending",
+  "Secret unavailable",
+]);
+
 export const Block = Schema.Literals([
+  ...StorageBlock.literals,
   "storage",
   "directory",
   "bot",

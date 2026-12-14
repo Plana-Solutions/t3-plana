@@ -77,7 +77,11 @@ const makeFakeStorageClient = (state: {
             if (request.method === "GET") {
               const name = url.pathname.slice(r2Prefix.length + 1);
               const existing = state.buckets.get(name);
-              if (!existing) return json(404, { success: false });
+              if (!existing)
+                return json(404, {
+                  success: false,
+                  errors: [{ code: 10006, message: "The specified bucket does not exist." }],
+                });
               return json(200, { success: true, result: existing });
             }
             if (request.method === "POST") {
@@ -93,7 +97,17 @@ const makeFakeStorageClient = (state: {
               return json(200, {
                 success: true,
                 result_info: { total_pages: 1 },
-                result: state.tokens,
+                result: state.tokens.map((token) => ({
+                  ...token,
+                  policies: token.policies.map((policy) => ({
+                    id: "policy",
+                    ...policy,
+                    permission_groups: policy.permission_groups.map((group) => ({
+                      id: "group",
+                      ...group,
+                    })),
+                  })),
+                })),
               });
             }
             if (request.method === "POST") {
@@ -129,16 +143,34 @@ const makeFakeStorageClient = (state: {
               ? url.searchParams.get("secretPath")
               : String(body?.secretPath ?? "");
           const key = `${secretPath}/${secretName}`;
+          const secretResponse = (secretValue: string) =>
+            json(200, {
+              secret: {
+                id: "secret",
+                _id: "secret",
+                workspace: "workspace",
+                environment: "dev",
+                version: 1,
+                type: "shared",
+                secretKey: secretName,
+                secretValue,
+                secretComment: "",
+                createdAt: "2026-01-01T00:00:00Z",
+                updatedAt: "2026-01-01T00:00:00Z",
+                secretValueHidden: false,
+                secretPath,
+              },
+            });
           if (request.method === "GET") {
             const value = state.secrets.get(key);
             if (value === undefined) return json(404, { message: "not found" });
-            return json(200, { secret: { secretValue: value } });
+            return secretResponse(value);
           }
           if (request.method === "POST") {
             const value = String(body?.secretValue ?? "");
             state.writes.push(`secret:${key}`);
             state.secrets.set(key, value);
-            return json(200, { secret: { secretValue: value } });
+            return secretResponse(value);
           }
         }
 
@@ -147,6 +179,33 @@ const makeFakeStorageClient = (state: {
     ),
   );
 };
+
+it.effect("reports a denied token inventory lookup without attempting creation", () =>
+  Effect.gen(function* () {
+    const methods: string[] = [];
+    const client = HttpClient.make((request) => {
+      methods.push(request.method);
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            {
+              success: false,
+              errors: [{ code: 10000, message: "Authentication error" }],
+            },
+            { status: 403 },
+          ),
+        ),
+      );
+    });
+    const error = yield* provisionStorage(storageConfig, {
+      orgId: "org_denied",
+      stage: "dev",
+    }).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
+    assert.equal(error, "Cloudflare token listing");
+    assert.deepEqual(methods, ["GET"]);
+  }),
+);
 
 it.effect("provisions EU R2 bucket, scoped tokens, and Infisical secrets idempotently", () =>
   Effect.gen(function* () {
@@ -203,11 +262,11 @@ it.effect("refuses to create a duplicate token when Cloudflare and Infisical dis
     const id = yield* companyFileId("org_split");
     const bucket = `plana-files-dev-${id}`;
     const state = {
-      buckets: new Map([[bucket, { name: bucket, jurisdiction: "eu" }]]),
+      buckets: new Map<string, { name: string; jurisdiction: string }>(),
       tokens: [
         {
           id: "tok_orphan",
-          name: `plana-dev-${id}-reader`,
+          name: `plana-dev-${id}-parent`,
           status: "active",
           policies: [
             {

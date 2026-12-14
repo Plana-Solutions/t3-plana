@@ -16,6 +16,8 @@
     "@alchemy.run/daytona": "file:../../packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz",
     "@alchemy.run/infisical": "catalog:",
     "@distilled.cloud/aws4signer": "file:../../packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz",
+    "@distilled.cloud/cloudflare": "catalog:",
+    "@distilled.cloud/infisical": "file:../../packages/sandbox-core/deps/distilled-infisical-346a99f.tgz",
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",

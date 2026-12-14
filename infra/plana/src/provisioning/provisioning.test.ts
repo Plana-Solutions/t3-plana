@@ -1,3 +1,4 @@
+import { allowedFilePath, authenticateFileRequest } from "./appFiles.ts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -498,3 +499,48 @@ it("requires the assigned EU bucket, organization path and reader even for an em
     assert.isFalse(matchesReader("north", storage, { url: url.replace(field, "south") }));
   }
 });
+
+it.effect("only the registered app can request short-lived reads under its company prefix", () =>
+  Effect.gen(function* () {
+    const now = 123456;
+    const message = JSON.stringify({
+      app: "app_north",
+      timestamp: now,
+      operation: "get",
+      key: "orgs/north/files/one.pdf",
+      expires: 300,
+    });
+    const { signature, publicKey } = yield* Effect.promise(async () => {
+      const keys = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+      const publicKey = await crypto.subtle.exportKey("raw", keys.publicKey);
+      const signature = await crypto.subtle.sign(
+        "Ed25519",
+        keys.privateKey,
+        new TextEncoder().encode(message),
+      );
+      return {
+        signature: Buffer.from(signature).toString("base64url"),
+        publicKey: Buffer.from(publicKey).toString("base64url"),
+      };
+    });
+    const check = (body: string, app: string, time: number) =>
+      authenticateFileRequest(body, signature, app, publicKey, time).pipe(Effect.isSuccess);
+    assert.isTrue(yield* check(message, "app_north", now));
+    assert.isFalse(yield* check(message, "app_south", now));
+    assert.isFalse(yield* check(message.replace("one", "two"), "app_north", now));
+    assert.isFalse(yield* check(message, "app_north", now + 61000));
+    assert.isTrue(allowedFilePath("north", "orgs/north/files/one.pdf", false, true));
+    assert.isFalse(allowedFilePath("north", "orgs/north/files/one.pdf", false, false));
+    assert.isTrue(allowedFilePath("north", "orgs/north/files/plana-verification", false, false));
+    assert.isTrue(allowedFilePath("north", "orgs/north/projects/case-1/outputs/", true, true));
+    for (const key of [
+      "orgs/south/files/a",
+      "orgs/north/files/../other",
+      "orgs/north/files//x",
+      "orgs/north/internal/a",
+      "orgs/north/files/",
+    ]) {
+      assert.isFalse(allowedFilePath("north", key, false, true));
+    }
+  }),
+);

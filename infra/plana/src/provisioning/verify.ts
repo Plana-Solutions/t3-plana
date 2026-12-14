@@ -1,3 +1,4 @@
+import type * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { McpClient, McpProtocol } from "effect/ai";
@@ -8,6 +9,7 @@ import * as OAuth from "oauth4webapi";
 import { orgPrefix } from "../projectFiles.ts";
 import {
   ConsentChallenge,
+  FileKey,
   type Executor,
   type ProvisioningConfig,
   type Stage,
@@ -49,11 +51,21 @@ export const matchesReader = (orgId: string, storage: Storage | null, value: unk
   );
 };
 
+const decodeIdentity = Schema.decodeUnknownEffect(
+  Schema.Struct({ app: Schema.NonEmptyString, publicKey: FileKey }),
+);
+interface VerificationInput {
+  readonly orgId: string;
+  readonly storage: Storage;
+  readonly app: string;
+  readonly bindKey: (key: string) => Effect.Effect<boolean, never, Alchemy.RuntimeContext>;
+}
+
 const probe = Effect.fn("Provisioning.probe")(function* (
   url: string,
   access: string,
   slug: string,
-  input: { readonly orgId: string; readonly storage: Storage },
+  input: VerificationInput,
 ) {
   const client = yield* McpClient.make({ name: "plana-verification", version: "1" }).pipe(
     Effect.provideServiceEffect(
@@ -80,11 +92,17 @@ const probe = Effect.fn("Provisioning.probe")(function* (
   });
   const own = `tools["${slug}"]`;
   const projects = yield* call(own + ".cases.list");
+
+  const identity = yield* call(own + ".files.identity");
+  if (!identity.ok) return yield* Effect.fail("File identity unavailable");
+  const { app, publicKey } = yield* decodeIdentity(identity.value);
+  if (app !== input.app || !(yield* input.bindKey(publicKey)))
+    return yield* Effect.fail("File identity mismatch");
   const link = yield* call(own + ".files.presign", {
     key: orgPrefix(input.orgId) + "files/plana-verification",
   });
   if (!link.ok || !matchesReader(input.orgId, input.storage, link.value)) {
-    return yield* Effect.fail("Wrong app settings");
+    return yield* Effect.fail("Unexpected file reader");
   }
   const objects = yield* call(own + ".files.list", { prefix: "plana-verification" });
   if (!projects.ok || !objects.ok) return yield* Effect.fail("Business read denied");
@@ -177,7 +195,7 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
 });
 
 export const completeVerification = Effect.fn("Provisioning.completeVerification")(function* (
-  input: { readonly orgId: string; readonly storage: Storage },
+  input: VerificationInput,
   challenge: ConsentChallenge,
   callbackUrl: string,
 ) {

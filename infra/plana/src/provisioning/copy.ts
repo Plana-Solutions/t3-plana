@@ -31,7 +31,10 @@ const managed = Schema.decodeUnknownEffect(
   }),
 );
 
-const identical = (original: typeof files.Type, candidate: typeof files.Type) => {
+const identical = (
+  original: ReadonlyArray<(typeof files.Type)[number]>,
+  candidate: typeof files.Type,
+) => {
   const paths = new Map(original.map((file) => [file.path, file]));
   return (
     paths.size === original.length &&
@@ -54,6 +57,8 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   input: {
     api: string;
     key: string;
+    displayName?: string;
+    stage?: "dev" | "staging" | "prod";
     source: string;
     commit: string;
     intent: string | null;
@@ -70,7 +75,8 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   const available = yield* listManaged;
   const base = available.find((a) => a.id === source);
   if (!base?.hostDeployment || !base.repository) return yield* Effect.fail("Base unavailable");
-  const matches = available.filter((a) => a.name === key);
+  const name = input.displayName ?? key;
+  const matches = available.filter((a) => (expected ? a.id === expected.app : a.name === name));
   if (matches.length > 1 || (intent !== null && intent !== source + "/" + commit))
     return yield* Effect.fail("Check copy intent");
   if (expected) {
@@ -93,18 +99,29 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   const running = yield* deployment(yield* request(root + "/" + source + "/source"));
   if (running.id !== base.hostDeployment || running.sourceCommit !== commit)
     return yield* Effect.fail("Base deployment changed");
+  const snapshotFiles = running.files.map((file) =>
+    file.path === "policy.ts" && input.stage && input.stage !== "prod"
+      ? {
+          ...file,
+          content: file.content.replace(
+            "https://policy.planasolutions.ai",
+            "https://plana-policy-api-" + input.stage + ".plana-marketing-site.workers.dev",
+          ),
+        }
+      : file,
+  );
   let copy = matches[0];
   if (!intent && !copy) {
     yield* remember(source + "/" + commit);
-    const saved = yield* created(yield* request(root, { name: key, files: running.files }));
-    copy = (yield* listManaged).find((a) => a.id === saved.id && a.name === key);
+    const saved = yield* created(yield* request(root, { name, files: snapshotFiles }));
+    copy = (yield* listManaged).find((a) => a.id === saved.id && a.name === name);
   } else if (!intent) return yield* Effect.fail("Untracked app");
   if (!copy || copy.id === source || copy.repository === base.repository)
     return yield* Effect.fail("Check independent copy");
 
   const target = root + "/" + copy.id;
   const snapshot = yield* workspace(yield* request(target + "/workspace"));
-  if (!identical(running.files, snapshot.files)) return yield* Effect.fail("Working files changed");
+  if (!identical(snapshotFiles, snapshot.files)) return yield* Effect.fail("Working files changed");
   if (!copy.hostDeployment) {
     yield* request(target + "/deploy", { commit: snapshot.revision.commit });
   }
@@ -112,7 +129,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   if (
     (copy.hostDeployment && copy.hostDeployment !== deployed.id) ||
     deployed.sourceCommit !== snapshot.revision.commit ||
-    !identical(running.files, deployed.files)
+    !identical(snapshotFiles, deployed.files)
   )
     return yield* Effect.fail("Check deployed copy");
   return { ...copy, hostDeployment: deployed.id };

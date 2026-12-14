@@ -323,3 +323,25 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
   yield* verifyAccess(config, result);
   return result;
 });
+
+export const readFileCredential = Effect.fn("Storage.readFileCredential")(function* (
+  token: Redacted.Redacted<string>,
+  stage: Stage,
+  orgId: string,
+  storage: Storage,
+) {
+  const raw = yield* infisicalSecret(token, stage, "/executor-files", storage.secret);
+  const parsed = decodeReaderSecret(raw);
+  if (
+    !raw ||
+    parsed._tag === "None" ||
+    !matchesSavedSecret("reader", raw, {
+      account: storage.account,
+      bucket: storage.bucket,
+      orgId,
+      tokenId: storage.reader,
+    })
+  )
+    return yield* Effect.fail("Wrong company reader");
+  return parsed.value;
+});

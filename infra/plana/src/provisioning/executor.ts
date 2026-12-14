@@ -7,7 +7,8 @@ import type * as Cookies from "effect/http/Cookies";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { companyFileId, orgPrefix } from "../projectFiles.ts";
+import { companyFileId } from "../projectFiles.ts";
+import { readFileCredential } from "./storage.ts";
 import { ensureCopy } from "./copy.ts";
 import {
   Executor,
@@ -66,17 +67,6 @@ const connections = Schema.decodeUnknownEffect(
     Schema.Struct({
       id: Schema.String,
       policy: Schema.Struct({ apps: Schema.Array(Schema.Struct({ app: Schema.String })) }),
-    }),
-  ),
-);
-const reader = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      R2_BUCKET: Schema.NonEmptyString,
-      R2_ENDPOINT: Schema.NonEmptyString,
-      R2_ORG_PREFIX: Schema.NonEmptyString,
-      R2_ACCESS_KEY_ID: Schema.NonEmptyString,
-      R2_SECRET_ACCESS_KEY: Schema.NonEmptyString,
     }),
   ),
 );
@@ -230,6 +220,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     readonly orgId: string;
     readonly storage: Storage;
     readonly executor: Executor | null;
+    readonly displayName?: string;
   },
   setStep: (step: Block) => void,
 ) {
@@ -332,6 +323,8 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     source,
     commit,
     expected: expected ?? undefined,
+    stage,
+    ...(input.displayName ? { displayName: input.displayName } : {}),
     intent: yield* secret("/executor-bots", copyKey),
   });
 
@@ -357,15 +350,8 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   )
     return yield* Effect.fail("Unexpected audience");
 
-  setStep("settings");
-  const entry = yield* reader(yield* secret("/executor-files", storage.secret));
-  if (
-    entry.R2_BUCKET !== storage.bucket ||
-    entry.R2_ACCESS_KEY_ID !== storage.reader ||
-    entry.R2_ORG_PREFIX !== orgPrefix(orgId) ||
-    entry.R2_ENDPOINT !== `https://${storage.account}.eu.r2.cloudflarestorage.com`
-  )
-    return yield* Effect.fail("Wrong company reader");
+  setStep("storage");
+  yield* readFileCredential(config.infisicalToken, stage, orgId, storage);
 
   setStep("connection");
   const connection = yield* ensureCompanyConnection(bot, {
@@ -394,6 +380,7 @@ export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(fun
     readonly orgId: string;
     readonly storage: Storage;
     readonly executor: Executor | null;
+    readonly displayName?: string;
   },
 ) {
   let phase: Block = "directory";

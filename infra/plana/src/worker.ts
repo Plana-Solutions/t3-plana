@@ -24,6 +24,7 @@ import { PLANA_AUTH_RATE_LIMIT, guardAuthRateLimit } from "./auth/rateLimit.ts";
 import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import { companyFileBuckets } from "./projectFiles.ts";
+import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
@@ -289,7 +290,9 @@ export const layer = PolicyApi.make(
         ),
       );
     const parentToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
-    const provisioningEnabled = (yield* Provisioning.loadProvisioningConfig) !== null;
+    const provisioningConfig = yield* Provisioning.loadProvisioningConfig;
+    const provisioningEnabled = provisioningConfig !== null;
+    const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
         .jurisdiction("eu")
@@ -523,6 +526,10 @@ export const layer = PolicyApi.make(
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { pathname } = new URL(request.url, "https://policy.plana.local");
+      if (pathname === "/v1/app-files" && provisioningConfig)
+        return yield* fileApi(fileDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
+          Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+        );
       if (
         chats &&
         (pathname === "/v1/internal/share-chat" ||

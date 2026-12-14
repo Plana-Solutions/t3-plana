@@ -250,12 +250,18 @@ const implementation = Workflows.layer(
             .bind(execution, orgId, generation)
             .run();
           const id = yield* companyFileId(orgId);
+          const displayName = yield* db
+            .prepare("SELECT name FROM organization WHERE id=?")
+            .bind(orgId)
+            .first<string>("name");
+          if (!displayName) return yield* setBlocked(db, orgId, generation, "directory");
           const outcome = yield* provideOutboundHttp(
             reconcileExecutor(config, {
               orgId,
               stage,
               storage: row.storage,
               executor: null,
+              displayName,
             }),
           ).pipe(
             Effect.map((executor) => ({ ok: true as const, executor })),
@@ -274,7 +280,7 @@ const implementation = Workflows.layer(
             .prepare(
               `UPDATE OR IGNORE plana_provisioning
                SET executor=?, connection_id=?, app_id=?, bot_id=?, group_id=?,
-                   step='verify', blocked='settings', consent_url=NULL, lease=NULL, claimed_at=NULL
+                   step='verify', blocked=NULL, consent_url=NULL, lease=NULL, claimed_at=NULL
                WHERE org_id=? AND generation=?`,
             )
             .bind(
@@ -288,9 +294,7 @@ const implementation = Workflows.layer(
             )
             .run();
           if (!updated.meta.changes) return yield* setBlocked(db, orgId, generation, "conflict");
-          // Stop cleanly here: a maintainer must enter the 5 R2 reader settings in the
-          // copied Executor app, then call resume to begin verification and consent.
-          return false;
+          return true;
         }),
       }).pipe(noRetries);
       if (!executorReady) return;
@@ -356,8 +360,24 @@ const implementation = Workflows.layer(
             !row.executor
           )
             return false;
+          const app = row.executor.app;
+          const bindKey = (key: string) =>
+            db
+              .prepare(
+                `UPDATE plana_provisioning SET blocked=NULL, consent_url=NULL, executor=json_set(executor,'$.fileKey',?)
+             WHERE org_id=? AND generation=? AND app_id=? AND step='verify' AND (blocked IS NULL OR blocked='consent')
+             AND (json_extract(executor,'$.fileKey') IS NULL OR json_extract(executor,'$.fileKey')=?)
+             AND NOT EXISTS (SELECT 1 FROM plana_provisioning WHERE org_id<>? AND json_extract(executor,'$.fileKey')=?)`,
+              )
+              .bind(key, orgId, generation, app, key, orgId, key)
+              .run()
+              .pipe(Effect.map((result) => result.meta.changes === 1));
           const verified = yield* provideOutboundHttp(
-            completeVerification({ orgId, storage: row.storage }, challenge, callbackUrl),
+            completeVerification(
+              { orgId, storage: row.storage, app, bindKey },
+              challenge,
+              callbackUrl,
+            ),
           ).pipe(
             Effect.as({ ok: true as const }),
             Effect.catch((reason) => Effect.succeed({ ok: false as const, reason })),
@@ -377,12 +397,20 @@ const implementation = Workflows.layer(
             .bind(now, orgId, generation)
             .first<number>("verified_at");
           if (verifiedAt === null) return false;
+          const current = yield* read(db, orgId);
+          if (
+            !current ||
+            current.generation !== generation ||
+            current.executor?.app !== app ||
+            current.blocked
+          )
+            return false;
           const activated = yield* objects.jurisdiction("eu").getByName(orgId).activate({
             orgId,
             stage,
             version: generation,
             storage: row.storage,
-            executor: row.executor,
+            executor: current.executor,
             verifiedAt,
           });
           if (!activated) return yield* setBlocked(db, orgId, generation, "conflict");

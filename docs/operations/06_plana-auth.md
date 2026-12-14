@@ -127,12 +127,11 @@ Deploy the platform once for each authorized stage. Review the Policy plan for a
 
 ## Create a customer
 
-Use the [maintainer onboarding skill](../../.agents/skills/plana-onboard/SKILL.md) and Operations on the authorized stage. Check the exact slug and name, start setup, then save the Better Auth ID. The Cloudflare Effect Workflow automatically provisions EU R2 storage, tokens, Infisical secrets, the Executor bot, group, pinned property-base copy, audience and scoped connection, then stops at `blocked: "settings"`.
+Use the [maintainer onboarding skill](../../.agents/skills/plana-onboard/SKILL.md) and Operations on the authorized stage. Check the exact slug and name, start setup, then save the Better Auth ID. The Cloudflare Effect Workflow automatically provisions EU R2 storage, tokens, Infisical secrets, the Executor bot, group, pinned property-base copy, audience and scoped connection, then prepares bot consent.
 
-1. Enter the five fields from the company's `/executor-files` record in the copied company app's Settings on Executor Next.
-2. Click **Resume** in Operations (or run `--action resume --org "$org" --apply`). The workflow verifies storage and Executor state, registers a temporary PKCE client and sets `blocked: "consent"` with `consentUrl`.
-3. Open `consentUrl` on a trusted machine in a private browser signed in as the dedicated bot. Verify the host and connection and approve the native prompt. Copy the full loopback redirect URL (even if the browser reports no listener) and submit it via Operations or `node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --org "$org" --action consent --apply`. Keep this URL out of chat and logs.
-4. The workflow wakes immediately, checks refreshed access to the copy, verifies the presigned reader path and denial of management tools, revokes the verification grant, checks 401 rejection, verifies temporary parent R2 access and activates `OrgPolicyObject`. Sandbox OAuth remains separate.
+1. The workflow verifies storage and Executor state, registers a temporary PKCE client and sets `blocked: "consent"` with `consentUrl`.
+2. Open `consentUrl` on a trusted machine in a private browser signed in as the dedicated bot. Verify the host and connection and approve the native prompt. Copy the full loopback redirect URL (even if the browser reports no listener) and submit it via Operations or `node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --org "$org" --action consent --apply`. Keep this URL out of chat and logs.
+3. The workflow wakes immediately, checks refreshed access to the copy, registers its generated public key against the assigned app ID, verifies the presigned reader path and denial of management tools, revokes the verification grant, checks 401 rejection, verifies temporary parent R2 access and activates `OrgPolicyObject`. Sandbox OAuth remains separate.
 
 Use **Resume** after resolving a blocker or seeing a failed workflow. A run can fail before its first database write. Resume checks the deterministic execution ID and preserves a healthy generation. **Verify again** performs fresh checks on a ready company. The last active configuration continues serving members during verification. Invitations require a successful current run and configured email delivery. Verify sender, templates and dashboard link origin separately.
 

@@ -17,7 +17,9 @@ export const Storage = Schema.Struct({
 });
 export type Storage = typeof Storage.Type;
 
+export const FileKey = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/));
 export const Executor = Schema.Struct({
+  fileKey: Schema.optionalKey(FileKey),
   group: Id,
   bot: Id,
   app: Id,

@@ -98,6 +98,7 @@ export interface McpAppToolCall {
 
 /** What differs between an app in a thread and an app page. */
 export interface McpAppFrameHandlers {
+  readonly experimentalCapabilities?: McpAppHostOptions["experimentalCapabilities"];
   /**
    * A thread's is sent after the frame's approval. A page's asks the user itself, then calls
    * `stillCurrent`, which throws if the document closed meanwhile.
@@ -327,8 +328,12 @@ export function McpAppFrameView(props: {
     }
   };
 
+  const lastPageCall = useRef<McpAppToolCall | undefined>(undefined);
   const sendToolCall = useStableCallback((host: McpAppHost) => {
     if (toolCall === undefined) return;
+    // A parked page cannot make the follow-up reads triggered by a new result.
+    if (page && (!props.active || lastPageCall.current === toolCall)) return;
+    if (page) lastPageCall.current = toolCall;
     // A page opening another row hands its running app the new call.
     if (page && toolCall.result !== undefined) {
       host.replaceToolCall({ arguments: toolCall.arguments, result: toolCall.result });
@@ -419,6 +424,9 @@ export function McpAppFrameView(props: {
     const host = makeMcpAppHost({
       app,
       hostVersion: APP_VERSION,
+      ...(props.handlers.experimentalCapabilities
+        ? { experimentalCapabilities: props.handlers.experimentalCapabilities }
+        : {}),
       post: documentLink.post,
       hostContext,
       callTool: async ({ name, arguments: args }) => {
@@ -592,6 +600,7 @@ export function McpAppFrameView(props: {
       },
     });
     hostRef.current = host;
+    lastPageCall.current = undefined;
     sendToolCall(host);
     return () => {
       hostRef.current = null;
@@ -612,7 +621,7 @@ export function McpAppFrameView(props: {
   useEffect(() => {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A changed call is resent.
     if (hostRef.current !== null) sendToolCall(hostRef.current);
-  }, [toolCall]);
+  }, [toolCall, props.active]);
 
   if (closed) {
     return (

@@ -103,7 +103,7 @@ export const planaNewChat = Atom.make((get): NewChat | null => {
   if (!app || !selected) return { environmentId, project: null };
   const { project } = selected;
   const desks = get(planaDeskProjects);
-  if (!project || !desks) return null;
+  if (!project || project.deletedAt || !desks) return null;
   const deskProject = desks.get(caseIssueKey(app.id, project).scope);
   if (deskProject === null) return null;
   return { environmentId, app, project, deskProject };
@@ -121,6 +121,7 @@ export async function startProjectChat(
   { environmentId, app, project, deskProject }: ProjectChat,
   { router, handleNewThread, openScratchProject, onNavigate }: ChatActions,
 ) {
+  if (project.deletedAt) return;
   let workspace = deskProject;
   if (!workspace) {
     const scratch = await openScratchProject(environmentId);
@@ -147,6 +148,7 @@ export async function startProjectChat(
     displayKey: caseDisplayKey(project),
     title: project.title,
   });
+  return started;
 }
 
 export function startPlanaChat(

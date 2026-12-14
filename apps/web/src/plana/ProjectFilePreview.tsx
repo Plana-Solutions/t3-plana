@@ -1,0 +1,148 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
+import { filePreviewKind, isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
+import { SANDBOX_FILES_ROOT } from "@t3tools/shared/sandboxOutputs";
+import { useGT } from "gt-react";
+import { useState } from "react";
+
+import { resolveAssetUrl } from "../assets/assetUrls";
+import { AttachmentFilePreview } from "../components/files/AttachmentFilePreview";
+import { FileSurfaceFailure } from "../components/files/fileSurfaceChrome";
+import { toastManager } from "../components/ui/toast";
+import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import { useStableCallback } from "../hooks/useStableCallback";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { assetEnvironment } from "../state/assets";
+import { useEnvironmentScope, usePreparedConnection } from "../state/session";
+import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import type { ProjectFileTarget } from "./projectSidebar.logic";
+import { planaCatalog, presignProjectFile } from "./projectSidebarState";
+
+export default function ProjectFilePreview(props: {
+  readonly environmentId: EnvironmentId;
+  readonly file: ProjectFileTarget;
+  readonly draft?: ScopedThreadRef | DraftId;
+  readonly onNewChat?: (() => Promise<DraftId | undefined>) | undefined;
+  readonly onClose?: () => void;
+}) {
+  const { environmentId, file, draft, onNewChat } = props;
+  const { appId, desk, caseKey, key, name } = file;
+  const gt = useGT();
+  const catalog = useAtomValue(planaCatalog);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const connection = usePreparedConnection(environmentId);
+  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
+    refresh: true,
+    reportFailure: false,
+  });
+  const [context, setContext] = useState<ReturnType<typeof mcpAppResourceContextRecord> | null>(
+    null,
+  );
+  const pageTool = `${appId}.show_case`;
+  const [direct, setDirect] = useState(false);
+  const sign = async () => {
+    const access = await presignProjectFile(appAtomRegistry, {
+      environmentId,
+      pageTool,
+      name: `${appId}.files.presign`,
+      desk,
+      caseKey,
+      key,
+    });
+    if (!access) throw new Error(gt`Could not open file.`);
+    return access;
+  };
+  const saveDirect = async () => {
+    // Open synchronously for browsers that block popups after an async signature.
+    const tab = typeof window.desktopBridge === "undefined" ? window.open("", "_blank") : null;
+    if (tab) tab.opener = null;
+    try {
+      const { url } = await sign();
+      if (tab) tab.location.href = url;
+      else window.open(url, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      tab?.close();
+      throw error;
+    }
+  };
+  const resolveUrl = useStableCallback(async (disposition?: "attachment") => {
+    const access = await sign();
+    const { sandboxPath, modelContext } = access;
+    setContext(
+      modelContext
+        ? mcpAppResourceContextRecord(
+            {
+              environmentId,
+              appId,
+              pageTool,
+              arguments: { desk, key: caseKey },
+              modelContext,
+            },
+            modelContext.name,
+          )
+        : null,
+    );
+
+    // Hosted sandboxes mount R2. T3's exact-file grants support remote range reads without R2 CORS.
+    if (sandboxPath && canRead && connection._tag === "Some") {
+      const result = await createUrl({
+        environmentId,
+        input: {
+          resource: {
+            _tag: "draft-workspace-file",
+            cwd: SANDBOX_FILES_ROOT,
+            path: sandboxPath,
+            ...(disposition || !isWorkspacePreviewEntryPath(sandboxPath)
+              ? { disposition: "attachment" as const }
+              : {}),
+          },
+        },
+      });
+      if (result._tag === "Success") {
+        setDirect(false);
+        return resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
+      }
+    }
+    setDirect(true);
+    return access.url;
+  });
+  const attach =
+    context && (draft || onNewChat)
+      ? async () => {
+          try {
+            const target = draft ?? (await onNewChat?.());
+            if (target) useComposerDraftStore.getState().addEnvironmentContexts(target, [context]);
+          } catch {
+            toastManager.add({ type: "error", title: gt`Unable to add to chat` });
+          }
+        }
+      : undefined;
+  if (
+    !canOperate ||
+    (draft &&
+      (catalog?.environmentId !== environmentId ||
+        catalog.app?.id !== appId ||
+        catalog.pages?.server !== "executor"))
+  )
+    return <FileSurfaceFailure message={gt`Could not open file.`} />;
+  return (
+    <AttachmentFilePreview
+      name={name}
+      mimeType="application/octet-stream"
+      origin={gt`Files`}
+      sizeBytes={0}
+      sourceOnly={filePreviewKind({ name }) === "html"}
+      resolveUrl={resolveUrl}
+      {...(direct ? { onSave: saveDirect } : {})}
+      onAttachFile={attach}
+      {...(props.onClose ? { onClose: props.onClose } : {})}
+    />
+  );
+}

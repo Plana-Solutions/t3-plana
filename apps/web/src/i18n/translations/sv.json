@@ -23101,5 +23101,40 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "ff9b71ac1fb5a900": "Koppla bort fastighet",
+  "4564aaafeb198a15": "Koppla fastighet",
+  "4fdae16f6bd4c614": "Sök fastigheter",
+  "944c158c116e8ea2": "Skapa och koppla",
+  "89d78f39e9542fc0": [
+    "Vill du koppla bort ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " från projektet? Fastigheten och dess filer finns kvar."
+  ],
+  "919cc093139c4743": "Kunde inte läsa in fastigheter.",
+  "d57344b61e27b12d": [
+    "Vill du skapa ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " och koppla fastigheten till projektet?"
+  ],
+  "75b277a4a60c9eba": "Inga fastigheter hittades.",
+  "9e0e71048f2e77ca": "Arkiverad",
+  "58a56cb3f0905132": "Visa fler",
+  "ef6d3e1bec38205f": "Kunde inte uppdatera fastighetskopplingarna.",
+  "f38dfab64e689e56": "Borttagna projekt",
+  "6732783eb49f39de": "Ta bort projektet?",
+  "07a2e424b4303486": "Projektet tas bort för alla i organisationen. Chattar, filer och kopplingar till fastigheter finns kvar. Du kan återställa projektet under Borttagna projekt.",
+  "190a93912cd6f8e5": "Kunde inte uppdatera projektet.",
+  "fc63d8a53889b8b7": "Inga borttagna projekt.",
+  "ae941769cc6d8b56": "Återställ projekt",
+  "574d769b71b6aade": "Avsluta projekt",
+  "719dc840fb34f05c": "Öppna projekt igen",
+  "8a71aa97fd850811": "Ta bort projekt",
+  "d6c8fad26b565faa": "Borttaget"
 }

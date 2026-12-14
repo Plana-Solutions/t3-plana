@@ -23326,5 +23326,38 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "ff9b71ac1fb5a900": "Immobilie trennen",
+  "4564aaafeb198a15": "Immobilie verknüpfen",
+  "4fdae16f6bd4c614": "Immobilien suchen",
+  "944c158c116e8ea2": "Erstellen und verknüpfen",
+  "89d78f39e9542fc0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " von diesem Projekt trennen? Die Immobilie und ihre Dateien bleiben erhalten."
+  ],
+  "919cc093139c4743": "Immobilien konnten nicht geladen werden.",
+  "d57344b61e27b12d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " erstellen und mit diesem Projekt verknüpfen?"
+  ],
+  "75b277a4a60c9eba": "Keine Immobilien gefunden.",
+  "9e0e71048f2e77ca": "Archiviert",
+  "58a56cb3f0905132": "Mehr anzeigen",
+  "ef6d3e1bec38205f": "Die Immobilienverknüpfungen konnten nicht aktualisiert werden.",
+  "f38dfab64e689e56": "Gelöschte Projekte",
+  "6732783eb49f39de": "Projekt löschen?",
+  "07a2e424b4303486": "Das Projekt wird für alle in deiner Organisation entfernt. Chats, Dateien und Immobilienverknüpfungen bleiben erhalten. Unter „Gelöschte Projekte“ kannst du es wiederherstellen.",
+  "190a93912cd6f8e5": "Projekt konnte nicht aktualisiert werden.",
+  "fc63d8a53889b8b7": "Keine gelöschten Projekte.",
+  "ae941769cc6d8b56": "Projekt wiederherstellen",
+  "574d769b71b6aade": "Projekt abschließen",
+  "719dc840fb34f05c": "Projekt wieder öffnen",
+  "8a71aa97fd850811": "Projekt löschen",
+  "d6c8fad26b565faa": "Gelöscht"
 }

@@ -113,6 +113,8 @@ export function AttachmentFilePreview(props: {
   mimeType: string;
   sizeBytes: number;
   file?: Blob | null;
+  onSave?: () => Promise<void>;
+  resolveUrl?: (disposition?: "attachment") => Promise<string | null>;
   asset?:
     | { environmentId: EnvironmentId; attachmentId: string }
     | {
@@ -201,11 +203,12 @@ export function AttachmentFilePreview(props: {
       ? resource
       : { ...resource, disposition: "attachment" as const }
     : null;
-  const refresh = useAssetUrlRefresh(
+  const refreshAsset = useAssetUrlRefresh(
     props.file ? null : (props.asset?.environmentId ?? null),
     props.file ? null : resource,
   );
   const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
+  const refresh = props.resolveUrl ?? refreshAsset;
   const [saving, setSaving] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
@@ -323,7 +326,9 @@ export function AttachmentFilePreview(props: {
 
   const readFile = async () => {
     if (props.file) return props.file;
-    const target = await prepareDownload();
+    const target = props.resolveUrl
+      ? await props.resolveUrl("attachment")
+      : await prepareDownload();
     if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
     const response = await fetch(target);
     if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
@@ -333,6 +338,7 @@ export function AttachmentFilePreview(props: {
   const save = () => {
     setSaving(true);
     void settlePromise(async () => {
+      if (props.onSave) return props.onSave();
       const file = await readFile();
       // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
       const downloadUrl = URL.createObjectURL(file);
@@ -360,6 +366,8 @@ export function AttachmentFilePreview(props: {
   const extension =
     dotIndex > 0 && dotIndex < basename.length - 1 ? basename.slice(dotIndex + 1) : null;
 
+  // A resolver may omit the length. Workers interpret a literal zero as an empty file.
+  const length = props.resolveUrl && props.sizeBytes === 0 ? {} : { sizeBytes: props.sizeBytes };
   const body = failure ? (
     <FileSurfaceFailure
       message={failure}
@@ -374,7 +382,7 @@ export function AttachmentFilePreview(props: {
         key={`${url}:${rendered}:${revision}`}
         name={props.name}
         src={url}
-        sizeBytes={props.sizeBytes}
+        {...length}
         isLocalFile={isLocalFile}
         onRetry={() => setRevision((value) => value + 1)}
         delimiter={rendered ? delimiter : null}
@@ -426,7 +434,7 @@ export function AttachmentFilePreview(props: {
         src={url}
         name={props.name}
         kind={officeKind}
-        sizeBytes={props.sizeBytes}
+        {...length}
         isLocalFile={isLocalFile}
       />
     </Suspense>

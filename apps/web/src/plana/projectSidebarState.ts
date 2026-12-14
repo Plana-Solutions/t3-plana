@@ -499,7 +499,7 @@ export async function createBlankProject(
 }
 
 export type ProjectLifecycleChange =
-  | { readonly action: "setState"; readonly state: "Open" | "Done" }
+  | { readonly action: "setState"; readonly state: string }
   | { readonly action: "delete" | "restore" };
 
 export async function changeProject(

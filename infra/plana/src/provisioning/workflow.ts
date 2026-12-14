@@ -453,14 +453,13 @@ export const make = Effect.fn("Provisioning.make")(function* (
           ) {
             return null;
           }
-          const updated = yield* db
+          yield* client.get(current.execution).signal(consentSubmitted, consentCallback.trim());
+          yield* db
             .prepare(
               "UPDATE plana_provisioning SET blocked=NULL, consent_url=NULL WHERE org_id=? AND generation=? AND step='verify' AND blocked='consent'",
             )
             .bind(orgId, current.generation)
             .run();
-          if (updated.meta.changes !== 1) return null;
-          yield* client.get(current.execution).signal(consentSubmitted, consentCallback.trim());
         } else if (action === "start" && !current) {
           yield* db
             .prepare("INSERT OR IGNORE INTO plana_provisioning(org_id) VALUES (?)")

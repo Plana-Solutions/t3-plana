@@ -46,13 +46,20 @@ const PropertyRef = Schema.Struct({
 });
 export type PropertySelection = typeof PropertyRef.Type;
 
+const ProjectState = Schema.Struct({
+  name: Schema.String,
+  displayName: Text,
+  category: Schema.String,
+  closeReason: Text,
+});
 const ProjectCase = Schema.Struct({
   key: Schema.String,
   displayKey: Text,
   title: Schema.String,
   url: Text,
   desk: Schema.String,
-  state: Schema.Struct({ name: Schema.String, displayName: Text, category: Schema.String }),
+  state: ProjectState,
+  states: Schema.optional(Schema.Array(ProjectState)),
   properties: Schema.optional(Schema.Array(PropertyRef)),
   supportsPropertyLinks: Schema.optional(Schema.Boolean),
   supportsProjectDeletion: Schema.optional(Schema.Boolean),

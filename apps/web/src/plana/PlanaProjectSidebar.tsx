@@ -941,6 +941,12 @@ function ProjectActions({
     ) : null;
   }
   const open = project.state.category === "open";
+  const next = open
+    ? (project.states?.find(
+        (state) => state.category === "closed" && state.closeReason === "completed",
+      ) ?? project.states?.find((state) => state.category === "closed" && !state.closeReason))
+    : project.states?.find((state) => state.category === "open");
+  if (!next && !project.supportsProjectDeletion) return null;
   return (
     <Menu>
       <MenuTrigger
@@ -951,14 +957,14 @@ function ProjectActions({
         <EllipsisIcon className="size-4" />
       </MenuTrigger>
       <MenuPopup align="end">
-        <MenuItem
-          onClick={() => void update({ action: "setState", state: open ? "Done" : "Open" })}
-        >
-          {open ? <T>Close project</T> : <T>Reopen project</T>}
-        </MenuItem>
+        {next && (
+          <MenuItem onClick={() => void update({ action: "setState", state: next.name })}>
+            {open ? <T>Close project</T> : <T>Reopen project</T>}
+          </MenuItem>
+        )}
         {project.supportsProjectDeletion && (
           <>
-            <MenuSeparator />
+            {next && <MenuSeparator />}
             <MenuItem variant="destructive" onClick={() => void update({ action: "delete" })}>
               <T>Delete project</T>
             </MenuItem>

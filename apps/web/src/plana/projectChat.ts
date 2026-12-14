@@ -75,15 +75,18 @@ export const selectedProject = Atom.family(
       if (view._tag !== "project") return null;
       const { desk, caseKey: key } = view;
       const current = get(activeCaseResult(environmentId, app.id, desk, key));
-      const result =
-        current?.case ??
-        AsyncResult.getOrElse(
-          get(appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key })),
-          () => null,
-        );
-      const project = decodeProjectCase(result).find(
-        (item) => item.desk === desk && item.key === key,
+      const matches = (item: ProjectCase) => item.desk === desk && item.key === key;
+      const displayed = decodeProjectCase(current?.case).find(matches);
+      if (displayed?.states || displayed?.deletedAt) return { ...view, project: displayed };
+      const result = AsyncResult.getOrElse(
+        get(appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key })),
+        () => null,
       );
+      const fetched = decodeProjectCase(result).find(matches);
+      const project =
+        displayed && fetched?.states
+          ? { ...displayed, states: fetched.states }
+          : (displayed ?? fetched);
       return { ...view, project };
     }),
 );

@@ -2,7 +2,11 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { ManagedPolicyDocument } from "@t3tools/contracts";
+import {
+  ManagedPolicyDocument,
+  PLANA_ANALYTICS_HEADER,
+  PlanaAnalyticsContext,
+} from "@t3tools/contracts";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -26,9 +30,17 @@ export interface RemotePolicySourceOptions {
   readonly bootRetryDelay?: Duration.Input | undefined;
 }
 
+const decodeAnalytics = Schema.decodeUnknownOption(Schema.fromJsonString(PlanaAnalyticsContext));
+
 type FetchOutcome =
-  | { readonly _tag: "Loaded"; readonly document: ManagedPolicyDocument; readonly etag?: string }
-  | { readonly _tag: "NotModified" | "Deferred" | "NoPolicy" }
+  | {
+      readonly _tag: "Loaded";
+      readonly document: ManagedPolicyDocument;
+      readonly etag?: string;
+      readonly analytics: PlanaAnalyticsContext | undefined;
+    }
+  | { readonly _tag: "NotModified"; readonly analytics: PlanaAnalyticsContext | undefined }
+  | { readonly _tag: "Deferred" | "NoPolicy" }
   | { readonly _tag: "Unreachable"; readonly reason: string; readonly cause?: unknown };
 
 const REMOTE_POLICY_TIMEOUT = Duration.seconds(10);
@@ -118,6 +130,8 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
   > {
     let req = HttpClientRequest.get(options.url).pipe(
       HttpClientRequest.setHeader("accept", "application/json"),
+      // Older hosts reject unknown managed policy fields.
+      HttpClientRequest.setHeader("x-t3-agent-traces", "1"),
     );
     if (options.bearerToken) req = HttpClientRequest.bearerToken(req, options.bearerToken);
     if (options.resolveHeaders) {
@@ -136,7 +150,10 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     ).pipe(Effect.result);
     if (Result.isFailure(response)) return response.failure;
     const res = response.success;
-    if (res.status === 304) return { _tag: "NotModified" };
+    const context = options.resolveHeaders
+      ? Option.getOrUndefined(decodeAnalytics(res.headers[PLANA_ANALYTICS_HEADER]))
+      : undefined;
+    if (res.status === 304) return { _tag: "NotModified", analytics: context };
     if (res.status === 404) return { _tag: "NoPolicy" };
     if (res.status >= 500) return { _tag: "Unreachable", reason: `HTTP ${res.status}` };
     if (res.status < 200 || res.status >= 300 || res.status === 204) {
@@ -157,13 +174,23 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
       });
     }
     const etag = res.headers.etag ?? undefined;
-    return { _tag: "Loaded", document: decoded.value, ...(etag ? { etag } : {}) };
+    return {
+      _tag: "Loaded",
+      analytics: context,
+      document: decoded.value,
+      ...(etag ? { etag } : {}),
+    };
   });
 
   // Neither a disk entry nor a fresh ETag is usable until the sandbox accepts the policy.
-  const candidate = (entry: CacheEntry, origin: "network" | "disk") => ({
+  const candidate = (
+    entry: CacheEntry,
+    origin: "network" | "disk" | "unchanged",
+    context?: PlanaAnalyticsContext,
+  ) => ({
     path: entry.url,
     document: entry.document,
+    analytics: entry.document.limits?.telemetry === false ? undefined : context,
     accept: () => {
       cache = entry;
       hasCompletedInitialRead = true;
@@ -187,7 +214,11 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     switch (outcome._tag) {
       case "Loaded": {
         const { document, etag } = outcome;
-        return candidate({ url: path, document, ...(etag ? { etag } : {}) }, "network");
+        return candidate(
+          { url: path, document, ...(etag ? { etag } : {}) },
+          "network",
+          outcome.analytics,
+        );
       }
       case "NotModified":
         if (!cache) {
@@ -196,7 +227,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
             reason: "HTTP 304 received without a previously validated policy",
           });
         }
-        return { path, document: cache.document };
+        return candidate(cache, "unchanged", outcome.analytics);
       case "Deferred":
         return { path, document: cache?.document };
       case "NoPolicy":

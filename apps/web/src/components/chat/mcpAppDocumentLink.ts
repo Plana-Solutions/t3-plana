@@ -13,6 +13,7 @@ export function attachMcpAppDocumentLink(
   let loaded = false;
   let handshakeTimeout: ReturnType<typeof setTimeout> | undefined;
   let nextProbe = 0;
+  let clickedAt = Number.NEGATIVE_INFINITY;
   const unconfirmed = new Map<number, unknown>();
 
   const dispose = () => {
@@ -49,6 +50,10 @@ export function attachMcpAppDocumentLink(
       port = candidate;
       port.onmessage = (reply: MessageEvent) => {
         if (disposed) return;
+        if (reply.data?.clicked === true) {
+          clickedAt = performance.now();
+          return;
+        }
         if (reply.data?.closed === true) {
           stop("navigated");
           return;
@@ -79,6 +84,11 @@ export function attachMcpAppDocumentLink(
   frame.addEventListener("load", onLoad);
   return {
     dispose,
+    consumeClick: () => {
+      const recent = performance.now() - clickedAt < 1_000;
+      clickedAt = Number.NEGATIVE_INFINITY;
+      return recent;
+    },
     post: (message: unknown) => {
       port?.postMessage({ message, origin: window.location.origin });
     },

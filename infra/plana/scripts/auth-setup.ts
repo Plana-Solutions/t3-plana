@@ -2,7 +2,7 @@
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Command, Flag } from "effect/cli";
+import { Command, Flag, Prompt } from "effect/cli";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -15,6 +15,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { ReportKey } from "../src/provisioning/model.ts";
 import { CustomerResult, type CustomerInput } from "../src/auth/customers.ts";
 import { PLANA_AUTH_BASE_PATH } from "../src/auth/planaAuth.ts";
 
@@ -61,19 +62,33 @@ const command = Command.make(
   {
     stage: Flag.Literals("stage", ["dev", "staging", "prod"]),
     customer: Flag.String("customer").pipe(Flag.withDescription("slug=Company name")),
+    reportKey: Flag.String("report-key").pipe(Flag.withSchema(ReportKey), Flag.optional),
+    outcomeProfile: Flag.Literals("outcomes", ["standard", "property"]).pipe(Flag.optional),
     org: Flag.String("org").pipe(Flag.optional),
     action: Flag.Literals("action", [
       "start",
       "status",
       "resume",
       "verify",
+      "consent",
       "invite",
       "resend",
     ]).pipe(Flag.withDefault("start" as const)),
     admin: Flag.String("admin").pipe(Flag.optional),
     apply: Flag.Boolean("apply").pipe(Flag.withDefault(false)),
   },
-  Effect.fn("AuthSetup.run")(function* ({ stage, customer, org, action, admin, apply }) {
+  Effect.fn("AuthSetup.run")(function* ({
+    stage,
+    customer,
+    org,
+    action,
+    admin,
+    apply,
+    reportKey,
+    outcomeProfile,
+  }) {
+    if (action !== "start" && (Option.isSome(reportKey) || Option.isSome(outcomeProfile)))
+      return yield* Effect.fail("Reporting and outcomes can only be selected at start.");
     const identity = parseCustomerFlag(customer);
     if (!identity) return yield* Effect.fail("Use --customer slug=Name");
     const organizationId = Option.getOrUndefined(org);
@@ -82,12 +97,21 @@ const command = Command.make(
     if ((invites ? !adminEmail : Option.isSome(admin)) || (action !== "start" && !organizationId)) {
       return yield* Effect.fail("Pin --org after start. Supply --admin only for invite or resend.");
     }
+    const consentCallback =
+      action === "consent" && apply
+        ? Redacted.value(
+            yield* Prompt.Password({ message: "Paste the loopback redirect URL here" }),
+          )
+        : undefined;
     const baseURL = yield* Config.NonEmptyString("PLANA_POLICY_URL");
     const result = yield* setupCustomer({
       ...identity,
+      ...(Option.isSome(reportKey) && { reportKey: reportKey.value }),
+      ...(Option.isSome(outcomeProfile) && { outcomeProfile: outcomeProfile.value }),
       stage,
       apply: apply && action !== "status",
       ...(!invites ? { action } : {}),
+      ...(consentCallback !== undefined ? { consentCallback } : {}),
       baseURL,
       ...(organizationId !== undefined ? { organizationId } : {}),
       ...(invites && adminEmail

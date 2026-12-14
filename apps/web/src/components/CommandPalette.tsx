@@ -138,6 +138,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { planaChatEnvironment } from "../plana/projectSidebarState";
+import { planaNewChat, startPlanaChat } from "../plana/projectChat";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
@@ -524,7 +525,9 @@ function OpenCommandPaletteDialog(props: {
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
+  const scratch = useScratchProject();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = scratch;
+  const chatTarget = useAtomValue(planaNewChat);
   const startTriage = useStartTriage();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
@@ -1550,14 +1553,28 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (scratchTargetEnvironmentId !== null && (!plana || canStartPlanaChat)) {
+  if (chatTarget) {
+    actionItems.push({
+      kind: "action",
+      value: "action:new-thread",
+      searchTerms: ["new thread", "chat", "create", "draft"],
+      title: gt`New chat`,
+      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "chat.new",
+      run: () => startPlanaChat(chatTarget, { ...scratch, router, handleNewThread }),
+    });
+  }
+  if (
+    scratchTargetEnvironmentId !== null &&
+    (!plana || (canStartPlanaChat && chatTarget?.project !== null))
+  ) {
     actionItems.push({
       kind: "action",
       value: "action:new-thread-without-project",
       searchTerms: ["new thread", "no project", "without project", "none", "chat"],
       title: gt`New thread without a project`,
       icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
-      shortcutCommand: plana ? "chat.new" : "chat.newWithoutProject",
+      shortcutCommand: "chat.newWithoutProject",
       run: () => startScratchThread(scratchTargetEnvironmentId),
     });
   }
@@ -3025,7 +3042,10 @@ function OpenCommandPaletteDialog(props: {
       (command === "chat.new" ||
         command === "chat.newLocal" ||
         command === "chat.newWithoutProject");
-    const shortcut = plana && isNewThread ? "chat.new" : command;
+    const shortcut =
+      plana && isNewThread && (command !== "chat.newWithoutProject" || chatTarget?.project === null)
+        ? "chat.new"
+        : command;
     const matchingItem =
       isJump || isNewThread
         ? displayedGroups

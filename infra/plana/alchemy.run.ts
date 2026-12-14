@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
 import * as PlanaAiGateway from "./src/aiGateway.ts";
+import { BraintrustPromptSecrets } from "./src/braintrustDeployment.ts";
 import { companyFileBuckets, orgPrefix } from "./src/projectFiles.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
 import * as PolicyWorker from "./src/worker.ts";
@@ -18,7 +19,7 @@ export default Alchemy.Stack(
   {
     providers: Layer.mergeAll(Cloudflare.providers(), Infisical.providers()),
     state: Cloudflare.state(),
-    secrets: planaStackSecrets("/"),
+    secrets: [...planaStackSecrets("/", "/braintrust"), BraintrustPromptSecrets],
   },
   Effect.gen(function* () {
     const enabledProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;

@@ -19,6 +19,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiError from "effect/http-api/HttpApiError";
+import { PLANA_ANALYTICS_HEADER, PlanaAnalyticsContext } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
@@ -96,6 +97,8 @@ import * as RelayDb from "../db.ts";
 export const RELAY_HTTP_ROUTER_CONFIG = {
   maxParamLength: 512,
 } as const;
+
+const encodeAnalytics = Schema.encodeSync(Schema.fromJsonString(PlanaAnalyticsContext));
 
 const appendRelayCredentialResponseHeaders = HttpEffect.appendPreResponseHandler(
   (_request, response) =>
@@ -180,8 +183,6 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
-/** A first ensure creates the sandbox: the wake Worker call may take its full 60 s. */
-const RELAY_SANDBOX_ENSURE_DEADLINE_MS = 65_000;
 export const isSandboxEnsurePath = (url: string) => {
   try {
     return /^\/v1\/sandbox\/ensure\/?$/i.test(new URL(url, "http://relay").pathname);
@@ -273,7 +274,7 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
           isHook
             ? RELAY_HOOK_REQUEST_DEADLINE_MS
             : isSandboxEnsurePath(request.url)
-              ? RELAY_SANDBOX_ENSURE_DEADLINE_MS
+              ? SandboxEnsureQueue.SANDBOX_ENSURE_DEADLINE_MS
               : RELAY_REQUEST_DEADLINE_MS,
         ),
       ),
@@ -1802,6 +1803,7 @@ export const layerServerApi = HttpApiBuilder.group(
             .getForUser({
               userId: owner.userId,
               ifNoneMatch: headers["if-none-match"],
+              agentTraces: headers["x-t3-agent-traces"] === "1",
             })
             .pipe(
               Effect.catch((error) =>
@@ -1810,23 +1812,22 @@ export const layerServerApi = HttpApiBuilder.group(
                 ),
               ),
             );
-          switch (result._tag) {
-            case "NotFound":
-              return yield* new HttpApiError.NotFound({});
-            case "NotModified":
-              return HttpServerResponse.empty({
-                status: 304,
-                headers: result.etag === undefined ? {} : { etag: result.etag },
-              });
-            case "Loaded":
-              return yield* HttpServerResponse.json(result.document, {
-                status: 200,
-                headers: {
-                  ...(result.etag === undefined ? {} : { etag: result.etag }),
-                  "cache-control": "private, no-store",
-                },
-              }).pipe(Effect.orDie);
+          if (result._tag === "NotFound") return yield* new HttpApiError.NotFound({});
+          const responseHeaders = {
+            ...(result.etag === undefined ? {} : { etag: result.etag }),
+            "cache-control": "private, no-store",
+            ...(result.analytics &&
+            sandboxEnvironmentIdForUser(owner.userId) === principal.environmentId
+              ? { [PLANA_ANALYTICS_HEADER]: encodeAnalytics(result.analytics) }
+              : {}),
+          };
+          if (result._tag === "NotModified") {
+            return HttpServerResponse.empty({ status: 304, headers: responseHeaders });
           }
+          return yield* HttpServerResponse.json(result.document, {
+            status: 200,
+            headers: responseHeaders,
+          }).pipe(Effect.orDie);
         }, mapRelayCommonApiErrors("not_authorized")),
       );
   }),

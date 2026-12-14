@@ -9349,6 +9349,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Aperçu de la vue client",
+  "491523e0a5acb2f8": "Développeur",
+  "99afca88f813c94a": "Masquez les entrées et sorties des outils, les durées, les erreurs et les résumés du raisonnement dans vos discussions. Les discussions partagées utilisent toujours la vue client.",
   "cc6da158de92bd5f": [
     "Fichiers importés : ",
     ["added"],
@@ -9468,7 +9471,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
-  "c4d9890249b60534": "Aucun projet clôturé.",
   "ce9a4284583ec40b": "Nouveau projet",
   "12d42d168d61430a": "Impossible de créer le projet.",
   "baaf07d893736ec8": "Créer",
@@ -19664,6 +19666,9 @@
   "8467ff4782eb3d00": "Panneau latéral",
   "2843b5e02c1d158e": "Vue principale",
   "67ade6d93560c517": "Lecteur d’écran",
+  "26a14c6453cfe33a": "Afficher un aperçu en direct en mode Zen",
+  "3067a7f662043222": "Affiche un aperçu pendant que l’agent travaille. Désactivez cette option pour regrouper l’activité sur une ligne que vous pouvez déplier pour voir les détails.",
+  "4ca8dcf78a6d65b9": "Rétablir le réglage par défaut de l’aperçu en direct en mode Zen",
   "f81a46ae2bdf1781": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
   "d9507e2ba61f5d8a": "Réinitialiser les appels d’outils dans la discussion à la valeur par défaut",
   "c805c04e419a7bda": "Ce que le lecteur d’écran annonce du fil ouvert : le début d’un tour, quand il a besoin de vous, et sa fin. Statut et messages ajoute ce que l’agent écrit avant son dernier message. Tout ajoute chaque étape.",
@@ -23357,5 +23362,41 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "ff9b71ac1fb5a900": "Dissocier le bien",
+  "4564aaafeb198a15": "Associer un bien",
+  "4fdae16f6bd4c614": "Rechercher des biens",
+  "944c158c116e8ea2": "Créer et associer",
+  "89d78f39e9542fc0": [
+    "Dissocier ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ce projet ? Le bien et ses fichiers seront conservés."
+  ],
+  "919cc093139c4743": "Impossible de charger les biens.",
+  "d57344b61e27b12d": [
+    "Créer ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " et l’associer à ce projet ?"
+  ],
+  "75b277a4a60c9eba": "Aucun bien trouvé.",
+  "9e0e71048f2e77ca": "Archivé",
+  "58a56cb3f0905132": "Afficher plus",
+  "ef6d3e1bec38205f": "Impossible de mettre à jour les liens avec les biens.",
+  "6732783eb49f39de": "Supprimer le projet ?",
+  "190a93912cd6f8e5": "Impossible de mettre à jour le projet.",
+  "fc63d8a53889b8b7": "Aucun projet supprimé.",
+  "ae941769cc6d8b56": "Restaurer le projet",
+  "574d769b71b6aade": "Clôturer le projet",
+  "719dc840fb34f05c": "Rouvrir le projet",
+  "8a71aa97fd850811": "Supprimer le projet",
+  "d6c8fad26b565faa": "Supprimé",
+  "3c2751eb97f2c61f": "Le projet sera supprimé pour toute l’organisation. Les discussions, les fichiers et les liens avec les biens seront conservés. Vous pourrez le restaurer sous Paramètres → Organisation → Corbeille.",
+  "afd5ff761625cc9a": "Corbeille",
+  "7a18660403650f50": "Impossible de charger les projets."
 }

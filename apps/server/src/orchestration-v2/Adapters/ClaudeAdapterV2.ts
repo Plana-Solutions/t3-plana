@@ -248,6 +248,7 @@ import {
   normalizeMcpText,
 } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import { HasActiveInspector, restrictedThreadDetails } from "../RestrictedThreadDetails.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
@@ -2722,6 +2723,7 @@ const subagentDeviceInstructions: HookCallback = () =>
   });
 
 export function makeClaudeQueryOptions(input: {
+  readonly omitThinkingSummaries?: boolean;
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
   readonly nativeThreadId: string;
@@ -2778,6 +2780,7 @@ export function makeClaudeQueryOptions(input: {
     input.appendSystemPromptFileText?.replace(/\r?\n$/, ""),
     launchArgAppendSystemPrompt,
   ].filter((text): text is string => typeof text === "string" && text.length > 0);
+  if (input.omitThinkingSummaries) extraArgs["thinking-display"] = "omitted";
   const requestThinkingSummaries =
     compiledSelection.settings.alwaysThinkingEnabled !== false &&
     extraArgs["thinking-display"] !== "omitted";
@@ -6055,6 +6058,7 @@ const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
   !query.resumed && !query.receivedInit;
 
 interface ClaudeLiveQueryContext {
+  readonly summarizedThinking: boolean;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   nativeThreadId: string;
   readonly settingsCwd: string | null;
@@ -6564,6 +6568,8 @@ export interface ClaudeAdapterV2Options {
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
+  const restricted = yield* restrictedThreadDetails;
+  const hasActiveInspector = yield* HasActiveInspector;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
@@ -10549,6 +10555,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   parentItemId: null,
                   ordinal: block.ordinal,
                   type: "reasoning",
+                  ...(Ref.getUnsafe(queryContext)?.summarizedThinking
+                    ? { providerSummary: true as const }
+                    : {}),
                   title: "Thinking",
                   text: update.text,
                   streaming: !update.completed,
@@ -12576,6 +12585,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   update.text.trim() !== "" &&
                   update.messageId === message.message.id &&
                   update.followsThinking &&
+                  !restricted &&
                   claudeWritesUpdatesAsThinking(message.message.model)
                 ) {
                   yield* emitAssistantTextArtifacts({
@@ -14967,6 +14977,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             mcpOverrides.sdkSettings,
           );
           const queryOptions = makeClaudeQueryOptions({
+            omitThinkingSummaries: restricted && !(yield* hasActiveInspector),
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -15076,6 +15087,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
           const closed = yield* Deferred.make<void, never>();
           const context: ClaudeLiveQueryContext = {
+            summarizedThinking:
+              queryOptions.thinking?.type === "adaptive" &&
+              queryOptions.thinking.display === "summarized",
             queryPolicy,
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,

@@ -895,6 +895,7 @@ export const RelayCloudMintCredentialProofPayload = Schema.Struct({
   deviceId: Schema.optional(TrimmedNonEmptyString),
   nonce: TrimmedNonEmptyString,
   scope: Schema.Array(Schema.Literal("environment:connect")),
+  inspect: Schema.optionalKey(Schema.Literal(true)),
 });
 export type RelayCloudMintCredentialProofPayload = typeof RelayCloudMintCredentialProofPayload.Type;
 
@@ -1356,6 +1357,7 @@ const RelayServerGroup = HttpApiGroup.make("server")
     HttpApiEndpoint.get("getHostPolicy", "/v1/host/policy", {
       headers: {
         "if-none-match": Schema.optionalKey(Schema.String),
+        "x-t3-agent-traces": Schema.optionalKey(Schema.String),
       },
       success: [
         ManagedPolicyDocument.pipe(HttpApiSchema.status(200)),

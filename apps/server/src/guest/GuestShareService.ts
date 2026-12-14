@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts";
 import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import { restrictedThreadDetails } from "../orchestration-v2/RestrictedThreadDetails.ts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -49,6 +50,7 @@ import {
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
+import { customerReadOnly } from "@t3tools/shared/customerProjection";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { buildBoundedThreadProjection } from "../orchestration-v2/threadHistoryPaging.ts";
 import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
@@ -226,6 +228,9 @@ const make = Effect.gen(function* () {
   const analytics = yield* AnalyticsService.AnalyticsService;
   const documents = yield* DocumentText.DocumentText;
   const plana = yield* PlanaShare.make;
+  const hosted = yield* restrictedThreadDetails;
+  const shownItem = (item: OrchestrationV2TurnItem) =>
+    hosted ? customerReadOnly.item(item) : item;
   const signer = yield* PayloadSigner.make(SIGNING_SECRET_NAME);
   /** A truncated HMAC keeps invite links short. 128 bits is still far beyond guessing range. */
   const inviteSignature = (shareId: string) =>
@@ -624,8 +629,9 @@ const make = Effect.gen(function* () {
           if (item.kind !== "event") return [];
           if (endsShare(item.event)) return [ended];
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
-          const shown =
-            item.event.type === "turn-item.updated"
+          const shown = hosted
+            ? customerReadOnly.streamItem(item)
+            : item.event.type === "turn-item.updated"
               ? { ...item, event: { ...item.event, payload: withoutFileText(item.event.payload) } }
               : item;
           const updated = threadOf(item.event);
@@ -647,12 +653,13 @@ const make = Effect.gen(function* () {
       : Effect.sleep(
           Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
         );
+    const projection = hosted ? customerReadOnly.thread(snapshot.projection) : snapshot.projection;
     const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
-        ...snapshot.projection,
-        turnItems: snapshot.projection.turnItems.map(withoutFileText),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+        ...projection,
+        turnItems: projection.turnItems.map(withoutFileText),
+        visibleTurnItems: projection.visibleTurnItems.map(rowWithoutFileText),
       }),
     });
     const openingSnapshot = {
@@ -734,7 +741,7 @@ const make = Effect.gen(function* () {
   });
 
   const render = Effect.fn("GuestShareService.render")(function* (session: string, itemId: string) {
-    const { item } = yield* threadItem(session, itemId);
+    const item = shownItem((yield* threadItem(session, itemId)).item);
     if (item.type !== "dynamic_tool") return yield* unavailable;
     const reference = htmlRenderFromToolItem(item);
     const [attachmentId] = threadHtmlRenderAttachmentIds(item.threadId, [item]);
@@ -748,7 +755,7 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    return { item: projectTurnItemForDetail(withoutFileText(item)) };
+    return { item: projectTurnItemForDetail(withoutFileText(shownItem(item))) };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -763,7 +770,8 @@ const make = Effect.gen(function* () {
       share.id,
       page.items.map((row) => row.item),
     );
-    return { ...page, items: page.items.map(rowWithoutFileText) };
+    const shown = hosted ? customerReadOnly.history(page) : page;
+    return { ...shown, items: shown.items.map(rowWithoutFileText) };
   });
 
   const commandOutput = Effect.fn("GuestShareService.commandOutput")(function* (
@@ -771,7 +779,7 @@ const make = Effect.gen(function* () {
     itemId: string,
   ) {
     const { thread, share, item } = yield* threadItem(session, itemId);
-    if (item.type !== "command_execution") return yield* unavailable;
+    if (hosted || item.type !== "command_execution") return yield* unavailable;
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(thread.id)
       .pipe(Effect.mapError(() => unavailable));

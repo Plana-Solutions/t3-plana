@@ -18,6 +18,7 @@ import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthDiagnosticsReadScope,
+  AuthOrchestrationInspectScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -221,6 +222,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.mcpAppsUpdateModelContext]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsListPages]: AuthOrchestrationReadScope,
   [WS_METHODS.mcpAppsOpenPage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.mcpAppsPageVisited]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsPagesChanged]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeVcsStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeVcsBranch]: AuthOrchestrationReadScope,
@@ -379,6 +381,19 @@ const requiredScopesForRpcCall = (
     : scopes;
 };
 
+const inspectionMethods = new Set<string>([
+  ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
+  ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
+  ORCHESTRATION_V2_WS_METHODS.getNativeChildWork,
+  ORCHESTRATION_V2_WS_METHODS.getTurnDiff,
+  ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff,
+  WS_METHODS.serverGetTraceDiagnostics,
+  WS_METHODS.serverGetProcessDiagnostics,
+  WS_METHODS.serverGetProcessResourceHistory,
+  WS_METHODS.serverGetResourceTelemetryHistory,
+  WS_METHODS.subscribeResourceTelemetry,
+]);
+
 /**
  * `onAuthorized` runs once after an authorized request succeeds; for a stream
  * RPC, that is when the stream completes. Every RPC passes through here, so it
@@ -387,11 +402,18 @@ const requiredScopesForRpcCall = (
 export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
+  restrictDetails = false,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
+    if (
+      restrictDetails &&
+      inspectionMethods.has(rpc._tag) &&
+      !scopes.includes(AuthOrchestrationInspectScope)
+    )
+      return Effect.fail(rpcAuthorizationError(AuthOrchestrationInspectScope));
     return onAuthorized === undefined
       ? effect
       : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));

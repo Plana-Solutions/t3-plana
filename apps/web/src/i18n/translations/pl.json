@@ -10243,6 +10243,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Podgląd widoku klienta",
+  "491523e0a5acb2f8": "Deweloper",
+  "99afca88f813c94a": "Ukryj dane wejściowe i wyjściowe narzędzi, czasy wykonania, błędy i podsumowania rozumowania w swoich czatach. Udostępnione czaty zawsze korzystają z widoku klienta.",
   "cc6da158de92bd5f": [
     "Przesłane pliki: ",
     ["added"],
@@ -10362,7 +10365,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
-  "c4d9890249b60534": "Brak zamkniętych projektów.",
   "ce9a4284583ec40b": "Nowy projekt",
   "12d42d168d61430a": "Nie udało się utworzyć projektu.",
   "baaf07d893736ec8": "Utwórz",
@@ -21011,6 +21013,9 @@
   "8467ff4782eb3d00": "Panel boczny",
   "2843b5e02c1d158e": "Widok główny",
   "67ade6d93560c517": "Czytnik ekranu",
+  "26a14c6453cfe33a": "Pokazuj podgląd na żywo w trybie Zen",
+  "3067a7f662043222": "Wyświetla podgląd podczas pracy agenta. Wyłącz tę opcję, aby zwinąć aktywność do jednego wiersza, który możesz rozwinąć, by zobaczyć szczegóły.",
+  "4ca8dcf78a6d65b9": "Przywróć domyślne ustawienie podglądu na żywo w trybie Zen",
   "f81a46ae2bdf1781": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko ostateczne odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
   "d9507e2ba61f5d8a": "Zresetuj wywołania narzędzi w czacie do domyślnych",
   "c805c04e419a7bda": "To, co czytnik ekranu słyszy z otwartego wątku: początek tury, moment, gdy potrzebuje Cię, oraz jej zakończenie. Status i komunikaty dodają to, co agent pisze przed swoją ostatnią wiadomością. Wszystko dodaje każdy krok.",
@@ -24887,5 +24892,41 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "ff9b71ac1fb5a900": "Odłącz nieruchomość",
+  "4564aaafeb198a15": "Połącz nieruchomość",
+  "4fdae16f6bd4c614": "Szukaj nieruchomości",
+  "944c158c116e8ea2": "Utwórz i połącz",
+  "89d78f39e9542fc0": [
+    "Odłączyć ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " od tego projektu? Nieruchomość i jej pliki zostaną zachowane."
+  ],
+  "919cc093139c4743": "Nie udało się wczytać nieruchomości.",
+  "d57344b61e27b12d": [
+    "Utworzyć ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i połączyć z tym projektem?"
+  ],
+  "75b277a4a60c9eba": "Nie znaleziono nieruchomości.",
+  "9e0e71048f2e77ca": "Zarchiwizowano",
+  "58a56cb3f0905132": "Pokaż więcej",
+  "ef6d3e1bec38205f": "Nie udało się zaktualizować powiązań nieruchomości.",
+  "6732783eb49f39de": "Usunąć projekt?",
+  "190a93912cd6f8e5": "Nie udało się zaktualizować projektu.",
+  "fc63d8a53889b8b7": "Brak usuniętych projektów.",
+  "ae941769cc6d8b56": "Przywróć projekt",
+  "574d769b71b6aade": "Zamknij projekt",
+  "719dc840fb34f05c": "Otwórz projekt ponownie",
+  "8a71aa97fd850811": "Usuń projekt",
+  "d6c8fad26b565faa": "Usunięto",
+  "3c2751eb97f2c61f": "Projekt zostanie usunięty dla wszystkich w organizacji. Czaty, pliki i powiązania z nieruchomościami zostaną zachowane. Projekt można przywrócić w sekcji Ustawienia → Organizacja → Kosz.",
+  "afd5ff761625cc9a": "Kosz",
+  "7a18660403650f50": "Nie udało się wczytać projektów."
 }

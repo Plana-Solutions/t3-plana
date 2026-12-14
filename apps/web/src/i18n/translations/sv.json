@@ -5958,7 +5958,7 @@
   "cae675e4fe1f0bae": ["återställs om ", ["duration"]],
   "57b9b005b24f55c5": "Oformaterad text",
   "d09775b3946ffc98": "Assembly",
-  "2e90146a23faa738": "Fråga vad som helst. @ filer, $ färdigheter, / kommandon",
+  "2e90146a23faa738": "Fråga om en fastighet, ett projekt eller ett dokument…",
   "33d049d4935616a6": "Snabbmeny",
   "e692e031f82cd6d3": "Redigerare",
   "9cabf6351248fa9d": "Öppna i redigerare",
@@ -9246,6 +9246,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Förhandsvisa kundvyn",
+  "491523e0a5acb2f8": "Utvecklare",
+  "99afca88f813c94a": "Dölj verktygens indata, utdata, tidsåtgång, fel och resonemangssammanfattningar i dina chattar. Delade chattar visas alltid i kundvyn.",
   "cc6da158de92bd5f": [
     "Uppladdade filer: ",
     ["added"],
@@ -9365,7 +9368,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Underlag",
-  "c4d9890249b60534": "Inga avslutade projekt.",
   "ce9a4284583ec40b": "Nytt projekt",
   "12d42d168d61430a": "Kunde inte skapa projektet.",
   "baaf07d893736ec8": "Skapa",
@@ -19455,6 +19457,9 @@
   "8467ff4782eb3d00": "Sidopanel",
   "2843b5e02c1d158e": "Huvudvy",
   "67ade6d93560c517": "Skärmläsare",
+  "26a14c6453cfe33a": "Visa förhandsvisningar i realtid i Zen",
+  "3067a7f662043222": "Visa en förhandsvisning medan agenten arbetar. Stäng av för att samla aktiviteten på en rad som du kan öppna för att se detaljer.",
+  "4ca8dcf78a6d65b9": "Återställ förhandsvisningar i Zen till standardinställningen",
   "f81a46ae2bdf1781": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
   "d9507e2ba61f5d8a": "Återställ verktygsanrop i chatten till standard",
   "c805c04e419a7bda": "Vad en skärmläsare hör från den öppna tråden: när en omgång startar, behöver dig och avslutas. Status och meddelanden lägger till vad agenten skriver före sitt sista meddelande. Allt lägger till varje steg.",
@@ -23095,5 +23100,41 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "ff9b71ac1fb5a900": "Koppla bort fastighet",
+  "4564aaafeb198a15": "Koppla fastighet",
+  "4fdae16f6bd4c614": "Sök fastigheter",
+  "944c158c116e8ea2": "Skapa och koppla",
+  "89d78f39e9542fc0": [
+    "Vill du koppla bort ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " från projektet? Fastigheten och dess filer finns kvar."
+  ],
+  "919cc093139c4743": "Kunde inte läsa in fastigheter.",
+  "d57344b61e27b12d": [
+    "Vill du skapa ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " och koppla fastigheten till projektet?"
+  ],
+  "75b277a4a60c9eba": "Inga fastigheter hittades.",
+  "9e0e71048f2e77ca": "Arkiverad",
+  "58a56cb3f0905132": "Visa fler",
+  "ef6d3e1bec38205f": "Kunde inte uppdatera fastighetskopplingarna.",
+  "6732783eb49f39de": "Ta bort projektet?",
+  "190a93912cd6f8e5": "Kunde inte uppdatera projektet.",
+  "fc63d8a53889b8b7": "Inga borttagna projekt.",
+  "ae941769cc6d8b56": "Återställ projekt",
+  "574d769b71b6aade": "Avsluta projekt",
+  "719dc840fb34f05c": "Öppna projekt igen",
+  "8a71aa97fd850811": "Ta bort projekt",
+  "d6c8fad26b565faa": "Borttaget",
+  "3c2751eb97f2c61f": "Projektet tas bort för alla i organisationen. Chattar, filer och kopplingar till fastigheter finns kvar. Du kan återställa projektet under Inställningar → Organisation → Papperskorg.",
+  "afd5ff761625cc9a": "Papperskorg",
+  "7a18660403650f50": "Det gick inte att läsa in projekten."
 }

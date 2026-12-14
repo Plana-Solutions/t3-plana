@@ -25,9 +25,10 @@ This dry run writes nothing. A missing ID means the organization is new. A 404 c
 ## Start and resume
 
 1. Start only with authorization. Use Operations or `plana_customer_setup --action start --apply`. Save the returned ID as `org` and pin it on all later calls. If the ID is known, include `--org "$org"` even on start. Repeating start must reuse the organization without inviting anyone. Never edit shared maps or deploy Policy to add a customer.
-2. Run `node scripts/provision.ts --stage "$stage" --interactive` on the trusted runner described in the runbook. It claims the next available step for that stage. Check the company before consenting. Follow [Executor setup and recovery](references/executor.md). The runner needs its own environment, separate from the setup CLI.
-3. Check `plana_customer_setup --action status --org "$org"`. Inspect the generation, step and blocker. A file assignment and an Executor ID alone do not prove readiness. Resolve the cause and use `--action resume --org "$org" --apply`. After a lost runner, confirm it stopped before reclaiming its lease after 15 minutes. A ready company can be checked again with `--action verify --org "$org" --apply`.
-4. Run [the isolation checks](references/verify.md) with disposable dev companies. Report what ran independently of configuration. Defer first-login and employee checks until authorized. Preserve all working credentials, copies and storage.
+2. The Policy Worker's Cloudflare Effect Workflow runs `storage` and `executor` automatically, then prepares bot consent. The app generates its file identity automatically. Follow [Executor setup and recovery](references/executor.md).
+3. The workflow sets `blocked: "consent"` with a `consentUrl`. Open that URL in a private browser signed in as the dedicated bot, verify the company and connection, approve, then submit the loopback redirect with `plana_customer_setup --action consent --org "$org" --apply` (or Operations). Keep the callback URL out of chat and logs.
+4. Check `plana_customer_setup --action status --org "$org"`. Inspect the generation, step and blocker. A file assignment and an Executor ID alone do not prove readiness. Resolve any blocker and use `--action resume --org "$org" --apply`. A ready company can be checked again with `--action verify --org "$org" --apply`.
+5. Run [the isolation checks](references/verify.md) with disposable dev companies. Report what ran independently of configuration. Defer first-login and employee checks until authorized. Preserve all working credentials, copies and storage.
 
 Keep a private record of the stage, ID, slug, resource references, source revision, generation and outcomes. Never record passwords, tokens, signed URLs, consent callbacks or invitation links.
 

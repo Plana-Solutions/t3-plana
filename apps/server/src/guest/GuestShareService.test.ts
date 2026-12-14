@@ -616,6 +616,115 @@ it.effect("gives the guest a failed edit without the text it tried to write", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("gives a hosted company's guest no command, tool trace or reasoning on any read", () =>
+  Effect.gen(function* () {
+    const { guestShares, credential } = yield* shareThread;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const command = yield* writeItem("item:command", {
+      type: "command_execution",
+      status: "completed",
+      input: "cat PRIVATE_path",
+      output: "PRIVATE_output\n",
+    });
+    const runId = yield* ownerRun;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      events: Array.from({ length: 30 }, (_, index) => ({
+        id: EventId.make(`event:later-${index}`),
+        type: "turn-item.updated" as const,
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`item:later-${index}`),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: index + 2,
+          status: "completed" as const,
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "user_message" as const,
+          messageId: MessageId.make(`message:later-${index}`),
+          text: `Ask ${index}`,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          inputIntent: "turn_start" as const,
+          attachments: [],
+        },
+      })),
+    });
+    const opening = Array.from(
+      yield* Stream.runCollect(Stream.take(yield* guestShares.stream(session), 2)),
+    );
+    const older: Array<OrchestrationV2ThreadHistoryPage> = [];
+    let cursor =
+      opening[1]?.type === "thread" && opening[1].item.kind === "snapshot"
+        ? (opening[1].item.historyCursor ?? null)
+        : null;
+    while (cursor !== null) {
+      const page: OrchestrationV2ThreadHistoryPage = yield* guestShares.history(session, cursor);
+      older.push(page);
+      cursor = page.hasMoreHistory ? page.nextCursor : null;
+    }
+    assert.include(JSON.stringify(older), "item:command");
+    const live = yield* (yield* guestShares.stream(session)).pipe(
+      Stream.filter((event) => event.type === "thread" && event.item.kind === "event"),
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    const tool = yield* writeItem("item:tool", {
+      type: "dynamic_tool",
+      status: "completed",
+      toolName: "PRIVATE_tool",
+      input: { token: "PRIVATE_token" },
+      output: "PRIVATE_trace",
+    });
+    const page = createAttachmentId(threadId, "html")!;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+    yield* fileSystem.writeFileString(`${attachmentsDir}/${page}.html`, "<p>Rent roll</p>");
+    const chart = yield* writeItem("item:chart", {
+      type: "dynamic_tool",
+      status: "completed",
+      toolName: "mcp__t3-code__html_render",
+      input: { html: "PRIVATE_source" },
+      output: { htmlRender: { attachmentId: page, title: "Rent roll", height: 300 } },
+    });
+    assert.equal((yield* guestShares.render(session, chart)).title, "Rent roll");
+    const reads = [
+      opening,
+      older,
+      yield* guestShares.item(session, chart),
+      Array.from(yield* Fiber.join(live)),
+      yield* guestShares.item(session, command),
+      yield* guestShares.item(session, tool),
+    ];
+    const sent = JSON.stringify(reads);
+    assert.notInclude(sent, "PRIVATE_");
+    assert.include(sent, "item:command");
+    assert.include(sent, "item:tool");
+    assert.equal(
+      (yield* Effect.flip(guestShares.commandOutput(session, command))).reason,
+      "unavailable",
+    );
+  }).pipe(
+    Effect.provide(layerTest),
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromEnv({ env: { PLANA_PROJECT_FILES_TOKEN: "test-token" } }),
+    ),
+  ),
+);
+
 it.effect("pages the guest back through turns older than the stream's snapshot", () =>
   Effect.gen(function* () {
     const { guestShares, credential } = yield* shareThread;

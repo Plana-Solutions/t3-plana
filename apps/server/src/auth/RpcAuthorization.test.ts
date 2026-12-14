@@ -16,6 +16,7 @@ import {
   TurnItemId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthOrchestrationInspectScope,
   AuthSourceControlWriteScope,
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
@@ -144,6 +145,39 @@ describe("RPC scope middleware", () => {
     }),
   );
 });
+
+it.effect("protects the separate command output stream only in restricted environments", () =>
+  Effect.gen(function* () {
+    const method = ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const input = { threadId: ThreadId.make("chat"), itemId: TurnItemId.make("command") };
+    const output = (restricted: boolean, inspect: boolean) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            group.toLayerHandler(method, () => Stream.empty),
+            RpcAuthorization.layer(
+              inspect
+                ? [AuthOrchestrationReadScope, AuthOrchestrationInspectScope]
+                : [AuthOrchestrationReadScope],
+              undefined,
+              restricted,
+            ),
+          ),
+        ),
+        Effect.flatMap((client) => Stream.runDrain(client[method](input))),
+      );
+    expect(yield* output(true, false).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationInspectScope,
+    });
+    yield* output(true, true);
+    yield* output(false, false);
+  }).pipe(Effect.scoped),
+);
 
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {

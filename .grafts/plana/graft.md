@@ -164,6 +164,18 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   of age, including after undoing a discard. `apps/web/src/lib/discardComposerDraft.test.ts`,
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
   and `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Property links belong to the selected project.** Linking and unlinking send only the
+  chosen property IDs to the current app, desk and case. A missing property can be created
+  and linked in a single action. `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
+- **Project files open in the right panel.** Previewing a file from a project needs no
+  chat. The file key, app, desk and case identify the selection. Only a matching Executor
+  response can supply the file context for a message.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` and
+  `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Closing and deleting projects are reversible.** Closed projects can still start chats.
+  Deleting requires confirmation. Deleted projects keep existing chats and files accessible
+  but cannot start new project chats or change property links until restored.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
 - **Executor cases list as issues without an API key.** The Executor tracker finds case apps by their
   tools, reads and writes one desk's cases through Executor's `call` tool, and leaves hidden apps
   alone. A tracker marked `keyless` reports its status without a stored credential, and connecting
@@ -214,6 +226,25 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `apps/server/src/background/KeepAwake.test.ts` ("uses relay keep-awake for provisioned sandboxes
   and OS inhibitor only for local hosts").
+- **Company roles cannot grant inspection.** The relay checks the current membership in the
+  stage's pinned organization. A developer must also have the explicit role. The internal
+  endpoint denies unknown users and unconfigured stages. Invitations use verified email or
+  a linked account to determine activation. `infra/plana/src/auth/planaAuth.test.ts` and
+  `infra/plana/scripts/developer-role.test.ts` exercise these boundaries.
+- **Chat inspection is private to the authorized sandbox owner.** Hosted thread snapshots,
+  replay and live updates preserve progress without sending diagnostics to customers.
+  Command output requires a separate inspection grant. A guest always gets the customer view.
+  `apps/server/src/ws.test.ts` ("settled reasoning keeps its final chunk as a delta before compaction, live and on replay"),
+  `apps/server/src/auth/RpcAuthorization.test.ts` ("protects the separate command output stream only in restricted environments"),
+  `apps/server/src/orchestration-v2/CustomerProjection.test.ts`,
+  `apps/server/src/orchestration-v2/ThreadSearch.test.ts`,
+  `apps/server/src/guest/GuestShareService.test.ts` and
+  `apps/server/src/orchestration-v2/ThreadFind.test.ts`,
+  `apps/server/src/peer/PeerThreadRelay.test.ts`,
+  `apps/server/src/mcp/OrchestratorMcpService.activity.test.ts` and
+  `apps/web/src/plana/DeveloperSettings.browser.test.tsx` cover delivery, search, sharing and preview.
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` checks that hosted Claude
+  queries omit summaries without active inspection and never promote thinking to chat text.
 - **Owner and member invitations and password resets open the Plana dashboard.** Better Auth
   generates the token. The Resend message links to `/set-password?reset=…` so T3 cannot
   consume the credential as a pairing token. `infra/plana/src/auth/planaAuth.test.ts`
@@ -235,11 +266,19 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
   `infra/relay/src/http/Api.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
+- **Executor owns the company connection's permissions.** Provisioning runs inside the Cloudflare
+  Effect Workflow, creates EU R2 storage and a scoped connection for the company's app copy, and on
+  retry and verification checks the binding while preserving the apps, accounts, tools and events
+  chosen in Executor. `infra/plana/src/provisioning/provisioning.test.ts`.
 - **Only invited colleagues can open a shared company chat.** Plana uses the guest timeline
   with account access instead of a public invitation. Policy checks both current memberships.
   The owner server checks the signed viewer and the live share, attributes each proposal and
   releases the directory entry when the share ends.
   `apps/server/src/guest/GuestShareService.test.ts`, `apps/web/src/components/threadActionMenu.logic.test.ts`.
+- **Customer reports follow verified provisioning.** A reporting assignment is unique per stage.
+  A live organization-scoped policy read carries it even on a 304. Queued events cannot cross
+  report assignments. `infra/plana/src/orgPolicyObject.test.ts`, `infra/plana/src/service.test.ts`,
+  `infra/relay/src/environments/RelayPolicyProxy.test.ts`, `apps/server/src/telemetry/AnalyticsService.test.ts`.
 - **A sandbox can only request files for its own organization.** The policy Worker verifies
   current membership for signed policy reads and file grants. It selects the company's R2 bucket
   from the signed organization ID and denies grants for unmapped organizations. Only output
@@ -314,6 +353,10 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/web/src/components/settings/TypographySettings.browser.test.tsx` ("renders the interface
   font size half inert in policy edit mode while keeping family editable"),
   `infra/plana/src/auth/planaAuth.test.ts`.
+- **Member removal stops and unlinks the sandbox without deleting its backup.** Failed revocation
+  leaves removal retryable. A newer invitation or a live check of a replacement membership in the same company can unblock wakes.
+  `infra/plana/src/auth/planaAuth.test.ts`, `infra/plana/src/daytonaWake.test.ts`,
+  `infra/relay/src/accounts/AccountDeletion.test.ts`, `infra/relay/src/environments/SandboxWake.test.ts`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
   folders. `node scripts/release-smoke.ts` from the repo root.
@@ -346,6 +389,15 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/server/src/policy/ManagedPolicy.test.ts` ("starts unmanaged while remote policy is
   missing/unreachable and does not advertise recovered limits until restart", "keeps the last
   valid remote policy active on a mid-run 404 or outage", "serializes concurrent reload calls").
+- **Inspection is short-lived and only for your own sandbox.** `orchestration:inspect` comes only
+  from T3 Connect: the relay signs it into a mint when the environment id is the account's own
+  sandbox and the policy service says yes, and the host checks the id again. No pairing, MCP or
+  default grant carries it, and its session and open sockets end within 10 minutes unless a
+  reconnect grants it again.
+  `infra/relay/src/environments/EnvironmentConnector.test.ts`,
+  `infra/relay/src/environments/RelayPolicyProxy.test.ts`,
+  `apps/server/src/cloud/CloudLink.test.ts`,
+  `apps/server/src/auth/EnvironmentAuth.test.ts`.
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
   change can only break them through shared code. Run the tests in `infra/plana` and
   `infra/executor`.

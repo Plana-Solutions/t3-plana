@@ -1,3 +1,4 @@
+import { HasActiveInspector, restrictedThreadDetails } from "../RestrictedThreadDetails.ts";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -2265,6 +2266,8 @@ export interface CodexAdapterV2Options {
 export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
+  const restricted = yield* restrictedThreadDetails;
+  const hasActiveInspector = yield* HasActiveInspector;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
@@ -4500,6 +4503,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 turnItem: {
                   ...item,
                   type: "reasoning",
+                  ...(part.stream === "summary" ? { providerSummary: true as const } : {}),
                   nativeItemRef,
                   ...(interrupted ? { status: "interrupted" as const } : {}),
                 },
@@ -8440,7 +8444,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 withAppServerDeadline("config/read"),
               );
-            const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
+            const configuredReasoningSummary =
+              restricted && !(yield* hasActiveInspector)
+                ? "none"
+                : (config?.model_reasoning_summary ?? undefined);
             const stdioMcpServers =
               config === undefined ? undefined : codexStdioMcpServerNames(config.mcp_servers);
             const pinned = pinnedStdioMcpServers.get(threadId);

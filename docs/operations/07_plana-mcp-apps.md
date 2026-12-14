@@ -24,6 +24,16 @@ A page with no other arguments still appears in the Apps section when `project` 
 
 For a record change in a standalone page, send `ui/open-link` with the app's resource URI and a fragment such as `#page=show_case&desk=general&key=4`. Encode string arguments with `URLSearchParams`. Plana accepts the named page only on the current visible app and matching resource. This keeps the browser URL, sidebar and project actions together. Rendering a different project inside the frame alone leaves the host on the previous project. Existing `#row=` links still resolve through the catalog.
 
+### Previewing project files
+
+When the host advertises `hostCapabilities.experimental["plana/project-file-preview"]`,
+`show_case` and project-scoped `show_files` can open a file from a user click. Send
+`ui/open-link` with the same `#page=show_case&desk=general&key=4` fragment and add
+`fileKey` and `fileName` through `URLSearchParams`. Use the object key from the listing.
+The host checks the active project and requests fresh access through `files.presign`.
+Keep signed URLs out of navigation and model context. For hosts without this capability,
+the app can still request a download link.
+
 ### Attaching the current selection
 
 Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/blob/6b94a18563b3bece3f81e94ea87c6583a486217e/packages/apps-next/skills/app-authoring/SKILL.md) with their own authorized connection. Standalone pages publish a named JSON object through `ui/update-model-context`. Opening a chat snapshots that selection into a removable attachment. The chip reopens the page, while the agent receives the selection and the app slug. No property link is stored on the thread.
@@ -75,3 +85,21 @@ T3's Issues page reads cases from any Executor app that has the tools below, thr
 Settings → Source control & issues → Executor links a **T3 Project** (workspace) to a desk. Each **Plana project** is a case in a desk. New case chats run in the uniquely bound workspace for that desk. A primary binding takes precedence over additional scopes. Unbound desks and chats outside a case use the scratch workspace. Resolve conflicting bindings in Settings. See the [Plana glossary](../internals/00_glossary.md#plana). There is no API key to enter. An app the user hid from the sidebar is not read.
 
 Executor does not tell an app who is calling, so a case filed or commented on from T3's Issues page has no author unless the tool input carries one. Agents pass their user's name as `actor`.
+
+## 6. Assessment receipts
+
+An Executor page can report a completed assessment through `<app>.assessments.save` and
+a confirmed outcome through `<app>.assessments.recordOutcome`. Return the receipt in
+`structuredContent` only after committing the change. Never echo a proposed change as a receipt.
+A reply, a case state change and a page refresh do not establish an assessment outcome.
+
+Both results include `desk`, `key` (the case key), a stable `assessmentId`, a positive integer
+`revision` and `persisted: true`. Keep the same revision on retries. Increment it on changes.
+When the exact originating question in the current workspace is known, include
+`sourceQuestion: { threadId, messageId }`. The server hashes these identifiers before enqueueing.
+Omit that link if the question is unknown or belongs to a different owner.
+
+A confirmed outcome additionally requires `confirmed: true` and an `outcome` snapshot with
+at least one supported measurement. Send calendar dates as YYYY-MM-DD and active time as
+whole minutes. Send the full confirmed snapshot on updates. See the [receipt schemas](../../apps/server/src/telemetry/PlanaAnalytics.ts)
+for the allowed fields and municipal review values. Do not send tenant details or notes.

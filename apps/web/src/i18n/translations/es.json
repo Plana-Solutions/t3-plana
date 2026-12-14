@@ -9290,6 +9290,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Vista previa del cliente",
+  "491523e0a5acb2f8": "Desarrollador",
+  "99afca88f813c94a": "Oculta las entradas y salidas de las herramientas, los tiempos, los errores y los resúmenes de razonamiento en tus chats. Los chats compartidos siempre usan la vista del cliente.",
   "cc6da158de92bd5f": [
     "Archivos subidos: ",
     ["added"],
@@ -9409,7 +9412,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
-  "c4d9890249b60534": "No hay proyectos cerrados.",
   "ce9a4284583ec40b": "Nuevo proyecto",
   "12d42d168d61430a": "No se pudo crear el proyecto.",
   "baaf07d893736ec8": "Crear",
@@ -19564,6 +19566,9 @@
   "8467ff4782eb3d00": "Panel lateral",
   "2843b5e02c1d158e": "Vista principal",
   "67ade6d93560c517": "Lector de pantalla",
+  "26a14c6453cfe33a": "Mostrar vistas previas en tiempo real en modo Zen",
+  "3067a7f662043222": "Muestra una vista previa mientras trabaja el agente. Desactiva esta opción para agrupar la actividad en una fila que puedes desplegar para ver los detalles.",
+  "4ca8dcf78a6d65b9": "Restablecer las vistas previas en tiempo real del modo Zen al valor predeterminado",
   "f81a46ae2bdf1781": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
   "d9507e2ba61f5d8a": "Restablecer las llamadas a herramientas en el chat al valor predeterminado",
   "c805c04e419a7bda": "Lo que oye un lector de pantalla del hilo abierto: el inicio de un turno, cuando te necesita y su final. Estado y mensajes añade lo que el agente escribe antes de su último mensaje. Todo añade cada paso.",
@@ -23246,5 +23251,41 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "ff9b71ac1fb5a900": "Desvincular inmueble",
+  "4564aaafeb198a15": "Vincular inmueble",
+  "4fdae16f6bd4c614": "Buscar inmuebles",
+  "944c158c116e8ea2": "Crear y vincular",
+  "89d78f39e9542fc0": [
+    "¿Desvincular ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de este proyecto? Se conservarán el inmueble y sus archivos."
+  ],
+  "919cc093139c4743": "No se pudieron cargar los inmuebles.",
+  "d57344b61e27b12d": [
+    "¿Crear ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " y vincularlo a este proyecto?"
+  ],
+  "75b277a4a60c9eba": "No se encontraron inmuebles.",
+  "9e0e71048f2e77ca": "Archivado",
+  "58a56cb3f0905132": "Mostrar más",
+  "ef6d3e1bec38205f": "No se pudieron actualizar los vínculos de los inmuebles.",
+  "6732783eb49f39de": "¿Eliminar el proyecto?",
+  "190a93912cd6f8e5": "No se pudo actualizar el proyecto.",
+  "fc63d8a53889b8b7": "No hay proyectos eliminados.",
+  "ae941769cc6d8b56": "Restaurar proyecto",
+  "574d769b71b6aade": "Cerrar proyecto",
+  "719dc840fb34f05c": "Reabrir proyecto",
+  "8a71aa97fd850811": "Eliminar proyecto",
+  "d6c8fad26b565faa": "Eliminado",
+  "3c2751eb97f2c61f": "Se eliminará el proyecto para toda la organización. Se conservarán los chats, los archivos y los vínculos a los inmuebles. Puedes restaurarlo en Configuración → Organización → Papelera.",
+  "afd5ff761625cc9a": "Papelera",
+  "7a18660403650f50": "No se pudieron cargar los proyectos."
 }

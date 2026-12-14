@@ -21,6 +21,7 @@ import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { AgentTraceContext } from "../telemetry/PlanaTracing.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -95,6 +96,7 @@ const makeHandler = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const client = yield* HttpClient.HttpClient;
+  const traces = yield* AgentTraceContext;
 
   /**
    * Whether current settings still give the thread this server at the routed address. Routes are
@@ -102,15 +104,22 @@ const makeHandler = Effect.gen(function* () {
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
     function* (threadId: ThreadId, upstream: McpGateway.McpGatewayUpstream) {
-      return gatewayStillAllows(
-        yield* settings.getSettings,
-        yield* projections
-          .getThreadShell(threadId)
-          .pipe(Effect.flatMap(gatewayThread(upstream.name, settings.managedPolicy))),
-        upstream,
-      );
+      const current = yield* settings.getSettings;
+      const thread = yield* projections
+        .getThreadShell(threadId)
+        .pipe(Effect.flatMap(gatewayThread(upstream.name, settings.managedPolicy)));
+      if (!gatewayStillAllows(current, thread, upstream)) return undefined;
+      const traceparent =
+        upstream.name === "executor" &&
+        thread &&
+        !("localExecutor" in thread && thread.localExecutor) &&
+        upstream.transport.url.startsWith("https://") &&
+        thread.activeRunId
+          ? traces.parent(thread.activeRunId)
+          : undefined;
+      return { traceparent };
     },
-    (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+    (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
   );
 
   const notices = yield* McpSignInNotices.McpSignInNotices;
@@ -193,11 +202,14 @@ const makeHandler = Effect.gen(function* () {
     );
     // Scoped to this request, so an agent that hangs up cancels the upstream call too.
     const http = HttpClient.withScope(client);
-    const send = (token: string) => {
+    const handshake = body === undefined || isHandshake(body);
+    const send = (token: string, traceparent: string | undefined) => {
       let outgoing = HttpClientRequest.make(method)(upstream.transport.url).pipe(
         HttpClientRequest.setHeaders({ ...configured, ...forwarded }),
         HttpClientRequest.bearerToken(token),
       );
+      if (traceparent && !handshake)
+        outgoing = HttpClientRequest.setHeader(outgoing, "traceparent", traceparent);
       if (body !== undefined) {
         outgoing = HttpClientRequest.bodyUint8Array(
           outgoing,
@@ -216,7 +228,6 @@ const makeHandler = Effect.gen(function* () {
 
     // A handshake that fails is the provider's startup failure, which its adapter shows with a
     // Sign in card (asking the gateway); a later call fails mid-turn, where only T3 can ask.
-    const handshake = body === undefined || isHandshake(body);
     const signInRequired = Effect.sync(() => route.setSignInRequired(true)).pipe(
       Effect.andThen(handshake ? Effect.void : notices.announce(scope.thread.threadId, name)),
       Effect.as(
@@ -244,21 +255,26 @@ const makeHandler = Effect.gen(function* () {
         route.ended.pipe(Effect.as(undefined)),
       );
 
-    const token = yield* whileRouted(oauth.accessToken(upstream));
+    const workspace = McpGateway.workspaceBearer(upstream);
+    const token = yield* whileRouted(
+      workspace ? Effect.succeed(workspace) : oauth.accessToken(upstream),
+    );
     if (token === undefined) return revokedResponse;
     if (token.value === undefined) return yield* signInRequired;
-    if (!(yield* authorized)) return revokedResponse;
-    const sent = yield* whileRouted(send(token.value));
+    const access = yield* authorized;
+    if (!access) return revokedResponse;
+    const sent = yield* whileRouted(send(token.value, access.traceparent));
     if (sent === undefined) return revokedResponse;
     let response = sent.value;
-    if (response.status === 401) {
+    if (response.status === 401 && !workspace) {
       // The upstream may have revoked it early: refresh once, then ask for a new sign-in.
       const next = yield* whileRouted(oauth.accessToken(upstream, token.value));
       if (next === undefined) return revokedResponse;
       if (next.value === undefined || next.value === token.value) return yield* signInRequired;
       // Anything may have changed while the refresh waited.
-      if (!(yield* authorized)) return revokedResponse;
-      const retried = yield* whileRouted(send(next.value));
+      const refreshed = yield* authorized;
+      if (!refreshed) return revokedResponse;
+      const retried = yield* whileRouted(send(next.value, refreshed.traceparent));
       if (retried === undefined) return revokedResponse;
       response = retried.value;
       if (response.status === 401) return yield* signInRequired;

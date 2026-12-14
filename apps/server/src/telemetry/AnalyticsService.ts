@@ -16,6 +16,7 @@ import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import type * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -24,15 +25,27 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
+import * as EventSink from "./EventSink.ts";
+import type { UsageService } from "../usage/UsageService.ts";
+import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
-interface BufferedAnalyticsEvent {
+type PendingEvent =
+  | (PlanaAnalytics.PlanaEvent & {
+      readonly plana: symbol;
+      readonly anonymous?: never;
+    })
+  | {
+      readonly plana?: never;
+      readonly event: string;
+      readonly properties?: Readonly<Record<string, unknown>>;
+      /** Sent under its own id, without the install id, so it links to nothing else. */
+      readonly anonymous?: true;
+    };
+
+type BufferedAnalyticsEvent = PendingEvent & {
   readonly uuid: string;
-  readonly event: string;
-  readonly properties?: Readonly<Record<string, unknown>>;
   readonly capturedAt: string;
-  /** Sent under its own id, without the install id, so it links to nothing else. */
-  readonly anonymous?: true;
-}
+};
 
 interface DeliveryState {
   readonly failedBatch: ReadonlyArray<BufferedAnalyticsEvent>;
@@ -107,6 +120,12 @@ const wslDistroFamily = (distroName: string): string | undefined => {
   return WSL_DISTRO_FAMILIES.find(([prefix]) => name.startsWith(prefix))?.[1] ?? "other";
 };
 
+// Importing the usage readers here would load the provider registry while its drivers initialize.
+export class ModelRates extends Context.Service<
+  ModelRates,
+  Pick<UsageService["Service"], "prepareRates" | "cachedRates">
+>()("t3/telemetry/AnalyticsService/ModelRates") {}
+
 export class AnalyticsService extends Context.Service<
   AnalyticsService,
   {
@@ -114,9 +133,14 @@ export class AnalyticsService extends Context.Service<
     readonly record: (
       event: string,
       properties?: Readonly<Record<string, unknown>>,
-      options?: { readonly anonymous?: boolean },
+      options?: {
+        readonly anonymous?: boolean;
+        readonly plana?: PlanaAnalytics.Attribution | undefined;
+      },
     ) => Effect.Effect<boolean>;
 
+    readonly planaBinding?: symbol | null;
+    readonly planaBindings?: Stream.Stream<symbol> | undefined;
     readonly flush: Effect.Effect<void>;
 
     /**
@@ -147,7 +171,6 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
 }
 
 /** @public */
-/** @public */
 export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
   const hostEnvironment = yield* HostProcess.Environment;
@@ -155,8 +178,11 @@ export const make = Effect.gen(function* () {
   const enabledByDefault = !isCiEnvironment(hostEnvironment);
   const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
-  const policyAllows =
-    ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
+  const policy = yield* ManagedPolicy.ManagedPolicy;
+  const policyAllows = ManagedPolicy.deniedBy(policy, "telemetry") === undefined;
+  const hosted =
+    Boolean(hostEnvironment.T3CODE_ENVIRONMENT_ID?.trim()) ||
+    hostEnvironment.T3CODE_RELAY_POLICY === "1";
   // A cached PATH does not establish consent from the current login shell.
   const telemetryEnabled = Effect.suspend(() => {
     if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
@@ -177,6 +203,8 @@ export const make = Effect.gen(function* () {
     );
   });
   const httpClient = yield* HttpClient.HttpClient;
+  const sink = yield* EventSink.EventSink;
+  const usage = yield* ModelRates;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const { distinctId, installId } = yield* getTelemetryIdentity;
   const crypto = yield* SecureRandom.SecureRandom;
@@ -200,24 +228,10 @@ export const make = Effect.gen(function* () {
     Option.flatMapNullishOr(telemetryConfig.wslDistroName, wslDistroFamily),
   );
 
-  const enqueueBufferedEvent = (
-    uuid: string,
-    event: string,
-    properties: Readonly<Record<string, unknown>> | undefined,
-    anonymous: boolean,
-  ) =>
+  const enqueueBufferedEvent = (uuid: string, pending: PendingEvent) =>
     Effect.flatMap(DateTime.now, (now) =>
       Ref.modify(bufferRef, (current) => {
-        const appended = [
-          ...current,
-          {
-            uuid,
-            event,
-            ...(properties ? { properties } : {}),
-            capturedAt: DateTime.formatIso(now),
-            ...(anonymous ? { anonymous: true as const } : {}),
-          } satisfies BufferedAnalyticsEvent,
-        ];
+        const appended = [...current, { ...pending, uuid, capturedAt: DateTime.formatIso(now) }];
 
         const next =
           appended.length > telemetryConfig.maxBufferedEvents
@@ -238,6 +252,18 @@ export const make = Effect.gen(function* () {
     events: ReadonlyArray<BufferedAnalyticsEvent>,
   ) {
     if (!(yield* telemetryEnabled) || !distinctId) return;
+
+    if (hosted) {
+      const binding = policy.analytics;
+      if (!binding) return;
+      const current = events.flatMap((event) => {
+        if (event.plana !== binding.generation) return [];
+        const { plana: _generation, ...captured } = event;
+        return [captured];
+      });
+      if (current.length === 0) return;
+      return yield* sink.send(binding.context, current).pipe(Effect.timeout(SEND_TIMEOUT));
+    }
 
     const payload = {
       api_key: telemetryConfig.ingestKey,
@@ -362,16 +388,37 @@ export const make = Effect.gen(function* () {
     function* (event, properties, options) {
       if (!(yield* telemetryEnabled) || !distinctId) return false;
 
+      let pending: PendingEvent;
+      if (hosted) {
+        const binding = policy.analytics;
+        if (!binding || options?.anonymous) return false;
+        const started = options?.plana?.binding;
+        if (started !== undefined && started !== binding.generation) return false;
+        const projected = PlanaAnalytics.projectEvent(
+          binding.context,
+          event,
+          properties,
+          options?.plana,
+          yield* usage.cachedRates,
+        );
+        if (!projected) return false;
+        if (projected.event === "chat_message_sent") yield* usage.prepareRates;
+        pending = { ...projected, plana: binding.generation };
+      } else {
+        if (event.startsWith("plana.")) return false;
+        pending = {
+          event,
+          ...(properties ? { properties } : {}),
+          ...(options?.anonymous ? { anonymous: true } : {}),
+        };
+      }
+
       // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
       const uuid = yield* Effect.exit(crypto.uuidV7());
       if (Exit.isFailure(uuid)) return false;
+      if (pending.plana && pending.plana !== policy.analytics?.generation) return false;
 
-      const enqueueResult = yield* enqueueBufferedEvent(
-        uuid.value,
-        event,
-        properties,
-        options?.anonymous === true,
-      );
+      const enqueueResult = yield* enqueueBufferedEvent(uuid.value, pending);
       if (enqueueResult.dropped) {
         yield* Effect.logDebug("analytics buffer full; dropping oldest event", {
           size: enqueueResult.size,
@@ -413,7 +460,15 @@ export const make = Effect.gen(function* () {
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
   );
 
-  return AnalyticsService.of({ record, flush, recordOwners });
+  return AnalyticsService.of({
+    record,
+    flush,
+    recordOwners,
+    get planaBinding() {
+      return hosted ? (policy.analytics?.generation ?? null) : null;
+    },
+    planaBindings: hosted ? policy.analyticsChanges : undefined,
+  });
 });
 
 export const layer = Layer.effect(AnalyticsService, make);

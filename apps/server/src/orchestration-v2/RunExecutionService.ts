@@ -1246,6 +1246,8 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             driver: input.providerThread.driver,
             context: { ...analyticsContext, segment: "initial" },
+            question: { threadId: input.run.threadId, messageId: input.run.userMessageId },
+            issues: input.appThread.issues,
           });
         }
         const routeIdentity: ProviderEventRouteIdentity = {

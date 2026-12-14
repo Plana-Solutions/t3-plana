@@ -36,6 +36,7 @@ export const SandboxEnsureErrorReason = Schema.Literals([
   "ensure_failed",
   "link_failed",
   "restart_failed",
+  "stop_failed",
   "delete_failed",
   "delete_pending",
   "keep_awake_failed",
@@ -107,6 +108,7 @@ export class EnvironmentWakeRpcs extends RpcGroup.make(
     error: SandboxEnsureRpcError,
   }),
   Rpc.make("restartSandbox", { payload: SandboxRestartRequest, error: SandboxEnsureRpcError }),
+  Rpc.make("stopSandbox", { payload: SandboxAccountRequest, error: SandboxEnsureRpcError }),
   Rpc.make("deleteSandbox", { payload: SandboxDeleteRequest, error: SandboxEnsureRpcError }),
   Rpc.make("keepSandboxAwake", { payload: SandboxKeepAwakeRequest, error: SandboxEnsureRpcError }),
   Rpc.make("probeBootPhase", {
@@ -115,3 +117,62 @@ export class EnvironmentWakeRpcs extends RpcGroup.make(
     error: SandboxEnsureRpcError,
   }),
 ) {}
+
+export const tracePath = "/v1/internal/agent-traces";
+export const traceBatchSize = 32;
+// Only public driver names cross the sandbox boundary. A custom driver can be user-named.
+export const TraceDriver = Schema.Literals([
+  "claudeAgent",
+  "codex",
+  "antigravity",
+  "cursor",
+  "grok",
+  "opencode",
+  "kiro",
+  "pi",
+  "muse",
+  "fx",
+  "acpRegistry",
+  "other",
+]);
+export type TraceDriver = typeof TraceDriver.Type;
+export const TraceModel = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
+);
+const spanId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{16}$/));
+const measure = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const TraceSpan = Schema.Struct({
+  revision: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  driver: TraceDriver,
+  conversationId: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  runHash: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  spanId,
+  parentSpanId: Schema.optionalKey(spanId),
+  name: Schema.Literals([
+    "t3.run",
+    "agent.turn",
+    "agent.subagent",
+    "tool.executor",
+    "tool.mcp",
+    "tool.command",
+    "tool.file",
+    "tool.search",
+    "tool.other",
+  ]),
+  status: Schema.Literals(["completed", "interrupted", "failed", "cancelled"]),
+  start: measure,
+  end: measure,
+  model: Schema.optionalKey(TraceModel),
+  usageStatus: Schema.optionalKey(Schema.Literals(["complete", "partial", "unavailable"])),
+  mixedModels: Schema.optionalKey(Schema.Boolean),
+  inputTokens: Schema.optionalKey(measure),
+  outputTokens: Schema.optionalKey(measure),
+  cachedTokens: Schema.optionalKey(measure),
+  cacheCreationTokens: Schema.optionalKey(measure),
+  reasoningTokens: Schema.optionalKey(measure),
+  otherInputTokens: Schema.optionalKey(measure),
+  otherOutputTokens: Schema.optionalKey(measure),
+});
+export type TraceSpan = typeof TraceSpan.Type;
+export const TraceBatch = Schema.NonEmptyArray(TraceSpan).check(Schema.isMaxLength(traceBatchSize));

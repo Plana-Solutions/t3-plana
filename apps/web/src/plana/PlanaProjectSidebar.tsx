@@ -5,25 +5,23 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { usePlanaAuth } from "../auth/planaAuthClient";
-import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useRightPanelStore } from "../rightPanelStore";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { issueTrackerBindings } from "@t3tools/client-runtime/state/issue-trackers";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   PLANA_SHARED_CHATS,
   PlanaSharedChat,
-  EXECUTOR_TRACKER,
   executorDeskScope,
-  issueTrackerBindingScopes,
   parseExecutorDeskScope,
   type EnvironmentId,
   type McpAppPagesApp,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { Link, useParams, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, useParams, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -34,6 +32,7 @@ import {
   CalendarDaysIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  EllipsisIcon,
   FileIcon,
   FolderIcon,
   InfoIcon,
@@ -41,9 +40,10 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import { use, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { use, useId, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
 
 import { BackgroundThreadContext } from "../components/chat/backgroundThread";
+import { Alert, AlertDescription } from "../components/ui/alert";
 import {
   Dialog,
   DialogPopup,
@@ -53,6 +53,8 @@ import {
   DialogPanel,
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
+import { requestConfirmDialog } from "../confirmDialog";
 import { toastManager } from "../components/ui/toast";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -80,19 +82,17 @@ import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
   useHiddenThreadKeys,
-  useProjects,
-  useQuietThreadShell,
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { issueEnvironment } from "../state/issues";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
+import { ProjectPropertyAction } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
+import { planaDeskProjects, selectedProject, startProjectChat } from "./projectChat";
 import {
-  caseDisplayKey,
   isExecutorAppLink,
   caseIssueKey,
   decodeProjectCase,
@@ -103,7 +103,6 @@ import {
   openProjectView,
   projectChats,
   ROOT_VIEW,
-  safeHttpsUrl,
   type ProjectCase,
   type ProjectFileRow,
   type PropertyApp,
@@ -113,11 +112,12 @@ import {
   appTool,
   showMoreItems,
   createBlankProject,
+  changeProject,
+  type ProjectLifecycleChange,
   caseLinks,
   planaCatalog,
-  activeCaseResult,
   planaSidebarView,
-  presignProjectFile,
+  projectPageFile,
 } from "./projectSidebarState";
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
@@ -144,29 +144,9 @@ interface PendingCatalog {
 
 export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   const catalog = useAtomValue(planaCatalog);
-  const projects = useProjects();
-  const connections = useEnvironmentQuery(
-    catalog?.app
-      ? issueTrackerEnvironment.connections({ environmentId: catalog.environmentId, input: {} })
-      : null,
-  );
+  const deskProjects = useAtomValue(planaDeskProjects);
   if (!catalog?.app) return catalog;
   const { environmentId, pages, hidden, shown, app } = catalog;
-  const bindings = issueTrackerBindings(connections.data);
-  const deskProjects = new Map<string, ScopedProjectRef | null>();
-  const primary = new Set<string>();
-  for (const project of projects) {
-    if (project.environmentId !== environmentId) continue;
-    const binding = bindings[project.id];
-    if (binding?.tracker !== EXECUTOR_TRACKER) continue;
-    for (const scope of new Set(issueTrackerBindingScopes(binding))) {
-      const exact = binding.scope === scope;
-      if (!exact && primary.has(scope)) continue;
-      const ambiguous = exact ? primary.has(scope) : deskProjects.has(scope);
-      if (exact) primary.add(scope);
-      deskProjects.set(scope, ambiguous ? null : scopeProjectRef(environmentId, project.id));
-    }
-  }
   return {
     environmentId,
     app,
@@ -182,7 +162,7 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
     apps: pages.apps,
     hidden,
     server: pages.server,
-    deskProjects: connections.data === null ? null : deskProjects,
+    deskProjects,
   };
 }
 
@@ -422,21 +402,27 @@ function useAppItems<A>(
   const loading = AsyncResult.isInitial(result) || (result._tag !== "Success" && result.waiting);
   const more = page && typeof page === "object" && "nextCursor" in page && page.nextCursor;
   return {
+    page,
     items: decode(page),
     loading,
     unavailable: !loading && !page,
     unconfigured:
       !!page && typeof page === "object" && "configured" in page && page.configured === false,
-    more: more ? (
-      <ActionRow
-        icon={<ChevronDownIcon className="size-4" />}
-        label={gt`Show more`}
-        disabled={result.waiting}
-        onClick={() =>
-          showMoreItems(appAtomRegistry, target.environmentId, target.app.showCaseTool, name, args)
+    more: more
+      ? {
+          icon: <ChevronDownIcon className="size-4" />,
+          label: gt`Show more`,
+          disabled: result.waiting,
+          onClick: () =>
+            showMoreItems(
+              appAtomRegistry,
+              target.environmentId,
+              target.app.showCaseTool,
+              name,
+              args,
+            ),
         }
-      />
-    ) : null,
+      : null,
   };
 }
 
@@ -473,28 +459,130 @@ function ClosedProjects(props: {
   readonly target: PlanaSidebarTarget;
   readonly onOpen: (project: ProjectCase) => void;
 }) {
-  const closed = useAppItems(
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const projects = useAppItems(
     props.target,
     `${props.target.app.id}.cases.list`,
     { state: "closed", limit: PROJECT_PAGE_SIZE },
     decodeProjectCases,
   );
+  if (!projects.items.length) return null;
   return (
     <>
-      {closed.items.map((project) => (
-        <ProjectRow
-          key={JSON.stringify([project.desk, project.key])}
-          project={project}
-          onOpen={props.onOpen}
-        />
-      ))}
-      {closed.more}
-      {closed.items.length === 0 && !closed.loading ? (
-        <EmptyRow>
-          <T>No closed projects.</T>
-        </EmptyRow>
-      ) : null}
+      <ActionRow
+        icon={
+          expanded ? (
+            <ChevronDownIcon className="size-4" />
+          ) : (
+            <ChevronRightIcon className="size-4" />
+          )
+        }
+        label={gt({ context: "projects that are closed" })`Closed`}
+        expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      />
+      {expanded &&
+        projects.items.map((project) => (
+          <ProjectRow
+            key={JSON.stringify([project.desk, project.key])}
+            project={project}
+            onOpen={props.onOpen}
+          />
+        ))}
+      {expanded && projects.more && <ActionRow {...projects.more} />}
     </>
+  );
+}
+
+function useOpenProject(
+  { environmentId, app }: PlanaSidebarTarget,
+  canOperate: boolean,
+  onNavigate?: () => void,
+) {
+  const router = useRouter();
+  return (project: ProjectCase) => {
+    appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
+    if (!canOperate) return;
+    onNavigate?.();
+    void router.navigate({
+      to: "/$environmentId/pages/$pageTool",
+      params: { environmentId, pageTool: app.showCaseTool },
+      search: { args: { desk: project.desk, key: project.key } },
+    });
+  };
+}
+
+export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }) {
+  const { app } = target;
+  const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
+  const [expanded, setExpanded] = useState(false);
+  if (
+    !cases.page ||
+    typeof cases.page !== "object" ||
+    !("supportsProjectDeletion" in cases.page) ||
+    cases.page.supportsProjectDeletion !== true
+  )
+    return null;
+  return (
+    <section className="rounded-lg border border-border bg-card p-4">
+      <h2>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          <T>Trash</T>
+        </Button>
+      </h2>
+      {expanded && <DeletedProjects target={target} />}
+    </section>
+  );
+}
+
+function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
+  const { environmentId, app } = target;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const openProject = useOpenProject(target, canOperate);
+  const projects = useAppItems(
+    target,
+    `${app.id}.cases.list`,
+    { state: "deleted", limit: PROJECT_PAGE_SIZE },
+    decodeProjectCases,
+  );
+  if (projects.loading) return <LoadingRows />;
+  if (projects.unavailable)
+    return (
+      <EmptyRow>
+        <T>Could not load projects.</T>
+      </EmptyRow>
+    );
+  if (!projects.items.length)
+    return (
+      <EmptyRow>
+        <T>No deleted projects.</T>
+      </EmptyRow>
+    );
+  return (
+    <ul className="mt-2 divide-y divide-border">
+      {projects.items.map((project) => (
+        <li key={JSON.stringify([project.desk, project.key])}>
+          <Button variant="ghost" disabled={!canOperate} onClick={() => openProject(project)}>
+            <FolderIcon />
+            <span className="truncate">{project.title}</span>
+          </Button>
+        </li>
+      ))}
+      {projects.more && (
+        <li>
+          <Button variant="ghost" disabled={projects.more.disabled} onClick={projects.more.onClick}>
+            {projects.more.label}
+          </Button>
+        </li>
+      )}
+    </ul>
   );
 }
 
@@ -517,9 +605,11 @@ function propertyReference(
 function PropertyRow({
   target,
   property,
+  project,
   onNavigate,
 }: {
   target: PlanaSidebarTarget;
+  project?: ProjectCase | undefined;
   property: PropertySelection & { readonly subtitle?: string | null | undefined };
   onNavigate: () => void;
 }) {
@@ -553,21 +643,31 @@ function PropertyRow({
       detail={property.subtitle ?? undefined}
       onClick={onNavigate}
       action={
-        draft !== null && canOperate ? (
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Add to chat` + " · " + property.title}
-            title={gt`Add to chat`}
-            disabled={attached}
-            onClick={() => {
-              useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
-              onNavigate();
-            }}
-          >
-            <PlusIcon className="size-3.5" />
-          </Button>
-        ) : null
+        <>
+          {draft !== null && canOperate ? (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`Add to chat` + " · " + property.title}
+              title={gt`Add to chat`}
+              disabled={attached}
+              onClick={() => {
+                useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
+                onNavigate();
+              }}
+            >
+              <PlusIcon className="size-3.5" />
+            </Button>
+          ) : null}
+          {project?.supportsPropertyLinks && !project.deletedAt && canOperate && (
+            <ProjectPropertyAction
+              environmentId={environmentId}
+              appId={app.id}
+              project={project}
+              unlink={property}
+            />
+          )}
+        </>
       }
     />
   );
@@ -579,6 +679,7 @@ function NewProjectDialog(props: {
   readonly onCreate: (project: ProjectCase) => void;
 }) {
   const gt = useGT();
+  const formId = useId();
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -604,18 +705,19 @@ function NewProjectDialog(props: {
       }}
     >
       <DialogPopup showCloseButton={!saving}>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              <T>New project</T>
-            </DialogTitle>
-          </DialogHeader>
-          <DialogPanel>
+        <DialogHeader>
+          <DialogTitle>
+            <T>New project</T>
+          </DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            id={formId}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
             <Input
               aria-label={gt`Project name`}
               placeholder={gt`Project name`}
@@ -624,21 +726,23 @@ function NewProjectDialog(props: {
               disabled={saving}
               required
             />
-            {failed ? (
-              <p role="alert" className="mt-2 text-destructive text-sm">
+          </form>
+          {failed ? (
+            <Alert variant="error">
+              <AlertDescription>
                 <T>Could not create project.</T>
-              </p>
-            ) : null}
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={saving} onClick={props.onClose}>
-              <T>Cancel</T>
-            </Button>
-            <Button type="submit" disabled={saving || !name.trim()}>
-              <T>Create</T>
-            </Button>
-          </DialogFooter>
-        </form>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </DialogPanel>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={saving} onClick={props.onClose}>
+            <T>Cancel</T>
+          </Button>
+          <Button type="submit" form={formId} disabled={saving || !name.trim()}>
+            <T>Create</T>
+          </Button>
+        </DialogFooter>
       </DialogPopup>
     </Dialog>
   );
@@ -768,23 +872,11 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const { target } = props;
   const { environmentId, app } = target;
   const gt = useGT();
-  const router = useRouter();
   const [creating, setCreating] = useState(false);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
-  const [showClosed, setShowClosed] = useState(false);
-
-  const openProject = (project: ProjectCase) => {
-    appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
-    if (!canOperate) return;
-    props.onNavigate();
-    void router.navigate({
-      to: "/$environmentId/pages/$pageTool",
-      params: { environmentId, pageTool: app.showCaseTool },
-      search: { args: { desk: project.desk, key: project.key } },
-    });
-  };
+  const openProject = useOpenProject(target, canOperate, props.onNavigate);
 
   return (
     <>
@@ -829,25 +921,13 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
               onOpen={openProject}
             />
           ))}
-          {cases.more}
+          {cases.more && <ActionRow {...cases.more} />}
           {cases.items.length === 0 && !cases.loading ? (
             <EmptyRow>
               <T>No open projects.</T>
             </EmptyRow>
           ) : null}
-          <ActionRow
-            icon={
-              showClosed ? (
-                <ChevronDownIcon className="size-4" />
-              ) : (
-                <ChevronRightIcon className="size-4" />
-              )
-            }
-            label={gt({ context: "projects that are closed" })`Closed`}
-            expanded={showClosed}
-            onClick={() => setShowClosed(!showClosed)}
-          />
-          {showClosed ? <ClosedProjects target={target} onOpen={openProject} /> : null}
+          <ClosedProjects target={target} onOpen={openProject} />
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>
@@ -864,7 +944,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
               onNavigate={props.onNavigate}
             />
           ))}
-          {properties.more}
+          {properties.more && <ActionRow {...properties.more} />}
           {properties.items.length === 0 && !properties.loading ? (
             <EmptyRow>
               <T>No properties yet.</T>
@@ -890,6 +970,88 @@ const sectionIcons = new Map([
   ["activity", ActivityIcon],
   ["details", InfoIcon],
 ]);
+
+function ProjectActions({
+  target: { environmentId, app },
+  project,
+  onDeleted,
+}: {
+  readonly target: PlanaSidebarTarget;
+  readonly project: ProjectCase;
+  readonly onDeleted: () => void;
+}) {
+  const gt = useGT();
+  const router = useRouter();
+  const [saving, setSaving] = useState(false);
+  const update = async (change: ProjectLifecycleChange) => {
+    if (saving) return;
+    const location = router.state.location;
+    if (change.action === "delete") {
+      const confirmed = await requestConfirmDialog(
+        [
+          gt`Delete project?`,
+          project.title,
+          gt`This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it in Settings → Organization → Trash.`,
+        ].join("\n\n"),
+        { variant: "destructive" },
+      );
+      if (!confirmed) return;
+    }
+    setSaving(true);
+    const ok = await changeProject(appAtomRegistry, environmentId, app.id, project, change);
+    setSaving(false);
+    if (!ok) {
+      toastManager.add({ type: "error", title: gt`Could not update project.` });
+    } else if (change.action === "delete" && router.state.location === location) {
+      onDeleted();
+    }
+  };
+  if (project.deletedAt) {
+    return project.supportsProjectDeletion ? (
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={saving}
+        onClick={() => void update({ action: "restore" })}
+      >
+        <T>Restore project</T>
+      </Button>
+    ) : null;
+  }
+  const open = project.state.category === "open";
+  const next = open
+    ? (project.states?.find(
+        (state) => state.category === "closed" && state.closeReason === "completed",
+      ) ?? project.states?.find((state) => state.category === "closed" && !state.closeReason))
+    : project.states?.find((state) => state.category === "open");
+  if (!next && !project.supportsProjectDeletion) return null;
+  return (
+    <Menu>
+      <MenuTrigger
+        render={<Button size="icon-xs" variant="ghost" />}
+        aria-label={gt`Project actions`}
+        disabled={saving}
+      >
+        <EllipsisIcon className="size-4" />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        {next && (
+          <MenuItem onClick={() => void update({ action: "setState", state: next.name })}>
+            {open ? <T>Close project</T> : <T>Reopen project</T>}
+          </MenuItem>
+        )}
+        {project.supportsProjectDeletion && (
+          <>
+            {next && <MenuSeparator />}
+            <MenuItem variant="destructive" onClick={() => void update({ action: "delete" })}>
+              <T>Delete project</T>
+            </MenuItem>
+          </>
+        )}
+      </MenuPopup>
+    </Menu>
+  );
+}
 
 function ProjectView(props: {
   readonly desk: string;
@@ -941,60 +1103,75 @@ function ProjectView(props: {
     decodeProjectFiles,
   );
   const properties = project?.properties ?? [];
+  const linkProperty =
+    project?.supportsPropertyLinks && !project.deletedAt && canOperate ? (
+      <ProjectPropertyAction
+        environmentId={environmentId}
+        appId={app.id}
+        project={project}
+        compact={properties.length > 0}
+      />
+    ) : null;
 
+  const route = useThreadRouteTarget();
+  const params = useParams({ strict: false });
+  const setPageFile = useAtomSet(projectPageFile);
   const openFile = (file: ProjectFileRow) => {
-    // Web pre-opens a blank tab during the click so popup blockers allow navigation after await;
-    // Electron denies blank popups and forwards only real https URLs to the system browser.
-    const tab = typeof window.desktopBridge === "undefined" ? window.open("", "_blank") : null;
-    if (tab !== null) tab.opener = null;
-    void presignProjectFile(appAtomRegistry, {
-      environmentId,
-      pageTool: app.showCaseTool,
-      name: `${app.id}.files.presign`,
+    const target = {
+      appId: app.id,
       desk: props.desk,
       caseKey: props.caseKey,
       key: file.key,
-    }).then((url) => {
-      const safe = safeHttpsUrl(url);
-      if (safe === undefined) {
-        tab?.close();
-        toastManager.add({ type: "error", title: gt`Could not open file.` });
-        return;
+      name: file.name,
+    };
+    const draft =
+      route?.kind === "draft"
+        ? useComposerDraftStore.getState().getDraftSession(route.draftId)
+        : null;
+    const thread =
+      route?.kind === "server"
+        ? route.threadRef
+        : draft
+          ? scopeThreadRef(draft.environmentId, draft.threadId)
+          : null;
+    if (thread?.environmentId === environmentId) {
+      useRightPanelStore.getState().openProjectFile(thread, target);
+    } else {
+      setPageFile({ ...target, environmentId });
+      if (!params.pageTool || params.environmentId !== environmentId) {
+        void router.navigate({
+          to: "/$environmentId/pages/$pageTool",
+          params: { environmentId, pageTool: app.showCaseTool },
+          search: { args: { desk: props.desk, key: props.caseKey } },
+        });
       }
-      if (tab !== null) tab.location.href = safe;
-      else window.open(safe, "_blank", "noopener,noreferrer");
-    });
+    }
+    props.onNavigate();
   };
 
   const startChat = async () => {
     if (!project || !key || !target.deskProjects || deskProject === null) return;
-    let workspace = deskProject;
-    if (!workspace) {
-      const scratch = await openScratchProject(environmentId);
-      if (!scratch) return;
-      workspace = scopeProjectRef(environmentId, scratch.id);
+    await startProjectChat(
+      { environmentId, app, project, deskProject },
+      {
+        router,
+        handleNewThread,
+        openScratchProject,
+        onNavigate: props.onNavigate,
+      },
+    );
+  };
+
+  const backToProjects = () => {
+    appAtomRegistry.set(planaSidebarView(environmentId, app.id), ROOT_VIEW);
+    if (canOperate && app.overviewTool) {
+      props.onNavigate();
+      void router.navigate({
+        to: "/$environmentId/pages/$pageTool",
+        params: { environmentId, pageTool: app.overviewTool },
+        search: {},
+      });
     }
-    props.onNavigate();
-    const started = await handleNewThread(workspace);
-    if (started === null) return;
-    const caseArgs = { desk: project.desk, key: project.key };
-    caseLinks.request(appAtomRegistry, {
-      threadRef: scopeThreadRef(environmentId, started.threadId),
-      projectId: workspace.projectId,
-      key,
-      url:
-        project.url ??
-        new URL(
-          router.buildLocation({
-            to: "/$environmentId/pages/$pageTool",
-            params: { environmentId, pageTool: app.showCaseTool },
-            search: { args: caseArgs },
-          }).href,
-          window.location.origin,
-        ).href,
-      displayKey: caseDisplayKey(project),
-      title: project.title,
-    });
   };
 
   return (
@@ -1004,23 +1181,18 @@ function ProjectView(props: {
           <ActionRow
             icon={<ArrowLeftIcon className="size-4" />}
             label={gt`All projects`}
-            onClick={() => {
-              appAtomRegistry.set(planaSidebarView(environmentId, app.id), ROOT_VIEW);
-              if (canOperate && app.overviewTool) {
-                props.onNavigate();
-                void router.navigate({
-                  to: "/$environmentId/pages/$pageTool",
-                  params: { environmentId, pageTool: app.overviewTool },
-                  search: {},
-                });
-              }
-            }}
+            onClick={backToProjects}
           />
         </SidebarMenu>
         <div className="flex flex-col items-start gap-1 px-2 pt-1.5 pb-2">
-          <span className="font-semibold text-sm leading-tight">
-            {project?.title ?? props.title}
-          </span>
+          <div className="flex w-full items-start justify-between gap-1">
+            <span className="wrap-anywhere min-w-0 font-semibold text-sm leading-tight">
+              {project?.title ?? props.title}
+            </span>
+            {project && canOperate && !project.deletedAt && (
+              <ProjectActions project={project} target={target} onDeleted={backToProjects} />
+            )}
+          </div>
           {project && (
             <span className="text-muted-foreground text-xs">
               {gt`${plural(
@@ -1032,7 +1204,16 @@ function ProjectView(props: {
               )}`}
             </span>
           )}
-          {project === undefined ? null : (
+          {project?.deletedAt ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge size="sm" variant="secondary">
+                <T>Deleted</T>
+              </Badge>
+              {canOperate && (
+                <ProjectActions project={project} target={target} onDeleted={backToProjects} />
+              )}
+            </div>
+          ) : !project ? null : (
             <Badge size="sm" variant={project.state.category === "open" ? "info" : "secondary"}>
               {project.state.displayName ?? project.state.name}
             </Badge>
@@ -1077,27 +1258,35 @@ function ProjectView(props: {
               onNavigate={props.onNavigate}
             />
           ))}
-          <ActionRow
-            icon={<PlusIcon className="size-4" />}
-            label={gt`New chat`}
-            disabled={!canOperate || !key || !target.deskProjects || deskProject === null}
-            onClick={() => void startChat()}
-          />
-          {canOperate && key && deskProject === null ? (
-            <EmptyRow>{gt`Link ${{ desk: key.scope }} to one workspace in Settings to start a chat.`}</EmptyRow>
-          ) : null}
+          {!project?.deletedAt && (
+            <>
+              <ActionRow
+                icon={<PlusIcon className="size-4" />}
+                label={gt`New chat`}
+                disabled={!canOperate || !key || !target.deskProjects || deskProject === null}
+                onClick={() => void startChat()}
+              />
+              {canOperate && key && deskProject === null ? (
+                <EmptyRow>{gt`Link ${{ desk: key.scope }} to one workspace in Settings to start a chat.`}</EmptyRow>
+              ) : null}
+            </>
+          )}
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>
-        <SectionLabel>
+        <SectionLabel action={properties.length > 0 ? linkProperty : null}>
           <T>Properties</T>
         </SectionLabel>
+        {properties.length === 0 && linkProperty ? (
+          <div className="px-2 py-1">{linkProperty}</div>
+        ) : null}
         <SidebarMenu>
           {properties.map((property) => (
             <PropertyRow
               key={property.id}
               target={target}
               property={property}
+              project={project}
               onNavigate={() => {
                 if (project)
                   appAtomRegistry.set(
@@ -1108,7 +1297,7 @@ function ProjectView(props: {
               }}
             />
           ))}
-          {project && properties.length === 0 ? (
+          {project && properties.length === 0 && !linkProperty ? (
             <EmptyRow>
               <T>No linked properties.</T>
             </EmptyRow>
@@ -1160,7 +1349,7 @@ function ProjectView(props: {
               </SidebarMenuButton>
             </SidebarMenuItem>
           ))}
-          {files.more}
+          {files.more && <ActionRow {...files.more} />}
         </SidebarMenu>
       </SidebarGroup>
       <ProjectApps
@@ -1170,44 +1359,6 @@ function ProjectView(props: {
         onNavigate={props.onNavigate}
       />
     </>
-  );
-}
-
-const noCase = Atom.make(AsyncResult.success<unknown>(null));
-
-function SelectedProjectView(props: {
-  readonly onCasePage: boolean;
-  readonly desk: string;
-  readonly target: PlanaSidebarTarget;
-  readonly caseKey: string;
-  readonly title: string;
-  readonly onNavigate: () => void;
-}) {
-  const { environmentId, app } = props.target;
-  const onCasePage = props.onCasePage;
-  const current = useAtomValue(activeCaseResult(environmentId, app.id, props.desk, props.caseKey));
-  const matches = (project: ProjectCase) =>
-    project.desk === props.desk && project.key === props.caseKey;
-  const displayed = onCasePage ? decodeProjectCase(current?.case).find(matches) : undefined;
-  const detail = useAtomValue(
-    displayed || (onCasePage && !current)
-      ? noCase
-      : appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, {
-          desk: props.desk,
-          key: props.caseKey,
-        }),
-  );
-  return (
-    <ProjectView
-      desk={props.desk}
-      target={props.target}
-      caseKey={props.caseKey}
-      title={props.title}
-      project={
-        displayed ?? decodeProjectCase(AsyncResult.getOrElse(detail, () => null)).find(matches)
-      }
-      onNavigate={props.onNavigate}
-    />
   );
 }
 
@@ -1280,63 +1431,23 @@ export function PlanaProjectSidebar(props: {
   );
 }
 
-function useProjectView(target: PlanaSidebarTarget, onCasePage: boolean) {
-  const { environmentId, app } = target;
-  const selected = useAtomValue(planaSidebarView(environmentId, app.id));
-  const route = useThreadRouteTarget();
-  const thread = useQuietThreadShell(route?.kind === "server" ? route.threadRef : null);
-  const draft = useComposerDraftStore((state) =>
-    route?.kind === "draft" ? state.getDraftSession(route.draftId) : null,
-  );
-  const pending = useAtomValue(caseLinks.pending);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { args } = useSearch({ strict: false });
-  if (!canOperate || !app.overviewTool) return selected;
-  if (
-    onCasePage &&
-    typeof args?.desk === "string" &&
-    typeof args.key === "string" &&
-    (selected._tag !== "project" || selected.desk !== args.desk || selected.caseKey !== args.key)
-  )
-    return openProjectView({ desk: args.desk, key: args.key, title: `#${args.key}` });
-  if (thread?.environmentId === environmentId) {
-    const link = linkedCase(thread, app.id);
-    const scope = link && parseExecutorDeskScope(link.scope);
-    if (link && scope)
-      return openProjectView({ desk: scope.desk, key: link.key, title: link.title });
-    return ROOT_VIEW;
-  }
-  if (draft?.environmentId === environmentId) {
-    const link = pending.find(
-      ({ link }) =>
-        link.threadRef.environmentId === environmentId &&
-        link.threadRef.threadId === draft.threadId &&
-        link.projectId === draft.projectId,
-    )?.link;
-    const scope = link && parseExecutorDeskScope(link.key.scope);
-    if (link && scope?.app === app.id)
-      return openProjectView({ desk: scope.desk, key: link.key.key, title: link.title });
-    return ROOT_VIEW;
-  }
-  return selected;
-}
-
 function ProjectSidebar(props: {
   readonly target: PlanaSidebarTarget;
   readonly onNavigate: () => void;
 }): ReactNode {
   const { target } = props;
   useAtomValue(caseLinks.watcher);
-  const { environmentId, pageTool } = useParams({ strict: false });
-  const direct = environmentId === target.environmentId && pageTool === target.app.showCaseTool;
-  const view = useProjectView(target, direct);
-  return view._tag === "project" ? (
-    <SelectedProjectView
-      onCasePage={direct}
-      desk={view.desk}
+  const selected = useAtomValue(
+    selectedProject({ environmentId: target.environmentId, app: target.app }),
+  );
+  return selected ? (
+    <ProjectView
+      key={JSON.stringify([target.environmentId, target.app.id, selected.desk, selected.caseKey])}
+      desk={selected.desk}
       target={target}
-      caseKey={view.caseKey}
-      title={view.title}
+      caseKey={selected.caseKey}
+      title={selected.title}
+      project={selected.project}
       onNavigate={props.onNavigate}
     />
   ) : (

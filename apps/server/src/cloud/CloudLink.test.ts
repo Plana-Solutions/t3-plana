@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId } from "@t3tools/contracts";
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -51,6 +52,7 @@ const withService = <A, E>(
     readonly relayFails?: boolean;
     readonly failActivityRead?: boolean;
     readonly failHoldRead?: boolean;
+    readonly environmentId?: EnvironmentId;
     readonly holdFirstRelayCall?: {
       readonly started: () => void;
       readonly released: Promise<void>;
@@ -125,7 +127,9 @@ const withService = <A, E>(
         remove: (name) => Effect.sync(() => void stored.delete(name)),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
+        getEnvironmentId: Effect.succeed(
+          options.environmentId ?? EnvironmentId.make("environment-1"),
+        ),
         getDescriptor: Effect.succeed({
           environmentId: EnvironmentId.make("environment-1"),
           label: "test-host",
@@ -249,7 +253,7 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
       }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
       yield* mintCredential({ proof });
       assert.deepEqual(connectCredentialRequests, [
-        { proofKeyThumbprint: "client-jkt", requireApproval: false },
+        { proofKeyThumbprint: "client-jkt", requireApproval: false, inspect: false },
       ]);
       const markers = [...stored.keys()].filter((name) => !before.has(name)).toSorted();
       assert.lengthOf(markers, 2);
@@ -257,6 +261,41 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
       assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
     }),
   ),
+);
+
+it.effect("honors a relay's inspection flag only on the linked account's own sandbox", () =>
+  Effect.gen(function* () {
+    const sandbox = sandboxEnvironmentIdForUser("cloud-user-1");
+    const inspects = (environmentId: EnvironmentId, flag: { readonly inspect?: true }) =>
+      withService({ environmentId }, ({ mintCredential, connectCredentialRequests }) =>
+        Effect.gen(function* () {
+          const proof = yield* signRelayJwt({
+            privateKey: cloudMintKeys.privateKey,
+            typ: RELAY_MINT_REQUEST_TYP,
+            payload: {
+              iss: "https://relay.test",
+              aud: `t3-env:${environmentId}`,
+              sub: "cloud-user-1",
+              jti: "mint-jti",
+              iat: 0,
+              exp: 60,
+              environmentId,
+              clientProofKeyThumbprint: "client-jkt",
+              cnf: { jkt: "client-jkt" },
+              nonce: "mint-nonce",
+              scope: ["environment:connect"],
+              ...flag,
+            },
+          }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
+          yield* mintCredential({ proof });
+          return connectCredentialRequests[0]?.inspect;
+        }),
+      );
+
+    assert.isTrue(yield* inspects(sandbox, { inspect: true }));
+    assert.isFalse(yield* inspects(sandbox, {}));
+    assert.isFalse(yield* inspects(EnvironmentId.make("environment-1"), { inspect: true }));
+  }),
 );
 
 it.effect("unlinks on startup and refuses to link when the policy turns Connect off", () =>

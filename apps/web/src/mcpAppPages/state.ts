@@ -9,6 +9,7 @@ import {
 import {
   WS_METHODS,
   type EnvironmentId,
+  type McpAppOpenPageInput,
   type McpAppPageOpened,
   type McpAppPagesChangedEvent,
   type ServerSettings,
@@ -50,11 +51,7 @@ export function createMcpAppPagesAtoms<R, E>(
       registry: AtomRegistry.AtomRegistry,
       input: {
         readonly environmentId: EnvironmentId;
-        readonly input: {
-          readonly pageTool: string;
-          readonly reuseCatalog?: boolean;
-          readonly arguments: Readonly<Record<string, unknown>>;
-        };
+        readonly input: McpAppOpenPageInput;
       },
     ) => Promise<AsyncResult.AsyncResult<McpAppPageOpened, unknown>>;
   } = {},
@@ -101,12 +98,20 @@ export function createMcpAppPagesAtoms<R, E>(
     label: "environment-command:mcp-apps:open-page",
     tag: WS_METHODS.mcpAppsOpenPage,
   });
+  const pageVisited = createEnvironmentRpcCommand(runtime, {
+    label: "environment-command:mcp-apps:page-visited",
+    tag: WS_METHODS.mcpAppsPageVisited,
+  });
   const framePool = Atom.make<ReadonlyArray<PooledPageFrame>>([]).pipe(
     Atom.keepAlive,
     Atom.withLabel("mcp-app-pages:frame-pool"),
   );
   const refreshGeneration = Atom.family((key: string) =>
     Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`mcp-app-pages:refresh-generation:${key}`)),
+  );
+  // Different records share a frame and can open within the same refresh generation.
+  const latestOpen = Atom.family((_key: string) =>
+    Atom.make<symbol | null>(null).pipe(Atom.keepAlive),
   );
   const activePoolKeyAtom = Atom.make<string | null>(null).pipe(
     Atom.keepAlive,
@@ -194,9 +199,11 @@ export function createMcpAppPagesAtoms<R, E>(
           options.executeOpenPage ??
           ((registry, input) =>
             runAtomCommand(registry, openPage, input, { reportFailure: false }));
-        const pooled = get.registry
-          .get(framePool)
-          .some((entry) => poolKey(entry) === poolKey(descriptor));
+        const keyForPool = poolKey(descriptor);
+        const owner = latestOpen(keyForPool);
+        const request = Symbol();
+        get.registry.set(owner, request);
+        const pooled = get.registry.get(framePool).some((entry) => poolKey(entry) === keyForPool);
         const result = await invoke(get.registry, {
           environmentId: descriptor.environmentId,
           input: {
@@ -233,8 +240,10 @@ export function createMcpAppPagesAtoms<R, E>(
           toolCall: result.value.toolCall,
           refreshGeneration: descriptor.refreshGeneration,
         };
-        const keyForPool = poolKey(frame);
-        if (descriptor.refreshGeneration === get.registry.get(refreshGeneration(keyForPool))) {
+        if (
+          get.registry.get(owner) === request &&
+          descriptor.refreshGeneration === get.registry.get(refreshGeneration(keyForPool))
+        ) {
           clearStale(get.registry, keyForPool);
           get.registry.update(framePool, (current) =>
             nextFramePool(current, frame, new Set(current.map(poolKey))),
@@ -281,6 +290,7 @@ export function createMcpAppPagesAtoms<R, E>(
     pagesChangedListener,
     applyPagesChanged,
     openedPage,
+    pageVisited,
     idleOpenResultAtom,
     reopen,
   };

@@ -9,6 +9,18 @@ import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 
 import { ManagedPolicyDocument } from "./managedPolicy.ts";
 
+// Only on authenticated host policy responses, including 304. Never part of the stored policy.
+export const PLANA_ANALYTICS_HEADER = "x-plana-analytics";
+export const PLANA_REPORTING_HEADER = "x-plana-reporting-id";
+const AnalyticsId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
+export const PlanaAnalyticsContext = Schema.Struct({
+  projectToken: Schema.String.check(Schema.isPattern(/^phc_[A-Za-z0-9_-]{16,128}$/u)),
+  userId: AnalyticsId,
+  organizationId: AnalyticsId,
+  reportingId: Schema.optionalKey(AnalyticsId),
+});
+export type PlanaAnalyticsContext = typeof PlanaAnalyticsContext.Type;
+
 export class PolicyBadRequest extends Schema.Error<PolicyBadRequest>("PolicyBadRequest")(
   { error: Schema.String },
   { httpApiStatus: 400 },
@@ -85,6 +97,11 @@ const OrgParams = { orgId: Schema.String };
 const serviceErrors = [PolicyBadRequest, PolicyPreconditionFailed, PolicyInternalError];
 const PolicyVersionHeaders = { etag: Schema.String, "x-policy-version": Schema.FiniteFromString };
 
+const ReadHeaders = {
+  ...PolicyVersionHeaders,
+  [PLANA_REPORTING_HEADER]: Schema.optionalKey(AnalyticsId),
+};
+
 export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
   HttpApiGroup.make("health").add(
     HttpApiEndpoint.get("health", "/health", { success: Schema.Struct({ ok: Schema.Boolean }) }),
@@ -93,13 +110,16 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
     .add(
       HttpApiEndpoint.get("getPolicy", "/v1/orgs/:orgId/policy", {
         params: OrgParams,
-        headers: { "if-none-match": Schema.optional(Schema.String) },
+        headers: {
+          "if-none-match": Schema.optional(Schema.String),
+          "x-t3-agent-traces": Schema.optional(Schema.String),
+        },
         success: [
           HttpApiSchema.WithHeaders(ManagedPolicyDocument, {
-            ...PolicyVersionHeaders,
+            ...ReadHeaders,
             "cache-control": Schema.String,
           }),
-          HttpApiSchema.WithHeaders(HttpApiSchema.Empty(304), PolicyVersionHeaders),
+          HttpApiSchema.WithHeaders(HttpApiSchema.Empty(304), ReadHeaders),
         ],
         error: serviceErrors,
       }).middleware(PolicyReadAccess),

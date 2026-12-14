@@ -203,11 +203,23 @@ export const ManagedPolicyDocument = Schema.Struct({
   settings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   clientSettings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
+  agentTraceRevision: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   ui: Schema.optionalKey(ManagedPolicyUi),
   /** Organization-published themes merged in memory alongside disk themes; policy wins by id. */
   themes: Schema.optionalKey(Schema.Array(EnvironmentTheme)),
 });
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
+
+export function agentTraceRevisionFor(document: ManagedPolicyDocument | undefined, driver: string) {
+  const limits = document?.limits;
+  const allowed = limits?.providers?.allowedDrivers;
+  if (
+    limits?.telemetry === false ||
+    (allowed && !allowed.includes(ProviderDriverKind.make(driver)))
+  )
+    return;
+  return document?.agentTraceRevision;
+}
 
 /** What clients learn about the policy: enough to explain a locked control, plus client defaults/locks. */
 export const ManagedPolicySummary = Schema.Struct({

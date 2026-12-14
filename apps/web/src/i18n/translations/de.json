@@ -9380,6 +9380,9 @@
       "v": "v"
     }
   ],
+  "f69f84323aa6210b": "Kundenansicht testen",
+  "491523e0a5acb2f8": "Entwickler",
+  "99afca88f813c94a": "Blende Werkzeugein- und -ausgaben, Laufzeiten, Fehler und Zusammenfassungen der Überlegungen in deinen Chats aus. Geteilte Chats verwenden immer die Kundenansicht.",
   "cc6da158de92bd5f": [
     ["added"],
     " Dateien hochgeladen. ",
@@ -9498,7 +9501,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
-  "c4d9890249b60534": "Keine abgeschlossenen Projekte.",
   "ce9a4284583ec40b": "Neues Projekt",
   "12d42d168d61430a": "Projekt konnte nicht erstellt werden.",
   "baaf07d893736ec8": "Erstellen",
@@ -19630,6 +19632,9 @@
   "8467ff4782eb3d00": "Seitenleiste",
   "2843b5e02c1d158e": "Hauptansicht",
   "67ade6d93560c517": "Screenreader",
+  "26a14c6453cfe33a": "Live-Vorschau im Zen-Modus anzeigen",
+  "3067a7f662043222": "Zeigt eine Vorschau, während der Agent arbeitet. Wenn du diese Option deaktivierst, wird die Aktivität in einer Zeile zusammengefasst, die du für Details aufklappen kannst.",
+  "4ca8dcf78a6d65b9": "Live-Vorschau im Zen-Modus auf den Standardwert zurücksetzen",
   "f81a46ae2bdf1781": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "d9507e2ba61f5d8a": "Tool-Aufrufe im Chat auf Standard zurücksetzen",
   "c805c04e419a7bda": "Was ein Screenreader vom geöffneten Thread hört: wenn eine Runde beginnt, dich braucht und endet. „Status und Nachrichten“ ergänzt, was der Agent vor seiner letzten Nachricht schreibt. „Alles“ ergänzt jeden Schritt.",
@@ -23320,5 +23325,39 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "ff9b71ac1fb5a900": "Immobilie trennen",
+  "4564aaafeb198a15": "Immobilie verknüpfen",
+  "4fdae16f6bd4c614": "Immobilien suchen",
+  "944c158c116e8ea2": "Erstellen und verknüpfen",
+  "89d78f39e9542fc0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " von diesem Projekt trennen? Die Immobilie und ihre Dateien bleiben erhalten."
+  ],
+  "919cc093139c4743": "Immobilien konnten nicht geladen werden.",
+  "d57344b61e27b12d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " erstellen und mit diesem Projekt verknüpfen?"
+  ],
+  "75b277a4a60c9eba": "Keine Immobilien gefunden.",
+  "9e0e71048f2e77ca": "Archiviert",
+  "58a56cb3f0905132": "Mehr anzeigen",
+  "ef6d3e1bec38205f": "Die Immobilienverknüpfungen konnten nicht aktualisiert werden.",
+  "6732783eb49f39de": "Projekt löschen?",
+  "190a93912cd6f8e5": "Projekt konnte nicht aktualisiert werden.",
+  "fc63d8a53889b8b7": "Keine gelöschten Projekte.",
+  "ae941769cc6d8b56": "Projekt wiederherstellen",
+  "574d769b71b6aade": "Projekt abschließen",
+  "719dc840fb34f05c": "Projekt wieder öffnen",
+  "8a71aa97fd850811": "Projekt löschen",
+  "d6c8fad26b565faa": "Gelöscht",
+  "3c2751eb97f2c61f": "Das Projekt wird für alle in deiner Organisation entfernt. Chats, Dateien und Immobilienverknüpfungen bleiben erhalten. Unter „Einstellungen → Organisation → Papierkorb“ kannst du es wiederherstellen.",
+  "afd5ff761625cc9a": "Papierkorb",
+  "7a18660403650f50": "Projekte konnten nicht geladen werden."
 }

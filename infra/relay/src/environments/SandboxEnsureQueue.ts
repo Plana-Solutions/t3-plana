@@ -3,6 +3,7 @@ import { TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -29,8 +30,12 @@ export const SandboxEnsureJob = Schema.Struct({
 });
 export type SandboxEnsureJob = typeof SandboxEnsureJob.Type;
 const decodeJob = Schema.decodeUnknownEffect(SandboxEnsureJob);
-const decodeCreatedUser = Schema.decodeUnknownEffect(
-  Schema.Struct({ id: TrimmedNonEmptyString, orgId: TrimmedNonEmptyString }),
+export const decodeCreatedUser = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    id: TrimmedNonEmptyString,
+    orgId: TrimmedNonEmptyString,
+    memberId: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
 );
 
 export class SandboxEnsureQueue extends Context.Service<
@@ -43,12 +48,10 @@ export const layerNoop = Layer.succeed(SandboxEnsureQueue, {
 });
 
 export const handleUserCreated = Effect.fn("relay.sandbox_ensure.user_created")(function* (
-  data: unknown,
+  job: SandboxEnsureJob,
 ) {
   const ensures = yield* SandboxEnsureQueue;
-  const user = yield* decodeCreatedUser(data).pipe(Effect.option);
-  if (user._tag === "None") return HttpServerResponse.empty({ status: 400 });
-  return yield* ensures.send({ userId: user.value.id, orgId: user.value.orgId }).pipe(
+  return yield* ensures.send(job).pipe(
     Effect.as(HttpServerResponse.empty({ status: 200 })),
     Effect.catch((cause) =>
       Effect.logError("Could not queue a new account's sandbox", { cause }).pipe(
@@ -76,7 +79,8 @@ const hasPendingDeletion = Effect.fn("relay.sandbox_ensure.has_pending_deletion"
 });
 
 const SANDBOX_LINK_GRANT_TTL_SECONDS = 5 * 60;
-const ENSURE_WAKE_WAIT = Duration.seconds(5);
+export const SANDBOX_ENSURE_DEADLINE_MS = 65_000;
+const ENSURE_RESPONSE_MARGIN_MS = 5_000;
 
 export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unlinked")(function* (
   userId: string,
@@ -101,31 +105,39 @@ export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unli
 export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_account")(function* ({
   userId,
   orgId,
+  waitBudgetMs = SANDBOX_ENSURE_DEADLINE_MS - ENSURE_RESPONSE_MARGIN_MS,
 }: {
   readonly userId: string;
   readonly orgId?: string | undefined;
+  readonly waitBudgetMs?: number;
 }) {
+  const waitUntil = (yield* Clock.currentTimeMillis) + waitBudgetMs;
   if (yield* hasPendingDeletion(userId)) return { status: "unavailable" as const };
   const environmentId = sandboxEnvironmentIdForUser(userId);
-  const link = yield* (yield* EnvironmentLinks.EnvironmentLinks).getForUser({
-    userId,
-    environmentId,
-  });
-  if (link === null) {
+  const links = yield* EnvironmentLinks.EnvironmentLinks;
+  const existing = yield* links.getForUser({ userId, environmentId });
+  let link = existing;
+  if (!link) {
     if (orgId === undefined) {
       return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: "org_required" });
     }
-    return yield* ensureUnlinkedSandbox(userId, orgId);
+    const result = yield* ensureUnlinkedSandbox(userId, orgId);
+    if (result.status !== "starting") return result;
+    if (yield* hasPendingDeletion(userId)) return { status: "unavailable" as const };
+    link = yield* links.getForUser({ userId, environmentId });
+    if (link === null) return result;
   }
   const wake = yield* SandboxWake.SandboxWake;
   if (orgId !== undefined) {
-    if (wake.setSelectedOrgId) yield* wake.setSelectedOrgId(userId, orgId);
+    if (existing && wake.setSelectedOrgId) yield* wake.setSelectedOrgId(userId, orgId);
     const policyProxy = yield* Effect.serviceOption(RelayPolicyProxy.RelayPolicyProxy);
     if (Option.isSome(policyProxy)) yield* policyProxy.value.invalidate(userId);
   }
+  const remaining = waitUntil - (yield* Clock.currentTimeMillis);
+  if (remaining <= 0) return { status: "starting" as const, environmentId };
   const readiness = yield* wake.awaitReady(
     { userId, environmentId, httpBaseUrl: link.endpoint.httpBaseUrl },
-    ENSURE_WAKE_WAIT,
+    Duration.millis(remaining),
   );
   if (readiness.status === "failed") {
     return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: readiness.reason });

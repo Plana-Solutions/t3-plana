@@ -5,17 +5,34 @@ import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { Progress, Stage } from "../provisioning/model.ts";
-import { inviteMember, isInviteError, type InviteContext, type InviteDeps } from "./invite.ts";
+import {
+  OutcomeProfile,
+  type ReportingSelection,
+  Progress,
+  ReportKey,
+  Stage,
+  reportingIdFor,
+} from "../provisioning/model.ts";
+import {
+  inviteMember,
+  isActivated,
+  isInviteError,
+  type InviteContext,
+  type InviteDeps,
+} from "./invite.ts";
+import { primaryRole } from "@t3tools/shared/planaRoles";
 
 const email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/));
 const CustomerRequest = Schema.Struct({
   stage: Stage,
-  action: Schema.optional(Schema.Literals(["start", "resume", "verify", "status"])),
+  action: Schema.optional(Schema.Literals(["start", "resume", "verify", "consent", "status"])),
   slug: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)),
   name: Schema.String.check(Schema.isNonEmpty()),
   organizationId: Schema.optional(Schema.NonEmptyString),
+  consentCallback: Schema.optional(Schema.NonEmptyString),
   apply: Schema.Boolean,
+  reportKey: Schema.optionalKey(ReportKey),
+  outcomeProfile: Schema.optionalKey(OutcomeProfile),
   invitation: Schema.optional(
     Schema.Struct({
       action: Schema.Literals(["invite", "resend"]),
@@ -44,6 +61,8 @@ export interface SetupConfig {
   readonly provisioning: (
     orgId: string,
     action: NonNullable<CustomerInput["action"]>,
+    consentCallback?: string,
+    selection?: ReportingSelection,
   ) => Promise<Progress | null>;
   readonly files: (orgId: string) => boolean;
   readonly executor: (orgId: string) => boolean;
@@ -69,8 +88,11 @@ const provisionCustomer = async (
     throw new APIError("CONFLICT", { message: "Check organization ID, slug and name" });
   }
   if (
+    ((input.reportKey || input.outcomeProfile) && input.action !== "start") ||
     (invite && input.action) ||
-    (input.action && input.action !== "start" && !input.organizationId)
+    (input.action && input.action !== "start" && !input.organizationId) ||
+    (input.consentCallback !== undefined && input.action !== "consent") ||
+    (input.action === "consent" && input.apply && !input.consentCallback)
   ) {
     throw new APIError("CONFLICT", {
       message: "Pin the organization and perform one action at a time",
@@ -88,15 +110,17 @@ const provisionCustomer = async (
     });
   }
   const organizationId = org?.id ?? null;
-  const member =
-    organizationId &&
-    (await context.adapter.findOne<{ userId: string }>({
-      model: "member",
-      where: [
-        { field: "organizationId", value: organizationId },
-        { field: "role", value: "owner" },
-      ],
-    }));
+  const member = organizationId
+    ? (
+        await context.adapter.findMany<{ userId: string; role: string }>({
+          model: "member",
+          where: [
+            { field: "organizationId", value: organizationId },
+            { field: "role", value: "owner", operator: "contains" },
+          ],
+        })
+      ).find((row) => primaryRole(row.role) === "owner")
+    : undefined;
   const user =
     member &&
     (await context.adapter.findOne<{ email: string }>({
@@ -111,8 +135,7 @@ const provisionCustomer = async (
   const target = user ? user.email : address;
   const account =
     target && (await context.internalAdapter.findUserByEmail(target, { includeAccounts: true }));
-  const active =
-    account && account.accounts.some((a) => a.providerId === "credential" && a.password);
+  const active = !!account && isActivated(account);
   const action = input.apply && input.action ? input.action : "status";
   if (
     action === "start" &&
@@ -134,7 +157,15 @@ const provisionCustomer = async (
       });
     }
   }
-  const progress = organizationId ? await setup.provisioning(organizationId, action) : null;
+  const selection = {
+    ...(input.reportKey && {
+      reportingId: reportingIdFor(input.stage, input.slug, input.reportKey),
+    }),
+    ...(input.outcomeProfile && { outcomeProfile: input.outcomeProfile }),
+  };
+  const progress = organizationId
+    ? await setup.provisioning(organizationId, action, input.consentCallback, selection)
+    : null;
   if (action !== "status" && !progress)
     throw new APIError("CONFLICT", {
       message: "Provisioning unavailable. Check status and stage configuration.",

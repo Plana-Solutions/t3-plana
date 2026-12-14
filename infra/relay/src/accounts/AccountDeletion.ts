@@ -1,3 +1,4 @@
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { RelayApi } from "@t3tools/contracts/relay";
 import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
@@ -92,6 +93,7 @@ export class AccountDeletion extends Context.Service<
       readonly userId: string;
       readonly notifyEmail?: string | undefined;
     }) => Effect.Effect<void, AccountDeletionFailed>;
+    readonly unlinkSandbox: (userId: string) => Effect.Effect<void, AccountDeletionFailed>;
     readonly deleteAccount: (input: {
       readonly userId: string;
     }) => Effect.Effect<void, AccountDeletionFailed>;
@@ -115,6 +117,22 @@ const make = Effect.gen(function* () {
   // unlinkEnvironmentRecord reads these from context; capture them once for the service.
   const unlinkContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof unlinkEnvironmentRecord>>>();
+
+  const unlinkSandbox = Effect.fn("relay.account_deletion.unlink_sandbox")(function* (
+    userId: string,
+  ) {
+    yield* unlinkEnvironmentRecord({
+      userId,
+      environmentId: sandboxEnvironmentIdForUser(userId),
+      managedEndpointNamespace: config.managedEndpointNamespace,
+      forceDisconnect: true,
+    }).pipe(
+      Effect.provideContext(unlinkContext),
+      Effect.mapError(
+        (cause) => new AccountDeletionFailed({ userId, stage: "deprovision", cause }),
+      ),
+    );
+  });
 
   const deleteAccount = Effect.fn("relay.account_deletion.delete_account")(function* (input: {
     readonly userId: string;
@@ -413,7 +431,7 @@ const make = Effect.gen(function* () {
     return { completed, failed };
   }).pipe(Effect.withSpan("relay.account_deletion.process_pending"));
 
-  return AccountDeletion.of({ request, deleteAccount, processPending });
+  return AccountDeletion.of({ request, unlinkSandbox, deleteAccount, processPending });
 });
 
 export const layer = Layer.effect(AccountDeletion, make);
@@ -493,15 +511,33 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
     const owner = yield* decodeAccountUser(event.value.data).pipe(Effect.option);
     if (owner._tag === "None") return HttpServerResponse.empty({ status: 400 });
     // No orgId: a share may wake an existing link, never create one or change its organization.
-    const result = yield* SandboxEnsureQueue.ensureForAccount({ userId: owner.value.id }).pipe(
-      Effect.orElseSucceed(() => ({ status: "unavailable" as const })),
-    );
+    const result = yield* SandboxEnsureQueue.ensureForAccount({
+      userId: owner.value.id,
+      // Return 202 before the relay deadline so shared chats can retry the same wake.
+      waitBudgetMs: 5_000,
+    }).pipe(Effect.orElseSucceed(() => ({ status: "unavailable" as const })));
     return HttpServerResponse.empty({
       status: result.status === "ready" ? 200 : result.status === "starting" ? 202 : 503,
     });
   }
-  if (event.value.type === "user.created") {
-    return yield* SandboxEnsureQueue.handleUserCreated(event.value.data);
+  if (event.value.type === "user.created" || event.value.type === "member.removed") {
+    const member = yield* SandboxEnsureQueue.decodeCreatedUser(event.value.data).pipe(
+      Effect.option,
+    );
+    if (member._tag === "None") return HttpServerResponse.empty({ status: 400 });
+    const { id: userId, orgId } = member.value;
+    const removed = event.value.type === "member.removed";
+    const updated = yield* (yield* SandboxWake.SandboxWake).changeMembership({
+      userId,
+      orgId,
+      removed,
+      memberId: member.value.memberId,
+      signedAt: Number(request.headers["webhook-timestamp"]),
+    });
+    if (!updated) return HttpServerResponse.empty({ status: 503 });
+    if (!removed) return yield* SandboxEnsureQueue.handleUserCreated({ userId, orgId });
+    const unlinked = yield* (yield* AccountDeletion).unlinkSandbox(userId).pipe(Effect.isSuccess);
+    return HttpServerResponse.empty({ status: unlinked ? 200 : 503 });
   }
   if (event.value.type !== "user.deleted") {
     return HttpServerResponse.empty({ status: 204 });

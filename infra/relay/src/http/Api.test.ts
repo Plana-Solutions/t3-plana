@@ -182,7 +182,8 @@ describe("device listing compatibility", () => {
 describe("sandbox ensure", () => {
   const ensureAs = (input: {
     readonly linkedEnvironmentIds?: ReadonlyArray<string>;
-    readonly deletionPending?: boolean;
+    readonly isLinked?: (environmentId: string) => boolean;
+    readonly deletionPending?: boolean | (() => boolean);
     readonly orgId?: string | null;
     readonly sandboxWake?: Partial<SandboxWake.SandboxWake["Service"]>;
   }) => {
@@ -210,7 +211,8 @@ describe("sandbox ensure", () => {
             getForUser: ({ userId, environmentId }) => {
               expect(userId).toBe("user-1");
               return Effect.succeed(
-                input.linkedEnvironmentIds?.includes(environmentId)
+                (input.isLinked?.(environmentId) ??
+                  input.linkedEnvironmentIds?.includes(environmentId))
                   ? ({
                       environmentId,
                       endpoint: { httpBaseUrl: "https://sandbox.example.test/" },
@@ -223,7 +225,16 @@ describe("sandbox ensure", () => {
             select: () => ({
               from: () => ({
                 where: () => ({
-                  limit: () => Effect.succeed(input.deletionPending ? [{ userId: "user-1" }] : []),
+                  limit: () =>
+                    Effect.sync(() =>
+                      (
+                        typeof input.deletionPending === "function"
+                          ? input.deletionPending()
+                          : input.deletionPending
+                      )
+                        ? [{ userId: "user-1" }]
+                        : [],
+                    ),
                 }),
               }),
             }),
@@ -239,6 +250,7 @@ describe("sandbox ensure", () => {
             ensureUnlinked:
               input.sandboxWake?.ensureUnlinked ??
               (() => Effect.succeed({ status: "unavailable" as const })),
+            changeMembership: () => Effect.succeed(true),
             clear: input.sandboxWake?.clear ?? (() => Effect.void),
           }),
         ),
@@ -391,6 +403,63 @@ describe("sandbox ensure", () => {
         environmentId,
         httpBaseUrl: "https://sandbox.example.test/",
       });
+    }),
+  );
+
+  it.effect("checks readiness when provisioning creates the account's link", () =>
+    Effect.gen(function* () {
+      const environmentId = sandboxEnvironmentIdForUser("user-1");
+      for (const readiness of [
+        { status: "ready" },
+        { status: "starting" },
+        { status: "failed", reason: "timed_out" },
+      ] as const) {
+        let linked = false;
+        const response = yield* ensureAs({
+          isLinked: (id) => linked && id === environmentId,
+          sandboxWake: {
+            ensureUnlinked: () =>
+              Effect.sync(() => {
+                linked = true;
+                return { status: "starting" as const, environmentId };
+              }),
+            awaitReady: (target) => {
+              expect(target).toEqual({
+                userId: "user-1",
+                environmentId,
+                httpBaseUrl: "https://sandbox.example.test/",
+              });
+              return Effect.succeed(readiness);
+            },
+          },
+        });
+        if (readiness.status === "failed") expect(response.status).toBe(500);
+        else
+          expect(response).toEqual({
+            status: 200,
+            body: { status: readiness.status, environmentId },
+          });
+      }
+    }),
+  );
+
+  it.effect("does not wake a newly linked sandbox if deletion starts during provisioning", () =>
+    Effect.gen(function* () {
+      let deleting = false;
+      const environmentId = sandboxEnvironmentIdForUser("user-1");
+      const response = yield* ensureAs({
+        deletionPending: () => deleting,
+        isLinked: () => deleting,
+        sandboxWake: {
+          ensureUnlinked: () =>
+            Effect.sync(() => {
+              deleting = true;
+              return { status: "starting" as const, environmentId };
+            }),
+          awaitReady: () => Effect.die("must not wake during deletion"),
+        },
+      });
+      expect(response).toEqual({ status: 200, body: { status: "unavailable" } });
     }),
   );
 

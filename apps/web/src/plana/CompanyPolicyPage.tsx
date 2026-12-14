@@ -44,6 +44,7 @@ import {
   withUi,
   type ManagedSettingRef,
 } from "./companyPolicy.logic";
+import { ProjectTrash, usePlanaSidebar } from "./PlanaProjectSidebar";
 import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
 
 const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
@@ -252,6 +253,7 @@ function ProviderPinRow({
 
 export function CompanyPolicyPage(): ReactNode {
   const { session, update } = useCompanyPolicy();
+  const target = usePlanaSidebar();
   const gt = useGT();
   const messages = useMessages();
   const environmentThemes = useEnvironmentThemeDefinitions();
@@ -261,6 +263,7 @@ export function CompanyPolicyPage(): ReactNode {
     return (
       <SettingsPageContainer>
         <PlanaOrganizationMembers />
+        {target?.app && <ProjectTrash target={target} />}
         <p className="text-sm text-muted-foreground">
           <T>
             Organization admins manage their organization here after choosing Edit company policy at
@@ -635,6 +638,7 @@ export function CompanyPolicyPage(): ReactNode {
         )}
       </SettingsSection>
       <PlanaOrganizationMembers />
+      {target?.app && <ProjectTrash target={target} />}
     </SettingsPageContainer>
   );
 }

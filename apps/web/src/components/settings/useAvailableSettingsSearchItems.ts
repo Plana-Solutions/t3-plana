@@ -1,3 +1,4 @@
+import { isPlanaAuthConfigured } from "../../auth/planaAuthConfig";
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
@@ -108,6 +109,8 @@ export function useAvailableSettingsSearchItems() {
     hasSecretProvidersEnvironment,
     hasMcpGatewayEnvironment,
   }).filter(
-    (item) => policyEditing || (settingsSectionVisible(item.to) && settingRowVisible(item.id)),
+    (item) =>
+      (!isPlanaAuthConfigured() || item.id !== "tool-call-visibility") &&
+      (policyEditing || (settingsSectionVisible(item.to) && settingRowVisible(item.id))),
   );
 }

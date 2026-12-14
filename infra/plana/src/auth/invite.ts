@@ -6,7 +6,12 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import type { SendPlanaEmail } from "./email.ts";
-import { isOrgAdminRole } from "./roles.ts";
+import {
+  hasDeveloperRole,
+  isOrgAdminRole,
+  primaryRole,
+  withDeveloperRole,
+} from "@t3tools/shared/planaRoles";
 
 type AuthContext = Awaited<Auth["$context"]>;
 
@@ -63,7 +68,11 @@ export const isInviteError = Schema.is(InviteError);
 const newToken = (): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
-/** Finds or creates the user without a password; the account row appears when they set one. */
+export const isActivated = (found: {
+  readonly user: { readonly emailVerified: boolean };
+  readonly accounts: ReadonlyArray<unknown>;
+}): boolean => found.user.emailVerified || found.accounts.length > 0;
+
 export const ensureInvitedUser = async (context: InviteContext, email: string) => {
   const existing = await context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
   if (existing !== null) return existing;
@@ -117,19 +126,19 @@ export const inviteMember = async (
   }
   const current = memberships[0];
   const initialOwner = input.ownerAction === "invite";
+  const activated = isActivated({ user, accounts });
   if (
-    (input.ownerAction === "resend" && current?.role !== "owner") ||
-    (initialOwner && (user.emailVerified || accounts.length > 0))
+    (input.ownerAction === "resend" && primaryRole(current?.role) !== "owner") ||
+    (initialOwner && activated) ||
+    (current !== undefined && (activated || initialOwner))
   ) {
     throw new InviteError({ reason: "already_member" });
   }
-  const hasPassword = accounts.some(
-    (account) => account.providerId === "credential" && account.password,
-  );
-  if (current !== undefined && (hasPassword || initialOwner))
-    throw new InviteError({ reason: "already_member" });
-  // Resending an invitation never demotes an owner who has not set a password yet.
-  let role: InviteRole = current?.role === "owner" ? "owner" : input.role;
+  const invitedRole = (stored: unknown): InviteRole =>
+    primaryRole(stored) === "owner" ? "owner" : input.role;
+  const storedRole = (stored: string) =>
+    hasDeveloperRole(stored) ? withDeveloperRole(invitedRole(stored), true) : invitedRole(stored);
+  let role = invitedRole(current?.role);
 
   if (current === undefined) {
     let created = false;
@@ -165,7 +174,7 @@ export const inviteMember = async (
             model: "member",
             where: [
               { field: "organizationId", value: organization.id },
-              { field: "role", value: "owner" },
+              { field: "role", value: "owner", operator: "contains" },
             ],
           }))
         )
@@ -180,19 +189,19 @@ export const inviteMember = async (
     if (created) {
       await deps.onMemberAdded?.({ userId: user.id, organizationId: organization.id });
     } else if (winner !== undefined) {
-      if (hasPassword || initialOwner) throw new InviteError({ reason: "already_member" });
-      role = winner.role === "owner" ? "owner" : input.role;
+      if (activated || initialOwner) throw new InviteError({ reason: "already_member" });
+      role = invitedRole(winner.role);
       await context.adapter.update({
         model: "member",
         where: [{ field: "id", value: winner.id }],
-        update: { role },
+        update: { role: storedRole(winner.role) },
       });
     }
-  } else if (role !== current.role) {
+  } else if (storedRole(current.role) !== current.role) {
     await context.adapter.update({
       model: "member",
       where: [{ field: "id", value: current.id }],
-      update: { role },
+      update: { role: storedRole(current.role) },
     });
   }
 

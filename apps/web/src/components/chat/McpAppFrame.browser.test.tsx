@@ -1,6 +1,8 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+import { readConfirmDialogState, subscribeConfirmDialogHost } from "~/confirmDialog";
 
 import {
   injectMcpAppDocumentBootstrap,
@@ -42,12 +44,18 @@ const asset = vi.hoisted(() => ({
   proof: undefined as string | undefined,
   loading: false,
 }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
+const commands = vi.hoisted(() => ({
+  labels: [] as Array<string>,
+  readOnly: true,
+  destructive: false,
+}));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
   asset.loading = false;
   commands.labels = [];
+  commands.readOnly = true;
+  commands.destructive = false;
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -55,7 +63,13 @@ vi.mock(import("~/state/use-atom-command"), () => ({
     commands.labels.push(command.label);
     return {
       _tag: "Success",
-      value: { callable: true, readOnly: true, content: [], contents: [] },
+      value: {
+        callable: true,
+        readOnly: commands.readOnly,
+        tool: commands.destructive ? { annotations: { destructiveHint: true } } : undefined,
+        content: [],
+        contents: [],
+      },
     };
   }) as never,
 }));
@@ -200,6 +214,67 @@ describe("McpAppFrame", () => {
 });
 
 describe("McpAppFrameView as a page", () => {
+  it.each([
+    { target: "button", destructive: false, writes: 1 },
+    { target: "button", destructive: true, writes: 0 },
+    { target: "div", destructive: false, writes: 0 },
+  ])(
+    "allows $writes writes before asking after a $target click (destructive $destructive)",
+    async ({ target, destructive, writes }) => {
+      setup(
+        injectMcpAppDocumentBootstrap(
+          `
+      <${target} style="position:fixed;inset:0">Save</${target}>
+      <script>
+        const ask = (id, method, params) => parent.postMessage({jsonrpc:"2.0",id,method,params},"*");
+        addEventListener("message", ({data}) => {
+          if (data?.id === "init") ask("loaded", "ui/update-model-context", {});
+          if (data?.id === "first") ask("second", "tools/call", {name:"items.save"});
+        });
+        document.querySelector("${target}").onclick = () => ask("first", "tools/call", {name:"items.save"});
+        ask("init","ui/initialize",{});
+      </script>`,
+          DOCUMENT_PROOF,
+        ),
+      );
+      commands.readOnly = false;
+      commands.destructive = destructive;
+      const updateModelContext = vi.fn(async () => {});
+      const afterChange = vi.fn();
+      const unsubscribe = subscribeConfirmDialogHost(() => {});
+      try {
+        await using screen = await render(
+          <div style={{ height: 300 }}>
+            <McpAppFrameView
+              environmentId={EnvironmentId.make("environment")}
+              target={{ pageTool: "items.show" }}
+              app={{
+                attachmentId: "attachment",
+                server: "executor",
+                tool: "items.show",
+                resourceUri: "ui://items/list",
+              }}
+              toolCall={{ tool: { name: "items.show" }, arguments: {}, result: { content: [] } }}
+              active
+              handlers={{
+                sendMessage: undefined,
+                updateModelContext,
+                afterChange,
+                skipToolConfirmation: (name) => name === "items.save",
+              }}
+            />
+          </div>,
+        );
+        await vi.waitFor(() => expect(updateModelContext).toHaveBeenCalled());
+        await userEvent.click(screen.getByTitle("executor app"));
+        await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
+        expect(afterChange).toHaveBeenCalledTimes(writes);
+      } finally {
+        unsubscribe();
+      }
+    },
+  );
+
   it("answers through its handlers and refuses tools and resources in the background", async () => {
     setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF));
     const updateModelContext = vi.fn(async () => {});

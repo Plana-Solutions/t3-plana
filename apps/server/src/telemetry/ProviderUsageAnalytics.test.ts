@@ -1,4 +1,7 @@
 import {
+  EventId,
+  ThreadId,
+  TurnItemId,
   NodeId,
   ProviderInstanceId,
   ProviderThreadId,
@@ -8,12 +11,15 @@ import {
   type ServerProvider,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
+import { TraceDriver, TraceSpan } from "@t3tools/contracts/sandbox";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { spanFor } from "./PlanaTracing.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
 import {
@@ -24,6 +30,7 @@ import {
   type ProviderTurnSegment,
 } from "./ProviderUsageAnalytics.ts";
 
+const isTraceSpan = Schema.is(TraceSpan);
 const providers = [
   { driver: "codex", models: [{ slug: "gpt-6-sol" }] },
   { driver: "pi", models: [{ slug: "/Users/jane/models/llama.gguf", aliases: ["pi-local"] }] },
@@ -219,4 +226,137 @@ describe("provider usage reporting", () => {
     });
     expect(local).not.toHaveProperty("effort");
   });
+});
+
+it("links Executor tools to their agent turn without exporting private content or identifiers", () => {
+  const base = {
+    id: EventId.make("private-event"),
+    threadId: ThreadId.make("private-thread"),
+    runId: RunId.make("private-run"),
+    occurredAt: at(4000),
+  };
+  const payload = turn("private-turn", complete(8, 3));
+  const revision = "a".repeat(64);
+  const agent = spanFor(
+    { ...base, type: "provider-turn.updated", payload },
+    "claudeAgent",
+    revision,
+  );
+  const tool = spanFor(
+    {
+      ...base,
+      type: "turn-item.updated",
+      payload: {
+        id: TurnItemId.make("private-item"),
+        threadId: base.threadId,
+        runId: base.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: payload.id,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "dynamic_tool",
+        toolName: "mcp__executor__private",
+        title: "private-title",
+        input: { query: "private-input" },
+        output: "private-output",
+        status: "completed",
+        startedAt: at(1500),
+        completedAt: at(2500),
+        updatedAt: at(2500),
+      },
+    },
+    "claudeAgent",
+    revision,
+  );
+  expect(agent).toMatchObject({ name: "agent.turn", inputTokens: 8, outputTokens: 3 });
+  expect(tool).toMatchObject({
+    name: "tool.executor",
+    parentSpanId: agent?.spanId,
+    runHash: agent?.runHash,
+  });
+  expect(JSON.stringify([agent, tool])).not.toContain("private");
+});
+
+it("groups runs by thread and prices only attributable turn usage across drivers", () => {
+  const event = {
+    type: "provider-turn.updated" as const,
+    id: EventId.make("event"),
+    threadId: ThreadId.make("private-thread"),
+    occurredAt: at(4000),
+  };
+  const trace = (driver: TraceDriver, usage?: TurnTokenUsage, runId = "a") =>
+    spanFor(
+      {
+        ...event,
+        runId: RunId.make(runId),
+        payload: {
+          ...turn("turn", usage),
+          model: "claude-sonnet-4-6",
+          tokenUsage: {
+            usedTokens: 13045,
+            inputTokens: 12345,
+            outputTokens: 700,
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+        },
+      },
+      driver,
+      "b".repeat(64),
+      providers,
+    );
+  for (const driver of TraceDriver.literals) {
+    const first = trace(
+      driver,
+      complete(1000, 100, {
+        models: ["anthropic/claude-sonnet-4-6"],
+        cachedInputTokens: 200,
+        cacheCreationTokens: 100,
+        reasoningTokens: 30,
+        otherUsage: { inputTokens: 12, outputTokens: 3 },
+      }),
+    );
+    expect(isTraceSpan(first)).toBe(true);
+    expect(first).toMatchObject({
+      driver,
+      model: "claude-sonnet-4-6",
+      inputTokens: 1000,
+      outputTokens: 100,
+      cachedTokens: 200,
+      cacheCreationTokens: 100,
+      reasoningTokens: 30,
+      otherInputTokens: 12,
+      otherOutputTokens: 3,
+    });
+    const next = trace(driver, undefined, "b");
+    expect(next?.conversationId).toBe(first?.conversationId);
+    expect(next?.runHash).not.toBe(first?.runHash);
+    expect(next).toMatchObject({ usageStatus: "unavailable" });
+    expect(next).not.toHaveProperty("inputTokens");
+  }
+  expect(trace("antigravity", complete(1, 2, { models: ["gemini-3.8-flash-high"] }))?.model).toBe(
+    "gemini-3.8-flash",
+  );
+  expect(
+    trace("claudeAgent", complete(1, 2, { models: ["anthropic/claude-opus-4-6[1m]"] }))?.model,
+  ).toBe("claude-opus-4-6");
+  for (const models of [
+    [],
+    ["anthropic/opus"],
+    ["gemini-pro-agent"],
+    ["private-model"],
+    ["antigravity-default"],
+    ["gpt-6-sol", "claude-sonnet-4-6"],
+  ]) {
+    const span = trace("pi", complete(44, 8, { models }));
+    expect(span).not.toHaveProperty("model");
+    expect(span?.mixedModels).toBe(models.length > 1 ? true : undefined);
+  }
+  expect(
+    trace("codex", complete(1, 2, { usageStatus: "partial", models: ["gpt-6-sol"] })),
+  ).not.toHaveProperty("model");
+  expect(trace("claudeAgent", complete(1, 2, { localCommand: true }))).not.toHaveProperty(
+    "inputTokens",
+  );
 });

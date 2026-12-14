@@ -1,10 +1,10 @@
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type McpAppPageOpened, type ServerSettings } from "@t3tools/contracts";
-
-type McpAppOpenPageResult = McpAppPageOpened;
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, vi } from "vite-plus/test";
 
 import { frameKey, poolKey } from "./framePool";
 import { createMcpAppPagesAtoms } from "./state";
@@ -12,7 +12,7 @@ import { createMcpAppPagesAtoms } from "./state";
 const ENV_ID = EnvironmentId.make("env-1");
 const CONNECTION = JSON.stringify(["executor", null]);
 
-function makeOpenResult(pageTool: string, attachmentId: string): McpAppOpenPageResult {
+function makeOpenResult(pageTool: string, attachmentId: string): McpAppPageOpened {
   return {
     document: {
       attachmentId,
@@ -28,8 +28,47 @@ function makeOpenResult(pageTool: string, attachmentId: string): McpAppOpenPageR
 }
 
 describe("createMcpAppPagesAtoms openedPage & framePool", () => {
+  it.effect("keeps the newer record in a shared frame when the first open finishes last", () =>
+    Effect.gen(function* () {
+      const first = Promise.withResolvers<McpAppPageOpened>();
+      const pageTool = "property.show_case";
+      const open = (key: string) => ({
+        environmentId: ENV_ID,
+        connection: CONNECTION,
+        pageTool,
+        rowId: null,
+        arguments: { desk: "general", key },
+        refreshGeneration: 0,
+      });
+      const result = (key: string) => {
+        const page = makeOpenResult(pageTool, "same-document");
+        return { ...page, toolCall: { ...page.toolCall, arguments: open(key).arguments } };
+      };
+      const runtime = Atom.runtime(
+        Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+      );
+      const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
+        executeOpenPage: async (_, { input }) =>
+          AsyncResult.success(input.arguments.key === "A" ? await first.promise : result("B")),
+      });
+      const registry = AtomRegistry.make();
+      try {
+        const a = atoms.openedPage(open("A"));
+        registry.mount(a)();
+        yield* AtomRegistry.getResult(registry, atoms.openedPage(open("B")));
+        first.resolve(result("A"));
+        yield* AtomRegistry.getResult(registry, a);
+        expect(registry.get(atoms.framePool).map((frame) => frame.toolCall.arguments)).toEqual([
+          open("B").arguments,
+        ]);
+      } finally {
+        registry.dispose();
+      }
+    }),
+  );
+
   it("pools a late answer after switching pages mid-open without firing a duplicate tool call", async () => {
-    let resolvePageA!: (value: AsyncResult.AsyncResult<McpAppOpenPageResult, unknown>) => void;
+    let resolvePageA!: (value: AsyncResult.AsyncResult<McpAppPageOpened, unknown>) => void;
     const executeOpenPage = vi.fn(
       (
         _registry: AtomRegistry.AtomRegistry,
@@ -42,7 +81,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
         },
       ) => {
         if (request.input.pageTool === "linear.issues") {
-          return new Promise<AsyncResult.AsyncResult<McpAppOpenPageResult, unknown>>((resolve) => {
+          return new Promise<AsyncResult.AsyncResult<McpAppPageOpened, unknown>>((resolve) => {
             resolvePageA = resolve;
           });
         }
@@ -112,10 +151,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
   it("reports a Failed outcome without pooling when the RPC fails", async () => {
     const executeOpenPage = vi.fn(() =>
       Promise.resolve(
-        AsyncResult.fail(new Error("boom")) as AsyncResult.AsyncResult<
-          McpAppOpenPageResult,
-          unknown
-        >,
+        AsyncResult.fail(new Error("boom")) as AsyncResult.AsyncResult<McpAppPageOpened, unknown>,
       ),
     );
     const runtime = Atom.runtime(

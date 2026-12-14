@@ -5,10 +5,12 @@ import { WebSocket } from "@effect/platform-node/NodeWS";
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { threadVisibility } from "./orchestration-v2/ThreadVisibility.ts";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
+  AuthOrchestrationInspectScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
@@ -3723,6 +3725,7 @@ it.effect(
       const reasoning = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
         id: itemId,
         type: "reasoning" as const,
+        providerSummary: true as const,
         threadId,
         runId: null,
         nodeId: null,
@@ -3743,14 +3746,20 @@ it.effect(
         { occurredAt: now, payload: reasoning(streamedText, true, now) },
         { occurredAt: later, payload: reasoning(`${streamedText}Final tail.`, false, later) },
       ];
-      const subscribe = (live: ReadonlyArray<OrchestrationV2StoredEvent>) =>
-        subscribeOrchestrationV2Thread({
-          threadId,
-          afterSequence: 0,
-          acceptDedupedBodies: true,
-          acceptTextDeltas: true,
-          acceptCompactItemBodies: true,
-        }).pipe(
+      const subscribe = (
+        live: ReadonlyArray<OrchestrationV2StoredEvent>,
+        viewer = threadVisibility(false),
+      ) =>
+        subscribeOrchestrationV2Thread(
+          {
+            threadId,
+            afterSequence: 0,
+            acceptDedupedBodies: true,
+            acceptTextDeltas: true,
+            acceptCompactItemBodies: true,
+          },
+          viewer,
+        ).pipe(
           Effect.flatMap(Stream.runCollect),
           Effect.map((items) => Array.from(items)),
           Effect.provideService(ThreadManagement.ThreadManagementService, {
@@ -3769,19 +3778,39 @@ it.effect(
         done: true as const,
       });
 
-      const liveItems = yield* subscribe(
-        events.map((event, index) => ({
-          sequence: index + 1,
-          commandId: null,
-          event: {
-            id: EventId.make(`reasoning-delta:${index}`),
-            threadId,
-            type: "turn-item.updated" as const,
-            ...event,
-          },
-        })),
-      );
+      const live = events.map((event, index) => ({
+        sequence: index + 1,
+        commandId: null,
+        event: {
+          id: EventId.make(`reasoning-delta:${index}`),
+          threadId,
+          type: "turn-item.updated" as const,
+          ...event,
+        },
+      }));
+      const customer = threadVisibility(true, [
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+      ]);
+      const inspector = threadVisibility(true, [
+        AuthOrchestrationReadScope,
+        AuthOrchestrationInspectScope,
+      ]);
+      const safe = yield* subscribe(live, customer);
+      assert.isFalse(JSON.stringify(safe).includes("Reasoning step"));
+      assert.isFalse(JSON.stringify(safe).includes("Final tail."));
+      assert.include(safe.at(-1), { sequence: 2 });
+      const liveItems = yield* subscribe(live);
       assert.deepEqual(liveItems.at(-1), finalDelta(2));
+      assert.deepEqual(yield* subscribe(live, inspector), liveItems);
+      const { providerSummary: _summary, ...unmarked } = events[0]!.payload;
+      assert.deepEqual(inspector.detail({ item: events[0]!.payload }).item, events[0]!.payload);
+      assert.isFalse(
+        JSON.stringify(customer.detail({ item: events[0]!.payload })).includes("Reasoning step"),
+      );
+      assert.isFalse(
+        JSON.stringify(inspector.detail({ item: unmarked })).includes("Reasoning step"),
+      );
 
       let lastSequence = 0;
       for (const [version, event] of events.entries()) {
@@ -3799,6 +3828,11 @@ it.effect(
       }
       const replayItems = yield* subscribe([]);
       assert.deepEqual(replayItems.at(-1), finalDelta(lastSequence));
+      const replay = yield* subscribe([], customer);
+      assert.include(replay.at(-1), { sequence: lastSequence });
+      assert.isFalse(JSON.stringify(replay).includes("Reasoning step"));
+      assert.isFalse(JSON.stringify(replay).includes("Final tail."));
+      assert.deepEqual(yield* subscribe([], inspector), replayItems);
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

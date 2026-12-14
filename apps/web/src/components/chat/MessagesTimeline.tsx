@@ -160,6 +160,7 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import { useChatViewMode } from "../../plana/inspection";
 import { useClientSettings } from "../../hooks/useSettings";
 
 function timelineListStateFor(identity: string): {
@@ -622,12 +623,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   }
 
-  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
+  const view = useChatViewMode(activeThreadEnvironmentId);
+  const preference = useClientSettings((settings) => settings.toolCallVisibility);
+  const preferredToolCallVisibility =
+    view === "standard" ? preference : view === "inspect" ? "showAll" : "zen";
+  const zenActivity = useClientSettings((settings) => settings.zenActivity);
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
+  const compactActivity = toolCallVisibility === "zen" && zenActivity === "collapsed";
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
@@ -735,6 +741,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedRunIds: visibleExpandedRunIds,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
+    compactActivity,
     isWorking,
     runlessWorkActive,
     activeTurnStartedAt,
@@ -1383,11 +1390,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     backgroundWorktreeSetup,
     awaitingUser: awaitingUser !== null,
     isPreparingWorktree,
-    providerStartingLabel,
-    providerStarting,
+    compactActivity,
+    providerStartingLabel: compactActivity ? null : providerStartingLabel,
+    providerStarting: compactActivity ? null : providerStarting,
     latestRunId: latestRun?.runId ?? null,
     liveAnswerPreview:
-      isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
+      isWorking && !compactActivity && toolCallVisibility === "zen"
+        ? liveAnswerPreview(timelineEntries)
+        : null,
   };
   // Mounted in both the empty and filled timeline so a thread's first turn
   // starts from a baseline instead of a fresh, silent region.

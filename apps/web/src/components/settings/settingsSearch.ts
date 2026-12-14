@@ -1,3 +1,4 @@
+import { isPlanaAuthConfigured } from "../../auth/planaAuthConfig";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -594,6 +595,12 @@ const SETTINGS_SEARCH_ITEMS = [
         "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
       ),
     ],
+  },
+  {
+    id: "zen-activity",
+    title: msg("Show live previews in Zen"),
+    to: "/settings/chat",
+    targetId: isPlanaAuthConfigured() ? "zen-activity" : "tool-call-visibility",
   },
   {
     id: "screen-reader-announcements",

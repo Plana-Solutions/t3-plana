@@ -53,6 +53,7 @@ type ReadPolicyOverlay = (input: {
   readonly orgScoped: boolean;
   readonly sandboxUser?: string;
   readonly agentTraces: boolean;
+  readonly traceHistory: boolean;
 }) => Effect.Effect<{ readonly document: ManagedPolicyDocument; readonly reportingId?: string }>;
 
 export interface PolicyHttpR2Config {
@@ -273,6 +274,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
                     orgScoped,
                     ...(user ? { sandboxUser: user } : {}),
                     agentTraces: headers["x-t3-agent-traces"] === "1",
+                    traceHistory: headers["x-t3-trace-history"] === "1",
                   })
                 : { document: stored.document, reportingId: undefined };
             const etag =

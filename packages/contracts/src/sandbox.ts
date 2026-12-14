@@ -183,6 +183,8 @@ export const TraceTool = Schema.Literals([
   "find",
   "ls",
 ]);
+export const sandboxReleasePath = "/v1/sandbox-releases";
+
 export const TraceSpan = Schema.Struct({
   revision: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
   driver: TraceDriver,

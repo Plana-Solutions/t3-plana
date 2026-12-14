@@ -104,6 +104,33 @@ Test with two controlled inbox aliases. Open the owner's invitation, set a passw
 
 > Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
 
+## Sandbox server releases
+
+The image seeds T3’s [service launcher](../internals/07_server-updates.md) once. A linked sandbox checks the private T3 mirror at startup and when its tunnel detects a host wake. The policy Worker verifies the sandbox signature and current membership on every download. Set the organization's `limits.updates.mode` to `off` to suspend upgrades. The launcher owns the active version and database rollback. Files, mounts and replication stay with `sandbox-boot`.
+
+Run `node infra/plana/scripts/pack-sandbox-t3.ts` at a clean release commit. The commit timestamp supplies the numeric Plana suffix. Set `PLANA_RELEASE_NUMBER` to a higher integer if needed. Use the same package for the image and the mirror. On Linux x64 with the image’s Node and npm versions, prepare the T3 archive from the repository root.
+
+```sh
+set -eu
+package="$PWD/infra/plana/sandbox-image/t3.tgz"
+release=$(mktemp -d)
+cd "$release"
+mkdir runtime
+npm install --prefix runtime --no-audit --no-fund "$package"
+ln -s node_modules/t3/dist/bin.mjs runtime/t3
+version=$(node -p "require('./runtime/node_modules/t3/package.json').version")
+runtime/t3 --version
+mkdir "v$version"
+archive="t3-$version-linux-x64.tar.gz"
+tar czf "v$version/$archive" runtime
+(cd "v$version" && sha256sum "$archive" > SHA256SUMS)
+printf 'version: %s\n' "$version" > latest-linux.yml
+```
+
+Upload the two files under `v$version/` to the same prefix in the stage's private EU `PlanaSandboxReleases` bucket. Verify their bytes before publishing `latest-linux.yml` at the bucket root. Never overwrite a version. If a trial rolls back, publish a corrected higher version. An active run defers the update to a later wake. Verify the serving version in the environment descriptor and the committed outcome in `$T3CODE_HOME/runtime/service-state.json`.
+
+A workspace created before the launcher needs a one-time bootstrap install on its existing disk. Check its owner and idle state first. Keep the previous executable available and verify a current backup before switching. Rebuilding the image only changes new sandboxes.
+
 ## Monthly AI spend warnings
 
 Deploy `alchemy deploy aiSpend.run.ts --stage prod` from `infra/plana` after the production policy stack exists. The separate stack reads the managed gateway ID from `PlanaPolicy`. Provide Cloudflare deploy credentials and Infisical EU access. In the policy project's production `/ai-spend` folder, keep `AXIOM_ORG_ID` and `AXIOM_TOKEN` for deploying the dataset and monitors in `plana-lpin`, plus `AI_SPEND_INGEST_TOKEN` with ingest-only access to `plana-ai-spend`. Unset inherited Axiom variables before deploying, particularly the task-cache credentials from the project root.
@@ -214,7 +241,7 @@ Each deployment environment has one internal Braintrust EU project. Organization
 
 The policy stack reads `BRAINTRUST_PROJECT_ID` and `BRAINTRUST_TRACE_TOKEN` from the stage's `/braintrust` folder in Infisical EU. Give the writer only `update` on that project's logs. Deploy the policy Worker, relay and sandbox server through the normal release process. Hosts with signed project-files identity and the trace capability automatically participate. Preview stages stay off. For a stage-wide shutdown remove the project ID and redeploy policy. For one organization set managed `limits.telemetry` to `false`. The Worker checks current policy on every batch and the server honors local telemetry opt-outs.
 
-Check the next completed hosted run in Traces. New sandboxes use the deployed image. Resuming an older sandbox keeps its installed server, so check the image before diagnosing a missing trace. After an export failure, check a new turn because the exporter drops the failed batch.
+Check the next completed hosted run in Traces. New sandboxes use the deployed image. Check the running server version against the [sandbox release](#sandbox-server-releases). A resumed sandbox can run a newer version than its original image. After an export failure, check a new turn because the exporter drops the failed batch.
 
 In Braintrust, group by `metadata.conversation_id` and open Timeline. The server records tool categories, public tool names, error classes and exit codes. Executor gateway spans measure the HTTP request through response headers. A gateway span nests under a uniquely matching active tool when possible. An HTTP success can still contain an MCP failure.
 

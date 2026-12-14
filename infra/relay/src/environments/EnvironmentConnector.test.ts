@@ -629,6 +629,7 @@ describe("EnvironmentConnector", () => {
               sandboxWake: {
                 awaitReady: () => Effect.succeed({ status: "ready" }),
                 ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+                changeMembership: () => Effect.succeed(true),
                 clear: () => Effect.void,
               },
               canInspect: (userId) =>

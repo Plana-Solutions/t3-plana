@@ -76,6 +76,7 @@ export function applyBraintrustPolicy(
   document: ManagedPolicyDocument,
   project: Project,
   orgId: string,
+  traceHistory = true,
 ) {
   const organizationId = hashTelemetryId(JSON.stringify([project.stage, project.projectId, orgId]));
   const limits = document.limits;
@@ -119,7 +120,9 @@ export function applyBraintrustPolicy(
   const digest = hashTelemetryId(
     JSON.stringify([organizationId, versions(prompts.claudeAgent), versions(prompts.codex)]),
   );
-  const revision = project.reader ? organizationId.slice(0, 32) + digest.slice(32) : digest;
+  // Older workspaces drop active spans on any revision change, even when only the format changed.
+  const revision =
+    traceHistory && project.reader ? organizationId.slice(0, 32) + digest.slice(32) : digest;
   const labels = (pins: Prompts["codex"]) =>
     pins.map(({ id, version }) => id + "@" + version).join(",");
   return {

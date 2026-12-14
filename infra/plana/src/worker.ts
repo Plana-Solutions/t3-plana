@@ -429,6 +429,7 @@ export const layer = PolicyApi.make(
       readonly orgScoped: boolean;
       readonly sandboxUser?: string;
       readonly agentTraces: boolean;
+      readonly traceHistory: boolean;
     }) {
       const runtime =
         input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
@@ -468,10 +469,12 @@ export const layer = PolicyApi.make(
           document,
           yield* Braintrust.refreshProject(braintrust),
           input.orgId,
+          input.traceHistory,
         );
         document = view.document;
         const revision = document.agentTraceRevision;
         if (
+          input.traceHistory &&
           braintrust.reader &&
           revision &&
           document.limits?.telemetry !== false &&

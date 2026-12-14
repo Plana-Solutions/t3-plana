@@ -1358,6 +1358,7 @@ const RelayServerGroup = HttpApiGroup.make("server")
       headers: {
         "if-none-match": Schema.optionalKey(Schema.String),
         "x-t3-agent-traces": Schema.optionalKey(Schema.String),
+        "x-t3-trace-history": Schema.optionalKey(Schema.String),
       },
       success: [
         ManagedPolicyDocument.pipe(HttpApiSchema.status(200)),

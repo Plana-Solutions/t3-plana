@@ -21,6 +21,7 @@ describe("RelayPolicyProxy", () => {
           readonly authorization: string | undefined;
           readonly ifNoneMatch: string | undefined;
           readonly traces: string | undefined;
+          readonly history: string | undefined;
         }> = [];
         let orgForUser = "org_alpha";
         let resolveCalls = 0;
@@ -34,6 +35,7 @@ describe("RelayPolicyProxy", () => {
               authorization: auth,
               ifNoneMatch,
               traces: request.headers["x-t3-agent-traces"],
+              history: request.headers["x-t3-trace-history"],
             });
 
             const bearer = auth?.replace(/^Bearer\s+/u, "") ?? "";
@@ -80,6 +82,7 @@ describe("RelayPolicyProxy", () => {
         // Initial load returns document + ETag.
         const first = yield* proxy.getForUser({ userId: "user_1", agentTraces: true });
         expect(seenRequests[0]?.traces).toBe("1");
+        expect(seenRequests[0]?.history).toBeUndefined();
         expect(first).toEqual({
           analytics,
           _tag: "Loaded",
@@ -89,7 +92,13 @@ describe("RelayPolicyProxy", () => {
         expect(seenRequests[0]?.url).toBe("http://plana-policy/v1/orgs/org_alpha/policy");
 
         // Matching If-None-Match returns 304 NotModified without re-querying org membership within TTL.
-        const second = yield* proxy.getForUser({ userId: "user_1", ifNoneMatch: '"etag-v1"' });
+        const second = yield* proxy.getForUser({
+          userId: "user_1",
+          ifNoneMatch: '"etag-v1"',
+          agentTraces: true,
+          traceHistory: true,
+        });
+        expect(seenRequests[1]?.history).toBe("1");
         expect(second).toEqual({
           analytics: { ...analytics, reportingId: "d".repeat(64) },
           _tag: "NotModified",

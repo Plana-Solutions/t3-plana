@@ -1207,6 +1207,8 @@ it.effect(
       const { layer } = makeTestLayer();
       const sent: Request[] = [];
       const live = { ...project, reader: Redacted.make("reader") };
+      const legacy = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org", false);
+      assert.equal(legacy.document.agentTraceRevision, first.document.agentTraceRevision);
       const prior = applyBraintrustPolicy(
         STARTING_ORG_POLICY,
         {

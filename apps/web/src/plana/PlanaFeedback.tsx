@@ -23,6 +23,7 @@ import {
 import { Textarea } from "../components/ui/textarea";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useServerConfigs } from "../state/entities";
 import { globalEnvironmentIdAtom } from "../state/server";
 import {
   useEnvironmentScope,
@@ -46,6 +47,8 @@ export function PlanaFeedback() {
 
 function FeedbackForm({ environmentId }: { environmentId: EnvironmentId }) {
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const supported =
+    useServerConfigs().get(environmentId)?.environment.capabilities.planaSubmitFeedback;
   const gt = useGT();
   const page = useRouterState({
     select: ({ matches }) => {
@@ -61,7 +64,7 @@ function FeedbackForm({ environmentId }: { environmentId: EnvironmentId }) {
   const [message, setMessage] = useState("");
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "failed">("idle");
   // Hide the form during a failed session refresh without discarding the draft.
-  if (!allowed) return null;
+  if (!allowed || !supported) return null;
   const sending = status === "sending";
   async function send() {
     if (!message.trim() || sending) return;

@@ -1804,6 +1804,7 @@ export const layerServerApi = HttpApiBuilder.group(
               userId: owner.userId,
               ifNoneMatch: headers["if-none-match"],
               agentTraces: headers["x-t3-agent-traces"] === "1",
+              traceHistory: headers["x-t3-trace-history"] === "1",
             })
             .pipe(
               Effect.catch((error) =>

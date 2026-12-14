@@ -102,6 +102,9 @@ const layerPolicyBinding = Layer.effect(
     return {
       client: policyClientOption,
       options: {
+        projectToken: Option.getOrUndefined(
+          yield* Config.option(Config.Redacted("PLANA_POSTHOG_PROJECT_TOKEN")),
+        ),
         policySigningKey: signingKey.value,
         policyBaseUrl,
         policyClient,

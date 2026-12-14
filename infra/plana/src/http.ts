@@ -3,6 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import {
+  PLANA_REPORTING_HEADER,
   PolicyAccessLevel,
   PolicyActor,
   PolicyAdminAccess,
@@ -52,7 +53,7 @@ type ReadPolicyOverlay = (input: {
   readonly orgScoped: boolean;
   readonly sandboxUser?: string;
   readonly agentTraces: boolean;
-}) => Effect.Effect<ManagedPolicyDocument>;
+}) => Effect.Effect<{ readonly document: ManagedPolicyDocument; readonly reportingId?: string }>;
 
 export interface PolicyHttpR2Config {
   readonly tokenKey: Redacted.Redacted<string>;
@@ -264,7 +265,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             const accessLevel = yield* PolicyAccessLevel;
             const orgScoped = yield* PolicyOrgScoped;
             const user = yield* SandboxUser;
-            const document =
+            const { document, reportingId } =
               accessLevel === "read" && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
@@ -273,12 +274,16 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
                     ...(user ? { sandboxUser: user } : {}),
                     agentTraces: headers["x-t3-agent-traces"] === "1",
                   })
-                : stored.document;
+                : { document: stored.document, reportingId: undefined };
             const etag =
               document === stored.document
                 ? stored.etag
                 : yield* PolicyControlPlane.computePolicyEtag(document);
-            const versionHeaders = { etag, "x-policy-version": stored.version };
+            const versionHeaders = {
+              etag,
+              "x-policy-version": stored.version,
+              ...(orgScoped && reportingId && { [PLANA_REPORTING_HEADER]: reportingId }),
+            };
             if (opaqueEtag(headers["if-none-match"]) === etag) {
               return HttpApiSchema.withHeaders({ body: undefined, headers: versionHeaders });
             }

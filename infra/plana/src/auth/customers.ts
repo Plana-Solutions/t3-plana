@@ -5,7 +5,14 @@ import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { Progress, Stage } from "../provisioning/model.ts";
+import {
+  OutcomeProfile,
+  type ReportingSelection,
+  Progress,
+  ReportKey,
+  Stage,
+  reportingIdFor,
+} from "../provisioning/model.ts";
 import {
   inviteMember,
   isActivated,
@@ -24,6 +31,8 @@ const CustomerRequest = Schema.Struct({
   organizationId: Schema.optional(Schema.NonEmptyString),
   consentCallback: Schema.optional(Schema.NonEmptyString),
   apply: Schema.Boolean,
+  reportKey: Schema.optionalKey(ReportKey),
+  outcomeProfile: Schema.optionalKey(OutcomeProfile),
   invitation: Schema.optional(
     Schema.Struct({
       action: Schema.Literals(["invite", "resend"]),
@@ -53,6 +62,7 @@ export interface SetupConfig {
     orgId: string,
     action: NonNullable<CustomerInput["action"]>,
     consentCallback?: string,
+    selection?: ReportingSelection,
   ) => Promise<Progress | null>;
   readonly files: (orgId: string) => boolean;
   readonly executor: (orgId: string) => boolean;
@@ -78,6 +88,7 @@ const provisionCustomer = async (
     throw new APIError("CONFLICT", { message: "Check organization ID, slug and name" });
   }
   if (
+    ((input.reportKey || input.outcomeProfile) && input.action !== "start") ||
     (invite && input.action) ||
     (input.action && input.action !== "start" && !input.organizationId) ||
     (input.consentCallback !== undefined && input.action !== "consent") ||
@@ -146,8 +157,14 @@ const provisionCustomer = async (
       });
     }
   }
+  const selection = {
+    ...(input.reportKey && {
+      reportingId: reportingIdFor(input.stage, input.slug, input.reportKey),
+    }),
+    ...(input.outcomeProfile && { outcomeProfile: input.outcomeProfile }),
+  };
   const progress = organizationId
-    ? await setup.provisioning(organizationId, action, input.consentCallback)
+    ? await setup.provisioning(organizationId, action, input.consentCallback, selection)
     : null;
   if (action !== "status" && !progress)
     throw new APIError("CONFLICT", {

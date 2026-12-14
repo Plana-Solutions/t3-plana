@@ -9,6 +9,7 @@ import {
 import {
   WS_METHODS,
   type EnvironmentId,
+  type McpAppOpenPageInput,
   type McpAppPageOpened,
   type McpAppPagesChangedEvent,
   type ServerSettings,
@@ -50,11 +51,7 @@ export function createMcpAppPagesAtoms<R, E>(
       registry: AtomRegistry.AtomRegistry,
       input: {
         readonly environmentId: EnvironmentId;
-        readonly input: {
-          readonly pageTool: string;
-          readonly reuseCatalog?: boolean;
-          readonly arguments: Readonly<Record<string, unknown>>;
-        };
+        readonly input: McpAppOpenPageInput;
       },
     ) => Promise<AsyncResult.AsyncResult<McpAppPageOpened, unknown>>;
   } = {},
@@ -100,6 +97,10 @@ export function createMcpAppPagesAtoms<R, E>(
   const openPage = createEnvironmentRpcCommand(runtime, {
     label: "environment-command:mcp-apps:open-page",
     tag: WS_METHODS.mcpAppsOpenPage,
+  });
+  const pageVisited = createEnvironmentRpcCommand(runtime, {
+    label: "environment-command:mcp-apps:page-visited",
+    tag: WS_METHODS.mcpAppsPageVisited,
   });
   const framePool = Atom.make<ReadonlyArray<PooledPageFrame>>([]).pipe(
     Atom.keepAlive,
@@ -289,6 +290,7 @@ export function createMcpAppPagesAtoms<R, E>(
     pagesChangedListener,
     applyPagesChanged,
     openedPage,
+    pageVisited,
     idleOpenResultAtom,
     reopen,
   };

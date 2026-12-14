@@ -47,6 +47,8 @@ const settings: PlanaAuth.PlanaAuthSettings = {
     provisioning: async () => ({
       step: "ready",
       generation: 1,
+      reportingId: null,
+      outcomeProfile: "standard",
       blocked: null,
       verifiedAt: 1,
       storage: null,

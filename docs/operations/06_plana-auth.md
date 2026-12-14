@@ -32,6 +32,44 @@ Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 
 Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `CLERK_PUBLISHABLE_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (`/` and `/relay`), `CLERK_SECRET_KEY` in `/`, every `T3CODE_CLERK_*` (`/`, `/relay`, `/sandbox-wake`), and the whole `/clerk-prod-staging` folder. The relay's optional `CLERK_SECRET_KEY` stays only if T3 Chat linking is in use.
 
+## Hosted product analytics
+
+Configure `PLANA_POSTHOG_PROJECT_TOKEN` in the stage's Infisical `/relay` folder. Use the public
+PostHog EU project token for Plana development in dev and Plana prod in production. Never use a
+personal API key. Deploy the relay and update the sandbox server image. Existing sandboxes need
+the updated server before they can use this route. Subsequent token changes need only a relay deploy.
+
+Before production rollout, use a development account to connect, load the app catalog and send
+one message. In PostHog, filter to `source = plana_t3` and check the same pseudonymous user and
+organization across authentication, readiness, message and reply. Use the first occurrence per
+user for onboarding because clients reconnect. To stop collection, remove the token and redeploy
+the relay. An organization can also deny telemetry in managed policy.
+
+### Customer reporting
+
+First setup reserves a report ID for the company. Leave the key blank for a new report.
+For a dashboard prepared before onboarding, use its reserved UUID v4 with
+`auth-setup --action start --report-key <uuid>`. The [report ID](../../infra/plana/src/provisioning/model.ts)
+binds that key to the stage and initial slug. Check the ID in status. Keep the reservation with
+the customer's private onboarding record. Never derive it from a display name or copy it from dev.
+An existing assignment cannot be changed by repeating start, resume or verify.
+
+Standard assessments support confirmed active minutes. Pass
+`--outcomes property` at first setup to add municipal review, tenant notification, use and
+leasing measurements. Pin a compatible running property template with the `ASSESSMENT_OUTCOMES`
+setting and a generated file signing seed. Copies are independent. Verify
+the template version before starting the copy. Existing copies need a separate upgrade.
+
+Use the [activity](../../infra/plana/reporting/plana_t3_activity.sql) and
+[run](../../infra/plana/reporting/plana_t3_runs.sql) definitions as unmaterialized PostHog SQL
+views named after their files. Filter by the assigned `reporting_id` and `organization_id`
+before aggregating. For a reserved report, return no data unless exactly one organization
+matches the reservation. Restrict dashboard access separately. Event filters are not access
+controls. Use explicit `{filters.dateRange.from}` and `{filters.dateRange.to}` bounds on
+`timestamp` for saved views. Count distinct questions and assessments. For outcomes select
+one whole snapshot with the highest revision in the period so clearing a field takes effect.
+Count priced runs alongside total runs and leave unpriced amounts null.
+
 ## Developer access
 
 Set `PLANA_INTERNAL_ORG_ID` to the Better Auth organization ID for Plana Internal in each stage. Follow the [maintainer procedure](../../infra/plana/DEVELOPER_ROLE.md) to grant or revoke the additional `developer` role. With no ID configured, nobody can inspect. A company owner or admin can manage members without gaining access to diagnostics.

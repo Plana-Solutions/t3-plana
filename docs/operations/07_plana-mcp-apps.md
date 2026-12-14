@@ -85,3 +85,21 @@ T3's Issues page reads cases from any Executor app that has the tools below, thr
 Settings → Source control & issues → Executor links a **T3 Project** (workspace) to a desk. Each **Plana project** is a case in a desk. New case chats run in the uniquely bound workspace for that desk. A primary binding takes precedence over additional scopes. Unbound desks and chats outside a case use the scratch workspace. Resolve conflicting bindings in Settings. See the [Plana glossary](../internals/00_glossary.md#plana). There is no API key to enter. An app the user hid from the sidebar is not read.
 
 Executor does not tell an app who is calling, so a case filed or commented on from T3's Issues page has no author unless the tool input carries one. Agents pass their user's name as `actor`.
+
+## 6. Assessment receipts
+
+An Executor page can report a completed assessment through `<app>.assessments.save` and
+a confirmed outcome through `<app>.assessments.recordOutcome`. Return the receipt in
+`structuredContent` only after committing the change. Never echo a proposed change as a receipt.
+A reply, a case state change and a page refresh do not establish an assessment outcome.
+
+Both results include `desk`, `key` (the case key), a stable `assessmentId`, a positive integer
+`revision` and `persisted: true`. Keep the same revision on retries. Increment it on changes.
+When the exact originating question in the current workspace is known, include
+`sourceQuestion: { threadId, messageId }`. The server hashes these identifiers before enqueueing.
+Omit that link if the question is unknown or belongs to a different owner.
+
+A confirmed outcome additionally requires `confirmed: true` and an `outcome` snapshot with
+at least one supported measurement. Send calendar dates as YYYY-MM-DD and active time as
+whole minutes. Send the full confirmed snapshot on updates. See the [receipt schemas](../../apps/server/src/telemetry/PlanaAnalytics.ts)
+for the allowed fields and municipal review values. Do not send tenant details or notes.

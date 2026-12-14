@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -42,7 +43,10 @@ describe("RelayPolicyProxy", () => {
             if (ifNoneMatch === '"etag-v1"') {
               return HttpClientResponse.fromWeb(
                 request,
-                new Response(null, { status: 304, headers: { etag: '"etag-v1"' } }),
+                new Response(null, {
+                  status: 304,
+                  headers: { etag: '"etag-v1"', "x-plana-reporting-id": "d".repeat(64) },
+                }),
               );
             }
             return HttpClientResponse.fromWeb(
@@ -55,7 +59,14 @@ describe("RelayPolicyProxy", () => {
           }),
         );
 
+        const projectToken = "phc_0123456789abcdef";
+        const analytics = {
+          projectToken,
+          userId: hashTelemetryId("plana:user:user_1"),
+          organizationId: hashTelemetryId("plana:org:org_alpha"),
+        };
         const proxy = RelayPolicyProxy.makeLive({
+          projectToken: Redacted.make(projectToken),
           policySigningKey: SIGNING_KEY,
           policyBaseUrl: "http://plana-policy/",
           policyClient,
@@ -70,6 +81,7 @@ describe("RelayPolicyProxy", () => {
         const first = yield* proxy.getForUser({ userId: "user_1", agentTraces: true });
         expect(seenRequests[0]?.traces).toBe("1");
         expect(first).toEqual({
+          analytics,
           _tag: "Loaded",
           document: { schemaVersion: 1, organization: "org_alpha" },
           etag: '"etag-v1"',
@@ -78,7 +90,11 @@ describe("RelayPolicyProxy", () => {
 
         // Matching If-None-Match returns 304 NotModified without re-querying org membership within TTL.
         const second = yield* proxy.getForUser({ userId: "user_1", ifNoneMatch: '"etag-v1"' });
-        expect(second).toEqual({ _tag: "NotModified", etag: '"etag-v1"' });
+        expect(second).toEqual({
+          analytics: { ...analytics, reportingId: "d".repeat(64) },
+          _tag: "NotModified",
+          etag: '"etag-v1"',
+        });
         expect(resolveCalls).toBe(1);
 
         // After TTL expires, org switch applies live on the next poll.
@@ -86,6 +102,7 @@ describe("RelayPolicyProxy", () => {
         yield* TestClock.adjust("31 seconds");
         const third = yield* proxy.getForUser({ userId: "user_1" });
         expect(third).toEqual({
+          analytics: { ...analytics, organizationId: hashTelemetryId("plana:org:org_beta") },
           _tag: "Loaded",
           document: { schemaVersion: 1, organization: "org_beta" },
           etag: '"etag-v1"',
@@ -98,6 +115,7 @@ describe("RelayPolicyProxy", () => {
         yield* proxy.invalidate("user_1");
         const fourth = yield* proxy.getForUser({ userId: "user_1" });
         expect(fourth).toEqual({
+          analytics: { ...analytics, organizationId: hashTelemetryId("plana:org:org_gamma") },
           _tag: "Loaded",
           document: { schemaVersion: 1, organization: "org_gamma" },
           etag: '"etag-v1"',

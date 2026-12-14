@@ -16,6 +16,7 @@ import {
   projectId,
   type Block,
   type ProvisioningConfig,
+  type OutcomeProfile,
   type Stage,
   type Storage,
 } from "./model.ts";
@@ -62,6 +63,19 @@ const access = Schema.decodeUnknownEffect(
     }),
   }),
 );
+const decodeSettings = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    settings: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        kind: Schema.String,
+        set: Schema.Boolean,
+        value: Schema.NullOr(Schema.String),
+      }),
+    ),
+  }),
+);
+const settingsPath = (app: string) => "/dashboard/api/apps-host/apps/" + app + "/settings";
 const connections = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
@@ -135,7 +149,7 @@ const session = Effect.fn("Provisioning.session")(function* (origin: string, org
   return Effect.fn("Provisioning.request")(function* (
     path: string,
     body?: unknown,
-    method: "POST" | "GET" | "PATCH" = body ? "POST" : "GET",
+    method: "POST" | "GET" | "PATCH" | "PUT" = body ? "POST" : "GET",
   ) {
     const request = HttpClientRequest.make(method)(origin + path).pipe(
       HttpClientRequest.setHeaders({ origin, "x-executor-organization": org }),
@@ -221,6 +235,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     readonly storage: Storage;
     readonly executor: Executor | null;
     readonly displayName?: string;
+    readonly outcomeProfile: OutcomeProfile | null;
   },
   setStep: (step: Block) => void,
 ) {
@@ -317,6 +332,19 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
 
   setStep("copy");
   const copyKey = "COPY_" + id.toUpperCase();
+  const intent = yield* secret("/executor-bots", copyKey);
+  const profile = input.outcomeProfile;
+  if (profile && !expected && !intent) {
+    // Check compatibility before recording a copy intent that cannot be replayed.
+    setStep("settings");
+    const { settings } = yield* decodeSettings(yield* admin(settingsPath(source)));
+    if (
+      !settings.some((s) => s.name === "ASSESSMENT_OUTCOMES" && s.kind === "text") ||
+      !settings.some((s) => s.name === "PLANA_FILE_SIGNING_SEED" && s.kind === "generated")
+    )
+      return yield* Effect.fail("Incompatible property template");
+  }
+  setStep("copy");
   const copy = yield* ensureCopy(admin, (value) => secret("/executor-bots", copyKey, value), {
     api,
     key,
@@ -325,7 +353,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     expected: expected ?? undefined,
     stage,
     ...(input.displayName ? { displayName: input.displayName } : {}),
-    intent: yield* secret("/executor-bots", copyKey),
+    intent,
   });
 
   setStep("audience");
@@ -333,6 +361,19 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   let acl = yield* access(yield* admin(path));
   if (acl.creator !== owner || acl.app !== copy.id)
     return yield* Effect.fail("Unexpected app owner");
+  if (profile) {
+    setStep("settings");
+    const path = settingsPath(copy.id);
+    const { settings } = yield* decodeSettings(yield* admin(path));
+    const field = settings.find((s) => s.name === "ASSESSMENT_OUTCOMES");
+    if (field?.kind !== "text" || (field.set ? field.value !== profile : expected !== null))
+      return yield* Effect.fail("Wrong assessment profile");
+    if (!field.set) {
+      yield* admin(path + "/ASSESSMENT_OUTCOMES", { value: profile }, "PUT");
+    }
+  }
+
+  setStep("audience");
   if (!expected && acl.audience.kind === "private") {
     yield* admin(
       path,
@@ -381,6 +422,7 @@ export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(fun
     readonly storage: Storage;
     readonly executor: Executor | null;
     readonly displayName?: string;
+    readonly outcomeProfile: OutcomeProfile | null;
   },
 ) {
   let phase: Block = "directory";

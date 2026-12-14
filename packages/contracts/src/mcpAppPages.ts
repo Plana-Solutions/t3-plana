@@ -70,6 +70,17 @@ export const McpAppOpenPageInput = Schema.Struct({
 });
 export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;
 
+export const McpAppPageVisit = Schema.Union([
+  Schema.TaggedStruct("case", {
+    app: Schema.NonEmptyString,
+    desk: Schema.NonEmptyString,
+    key: Schema.NonEmptyString,
+  }),
+  Schema.TaggedStruct("files", {}),
+  Schema.TaggedStruct("app", {}),
+]);
+export type McpAppPageVisit = typeof McpAppPageVisit.Type;
+
 export const McpAppPageOpened = Schema.Struct({
   /** A `McpAppReference`, read with `readMcpAppReference` as thread items are. */
   document: Schema.Unknown,

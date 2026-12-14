@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { McpAppHostRefusal } from "@t3tools/client-runtime/mcp-apps";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
@@ -71,7 +72,14 @@ import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
-import { frameKey, keepAliveKeys, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
+import {
+  createPageVisitTracker,
+  frameKey,
+  keepAliveKeys,
+  nextFramePool,
+  poolKey,
+  type PooledPageFrame,
+} from "./framePool";
 import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 import { MCP_APP_HOST_CONTROLS_CSS } from "./hostControls";
@@ -558,6 +566,20 @@ export function McpAppPageView({
     rowTitle: row?.title,
   });
   const shown = displayActive !== undefined && failureMessage === null;
+  const [visit] = useState(createPageVisitTracker);
+  const visibleCall = hosted && canOperate && shown ? displayActive.toolCall : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- report a successful route visit to the server even when the frame was already pooled
+  useEffect(() => {
+    const input = visit({ environmentId, pageTool, rowId, args }, visibleCall);
+    if (!input) return;
+    void runAtomCommand(
+      appAtomRegistry,
+      mcpAppPages.pageVisited,
+      { environmentId, input },
+      { reportFailure: false },
+    );
+  }, [visit, environmentId, pageTool, rowId, args, visibleCall]);
+
   const status = shown ? null : failureMessage !== null ? (
     <>
       <p>

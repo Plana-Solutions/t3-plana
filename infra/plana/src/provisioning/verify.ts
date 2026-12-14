@@ -12,6 +12,7 @@ import {
   FileKey,
   type Executor,
   type ProvisioningConfig,
+  type OutcomeProfile,
   type Stage,
   type Storage,
 } from "./model.ts";
@@ -58,9 +59,18 @@ interface VerificationInput {
   readonly orgId: string;
   readonly storage: Storage;
   readonly app: string;
+  readonly reporting: boolean;
   readonly bindKey: (key: string) => Effect.Effect<boolean, never, Alchemy.RuntimeContext>;
 }
 
+const appOnly = Schema.is(
+  Schema.Struct({
+    ui: Schema.Struct({
+      resourceUri: Schema.NonEmptyString,
+      visibility: Schema.Tuple([Schema.Literal("app")]),
+    }),
+  }),
+);
 const probe = Effect.fn("Provisioning.probe")(function* (
   url: string,
   access: string,
@@ -77,7 +87,15 @@ const probe = Effect.fn("Provisioning.probe")(function* (
       }),
     ),
   );
-  const tool = (yield* client.listTools({ timeout: "20 seconds" })).find((t) => t.name === "call");
+  const tools = yield* client.listTools({ timeout: "20 seconds" });
+  if (input.reporting) {
+    for (const name of ["assessments.list", "assessments.save", "assessments.recordOutcome"]) {
+      const scoped = tools.find((t) => t.name === slug + "." + name);
+      if (!scoped || !appOnly(scoped._meta))
+        return yield* Effect.fail("Missing app-only assessment tool");
+    }
+  }
+  const tool = tools.find((t) => t.name === "call");
   if (!tool) return yield* Effect.fail("Missing call tool");
   const call = Effect.fn("Provisioning.probeTool")(function* (
     path: string,
@@ -141,6 +159,7 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
     readonly orgId: string;
     readonly storage: Storage;
     readonly executor: Executor;
+    readonly outcomeProfile: OutcomeProfile | null;
   },
 ) {
   yield* verifyAccess(config, input.storage).pipe(

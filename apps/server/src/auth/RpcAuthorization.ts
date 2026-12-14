@@ -222,6 +222,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.mcpAppsUpdateModelContext]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsListPages]: AuthOrchestrationReadScope,
   [WS_METHODS.mcpAppsOpenPage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.mcpAppsPageVisited]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsPagesChanged]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeVcsStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeVcsBranch]: AuthOrchestrationReadScope,

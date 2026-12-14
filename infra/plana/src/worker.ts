@@ -394,8 +394,7 @@ export const layer = PolicyApi.make(
       setup: {
         stage,
         email: deliveryEnabled,
-        provisioning: (orgId, action, consentCallback) =>
-          runSetup(provisioning.command(orgId, action, consentCallback)),
+        provisioning: (...args) => runSetup(provisioning.command(...args)),
         files: (orgId) => projectFilesConfig?.buckets.has(orgId) ?? false,
         executor: (orgId) => !!executorConnections && Object.hasOwn(executorConnections, orgId),
       },
@@ -466,20 +465,24 @@ export const layer = PolicyApi.make(
           : input.document,
         executor === undefined ? {} : { executor },
       );
+      const reporting = runtime?.reportingId ? { reportingId: runtime.reportingId } : {};
       if (aiGatewayBindings === undefined) {
-        return withOverlay;
+        return { document: withOverlay, ...reporting };
       }
       const [accountId, gatewayId, token] = yield* Effect.all([
         aiGatewayBindings.accountId,
         aiGatewayBindings.gatewayId,
         aiGatewayBindings.token,
       ]).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
-      return PlanaAiGateway.applyAiGatewayPolicy(withOverlay, {
-        accountId,
-        gatewayId,
-        gatewayToken: Redacted.value(token),
-        orgId: input.orgId,
-      });
+      return {
+        ...reporting,
+        document: PlanaAiGateway.applyAiGatewayPolicy(withOverlay, {
+          accountId,
+          gatewayId,
+          gatewayToken: Redacted.value(token),
+          orgId: input.orgId,
+        }),
+      };
     });
 
     const verifyPlanaToken = yield* makePlanaTokenVerifier({

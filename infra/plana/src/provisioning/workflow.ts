@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { planaOrganizationId } from "@t3tools/shared/telemetryId";
 import * as Alchemy from "alchemy";
 import * as Workflows from "alchemy/Workflows";
 import * as Clock from "effect/Clock";
@@ -26,6 +27,7 @@ import {
   executorNextOrigin,
   type Block,
   type ProvisioningConfig,
+  type ReportingSelection,
 } from "./model.ts";
 import { checkParent } from "./parent.ts";
 import { provisionStorage } from "./storage.ts";
@@ -135,7 +137,7 @@ const read = Effect.fn("Provisioning.read")(function* (
 ) {
   const row = yield* db
     .prepare(
-      "SELECT step, generation, blocked, verified_at AS verifiedAt, storage, executor, consent_url AS consentUrl, execution FROM plana_provisioning WHERE org_id = ?",
+      "SELECT step, generation, blocked, verified_at AS verifiedAt, storage, executor, consent_url AS consentUrl, reporting_id AS reportingId, outcome_profile AS outcomeProfile, execution FROM plana_provisioning WHERE org_id = ?",
     )
     .bind(orgId)
     .first();
@@ -260,6 +262,7 @@ const implementation = Workflows.layer(
               orgId,
               stage,
               storage: row.storage,
+              outcomeProfile: row.reportingId ? row.outcomeProfile : null,
               executor: null,
               displayName,
             }),
@@ -324,6 +327,7 @@ const implementation = Workflows.layer(
               orgId,
               stage,
               storage: row.storage,
+              outcomeProfile: row.reportingId ? row.outcomeProfile : null,
               executor: row.executor,
             }),
           ).pipe(
@@ -384,7 +388,7 @@ const implementation = Workflows.layer(
               .pipe(Effect.map((result) => result.meta.changes === 1));
           const verified = yield* provideOutboundHttp(
             completeVerification(
-              { orgId, storage: row.storage, app, bindKey },
+              { orgId, storage: row.storage, app, bindKey, reporting: row.reportingId !== null },
               challenge,
               callbackUrl,
             ),
@@ -415,17 +419,21 @@ const implementation = Workflows.layer(
             current.blocked
           )
             return false;
-          const activated = yield* objects.jurisdiction("eu").getByName(orgId).activate(
-            {
-              orgId,
-              stage,
-              version: generation,
-              storage: row.storage,
-              executor: current.executor,
-              verifiedAt,
-            },
-            verified.grant,
-          );
+          const activated = yield* objects
+            .jurisdiction("eu")
+            .getByName(orgId)
+            .activate(
+              {
+                orgId,
+                stage,
+                version: generation,
+                storage: row.storage,
+                ...(current.reportingId && { reportingId: current.reportingId }),
+                executor: current.executor,
+                verifiedAt,
+              },
+              verified.grant,
+            );
           if (!activated) return yield* setBlocked(db, orgId, generation, "conflict");
           yield* db
             .prepare(
@@ -471,6 +479,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
       orgId: string,
       action: "start" | "resume" | "verify" | "consent" | "status",
       consentCallback?: string,
+      selection: ReportingSelection = {},
     ) {
       const current = yield* read(db, orgId);
       if (action !== "status") {
@@ -498,8 +507,14 @@ export const make = Effect.fn("Provisioning.make")(function* (
           yield* client.get(current.execution).signal(consentSubmitted, consentCallback.trim());
         } else if (action === "start" && !current) {
           yield* db
-            .prepare("INSERT OR IGNORE INTO plana_provisioning(org_id) VALUES (?)")
-            .bind(orgId)
+            .prepare(
+              "INSERT OR IGNORE INTO plana_provisioning(org_id,reporting_id,outcome_profile) VALUES (?,?,?)",
+            )
+            .bind(
+              orgId,
+              selection.reportingId ?? planaOrganizationId(orgId),
+              selection.outcomeProfile ?? "standard",
+            )
             .run();
         } else if (current && (action === "resume" || action === "verify")) {
           let failed = false;
@@ -535,6 +550,12 @@ export const make = Effect.fn("Provisioning.make")(function* (
 
         if (action !== "consent") {
           const pending = yield* read(db, orgId);
+          if (
+            action === "start" &&
+            ((selection.reportingId && pending?.reportingId !== selection.reportingId) ||
+              (selection.outcomeProfile && pending?.outcomeProfile !== selection.outcomeProfile))
+          )
+            return null;
           if (pending?.step === "starting") {
             yield* client.start({ orgId, stage: environment, generation: pending.generation });
           }
@@ -543,22 +564,30 @@ export const make = Effect.fn("Provisioning.make")(function* (
 
       const row = action === "status" ? current : yield* read(db, orgId);
       if (!row) return null;
-      const { step, generation, blocked, verifiedAt, storage, executor, consentUrl } = row;
+      const { storage, executor } = row;
+      const progress = Progress.make({
+        step: row.step,
+        generation: row.generation,
+        blocked: row.blocked,
+        verifiedAt: row.verifiedAt,
+        storage,
+        executor,
+        consentUrl: row.consentUrl,
+        reportingId: row.reportingId,
+        outcomeProfile: row.outcomeProfile,
+      });
       if (
-        step === "ready" &&
+        row.step === "ready" &&
         (!parentToken || !storage || !executor || legacyIds.has(executor.connection))
       ) {
         return {
-          step,
-          generation,
+          ...progress,
           blocked: "conflict" as const,
           verifiedAt: null,
-          storage,
-          executor,
           consentUrl: null,
         };
       }
-      return { step, generation, blocked, verifiedAt, storage, executor, consentUrl };
+      return progress;
     },
     Effect.provideService(Alchemy.RuntimeContext, context),
   );

@@ -9377,8 +9377,6 @@
     ["desk"],
     " till en arbetsyta i Inställningar för att starta en chatt."
   ],
-  "04906a897e88bcf0": "Agent",
-  "0cffcc566d1579f2": "Underlag",
   "baaf07d893736ec8": "Skapa",
   "777bcd512498bc96": "Delat med mig",
   "8c832a04815bdfdd": "Chattar",
@@ -9394,9 +9392,6 @@
   "98a7c1a47c931ca6": "Inga fastigheter än.",
   "c574f729548f136b": "Inga kopplade fastigheter.",
   "5a0125dd9241cdec": "Läser in…",
-  "958b7d1b19df19af": "Kunde inte läsa in filerna.",
-  "f71561a253a324a3": "Fillagring är inte ansluten.",
-  "adf6fa8c7d5efbc7": "Inga filer ännu.",
   "51516c84ee7fc8a8": "Policyn har ett värde som inte är giltigt.",
   "5b5b6558fc0e40ab": ["Policytjänsten svarade HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Någon sparade policyn efter att du öppnade den. Läs in igen för att se deras version.",

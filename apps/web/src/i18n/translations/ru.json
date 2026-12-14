@@ -10292,8 +10292,6 @@
     ["desk"],
     " с одной рабочей областью в настройках."
   ],
-  "04906a897e88bcf0": "Agent",
-  "0cffcc566d1579f2": "Upload",
   "baaf07d893736ec8": "Создать",
   "777bcd512498bc96": "Доступные мне чаты",
   "8c832a04815bdfdd": "Chats",
@@ -10309,9 +10307,6 @@
   "98a7c1a47c931ca6": "No properties yet.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "Загрузка…",
-  "958b7d1b19df19af": "Не удалось загрузить файлы.",
-  "f71561a253a324a3": "Хранилище файлов не подключено.",
-  "adf6fa8c7d5efbc7": "Файлов пока нет.",
   "51516c84ee7fc8a8": "The policy has a value that is not valid.",
   "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
   "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",

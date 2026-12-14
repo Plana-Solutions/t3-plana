@@ -23,7 +23,6 @@ import { useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
-import { ProjectPageFilePanel } from "./ProjectPageFilePanel";
 import { PlanaProjectSidebar, ProjectTrash } from "./PlanaProjectSidebar";
 import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.logic";
 import {
@@ -32,7 +31,6 @@ import {
   createProperty,
   caseLinks,
   planaSidebarView,
-  presignProjectFile,
   type PendingCaseLink,
 } from "./projectSidebarState";
 
@@ -68,7 +66,6 @@ vi.mock(import("./projectSidebarState"), async (original) => {
     appTool: vi.fn(),
     changeProject: vi.fn(),
     createProperty: vi.fn(),
-    presignProjectFile: vi.fn(),
     caseLinks: actual.createCaseLinkAtoms({
       threadShellAtom: () => shell,
       linkCase: hoisted.linkCase,
@@ -132,7 +129,10 @@ const cases = [
   {
     key: "1",
     displayKey: "#1",
-    sidebarSections: [{ id: "schedule", label: "Tidsplan" }],
+    sidebarSections: [
+      { id: "schedule", label: "Tidsplan" },
+      { id: "files", label: "Filer" },
+    ],
     title: "#1 Gustavshem 6 – veterinärklinik",
     desk: "general",
     url: null,
@@ -171,21 +171,6 @@ const properties = [
   { id: "prop-viby-19-1", title: "Viby 19:1", subtitle: "Örebro" },
 ];
 
-const files = [
-  {
-    key: "files/geo.pdf",
-    name: "Geoteknisk utredning Helgafjäll.pdf",
-    source: "files",
-    sizeBytes: 482_113,
-    presignedUrl: "https://r2.example/geo.pdf?sig=1",
-  },
-  {
-    key: "outputs/checklista.md",
-    name: "Bygglovschecklista-sammanfattning.md",
-    source: "agent_output",
-  },
-];
-
 const toolData = (name: string, args: Record<string, unknown>): unknown => {
   switch (name) {
     case `${APP_ID}.cases.list`:
@@ -196,8 +181,6 @@ const toolData = (name: string, args: Record<string, unknown>): unknown => {
         : (cases.find((item) => item.key === args["key"]) ?? null);
     case `${APP_ID}.properties.list`:
       return { items: properties.filter((p) => p.title.includes(String(args["query"] ?? ""))) };
-    case `${APP_ID}.files.list`:
-      return { items: files };
     default:
       return null;
   }
@@ -327,7 +310,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
           <ConfirmDialogHost />
           <div className="w-72 bg-sidebar text-sidebar-foreground">
             <PlanaProjectSidebar target={target} onNavigate={onNavigate} />
-            <ProjectPageFilePanel environmentId={environmentId} appId={APP_ID} />
           </div>
         </SidebarProvider>
       </AppAtomRegistryProvider>,
@@ -416,7 +398,16 @@ describe("PlanaProjectSidebar in Chromium", () => {
       key: "1",
       section: "schedule",
     });
-    for (const name of ["Chattar", "Fastigheter", "Filer", "Appar"]) {
+    const files = screen.getByRole("link", { name: "Filer" });
+    await expect.element(files).toBeVisible();
+    expect(screen.getByText("Filer", { exact: true }).elements()).toHaveLength(1);
+    expect(appTool).not.toHaveBeenCalledWith(
+      environmentId,
+      app.showCaseTool,
+      `${APP_ID}.files.list`,
+      expect.anything(),
+    );
+    for (const name of ["Chattar", "Fastigheter", "Appar"]) {
       await expect.element(heading(name)).toBeVisible();
     }
     expect(screen.getByText("Geoteknik för Gustavshem 6").elements()).toHaveLength(1);
@@ -424,8 +415,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByText("Snabbfråga om taxering").elements()).toHaveLength(0);
     await expect.element(screen.getByText("Gustavshem 6", { exact: true })).toBeVisible();
     expect(screen.getByText("Viby 19:3").elements()).toHaveLength(0);
-    await expect.element(screen.getByText("Geoteknisk utredning Helgafjäll.pdf")).toBeVisible();
-    await expect.element(screen.getByText("Bygglovschecklista-sammanfattning.md")).toBeVisible();
     await expect.element(screen.getByText("Bygglovschecklista", { exact: true })).toBeVisible();
     const changeLinks = vi.mocked(changeProject).mockResolvedValue(true);
     await userEvent.click(screen.getByRole("button", { name: "Koppla fastighet" }));
@@ -450,60 +439,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
       expect.objectContaining({ desk: "general", key: "1" }),
       { action: "unlinkProperties", properties: ["prop-gustavshem-6"] },
     );
-
-    const upload = screen.getByRole("button", { name: /Geoteknisk utredning/ });
-    await expect.element(upload).toHaveAttribute("title", files[0]!.name);
-    await expect.element(upload.getByText("Underlag", { exact: true })).toBeVisible();
-    await expect
-      .element(
-        screen
-          .getByRole("button", { name: /Bygglovschecklista-sammanfattning/ })
-          .getByText("Agent", { exact: true }),
-      )
-      .toBeVisible();
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const originalFetch = window.fetch;
-    const url = "https://r2.example/checklista.md?sig=fresh";
-    const read = vi
-      .spyOn(window, "fetch")
-      .mockImplementation((input, init) =>
-        input === url
-          ? Promise.resolve(new Response("# Underlag för beslut"))
-          : originalFetch(input, init),
-      );
-    stack.defer(() => open.mockRestore());
-    stack.defer(() => read.mockRestore());
-    vi.mocked(presignProjectFile).mockResolvedValueOnce({
-      url,
-      sandboxPath: null,
-      modelContext: null,
-    });
-    await screen.router!.navigate({ to: "/issues", search: { who: "all", status: "open" } });
-    await userEvent.click(
-      screen.getByRole("button", { name: /Bygglovschecklista-sammanfattning/ }),
-    );
-    const preview = page.getByRole("dialog");
-    await expect.element(preview.getByText("Underlag för beslut")).toBeVisible();
-    expect(screen.router!.state.location).toMatchObject({
-      pathname: `/${environmentId}/pages/${app.showCaseTool}`,
-      search: { args: { desk: "general", key: "1" } },
-    });
-    expect(open).not.toHaveBeenCalled();
-    expect(startThread).not.toHaveBeenCalled();
-    expect(presignProjectFile).toHaveBeenCalledExactlyOnceWith(appAtomRegistry, {
-      environmentId,
-      pageTool: app.showCaseTool,
-      name: `${APP_ID}.files.presign`,
-      desk: "general",
-      caseKey: "1",
-      key: files[1]!.key,
-    });
-    await userEvent.keyboard("{Escape}");
-    await expect.element(preview).not.toBeInTheDocument();
-    expect(appTool).toHaveBeenCalledWith(environmentId, app.showCaseTool, `${APP_ID}.files.list`, {
-      desk: "general",
-      caseKey: "1",
-    });
 
     await userEvent.click(screen.getByRole("button", { name: "Ny chatt" }));
     expect(startThread).toHaveBeenCalledExactlyOnceWith(
@@ -657,9 +592,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await userEvent.click(title);
     await expect.element(screen.getByText("Deleted", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("Geoteknik för Gustavshem 6")).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: /Geoteknisk utredning/ }))
-      .toBeEnabled();
     expect(button("New chat").elements()).toHaveLength(0);
     expect(button("Link property").elements()).toHaveLength(0);
     await userEvent.click(button("Restore project"));

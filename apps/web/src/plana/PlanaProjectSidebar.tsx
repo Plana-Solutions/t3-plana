@@ -5,9 +5,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { usePlanaAuth } from "../auth/planaAuthClient";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useRightPanelStore } from "../rightPanelStore";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
@@ -21,7 +20,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { Link, useParams, useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -102,14 +101,12 @@ import {
   caseIssueKey,
   decodeProjectCase,
   decodeProjectCases,
-  decodeProjectFiles,
   decodeProperties,
   looseChats,
   openProjectView,
   projectChats,
   ROOT_VIEW,
   type ProjectCase,
-  type ProjectFileRow,
   type PropertyApp,
   type PropertySelection,
 } from "./projectSidebar.logic";
@@ -123,7 +120,6 @@ import {
   caseLinks,
   planaCatalog,
   planaSidebarView,
-  projectPageFile,
 } from "./projectSidebarState";
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
@@ -488,8 +484,6 @@ function useAppItems<A>(
     items: decode(page),
     loading,
     unavailable: !loading && !page,
-    unconfigured:
-      !!page && typeof page === "object" && "configured" in page && page.configured === false,
     more: more
       ? {
           icon: <ChevronDownIcon className="size-4" />,
@@ -1206,12 +1200,6 @@ function ProjectView(props: {
             hidingAnywhere,
           ),
         });
-  const files = useAppItems(
-    target,
-    app.filesTool ?? `${app.id}.files.list`,
-    { desk: props.desk, caseKey: props.caseKey },
-    decodeProjectFiles,
-  );
   const properties = project?.properties ?? [];
   const linkProperty =
     project?.supportsPropertyLinks && !project.deletedAt && canOperate ? (
@@ -1222,42 +1210,6 @@ function ProjectView(props: {
         compact={properties.length > 0}
       />
     ) : null;
-
-  const route = useThreadRouteTarget();
-  const params = useParams({ strict: false });
-  const setPageFile = useAtomSet(projectPageFile);
-  const openFile = (file: ProjectFileRow) => {
-    const target = {
-      appId: app.id,
-      desk: props.desk,
-      caseKey: props.caseKey,
-      key: file.key,
-      name: file.name,
-    };
-    const draft =
-      route?.kind === "draft"
-        ? useComposerDraftStore.getState().getDraftSession(route.draftId)
-        : null;
-    const thread =
-      route?.kind === "server"
-        ? route.threadRef
-        : draft
-          ? scopeThreadRef(draft.environmentId, draft.threadId)
-          : null;
-    if (thread?.environmentId === environmentId) {
-      useRightPanelStore.getState().openProjectFile(thread, target);
-    } else {
-      setPageFile({ ...target, environmentId });
-      if (!params.pageTool || params.environmentId !== environmentId) {
-        void router.navigate({
-          to: "/$environmentId/pages/$pageTool",
-          params: { environmentId, pageTool: app.showCaseTool },
-          search: { args: { desk: props.desk, key: props.caseKey } },
-        });
-      }
-    }
-    props.onNavigate();
-  };
 
   const startChat = async () => {
     if (!project || !key || !target.deskProjects || deskProject === null) return;
@@ -1412,54 +1364,6 @@ function ProjectView(props: {
               <T>No linked properties.</T>
             </EmptyRow>
           ) : null}
-        </SidebarMenu>
-      </SidebarGroup>
-      <SidebarGroup>
-        <SectionLabel>
-          <T>Files</T>
-        </SectionLabel>
-        <SidebarMenu>
-          {files.loading ? (
-            <EmptyRow>
-              <T>Loading…</T>
-            </EmptyRow>
-          ) : files.unavailable ? (
-            <EmptyRow>
-              <T>Could not load files.</T>
-            </EmptyRow>
-          ) : files.unconfigured ? (
-            <EmptyRow>
-              <T>File storage is not connected.</T>
-            </EmptyRow>
-          ) : files.items.length === 0 ? (
-            <EmptyRow>
-              <T>No files yet.</T>
-            </EmptyRow>
-          ) : null}
-          {files.items.map((file) => (
-            <SidebarMenuItem key={file.key}>
-              <SidebarMenuButton
-                size="sm"
-                title={file.name}
-                disabled={!canOperate}
-                onClick={() => openFile(file)}
-              >
-                <FileIcon className="size-4" />
-                <span className="min-w-0 flex-1 truncate">
-                  <span className="sr-only">
-                    {file.name.slice(0, file.name.lastIndexOf("/") + 1)}
-                  </span>
-                  {file.name.slice(file.name.lastIndexOf("/") + 1)}
-                </span>
-                <span className="shrink-0 text-muted-foreground text-xs">
-                  {file.source === "outputs"
-                    ? gt({ context: "file tag: made by the agent" })`Agent`
-                    : gt({ context: "file tag: uploaded by the customer" })`Upload`}
-                </span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
-          {files.more && <ActionRow {...files.more} />}
         </SidebarMenu>
       </SidebarGroup>
       <ProjectApps

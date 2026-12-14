@@ -85,9 +85,9 @@ The dedicated member bot owns a [scoped connection](https://executor.sh/docs/mcp
 
 Manage access in Executor Next. Share an additional app with the company's group, then open **Connections** as the owning bot and edit the company's existing connection. Choose apps, accounts, tools and events there. Saved changes apply on the next authorization check, including for existing OAuth grants. Keep the company's copy available for project and file reads and keep the shared base and management tools out of the connection.
 
-Keep the bot's password and browser outside every sandbox. For each sandbox, open **Settings → Tools**, use native OAuth as the owning bot and check the exact connection before consenting. T3 stores and refreshes that grant for the locked URL. Never share a maintainer session, a personal token or an unscoped connection with a customer.
+Approve **Plana company workspaces** once as the dedicated bot during company setup. Policy keeps the scoped refresh grant in the EU organization object. Each signed sandbox policy carries a short-lived, member-specific credential for the Policy MCP endpoint. Each request checks current membership and uses the company's assigned connection. Keep bot passwords and OAuth tokens outside sandboxes.
 
-When a member leaves, remove their Plana membership, stop their sandbox and revoke its OAuth grant in Executor. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.
+When a member leaves, remove their Plana membership and stop their sandbox. Revoke any earlier per-sandbox OAuth grants separately. Revoking the company grant in Executor disconnects the whole company. Use **Verify again** and approve a new grant to restore service. After replacing a grant, revoke the superseded client in Executor.
 
 ## Sharing a company chat
 
@@ -107,7 +107,7 @@ Every member can upload a folder. Policy checks live membership and streams each
 
 For maintainer imports use [the seed command](../../infra/plana/scripts/seed-project-files.ts) with the exact organization ID. For migrations, pause writes and copy only that organization's prefix. Compare keys and bytes, and reconcile late writes from previously issued grants. Keep the original data until verification is complete.
 
-Removing a membership blocks new policy reads and file grants. Already issued R2 credentials can remain valid for up to an hour. Follow the Executor revocation steps above separately.
+Removing a membership blocks new policy reads and file grants. Already issued R2 credentials can remain valid for up to an hour. Previously authorized direct Executor sessions require separate revocation.
 
 ## Sandbox files
 
@@ -129,9 +129,9 @@ Deploy the platform once for each authorized stage. Review the Policy plan for a
 
 Use the [maintainer onboarding skill](../../.agents/skills/plana-onboard/SKILL.md) and Operations on the authorized stage. Check the exact slug and name, start setup, then save the Better Auth ID. The Cloudflare Effect Workflow automatically provisions EU R2 storage, tokens, Infisical secrets, the Executor bot, group, pinned property-base copy, audience and scoped connection, then prepares bot consent.
 
-1. The workflow verifies storage and Executor state, registers a temporary PKCE client and sets `blocked: "consent"` with `consentUrl`.
+1. The workflow verifies storage and Executor state, registers a company PKCE client and sets `blocked: "consent"` with `consentUrl`.
 2. Open `consentUrl` on a trusted machine in a private browser signed in as the dedicated bot. Verify the host and connection and approve the native prompt. Copy the full loopback redirect URL (even if the browser reports no listener) and submit it via Operations or `node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --org "$org" --action consent --apply`. Keep this URL out of chat and logs.
-3. The workflow wakes immediately, checks refreshed access to the copy, registers its generated public key against the assigned app ID, verifies the presigned reader path and denial of management tools, revokes the verification grant, checks 401 rejection, verifies temporary parent R2 access and activates `OrgPolicyObject`. Sandbox OAuth remains separate.
+3. The workflow wakes immediately, checks refreshed access to the copy, registers its generated public key against the assigned app ID, verifies the presigned reader path and denial of management tools, verifies temporary parent R2 access and activates the company runtime and scoped workspace grant together.
 
 Use **Resume** after resolving a blocker or seeing a failed workflow. A run can fail before its first database write. Resume checks the deterministic execution ID and preserves a healthy generation. **Verify again** performs fresh checks on a ready company. The last active configuration continues serving members during verification. Invitations require a successful current run and configured email delivery. Verify sender, templates and dashboard link origin separately.
 

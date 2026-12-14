@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { PLANA_SHARED_CHATS, type ManagedPolicyDocument } from "@t3tools/contracts";
@@ -24,6 +25,8 @@ import { PLANA_AUTH_RATE_LIMIT, guardAuthRateLimit } from "./auth/rateLimit.ts";
 import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import { companyFileBuckets } from "./projectFiles.ts";
+import * as Clock from "effect/Clock";
+import { workspaceMcp, workspaceToken, workspacePath } from "./provisioning/workspace.ts";
 import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { executorNextOrigin } from "./provisioning/model.ts";
@@ -133,7 +136,7 @@ export function executorOverlayForOrg(input: {
  */
 export function applyPlanaReadOverlay(
   document: ManagedPolicyDocument,
-  options: { readonly executor?: { readonly url: string } },
+  options: { readonly executor?: { readonly url: string; readonly token?: string } },
 ): ManagedPolicyDocument {
   const existingThemes = document.themes ?? [];
   const themes = existingThemes.some((t) => t.id === PLANA_ENVIRONMENT_THEME.id)
@@ -165,7 +168,14 @@ export function applyPlanaReadOverlay(
   settings.mcpGatewayEnabled = { value: true, locked: true };
   lock("mcpServers", "executor", {
     enabled: true,
-    transport: { type: "http", url: options.executor.url, headers: [], alwaysLoad: true },
+    transport: {
+      type: "http",
+      url: options.executor.url,
+      headers: options.executor.token
+        ? [{ name: "Authorization", value: "Bearer " + options.executor.token, sensitive: true }]
+        : [],
+      alwaysLoad: true,
+    },
   });
   lock("mcpAppPages", "server", "executor");
   return { ...document, themes, settings };
@@ -411,6 +421,7 @@ export const layer = PolicyApi.make(
       readonly orgId: string;
       readonly document: ManagedPolicyDocument;
       readonly orgScoped: boolean;
+      readonly sandboxUser?: string;
     }) {
       const runtime =
         input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
@@ -422,12 +433,28 @@ export const layer = PolicyApi.make(
           : undefined;
       if (legacy && !(yield* provisioning.legacyAvailable(legacy)))
         return yield* Effect.die("Duplicate Executor connection");
-      const executor = executorOverlayForOrg({
-        orgId: input.orgId,
-        orgScoped: input.orgScoped,
-        url: runtime ? DEFAULT_EXECUTOR_MCP_URL : executorMcpUrl,
-        connections: runtime ? { [input.orgId]: runtime.executor.connection } : executorConnections,
-      });
+      const executor =
+        runtime && input.sandboxUser && Option.isSome(policySigningKey)
+          ? {
+              url:
+                (isProd
+                  ? "https://" + POLICY_PROD_DOMAIN
+                  : "https://plana-policy-api-" + stage + ".plana-marketing-site.workers.dev") +
+                workspacePath,
+              token: yield* workspaceToken(
+                policySigningKey.value,
+                { orgId: input.orgId, userId: input.sandboxUser },
+                yield* Clock.currentTimeMillis,
+              ),
+            }
+          : executorOverlayForOrg({
+              orgId: input.orgId,
+              orgScoped: input.orgScoped,
+              url: runtime ? DEFAULT_EXECUTOR_MCP_URL : executorMcpUrl,
+              connections: runtime
+                ? { [input.orgId]: runtime.executor.connection }
+                : executorConnections,
+            });
       const withOverlay = applyPlanaReadOverlay(
         input.document,
         executor === undefined ? {} : { executor },
@@ -526,6 +553,14 @@ export const layer = PolicyApi.make(
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { pathname } = new URL(request.url, "https://policy.plana.local");
+      if (pathname === workspacePath && Option.isSome(policySigningKey))
+        return yield* workspaceMcp(policySigningKey.value, resolveUserOrgRole, (id) =>
+          orgPolicyObjects
+            .jurisdiction("eu")
+            .getByName(id)
+            .workspaceAccess(id, stage)
+            .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+        ).pipe(Effect.provide(FetchHttpClient.layer));
       if (pathname === "/v1/app-files" && provisioningConfig)
         return yield* fileApi(fileDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
           Effect.provideService(Alchemy.RuntimeContext, runtimeContext),

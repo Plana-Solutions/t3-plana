@@ -379,7 +379,7 @@ const implementation = Workflows.layer(
               callbackUrl,
             ),
           ).pipe(
-            Effect.as({ ok: true as const }),
+            Effect.map((grant) => ({ ok: true as const, grant })),
             Effect.catch((reason) => Effect.succeed({ ok: false as const, reason })),
           );
           if (!verified.ok) return yield* setBlocked(db, orgId, generation, verified.reason);
@@ -405,14 +405,17 @@ const implementation = Workflows.layer(
             current.blocked
           )
             return false;
-          const activated = yield* objects.jurisdiction("eu").getByName(orgId).activate({
-            orgId,
-            stage,
-            version: generation,
-            storage: row.storage,
-            executor: current.executor,
-            verifiedAt,
-          });
+          const activated = yield* objects.jurisdiction("eu").getByName(orgId).activate(
+            {
+              orgId,
+              stage,
+              version: generation,
+              storage: row.storage,
+              executor: current.executor,
+              verifiedAt,
+            },
+            verified.grant,
+          );
           if (!activated) return yield* setBlocked(db, orgId, generation, "conflict");
           yield* db
             .prepare(

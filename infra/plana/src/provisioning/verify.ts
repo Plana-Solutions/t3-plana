@@ -2,8 +2,8 @@ import type * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { McpClient, McpProtocol } from "effect/ai";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Clock from "effect/Clock";
+
 import * as OAuth from "oauth4webapi";
 
 import { orgPrefix } from "../projectFiles.ts";
@@ -159,7 +159,7 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
       await OAuth.dynamicClientRegistrationRequest(
         server,
         {
-          client_name: "Plana verification",
+          client_name: "Plana company workspaces",
           redirect_uris: [redirect],
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],
@@ -251,33 +251,19 @@ export const completeVerification = Effect.fn("Provisioning.completeVerification
       exit._tag === "Failure" ? revoke(refresh).pipe(Effect.ignore) : Effect.void,
     ),
   );
-  const checked = yield* Effect.uninterruptibleMask((restore) =>
-    Effect.gen(function* () {
-      const result = yield* restore(
-        probe(challenge.resource, fresh.access_token, challenge.slug, input),
-      ).pipe(Effect.exit);
-      yield* revoke(fresh.refresh_token ?? refresh).pipe(Effect.ignore);
-      return result;
-    }),
+  const checked = yield* probe(challenge.resource, fresh.access_token, challenge.slug, input).pipe(
+    Effect.exit,
   );
   if (checked._tag === "Failure" || fresh.access_token === grant.access_token) {
+    yield* revoke(fresh.refresh_token ?? refresh).pipe(Effect.ignore);
     return yield* Effect.fail("verification" as const);
   }
-  const after = yield* HttpClientRequest.post(challenge.resource).pipe(
-    HttpClientRequest.bearerToken(fresh.access_token),
-    HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
-    HttpClientRequest.bodyJsonUnsafe({
-      jsonrpc: "2.0",
-      method: "initialize",
-      id: 1,
-      params: {
-        protocolVersion: "2025-11-25",
-        capabilities: {},
-        clientInfo: { name: "plana-verification", version: "1" },
-      },
-    }),
-    HttpClient.execute,
-    Effect.mapError(() => "verification" as const),
-  );
-  if (after.status !== 401) return yield* Effect.fail("verification" as const);
+  return {
+    resource: challenge.resource,
+    clientId: challenge.clientId,
+    clientSecret: challenge.clientSecret,
+    access: fresh.access_token,
+    refresh: fresh.refresh_token ?? refresh,
+    expiresAt: (yield* Clock.currentTimeMillis) + (fresh.expires_in ?? 60) * 1000,
+  };
 });

@@ -1,3 +1,7 @@
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as Clock from "effect/Clock";
+import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
+import { workspaceMcp, workspaceToken } from "./workspace.ts";
 import { allowedFilePath, authenticateFileRequest } from "./appFiles.ts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -542,5 +546,63 @@ it.effect("only the registered app can request short-lived reads under its compa
     ]) {
       assert.isFalse(allowedFilePath("north", key, false, true));
     }
+  }),
+);
+
+it.effect("only a current workspace member can forward MCP to the assigned company", () =>
+  Effect.gen(function* () {
+    const key = Redacted.make("test-key");
+    const who = { orgId: "north", userId: "alice" };
+    const now = yield* Clock.currentTimeMillis;
+    const token = yield* workspaceToken(key, who, now);
+    let member = true;
+    const resource = "https://executor.example/mcp?connection=north";
+    const seen: string[] = [];
+    const client = HttpClient.make((req) =>
+      Effect.sync(() => {
+        seen.push(
+          req.url,
+          req.headers.authorization ?? "",
+          req.headers["mcp-session-id"] ?? "",
+          req.headers.cookie ?? "",
+        );
+        return HttpClientResponse.fromWeb(
+          req,
+          new Response("ok", { headers: { "set-cookie": "private", "mcp-session-id": "server" } }),
+        );
+      }),
+    );
+    const run = (auth: string) =>
+      workspaceMcp(
+        key,
+        ({ userId, orgId }) =>
+          Effect.succeed(member && userId === "alice" && orgId === "north" ? "member" : null),
+        (org) => Effect.succeed(org === "north" ? { resource, access: "scoped" } : null),
+      ).pipe(
+        Effect.provideService(HttpClient.HttpClient, client),
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(
+            new Request("https://policy.example/v1/executor/mcp?connection=south", {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + auth,
+                "mcp-session-id": "client",
+                cookie: "other",
+              },
+              body: "{}",
+            }),
+          ),
+        ),
+      );
+    const res = yield* run(token);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers["mcp-session-id"], "server");
+    assert.isUndefined(res.headers["set-cookie"]);
+    assert.equal((yield* run(yield* signPolicyReadToken(key, who))).status, 403);
+    assert.equal((yield* run(yield* workspaceToken(key, who, now - 1800000))).status, 403);
+    member = false;
+    assert.equal((yield* run(token)).status, 403);
+    assert.deepEqual(seen, [resource, "Bearer scoped", "client", ""]);
   }),
 );

@@ -10,7 +10,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { Runtime } from "./provisioning/model.ts";
+import * as Semaphore from "effect/Semaphore";
+import * as Clock from "effect/Clock";
+import { WorkspaceGrant, renewGrant } from "./provisioning/workspace.ts";
+import { executorNextOrigin, Runtime } from "./provisioning/model.ts";
 import {
   PolicyStorage,
   PolicyStoreError,
@@ -35,7 +38,11 @@ export class OrgPolicyObject extends Cloudflare.DurableObject<
   OrgPolicyObject,
   {
     readonly getRuntime: () => Call<Runtime | null>;
-    readonly activate: (runtime: Runtime) => Call<boolean>;
+    readonly workspaceAccess: (
+      orgId: string,
+      stage: string,
+    ) => Call<{ resource: string; access: string } | null>;
+    readonly activate: (runtime: Runtime, grant: WorkspaceGrant) => Call<boolean>;
     readonly getPolicy: () => Call<StoredOrgPolicy | null>;
     readonly writePolicyAndAudit: (
       input: WritePolicyAndAuditInput,
@@ -81,33 +88,82 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
       .pipe(Effect.flatMap((cursor) => cursor.toArray()));
     return rows[0] ? yield* decodeRuntime(rows[0].config) : null;
   }, Effect.orDie);
+  yield* sql
+    .exec(
+      "CREATE TABLE IF NOT EXISTS workspace_grant (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, data TEXT NOT NULL)",
+    )
+    .pipe(Effect.asVoid);
+  const encodeGrant = Schema.encodeEffect(Schema.fromJsonString(WorkspaceGrant));
+  const decodeGrant = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceGrant));
+  const lock = yield* Semaphore.make(1);
+  const resourceFor = (runtime: Runtime) =>
+    executorNextOrigin + "/mcp?connection=" + runtime.executor.connection;
   return {
     getRuntime,
-    activate: Effect.fn("OrgPolicyObject.activate")(function* (runtime: Runtime) {
-      const encoded = yield* encodeRuntime(runtime);
-      return yield* state.storage.transaction(
-        Effect.gen(function* () {
-          const previous = yield* getRuntime();
-          if (
-            previous &&
-            (previous.orgId !== runtime.orgId ||
-              previous.stage !== runtime.stage ||
-              previous.version > runtime.version)
-          )
-            return false;
-          if (previous?.version === runtime.version)
-            return (yield* encodeRuntime(previous)) === encoded;
-          yield* state.storage.sql
+    workspaceAccess: Effect.fn("OrgPolicyObject.workspaceAccess")(
+      function* (orgId: string, stage: string) {
+        const runtime = yield* getRuntime();
+        if (!runtime || runtime.orgId !== orgId || runtime.stage !== stage) return null;
+        const [row] = yield* query<{ data: string }>(
+          "SELECT data FROM workspace_grant WHERE id=1 AND version=?",
+          runtime.version,
+        );
+        if (!row) return null;
+        let grant = yield* decodeGrant(row.data);
+        if (grant.resource !== resourceFor(runtime)) return null;
+        const now = yield* Clock.currentTimeMillis;
+        if (grant.expiresAt <= now + 30_000) {
+          grant = yield* renewGrant(grant, now);
+          yield* sql
             .exec(
-              "INSERT OR REPLACE INTO company_runtime (id, version, config) VALUES (1, ?, ?)",
+              "UPDATE workspace_grant SET data=? WHERE id=1 AND version=?",
+              yield* encodeGrant(grant),
               runtime.version,
-              encoded,
             )
             .pipe(Effect.asVoid);
-          return true;
-        }),
-      );
-    }, Effect.orDie),
+        }
+        return { resource: grant.resource, access: grant.access };
+      },
+      lock.withPermits(1),
+      Effect.orElseSucceed(() => null),
+    ),
+    activate: Effect.fn("OrgPolicyObject.activate")(
+      function* (runtime: Runtime, grant: WorkspaceGrant) {
+        if (grant.resource !== resourceFor(runtime)) return false;
+        const encoded = yield* encodeRuntime(runtime);
+        return yield* state.storage.transaction(
+          Effect.gen(function* () {
+            const previous = yield* getRuntime();
+            if (
+              previous &&
+              (previous.orgId !== runtime.orgId ||
+                previous.stage !== runtime.stage ||
+                previous.version > runtime.version)
+            )
+              return false;
+            if (previous?.version === runtime.version)
+              return (yield* encodeRuntime(previous)) === encoded;
+            yield* state.storage.sql
+              .exec(
+                "INSERT OR REPLACE INTO company_runtime (id, version, config) VALUES (1, ?, ?)",
+                runtime.version,
+                encoded,
+              )
+              .pipe(Effect.asVoid);
+            yield* sql
+              .exec(
+                "INSERT OR REPLACE INTO workspace_grant (id,version,data) VALUES (1,?,?)",
+                runtime.version,
+                yield* encodeGrant(grant),
+              )
+              .pipe(Effect.asVoid);
+            return true;
+          }),
+        );
+      },
+      lock.withPermits(1),
+      Effect.orDie,
+    ),
     getPolicy: Effect.fn("OrgPolicyObject.getPolicy")(function* () {
       const [row] = yield* query<{
         readonly orgId: string;

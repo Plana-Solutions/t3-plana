@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
@@ -42,10 +43,14 @@ import {
 import { tokensEqual, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
+const SandboxUser = Context.Reference<string | null>("Plana/SandboxUser", {
+  defaultValue: () => null,
+});
 type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
   readonly orgScoped: boolean;
+  readonly sandboxUser?: string;
 }) => Effect.Effect<ManagedPolicyDocument>;
 
 export interface PolicyHttpR2Config {
@@ -123,6 +128,7 @@ const layerNotFoundRoute = HttpRouter.add(
 interface AuthPrincipal {
   readonly level: "none" | "read" | "admin";
   readonly scopedOrgId: string | null;
+  readonly sandboxUser?: string;
   readonly identity: string;
 }
 
@@ -140,6 +146,7 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
       return {
         level: removed ? "none" : "read",
         scopedOrgId: verified.orgId,
+        sandboxUser: verified.userId,
         identity: `sandbox-policy:${verified.orgId}:${verified.userId}`,
       };
     }
@@ -208,6 +215,7 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Ser
         sanitizeActorLabel(principal.identity, request.headers["x-actor"]),
       ),
       Effect.provideService(PolicyAccessLevel, principal.level),
+      Effect.provideService(SandboxUser, principal.sandboxUser ?? null),
       Effect.provideService(PolicyOrgScoped, principal.scopedOrgId !== null),
     );
   }),
@@ -252,12 +260,14 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
               .pipe(Effect.catch(toHttpError));
             const accessLevel = yield* PolicyAccessLevel;
             const orgScoped = yield* PolicyOrgScoped;
+            const user = yield* SandboxUser;
             const document =
               accessLevel === "read" && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
                     document: stored.document,
                     orgScoped,
+                    ...(user ? { sandboxUser: user } : {}),
                   })
                 : stored.document;
             const etag =

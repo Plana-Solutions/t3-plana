@@ -105,12 +105,13 @@ export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unli
 export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_account")(function* ({
   userId,
   orgId,
+  waitBudgetMs = SANDBOX_ENSURE_DEADLINE_MS - ENSURE_RESPONSE_MARGIN_MS,
 }: {
   readonly userId: string;
   readonly orgId?: string | undefined;
+  readonly waitBudgetMs?: number;
 }) {
-  const waitUntil =
-    (yield* Clock.currentTimeMillis) + SANDBOX_ENSURE_DEADLINE_MS - ENSURE_RESPONSE_MARGIN_MS;
+  const waitUntil = (yield* Clock.currentTimeMillis) + waitBudgetMs;
   if (yield* hasPendingDeletion(userId)) return { status: "unavailable" as const };
   const environmentId = sandboxEnvironmentIdForUser(userId);
   const links = yield* EnvironmentLinks.EnvironmentLinks;

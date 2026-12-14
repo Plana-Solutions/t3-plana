@@ -511,9 +511,11 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
     const owner = yield* decodeAccountUser(event.value.data).pipe(Effect.option);
     if (owner._tag === "None") return HttpServerResponse.empty({ status: 400 });
     // No orgId: a share may wake an existing link, never create one or change its organization.
-    const result = yield* SandboxEnsureQueue.ensureForAccount({ userId: owner.value.id }).pipe(
-      Effect.orElseSucceed(() => ({ status: "unavailable" as const })),
-    );
+    const result = yield* SandboxEnsureQueue.ensureForAccount({
+      userId: owner.value.id,
+      // Return 202 before the relay deadline so shared chats can retry the same wake.
+      waitBudgetMs: 5_000,
+    }).pipe(Effect.orElseSucceed(() => ({ status: "unavailable" as const })));
     return HttpServerResponse.empty({
       status: result.status === "ready" ? 200 : result.status === "starting" ? 202 : 503,
     });

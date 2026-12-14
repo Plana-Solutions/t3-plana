@@ -24,6 +24,16 @@ A page with no other arguments still appears in the Apps section when `project` 
 
 For a record change in a standalone page, send `ui/open-link` with the app's resource URI and a fragment such as `#page=show_case&desk=general&key=4`. Encode string arguments with `URLSearchParams`. Plana accepts the named page only on the current visible app and matching resource. This keeps the browser URL, sidebar and project actions together. Rendering a different project inside the frame alone leaves the host on the previous project. Existing `#row=` links still resolve through the catalog.
 
+### Previewing project files
+
+When the host advertises `hostCapabilities.experimental["plana/project-file-preview"]`,
+`show_case` and project-scoped `show_files` can open a file from a user click. Send
+`ui/open-link` with the same `#page=show_case&desk=general&key=4` fragment and add
+`fileKey` and `fileName` through `URLSearchParams`. Use the object key from the listing.
+The host checks the active project and requests fresh access through `files.presign`.
+Keep signed URLs out of navigation and model context. For hosts without this capability,
+the app can still request a download link.
+
 ### Attaching the current selection
 
 Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/blob/6b94a18563b3bece3f81e94ea87c6583a486217e/packages/apps-next/skills/app-authoring/SKILL.md) with their own authorized connection. Standalone pages publish a named JSON object through `ui/update-model-context`. Opening a chat snapshots that selection into a removable attachment. The chip reopens the page, while the agent receives the selection and the app slug. No property link is stored on the thread.

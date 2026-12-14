@@ -29,8 +29,12 @@ export const SandboxEnsureJob = Schema.Struct({
 });
 export type SandboxEnsureJob = typeof SandboxEnsureJob.Type;
 const decodeJob = Schema.decodeUnknownEffect(SandboxEnsureJob);
-const decodeCreatedUser = Schema.decodeUnknownEffect(
-  Schema.Struct({ id: TrimmedNonEmptyString, orgId: TrimmedNonEmptyString }),
+export const decodeCreatedUser = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    id: TrimmedNonEmptyString,
+    orgId: TrimmedNonEmptyString,
+    memberId: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
 );
 
 export class SandboxEnsureQueue extends Context.Service<
@@ -43,12 +47,10 @@ export const layerNoop = Layer.succeed(SandboxEnsureQueue, {
 });
 
 export const handleUserCreated = Effect.fn("relay.sandbox_ensure.user_created")(function* (
-  data: unknown,
+  job: SandboxEnsureJob,
 ) {
   const ensures = yield* SandboxEnsureQueue;
-  const user = yield* decodeCreatedUser(data).pipe(Effect.option);
-  if (user._tag === "None") return HttpServerResponse.empty({ status: 400 });
-  return yield* ensures.send({ userId: user.value.id, orgId: user.value.orgId }).pipe(
+  return yield* ensures.send(job).pipe(
     Effect.as(HttpServerResponse.empty({ status: 200 })),
     Effect.catch((cause) =>
       Effect.logError("Could not queue a new account's sandbox", { cause }).pipe(

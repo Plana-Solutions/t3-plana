@@ -49,6 +49,7 @@ export interface EnvironmentWakeRpcClient {
   readonly keepSandboxAwake: (request: SandboxKeepAwakeRequest) => RpcCall<void>;
   readonly ensureSandbox: (request: SandboxEnsureRequest) => RpcCall<SandboxEnsureResult>;
   readonly restartSandbox: (request: SandboxRestartRequest) => RpcCall<void>;
+  readonly stopSandbox: (request: SandboxAccountRequest) => RpcCall<void>;
   readonly deleteSandbox: (request: SandboxDeleteRequest) => RpcCall<void>;
   readonly probeBootPhase?: (request: SandboxAccountRequest) => RpcCall<SandboxBootPhase | null>;
 }
@@ -69,6 +70,9 @@ export class EnvironmentWakeClient extends Context.Service<
     readonly restartSandbox: (
       request: SandboxRestartRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
+    readonly stopSandbox: (
+      request: SandboxAccountRequest,
+    ) => Effect.Effect<void, SandboxEnsureError>;
     readonly deleteSandbox: (
       request: SandboxDeleteRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
@@ -87,6 +91,9 @@ export const layerNoop = Layer.succeed(
       Effect.succeed({ status: "unavailable" as const }),
     ),
     restartSandbox: Effect.fn("EnvironmentWakeClient.restartSandbox")(() => Effect.void),
+    stopSandbox: Effect.fn("EnvironmentWakeClient.stopSandbox")(() =>
+      Effect.fail(new SandboxEnsureError({ reason: "stop_failed" })),
+    ),
     deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")(() => Effect.void),
     probeBootPhase: Effect.fn("EnvironmentWakeClient.probeBootPhase")(() => Effect.succeed(null)),
   }),
@@ -141,6 +148,9 @@ export const makeRpc = (client: EnvironmentWakeRpcClient): EnvironmentWakeClient
     restartSandbox: Effect.fn("EnvironmentWakeClient.restartSandbox")(function* (request) {
       return yield* callWorker(client.restartSandbox(request), "45 seconds");
     }),
+    stopSandbox: Effect.fn("EnvironmentWakeClient.stopSandbox")((request) =>
+      callWorker(client.stopSandbox(request), "30 seconds"),
+    ),
     deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")(function* (request) {
       return yield* callWorker(client.deleteSandbox(request), "45 seconds");
     }),

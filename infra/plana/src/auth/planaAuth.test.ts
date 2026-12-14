@@ -502,10 +502,25 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       };
       const tempMember = full.members.find((entry) => entry.user.email === "temp@umbrella.test");
       assert.isDefined(tempMember);
-      const removed = yield* callAuth(
-        "/api/plana-auth/organization/remove-member",
-        postJson({ memberIdOrEmail: tempMember!.id }, newClient(), owner.cookie),
+      const remove = () =>
+        callAuth(
+          "/api/plana-auth/organization/remove-member",
+          postJson({ memberIdOrEmail: tempMember!.id }, newClient(), owner.cookie),
+        );
+      relayDown = true;
+      const refused = yield* remove().pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            relayDown = false;
+          }),
+        ),
       );
+      assert.equal(refused.status, 503);
+      const removed = yield* remove();
+      assert.deepInclude(accountEvents, {
+        type: "member.removed",
+        data: { id: yield* userIdOf("temp@umbrella.test"), orgId, memberId: tempMember!.id },
+      });
       assert.equal(removed.status, 200);
 
       const clientIp = newClient();

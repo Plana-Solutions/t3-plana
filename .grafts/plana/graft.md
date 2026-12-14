@@ -164,6 +164,18 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   of age, including after undoing a discard. `apps/web/src/lib/discardComposerDraft.test.ts`,
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
   and `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Property links belong to the selected project.** Linking and unlinking send only the
+  chosen property IDs to the current app, desk and case. A missing property can be created
+  and linked in a single action. `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
+- **Project files open in the right panel.** Previewing a file from a project needs no
+  chat. The file key, app, desk and case identify the selection. Only a matching Executor
+  response can supply the file context for a message.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` and
+  `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Closing and deleting projects are reversible.** Closed projects can still start chats.
+  Deleting requires confirmation. Deleted projects keep existing chats and files accessible
+  but cannot start new project chats or change property links until restored.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
 - **Executor cases list as issues without an API key.** The Executor tracker finds case apps by their
   tools, reads and writes one desk's cases through Executor's `call` tool, and leaves hidden apps
   alone. A tracker marked `keyless` reports its status without a stored credential, and connecting
@@ -318,6 +330,10 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/web/src/components/settings/TypographySettings.browser.test.tsx` ("renders the interface
   font size half inert in policy edit mode while keeping family editable"),
   `infra/plana/src/auth/planaAuth.test.ts`.
+- **Member removal stops and unlinks the sandbox without deleting its backup.** Failed revocation
+  leaves removal retryable. A newer invitation or a live check of a replacement membership in the same company can unblock wakes.
+  `infra/plana/src/auth/planaAuth.test.ts`, `infra/plana/src/daytonaWake.test.ts`,
+  `infra/relay/src/accounts/AccountDeletion.test.ts`, `infra/relay/src/environments/SandboxWake.test.ts`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
   folders. `node scripts/release-smoke.ts` from the repo root.

@@ -85,6 +85,7 @@ const isMcpAppHostRefusal = Schema.is(McpAppHostRefusal);
 export interface McpAppHostOptions {
   readonly app: McpAppReference;
   readonly hostVersion: string;
+  readonly experimentalCapabilities?: Readonly<Record<string, Record<string, never>>>;
   readonly post: (message: unknown) => void;
   readonly hostContext: () => McpAppHostContext;
 
@@ -252,6 +253,9 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
             requested === MCP_APP_PROTOCOL_VERSION ? requested : MCP_APP_PROTOCOL_VERSION,
           hostInfo: { name: "t3-code", version: options.hostVersion },
           hostCapabilities: {
+            ...(options.experimentalCapabilities
+              ? { experimental: options.experimentalCapabilities }
+              : {}),
             openLinks: {},
             serverTools: {},
             serverResources: {},

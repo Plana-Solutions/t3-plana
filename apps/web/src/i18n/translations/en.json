@@ -22949,5 +22949,40 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "ff9b71ac1fb5a900": "Unlink property",
+  "4564aaafeb198a15": "Link property",
+  "4fdae16f6bd4c614": "Search properties",
+  "944c158c116e8ea2": "Create and link",
+  "89d78f39e9542fc0": [
+    "Unlink ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " from this project? The property and its files will be kept."
+  ],
+  "919cc093139c4743": "Could not load properties.",
+  "d57344b61e27b12d": [
+    "Create ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " and link it to this project?"
+  ],
+  "75b277a4a60c9eba": "No properties found.",
+  "9e0e71048f2e77ca": "Archived",
+  "58a56cb3f0905132": "Show more",
+  "ef6d3e1bec38205f": "Could not update property links.",
+  "f38dfab64e689e56": "Deleted projects",
+  "6732783eb49f39de": "Delete project?",
+  "07a2e424b4303486": "This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it under Deleted projects.",
+  "190a93912cd6f8e5": "Could not update project.",
+  "fc63d8a53889b8b7": "No deleted projects.",
+  "ae941769cc6d8b56": "Restore project",
+  "574d769b71b6aade": "Close project",
+  "719dc840fb34f05c": "Reopen project",
+  "8a71aa97fd850811": "Delete project",
+  "d6c8fad26b565faa": "Deleted"
 }

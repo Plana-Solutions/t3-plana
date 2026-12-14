@@ -14,7 +14,13 @@ import * as OtlpResource from "effect/observability/OtlpResource";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import type { TraceData } from "effect/observability/OtlpTracer";
 
-import { apiBaseUrl, applyBraintrustPolicy, pinsFor, type Project } from "./braintrust.ts";
+import {
+  apiBaseUrl,
+  refreshProject,
+  applyBraintrustPolicy,
+  pinsFor,
+  type Project,
+} from "./braintrust.ts";
 import { verifyProjectFilesToken } from "./projectFiles.ts";
 import * as PolicyControlPlane from "./service.ts";
 
@@ -123,7 +129,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     const policy = yield* PolicyControlPlane.PolicyControlPlane;
     const { document } = yield* policy.getOrgPolicy(owner.orgId);
     if (document.limits?.telemetry === false) return denied;
-    const policyView = applyBraintrustPolicy(document, project, owner.orgId);
+    const policyView = applyBraintrustPolicy(document, yield* refreshProject(project), owner.orgId);
     for (const span of batch) {
       if (
         agentTraceRevisionFor(policyView.document, span.driver) !== span.revision ||

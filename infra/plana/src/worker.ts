@@ -462,7 +462,11 @@ export const layer = PolicyApi.make(
             });
       const withOverlay = applyPlanaReadOverlay(
         braintrust && input.orgScoped && input.agentTraces
-          ? Braintrust.applyBraintrustPolicy(input.document, braintrust, input.orgId).document
+          ? Braintrust.applyBraintrustPolicy(
+              input.document,
+              yield* Braintrust.refreshProject(braintrust),
+              input.orgId,
+            ).document
           : input.document,
         executor === undefined ? {} : { executor },
       );

@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   agentTraceRevisionFor,
   EnvironmentId,
+  ProviderDriverKind,
   type AuditLogEntry,
   type StoredOrgPolicy,
 } from "@t3tools/contracts";
@@ -17,7 +18,9 @@ import * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as AgentTraces from "./agentTraces.ts";
-import { applyBraintrustPolicy, type Project } from "./braintrust.ts";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import * as TestClock from "effect/testing/TestClock";
+import { applyBraintrustPolicy, refreshProject, type Project } from "./braintrust.ts";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
@@ -1247,4 +1250,53 @@ it.effect(
         assert.notInclude(body, "private-org");
       }
     }),
+);
+
+it.effect("refreshes saved instructions and retains the last valid project-local version", () =>
+  Effect.gen(function* () {
+    const id = "3e7dc540-4149-4dbb-8c2c-b0e42d75f563";
+    const project: Project = {
+      stage: "dev",
+      projectId: "e35b8363-e865-4c94-b9e3-e448aee07e83",
+      token: Redacted.make("writer"),
+      reader: Redacted.make("reader"),
+      prompts: { claudeAgent: [{ id, version: "1", text: "snapshot", latest: true }], codex: [] },
+    };
+    const read = (version: string, content: string, projectId = project.projectId) =>
+      refreshProject(project).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, async () =>
+          Response.json({
+            id,
+            _xact_id: version,
+            project_id: projectId,
+            org_id: id,
+            log_id: "p",
+            slug: "default",
+            name: "Default",
+            prompt_data: { prompt: { type: "chat", messages: [{ role: "system", content }] } },
+          }),
+        ),
+      );
+    const text = "Plana's rules\nUse Executor.";
+    const first = yield* read("2", text);
+    const policy = applyBraintrustPolicy(STARTING_ORG_POLICY, first, "org");
+    assert.deepEqual(
+      tokenizeCliArgs(
+        policy.document.limits?.providers?.instances?.[ProviderDriverKind.make("claudeAgent")]
+          ?.launchArgs,
+      ),
+      ["--append-system-prompt", text],
+    );
+    assert.deepEqual(yield* read("3", "next"), first);
+    yield* TestClock.adjust("16 seconds");
+    const next = yield* read("3", "next");
+    assert.notEqual(
+      applyBraintrustPolicy(STARTING_ORG_POLICY, next, "org").document.agentTraceRevision,
+      policy.document.agentTraceRevision,
+    );
+    yield* TestClock.adjust("16 seconds");
+    assert.deepEqual(yield* read("4", "wrong", id), next);
+    yield* TestClock.adjust("16 seconds");
+    assert.deepEqual(yield* read("5", "{{input}}"), next);
+  }),
 );

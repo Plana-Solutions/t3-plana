@@ -140,6 +140,12 @@ overrides:
   "@distilled.cloud/planetscale": "file:packages/sandbox-core/deps/distilled-planetscale-346a99f.tgz"
   "@distilled.cloud/s3": "file:packages/sandbox-core/deps/distilled-s3-346a99f.tgz"
   "@distilled.cloud/upload": "file:packages/sandbox-core/deps/distilled-upload-346a99f.tgz"
+  # Depot provider preview (alchemy#4342 at 21f397f5f2). Its SDK needs a newer distilled core than
+  # 346a99f, so only the two Depot packages get it. Drop these once alchemy publishes the provider.
+  "@alchemy.run/depot": "file:packages/sandbox-core/deps/alchemy-depot-21f397f.tgz"
+  "@distilled.cloud/depot": "file:packages/sandbox-core/deps/distilled-depot-21f397f.tgz"
+  "@alchemy.run/depot>@distilled.cloud/core": "file:packages/sandbox-core/deps/distilled-core-21f397f.tgz"
+  "@distilled.cloud/depot>@distilled.cloud/core": "file:packages/sandbox-core/deps/distilled-core-21f397f.tgz"
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2

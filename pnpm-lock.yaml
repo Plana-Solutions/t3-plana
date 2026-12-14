@@ -333,6 +333,10 @@ overrides:
   '@distilled.cloud/planetscale': file:packages/sandbox-core/deps/distilled-planetscale-346a99f.tgz
   '@distilled.cloud/s3': file:packages/sandbox-core/deps/distilled-s3-346a99f.tgz
   '@distilled.cloud/upload': file:packages/sandbox-core/deps/distilled-upload-346a99f.tgz
+  '@alchemy.run/depot': file:packages/sandbox-core/deps/alchemy-depot-21f397f.tgz
+  '@distilled.cloud/depot': file:packages/sandbox-core/deps/distilled-depot-21f397f.tgz
+  '@alchemy.run/depot>@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-21f397f.tgz
+  '@distilled.cloud/depot>@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-21f397f.tgz
   react-native-image-viewing: 0.2.2
   '@react-native/normalize-colors': 0.88.1
   '@exodus/bytes': 1.15.1
@@ -1693,6 +1697,9 @@ importers:
       '@alchemy.run/daytona':
         specifier: file:../../packages/sandbox-core/deps/alchemy-daytona-673cb4e.tgz
         version: file:packages/sandbox-core/deps/alchemy-daytona-673cb4e.tgz(8140c0f0013bc470004a580a90b4b34b)
+      '@alchemy.run/depot':
+        specifier: file:../../packages/sandbox-core/deps/alchemy-depot-21f397f.tgz
+        version: file:packages/sandbox-core/deps/alchemy-depot-21f397f.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-f505005.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/infisical':
         specifier: file:../../packages/sandbox-core/deps/alchemy-infisical-f505005.tgz
         version: file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-f505005.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -3207,6 +3214,13 @@ packages:
       '@effect/platform-node':
         optional: true
 
+  '@alchemy.run/depot@file:packages/sandbox-core/deps/alchemy-depot-21f397f.tgz':
+    resolution: {integrity: sha512-lGy6mkT7sPvUVJNsxbH3NfNZA48sIxOxu+hAfp4GCc5WffTghCHDCFQOqhk5Xy39RGgNeAkl6JHCjjheQiHY8w==, tarball: file:packages/sandbox-core/deps/alchemy-depot-21f397f.tgz}
+    version: 2.0.0-beta.88
+    peerDependencies:
+      alchemy: 2.0.0-beta.88
+      effect: 4.2.0
+
   '@alchemy.run/docker@file:packages/sandbox-core/deps/alchemy-docker-f505005.tgz':
     resolution: {integrity: sha512-tduwfi5f5jyyrQr2AxS2c57qPLXQkUwxKTmbBJasi+pBu6P58KhOYK0xQvhUh4dE2qUjifnkRYJMAdfylXMhEA==, tarball: file:packages/sandbox-core/deps/alchemy-docker-f505005.tgz}
     version: 2.0.0-beta.88
@@ -4503,6 +4517,12 @@ packages:
     peerDependencies:
       effect: 4.2.0
 
+  '@distilled.cloud/core@file:packages/sandbox-core/deps/distilled-core-21f397f.tgz':
+    resolution: {integrity: sha512-+EmbLxM3ANhoFBNauZDFTR62gK23svW3druVhuHZPB3AKocljdQ69g78voUOJW+YLGYQP4phnnwssr4ob3i8ag==, tarball: file:packages/sandbox-core/deps/distilled-core-21f397f.tgz}
+    version: 1.0.0-rc.23
+    peerDependencies:
+      effect: 4.2.0
+
   '@distilled.cloud/core@file:packages/sandbox-core/deps/distilled-core-346a99f.tgz':
     resolution: {integrity: sha512-HIGAJoRk2HJtvTX10xM0QaKm5VdUGtw+INlBITZY44uD57NwoSqfNMKShkbV7IPy4EkveZdDjIJ6vG0WkQb3ZQ==, tarball: file:packages/sandbox-core/deps/distilled-core-346a99f.tgz}
     version: 1.0.0-rc.23
@@ -4511,6 +4531,12 @@ packages:
 
   '@distilled.cloud/daytona@file:packages/sandbox-core/deps/distilled-daytona-346a99f.tgz':
     resolution: {integrity: sha512-zY8BFafDyR0Lwp1jtIyzHMEDlBUzaeVhkd4bsrEnrljGg8GTzkxuOPh1jhikkzM4Sjhcw5hJUJreiAplbf91Dg==, tarball: file:packages/sandbox-core/deps/distilled-daytona-346a99f.tgz}
+    version: 1.0.0-rc.23
+    peerDependencies:
+      effect: 4.2.0
+
+  '@distilled.cloud/depot@file:packages/sandbox-core/deps/distilled-depot-21f397f.tgz':
+    resolution: {integrity: sha512-ummMoIG/iqby8JmKJiDxTMfD5+6GzwLipR4ATszOM2R1XzETLPD0ZaapR9jgC6BYF0uvFmXJJb06Lj5iuWKe9A==, tarball: file:packages/sandbox-core/deps/distilled-depot-21f397f.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
@@ -12025,6 +12051,7 @@ packages:
   glob@13.0.7:
     resolution: {integrity: sha512-wfsFgXQ8A3SEI9XGf7Nl3Y9l7ffSrGh7SUCT7vU/2CzYPep9kjxAn1S40F9OPKxAMGCVl7HtNlJhrCJUeUq83g==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@14.0.7:
     resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
@@ -16049,6 +16076,13 @@ snapshots:
     transitivePeerDependencies:
       - '@effect/platform-bun'
 
+  '@alchemy.run/depot@file:packages/sandbox-core/deps/alchemy-depot-21f397f.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-f505005.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+    dependencies:
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-21f397f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@distilled.cloud/depot': file:packages/sandbox-core/deps/distilled-depot-21f397f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      alchemy: file:packages/sandbox-core/deps/alchemy-f505005.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
+      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+
   '@alchemy.run/docker@file:packages/sandbox-core/deps/alchemy-docker-f505005.tgz(c350d1d95aaf8589736e9cd53a63cec3)':
     dependencies:
       alchemy: file:packages/sandbox-core/deps/alchemy-f505005.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
@@ -17342,6 +17376,10 @@ snapshots:
       '@distilled.cloud/s3': file:packages/sandbox-core/deps/distilled-s3-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
+  '@distilled.cloud/core@file:packages/sandbox-core/deps/distilled-core-21f397f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+    dependencies:
+      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+
   '@distilled.cloud/core@file:packages/sandbox-core/deps/distilled-core-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
@@ -17349,6 +17387,11 @@ snapshots:
   '@distilled.cloud/daytona@file:packages/sandbox-core/deps/distilled-daytona-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
       '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+
+  '@distilled.cloud/depot@file:packages/sandbox-core/deps/distilled-depot-21f397f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+    dependencies:
+      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-21f397f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
   '@distilled.cloud/hetzner@1.0.0-rc.23(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':

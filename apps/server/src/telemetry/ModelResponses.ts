@@ -31,9 +31,16 @@ export class ModelResponses {
   }
 }
 
-export class ResponseObservers extends Context.Reference<Map<string, ModelResponses> | undefined>(
+class TurnObservers {
+  forTurn?: (
+    input: Pick<ProviderAdapterV2TurnInput, "runId" | "threadId">,
+    driver: string,
+  ) => ProviderAdapterV2TurnInput["onModelResponse"];
+}
+
+export class ResponseObservers extends Context.Reference<TurnObservers | undefined>(
   "t3/telemetry/ResponseObservers",
   { defaultValue: () => undefined },
 ) {}
 
-export const layer = Layer.sync(ResponseObservers, () => new Map<string, ModelResponses>());
+export const layer = Layer.sync(ResponseObservers, () => new TurnObservers());

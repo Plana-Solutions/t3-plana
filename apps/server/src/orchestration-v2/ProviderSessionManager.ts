@@ -3141,7 +3141,7 @@ export const layerWithOptions = (
                   runtime.startTurn({
                     ...input,
                     agentFeedback,
-                    onModelResponse: observers?.get(input.runId)?.observe,
+                    onModelResponse: observers?.forTurn?.(input, runtime.driver),
                   }),
                 ),
                 turnMetrics("send", input.modelSelection.model),
@@ -3154,7 +3154,7 @@ export const layerWithOptions = (
                   busyTurn(input, () =>
                     runtime.resumeTurn!({
                       ...input,
-                      onModelResponse: observers?.get(input.runId)?.observe,
+                      onModelResponse: observers?.forTurn?.(input, runtime.driver),
                     }).pipe(turnMetrics("resume", input.modelSelection.model)),
                   ),
               }),
@@ -3165,7 +3165,7 @@ export const layerWithOptions = (
                   busyTurn(input, () =>
                     runtime.compactThread!({
                       ...input,
-                      onModelResponse: observers?.get(input.runId)?.observe,
+                      onModelResponse: observers?.forTurn?.(input, runtime.driver),
                     }).pipe(turnMetrics("compact", input.modelSelection.model)),
                   ),
               }),

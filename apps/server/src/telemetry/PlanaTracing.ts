@@ -2,6 +2,7 @@ import {
   agentTraceRevisionFor,
   allowsTraceRevision,
   type ServerProvider,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ProviderTurn,
@@ -304,19 +305,18 @@ export const layer = Layer.effect(
     const engine = yield* Orchestrator.OrchestratorV2;
     const registry = yield* ProviderRegistry.ProviderRegistry;
     const observers = yield* ResponseObservers;
-    const runs = new Map<
-      string,
-      {
-        driver: TraceDriver;
-        revision: string;
-        conversationId: string;
-        turn?: string;
-        userText?: string;
-        assistantText?: string;
-        capture: boolean;
-        tools: Map<string, TraceSpan["tool"]>;
-      }
-    >();
+    type TracedRun = {
+      responses?: ModelResponses;
+      driver: TraceDriver;
+      revision: string;
+      conversationId: string;
+      turn?: string;
+      userText?: string;
+      assistantText?: string;
+      capture: boolean;
+      tools: Map<string, TraceSpan["tool"]>;
+    };
+    const runs = new Map<string, TracedRun>();
     const seen = new Set<string>();
     const revisionFor = (driver: TraceDriver) => agentTraceRevisionFor(policy.document, driver);
     const allowed = (run: Pick<TraceSpan, "driver" | "revision">) =>
@@ -392,7 +392,56 @@ export const layer = Layer.effect(
         },
       };
     };
-    // Capture the policy once. A policy reload must never move a running chat to another organization.
+    // Either the provider or the event reader can arrive first. Both must keep the original policy and response buffer.
+    const track = (id: string, threadId: string, driver: TraceDriver) => {
+      const current = runs.get(id);
+      if (current) return current.driver === driver && allowed(current) ? current : undefined;
+      const revision = revisionFor(driver);
+      if (!revision) return;
+      if (runs.size >= 512) {
+        const oldest = runs.keys().next();
+        if (!oldest.done) runs.delete(oldest.value);
+      }
+      const run: TracedRun = {
+        driver,
+        revision,
+        conversationId: hashTelemetryId(threadId),
+        tools: new Map(),
+        capture: policy.document?.agentTraceMessages === "redacted",
+        responses: new ModelResponses(),
+      };
+      runs.set(id, run);
+      return run;
+    };
+    if (observers) {
+      observers.forTurn = ({ runId, threadId }, driver) =>
+        track(runId, threadId, traceDriver(driver))?.responses?.observe;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          delete observers.forTurn;
+        }),
+      );
+    }
+    const canCapture = (run: TracedRun) =>
+      run.capture && policy.document?.agentTraceMessages === "redacted" && allowed(run);
+    const captureMessage = (run: TracedRun, message: OrchestrationV2ConversationMessage) => {
+      if (!canCapture(run)) return;
+      if (
+        !message.streaming &&
+        message.text &&
+        !message.workflowScript &&
+        !message.notification &&
+        !message.delegatedCompletion &&
+        !message.senderThreadId &&
+        message.role !== "system" &&
+        (message.role === "assistant" || message.createdBy === "user") &&
+        hashTelemetryId(message.threadId) === run.conversationId
+      ) {
+        const excerpt = scrubFeedbackText(message.text, [token, env.HOME ?? ""], 256).text;
+        if (message.role === "user") run.userText = excerpt;
+        else run.assistantText = excerpt;
+      }
+    };
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (
@@ -400,37 +449,30 @@ export const layer = Layer.effect(
           (event.type === "run.updated" && event.payload.status === "starting")
         ) {
           const run = event.payload;
-          const document = policy.document;
           if (
             run.status === "queued" ||
-            !document?.agentTraceRevision ||
-            document.limits?.telemetry === false ||
-            runs.has(run.id)
+            !policy.document?.agentTraceRevision ||
+            policy.document.limits?.telemetry === false
           )
             return Effect.void;
           return Effect.gen(function* () {
-            const kind = (yield* registry.getProviders).find(
-              (p) => p.instanceId === run.providerInstanceId,
-            )?.driver;
-            if (!kind) return;
-            const driver = traceDriver(kind);
-            const revision = revisionFor(driver);
-            if (!revision) return;
-            if (runs.size >= 512) {
-              const oldest = runs.keys().next();
-              if (!oldest.done) {
-                runs.delete(oldest.value);
-                observers?.delete(oldest.value);
-              }
+            let tracked = runs.get(run.id);
+            if (!tracked) {
+              const kind = (yield* registry.getProviders).find(
+                (p) => p.instanceId === run.providerInstanceId,
+              )?.driver;
+              if (!kind) return;
+              tracked = track(run.id, event.threadId, traceDriver(kind));
             }
-            runs.set(run.id, {
-              driver,
-              revision,
-              conversationId: hashTelemetryId(event.threadId),
-              tools: new Map(),
-              capture: document.agentTraceMessages === "redacted",
-            });
-            observers?.set(run.id, new ModelResponses());
+            // Queue delivery can change providers and does not replay message.updated.
+            if (event.type === "run.updated" && tracked && canCapture(tracked)) {
+              const messages = yield* engine
+                .getMessagesById(event.threadId, [run.userMessageId])
+                .pipe(Effect.orElseSucceed(() => undefined));
+              const message = messages?.get(run.userMessageId);
+              if (message?.runId === run.id && message.role === "user")
+                captureMessage(tracked, message);
+            }
           });
         }
         if (!runs.size) return Effect.void;
@@ -439,27 +481,8 @@ export const layer = Layer.effect(
         const run = runs.get(runId);
         if (!run || !allowed(run) || (event.driver && traceDriver(event.driver) !== run.driver))
           return Effect.void;
-        if (
-          event.type === "message.updated" &&
-          run.capture &&
-          policy.document?.agentTraceMessages === "redacted"
-        ) {
-          const message = event.payload;
-          if (
-            !message.streaming &&
-            message.text &&
-            !message.workflowScript &&
-            !message.notification &&
-            !message.delegatedCompletion &&
-            !message.senderThreadId &&
-            message.role !== "system" &&
-            (message.role === "assistant" || message.createdBy === "user") &&
-            hashTelemetryId(message.threadId) === run.conversationId
-          ) {
-            const excerpt = scrubFeedbackText(message.text, [token, env.HOME ?? ""], 256).text;
-            if (message.role === "user") run.userText = excerpt;
-            else run.assistantText = excerpt;
-          }
+        if (event.type === "message.updated") {
+          captureMessage(run, event.payload);
           return Effect.void;
         }
         if (
@@ -478,7 +501,7 @@ export const layer = Layer.effect(
           const providers =
             event.type === "provider-turn.updated" ? yield* registry.getProviders : [];
           if (event.type === "run.updated") {
-            observers?.delete(runId);
+            delete run.responses;
             delete run.userText;
             delete run.assistantText;
             run.capture = false;
@@ -493,7 +516,7 @@ export const layer = Layer.effect(
           if (event.type === "provider-turn.updated") {
             const spans = responseSpans(
               span,
-              observers?.get(runId)?.take(event.payload.id) ?? [],
+              run.responses?.take(event.payload.id) ?? [],
               providers,
             );
             if (

@@ -55,6 +55,7 @@ import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { FolderImport } from "../plana/FolderImport";
 import {
   enterPlanaPage,
   caseResultForPage,
@@ -646,6 +647,15 @@ export function McpAppPageView({
           <h1 className="min-w-0 flex-1 truncate font-semibold text-foreground text-sm">
             {heading}
           </h1>
+          {hosted &&
+          canOperate &&
+          shown &&
+          found &&
+          openArguments &&
+          Object.keys(openArguments).length === 0 &&
+          findPropertyApp([found.app])?.filesTool === pageTool ? (
+            <FolderImport header environmentId={environmentId} app={found.app.id} />
+          ) : null}
           {shown &&
             project?.supportsPropertyLinks &&
             !project.deletedAt &&

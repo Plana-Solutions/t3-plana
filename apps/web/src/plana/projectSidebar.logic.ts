@@ -61,6 +61,9 @@ const ProjectCase = Schema.Struct({
   state: ProjectState,
   states: Schema.optional(Schema.Array(ProjectState)),
   properties: Schema.optional(Schema.Array(PropertyRef)),
+  sidebarSections: Schema.optional(
+    Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+  ),
   supportsPropertyLinks: Schema.optional(Schema.Boolean),
   supportsProjectDeletion: Schema.optional(Schema.Boolean),
   deletedAt: Text,

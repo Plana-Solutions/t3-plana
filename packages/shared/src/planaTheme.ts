@@ -2,12 +2,12 @@ import { EnvironmentTheme, EnvironmentThemeId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 const PLANA_THEME_ID = EnvironmentThemeId.make("plana");
+const ink = "#1c1b1a";
+const paper = "#ffffff";
 
 /**
  * Plana's default light theme, shared between `PlanaPolicyApi`'s read overlay (so orgs get live
  * theme updates without rebuilding sandboxes) and the web app's pre-sign-in `STARTING_LOOK`.
- * Plana's original identity: white working surfaces, warm grey hairlines, ink text and moss for
- * action; other colour belongs to status.
  */
 export const PLANA_ENVIRONMENT_THEME: EnvironmentTheme = Schema.decodeSync(EnvironmentTheme)({
   id: PLANA_THEME_ID,
@@ -28,7 +28,7 @@ export const PLANA_ENVIRONMENT_THEME: EnvironmentTheme = Schema.decodeSync(Envir
     toolErrorIcon: "#8a2f2f",
     scrollbar: "#e4e2de",
     scrollbarHover: "#d6d3ce",
-    canvas: "#ffffff",
+    canvas: paper,
     chrome: "#fafaf9",
     toolbar: "#ffffff",
     toolbarForeground: "#1c1b1a",
@@ -39,13 +39,13 @@ export const PLANA_ENVIRONMENT_THEME: EnvironmentTheme = Schema.decodeSync(Envir
     surface: "#fafaf9",
     surfaceRaised: "#f7f6f4",
     surfaceOverlay: "#ffffff",
-    text: "#1c1b1a",
+    text: ink,
     textMuted: "#6b6a67",
     border: "#edece9",
     input: "#e4e2de",
-    focus: "#2f6b4f",
-    accent: "#2f6b4f",
-    accentForeground: "#ffffff",
+    focus: ink,
+    accent: ink,
+    accentForeground: paper,
     secondary: "#f1f0ed",
     secondaryForeground: "#1c1b1a",
     muted: "#f7f6f4",
@@ -62,13 +62,13 @@ export const PLANA_ENVIRONMENT_THEME: EnvironmentTheme = Schema.decodeSync(Envir
     update: "#2f6b4f",
     updateForeground: "#1c1b1a",
     updateSurface: "#e8f0ec",
-    accentSurface: "#e8f0ec",
+    accentSurface: "#f1f0ed",
     accentSurfaceForeground: "#1c1b1a",
     messageSurface: "#f1f0ed",
     messageForeground: "#1c1b1a",
-    messageAction: "#2f6b4f",
-    messageActionForeground: "#ffffff",
-    messageActionHover: "#275a42",
+    messageAction: ink,
+    messageActionForeground: paper,
+    messageActionHover: "#343331",
     codeBackground: "#f7f6f4",
     codeForeground: "#1c1b1a",
     searchMatchBackground: "#e0d6c8",
@@ -85,7 +85,7 @@ export const PLANA_ENVIRONMENT_THEME: EnvironmentTheme = Schema.decodeSync(Envir
     sidebarBorder: "#edece9",
     terminalBackground: "#ffffff",
     terminalForeground: "#1c1b1a",
-    terminalCursor: "#2f6b4f",
+    terminalCursor: ink,
     terminalSelection: "#e4e2de",
     terminalScrollbar: "#e4e2de",
     terminalScrollbarHover: "#d6d3ce",

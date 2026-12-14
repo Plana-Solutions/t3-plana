@@ -25,14 +25,17 @@ import { Link, useParams, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
+  ActivityIcon,
   AppWindowIcon,
   ArrowLeftIcon,
   Building2Icon,
+  CalendarDaysIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   EllipsisIcon,
   FileIcon,
   FolderIcon,
+  InfoIcon,
   LayoutDashboardIcon,
   MessageSquareIcon,
   PlusIcon,
@@ -902,6 +905,15 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
         </SectionLabel>
         {cases.loading && cases.items.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
+          {app.overviewTool ? (
+            <PageRow
+              environmentId={environmentId}
+              pageTool={app.overviewTool}
+              icon={<AppWindowIcon className="size-4" />}
+              label={gt`All projects`}
+              onClick={props.onNavigate}
+            />
+          ) : null}
           {cases.items.map((project) => (
             <ProjectRow
               key={JSON.stringify([project.desk, project.key])}
@@ -951,6 +963,13 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
     </>
   );
 }
+
+const sectionIcons = new Map([
+  ["schedule", CalendarDaysIcon],
+  ["files", FolderIcon],
+  ["activity", ActivityIcon],
+  ["details", InfoIcon],
+]);
 
 function ProjectActions({
   target: { environmentId, app },
@@ -1209,6 +1228,20 @@ function ProjectView(props: {
             label={gt`Overview`}
             onClick={props.onNavigate}
           />
+          {project?.sidebarSections?.map(({ id, label }) => {
+            const Icon = sectionIcons.get(id) ?? FileIcon;
+            return (
+              <PageRow
+                key={id}
+                environmentId={environmentId}
+                pageTool={app.showCaseTool}
+                args={{ desk: props.desk, key: props.caseKey, section: id }}
+                icon={<Icon className="size-4" />}
+                label={label}
+                onClick={props.onNavigate}
+              />
+            );
+          })}
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>

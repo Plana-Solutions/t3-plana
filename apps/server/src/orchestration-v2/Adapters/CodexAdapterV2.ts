@@ -5683,7 +5683,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
           Effect.gen(function* () {
-            accumulateCodexTurnTokenUsage(
+            const delta = accumulateCodexTurnTokenUsage(
               usageStateForThread(payload.threadId),
               payload.turnId,
               payload.tokenUsage,
@@ -5693,6 +5693,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const now = yield* DateTime.now;
+            if (delta)
+              context.input.onModelResponse?.(context.providerTurnId, {
+                ...delta,
+                endedAt: DateTime.toEpochMillis(now),
+                model:
+                  reroutedTurnModels.get(payload.turnId) ??
+                  (reroutedThreads.has(payload.threadId)
+                    ? undefined
+                    : subagentSelections.get(payload.threadId)?.model),
+              });
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,

@@ -3,6 +3,8 @@
 // as the upstream sent them. The session's T3 bearer stops here; the upstream's own token is
 // added here and goes nowhere else.
 import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -81,13 +83,12 @@ const readBounded = (request: HttpServerRequest.HttpServerRequest) =>
   });
 
 const decodeMethod = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ method: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({ method: Schema.String, params: Schema.optional(Schema.Unknown) }),
+  ),
 );
 /** The messages a client opens a session with, before it calls anything. */
-const isHandshake = (body: Uint8Array) => {
-  const message = decodeMethod(new TextDecoder().decode(body));
-  return Option.isSome(message) && ["initialize", "server/discover"].includes(message.value.method);
-};
+const decodeTool = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String }));
 
 const makeHandler = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -109,15 +110,15 @@ const makeHandler = Effect.gen(function* () {
         .getThreadShell(threadId)
         .pipe(Effect.flatMap(gatewayThread(upstream.name, settings.managedPolicy)));
       if (!gatewayStillAllows(current, thread, upstream)) return undefined;
-      const traceparent =
+      const traceRun =
         upstream.name === "executor" &&
         thread &&
         !("localExecutor" in thread && thread.localExecutor) &&
         upstream.transport.url.startsWith("https://") &&
         thread.activeRunId
-          ? traces.parent(thread.activeRunId)
+          ? thread.activeRunId
           : undefined;
-      return { traceparent };
+      return { traceRun };
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
   );
@@ -202,14 +203,26 @@ const makeHandler = Effect.gen(function* () {
     );
     // Scoped to this request, so an agent that hangs up cancels the upstream call too.
     const http = HttpClient.withScope(client);
-    const handshake = body === undefined || isHandshake(body);
-    const send = (token: string, traceparent: string | undefined) => {
+    const rpc =
+      body === undefined
+        ? undefined
+        : Option.getOrUndefined(decodeMethod(new TextDecoder().decode(body)));
+    const handshake =
+      body === undefined || rpc?.method === "initialize" || rpc?.method === "server/discover";
+    const send = Effect.fnUntraced(function* (token: string, runId: string | undefined) {
+      const trace =
+        runId && rpc?.method === "tools/call"
+          ? traces.request(
+              runId,
+              Option.getOrUndefined(decodeTool(rpc.params))?.name,
+              yield* Clock.currentTimeMillis,
+            )
+          : undefined;
       let outgoing = HttpClientRequest.make(method)(upstream.transport.url).pipe(
         HttpClientRequest.setHeaders({ ...configured, ...forwarded }),
         HttpClientRequest.bearerToken(token),
       );
-      if (traceparent && !handshake)
-        outgoing = HttpClientRequest.setHeader(outgoing, "traceparent", traceparent);
+      if (trace) outgoing = HttpClientRequest.setHeader(outgoing, "traceparent", trace.traceparent);
       if (body !== undefined) {
         outgoing = HttpClientRequest.bodyUint8Array(
           outgoing,
@@ -217,14 +230,21 @@ const makeHandler = Effect.gen(function* () {
           request.headers["content-type"] ?? "application/json",
         );
       }
-      return http.execute(outgoing).pipe(
+      return yield* http.execute(outgoing).pipe(
+        Effect.onExit((exit) =>
+          trace
+            ? Effect.map(Clock.currentTimeMillis, (end) =>
+                trace.finish(end, Exit.isSuccess(exit) ? exit.value.status : undefined),
+              )
+            : Effect.void,
+        ),
         // A redirect would carry the token to an address nobody configured.
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
         Effect.provideService(HttpClient.TracerPropagationEnabled, false),
         // Span attributes would record the upstream URL.
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       );
-    };
+    });
 
     // A handshake that fails is the provider's startup failure, which its adapter shows with a
     // Sign in card (asking the gateway); a later call fails mid-turn, where only T3 can ask.
@@ -263,7 +283,7 @@ const makeHandler = Effect.gen(function* () {
     if (token.value === undefined) return yield* signInRequired;
     const access = yield* authorized;
     if (!access) return revokedResponse;
-    const sent = yield* whileRouted(send(token.value, access.traceparent));
+    const sent = yield* whileRouted(send(token.value, access.traceRun));
     if (sent === undefined) return revokedResponse;
     let response = sent.value;
     if (response.status === 401 && !workspace) {
@@ -274,7 +294,7 @@ const makeHandler = Effect.gen(function* () {
       // Anything may have changed while the refresh waited.
       const refreshed = yield* authorized;
       if (!refreshed) return revokedResponse;
-      const retried = yield* whileRouted(send(next.value, refreshed.traceparent));
+      const retried = yield* whileRouted(send(next.value, refreshed.traceRun));
       if (retried === undefined) return revokedResponse;
       response = retried.value;
       if (response.status === 401) return yield* signInRequired;

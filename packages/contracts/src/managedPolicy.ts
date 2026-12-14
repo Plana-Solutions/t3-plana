@@ -203,6 +203,8 @@ export const ManagedPolicyDocument = Schema.Struct({
   settings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   clientSettings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
+  /** Allow only scrubbed, bounded excerpts in managed agent traces. Off by default. */
+  agentTraceMessages: Schema.optionalKey(Schema.Literal("redacted")),
   agentTraceRevision: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   ui: Schema.optionalKey(ManagedPolicyUi),
   /** Organization-published themes merged in memory alongside disk themes; policy wins by id. */

@@ -9336,8 +9336,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const harness = yield* makeWakeHarnessWithOptions({
         settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: "150000" },
       });
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
+      const responses: ProviderAdapter.ProviderModelResponse[] = [];
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
           threadId: harness.threadId,
           providerThread: harness.providerThread,
           now: yield* DateTime.now,
@@ -9345,7 +9346,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           text: "Continue.",
           attachments: [],
         }),
-      );
+        onModelResponse: (_, response) => responses.push(response),
+      });
       const startUsage = {
         input_tokens: 10,
         output_tokens: 1,
@@ -9393,6 +9395,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const terminal = yield* Queue.take(harness.terminalReceipts);
       assert.equal(terminal.status, "completed");
       assert.deepEqual(reportedContextTokens(harness.events), [1_211, 1_230, 1_075, 400]);
+      assert.include(responses.at(-1), {
+        id: "msg_native",
+        model: "claude-sonnet-4-6",
+        inputTokens: 1_025,
+        cachedInputTokens: 1_000,
+        cacheCreationTokens: 0,
+        outputTokens: 50,
+      });
       assert.deepEqual(
         harness.events.flatMap((event) =>
           event.type === "provider_turn.updated" && event.providerTurn.tokenUsage

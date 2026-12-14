@@ -91,6 +91,7 @@ import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { ResponseObservers } from "../telemetry/ModelResponses.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -559,6 +560,7 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
+      const observers = yield* ResponseObservers;
       // Read per turn, so the feedback instruction follows the setting without a restart.
       const agentFeedbackMode = Option.isNone(serverSettings)
         ? Effect.succeed("off" as const)
@@ -3135,7 +3137,13 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.flatMap((agentFeedback) =>
+                  runtime.startTurn({
+                    ...input,
+                    agentFeedback,
+                    onModelResponse: observers?.get(input.runId)?.observe,
+                  }),
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3144,9 +3152,10 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
-                      turnMetrics("resume", input.modelSelection.model),
-                    ),
+                    runtime.resumeTurn!({
+                      ...input,
+                      onModelResponse: observers?.get(input.runId)?.observe,
+                    }).pipe(turnMetrics("resume", input.modelSelection.model)),
                   ),
               }),
           ...(runtime.compactThread === undefined
@@ -3154,9 +3163,10 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!(input).pipe(
-                      turnMetrics("compact", input.modelSelection.model),
-                    ),
+                    runtime.compactThread!({
+                      ...input,
+                      onModelResponse: observers?.get(input.runId)?.observe,
+                    }).pipe(turnMetrics("compact", input.modelSelection.model)),
                   ),
               }),
           steerTurn: (input) =>

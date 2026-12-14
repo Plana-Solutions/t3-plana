@@ -10,9 +10,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   TraceDriver,
   TraceModel,
+  TraceTool,
   tracePath,
   traceBatchSize,
-  type TraceSpan,
+  TraceSpan,
 } from "@t3tools/contracts/sandbox";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Context from "effect/Context";
@@ -31,6 +32,9 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { allowedFor as tracingAllowed } from "../cloud/relayTracing.ts";
 import { antigravityRateModel } from "../provider/Drivers/antigravityUsageReader.ts";
 import * as OtlpExportFailures from "../observability/OtlpExportFailures.ts";
+import { ModelResponses, ResponseObservers } from "./ModelResponses.ts";
+import type { ProviderModelResponse } from "@t3tools/provider-core/server/ProviderAdapter";
+import { scrubFeedbackText } from "../feedback/scrubFeedback.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -96,8 +100,25 @@ function turnUsage(
   };
 }
 
+const isTraceTool = Schema.is(TraceTool);
+function toolDetails(item: OrchestrationV2TurnItem) {
+  if (item.type === "command_execution" && item.exitCode !== undefined)
+    return { exitCode: item.exitCode };
+  if (item.type === "error") return { failure: item.failure.class };
+  if (item.type !== "dynamic_tool" || !item.toolName) return {};
+  const name =
+    tool(item) === "tool.executor"
+      ? "executor." + item.toolName.replace(/^mcp__executor__/u, "")
+      : item.toolName;
+  return isTraceTool(name) ? { tool: name } : {};
+}
+
 function tool(item: OrchestrationV2TurnItem): TraceSpan["name"] | undefined {
   switch (item.type) {
+    case "error":
+      return "agent.error";
+    case "compaction":
+      return "agent.compaction";
     case "dynamic_tool":
       if (item.toolSource?.key === "mcp:executor" || item.toolName?.startsWith("mcp__executor__"))
         return "tool.executor";
@@ -131,12 +152,10 @@ const isTraceEvent = (event: OrchestrationV2DomainEvent) =>
   event.type === "subagent.updated";
 
 function traceRunId(event: OrchestrationV2DomainEvent) {
-  if (!isTraceEvent(event) || !event.payload.completedAt) return;
-  return event.type === "run.updated"
-    ? event.payload.id
-    : event.type === "provider-turn.updated"
-      ? event.runId
-      : event.payload.runId;
+  if (event.type === "message.updated") return event.payload.runId;
+  if (!isTraceEvent(event)) return;
+  if (event.type === "run.updated") return event.payload.id;
+  return event.type === "provider-turn.updated" ? event.runId : event.payload.runId;
 }
 
 // Build spans from committed lifecycle events. Raw agent OTLP can include account identifiers,
@@ -185,13 +204,93 @@ export function spanFor(
       : { parentSpanId: parentTurn ? spanId("agent.turn", parentTurn) : spanId("t3.run", runId) }),
     start: DateTime.toEpochMillis(startedAt),
     end: DateTime.toEpochMillis(completedAt),
+    ...(event.type === "turn-item.updated" ? toolDetails(event.payload) : {}),
     ...(event.type === "provider-turn.updated" ? turnUsage(event.payload, driver, providers) : {}),
   };
 }
 
+// Only replace the turn ledger when all billable totals reconcile. A missing stream event
+// must not silently lower the price, or charge both the turn and its responses.
+export function responseSpans(
+  turn: TraceSpan,
+  responses: readonly ProviderModelResponse[],
+  providers: readonly ServerProvider[],
+): TraceSpan[] {
+  if (!responses.length || turn.usageStatus !== "complete") return [turn];
+  const sum = (
+    field: "inputTokens" | "outputTokens" | "cachedInputTokens" | "cacheCreationTokens",
+  ) => responses.reduce((total, response) => total + (response[field] ?? 0), 0);
+  if (
+    sum("inputTokens") !== turn.inputTokens ||
+    sum("outputTokens") !== turn.outputTokens ||
+    sum("cachedInputTokens") !== (turn.cachedTokens ?? 0) ||
+    sum("cacheCreationTokens") !== (turn.cacheCreationTokens ?? 0)
+  )
+    return [turn];
+  const parent: TraceSpan = {
+    revision: turn.revision,
+    driver: turn.driver,
+    runHash: turn.runHash,
+    conversationId: turn.conversationId,
+    spanId: turn.spanId,
+    ...(turn.parentSpanId && { parentSpanId: turn.parentSpanId }),
+    name: turn.name,
+    start: turn.start,
+    end: turn.end,
+    status: turn.status,
+    usageStatus: turn.usageStatus,
+    responseCount: responses.length,
+    ...(turn.otherInputTokens !== undefined && { otherInputTokens: turn.otherInputTokens }),
+    ...(turn.otherOutputTokens !== undefined && { otherOutputTokens: turn.otherOutputTokens }),
+    ...(turn.reasoningTokens !== undefined && { reasoningTokens: turn.reasoningTokens }),
+    ...(turn.mixedModels && { mixedModels: true }),
+  };
+  const spans = [parent];
+  for (const [index, response] of responses.entries()) {
+    const model = response.model ? priceModel(providers, turn.driver, response.model) : turn.model;
+    if (turn.model && !model) return [turn];
+    const end = Math.max(turn.start, Math.min(turn.end, response.endedAt));
+    const start = Math.min(end, Math.max(turn.start, response.startedAt ?? end));
+    const span: TraceSpan = {
+      revision: turn.revision,
+      driver: turn.driver,
+      runHash: turn.runHash,
+      conversationId: turn.conversationId,
+      spanId: hashTelemetryId(turn.spanId + ":chat:" + index).slice(0, 16),
+      parentSpanId: turn.spanId,
+      name: "chat",
+      status: response.failed ? "failed" : "completed",
+      start,
+      end,
+      timing: response.startedAt === undefined ? "completion" : "stream",
+      usageStatus: "complete",
+      ...(model && { model }),
+      inputTokens: response.inputTokens,
+      outputTokens: response.outputTokens,
+      ...(response.cachedInputTokens !== undefined && { cachedTokens: response.cachedInputTokens }),
+      ...(response.cacheCreationTokens !== undefined && {
+        cacheCreationTokens: response.cacheCreationTokens,
+      }),
+      ...(response.reasoningTokens !== undefined && { reasoningTokens: response.reasoningTokens }),
+    };
+    if (!validSpan(span)) return [turn];
+    spans.push(span);
+  }
+  return spans;
+}
+const validSpan = Schema.is(TraceSpan);
 export class AgentTraceContext extends Context.Reference<{
-  readonly parent: (runId: string) => string | undefined;
-}>("t3/telemetry/AgentTraceContext", { defaultValue: () => ({ parent: () => undefined }) }) {}
+  readonly request: (
+    runId: string,
+    method: string | undefined,
+    start: number,
+  ) =>
+    | {
+        traceparent: string;
+        finish: (end: number, status: number | undefined) => void;
+      }
+    | undefined;
+}>("t3/telemetry/AgentTraceContext", { defaultValue: () => ({ request: () => undefined }) }) {}
 
 export const layer = Layer.effect(
   AgentTraceContext,
@@ -200,11 +299,24 @@ export const layer = Layer.effect(
     const token = env.PLANA_PROJECT_FILES_TOKEN;
     const endpoint = URL.parse(tracePath, env.PLANA_PROJECT_FILES_URL);
     if (!token || endpoint?.protocol !== "https:" || !tracingAllowed(env, undefined))
-      return { parent: () => undefined };
+      return { request: () => undefined };
     const policy = yield* ManagedPolicy.ManagedPolicy;
     const engine = yield* Orchestrator.OrchestratorV2;
     const registry = yield* ProviderRegistry.ProviderRegistry;
-    const runs = new Map<string, { driver: TraceDriver; revision: string }>();
+    const observers = yield* ResponseObservers;
+    const runs = new Map<
+      string,
+      {
+        driver: TraceDriver;
+        revision: string;
+        conversationId: string;
+        turn?: string;
+        userText?: string;
+        assistantText?: string;
+        capture: boolean;
+        tools: Map<string, TraceSpan["tool"]>;
+      }
+    >();
     const seen = new Set<string>();
     const revisionFor = (driver: TraceDriver) => agentTraceRevisionFor(policy.document, driver);
     const allowed = (run: Pick<TraceSpan, "driver" | "revision">) =>
@@ -229,15 +341,56 @@ export const layer = Layer.effect(
       shutdownTimeout: "3 seconds",
       onDrop: (count) => dropped.updateUnsafe(count, context),
       body: (batch: TraceSpan[]) => {
-        const current = batch.filter(allowed);
+        const current = batch.filter(allowed).map((span) => {
+          if (
+            (!span.userText && !span.assistantText) ||
+            policy.document?.agentTraceMessages === "redacted"
+          )
+            return span;
+          const { userText: _user, assistantText: _assistant, ...metadata } = span;
+          return metadata;
+        });
         return [current.length ? HttpBody.jsonUnsafe(current) : HttpBody.empty, Effect.void];
       },
     }).pipe(Effect.provideService(HttpClient.HttpClient, client));
-    const parent = (runId: string) => {
+    let requestSequence = 0;
+    const request = (runId: string, method: string | undefined, start: number) => {
       const run = runs.get(runId);
       if (!run || !allowed(run) || !tracingAllowed(env, undefined)) return;
-      const { traceId, spanId } = traceFor(run.revision, runId);
-      return "00-" + traceId + "-" + spanId("t3.run", runId) + "-01";
+      const { traceId, spanId, runHash } = traceFor(run.revision, runId);
+      const name = "executor." + method;
+      const tool = isTraceTool(name) ? name : undefined;
+      // Concurrent calls of the same kind cannot be matched by name alone.
+      const matches = tool ? [...run.tools].filter(([, label]) => label === tool) : [];
+      const parentSpanId =
+        matches.length === 1
+          ? spanId("tool.executor", matches[0]![0])
+          : run.turn
+            ? spanId("agent.turn", run.turn)
+            : spanId("t3.run", runId);
+      const id = spanId("executor.request", String(++requestSequence));
+      return {
+        traceparent: "00-" + traceId + "-" + id + "-01",
+        finish: (end: number, status: number | undefined) => {
+          if (!allowed(run) || !tracingAllowed(env, undefined)) return;
+          exporter.push({
+            revision: run.revision,
+            driver: run.driver,
+            conversationId: run.conversationId,
+            runHash,
+            name: "executor.request",
+            spanId: id,
+            parentSpanId,
+            start,
+            end: Math.max(start, end),
+            ...(tool && { tool }),
+            status: status !== undefined && status < 300 ? "completed" : "failed",
+            ...(status === undefined
+              ? { failure: "transport_error" as const }
+              : { httpStatus: status }),
+          });
+        },
+      };
     };
     // Capture the policy once. A policy reload must never move a running chat to another organization.
     yield* forkParked(
@@ -265,19 +418,71 @@ export const layer = Layer.effect(
             if (!revision) return;
             if (runs.size >= 512) {
               const oldest = runs.keys().next();
-              if (!oldest.done) runs.delete(oldest.value);
+              if (!oldest.done) {
+                runs.delete(oldest.value);
+                observers?.delete(oldest.value);
+              }
             }
-            runs.set(run.id, { driver, revision });
+            runs.set(run.id, {
+              driver,
+              revision,
+              conversationId: hashTelemetryId(event.threadId),
+              tools: new Map(),
+              capture: document.agentTraceMessages === "redacted",
+            });
+            observers?.set(run.id, new ModelResponses());
           });
         }
         if (!runs.size) return Effect.void;
         const runId = traceRunId(event);
-        const run = runId && runs.get(runId);
+        if (!runId) return Effect.void;
+        const run = runs.get(runId);
         if (!run || !allowed(run) || (event.driver && traceDriver(event.driver) !== run.driver))
           return Effect.void;
+        if (
+          event.type === "message.updated" &&
+          run.capture &&
+          policy.document?.agentTraceMessages === "redacted"
+        ) {
+          const message = event.payload;
+          if (
+            !message.streaming &&
+            message.text &&
+            !message.workflowScript &&
+            !message.notification &&
+            !message.delegatedCompletion &&
+            !message.senderThreadId &&
+            message.role !== "system" &&
+            (message.role === "assistant" || message.createdBy === "user") &&
+            hashTelemetryId(message.threadId) === run.conversationId
+          ) {
+            const excerpt = scrubFeedbackText(message.text, [token, env.HOME ?? ""], 256).text;
+            if (message.role === "user") run.userText = excerpt;
+            else run.assistantText = excerpt;
+          }
+          return Effect.void;
+        }
+        if (
+          event.type === "provider-turn.updated" &&
+          event.payload.runAttemptId &&
+          !event.payload.completedAt
+        )
+          run.turn = event.payload.id;
+        if (event.type === "turn-item.updated" && tool(event.payload) === "tool.executor") {
+          const item = event.payload;
+          if (item.completedAt) run.tools.delete(item.id);
+          else if (run.tools.size < 64) run.tools.set(item.id, toolDetails(item).tool);
+        }
+        if (!isTraceEvent(event) || !event.payload.completedAt) return Effect.void;
         return Effect.gen(function* () {
           const providers =
             event.type === "provider-turn.updated" ? yield* registry.getProviders : [];
+          if (event.type === "run.updated") {
+            observers?.delete(runId);
+            delete run.userText;
+            delete run.assistantText;
+            run.capture = false;
+          }
           const span = spanFor(event, run.driver, run.revision, providers);
           if (!span || seen.has(span.spanId)) return;
           if (seen.size >= 4096) {
@@ -285,11 +490,35 @@ export const layer = Layer.effect(
             if (!oldest.done) seen.delete(oldest.value);
           }
           seen.add(span.spanId);
-          exporter.push(span);
+          if (event.type === "provider-turn.updated") {
+            const spans = responseSpans(
+              span,
+              observers?.get(runId)?.take(event.payload.id) ?? [],
+              providers,
+            );
+            if (
+              event.payload.runAttemptId &&
+              run.capture &&
+              policy.document?.agentTraceMessages === "redacted"
+            ) {
+              const first = spans.length > 1 ? 1 : 0;
+              if (run.userText) spans[first] = { ...spans[first]!, userText: run.userText };
+              if (run.assistantText)
+                spans[spans.length - 1] = {
+                  ...spans[spans.length - 1]!,
+                  assistantText: run.assistantText,
+                };
+              delete run.userText;
+              delete run.assistantText;
+            }
+            for (const part of spans) exporter.push(part);
+          } else {
+            exporter.push(span);
+          }
         });
       }),
     );
-    return { parent };
+    return { request };
   }),
 ).pipe(
   Layer.provide([

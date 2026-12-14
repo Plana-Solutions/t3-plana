@@ -1258,6 +1258,8 @@ it.effect(
       assert.equal(yield* send(token, span, false), 403);
       assert.equal(yield* send(token, { ...span, revision: "d".repeat(64) }), 403);
       assert.equal(yield* send(token, { ...span, input: "private" }), 400);
+      assert.equal(yield* send(token, { ...span, name: "chat", userText: "private" }), 403);
+      assert.equal(yield* send(token, { ...span, name: "tool.executor", tool: "private" }), 400);
       assert.equal(yield* send(token, { ...span, model: "/private/path" }), 400);
       assert.equal(yield* send(token, { ...span, driver: "pi" }), 403);
       assert.equal(yield* send(token, span), 204);
@@ -1290,6 +1292,57 @@ it.effect(
       const encoded = yield* Effect.promise(() => sent[2]!.text());
       assert.include(encoded, project.projectId + "@42");
       assert.notInclude(encoded, "private instructions");
+      assert.equal(
+        yield* send(token, [
+          {
+            ...span,
+            name: "chat",
+            model: "claude-opus-5-5",
+            usageStatus: "complete",
+            inputTokens: 10,
+            outputTokens: 4,
+            cachedTokens: 3,
+          },
+          { ...span, spanId: "d".repeat(16), name: "tool.executor", tool: "executor.search" },
+          { ...span, spanId: "e".repeat(16), name: "tool.command", status: "failed", exitCode: 1 },
+        ]),
+        204,
+      );
+      const detail = yield* Effect.promise(() => sent[3]!.text());
+      assert.include(detail, "chat claude-opus-5-5");
+      assert.include(detail, "gen_ai.usage.cache_read.input_tokens");
+      assert.include(detail, "executor.search");
+      assert.include(detail, "exit 1");
+      assert.notInclude(detail, "braintrust.input_json");
+      yield* Effect.gen(function* () {
+        const plane = yield* PolicyControlPlane;
+        yield* plane.putOrgPolicy({
+          orgId: "first-private-org",
+          actor: "admin",
+          document: { ...STARTING_ORG_POLICY, agentTraceMessages: "redacted" },
+        });
+      }).pipe(Effect.provide(layer));
+      assert.equal(
+        yield* send(token, {
+          ...span,
+          name: "chat",
+          userText: "[redacted]",
+          assistantText: "[redacted]",
+        }),
+        204,
+      );
+      const messages = yield* Effect.promise(() => sent[4]!.text());
+      assert.include(messages, "braintrust.input_json");
+      assert.include(messages, "braintrust.output_json");
+      assert.equal(
+        yield* send(other, {
+          ...span,
+          revision: second.document.agentTraceRevision,
+          name: "chat",
+          userText: "private",
+        }),
+        403,
+      );
     }),
 );
 

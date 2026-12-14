@@ -19,7 +19,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { spanFor } from "./PlanaTracing.ts";
+import { ModelResponses } from "./ModelResponses.ts";
+import { responseSpans, spanFor } from "./PlanaTracing.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
 import {
@@ -277,6 +278,49 @@ it("links Executor tools to their agent turn without exporting private content o
     runHash: agent?.runHash,
   });
   expect(JSON.stringify([agent, tool])).not.toContain("private");
+  expect(tool).not.toHaveProperty("tool");
+  const calls = new ModelResponses();
+  const response = {
+    id: "private-response",
+    model: "claude-opus-5-5",
+    inputTokens: 5,
+    outputTokens: 1,
+    startedAt: 1100,
+    endedAt: 1200,
+  };
+  calls.observe(payload.id, response);
+  calls.observe(payload.id, { ...response, outputTokens: 2 });
+  calls.observe(payload.id, {
+    ...response,
+    id: "private-second",
+    inputTokens: 3,
+    startedAt: 2600,
+    endedAt: 3500,
+  });
+  const observations = calls.take(payload.id);
+  expect(calls.take(payload.id)).toEqual([]);
+  const spans = responseSpans(agent!, observations, providers);
+  expect(spans).toHaveLength(3);
+  expect(spans[0]).toMatchObject({ name: "agent.turn", responseCount: 2 });
+  expect(spans[0]).not.toHaveProperty("inputTokens");
+  expect(spans[1]).toMatchObject({
+    name: "chat",
+    model: "claude-opus-5-5",
+    parentSpanId: agent?.spanId,
+    inputTokens: 5,
+    outputTokens: 2,
+  });
+  expect(spans[2]).toMatchObject({
+    start: 2600,
+    end: 3500,
+    parentSpanId: agent?.spanId,
+    inputTokens: 3,
+    outputTokens: 1,
+  });
+  expect(spans.every(isTraceSpan)).toBe(true);
+  expect(JSON.stringify(spans)).not.toContain("private");
+  expect(responseSpans(agent!, observations.slice(1), providers)).toEqual([agent]);
+  expect(responseSpans({ ...agent!, cachedTokens: 2 }, observations, providers)).toHaveLength(1);
 });
 
 it("groups runs by thread and prices only attributable turn usage across drivers", () => {

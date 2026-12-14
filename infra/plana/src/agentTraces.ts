@@ -46,7 +46,7 @@ function traceData(
                   ? prompts.get(span.revision)?.[span.driver]
                   : undefined;
               const hasUsage =
-                span.name === "agent.turn" &&
+                (span.name === "agent.turn" || span.name === "chat") &&
                 (span.inputTokens !== undefined || span.outputTokens !== undefined);
               const attributes: Record<string, string | boolean | number> = {
                 "braintrust.span_attributes.type": hasUsage
@@ -62,7 +62,40 @@ function traceData(
                 "plana.status": span.status,
               };
               if (versions) attributes["plana.prompt_versions"] = versions;
-              if (span.name === "agent.turn") {
+              if (span.name.startsWith("tool.")) {
+                attributes["gen_ai.operation.name"] = "execute_tool";
+                attributes["gen_ai.tool.name"] = span.tool ?? span.name;
+              }
+              if (span.tool) attributes["plana.tool"] = span.tool;
+              if (span.exitCode !== undefined) attributes["process.exit.code"] = span.exitCode;
+              if (span.httpStatus !== undefined)
+                attributes["http.response.status_code"] = span.httpStatus;
+              const failure =
+                span.status === "failed"
+                  ? (span.failure ??
+                    (span.exitCode !== undefined
+                      ? "exit " + span.exitCode
+                      : span.httpStatus !== undefined
+                        ? "HTTP " + span.httpStatus
+                        : (span.tool ?? span.name) + " failed"))
+                  : undefined;
+              if (failure) attributes["error.type"] = failure;
+              if (span.name === "agent.turn" || span.name === "chat") {
+                if (span.userText)
+                  attributes["braintrust.input_json"] = JSON.stringify([
+                    { role: "user", content: span.userText },
+                  ]);
+                if (span.assistantText)
+                  attributes["braintrust.output_json"] = JSON.stringify([
+                    { role: "assistant", content: span.assistantText },
+                  ]);
+                if (hasUsage) {
+                  attributes["gen_ai.operation.name"] = "chat";
+                  attributes["plana.usage_scope"] = span.name === "chat" ? "response" : "turn";
+                }
+                if (span.timing) attributes["plana.timing"] = span.timing;
+                if (span.responseCount !== undefined)
+                  attributes["plana.response_count"] = span.responseCount;
                 attributes["plana.usage_status"] = span.usageStatus ?? "unavailable";
                 if (span.mixedModels) attributes["plana.mixed_models"] = true;
                 else if (span.model && span.usageStatus === "complete")
@@ -84,7 +117,12 @@ function traceData(
                   attributes["plana.other_output_tokens"] = span.otherOutputTokens;
               }
               return {
-                name: span.name,
+                name:
+                  span.name === "chat" && span.model
+                    ? "chat " + span.model
+                    : span.name.startsWith("tool.") && span.tool
+                      ? span.tool
+                      : span.name,
                 traceId: agentTraceId(span.revision, span.runHash),
                 spanId: span.spanId,
                 parentSpanId: span.parentSpanId,
@@ -93,6 +131,7 @@ function traceData(
                 attributes: OtlpResource.entriesToAttributes(Object.entries(attributes)),
                 kind: span.name === "t3.run" ? 2 : 3,
                 status: {
+                  ...(failure && { message: failure }),
                   code: span.status === "failed" ? 2 : span.status === "completed" ? 1 : 0,
                 },
                 events: [],
@@ -128,7 +167,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     const batch = yield* HttpIncomingMessage.schemaBodyJson(TraceBatch, {
       onExcessProperty: "error",
     })(request).pipe(
-      Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.kilobytes(40)),
+      Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.kilobytes(256)),
       Effect.orElseSucceed(() => undefined),
     );
     if (!batch) return Response.empty({ status: 400 });
@@ -141,6 +180,12 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     for (const span of batch) {
       const current = agentTraceRevisionFor(policyView.document, span.driver);
       if (!current || span.end < span.start) return denied;
+      if (
+        (span.userText !== undefined || span.assistantText !== undefined) &&
+        (document.agentTraceMessages !== "redacted" ||
+          (span.name !== "agent.turn" && span.name !== "chat"))
+      )
+        return denied;
       // Also accept the current pre-upgrade digest while sandboxes refresh policy.
       if (span.revision === current || span.revision === policyView.digest)
         versions.set(span.revision, policyView.versions);

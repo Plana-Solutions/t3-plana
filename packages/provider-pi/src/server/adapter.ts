@@ -372,6 +372,7 @@ interface ActivePiTurn {
   readonly itemOrdinals: Map<string, number>;
   nextItemOrdinal: number;
   messageOrdinal: number;
+  messageStartedAt?: number;
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
@@ -2382,6 +2383,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (turn !== null && role === "assistant") {
               turn.sawAgentActivity = true;
               turn.messageOrdinal += 1;
+              turn.messageStartedAt = DateTime.toEpochMillis(yield* DateTime.now);
             }
             const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
             if (turn !== null && readSteer !== undefined) {
@@ -2454,6 +2456,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (usage.inputTokens === undefined || usage.outputTokens === undefined) {
               totals.complete = false;
             } else {
+              turn.turnInput.onModelResponse?.(turn.providerTurn.id, {
+                model:
+                  reportedProvider && reportedModelId
+                    ? (turn.reportedModel ?? undefined)
+                    : undefined,
+                startedAt: turn.messageStartedAt,
+                endedAt: DateTime.toEpochMillis(yield* DateTime.now),
+                inputTokens: usage.inputTokens,
+                outputTokens: usage.outputTokens,
+                cachedInputTokens: usage.cachedInputTokens ?? 0,
+                cacheCreationTokens: nonNegativeInteger(raw, "cacheWrite") ?? 0,
+                reasoningTokens: nonNegativeInteger(raw, "reasoning"),
+                failed: recordString(message, "stopReason") === "error",
+              });
+              delete turn.messageStartedAt;
               totals.reported = true;
               totals.inputTokens += usage.inputTokens;
               totals.outputTokens += usage.outputTokens;

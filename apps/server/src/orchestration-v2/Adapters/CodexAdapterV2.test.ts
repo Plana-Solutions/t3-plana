@@ -3398,15 +3398,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ],
       });
       const harness = yield* makeCodexReplayHarness(transcript);
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
+      const responses: ProviderAdapter.ProviderModelResponse[] = [];
+      yield* harness.runtime.startTurn({
+        ...makeCodexTestTurnInput({
           threadId: harness.threadId,
           providerThread: harness.providerThread,
           now: yield* DateTime.now,
           attemptId: RunAttemptId.make("async-question-attempt"),
           text: "Continue while I decide.",
         }),
-      );
+        onModelResponse: (_, response) => responses.push(response),
+      });
       yield* harness.firstTerminal;
       const requests = harness.events.flatMap((event) =>
         event.type === "runtime_request.updated" ? [event.runtimeRequest] : [],
@@ -3463,6 +3465,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           reasoningTokens: 1,
         });
       }
+      assert.lengthOf(responses, 1);
+      assert.include(responses[0], { inputTokens: 10, cachedInputTokens: 2, outputTokens: 5 });
       assert.isEmpty(assistantMessages(harness.events));
     }).pipe(
       Effect.provide(

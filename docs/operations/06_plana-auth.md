@@ -209,7 +209,11 @@ The policy stack reads `BRAINTRUST_PROJECT_ID` and `BRAINTRUST_TRACE_TOKEN` from
 
 Check the next completed hosted run in Traces. New sandboxes use the deployed image. Resuming an older sandbox keeps its installed server, so check the image before diagnosing a missing trace. After an export failure, check a new turn because the exporter drops the failed batch.
 
-The run, provider turns, subagents and tool categories should link without chat text, commands or tool arguments. A provider turn can aggregate several calls. Braintrust estimates costs from reported turn usage for one known model. Missing counts, mixed models, subscriptions and volume or context pricing can make estimates differ from invoices.
+In Braintrust, group by `metadata.conversation_id` and open Timeline. The server records tool categories, public tool names, error classes and exit codes. Executor gateway spans measure the HTTP request through response headers. A gateway span nests under a uniquely matching active tool when possible. An HTTP success can still contain an MCP failure.
+
+Deploy the policy Worker before the sandbox server. The Worker validates the trace schema strictly. When response counts reconcile with the provider's final input, output and cache totals, only the child LLM spans carry usage. Otherwise the turn carries the aggregate. Completion-only events have zero duration because the provider omitted the start time. Braintrust estimates cost for known models. Additional ledger usage, unknown models, subscriptions and provider discounts can differ from invoices.
+
+Message capture defaults to off. Only with explicit approval for the organization, set `agentTraceMessages` to `"redacted"` on its managed policy document to include short user and assistant excerpts in Thread view. The server scrubs known credentials, secret patterns, email addresses and paths before export. Ordinary prose can still identify people or contain sensitive business data. Remove the field to stop capture. Previously ingested excerpts follow project retention. Tool arguments, commands, reasoning and system instructions are excluded.
 
 ### Optional prompt references
 

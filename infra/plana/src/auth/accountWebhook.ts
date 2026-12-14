@@ -18,7 +18,7 @@ export const AccountEvent = Schema.Union([
     data: Schema.Struct({ id: Schema.NonEmptyString }),
   }),
   Schema.Struct({
-    type: Schema.Literal("user.created"),
+    type: Schema.Literals(["user.created", "member.removed"]),
     data: Schema.Struct({ id: Schema.String, orgId: Schema.String }),
   }),
   Schema.Struct({
@@ -63,6 +63,12 @@ export const makeAccountWebhookSender = ({
 }): SendAccountEvent => {
   if (relayUrl === undefined || secret === undefined) {
     return Effect.fn("AccountWebhook.skip")(function* (event) {
+      if (event.type === "member.removed") {
+        return yield* new AccountEventNotDelivered({
+          type: event.type,
+          cause: "Relay webhook is disabled",
+        });
+      }
       yield* Effect.logInfo(
         "Account webhook is off: set PLANA_RELAY_URL and PLANA_ACCOUNT_WEBHOOK_SECRET",
         { type: event.type },
@@ -86,11 +92,14 @@ export const makeAccountWebhookSender = ({
         HttpClientRequest.bodyText(body, "application/json"),
         HttpClient.execute,
         Effect.flatMap(
-          wake
-            ? HttpClientResponse.filterStatus((status) => status === 200 || status === 202)
-            : HttpClientResponse.filterStatusOk,
+          // Older relays acknowledge unknown events with 204, which cannot authorize removal.
+          event.type === "member.removed"
+            ? HttpClientResponse.filterStatus((status) => status === 200)
+            : wake
+              ? HttpClientResponse.filterStatus((status) => status === 200 || status === 202)
+              : HttpClientResponse.filterStatusOk,
         ),
-        Effect.timeout(Duration.seconds(10)),
+        Effect.timeout(Duration.seconds(event.type === "member.removed" ? 40 : 10)),
         // Each 202 follows a bounded wait on the same relay wake. Never replay a guest upload.
         Effect.repeat({ while: (response) => wake && response.status === 202 }),
         Effect.timeout(Duration.seconds(45)),

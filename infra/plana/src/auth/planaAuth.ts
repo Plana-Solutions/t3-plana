@@ -151,6 +151,20 @@ export const make = (settings: PlanaAuthSettings) => {
             }
             if (developer) return { data: { role: withDeveloperRole(newRole, true) } };
           },
+          beforeRemoveMember: async ({ member }) => {
+            const stopped = await Effect.runPromise(
+              settings
+                .sendAccountEvent({
+                  type: "member.removed",
+                  data: { id: member.userId, orgId: member.organizationId },
+                })
+                .pipe(Effect.isSuccess),
+            );
+            if (!stopped)
+              throw new APIError("SERVICE_UNAVAILABLE", {
+                message: "Could not revoke sandbox access. Retry removing the member.",
+              });
+          },
           beforeUpdateOrganization: async ({ organization: changes }) => {
             if (changes.slug !== undefined) {
               throw new APIError("BAD_REQUEST", { message: "The organization slug is fixed." });

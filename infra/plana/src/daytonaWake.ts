@@ -281,6 +281,35 @@ export const makeDaytonaWakeHandlers = ({
       );
     }),
 
+    stopSandbox: Effect.fn("SandboxWakeWorker.stopSandbox")(function* ({
+      userId,
+    }: SandboxAccountRequest) {
+      const environmentId = sandboxEnvironmentIdForUser(userId);
+      yield* runFor(
+        environmentId,
+        "stop_failed",
+        Effect.gen(function* () {
+          let stopping = false;
+          for (let poll = 0; poll < TRANSITIONAL_SETTLE_MAX_POLLS; poll++) {
+            const found = yield* client.find(environmentId);
+            // Search can miss a newly created sandbox for several seconds.
+            if (!found) {
+              if (!stopping && poll === TRANSITIONAL_SETTLE_MAX_POLLS - 1) return;
+              yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
+              continue;
+            }
+            if (isGoneStatus(found.status) || found.status === "stopped") return;
+            if (!stopping && (found.status === "running" || found.status === "paused")) {
+              yield* found.sandbox.stopSandbox();
+              stopping = true;
+            }
+            yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
+          }
+          return yield* new SandboxEnsureRpcError({ environmentId, reason: "stop_failed" });
+        }),
+      );
+    }),
+
     deleteSandbox: Effect.fn("SandboxWakeWorker.deleteSandbox")(function* (
       request: SandboxAccountRequest,
     ) {

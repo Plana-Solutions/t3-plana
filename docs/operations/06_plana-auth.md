@@ -87,7 +87,7 @@ Manage access in Executor Next. Share an additional app with the company's group
 
 Keep the bot's password and browser outside every sandbox. For each sandbox, open **Settings → Tools**, use native OAuth as the owning bot and check the exact connection before consenting. T3 stores and refreshes that grant for the locked URL. Never share a maintainer session, a personal token or an unscoped connection with a customer.
 
-When a member leaves, remove their Plana membership, stop their sandbox and revoke its OAuth grant in Executor. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.
+When a member leaves, remove their Plana membership and revoke their OAuth grant in Executor. Removal first blocks new wakes, stops the sandbox and disconnects its relay link. It keeps the sandbox disk and backups. If the relay or Daytona is unavailable, retry removal once service recovers. Deploy the sandbox wake Worker and relay before enabling removal on the policy Worker. If individual grants cannot be identified, revoke the bot connection and reauthorize the remaining sandboxes. Removing Plana membership alone does not revoke existing Executor credentials.
 
 ## Sharing a company chat
 

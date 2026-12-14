@@ -26,25 +26,19 @@ interface Props {
   readonly environmentId: EnvironmentId;
   readonly app: string;
   readonly header?: boolean | undefined;
-  readonly destination?: {
-    readonly folder: string;
-    readonly title: string;
-    readonly close: () => void;
-  };
 }
 
-function prepareFolder(orgId: string, selection: FileList, folder?: string) {
+function prepareFolder(orgId: string, selection: FileList) {
   const files: { file: File; path: string }[] = [];
   const omitted: string[] = [];
   const encoder = new TextEncoder();
   const paths = new Set<string>();
   for (const file of Array.from(selection)) {
-    const path = (folder ? folder + "/" + file.name : file.webkitRelativePath).normalize("NFC");
+    const path = file.webkitRelativePath.normalize("NFC");
     const parts = path.split("/");
     if (!path || isTemporaryPlanaUpload(path) || parts.some((part) => part.startsWith(".")))
       continue;
     if (
-      (folder && file.name.includes("/")) ||
       file.size > 100_000_000 ||
       parts.includes("") ||
       /[\\\p{Cc}]/u.test(path) ||
@@ -118,7 +112,6 @@ function MemberImport(props: Props & { readonly apiUrl: string }) {
       environmentId={props.environmentId}
       app={props.app}
       header={props.header}
-      {...(props.destination && { destination: props.destination })}
       organizationName={organization.name}
       connection={{ apiUrl: props.apiUrl, orgId: organization.id, getBearerToken: getPlanaToken }}
     />
@@ -132,7 +125,6 @@ function FolderPicker(
   },
 ) {
   const gt = useGT();
-  const destination = props.destination;
   const picker = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const attachPicker = useStableCallback((input: HTMLInputElement | null) => {
@@ -160,7 +152,6 @@ function FolderPicker(
     active.current = null;
     setBusy(false);
     setSelection(null);
-    destination?.close();
   };
   const start = async () => {
     if (active.current || !files.length) return;
@@ -189,23 +180,6 @@ function FolderPicker(
       title: gt`Uploaded ${{ added }} files. Skipped ${{ skipped }} existing files.`,
     });
     setSelection(null);
-    destination?.close();
-  };
-  const choose = (selected: FileList) => {
-    if (busy) return;
-    const batch = prepareFolder(props.connection.orgId, selected, destination?.folder);
-    if (!batch.files.length && !batch.omitted.length) {
-      toastManager.add({
-        type: "error",
-        title: destination
-          ? gt`Choose files`
-          : gt`Choose a folder with visible files up to 100 MB each.`,
-      });
-      return;
-    }
-    setProgress({ added: 0, skipped: 0 });
-    setFailure(null);
-    setSelection(batch);
   };
   const Container = props.header ? Fragment : SidebarMenuItem;
   const trigger = (
@@ -214,48 +188,55 @@ function FolderPicker(
       <T>Upload folder</T>
     </>
   );
-  const input = (
-    <input
-      type="file"
-      hidden
-      multiple
-      ref={attachPicker}
-      {...(destination ? {} : { webkitdirectory: "" })}
-      onChange={(event) => {
-        if (event.currentTarget.files) choose(event.currentTarget.files);
-        event.currentTarget.value = "";
-      }}
-    />
-  );
   return (
-    <>
-      {!destination && (
-        <Container>
-          {input}
-          {props.header ? (
-            <Button size="xs" disabled={busy} onClick={() => picker.current?.click()}>
-              {trigger}
-            </Button>
-          ) : (
-            <SidebarMenuButton size="sm" disabled={busy} onClick={() => picker.current?.click()}>
-              {trigger}
-            </SidebarMenuButton>
-          )}
-        </Container>
+    <Container>
+      <input
+        type="file"
+        hidden
+        multiple
+        ref={attachPicker}
+        {...{ webkitdirectory: "" }}
+        onChange={(event) => {
+          const selected = event.currentTarget.files;
+          if (!selected) return;
+          const folder = prepareFolder(props.connection.orgId, selected);
+          event.currentTarget.value = "";
+          if (!folder.files.length && !folder.omitted.length) {
+            toastManager.add({
+              type: "error",
+              title: gt`Choose a folder with visible files up to 100 MB each.`,
+            });
+            return;
+          }
+          setProgress({ added: 0, skipped: 0 });
+          setFailure(null);
+          setSelection(folder);
+        }}
+      />
+      {props.header ? (
+        <Button size="xs" disabled={busy} onClick={() => picker.current?.click()}>
+          {trigger}
+        </Button>
+      ) : (
+        <SidebarMenuButton size="sm" disabled={busy} onClick={() => picker.current?.click()}>
+          {trigger}
+        </SidebarMenuButton>
       )}
       <Dialog
-        open={!!destination || selection !== null}
+        open={selection !== null}
         onOpenChange={(open) => {
           if (!open) close();
         }}
       >
         <DialogPopup>
           <DialogHeader>
-            <DialogTitle>{destination ? destination.title : <T>Upload folder</T>}</DialogTitle>
+            <DialogTitle>
+              <T>Upload folder</T>
+            </DialogTitle>
           </DialogHeader>
           <DialogPanel>
             <p className="break-all font-medium">
-              {destination?.folder ?? (files[0]?.path ?? selection?.omitted[0])?.split("/")[0]}
+              {(files[0]?.path ?? selection?.omitted[0])?.split("/")[0]}
             </p>
             <p>
               <T>
@@ -263,40 +244,6 @@ function FolderPicker(
                 are skipped.
               </T>
             </p>
-            {destination && (
-              <div
-                className="my-4 flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm"
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = busy ? "none" : "copy";
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (
-                    Array.from(event.dataTransfer.items).some(
-                      (item) => item.webkitGetAsEntry?.()?.isDirectory,
-                    )
-                  ) {
-                    toastManager.add({ type: "error", title: gt`Choose files` });
-                    return;
-                  }
-                  choose(event.dataTransfer.files);
-                }}
-              >
-                {input}
-                <Button variant="outline" disabled={busy} onClick={() => picker.current?.click()}>
-                  <T>Choose files</T>
-                </Button>
-                <T>Drop files to attach</T>
-
-                <ul className="max-h-32 overflow-auto break-all">
-                  {files.map(({ path }) => (
-                    <li key={path}>{path.split("/").pop()}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
             {selection && selection.omitted.length > 0 && (
               <div className="mt-3 text-sm">
                 <p>{gt`Skipped because of size (over 100 MB) or invalid path`}</p>
@@ -330,20 +277,12 @@ function FolderPicker(
             </Button>
             {files.length > 0 && retryable && (
               <Button disabled={busy} onClick={() => void start()}>
-                {failure !== null ? (
-                  gt`Retry`
-                ) : busy ? (
-                  gt`Uploading…`
-                ) : destination ? (
-                  gt`Upload`
-                ) : (
-                  <T>Upload folder</T>
-                )}
+                {failure !== null ? gt`Retry` : busy ? gt`Uploading…` : <T>Upload folder</T>}
               </Button>
             )}
           </DialogFooter>
         </DialogPopup>
       </Dialog>
-    </>
+    </Container>
   );
 }

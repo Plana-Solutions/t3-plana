@@ -573,9 +573,11 @@ const makeProjectFilesClient = Effect.fn(function* (
   resolveUserOrgRole?: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
   {
     uploaded,
+    fileKey,
     resolve,
   }: {
     uploaded?: string[];
+    fileKey?: string;
     resolve?: NonNullable<PolicyHttp.PolicyHttpAuthConfig["projectFiles"]>["resolve"];
   } = {},
 ) {
@@ -591,6 +593,7 @@ const makeProjectFilesClient = Effect.fn(function* (
           resolveUserOrgRole,
           projectFiles: {
             tokenKey: projectFilesTokenKey,
+            executorFor: () => Effect.succeed(fileKey ? { app: "app_acme", fileKey } : undefined),
             upload: (_orgId, key) =>
               Effect.sync(() => {
                 uploaded?.push(key);
@@ -616,16 +619,19 @@ const makeProjectFilesClient = Effect.fn(function* (
     ),
     ({ dispose }) => Effect.promise(dispose),
   );
-  return (path: string, authorization?: string, uploadBytes?: number) =>
+  const context = yield* Effect.context<never>();
+  return (path: string, authorization?: string, uploadBytes?: number, body?: string) =>
     Effect.promise(() =>
       handler(
         new Request(`https://policy.plana.local${path}`, {
-          method: uploadBytes === undefined ? "GET" : "PUT",
+          method: uploadBytes === undefined && !body ? "GET" : "PUT",
+          ...(body ? { body } : {}),
           headers: {
             ...(authorization === undefined ? {} : { authorization }),
             ...(uploadBytes === undefined ? {} : { "content-length": String(uploadBytes) }),
           },
         }),
+        context,
       ),
     );
 });
@@ -666,6 +672,63 @@ it.effect(
       assert.equal((yield* put("removed.pdf", "member")).status, 403);
       assert.deepEqual(uploaded, ["orgs/acme/files/Å/plan.pdf", "orgs/acme/files/employee.pdf"]);
     }),
+);
+
+it.effect("binds an app upload to a signed file, current membership and a short expiry", () =>
+  Effect.gen(function* () {
+    const keys = yield* Effect.promise(() =>
+      crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]),
+    );
+    const fileKey = Buffer.from(
+      yield* Effect.promise(() => crypto.subtle.exportKey("raw", keys.publicKey)),
+    ).toString("base64url");
+    let role: string | null = "member";
+    const uploaded: string[] = [];
+    const request = yield* makeProjectFilesClient(() => Effect.sync(() => role), {
+      uploaded,
+      fileKey,
+    });
+    const intent = (name: string, app = "app_acme", size = 4) =>
+      Effect.gen(function* () {
+        const message = JSON.stringify({
+          app,
+          operation: "upload",
+          folder: "Piloter/Å",
+          name,
+          size,
+          timestamp: yield* Effect.clockWith((c) => c.currentTimeMillis),
+        });
+        const signature = Buffer.from(
+          yield* Effect.promise(() =>
+            crypto.subtle.sign("Ed25519", keys.privateKey, new TextEncoder().encode(message)),
+          ),
+        ).toString("base64url");
+        return JSON.stringify({ message, signature });
+      });
+    const authorize = (body: string, bearer = "member") =>
+      request("/v1/app-authorizations", "Bearer " + bearer, undefined, body);
+    const proof = yield* intent("plan.pdf");
+    assert.equal((yield* authorize(proof, "invalid")).status, 403);
+    assert.equal((yield* authorize(proof.replace("plan.pdf", "other.pdf"))).status, 403);
+    assert.equal((yield* authorize(yield* intent("plan.pdf", "app_other"))).status, 403);
+    assert.equal((yield* authorize(yield* intent("../plan.pdf"))).status, 403);
+    assert.equal((yield* authorize(yield* intent("large", "app_acme", 100_000_001))).status, 403);
+    assert.equal((yield* authorize(yield* intent("plan.tmp"))).status, 400);
+    const response = yield* authorize(proof);
+    assert.equal(response.status, 200);
+    const { grant } = yield* Effect.promise(() => response.json() as Promise<{ grant: string }>);
+    const put = (size = 4, token = grant) => request("/v1/app-uploads", "Bearer " + token, size);
+    assert.equal((yield* put(4, grant + "x")).status, 403);
+    assert.equal((yield* put(5)).status, 400);
+    role = null;
+    assert.equal((yield* put()).status, 403);
+    role = "member";
+    assert.equal((yield* put()).status, 201);
+    yield* TestClock.adjust("61 seconds");
+    assert.equal((yield* put()).status, 403);
+    assert.equal((yield* authorize(proof)).status, 403);
+    assert.deepEqual(uploaded, ["orgs/acme/files/Piloter/Å/plan.pdf"]);
+  }),
 );
 
 it.effect("scopes /v1/project-files credentials to the token's org and project outputs", () =>

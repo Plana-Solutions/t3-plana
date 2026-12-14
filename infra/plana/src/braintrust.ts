@@ -1,3 +1,7 @@
+import * as Braintrust from "@distilled.cloud/braintrust/Credentials";
+import * as PromptApi from "@distilled.cloud/braintrust/prompts";
+import * as Clock from "effect/Clock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
 import type { TraceDriver } from "@t3tools/contracts/sandbox";
 import * as Config from "effect/Config";
@@ -7,13 +11,34 @@ import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Schema from "effect/Schema";
 
+export const PromptPins = Schema.Array(
+  Schema.Struct({
+    id: Schema.String.check(Schema.isUUID()),
+    version: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9]{1,24}$/))),
+    latest: Schema.optionalKey(Schema.Literal(true)),
+    environment: Schema.optionalKey(
+      Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/)),
+    ),
+  }).check(
+    Schema.makeFilter(
+      ({ version, environment, latest }) =>
+        [version, environment, latest].filter((x) => x !== undefined).length === 1 ||
+        "Specify exactly one prompt version, environment or latest",
+    ),
+  ),
+).check(Schema.isMaxLength(16));
+
 const pin = Schema.Struct({
   id: Schema.String.check(Schema.isUUID()),
   version: Schema.String.check(Schema.isPattern(/^[0-9]{1,24}$/)),
 });
-const resolved = Schema.Array(Schema.Struct({ ...pin.fields, text: Schema.NonEmptyString })).check(
-  Schema.isMaxLength(16),
-);
+const resolved = Schema.Array(
+  Schema.Struct({
+    ...pin.fields,
+    latest: Schema.optionalKey(Schema.Literal(true)),
+    text: Schema.NonEmptyString,
+  }),
+).check(Schema.isMaxLength(16));
 export const apiBaseUrl = "https://api-eu.braintrust.dev";
 export const projectId = Config.schema(
   Schema.String.check(Schema.isUUID()),
@@ -33,7 +58,14 @@ export const projectForStage = Effect.fn("Braintrust.projectForStage")(function*
   const prompts = yield* Config.schema(resolvedPrompts, "PLANA_RESOLVED_PROMPTS").pipe(
     Config.withDefault({ claudeAgent: [], codex: [] }),
   );
-  return { stage, projectId: id.value, token, prompts };
+  const live = [...prompts.claudeAgent, ...prompts.codex].some((pin) => pin.latest);
+  return {
+    stage,
+    projectId: id.value,
+    token,
+    prompts,
+    ...(live ? { reader: yield* Config.Redacted("BRAINTRUST_API_KEY") } : {}),
+  };
 });
 export type Project = NonNullable<Effect.Success<ReturnType<typeof projectForStage>>>;
 
@@ -99,3 +131,83 @@ export function applyBraintrustPolicy(
     },
   };
 }
+
+export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* (
+  project: string,
+  pins: typeof PromptPins.Type = [],
+) {
+  const read = yield* PromptApi.getPromptByPromptId;
+  return yield* Effect.forEach(pins, (pin) =>
+    Effect.gen(function* () {
+      const { id, latest, ...selector } = pin;
+      const result = yield* read({ prompt_id: id, ...selector });
+      const block = result.prompt_data?.prompt;
+      const message =
+        block?.type === "chat" && block.messages.length === 1 ? block.messages[0] : undefined;
+      const text =
+        block?.type === "completion"
+          ? block.content
+          : message?.role === "system" || message?.role === "developer"
+            ? message.content
+            : undefined;
+      if (
+        result.project_id !== project ||
+        result.id !== pin.id ||
+        ("version" in pin && result._xact_id !== pin.version) ||
+        typeof text !== "string" ||
+        !text.trim() ||
+        text.length > 16384 ||
+        !/^[0-9]{1,24}$/.test(result._xact_id) ||
+        text.includes("\0") ||
+        text.includes("{{")
+      ) {
+        return yield* Effect.die(
+          "Expected an exact, project-local version with static system text",
+        );
+      }
+      return { id, ...(latest ? { latest } : {}), version: result._xact_id, text };
+    }),
+  );
+});
+
+// Cloudflare isolates can reuse completed values, but cannot share in-flight I/O between requests.
+type Resolved = Prompts["claudeAgent"][number];
+const cache = new Map<string, { pin: Resolved; until: number }>();
+export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (project: Project) {
+  const apiKey = project.reader;
+  if (!apiKey) return project;
+  const now = yield* Clock.currentTimeMillis;
+  const refresh = (pins: readonly Resolved[]) =>
+    Effect.forEach(
+      pins,
+      (pin) =>
+        Effect.gen(function* () {
+          if (!pin.latest) return pin;
+          const key = project.projectId + "/" + pin.id;
+          const cached = cache.get(key);
+          if (cached && cached.until > now) return cached.pin;
+          const [fresh] = yield* resolvePins(project.projectId, [
+            { id: pin.id, latest: true },
+          ]).pipe(
+            Effect.provide([Braintrust.fromApiKey({ apiKey, apiBaseUrl }), FetchHttpClient.layer]),
+            Effect.timeout("2 seconds"),
+            Effect.catchCause(() =>
+              Effect.logWarning("Braintrust prompt refresh failed", { id: pin.id }).pipe(
+                Effect.as([]),
+              ),
+            ),
+          );
+          const previous = cache.get(key)?.pin ?? pin;
+          const current =
+            fresh && BigInt(fresh.version) >= BigInt(previous.version) ? fresh : previous;
+          cache.set(key, { pin: current, until: now + 15000 });
+          return current;
+        }),
+      { concurrency: 4 },
+    );
+  const prompts = yield* Effect.all({
+    claudeAgent: refresh(project.prompts.claudeAgent),
+    codex: refresh(project.prompts.codex),
+  });
+  return { ...project, prompts };
+});

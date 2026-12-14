@@ -19,6 +19,7 @@ describe("RelayPolicyProxy", () => {
           readonly url: string;
           readonly authorization: string | undefined;
           readonly ifNoneMatch: string | undefined;
+          readonly traces: string | undefined;
         }> = [];
         let orgForUser = "org_alpha";
         let resolveCalls = 0;
@@ -27,7 +28,12 @@ describe("RelayPolicyProxy", () => {
           Effect.gen(function* () {
             const auth = request.headers.authorization;
             const ifNoneMatch = request.headers["if-none-match"];
-            seenRequests.push({ url: request.url, authorization: auth, ifNoneMatch });
+            seenRequests.push({
+              url: request.url,
+              authorization: auth,
+              ifNoneMatch,
+              traces: request.headers["x-t3-agent-traces"],
+            });
 
             const bearer = auth?.replace(/^Bearer\s+/u, "") ?? "";
             const verified = yield* verifyPolicyReadToken(SIGNING_KEY, bearer);
@@ -61,7 +67,8 @@ describe("RelayPolicyProxy", () => {
         });
 
         // Initial load returns document + ETag.
-        const first = yield* proxy.getForUser({ userId: "user_1" });
+        const first = yield* proxy.getForUser({ userId: "user_1", agentTraces: true });
+        expect(seenRequests[0]?.traces).toBe("1");
         expect(first).toEqual({
           _tag: "Loaded",
           document: { schemaVersion: 1, organization: "org_alpha" },
@@ -84,6 +91,7 @@ describe("RelayPolicyProxy", () => {
           etag: '"etag-v1"',
         });
         expect(resolveCalls).toBe(2);
+        expect(seenRequests[2]?.traces).toBeUndefined();
         expect(seenRequests[2]?.url).toBe("http://plana-policy/v1/orgs/org_beta/policy");
         // Explicit invalidation forces immediate org re-resolution before TTL expiry.
         orgForUser = "org_gamma";

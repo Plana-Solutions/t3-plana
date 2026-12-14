@@ -2,6 +2,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { PLANA_SHARED_CHATS, type ManagedPolicyDocument } from "@t3tools/contracts";
+import { tracePath } from "@t3tools/contracts/sandbox";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import { isPlainRecord } from "@t3tools/shared/managedPolicySettings";
 import * as Alchemy from "alchemy";
@@ -16,6 +17,8 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import { sharedChats } from "./sharedChats.ts";
+import * as AgentTraces from "./agentTraces.ts";
+import * as Braintrust from "./braintrust.ts";
 import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
 import { makeResendEmailSender, makeLogEmailSender } from "./auth/email.ts";
@@ -331,6 +334,7 @@ export const layer = PolicyApi.make(
         ),
       };
     }
+    const braintrust = yield* Braintrust.projectForStage(stage);
     const filesKey = Option.orElse(sandboxTokenKey, () => filesTokenKey);
     if (Option.isSome(filesKey)) {
       const buckets = new Map<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>();
@@ -422,6 +426,7 @@ export const layer = PolicyApi.make(
       readonly document: ManagedPolicyDocument;
       readonly orgScoped: boolean;
       readonly sandboxUser?: string;
+      readonly agentTraces: boolean;
     }) {
       const runtime =
         input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
@@ -456,7 +461,9 @@ export const layer = PolicyApi.make(
                 : executorConnections,
             });
       const withOverlay = applyPlanaReadOverlay(
-        input.document,
+        braintrust && input.orgScoped && input.agentTraces
+          ? Braintrust.applyBraintrustPolicy(input.document, braintrust, input.orgId).document
+          : input.document,
         executor === undefined ? {} : { executor },
       );
       if (aiGatewayBindings === undefined) {
@@ -572,6 +579,14 @@ export const layer = PolicyApi.make(
           pathname.startsWith(PLANA_SHARED_CHATS + "/"))
       )
         return yield* chats;
+      if (pathname === tracePath && braintrust && Option.isSome(filesKey)) {
+        return yield* AgentTraces.ingest(
+          request,
+          filesKey.value,
+          braintrust,
+          resolveUserOrgRole,
+        ).pipe(Effect.provide(appLayer));
+      }
       return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
         ? yield* guardAuthRateLimit(request, pathname, {
             allow: allowAuthRequest,

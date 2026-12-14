@@ -162,3 +162,17 @@ The policy service creates a new organization's policy from [`packages/shared/sr
 ## Check
 
 Open the invitation in a private window, set a password, and sign in on `dashboard.planasolutions.ai`. **Settings → Organization** lists the members. A member gets `Forbidden` when publishing a policy. `https://dashboard.planasolutions.ai/api/plana-auth/jwks` returns a key set.
+
+## Braintrust tracing
+
+Each deployment environment has one internal Braintrust EU project. Organizations share the project's access and retention settings. Restrict access to maintainers who may see metadata across all organizations. The policy Worker verifies the sandbox signature and current membership, then derives a stage-specific hash for `metadata.organization_id`. Conversation and trace IDs are scoped to that organization. Never give customers project access as a way to filter by organization.
+
+The policy stack reads `BRAINTRUST_PROJECT_ID` and `BRAINTRUST_TRACE_TOKEN` from the stage's `/braintrust` folder in Infisical EU. Give the writer only `update` on that project's logs. Deploy the policy Worker, relay and sandbox server through the normal release process. Hosts with signed project-files identity and the trace capability automatically participate. Preview stages stay off. For a stage-wide shutdown remove the project ID and redeploy policy. For one organization set managed `limits.telemetry` to `false`. The Worker checks current policy on every batch and the server honors local telemetry opt-outs.
+
+Check the next completed hosted run in Traces. New sandboxes use the deployed image. Resuming an older sandbox keeps its installed server, so check the image before diagnosing a missing trace. After an export failure, check a new turn because the exporter drops the failed batch.
+
+The run, provider turns, subagents and tool categories should link without chat text, commands or tool arguments. A provider turn can aggregate several calls. Braintrust estimates costs from reported turn usage for one known model. Missing counts, mixed models, subscriptions and volume or context pricing can make estimates differ from invoices.
+
+### Optional prompt references
+
+Leave `BRAINTRUST_PROMPTS` unset to preserve launch arguments. If configured in `/braintrust`, this JSON object applies across the stage. Its optional `claudeAgent` and `codex` arrays contain existing prompt IDs (`id`) with exactly one of `version` (decimal transaction ID as a string) or `environment`. The deployment reads static text or a single system/developer message from the same project with a separate prompt-only reader (`BRAINTRUST_API_KEY`). Redeploy policy to pick up a promotion. Existing instruction flags take precedence. Prompt text is visible in managed policy and launch arguments. Never put secrets in it. The integration creates and edits no prompts.

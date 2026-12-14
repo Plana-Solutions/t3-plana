@@ -1800,6 +1800,7 @@ export const layerServerApi = HttpApiBuilder.group(
             .getForUser({
               userId: owner.userId,
               ifNoneMatch: headers["if-none-match"],
+              agentTraces: headers["x-t3-agent-traces"] === "1",
             })
             .pipe(
               Effect.catch((error) =>

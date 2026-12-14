@@ -26,6 +26,7 @@ export class RelayPolicyProxy extends Context.Service<
     readonly getForUser: (input: {
       readonly userId: string;
       readonly ifNoneMatch?: string | undefined;
+      readonly agentTraces?: boolean;
     }) => Effect.Effect<RelayHostPolicyResult, RelayPolicyProxyError>;
     readonly invalidate: (userId: string) => Effect.Effect<void>;
     readonly canInspect: (userId: string) => Effect.Effect<boolean>;
@@ -64,11 +65,13 @@ const executePolicyGet = (
   bearer: string,
   failLabel: string,
   ifNoneMatch?: string,
+  agentTraces = false,
 ) => {
   let req = HttpClientRequest.get(url).pipe(
     HttpClientRequest.setHeader("accept", "application/json"),
     HttpClientRequest.bearerToken(bearer),
   );
+  if (agentTraces) req = HttpClientRequest.setHeader(req, "x-t3-agent-traces", "1");
   if (ifNoneMatch?.trim()) req = HttpClientRequest.setHeader(req, "if-none-match", ifNoneMatch);
   return client
     .execute(req)
@@ -93,7 +96,11 @@ export const makeLive = (options: {
   });
 
   return RelayPolicyProxy.of({
-    getForUser: Effect.fn("RelayPolicyProxy.getForUser")(function* ({ userId, ifNoneMatch }) {
+    getForUser: Effect.fn("RelayPolicyProxy.getForUser")(function* ({
+      userId,
+      ifNoneMatch,
+      agentTraces,
+    }) {
       const orgId = yield* cachedOrgId(userId);
       if (orgId === null) return { _tag: "NotFound" };
       const token = yield* signPolicyReadToken(options.policySigningKey, { orgId, userId });
@@ -103,6 +110,7 @@ export const makeLive = (options: {
         token,
         "policy service request failed",
         ifNoneMatch,
+        agentTraces,
       );
       const etag = response.headers.etag ?? undefined;
       if (response.status === 304) return { _tag: "NotModified", ...(etag ? { etag } : {}) };

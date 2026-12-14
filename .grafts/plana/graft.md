@@ -327,7 +327,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   font size half inert in policy edit mode while keeping family editable"),
   `infra/plana/src/auth/planaAuth.test.ts`.
 - **Member removal stops and unlinks the sandbox without deleting its backup.** Failed revocation
-  leaves removal retryable. Only a newer invitation from the same company can unblock wakes.
+  leaves removal retryable. A newer invitation or a live check of a replacement membership in the same company can unblock wakes.
   `infra/plana/src/auth/planaAuth.test.ts`, `infra/plana/src/daytonaWake.test.ts`,
   `infra/relay/src/accounts/AccountDeletion.test.ts`, `infra/relay/src/environments/SandboxWake.test.ts`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a

@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
+import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
 import * as SandboxWake from "./SandboxWake.ts";
 
 type Call<A> = Effect.Effect<A, never, Alchemy.RuntimeContext>;
@@ -36,6 +37,7 @@ export const layer = SandboxWakeObject.make(
   Effect.gen(function* () {
     const state = yield* Cloudflare.DurableObjectState;
     const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
+    const { options } = yield* RelayPolicyProxy.PolicyBinding;
     return Effect.sync(() => {
       const getSelectedOrgId = () =>
         state.storage
@@ -60,6 +62,14 @@ export const layer = SandboxWakeObject.make(
       }
       const client = binding.value;
       const access = SandboxWake.makeSandboxAccess({
+        liveMembership: (userId) =>
+          options
+            ? options.resolveMemberships(userId).pipe(
+                Effect.map((result) => result.membership),
+                Effect.timeout("5 seconds"),
+                Effect.orElseSucceed(() => undefined),
+              )
+            : Effect.undefined,
         read: state.storage.get<SandboxWake.MembershipChange>("membership"),
         write: (change) => state.storage.put("membership", change),
       });
@@ -71,7 +81,10 @@ export const layer = SandboxWakeObject.make(
             .whenActive(client.ensureSandbox({ userId, linked: true }))
             .pipe(Effect.asVoid, Effect.mapError(stepFailed("run"))),
         ensureUnlinked: (userId, orgId, linkGrant) =>
-          access.whenActive(client.ensureSandbox({ userId, orgId, linked: false, linkGrant })),
+          access.whenActive(
+            client.ensureSandbox({ userId, orgId, linked: false, linkGrant }),
+            orgId,
+          ),
         restart: (userId) =>
           access
             .whenActive(client.restartSandbox({ userId }))

@@ -454,12 +454,16 @@ export const layer = PolicyApi.make(
           Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
         );
         const members = yield* Effect.promise(() =>
-          context.adapter.findMany<{ organizationId: string }>({
+          context.adapter.findMany<{ id: string; organizationId: string; createdAt: Date }>({
             model: "member",
             where: [{ field: "userId", value: userId }],
           }),
         );
-        return members.map((member) => member.organizationId);
+        return members.map(({ id, organizationId, createdAt }) => ({
+          id,
+          organizationId,
+          joinedAt: createdAt.getTime(),
+        }));
       },
       Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
       Effect.scoped,

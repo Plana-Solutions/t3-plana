@@ -19,7 +19,11 @@ export const AccountEvent = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literals(["user.created", "member.removed"]),
-    data: Schema.Struct({ id: Schema.String, orgId: Schema.String }),
+    data: Schema.Struct({
+      id: Schema.String,
+      orgId: Schema.String,
+      memberId: Schema.optionalKey(Schema.NonEmptyString),
+    }),
   }),
   Schema.Struct({
     type: Schema.Literal("user.deleted"),

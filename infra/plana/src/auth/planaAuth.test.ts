@@ -517,7 +517,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       const removed = yield* remove();
       assert.deepInclude(accountEvents, {
         type: "member.removed",
-        data: { id: yield* userIdOf("temp@umbrella.test"), orgId },
+        data: { id: yield* userIdOf("temp@umbrella.test"), orgId, memberId: tempMember!.id },
       });
       assert.equal(removed.status, 200);
 

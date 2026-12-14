@@ -137,7 +137,7 @@ export const make = (settings: PlanaAuthSettings) => {
               settings
                 .sendAccountEvent({
                   type: "member.removed",
-                  data: { id: member.userId, orgId: member.organizationId },
+                  data: { id: member.userId, orgId: member.organizationId, memberId: member.id },
                 })
                 .pipe(Effect.isSuccess),
             );

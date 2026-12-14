@@ -40,20 +40,54 @@ export interface MembershipChange {
   readonly orgId: string;
   readonly removed: boolean;
   readonly signedAt: number;
+  readonly memberId?: string | undefined;
 }
 
 // One lock per user's Durable Object orders removal after any in-flight Daytona mutation.
 export const makeSandboxAccess = <R>(storage: {
+  readonly liveMembership: (
+    userId: string,
+  ) => Effect.Effect<
+    { id: string; organizationId: string; joinedAt: number } | undefined,
+    never,
+    R
+  >;
   readonly read: Effect.Effect<MembershipChange | null | undefined, never, R>;
   readonly write: (change: MembershipChange) => Effect.Effect<void, never, R>;
 }) => {
   const exclusive = Semaphore.makeUnsafe(1).withPermits(1);
   return {
-    whenActive: <A>(call: Effect.Effect<A, EnvironmentWakeClient.SandboxEnsureError>) =>
+    whenActive: <A>(
+      call: Effect.Effect<A, EnvironmentWakeClient.SandboxEnsureError>,
+      orgId?: string,
+    ) =>
       exclusive(
         Effect.gen(function* () {
-          if ((yield* storage.read)?.removed) {
-            return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: "org_required" });
+          const previous = yield* storage.read;
+          if (previous?.removed) {
+            // Removal starts before the old membership row disappears. Only a new row may recover
+            // a missed invitation, and only while relinking to the same organization.
+            const live =
+              orgId === previous.orgId ? yield* storage.liveMembership(previous.userId) : undefined;
+            const joined = live && Math.floor(live.joinedAt / 1000);
+            if (
+              !live ||
+              live.organizationId !== previous.orgId ||
+              joined === undefined ||
+              joined < previous.signedAt ||
+              live.id === previous.memberId ||
+              (!previous.memberId && joined === previous.signedAt)
+            ) {
+              return yield* new EnvironmentWakeClient.SandboxEnsureError({
+                reason: "org_required",
+              });
+            }
+            yield* storage.write({
+              ...previous,
+              removed: false,
+              memberId: live.id,
+              signedAt: joined,
+            });
           }
           return yield* call;
         }),

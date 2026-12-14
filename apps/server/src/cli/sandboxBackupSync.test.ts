@@ -158,8 +158,17 @@ describe("sandboxBackupSync", () => {
         expect(NodeFS.existsSync(NodePath.join(stateDir, "..", "escape.txt"))).toBe(false);
         expect(syncState.digests.size).toBe(3);
 
-        // Immediately syncing with no local changes issues zero HTTP requests.
+        // Unfinished uploads and secret writes must not trigger a backup.
         const countBefore = r2.requests.length;
+        NodeFS.writeFileSync(
+          NodePath.join(stateDir, "attachments/doc.bin.12345678-1234-4321-8123-123456789abc.part"),
+          "unfinished",
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(stateDir, "secrets/key.json.12345678-1234-4321-8123-123456789abc.tmp"),
+          "unfinished",
+        );
+
         yield* syncSandboxFiles({
           stateDir,
           credentials: TEST_CREDS,
@@ -182,7 +191,7 @@ describe("sandboxBackupSync", () => {
         NodeFS.mkdirSync(NodePath.join(stateDir, "attachments"), { recursive: true });
         NodeFS.mkdirSync(NodePath.join(stateDir, "secrets"), { recursive: true });
         NodeFS.writeFileSync(NodePath.join(stateDir, "settings.json"), '{"v":1}');
-        NodeFS.writeFileSync(NodePath.join(stateDir, "attachments/doc.bin"), "pdf-bytes");
+        NodeFS.writeFileSync(NodePath.join(stateDir, "attachments/doc.tmp"), "pdf-bytes");
         NodeFS.writeFileSync(NodePath.join(stateDir, "secrets/key.json"), "top-secret");
         NodeFS.writeFileSync(NodePath.join(stateDir, "statev2.sqlite"), "ignored-sqlite");
         NodeFS.writeFileSync(NodePath.join(stateDir, "secrets/partial.tmp.123"), "ignored-tmp");
@@ -196,7 +205,7 @@ describe("sandboxBackupSync", () => {
 
         // First sync reconciles remote inventory and removes stale objects from prior boots.
         expect([...r2.objects.keys()].sort()).toEqual([
-          "env-1/files/attachments/doc.bin",
+          "env-1/files/attachments/doc.tmp",
           "env-1/files/secrets/key.json",
           "env-1/files/settings.json",
         ]);
@@ -221,7 +230,7 @@ describe("sandboxBackupSync", () => {
           '{"v":2}',
         );
         expect(r2.objects.has("env-1/files/secrets/key.json")).toBe(false);
-        expect(r2.objects.has("env-1/files/attachments/doc.bin")).toBe(true);
+        expect(r2.objects.has("env-1/files/attachments/doc.tmp")).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
   );
 });

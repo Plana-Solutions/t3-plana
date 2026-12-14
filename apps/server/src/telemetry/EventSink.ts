@@ -1,4 +1,4 @@
-import type { PlanaAnalyticsContext } from "@t3tools/contracts";
+import type { PlanaAnalyticsContext, PlanaFeedbackInput } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +11,13 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import type { PlanaEvent } from "./PlanaAnalytics.ts";
 
-type CapturedEvent = PlanaEvent & { readonly uuid: string; readonly capturedAt: string };
+type CapturedEvent = (
+  | PlanaEvent
+  | {
+      readonly event: "plana_feedback_submitted";
+      readonly properties: PlanaFeedbackInput & { readonly schema_version: 1 };
+    }
+) & { readonly uuid: string; readonly capturedAt: string };
 
 export class EventSink extends Context.Service<
   EventSink,

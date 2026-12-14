@@ -3,7 +3,6 @@ import * as PromptApi from "@distilled.cloud/braintrust/prompts";
 import * as Clock from "effect/Clock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
-import type { TraceDriver } from "@t3tools/contracts/sandbox";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -69,8 +68,7 @@ export const projectForStage = Effect.fn("Braintrust.projectForStage")(function*
 });
 export type Project = NonNullable<Effect.Success<ReturnType<typeof projectForStage>>>;
 
-export const pinsFor = (prompts: Prompts, driver: TraceDriver) =>
-  driver === "claudeAgent" || driver === "codex" ? prompts[driver] : [];
+export type PromptVersions = { readonly claudeAgent: string; readonly codex: string };
 
 const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
 
@@ -78,6 +76,7 @@ export function applyBraintrustPolicy(
   document: ManagedPolicyDocument,
   project: Project,
   orgId: string,
+  traceHistory = true,
 ) {
   const organizationId = hashTelemetryId(JSON.stringify([project.stage, project.projectId, orgId]));
   const limits = document.limits;
@@ -118,12 +117,18 @@ export function applyBraintrustPolicy(
     pinned = true;
   }
   const versions = (pins: Prompts["codex"]) => pins.map(({ id, version }) => [id, version]);
-  const revision = hashTelemetryId(
+  const digest = hashTelemetryId(
     JSON.stringify([organizationId, versions(prompts.claudeAgent), versions(prompts.codex)]),
   );
+  // Older workspaces drop active spans on any revision change, even when only the format changed.
+  const revision =
+    traceHistory && project.reader ? organizationId.slice(0, 32) + digest.slice(32) : digest;
+  const labels = (pins: Prompts["codex"]) =>
+    pins.map(({ id, version }) => id + "@" + version).join(",");
   return {
     organizationId,
-    prompts,
+    digest,
+    versions: { claudeAgent: labels(prompts.claudeAgent), codex: labels(prompts.codex) },
     document: {
       ...document,
       ...(limits?.telemetry === false ? {} : { agentTraceRevision: revision }),

@@ -43,6 +43,22 @@ function makeInMemoryOrgPolicyStorage() {
 }
 
 describe("OrgPolicyObject SQLite storage", () => {
+  it.effect("keeps issued prompt labels across restarts without replacing earlier revisions", () =>
+    Effect.gen(function* () {
+      const { db, makeHandler } = makeInMemoryOrgPolicyStorage();
+      try {
+        const handler = yield* makeHandler;
+        const first = { claudeAgent: "a@1", codex: "" };
+        yield* handler.rememberPrompts("one", first);
+        yield* handler.rememberPrompts("two", { ...first, claudeAgent: "a@2" });
+        assert.deepEqual(yield* (yield* makeHandler).promptVersions(["one", "unknown"]), [
+          { revision: "one", ...first },
+        ]);
+      } finally {
+        db.close();
+      }
+    }).pipe(Effect.provideService(Alchemy.RuntimeContext, {} as never)),
+  );
   it.effect(
     "persists policy + audit log atomically, enforces If-Match preconditions, and allows concurrent unconditional PUTs",
     () =>

@@ -21,7 +21,10 @@ The organization hash is an event property. Verified provisioning can also suppl
 It travels with the live membership on both 200 and 304 responses. A change invalidates pending
 events. The report ID selects a report and never grants access to the organization. A connection measures workspace authentication,
 including reconnections, and cannot measure failed sign-ins or identify individual guests.
-Anonymous feedback stays local. The install-based rules below apply to standard T3 ingestion.
+The dashboard feedback form sends only the submitted message, category, page kind and app
+version with the live hosted identity. It bypasses the retry queue so the user sees whether
+PostHog accepted the request and a failed draft stays in the form. Never attach a raw URL,
+chat transcript or file contents. Anonymous agent feedback stays local. The install-based rules below apply to standard T3 ingestion.
 
 Page visits follow successful navigation. Opening a page can reuse a cached frame, and automatic
 refreshes can load one without a visit. The client reports the visible page kind and, for cases,

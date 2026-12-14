@@ -35,6 +35,7 @@ export class RelayPolicyProxy extends Context.Service<
       readonly userId: string;
       readonly ifNoneMatch?: string | undefined;
       readonly agentTraces?: boolean;
+      readonly traceHistory?: boolean;
     }) => Effect.Effect<RelayHostPolicyResult, RelayPolicyProxyError>;
     readonly invalidate: (userId: string) => Effect.Effect<void>;
     readonly canInspect: (userId: string) => Effect.Effect<boolean>;
@@ -83,12 +84,15 @@ const executePolicyGet = (
   failLabel: string,
   ifNoneMatch?: string,
   agentTraces = false,
+  traceHistory = false,
 ) => {
   let req = HttpClientRequest.get(url).pipe(
     HttpClientRequest.setHeader("accept", "application/json"),
     HttpClientRequest.bearerToken(bearer),
   );
   if (agentTraces) req = HttpClientRequest.setHeader(req, "x-t3-agent-traces", "1");
+  if (agentTraces && traceHistory)
+    req = HttpClientRequest.setHeader(req, "x-t3-trace-history", "1");
   if (ifNoneMatch?.trim()) req = HttpClientRequest.setHeader(req, "if-none-match", ifNoneMatch);
   return client
     .execute(req)
@@ -118,6 +122,7 @@ export const makeLive = (options: {
       userId,
       ifNoneMatch,
       agentTraces,
+      traceHistory,
     }) {
       const orgId = yield* cachedOrgId(userId);
       if (orgId === null) return { _tag: "NotFound" };
@@ -129,6 +134,7 @@ export const makeLive = (options: {
         "policy service request failed",
         ifNoneMatch,
         agentTraces,
+        traceHistory,
       );
       const etag = response.headers.etag ?? undefined;
       const reportingId = response.headers[PLANA_REPORTING_HEADER];

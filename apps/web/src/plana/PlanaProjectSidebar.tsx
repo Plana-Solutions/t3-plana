@@ -5,9 +5,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { usePlanaAuth } from "../auth/planaAuthClient";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useRightPanelStore } from "../rightPanelStore";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
@@ -21,7 +20,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { Link, useParams, useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -64,6 +63,11 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../components/ui/sidebar";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { useThreadActions } from "../hooks/useThreadActions";
+import { threadEnvironment } from "../state/threads";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { ThreadRenameInput } from "../components/sidebar/SidebarThreadRow";
 import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
@@ -97,14 +101,12 @@ import {
   caseIssueKey,
   decodeProjectCase,
   decodeProjectCases,
-  decodeProjectFiles,
   decodeProperties,
   looseChats,
   openProjectView,
   projectChats,
   ROOT_VIEW,
   type ProjectCase,
-  type ProjectFileRow,
   type PropertyApp,
   type PropertySelection,
 } from "./projectSidebar.logic";
@@ -112,12 +114,12 @@ import {
   appTool,
   showMoreItems,
   createBlankProject,
+  createProperty,
   changeProject,
   type ProjectLifecycleChange,
   caseLinks,
   planaCatalog,
   planaSidebarView,
-  projectPageFile,
 } from "./projectSidebarState";
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
@@ -275,20 +277,78 @@ function PageRow(props: {
   );
 }
 
+type Chat = Pick<ReturnType<typeof looseChats>[number], "id" | "title">;
+
+function useChatActions(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { deleteThread } = useThreadActions();
+  const update = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
+  if (!canOperate) return null;
+  return {
+    async rename(chat: Chat, value: string) {
+      const title = value.trim();
+      if (!title) {
+        toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
+        return;
+      }
+      if (title === chat.title) return;
+      const result = await update({ environmentId, input: { threadId: chat.id, title } });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        toastManager.add({ type: "error", title: gt`Failed to rename thread` });
+      }
+    },
+    async remove(chat: Chat) {
+      const confirmed = await requestConfirmDialog(
+        [
+          gt`Delete thread "${{ title: chat.title }}"?`,
+          gt`This permanently clears conversation history for this thread.`,
+        ].join("\n\n"),
+        { variant: "destructive" },
+      );
+      if (!confirmed) return;
+      const result = await deleteThread(scopeThreadRef(environmentId, chat.id));
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        toastManager.add({ type: "error", title: gt`Failed to delete thread` });
+      }
+    },
+  };
+}
+
 function ChatRow(props: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ReturnType<typeof looseChats>[number]["id"];
-  readonly title: string;
+  readonly chat: Chat;
+  readonly actions: ReturnType<typeof useChatActions>;
   readonly onNavigate: () => void;
 }) {
+  const { chat, actions } = props;
+  const gt = useGT();
+  const [editing, setEditing] = useState<string | null>(null);
+  if (editing !== null && actions) {
+    return (
+      <SidebarMenuItem className="flex h-7 items-center">
+        <ThreadRenameInput
+          title={editing}
+          onTitleChange={setEditing}
+          onCancel={() => setEditing(null)}
+          onCommit={() => {
+            setEditing(null);
+            void actions.rename(chat, editing);
+          }}
+        />
+      </SidebarMenuItem>
+    );
+  }
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem className="flex items-center">
       <SidebarMenuButton
         size="sm"
         render={
           <Link
             to="/$environmentId/$threadId"
-            params={{ environmentId: props.environmentId, threadId: props.threadId }}
+            params={{ environmentId: props.environmentId, threadId: chat.id }}
             activeOptions={{ exact: true, includeSearch: false }}
             activeProps={{ "data-active": true }}
             onClick={props.onNavigate}
@@ -296,8 +356,26 @@ function ChatRow(props: {
         }
       >
         <MessageSquareIcon className="size-4" />
-        <span className="min-w-0 flex-1 truncate">{props.title}</span>
+        <span className="min-w-0 flex-1 truncate">{chat.title}</span>
       </SidebarMenuButton>
+      {actions && (
+        <div className="shrink-0 pointer-fine:opacity-0 group-hover/menu-item:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100">
+          <Menu>
+            <MenuTrigger
+              render={<Button size="icon-xs" variant="ghost" />}
+              aria-label={gt`Thread actions for ${{ title: chat.title }}`}
+            >
+              <EllipsisIcon className="size-4" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={() => setEditing(chat.title)}>{gt`Rename`}</MenuItem>
+              <MenuItem variant="destructive" onClick={() => void actions.remove(chat)}>{gt({
+                context: "verb, delete the thread",
+              })`Delete`}</MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+      )}
     </SidebarMenuItem>
   );
 }
@@ -406,8 +484,6 @@ function useAppItems<A>(
     items: decode(page),
     loading,
     unavailable: !loading && !page,
-    unconfigured:
-      !!page && typeof page === "object" && "configured" in page && page.configured === false,
     more: more
       ? {
           icon: <ChevronDownIcon className="size-4" />,
@@ -673,7 +749,8 @@ function PropertyRow({
   );
 }
 
-function NewProjectDialog(props: {
+function NewItemDialog(props: {
+  readonly kind: "project" | "property";
   readonly target: PlanaSidebarTarget;
   readonly onClose: () => void;
   readonly onCreate: (project: ProjectCase) => void;
@@ -682,20 +759,32 @@ function NewProjectDialog(props: {
   const formId = useId();
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const property = props.kind === "property";
+  const label = property ? gt`Property name or designation` : gt`Project name`;
   const { environmentId, app } = props.target;
   const submit = async () => {
     if (saving || !name.trim()) return;
     setSaving(true);
-    setFailed(false);
-    const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
-    if (!project) {
-      setSaving(false);
-      setFailed(true);
-      return;
+    setError(null);
+    if (property) {
+      const result = await createProperty(appAtomRegistry, environmentId, app, name.trim());
+      if (result === "created") return props.onClose();
+      setError(
+        result === "duplicate"
+          ? gt`A property with this name already exists.`
+          : gt`Could not create property.`,
+      );
+    } else {
+      const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
+      if (project) {
+        props.onClose();
+        props.onCreate(project);
+        return;
+      }
+      setError(gt`Could not create project.`);
     }
-    props.onClose();
-    props.onCreate(project);
+    setSaving(false);
   };
   return (
     <Dialog
@@ -706,9 +795,7 @@ function NewProjectDialog(props: {
     >
       <DialogPopup showCloseButton={!saving}>
         <DialogHeader>
-          <DialogTitle>
-            <T>New project</T>
-          </DialogTitle>
+          <DialogTitle>{property ? gt`New property` : gt`New project`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <form
@@ -719,19 +806,20 @@ function NewProjectDialog(props: {
             }}
           >
             <Input
-              aria-label={gt`Project name`}
-              placeholder={gt`Project name`}
+              aria-label={label}
+              placeholder={label}
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                setName(event.target.value);
+                setError(null);
+              }}
               disabled={saving}
               required
             />
           </form>
-          {failed ? (
+          {error ? (
             <Alert variant="error">
-              <AlertDescription>
-                <T>Could not create project.</T>
-              </AlertDescription>
+              <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
         </DialogPanel>
@@ -803,6 +891,7 @@ function LooseChats(props: {
   const [requested, setRequested] = useState<number | null>(null);
   const chatLimit = requested ?? LOOSE_CHAT_LIMIT;
   const shells = useQuietThreadShells();
+  const chatActions = useChatActions(environmentId);
   const chats = looseChats(shells, environmentId, appId);
   const shelf = useOlderSettledShelf({
     scopes: [{ environmentId, projectIds: null }],
@@ -824,8 +913,8 @@ function LooseChats(props: {
           <ChatRow
             key={chat.id}
             environmentId={environmentId}
-            threadId={chat.id}
-            title={chat.title}
+            chat={chat}
+            actions={chatActions}
             onNavigate={props.onNavigate}
           />
         ))}
@@ -872,7 +961,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const { target } = props;
   const { environmentId, app } = target;
   const gt = useGT();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<"project" | "property" | null>(null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
@@ -881,9 +970,10 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   return (
     <>
       {creating ? (
-        <NewProjectDialog
+        <NewItemDialog
+          kind={creating}
           target={target}
-          onClose={() => setCreating(false)}
+          onClose={() => setCreating(null)}
           onCreate={openProject}
         />
       ) : null}
@@ -895,7 +985,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
               size="icon-xs"
               variant="ghost"
               disabled={!canOperate}
-              onClick={() => setCreating(true)}
+              onClick={() => setCreating("project")}
             >
               <PlusIcon className="size-3.5" />
             </Button>
@@ -931,7 +1021,20 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>
-        <SectionLabel>
+        <SectionLabel
+          action={
+            <Button
+              aria-label={gt`New property`}
+              title={gt`New property`}
+              size="icon-xs"
+              variant="ghost"
+              disabled={!canOperate}
+              onClick={() => setCreating("property")}
+            >
+              <PlusIcon className="size-3.5" />
+            </Button>
+          }
+        >
           <T>Properties</T>
         </SectionLabel>
         {properties.loading && properties.items.length === 0 ? <LoadingRows /> : null}
@@ -1081,6 +1184,7 @@ function ProjectView(props: {
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
+  const chatActions = useChatActions(environmentId);
   const chats =
     key === null
       ? []
@@ -1096,12 +1200,6 @@ function ProjectView(props: {
             hidingAnywhere,
           ),
         });
-  const files = useAppItems(
-    target,
-    app.filesTool ?? `${app.id}.files.list`,
-    { desk: props.desk, caseKey: props.caseKey },
-    decodeProjectFiles,
-  );
   const properties = project?.properties ?? [];
   const linkProperty =
     project?.supportsPropertyLinks && !project.deletedAt && canOperate ? (
@@ -1112,42 +1210,6 @@ function ProjectView(props: {
         compact={properties.length > 0}
       />
     ) : null;
-
-  const route = useThreadRouteTarget();
-  const params = useParams({ strict: false });
-  const setPageFile = useAtomSet(projectPageFile);
-  const openFile = (file: ProjectFileRow) => {
-    const target = {
-      appId: app.id,
-      desk: props.desk,
-      caseKey: props.caseKey,
-      key: file.key,
-      name: file.name,
-    };
-    const draft =
-      route?.kind === "draft"
-        ? useComposerDraftStore.getState().getDraftSession(route.draftId)
-        : null;
-    const thread =
-      route?.kind === "server"
-        ? route.threadRef
-        : draft
-          ? scopeThreadRef(draft.environmentId, draft.threadId)
-          : null;
-    if (thread?.environmentId === environmentId) {
-      useRightPanelStore.getState().openProjectFile(thread, target);
-    } else {
-      setPageFile({ ...target, environmentId });
-      if (!params.pageTool || params.environmentId !== environmentId) {
-        void router.navigate({
-          to: "/$environmentId/pages/$pageTool",
-          params: { environmentId, pageTool: app.showCaseTool },
-          search: { args: { desk: props.desk, key: props.caseKey } },
-        });
-      }
-    }
-    props.onNavigate();
-  };
 
   const startChat = async () => {
     if (!project || !key || !target.deskProjects || deskProject === null) return;
@@ -1253,8 +1315,8 @@ function ProjectView(props: {
             <ChatRow
               key={chat.id}
               environmentId={environmentId}
-              threadId={chat.id}
-              title={chat.title}
+              chat={chat}
+              actions={chatActions}
               onNavigate={props.onNavigate}
             />
           ))}
@@ -1302,54 +1364,6 @@ function ProjectView(props: {
               <T>No linked properties.</T>
             </EmptyRow>
           ) : null}
-        </SidebarMenu>
-      </SidebarGroup>
-      <SidebarGroup>
-        <SectionLabel>
-          <T>Files</T>
-        </SectionLabel>
-        <SidebarMenu>
-          {files.loading ? (
-            <EmptyRow>
-              <T>Loading…</T>
-            </EmptyRow>
-          ) : files.unavailable ? (
-            <EmptyRow>
-              <T>Could not load files.</T>
-            </EmptyRow>
-          ) : files.unconfigured ? (
-            <EmptyRow>
-              <T>File storage is not connected.</T>
-            </EmptyRow>
-          ) : files.items.length === 0 ? (
-            <EmptyRow>
-              <T>No files yet.</T>
-            </EmptyRow>
-          ) : null}
-          {files.items.map((file) => (
-            <SidebarMenuItem key={file.key}>
-              <SidebarMenuButton
-                size="sm"
-                title={file.name}
-                disabled={!canOperate}
-                onClick={() => openFile(file)}
-              >
-                <FileIcon className="size-4" />
-                <span className="min-w-0 flex-1 truncate">
-                  <span className="sr-only">
-                    {file.name.slice(0, file.name.lastIndexOf("/") + 1)}
-                  </span>
-                  {file.name.slice(file.name.lastIndexOf("/") + 1)}
-                </span>
-                <span className="shrink-0 text-muted-foreground text-xs">
-                  {file.source === "outputs"
-                    ? gt({ context: "file tag: made by the agent" })`Agent`
-                    : gt({ context: "file tag: uploaded by the customer" })`Upload`}
-                </span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
-          {files.more && <ActionRow {...files.more} />}
         </SidebarMenu>
       </SidebarGroup>
       <ProjectApps

@@ -421,12 +421,15 @@ export const layer = PolicyApi.make(
       Layer.provide(OrgPolicyObject.layerPolicyStorage(orgPolicyObjects, runtimeContext)),
     );
 
+    // Remember successful writes only. A cold isolate can safely replay the insert.
+    const issuedRevisions = new Set<string>();
     const overlayReadPolicy = Effect.fn("PolicyWorker.overlayReadPolicy")(function* (input: {
       readonly orgId: string;
       readonly document: ManagedPolicyDocument;
       readonly orgScoped: boolean;
       readonly sandboxUser?: string;
       readonly agentTraces: boolean;
+      readonly traceHistory: boolean;
     }) {
       const runtime =
         input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
@@ -460,14 +463,34 @@ export const layer = PolicyApi.make(
                 ? { [input.orgId]: runtime.executor.connection }
                 : executorConnections,
             });
+      let document = input.document;
+      if (braintrust && input.orgScoped && input.agentTraces) {
+        const view = Braintrust.applyBraintrustPolicy(
+          document,
+          yield* Braintrust.refreshProject(braintrust),
+          input.orgId,
+          input.traceHistory,
+        );
+        document = view.document;
+        const revision = document.agentTraceRevision;
+        if (
+          input.traceHistory &&
+          braintrust.reader &&
+          revision &&
+          document.limits?.telemetry !== false &&
+          !issuedRevisions.has(revision)
+        ) {
+          yield* orgPolicyObjects
+            .jurisdiction("eu")
+            .getByName(input.orgId)
+            .rememberPrompts(revision, view.versions)
+            .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+          if (issuedRevisions.size >= 256) issuedRevisions.clear();
+          issuedRevisions.add(revision);
+        }
+      }
       const withOverlay = applyPlanaReadOverlay(
-        braintrust && input.orgScoped && input.agentTraces
-          ? Braintrust.applyBraintrustPolicy(
-              input.document,
-              yield* Braintrust.refreshProject(braintrust),
-              input.orgId,
-            ).document
-          : input.document,
+        document,
         executor === undefined ? {} : { executor },
       );
       const reporting = runtime?.reportingId ? { reportingId: runtime.reportingId } : {};
@@ -597,6 +620,12 @@ export const layer = PolicyApi.make(
           filesKey.value,
           braintrust,
           resolveUserOrgRole,
+          (orgId, revisions) =>
+            orgPolicyObjects
+              .jurisdiction("eu")
+              .getByName(orgId)
+              .promptVersions(revisions)
+              .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
         ).pipe(Effect.provide(appLayer));
       }
       return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)

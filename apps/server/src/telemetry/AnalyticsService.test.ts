@@ -443,11 +443,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         );
         assert.isTrue(yield* PlanaAnalytics.pageVisited(analytics, { _tag: "case", ...project }));
         yield* analytics.flush;
+        const feedback = {
+          category: "idea",
+          message: "Tack!",
+          page: "app",
+          version: "1.0",
+        } as const;
+        const submit = analytics.submitFeedback!;
+        assert.isTrue(yield* submit(feedback));
+        expect(sent[2]?.body).toMatchObject({
+          api_key: projectToken,
+          batch: [{ event: "plana_feedback_submitted", properties: feedback }],
+        });
         denied = true;
         yield* policy.reload;
+        assert.isFalse(yield* submit(feedback));
         assert.isFalse(yield* analytics.record("client.turn.requested"));
       }).pipe(Effect.provide(runtime));
-      assert.equal(sent.length, 2);
+      assert.equal(sent.length, 3);
       assert.equal(sent[1]?.url, "https://eu.i.posthog.com/batch/");
       const body = yield* decodePlanaBatch(sent[1]?.body);
       const projectId = body.batch[2]?.properties.project_id;

@@ -113,7 +113,13 @@ function collectLocalFiles(stateDir: string) {
       throw error;
     }
     for (const entry of entries) {
-      if (entry.name.endsWith(".tmp") || entry.name.includes(".tmp.")) continue;
+      // Uploads reserve .part for staging, but .tmp is a valid attachment extension.
+      if (
+        /\.tmp\.\d+$/.test(entry.name) ||
+        (prefix.startsWith("secrets") && entry.name.endsWith(".tmp")) ||
+        entry.name.endsWith(".part")
+      )
+        continue;
       const fullPath = NodePath.join(dir, entry.name);
       const relPath = `${prefix}/${entry.name}`;
       if (entry.isDirectory()) walk(fullPath, relPath);

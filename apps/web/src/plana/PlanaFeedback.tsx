@@ -1,0 +1,176 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useRouterState } from "@tanstack/react-router";
+import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationOperateScope,
+  WS_METHODS,
+  type EnvironmentId,
+  type PlanaFeedbackInput,
+} from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { CheckIcon, MessageSquareTextIcon, XIcon } from "lucide-react";
+import { useState } from "react";
+
+import { APP_VERSION } from "../branding";
+import { Button } from "../components/ui/button";
+import {
+  Popover,
+  PopoverClose,
+  PopoverPopup,
+  PopoverTitle,
+  PopoverTrigger,
+} from "../components/ui/popover";
+import { Textarea } from "../components/ui/textarea";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useServerConfigs } from "../state/entities";
+import { globalEnvironmentIdAtom } from "../state/server";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  useEnvironmentSessionId,
+} from "../state/session";
+
+const submitFeedback = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-command:plana:submit-feedback",
+  tag: WS_METHODS.planaSubmitFeedback,
+});
+
+export function PlanaFeedback() {
+  const environmentId = useAtomValue(globalEnvironmentIdAtom);
+  const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const sessionId = useEnvironmentSessionId(environmentId);
+  return environmentId && !denied ? (
+    <FeedbackForm key={JSON.stringify([environmentId, sessionId])} environmentId={environmentId} />
+  ) : null;
+}
+
+function FeedbackForm({ environmentId }: { environmentId: EnvironmentId }) {
+  const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const supported =
+    useServerConfigs().get(environmentId)?.environment.capabilities.planaSubmitFeedback;
+  const gt = useGT();
+  const page = useRouterState({
+    select: ({ matches }) => {
+      const route = matches.at(-1)?.routeId ?? "";
+      if (route.includes("/pages/")) return "app" as const;
+      if (route.includes("/settings")) return "settings" as const;
+      if (route.includes("$threadId") || route.includes("$draftId") || route.endsWith("/new"))
+        return "chat" as const;
+      return "dashboard" as const;
+    },
+  });
+  const [category, setCategory] = useState<PlanaFeedbackInput["category"]>("other");
+  const [message, setMessage] = useState("");
+  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "failed">("idle");
+  // Hide the form during a failed session refresh without discarding the draft.
+  if (!allowed || !supported) return null;
+  const sending = status === "sending";
+  async function send() {
+    if (!message.trim() || sending) return;
+    setStatus("sending");
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      submitFeedback,
+      {
+        environmentId,
+        input: { category, message: message.trim(), page, version: APP_VERSION },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag !== "Success" || !result.value) {
+      setStatus("failed");
+      return;
+    }
+    setMessage("");
+    setCategory("other");
+    setStatus("sent");
+  }
+  return (
+    <div className="fixed right-4 bottom-20 z-40 lg:bottom-4">
+      <Popover
+        onOpenChange={(open) => {
+          if (!open && status === "sent") setStatus("idle");
+        }}
+      >
+        <PopoverTrigger
+          render={<Button size="sm-pill" variant="outline" aria-label={gt`Give feedback`} />}
+        >
+          <MessageSquareTextIcon />
+          <span className="hidden lg:inline">{gt`Give feedback`}</span>
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="end" sideOffset={10} width="md">
+          <div className="flex items-center justify-between">
+            <PopoverTitle>{gt`Give feedback`}</PopoverTitle>
+            <PopoverClose
+              render={<Button variant="ghost" size="icon-sm-pill" aria-label={gt`Close`} />}
+            >
+              <XIcon />
+            </PopoverClose>
+          </div>
+          {status === "sent" ? (
+            <div className="mt-3 grid gap-3">
+              <p role="status" className="flex items-center gap-2 text-sm">
+                <CheckIcon className="size-4" />
+                {gt`Thanks for your feedback!`}
+              </p>
+              <Button
+                variant="outline"
+                onClick={() => setStatus("idle")}
+              >{gt`Send more feedback`}</Button>
+            </div>
+          ) : (
+            <form
+              className="mt-3 grid gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void send();
+              }}
+            >
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    ["problem", gt`Problem`],
+                    ["idea", gt`Suggestion`],
+                    ["other", gt`Other`],
+                  ] as const
+                ).map(([id, label]) => (
+                  <Button
+                    key={id}
+                    type="button"
+                    disabled={sending}
+                    size="sm-pill"
+                    variant={category === id ? "default" : "outline"}
+                    aria-pressed={category === id}
+                    onClick={() => setCategory(id)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+              <Textarea
+                rows={4}
+                maxLength={2000}
+                disabled={sending}
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                aria-label={gt`Your feedback`}
+                placeholder={gt`What would you like to tell us?`}
+              />
+              <p className="text-xs text-muted-foreground">{gt`Sent to the Plana team. Leave out sensitive information.`}</p>
+              {status === "failed" && (
+                <p
+                  role="alert"
+                  className="text-sm text-destructive"
+                >{gt`Could not send your feedback. Please try again.`}</p>
+              )}
+              <Button type="submit" disabled={!message.trim() || sending}>
+                {sending ? gt`Sending…` : gt`Send feedback`}
+              </Button>
+            </form>
+          )}
+        </PopoverPopup>
+      </Popover>
+    </div>
+  );
+}

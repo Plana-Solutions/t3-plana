@@ -2,6 +2,7 @@ import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import { assert, it } from "@effect/vitest";
 import {
   agentTraceRevisionFor,
+  allowsTraceRevision,
   EnvironmentId,
   ProviderDriverKind,
   type AuditLogEntry,
@@ -1205,18 +1206,46 @@ it.effect(
       };
       const { layer } = makeTestLayer();
       const sent: Request[] = [];
+      const live = { ...project, reader: Redacted.make("reader") };
+      const legacy = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org", false);
+      assert.equal(legacy.document.agentTraceRevision, first.document.agentTraceRevision);
+      const prior = applyBraintrustPolicy(
+        STARTING_ORG_POLICY,
+        {
+          ...live,
+          prompts: {
+            claudeAgent: [
+              { id: project.projectId, version: "42", text: "private instructions", latest: true },
+            ],
+            codex: [],
+          },
+        },
+        "first-private-org",
+      );
+      const revision = prior.document.agentTraceRevision!;
+      const current = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org").document
+        .agentTraceRevision;
+      assert.isTrue(allowsTraceRevision(current, revision));
+      assert.isFalse(allowsTraceRevision(undefined, revision));
+      assert.isFalse(allowsTraceRevision(second.document.agentTraceRevision, revision));
       const send = (bearer: string, body: object, member = true) =>
         AgentTraces.ingest(
           HttpServerRequest.fromWeb(
             new Request("https://policy.example/v1/internal/agent-traces", {
               method: "POST",
               headers: { authorization: "Bearer " + bearer },
-              body: JSON.stringify([body]),
+              body: JSON.stringify(Array.isArray(body) ? body : [body]),
             }),
           ),
           key,
-          project,
+          live,
           () => Effect.succeed(member ? "member" : null),
+          (orgId, revisions) =>
+            Effect.succeed(
+              orgId === "first-private-org" && revisions.includes(revision)
+                ? [{ revision, ...prior.versions }]
+                : [],
+            ),
         ).pipe(
           Effect.provide(layer),
           Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
@@ -1249,6 +1278,18 @@ it.effect(
         assert.include(body, hashTelemetryId(view.organizationId + ":" + span.conversationId));
         assert.notInclude(body, "private-org");
       }
+      const previous = { ...span, revision };
+      assert.equal(yield* send(other, previous), 403);
+      assert.equal(yield* send(token, previous, false), 403);
+      assert.equal(yield* send(token, { ...previous, driver: "pi" }), 403);
+      assert.equal(
+        yield* send(token, { ...span, revision: revision.slice(0, 32) + "0".repeat(32) }),
+        403,
+      );
+      assert.equal(yield* send(token, [previous, { ...span, revision: current }]), 204);
+      const encoded = yield* Effect.promise(() => sent[2]!.text());
+      assert.include(encoded, project.projectId + "@42");
+      assert.notInclude(encoded, "private instructions");
     }),
 );
 

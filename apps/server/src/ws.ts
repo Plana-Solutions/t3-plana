@@ -3489,12 +3489,9 @@ export const layerWsRpc = (
             .pipe(
               Effect.tap((catalog) => (catalog._tag === "ready" ? workspaceReady : Effect.void)),
             ),
-        [WS_METHODS.mcpAppsOpenPage]: (input) => {
-          const binding = analytics.planaBinding ?? null;
-          return mcpAppPages
-            .open(input)
-            .pipe(Effect.tap((page) => PlanaAnalytics.pageOpened(analytics, input, page, binding)));
-        },
+        [WS_METHODS.mcpAppsOpenPage]: (input) => mcpAppPages.open(input),
+        [WS_METHODS.mcpAppsPageVisited]: (visit) =>
+          PlanaAnalytics.pageVisited(analytics, visit).pipe(Effect.asVoid),
         [WS_METHODS.mcpAppsPagesChanged]: () => mcpAppPages.subscribeChanges,
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),

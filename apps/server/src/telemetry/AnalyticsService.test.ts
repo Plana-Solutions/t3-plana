@@ -441,15 +441,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
             outcome: { active_minutes: 42, tenant_notified_on: "2026-03-01", notes: "private" },
           }),
         );
-        const open = (refresh: boolean) =>
-          PlanaAnalytics.pageOpened(
-            analytics,
-            { pageTool: "other.show_case", arguments: { project }, refresh },
-            { document: {}, toolCall: { arguments: { project }, result: { content: [] } } },
-            analytics.planaBinding ?? null,
-          );
-        assert.isFalse(yield* open(true));
-        assert.isTrue(yield* open(false));
+        assert.isTrue(yield* PlanaAnalytics.pageVisited(analytics, { _tag: "case", ...project }));
         yield* analytics.flush;
         denied = true;
         yield* policy.reload;

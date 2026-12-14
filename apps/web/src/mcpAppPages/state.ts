@@ -31,7 +31,6 @@ interface McpAppPageOpenDescriptor {
   readonly rowId: string | null;
   readonly arguments: Readonly<Record<string, unknown>>;
   readonly refreshGeneration: number;
-  readonly refresh?: boolean;
 }
 
 export type McpAppPageOpenOutcome =
@@ -98,6 +97,10 @@ export function createMcpAppPagesAtoms<R, E>(
   const openPage = createEnvironmentRpcCommand(runtime, {
     label: "environment-command:mcp-apps:open-page",
     tag: WS_METHODS.mcpAppsOpenPage,
+  });
+  const pageVisited = createEnvironmentRpcCommand(runtime, {
+    label: "environment-command:mcp-apps:page-visited",
+    tag: WS_METHODS.mcpAppsPageVisited,
   });
   const framePool = Atom.make<ReadonlyArray<PooledPageFrame>>([]).pipe(
     Atom.keepAlive,
@@ -200,7 +203,6 @@ export function createMcpAppPagesAtoms<R, E>(
           input: {
             pageTool: descriptor.pageTool,
             arguments: descriptor.arguments,
-            ...(descriptor.refresh && { refresh: true }),
             ...(pooled || descriptor.refreshGeneration === 0 ? { reuseCatalog: true } : {}),
           },
         });
@@ -280,6 +282,7 @@ export function createMcpAppPagesAtoms<R, E>(
     pagesChangedListener,
     applyPagesChanged,
     openedPage,
+    pageVisited,
     idleOpenResultAtom,
     reopen,
   };

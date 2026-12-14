@@ -23,6 +23,10 @@ events. The report ID selects a report and never grants access to the organizati
 including reconnections, and cannot measure failed sign-ins or identify individual guests.
 Anonymous feedback stays local. The install-based rules below apply to standard T3 ingestion.
 
+Page visits follow successful navigation. Opening a page can reuse a cached frame, and automatic
+refreshes can load one without a visit. The client reports the visible page kind and, for cases,
+only the project reference. The server applies the same consent and pseudonymization as for writes.
+
 Hosted rows carry `schema_version`. Bump it when a field changes meaning. Join submissions to
 settled runs by `question_id` and count each `run_id` once. Steering can add messages to an
 existing run. Only the starting question owns its cost. Projects use the organization, Executor

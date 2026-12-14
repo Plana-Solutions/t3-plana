@@ -1,7 +1,14 @@
 import { EnvironmentId, type McpAppPagesApp, type McpAppPagesState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { frameKey, keepAliveKeys, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
+import {
+  createPageVisitTracker,
+  frameKey,
+  keepAliveKeys,
+  nextFramePool,
+  poolKey,
+  type PooledPageFrame,
+} from "./framePool";
 import { formatAppHeading, formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 
@@ -264,4 +271,33 @@ describe("app page labels", () => {
     expect(formatAppHeading("mcp-apps-inbox")).toBe("Inbox");
     expect(formatAppHeading("property-notes")).toBe("Property notes");
   });
+});
+
+it("counts visits to cached records once per navigation, independently of refreshes", () => {
+  const visit = createPageVisitTracker();
+  const project = { app: "projects", desk: "general", key: "7" };
+  const page = {
+    environmentId: ALPHA,
+    pageTool: "other.show_case",
+    rowId: null,
+    args: { project },
+  };
+  const call = {
+    arguments: { project: { ...project, notes: "private" } },
+    result: { content: [] },
+  };
+  expect(visit(page)).toBeUndefined();
+  expect(visit(page, { ...call, result: { content: [], isError: true } })).toBeUndefined();
+  expect(visit(page, call)).toEqual({ _tag: "case", ...project });
+  expect(visit({ ...page }, { ...call })).toBeUndefined();
+  expect(visit({ ...page, pageTool: "other.show_files" }, call)).toEqual({ _tag: "files" });
+  expect(visit(page, call)).toEqual({ _tag: "case", ...project });
+  expect(visit(page, { ...call })).toBeUndefined();
+  const next = { desk: "general", key: "8" };
+  expect(visit({ ...page, args: next }, { ...call, arguments: next })).toEqual({
+    _tag: "case",
+    app: "other",
+    ...next,
+  });
+  expect(createPageVisitTracker()(page, call)).toEqual({ _tag: "case", ...project });
 });

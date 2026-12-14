@@ -4,8 +4,7 @@ import {
   parseExecutorDeskScope,
   type McpAppCallToolInput,
   type McpAppCallToolResult,
-  type McpAppOpenPageInput,
-  type McpAppPageOpened,
+  type McpAppPageVisit,
   type PlanaAnalyticsContext,
   type ThreadIssueKey,
   type TurnTokenUsage,
@@ -37,9 +36,7 @@ const isInteraction = Schema.is(Interaction);
 
 const Case = Schema.Struct({ desk: Schema.NonEmptyString, key: Schema.NonEmptyString });
 const isCase = Schema.is(Case);
-const Project = Schema.Struct({ ...Case.fields, app: Schema.NonEmptyString });
-const isProject = Schema.is(Project);
-type Project = typeof Project.Type;
+type Project = typeof Case.Type & { readonly app: string };
 
 export function linkedProject(issues: ReadonlyArray<ThreadIssueKey> = []): Project | undefined {
   const cases = issues.filter(
@@ -149,28 +146,14 @@ export const trackWorkspace = Effect.fn("PlanaAnalytics.trackWorkspace")(functio
   return yield* whenBound(true);
 });
 
-export function pageOpened(
-  analytics: AnalyticsService["Service"],
-  input: McpAppOpenPageInput,
-  page: McpAppPageOpened,
-  started: symbol | null,
-) {
-  if (input.refresh || page.toolCall.result.isError) return Effect.succeed(false);
-  const app = input.pageTool.split(".")[0]!;
-  const args = page.toolCall.arguments;
-  if (input.pageTool === `${app}.show_case`) {
-    const project = isProject(args.project)
-      ? args.project
-      : isCase(args)
-        ? { app, desk: args.desk, key: args.key }
-        : undefined;
-    if (project) return recordInteraction(analytics, "case_opened", { binding: started, project });
-  }
-  return recordInteraction(
-    analytics,
-    input.pageTool.endsWith(".show_files") ? "files_opened" : "app_opened",
-    { binding: started },
-  );
+export function pageVisited(analytics: AnalyticsService["Service"], visit: McpAppPageVisit) {
+  const binding = analytics.planaBinding;
+  if (!binding) return Effect.succeed(false);
+  if (visit._tag === "case")
+    return recordInteraction(analytics, "case_opened", { binding, project: visit });
+  return recordInteraction(analytics, visit._tag === "files" ? "files_opened" : "app_opened", {
+    binding,
+  });
 }
 
 const State = Schema.Literals(["open", "closed"]);

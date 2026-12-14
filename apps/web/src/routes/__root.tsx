@@ -14,6 +14,8 @@ import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { PlanaFeedback } from "../plana/PlanaFeedback";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { PlanaSignInGate } from "../auth/PlanaSignInGate";
 import { isAuthPagePath } from "../auth/signInRedirect";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
@@ -221,6 +223,7 @@ function RootRouteBranch() {
       <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
+      {isPlanaAuthConfigured() ? <PlanaFeedback /> : null}
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}

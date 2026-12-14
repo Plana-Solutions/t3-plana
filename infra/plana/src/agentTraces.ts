@@ -1,4 +1,4 @@
-import { agentTraceRevisionFor } from "@t3tools/contracts";
+import { agentTraceRevisionFor, allowsTraceRevision } from "@t3tools/contracts";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { TraceBatch, type TraceSpan } from "@t3tools/contracts/sandbox";
 import * as ByteSize from "effect/ByteSize";
@@ -18,7 +18,7 @@ import {
   apiBaseUrl,
   refreshProject,
   applyBraintrustPolicy,
-  pinsFor,
+  type PromptVersions,
   type Project,
 } from "./braintrust.ts";
 import { verifyProjectFilesToken } from "./projectFiles.ts";
@@ -26,7 +26,8 @@ import * as PolicyControlPlane from "./service.ts";
 
 function traceData(
   project: Project,
-  { organizationId, prompts }: ReturnType<typeof applyBraintrustPolicy>,
+  organizationId: string,
+  prompts: ReadonlyMap<string, PromptVersions>,
   batch: readonly TraceSpan[],
 ): TraceData {
   return {
@@ -40,9 +41,10 @@ function traceData(
           {
             scope: { name: "plana.agent" },
             spans: batch.map((span) => {
-              const versions = pinsFor(prompts, span.driver).map(
-                ({ id, version }) => id + "@" + version,
-              );
+              const versions =
+                span.driver === "claudeAgent" || span.driver === "codex"
+                  ? prompts.get(span.revision)?.[span.driver]
+                  : undefined;
               const hasUsage =
                 span.name === "agent.turn" &&
                 (span.inputTokens !== undefined || span.outputTokens !== undefined);
@@ -59,7 +61,7 @@ function traceData(
                 "plana.driver": span.driver,
                 "plana.status": span.status,
               };
-              if (versions.length) attributes["plana.prompt_versions"] = versions.join(",");
+              if (versions) attributes["plana.prompt_versions"] = versions;
               if (span.name === "agent.turn") {
                 attributes["plana.usage_status"] = span.usageStatus ?? "unavailable";
                 if (span.mixedModels) attributes["plana.mixed_models"] = true;
@@ -114,6 +116,10 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     key: Redacted.Redacted<string>,
     project: Project,
     role: (owner: { orgId: string; userId: string }) => Effect.Effect<string | null>,
+    history: (
+      orgId: string,
+      revisions: readonly string[],
+    ) => Effect.Effect<readonly (PromptVersions & { revision: string })[]>,
   ) {
     const token = request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
     if (!token || request.method !== "POST") return denied;
@@ -130,18 +136,29 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     const { document } = yield* policy.getOrgPolicy(owner.orgId);
     if (document.limits?.telemetry === false) return denied;
     const policyView = applyBraintrustPolicy(document, yield* refreshProject(project), owner.orgId);
+    const versions = new Map<string, PromptVersions>();
+    const missing = new Set<string>();
     for (const span of batch) {
-      if (
-        agentTraceRevisionFor(policyView.document, span.driver) !== span.revision ||
-        span.end < span.start
-      )
-        return denied;
+      const current = agentTraceRevisionFor(policyView.document, span.driver);
+      if (!current || span.end < span.start) return denied;
+      // Also accept the current pre-upgrade digest while sandboxes refresh policy.
+      if (span.revision === current || span.revision === policyView.digest)
+        versions.set(span.revision, policyView.versions);
+      else if (project.reader && allowsTraceRevision(current, span.revision))
+        missing.add(span.revision);
+      else return denied;
+    }
+    if (missing.size) {
+      for (const row of yield* history(owner.orgId, [...missing])) versions.set(row.revision, row);
+      for (const revision of missing) if (!versions.has(revision)) return denied;
     }
     const encoder = yield* OtlpSerialization.OtlpSerialization;
     const result = yield* Request.post(apiBaseUrl + "/otel/v1/traces").pipe(
       Request.bearerToken(Redacted.value(project.token)),
       Request.setHeader("x-bt-parent", "project_id:" + project.projectId),
-      Request.setBody(encoder.traces(traceData(project, policyView, batch))),
+      Request.setBody(
+        encoder.traces(traceData(project, policyView.organizationId, versions, batch)),
+      ),
       HttpClient.execute,
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.timeout("4 seconds"),

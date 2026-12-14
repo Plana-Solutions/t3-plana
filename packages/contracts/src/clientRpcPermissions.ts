@@ -29,6 +29,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Opening a page, calling an app tool, or updating model context all operate the environment.
   [WS_METHODS.mcpAppsOpenPage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.planaSubmitFeedback]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsPageVisited]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsCallTool]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsUpdateModelContext]: AuthOrchestrationOperateScope,

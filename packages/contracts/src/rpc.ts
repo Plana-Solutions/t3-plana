@@ -561,6 +561,7 @@ export const WS_METHODS = {
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
   mcpAppsListPages: "mcpApps.listPages",
   mcpAppsOpenPage: "mcpApps.openPage",
+  planaSubmitFeedback: "plana.submitFeedback",
   mcpAppsPageVisited: "mcpApps.pageVisited",
   mcpAppsPagesChanged: "mcpApps.pagesChanged",
 
@@ -1976,6 +1977,20 @@ const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
+const PlanaFeedbackInput = Schema.Struct({
+  category: Schema.Literals(["problem", "idea", "other"]),
+  message: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
+  page: Schema.Literals(["chat", "app", "settings", "dashboard"]),
+  version: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+});
+export type PlanaFeedbackInput = typeof PlanaFeedbackInput.Type;
+
+const WsPlanaSubmitFeedbackRpc = Rpc.make(WS_METHODS.planaSubmitFeedback, {
+  payload: PlanaFeedbackInput,
+  success: Schema.Boolean,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsMcpAppsPageVisitedRpc = Rpc.make(WS_METHODS.mcpAppsPageVisited, {
   payload: McpAppPageVisit,
   error: EnvironmentAuthorizationError,
@@ -2917,6 +2932,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsReadResourceRpc,
   WsMcpAppsListPagesRpc,
   WsMcpAppsOpenPageRpc,
+  WsPlanaSubmitFeedbackRpc,
   WsMcpAppsPageVisitedRpc,
   WsMcpAppsPagesChangedRpc,
   WsMcpAppsUpdateModelContextRpc,

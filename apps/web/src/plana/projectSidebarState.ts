@@ -483,6 +483,49 @@ export function showMoreItems(
   else registry.update(pageLimits(key), (count) => count + 1);
 }
 
+const decodePropertyMatches = Schema.decodeUnknownOption(
+  Schema.Struct({
+    items: Schema.Array(Schema.Struct({ title: Schema.String })),
+    nextCursor: Schema.optional(Schema.String),
+  }),
+);
+
+export async function createProperty(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: { readonly id: string; readonly showPropertyTool: string },
+  title: string,
+): Promise<"created" | "duplicate" | "failed"> {
+  const request = (action: "list" | "create", args: Record<string, unknown>) =>
+    invoke(registry, {
+      environmentId,
+      input: {
+        pageTool: app.showPropertyTool,
+        name: `${app.id}.properties.${action}`,
+        arguments: args,
+      },
+    });
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const result = await request("list", {
+      query: title,
+      includeArchived: true,
+      ...(cursor ? { cursor } : {}),
+    });
+    const page = decodePropertyMatches(result?.structuredContent);
+    if (Option.isNone(page)) return "failed";
+    if (page.value.items.some((item) => item.title.trim().toLowerCase() === title.toLowerCase()))
+      return "duplicate";
+    cursor = page.value.nextCursor;
+    if (cursor && seen.has(cursor)) return "failed";
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  if (!(await request("create", { title }))) return "failed";
+  mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
+  return "created";
+}
+
 export async function createBlankProject(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,

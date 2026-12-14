@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
 import { msg, plural, part } from "gt-react";
 
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { m } from "../i18n/messages";
 import { authEnvironment } from "../state/auth";
@@ -69,7 +70,7 @@ export function ConnectDeviceApprovalCoordinator() {
           />
         ) : null,
       )}
-      <NewConnectDeviceToast hosts={hosts} />
+      {isPlanaAuthConfigured() ? null : <NewConnectDeviceToast hosts={hosts} />}
     </>
   );
 }

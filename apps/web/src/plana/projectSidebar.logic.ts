@@ -75,11 +75,6 @@ const Property = Schema.Struct({
   subtitle: Text,
   archived: Schema.optional(Schema.Boolean),
 });
-const ProjectFile = Schema.Struct({
-  key: Schema.String,
-  name: Schema.String,
-  source: Schema.Literals(["files", "outputs", "r2_upload", "agent_output"]),
-});
 const decodeItemsPage = Schema.decodeUnknownOption(
   Schema.Struct({ items: Schema.Array(Schema.Unknown) }),
 );
@@ -106,20 +101,6 @@ function safeHttpsUrl(raw: unknown): string | undefined {
     return undefined;
   }
 }
-
-export type ProjectFileSource = "files" | "outputs";
-export interface ProjectFileRow {
-  readonly key: string;
-  readonly name: string;
-  readonly source: ProjectFileSource;
-}
-
-export const decodeProjectFiles = (structured: unknown): ReadonlyArray<ProjectFileRow> =>
-  decodeItems(ProjectFile)(structured).map((file) => ({
-    key: file.key,
-    name: file.name,
-    source: file.source === "outputs" || file.source === "agent_output" ? "outputs" : "files",
-  }));
 
 export const ProjectFileTarget = Schema.Struct({
   appId: Schema.NonEmptyString,

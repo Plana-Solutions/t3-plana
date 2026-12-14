@@ -31,7 +31,7 @@ env:
   INFISICAL_API_URL: https://eu.infisical.com
   # Infisical project `plana-policy-d-yib`, environment prod, path `/`.
   INFISICAL_PROJECT_ID: 44700023-a45c-40a7-9f95-2ca69713cce2
-  INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID || secrets.INFISICAL_IDENTITY_ID }}
+  INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID }}
 
 jobs:
   deploy_web:

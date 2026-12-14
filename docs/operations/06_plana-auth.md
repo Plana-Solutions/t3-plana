@@ -105,6 +105,10 @@ The Worker samples month-to-date estimates every 15 minutes. Use the latest valu
 
 Each Axiom New Values monitor tracks the company and month together, sending one warning through Plana production Discord at $50 and another at $100. Neither affects requests. Changing the query, tracked column or schedule resets Axiom's learned values. Check the latest dataset timestamp and both monitor histories after deployment.
 
+## Claude proxy for non-production stages
+
+In the stage's Infisical `/` folder, set `PLANA_CLAUDE_PROXY_URL` to the proxy's HTTPS origin and `PLANA_CLAUDE_PROXY_KEY` to its bearer key. Optionally set `PLANA_CLAUDE_PROXY_HEADERS` to newline-separated `Name: value` headers for Cloudflare Access. The proxy handles every organization's managed Claude traffic; production refuses these settings. Month-to-date spend figures remain empty for proxied traffic because they come from the gateway. Remove the settings and redeploy to return to the gateway.
+
 ## Sandbox display name
 
 Sandbox Wake sets `T3CODE_ENVIRONMENT_LABEL=Plana` when it creates a Daytona sandbox. T3 uses this as the machine name when the effective `environmentName` is empty. The image stays generic. Resuming an older sandbox keeps its original environment variables.

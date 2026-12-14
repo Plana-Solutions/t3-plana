@@ -404,6 +404,15 @@ export const layer = PolicyApi.make(
       sendAccountEvent,
       setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
+    const proxyUrl = yield* nonEmptyRedactedConfig("PLANA_CLAUDE_PROXY_URL");
+    const proxyKey = yield* nonEmptyRedactedConfig("PLANA_CLAUDE_PROXY_KEY");
+    const proxyHeaders = yield* nonEmptyRedactedConfig("PLANA_CLAUDE_PROXY_HEADERS");
+    const claudeProxy = PlanaAiGateway.resolveClaudeProxy({
+      stage,
+      url: Option.isSome(proxyUrl) ? Redacted.value(proxyUrl.value) : undefined,
+      key: Option.isSome(proxyKey) ? Redacted.value(proxyKey.value) : undefined,
+      headers: Option.isSome(proxyHeaders) ? Redacted.value(proxyHeaders.value) : undefined,
+    });
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
     const aiGatewayBindings = enabledAiGatewayProviders.includes("anthropic")
       ? yield* Effect.gen(function* () {
@@ -494,6 +503,12 @@ export const layer = PolicyApi.make(
         executor === undefined ? {} : { executor },
       );
       const reporting = runtime?.reportingId ? { reportingId: runtime.reportingId } : {};
+      if (claudeProxy !== undefined) {
+        return {
+          document: PlanaAiGateway.applyClaudeUpstreamPolicy(withOverlay, claudeProxy),
+          ...reporting,
+        };
+      }
       if (aiGatewayBindings === undefined) {
         return { document: withOverlay, ...reporting };
       }

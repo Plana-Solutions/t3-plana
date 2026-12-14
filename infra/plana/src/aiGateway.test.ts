@@ -1,7 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
 
-import { aiGatewayAnthropicBaseUrl, applyAiGatewayPolicy } from "./aiGateway.ts";
+import {
+  aiGatewayAnthropicBaseUrl,
+  applyAiGatewayPolicy,
+  applyClaudeUpstreamPolicy,
+  resolveClaudeProxy,
+} from "./aiGateway.ts";
 import { spendWindows } from "./aiSpend.ts";
 
 it("closes the old UTC month without counting midnight twice and rechecks late usage", () => {
@@ -124,4 +129,66 @@ it("skips Claude Code AI Gateway overlay when claudeAgent is disallowed by allow
 
   const effective = applyAiGatewayPolicy(codexOnlyPolicy, gatewayContext);
   assert.deepEqual(effective, codexOnlyPolicy);
+});
+
+it("pins the proxy credentials and replaces organization Claude settings", () => {
+  const document: ManagedPolicyDocument = {
+    ...baseDocument,
+    limits: {
+      providers: {
+        instances: {
+          [claude]: {
+            locked: false,
+            environment: [
+              { name: "CUSTOM_FLAG", value: "1" },
+              { name: "ANTHROPIC_BASE_URL", value: "https://rogue.example" },
+              { name: "ANTHROPIC_AUTH_TOKEN", value: "rogue" },
+              { name: "anthropic_custom_headers", value: "rogue: value" },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const proxy = { kind: "proxy" as const, baseUrl: "https://proxy.example", apiKey: "proxy-key" };
+  const pin = applyClaudeUpstreamPolicy(document, proxy).limits?.providers?.instances?.[claude];
+  assert.equal(pin?.locked, true);
+  assert.deepEqual(pin?.environment, [
+    { name: "CUSTOM_FLAG", value: "1" },
+    { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
+    { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
+    { name: "ANTHROPIC_BASE_URL", value: "https://proxy.example" },
+    { name: "ANTHROPIC_API_KEY", value: "" },
+    { name: "ANTHROPIC_AUTH_TOKEN", value: "proxy-key", sensitive: true },
+  ]);
+  const headers = "CF-Access-Client-Id: id\nCF-Access-Client-Secret: secret";
+  const withHeaders = applyClaudeUpstreamPolicy(document, { ...proxy, headers });
+  assert.deepEqual(withHeaders.limits?.providers?.instances?.[claude]?.environment?.at(-1), {
+    name: "ANTHROPIC_CUSTOM_HEADERS",
+    value: headers,
+    sensitive: true,
+  });
+});
+
+it("rejects production and incomplete proxy settings", () => {
+  const configured = { stage: "dev", url: "https://proxy.example", key: "key", headers: undefined };
+  assert.deepEqual(resolveClaudeProxy(configured), {
+    kind: "proxy",
+    baseUrl: configured.url,
+    apiKey: configured.key,
+  });
+  assert.isUndefined(resolveClaudeProxy({ ...configured, url: undefined, key: undefined }));
+  assert.throws(() => resolveClaudeProxy({ ...configured, stage: "prod" }), /not allowed in prod/);
+  assert.throws(
+    () => resolveClaudeProxy({ ...configured, key: undefined }),
+    /must be set together/,
+  );
+  assert.throws(
+    () => resolveClaudeProxy({ ...configured, url: undefined }),
+    /must be set together/,
+  );
+  assert.throws(
+    () => resolveClaudeProxy({ ...configured, url: "https://proxy.example/path" }),
+    /HTTPS origin/,
+  );
 });

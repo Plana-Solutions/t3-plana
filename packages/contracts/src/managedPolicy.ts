@@ -221,6 +221,12 @@ export function agentTraceRevisionFor(document: ManagedPolicyDocument | undefine
   return document?.agentTraceRevision;
 }
 
+// Live prompt revisions share a 128-bit stage/project/organization prefix.
+// The collector additionally requires an exact record of the issued revision.
+export function allowsTraceRevision(current: string | undefined, revision: string) {
+  return current !== undefined && current.slice(0, 32) === revision.slice(0, 32);
+}
+
 /** What clients learn about the policy: enough to explain a locked control, plus client defaults/locks. */
 export const ManagedPolicySummary = Schema.Struct({
   organization: TrimmedNonEmptyString,

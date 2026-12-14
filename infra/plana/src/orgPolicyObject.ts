@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 
 import * as Semaphore from "effect/Semaphore";
 import * as Clock from "effect/Clock";
+import type { PromptVersions } from "./braintrust.ts";
 import { WorkspaceGrant, renewGrant } from "./provisioning/workspace.ts";
 import { executorNextOrigin, Runtime } from "./provisioning/model.ts";
 import {
@@ -37,6 +38,10 @@ const decodePolicyJson = Schema.decodeUnknownEffect(PolicyJson);
 export class OrgPolicyObject extends Cloudflare.DurableObject<
   OrgPolicyObject,
   {
+    readonly rememberPrompts: (revision: string, versions: PromptVersions) => Call<void>;
+    readonly promptVersions: (
+      revisions: readonly string[],
+    ) => Call<readonly (PromptVersions & { revision: string })[]>;
     readonly getRuntime: () => Call<(Runtime & { readonly hasWorkspaceGrant: boolean }) | null>;
     readonly workspaceAccess: (
       orgId: string,
@@ -94,6 +99,11 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
       "CREATE TABLE IF NOT EXISTS workspace_grant (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, data TEXT NOT NULL)",
     )
     .pipe(Effect.asVoid);
+  yield* sql
+    .exec(
+      "CREATE TABLE IF NOT EXISTS trace_prompts (revision TEXT PRIMARY KEY, claudeAgent TEXT NOT NULL, codex TEXT NOT NULL)",
+    )
+    .pipe(Effect.asVoid);
   const encodeGrant = Schema.encodeEffect(Schema.fromJsonString(WorkspaceGrant));
   const decodeGrant = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceGrant));
   const lock = yield* Semaphore.make(1);
@@ -101,6 +111,20 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
     executorNextOrigin + "/mcp?connection=" + runtime.executor.connection;
   return {
     getRuntime,
+    rememberPrompts: (revision: string, versions: PromptVersions) =>
+      sql
+        .exec(
+          "INSERT OR IGNORE INTO trace_prompts VALUES (?, ?, ?)",
+          revision,
+          versions.claudeAgent,
+          versions.codex,
+        )
+        .pipe(Effect.asVoid, Effect.orDie),
+    promptVersions: (revisions: readonly string[]) =>
+      query<PromptVersions & { revision: string }>(
+        "SELECT revision, claudeAgent, codex FROM trace_prompts WHERE revision IN (SELECT value FROM json_each(?))",
+        JSON.stringify(revisions),
+      ).pipe(Effect.orDie),
     workspaceAccess: Effect.fn("OrgPolicyObject.workspaceAccess")(
       function* (orgId: string, stage: string) {
         const runtime = yield* getRuntime();

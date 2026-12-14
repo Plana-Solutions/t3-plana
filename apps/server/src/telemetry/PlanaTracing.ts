@@ -1,5 +1,6 @@
 import {
   agentTraceRevisionFor,
+  allowsTraceRevision,
   type ServerProvider,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
@@ -206,6 +207,8 @@ export const layer = Layer.effect(
     const runs = new Map<string, { driver: TraceDriver; revision: string }>();
     const seen = new Set<string>();
     const revisionFor = (driver: TraceDriver) => agentTraceRevisionFor(policy.document, driver);
+    const allowed = (run: Pick<TraceSpan, "driver" | "revision">) =>
+      allowsTraceRevision(revisionFor(run.driver), run.revision);
     const context = yield* Effect.context<never>();
     const client = (yield* HttpClient.HttpClient).pipe(
       HttpClient.timeout("5 seconds"),
@@ -226,14 +229,13 @@ export const layer = Layer.effect(
       shutdownTimeout: "3 seconds",
       onDrop: (count) => dropped.updateUnsafe(count, context),
       body: (batch: TraceSpan[]) => {
-        const current = batch.filter((span) => revisionFor(span.driver) === span.revision);
+        const current = batch.filter(allowed);
         return [current.length ? HttpBody.jsonUnsafe(current) : HttpBody.empty, Effect.void];
       },
     }).pipe(Effect.provideService(HttpClient.HttpClient, client));
     const parent = (runId: string) => {
       const run = runs.get(runId);
-      if (!run || revisionFor(run.driver) !== run.revision || !tracingAllowed(env, undefined))
-        return;
+      if (!run || !allowed(run) || !tracingAllowed(env, undefined)) return;
       const { traceId, spanId } = traceFor(run.revision, runId);
       return "00-" + traceId + "-" + spanId("t3.run", runId) + "-01";
     };
@@ -271,11 +273,7 @@ export const layer = Layer.effect(
         if (!runs.size) return Effect.void;
         const runId = traceRunId(event);
         const run = runId && runs.get(runId);
-        if (
-          !run ||
-          revisionFor(run.driver) !== run.revision ||
-          (event.driver && traceDriver(event.driver) !== run.driver)
-        )
+        if (!run || !allowed(run) || (event.driver && traceDriver(event.driver) !== run.driver))
           return Effect.void;
         return Effect.gen(function* () {
           const providers =

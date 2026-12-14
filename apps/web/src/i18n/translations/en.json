@@ -9259,7 +9259,6 @@
   "519f848cafcb935d": ["Link ", ["desk"], " to one workspace in Settings to start a chat."],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
-  "c4d9890249b60534": "No closed projects.",
   "ce9a4284583ec40b": "New project",
   "12d42d168d61430a": "Could not create project.",
   "baaf07d893736ec8": "Create",
@@ -22981,14 +22980,15 @@
   "9e0e71048f2e77ca": "Archived",
   "58a56cb3f0905132": "Show more",
   "ef6d3e1bec38205f": "Could not update property links.",
-  "f38dfab64e689e56": "Deleted projects",
   "6732783eb49f39de": "Delete project?",
-  "07a2e424b4303486": "This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it under Deleted projects.",
   "190a93912cd6f8e5": "Could not update project.",
   "fc63d8a53889b8b7": "No deleted projects.",
   "ae941769cc6d8b56": "Restore project",
   "574d769b71b6aade": "Close project",
   "719dc840fb34f05c": "Reopen project",
   "8a71aa97fd850811": "Delete project",
-  "d6c8fad26b565faa": "Deleted"
+  "d6c8fad26b565faa": "Deleted",
+  "3c2751eb97f2c61f": "This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it in Settings → Organization → Trash.",
+  "afd5ff761625cc9a": "Trash",
+  "7a18660403650f50": "Could not load projects."
 }

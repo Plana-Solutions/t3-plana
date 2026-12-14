@@ -9368,7 +9368,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Underlag",
-  "c4d9890249b60534": "Inga avslutade projekt.",
   "ce9a4284583ec40b": "Nytt projekt",
   "12d42d168d61430a": "Kunde inte skapa projektet.",
   "baaf07d893736ec8": "Skapa",
@@ -23127,14 +23126,15 @@
   "9e0e71048f2e77ca": "Arkiverad",
   "58a56cb3f0905132": "Visa fler",
   "ef6d3e1bec38205f": "Kunde inte uppdatera fastighetskopplingarna.",
-  "f38dfab64e689e56": "Borttagna projekt",
   "6732783eb49f39de": "Ta bort projektet?",
-  "07a2e424b4303486": "Projektet tas bort för alla i organisationen. Chattar, filer och kopplingar till fastigheter finns kvar. Du kan återställa projektet under Borttagna projekt.",
   "190a93912cd6f8e5": "Kunde inte uppdatera projektet.",
   "fc63d8a53889b8b7": "Inga borttagna projekt.",
   "ae941769cc6d8b56": "Återställ projekt",
   "574d769b71b6aade": "Avsluta projekt",
   "719dc840fb34f05c": "Öppna projekt igen",
   "8a71aa97fd850811": "Ta bort projekt",
-  "d6c8fad26b565faa": "Borttaget"
+  "d6c8fad26b565faa": "Borttaget",
+  "3c2751eb97f2c61f": "Projektet tas bort för alla i organisationen. Chattar, filer och kopplingar till fastigheter finns kvar. Du kan återställa projektet under Inställningar → Organisation → Papperskorg.",
+  "afd5ff761625cc9a": "Papperskorg",
+  "7a18660403650f50": "Det gick inte att läsa in projekten."
 }

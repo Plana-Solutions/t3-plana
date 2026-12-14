@@ -10365,7 +10365,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
-  "c4d9890249b60534": "Brak zamkniętych projektów.",
   "ce9a4284583ec40b": "Nowy projekt",
   "12d42d168d61430a": "Nie udało się utworzyć projektu.",
   "baaf07d893736ec8": "Utwórz",
@@ -24919,14 +24918,15 @@
   "9e0e71048f2e77ca": "Zarchiwizowano",
   "58a56cb3f0905132": "Pokaż więcej",
   "ef6d3e1bec38205f": "Nie udało się zaktualizować powiązań nieruchomości.",
-  "f38dfab64e689e56": "Usunięte projekty",
   "6732783eb49f39de": "Usunąć projekt?",
-  "07a2e424b4303486": "Projekt zostanie usunięty dla wszystkich w organizacji. Czaty, pliki i powiązania z nieruchomościami zostaną zachowane. Projekt można przywrócić w sekcji Usunięte projekty.",
   "190a93912cd6f8e5": "Nie udało się zaktualizować projektu.",
   "fc63d8a53889b8b7": "Brak usuniętych projektów.",
   "ae941769cc6d8b56": "Przywróć projekt",
   "574d769b71b6aade": "Zamknij projekt",
   "719dc840fb34f05c": "Otwórz projekt ponownie",
   "8a71aa97fd850811": "Usuń projekt",
-  "d6c8fad26b565faa": "Usunięto"
+  "d6c8fad26b565faa": "Usunięto",
+  "3c2751eb97f2c61f": "Projekt zostanie usunięty dla wszystkich w organizacji. Czaty, pliki i powiązania z nieruchomościami zostaną zachowane. Projekt można przywrócić w sekcji Ustawienia → Organizacja → Kosz.",
+  "afd5ff761625cc9a": "Kosz",
+  "7a18660403650f50": "Nie udało się wczytać projektów."
 }

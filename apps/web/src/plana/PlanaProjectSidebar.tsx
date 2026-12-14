@@ -405,16 +405,21 @@ function useAppItems<A>(
     unavailable: !loading && !page,
     unconfigured:
       !!page && typeof page === "object" && "configured" in page && page.configured === false,
-    more: more ? (
-      <ActionRow
-        icon={<ChevronDownIcon className="size-4" />}
-        label={gt`Show more`}
-        disabled={result.waiting}
-        onClick={() =>
-          showMoreItems(appAtomRegistry, target.environmentId, target.app.showCaseTool, name, args)
+    more: more
+      ? {
+          icon: <ChevronDownIcon className="size-4" />,
+          label: gt`Show more`,
+          disabled: result.waiting,
+          onClick: () =>
+            showMoreItems(
+              appAtomRegistry,
+              target.environmentId,
+              target.app.showCaseTool,
+              name,
+              args,
+            ),
         }
-      />
-    ) : null,
+      : null,
   };
 }
 
@@ -447,15 +452,19 @@ function ProjectRow(props: {
   );
 }
 
-interface InactiveProjectsProps {
-  readonly state: "closed" | "deleted";
+function ClosedProjects(props: {
   readonly target: PlanaSidebarTarget;
   readonly onOpen: (project: ProjectCase) => void;
-}
-
-function InactiveProjects(props: InactiveProjectsProps) {
+}) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
+  const projects = useAppItems(
+    props.target,
+    `${props.target.app.id}.cases.list`,
+    { state: "closed", limit: PROJECT_PAGE_SIZE },
+    decodeProjectCases,
+  );
+  if (!projects.items.length) return null;
   return (
     <>
       <ActionRow
@@ -466,42 +475,111 @@ function InactiveProjects(props: InactiveProjectsProps) {
             <ChevronRightIcon className="size-4" />
           )
         }
-        label={
-          props.state === "closed"
-            ? gt({ context: "projects that are closed" })`Closed`
-            : gt`Deleted projects`
-        }
+        label={gt({ context: "projects that are closed" })`Closed`}
         expanded={expanded}
         onClick={() => setExpanded(!expanded)}
       />
-      {expanded && <InactiveProjectRows {...props} />}
+      {expanded &&
+        projects.items.map((project) => (
+          <ProjectRow
+            key={JSON.stringify([project.desk, project.key])}
+            project={project}
+            onOpen={props.onOpen}
+          />
+        ))}
+      {expanded && projects.more && <ActionRow {...projects.more} />}
     </>
   );
 }
 
-function InactiveProjectRows(props: InactiveProjectsProps) {
+function useOpenProject(
+  { environmentId, app }: PlanaSidebarTarget,
+  canOperate: boolean,
+  onNavigate?: () => void,
+) {
+  const router = useRouter();
+  return (project: ProjectCase) => {
+    appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
+    if (!canOperate) return;
+    onNavigate?.();
+    void router.navigate({
+      to: "/$environmentId/pages/$pageTool",
+      params: { environmentId, pageTool: app.showCaseTool },
+      search: { args: { desk: project.desk, key: project.key } },
+    });
+  };
+}
+
+export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }) {
+  const { app } = target;
+  const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
+  const [expanded, setExpanded] = useState(false);
+  if (
+    !cases.page ||
+    typeof cases.page !== "object" ||
+    !("supportsProjectDeletion" in cases.page) ||
+    cases.page.supportsProjectDeletion !== true
+  )
+    return null;
+  return (
+    <section className="rounded-lg border border-border bg-card p-4">
+      <h2>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          <T>Trash</T>
+        </Button>
+      </h2>
+      {expanded && <DeletedProjects target={target} />}
+    </section>
+  );
+}
+
+function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
+  const { environmentId, app } = target;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const openProject = useOpenProject(target, canOperate);
   const projects = useAppItems(
-    props.target,
-    `${props.target.app.id}.cases.list`,
-    { state: props.state, limit: PROJECT_PAGE_SIZE },
+    target,
+    `${app.id}.cases.list`,
+    { state: "deleted", limit: PROJECT_PAGE_SIZE },
     decodeProjectCases,
   );
+  if (projects.loading) return <LoadingRows />;
+  if (projects.unavailable)
+    return (
+      <EmptyRow>
+        <T>Could not load projects.</T>
+      </EmptyRow>
+    );
+  if (!projects.items.length)
+    return (
+      <EmptyRow>
+        <T>No deleted projects.</T>
+      </EmptyRow>
+    );
   return (
-    <>
+    <ul className="mt-2 divide-y divide-border">
       {projects.items.map((project) => (
-        <ProjectRow
-          key={JSON.stringify([project.desk, project.key])}
-          project={project}
-          onOpen={props.onOpen}
-        />
+        <li key={JSON.stringify([project.desk, project.key])}>
+          <Button variant="ghost" disabled={!canOperate} onClick={() => openProject(project)}>
+            <FolderIcon />
+            <span className="truncate">{project.title}</span>
+          </Button>
+        </li>
       ))}
-      {projects.more}
-      {projects.items.length === 0 && !projects.loading ? (
-        <EmptyRow>
-          {props.state === "closed" ? <T>No closed projects.</T> : <T>No deleted projects.</T>}
-        </EmptyRow>
-      ) : null}
-    </>
+      {projects.more && (
+        <li>
+          <Button variant="ghost" disabled={projects.more.disabled} onClick={projects.more.onClick}>
+            {projects.more.label}
+          </Button>
+        </li>
+      )}
+    </ul>
   );
 }
 
@@ -791,27 +869,11 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const { target } = props;
   const { environmentId, app } = target;
   const gt = useGT();
-  const router = useRouter();
   const [creating, setCreating] = useState(false);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
-  const supportsDeletion =
-    !!cases.page &&
-    typeof cases.page === "object" &&
-    "supportsProjectDeletion" in cases.page &&
-    cases.page.supportsProjectDeletion === true;
-
-  const openProject = (project: ProjectCase) => {
-    appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
-    if (!canOperate) return;
-    props.onNavigate();
-    void router.navigate({
-      to: "/$environmentId/pages/$pageTool",
-      params: { environmentId, pageTool: app.showCaseTool },
-      search: { args: { desk: project.desk, key: project.key } },
-    });
-  };
+  const openProject = useOpenProject(target, canOperate, props.onNavigate);
 
   return (
     <>
@@ -847,16 +909,13 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
               onOpen={openProject}
             />
           ))}
-          {cases.more}
+          {cases.more && <ActionRow {...cases.more} />}
           {cases.items.length === 0 && !cases.loading ? (
             <EmptyRow>
               <T>No open projects.</T>
             </EmptyRow>
           ) : null}
-          <InactiveProjects state="closed" target={target} onOpen={openProject} />
-          {supportsDeletion && (
-            <InactiveProjects state="deleted" target={target} onOpen={openProject} />
-          )}
+          <ClosedProjects target={target} onOpen={openProject} />
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>
@@ -873,7 +932,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
               onNavigate={props.onNavigate}
             />
           ))}
-          {properties.more}
+          {properties.more && <ActionRow {...properties.more} />}
           {properties.items.length === 0 && !properties.loading ? (
             <EmptyRow>
               <T>No properties yet.</T>
@@ -913,7 +972,7 @@ function ProjectActions({
         [
           gt`Delete project?`,
           project.title,
-          gt`This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it under Deleted projects.`,
+          gt`This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it in Settings → Organization → Trash.`,
         ].join("\n\n"),
         { variant: "destructive" },
       );
@@ -1257,7 +1316,7 @@ function ProjectView(props: {
               </SidebarMenuButton>
             </SidebarMenuItem>
           ))}
-          {files.more}
+          {files.more && <ActionRow {...files.more} />}
         </SidebarMenu>
       </SidebarGroup>
       <ProjectApps

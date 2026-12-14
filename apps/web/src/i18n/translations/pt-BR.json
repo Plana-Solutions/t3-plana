@@ -9452,7 +9452,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
-  "c4d9890249b60534": "Nenhum projeto encerrado.",
   "ce9a4284583ec40b": "Novo projeto",
   "12d42d168d61430a": "Não foi possível criar o projeto.",
   "baaf07d893736ec8": "Criar",
@@ -23291,14 +23290,15 @@
   "9e0e71048f2e77ca": "Arquivado",
   "58a56cb3f0905132": "Mostrar mais",
   "ef6d3e1bec38205f": "Não foi possível atualizar os vínculos dos imóveis.",
-  "f38dfab64e689e56": "Projetos excluídos",
   "6732783eb49f39de": "Excluir projeto?",
-  "07a2e424b4303486": "O projeto será removido para todas as pessoas da organização. Os chats, arquivos e vínculos com imóveis serão mantidos. Você pode restaurá-lo em Projetos excluídos.",
   "190a93912cd6f8e5": "Não foi possível atualizar o projeto.",
   "fc63d8a53889b8b7": "Nenhum projeto excluído.",
   "ae941769cc6d8b56": "Restaurar projeto",
   "574d769b71b6aade": "Encerrar projeto",
   "719dc840fb34f05c": "Reabrir projeto",
   "8a71aa97fd850811": "Excluir projeto",
-  "d6c8fad26b565faa": "Excluído"
+  "d6c8fad26b565faa": "Excluído",
+  "3c2751eb97f2c61f": "O projeto será removido para todas as pessoas da organização. Os chats, arquivos e vínculos com imóveis serão mantidos. Você pode restaurá-lo em Configurações → Organização → Lixeira.",
+  "afd5ff761625cc9a": "Lixeira",
+  "7a18660403650f50": "Não foi possível carregar os projetos."
 }

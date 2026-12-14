@@ -9471,7 +9471,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
-  "c4d9890249b60534": "Aucun projet clôturé.",
   "ce9a4284583ec40b": "Nouveau projet",
   "12d42d168d61430a": "Impossible de créer le projet.",
   "baaf07d893736ec8": "Créer",
@@ -23389,14 +23388,15 @@
   "9e0e71048f2e77ca": "Archivé",
   "58a56cb3f0905132": "Afficher plus",
   "ef6d3e1bec38205f": "Impossible de mettre à jour les liens avec les biens.",
-  "f38dfab64e689e56": "Projets supprimés",
   "6732783eb49f39de": "Supprimer le projet ?",
-  "07a2e424b4303486": "Le projet sera supprimé pour toute l’organisation. Les discussions, les fichiers et les liens avec les biens seront conservés. Vous pourrez le restaurer sous Projets supprimés.",
   "190a93912cd6f8e5": "Impossible de mettre à jour le projet.",
   "fc63d8a53889b8b7": "Aucun projet supprimé.",
   "ae941769cc6d8b56": "Restaurer le projet",
   "574d769b71b6aade": "Clôturer le projet",
   "719dc840fb34f05c": "Rouvrir le projet",
   "8a71aa97fd850811": "Supprimer le projet",
-  "d6c8fad26b565faa": "Supprimé"
+  "d6c8fad26b565faa": "Supprimé",
+  "3c2751eb97f2c61f": "Le projet sera supprimé pour toute l’organisation. Les discussions, les fichiers et les liens avec les biens seront conservés. Vous pourrez le restaurer sous Paramètres → Organisation → Corbeille.",
+  "afd5ff761625cc9a": "Corbeille",
+  "7a18660403650f50": "Impossible de charger les projets."
 }

@@ -24,7 +24,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
 import { ProjectPageFilePanel } from "./ProjectPageFilePanel";
-import { PlanaProjectSidebar } from "./PlanaProjectSidebar";
+import { PlanaProjectSidebar, ProjectTrash } from "./PlanaProjectSidebar";
 import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.logic";
 import {
   appTool,
@@ -513,7 +513,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(screen.getByRole("button", { name: "Ny chatt" })).toBeEnabled();
   });
 
-  it("keeps closed projects usable and requires confirmation before moving one to Deleted projects", async () => {
+  it("keeps closed projects usable and requires confirmation before moving one to Trash", async () => {
     using stack = new DisposableStack();
     stack.defer(() => appAtomRegistry.set(planaSidebarView(environmentId, APP_ID), ROOT_VIEW));
     const style = document.createElement("style");
@@ -568,6 +568,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await using screen = await render(
       <AppAtomRegistryProvider>
         <ConfirmDialogHost />
+        <ProjectTrash target={target} />
         <SidebarProvider>
           <div className="w-72 bg-sidebar text-sidebar-foreground">
             <PlanaProjectSidebar target={target} onNavigate={vi.fn()} />
@@ -581,6 +582,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
       await userEvent.click(page.getByRole("menuitem", { name, exact: true }));
     };
     const title = screen.getByText(cases[0]!.title, { exact: true });
+    expect(button("Closed").elements()).toHaveLength(0);
     await userEvent.click(title);
     await choose("Close project");
     await expect.element(screen.getByText("Avslutad", { exact: true })).toBeVisible();
@@ -595,7 +597,8 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(change).toHaveBeenCalledTimes(2);
     await choose("Delete project");
     await userEvent.click(dialog.getByRole("button", { name: "Confirm" }));
-    await expect.element(button("Deleted projects")).toBeVisible();
+    await expect.element(button("New project")).toBeVisible();
+    expect(button("Deleted projects").elements()).toHaveLength(0);
     expect(change).toHaveBeenLastCalledWith(
       appAtomRegistry,
       environmentId,
@@ -609,7 +612,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
       `${APP_ID}.cases.list`,
       expect.objectContaining({ state: "deleted" }),
     );
-    await userEvent.click(button("Deleted projects"));
+    await userEvent.click(button("Trash"));
     await userEvent.click(title);
     await expect.element(screen.getByText("Deleted", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("Geoteknik för Gustavshem 6")).toBeVisible();

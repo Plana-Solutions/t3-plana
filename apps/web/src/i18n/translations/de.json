@@ -9501,7 +9501,6 @@
   ],
   "04906a897e88bcf0": "Agent",
   "0cffcc566d1579f2": "Upload",
-  "c4d9890249b60534": "Keine abgeschlossenen Projekte.",
   "ce9a4284583ec40b": "Neues Projekt",
   "12d42d168d61430a": "Projekt konnte nicht erstellt werden.",
   "baaf07d893736ec8": "Erstellen",
@@ -23350,14 +23349,15 @@
   "9e0e71048f2e77ca": "Archiviert",
   "58a56cb3f0905132": "Mehr anzeigen",
   "ef6d3e1bec38205f": "Die Immobilienverknüpfungen konnten nicht aktualisiert werden.",
-  "f38dfab64e689e56": "Gelöschte Projekte",
   "6732783eb49f39de": "Projekt löschen?",
-  "07a2e424b4303486": "Das Projekt wird für alle in deiner Organisation entfernt. Chats, Dateien und Immobilienverknüpfungen bleiben erhalten. Unter „Gelöschte Projekte“ kannst du es wiederherstellen.",
   "190a93912cd6f8e5": "Projekt konnte nicht aktualisiert werden.",
   "fc63d8a53889b8b7": "Keine gelöschten Projekte.",
   "ae941769cc6d8b56": "Projekt wiederherstellen",
   "574d769b71b6aade": "Projekt abschließen",
   "719dc840fb34f05c": "Projekt wieder öffnen",
   "8a71aa97fd850811": "Projekt löschen",
-  "d6c8fad26b565faa": "Gelöscht"
+  "d6c8fad26b565faa": "Gelöscht",
+  "3c2751eb97f2c61f": "Das Projekt wird für alle in deiner Organisation entfernt. Chats, Dateien und Immobilienverknüpfungen bleiben erhalten. Unter „Einstellungen → Organisation → Papierkorb“ kannst du es wiederherstellen.",
+  "afd5ff761625cc9a": "Papierkorb",
+  "7a18660403650f50": "Projekte konnten nicht geladen werden."
 }

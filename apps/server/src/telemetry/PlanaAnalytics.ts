@@ -70,7 +70,12 @@ export function initialQuestion(
 
 export function binding(context: PlanaAnalyticsContext) {
   return hashTelemetryId(
-    JSON.stringify([context.organizationId, context.userId, context.projectToken]),
+    JSON.stringify([
+      context.organizationId,
+      context.userId,
+      context.projectToken,
+      context.reportingId,
+    ]),
   );
 }
 

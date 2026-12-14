@@ -35,6 +35,7 @@ const makePostHog = Effect.gen(function* () {
         properties: {
           ...event.properties,
           organization_id: context.organizationId,
+          ...(context.reportingId && { reporting_id: context.reportingId }),
           source: "plana_t3",
           $process_person_profile: false,
           $geoip_disable: true,

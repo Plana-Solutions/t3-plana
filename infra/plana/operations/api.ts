@@ -5,6 +5,10 @@ export const Identity = {
   slug: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)),
   name: Schema.NonEmptyString,
 };
+export const Reporting = {
+  reportKey: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
+  outcomeProfile: Schema.optionalKey(Schema.Literals(["standard", "property"])),
+};
 export const Pinned = { ...Identity, organizationId: Schema.NonEmptyString };
 export const Invitation = {
   ...Pinned,
@@ -14,6 +18,7 @@ export const Invitation = {
 export const Command = Schema.Union([
   Schema.Struct({
     ...Identity,
+    ...Reporting,
     action: Schema.Literals(["status", "start"]),
     organizationId: Schema.optionalKey(Schema.NonEmptyString),
   }),
@@ -31,6 +36,8 @@ export const PolicyStatus = Schema.Struct({
   progress: Schema.NullOr(
     Schema.Struct({
       generation: Schema.Int,
+      reportingId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      outcomeProfile: Schema.optionalKey(Schema.String),
       step: Schema.String,
       blocked: Schema.NullOr(Schema.String),
       verifiedAt: Schema.NullOr(Schema.Number),

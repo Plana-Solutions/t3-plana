@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import {
+  PLANA_REPORTING_HEADER,
   PolicyAccessLevel,
   PolicyActor,
   PolicyAdminAccess,
@@ -46,7 +47,7 @@ type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
   readonly orgScoped: boolean;
-}) => Effect.Effect<ManagedPolicyDocument>;
+}) => Effect.Effect<{ readonly document: ManagedPolicyDocument; readonly reportingId?: string }>;
 
 export interface PolicyHttpR2Config {
   readonly tokenKey: Redacted.Redacted<string>;
@@ -251,19 +252,23 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
               .pipe(Effect.catch(toHttpError));
             const accessLevel = yield* PolicyAccessLevel;
             const orgScoped = yield* PolicyOrgScoped;
-            const document =
+            const { document, reportingId } =
               accessLevel === "read" && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
                     document: stored.document,
                     orgScoped,
                   })
-                : stored.document;
+                : { document: stored.document, reportingId: undefined };
             const etag =
               document === stored.document
                 ? stored.etag
                 : yield* PolicyControlPlane.computePolicyEtag(document);
-            const versionHeaders = { etag, "x-policy-version": stored.version };
+            const versionHeaders = {
+              etag,
+              "x-policy-version": stored.version,
+              ...(orgScoped && reportingId && { [PLANA_REPORTING_HEADER]: reportingId }),
+            };
             if (opaqueEtag(headers["if-none-match"]) === etag) {
               return HttpApiSchema.withHeaders({ body: undefined, headers: versionHeaders });
             }

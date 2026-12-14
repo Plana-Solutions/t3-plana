@@ -272,7 +272,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       const projectToken = "phc_0123456789abcdef";
       const userId = "1".repeat(64);
       const organizationId = "2".repeat(64);
-      const binding = { projectToken, userId, organizationId };
+      const binding = { projectToken, userId, organizationId, reportingId: "4".repeat(64) };
       let header = "invalid";
       let denied = false;
       const fetchPolicy: typeof globalThis.fetch = async () => {
@@ -330,6 +330,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         yield* policy.reload;
         assert.isTrue(yield* analytics.record("client.turn.requested"));
         const stale = analytics.planaBinding ?? null;
+        header = JSON.stringify({ ...binding, reportingId: "5".repeat(64) });
+        yield* policy.reload;
+        assert.isTrue(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify(binding);
         yield* policy.reload;
         yield* Effect.all([ready, ready], { concurrency: "unbounded" });
@@ -432,6 +435,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
             distinct_id: userId,
             properties: {
               organization_id: organizationId,
+              reporting_id: binding.reportingId,
               durationMs: 123,
               provider: "codex",
               model: "gpt-6-sol",

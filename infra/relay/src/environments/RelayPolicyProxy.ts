@@ -1,5 +1,10 @@
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
-import { ManagedPolicyDocument, orgPolicyPath, PlanaAnalyticsContext } from "@t3tools/contracts";
+import { hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
+import {
+  PLANA_REPORTING_HEADER,
+  ManagedPolicyDocument,
+  orgPolicyPath,
+  PlanaAnalyticsContext,
+} from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -102,10 +107,12 @@ export const makeLive = (options: {
         ifNoneMatch,
       );
       const etag = response.headers.etag ?? undefined;
+      const reportingId = response.headers[PLANA_REPORTING_HEADER];
       const context = options.projectToken && {
         projectToken: Redacted.value(options.projectToken).trim(),
         userId: hashTelemetryId(`plana:user:${userId}`),
-        organizationId: hashTelemetryId(`plana:org:${orgId}`),
+        organizationId: planaOrganizationId(orgId),
+        ...(reportingId !== undefined && { reportingId }),
       };
       const metadata = {
         ...(etag ? { etag } : {}),

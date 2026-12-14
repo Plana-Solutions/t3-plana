@@ -44,6 +44,31 @@ organization across authentication, readiness, message and reply. Use the first 
 user for onboarding because clients reconnect. To stop collection, remove the token and redeploy
 the relay. An organization can also deny telemetry in managed policy.
 
+### Customer reporting
+
+First setup reserves a report ID for the company. Leave the key blank for a new report.
+For a dashboard prepared before onboarding, use its reserved UUID v4 in Operations or pass
+`--report-key` to `auth-setup --action start`. The [report ID](../../infra/plana/src/provisioning/model.ts)
+binds that key to the stage and initial slug. Check the ID in status. Keep the reservation with
+the customer's private onboarding record. Never derive it from a display name or copy it from dev.
+An existing assignment cannot be changed by repeating start, resume or verify.
+
+Standard assessments support confirmed active minutes. Choose **Property and leasing**
+(`--outcomes property`) at first setup to add municipal review, tenant notification, use and
+leasing measurements. Pin a compatible running property template with the `ASSESSMENT_OUTCOMES`
+setting and the file access contract expected by the runner. Copies are independent. Verify
+the template version before starting the copy. Existing copies need a separate upgrade.
+
+Use the [activity](../../infra/plana/reporting/plana_t3_activity.sql) and
+[run](../../infra/plana/reporting/plana_t3_runs.sql) definitions as unmaterialized PostHog SQL
+views named after their files. Filter by the assigned `reporting_id` and `organization_id`
+before aggregating. For a reserved report, return no data unless exactly one organization
+matches the reservation. Restrict dashboard access separately. Event filters are not access
+controls. Use explicit `{filters.dateRange.from}` and `{filters.dateRange.to}` bounds on
+`timestamp` for saved views. Count distinct questions and assessments. For outcomes select
+one whole snapshot with the highest revision in the period so clearing a field takes effect.
+Count priced runs alongside total runs and leave unpriced amounts null.
+
 ## Invitation and password reset email
 
 Better Auth issues the links. The policy Worker sends Swedish plain text through Resend using [Alchemy’s email and password integration](https://alchemy.run/better-auth/sign-in-providers/email-password/). Verify the sending domain in Resend, disable open and click tracking and create a sending-only key restricted to that domain. Use a separate key per stage. Store `RESEND_API_KEY` and `AUTH_EMAIL_FROM` in the stage's Infisical configuration. Set `PLANA_AUTH_BASE_URL` to the dashboard origin serving both `/set-password` and `/api/plana-auth/*` before deploying.

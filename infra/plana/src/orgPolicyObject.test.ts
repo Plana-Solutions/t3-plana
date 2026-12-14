@@ -186,6 +186,19 @@ it("keeps a company assignment intact on a conflicting D1 claim", () => {
       NodeFS.readFileSync(new URL("../migrations/0001_onboarding.sql", import.meta.url), "utf8"),
     );
     db.exec("INSERT INTO plana_provisioning(org_id) VALUES ('north'),('south')");
+    db.exec(
+      NodeFS.readFileSync(new URL("../migrations/0003_reporting.sql", import.meta.url), "utf8"),
+    );
+    assert.equal(
+      db.prepare("SELECT outcome_profile FROM plana_provisioning WHERE org_id='north'").get()
+        ?.outcome_profile,
+      "standard",
+    );
+    const reserve = db.prepare(
+      "UPDATE OR IGNORE plana_provisioning SET reporting_id=? WHERE org_id=?",
+    );
+    assert.equal(reserve.run("a".repeat(64), "north").changes, 1);
+    assert.equal(reserve.run("a".repeat(64), "south").changes, 0);
     const claim = db.prepare(
       "UPDATE OR IGNORE plana_provisioning SET connection_id=?,app_id=?,bot_id=?,group_id=?,bucket=? WHERE org_id=?",
     );

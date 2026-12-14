@@ -63,6 +63,7 @@ label {
   font-size: 14px;
 }
 input,
+select,
 button {
   background: var(--executor-background);
   color: inherit;
@@ -72,7 +73,8 @@ button {
   font: inherit;
   line-height: 20px;
 }
-input {
+input,
+select {
   display: block;
   width: 100%;
   margin-top: 5px;

@@ -261,6 +261,7 @@ export const make = Effect.gen(function* () {
         const { plana, ...captured } = event;
         return plana.userId === context.userId &&
           plana.organizationId === context.organizationId &&
+          plana.reportingId === context.reportingId &&
           plana.projectToken === context.projectToken
           ? [captured]
           : [];

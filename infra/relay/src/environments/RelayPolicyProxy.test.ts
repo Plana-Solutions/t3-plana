@@ -36,7 +36,10 @@ describe("RelayPolicyProxy", () => {
             if (ifNoneMatch === '"etag-v1"') {
               return HttpClientResponse.fromWeb(
                 request,
-                new Response(null, { status: 304, headers: { etag: '"etag-v1"' } }),
+                new Response(null, {
+                  status: 304,
+                  headers: { etag: '"etag-v1"', "x-plana-reporting-id": "d".repeat(64) },
+                }),
               );
             }
             return HttpClientResponse.fromWeb(
@@ -79,7 +82,11 @@ describe("RelayPolicyProxy", () => {
 
         // Matching If-None-Match returns 304 NotModified without re-querying org membership within TTL.
         const second = yield* proxy.getForUser({ userId: "user_1", ifNoneMatch: '"etag-v1"' });
-        expect(second).toEqual({ analytics, _tag: "NotModified", etag: '"etag-v1"' });
+        expect(second).toEqual({
+          analytics: { ...analytics, reportingId: "d".repeat(64) },
+          _tag: "NotModified",
+          etag: '"etag-v1"',
+        });
         expect(resolveCalls).toBe(1);
 
         // After TTL expires, org switch applies live on the next poll.

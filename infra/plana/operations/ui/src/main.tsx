@@ -139,16 +139,51 @@ function Onboarding() {
                 Connection <code>{progress.executor.connection}</code>
               </p>
             )}
+            {progress?.reportingId && (
+              <p>
+                Report ID <code>{progress.reportingId}</code> · {progress.outcomeProfile} outcomes
+              </p>
+            )}
             {!progress && (
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() =>
-                  void run({ ...identity, action: "start", ...(id ? { organizationId: id } : {}) })
-                }
+              <form
+                key={identity.slug}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const data = new FormData(event.currentTarget);
+                  const reportKey = String(data.get("reportKey") ?? "").trim();
+                  void run({
+                    ...identity,
+                    action: "start",
+                    ...(id ? { organizationId: id } : {}),
+                    ...(reportKey && { reportKey }),
+                    outcomeProfile: data.get("outcomes") === "property" ? "property" : "standard",
+                  });
+                }}
               >
-                Start setup
-              </button>
+                <p>
+                  Leave the report key blank for a new report. These choices are fixed at setup.
+                </p>
+                <fieldset disabled={busy}>
+                  <label>
+                    Assessment outcomes
+                    <select name="outcomes">
+                      <option value="standard">Active time only</option>
+                      <option value="property">Property and leasing</option>
+                    </select>
+                  </label>
+                  <label>
+                    Reserved report key
+                    <input
+                      name="reportKey"
+                      placeholder="Optional UUID"
+                      pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
+                    />
+                  </label>
+                  <button className="primary" type="submit">
+                    Start setup
+                  </button>
+                </fieldset>
+              </form>
             )}
             {progress && id && (
               <button

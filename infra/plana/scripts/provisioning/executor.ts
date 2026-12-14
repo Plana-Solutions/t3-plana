@@ -108,17 +108,14 @@ const connections = Schema.decodeUnknownEffect(
     }),
   ),
 );
-const reader = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      R2_BUCKET: Schema.NonEmptyString,
-      R2_ENDPOINT: Schema.NonEmptyString,
-      R2_ORG_PREFIX: Schema.NonEmptyString,
-      R2_ACCESS_KEY_ID: Schema.NonEmptyString,
-      R2_SECRET_ACCESS_KEY: Schema.NonEmptyString,
-    }),
-  ),
-);
+const Reader = Schema.Struct({
+  R2_BUCKET: Schema.NonEmptyString,
+  R2_ENDPOINT: Schema.NonEmptyString,
+  R2_ORG_PREFIX: Schema.NonEmptyString,
+  R2_ACCESS_KEY_ID: Schema.NonEmptyString,
+  R2_SECRET_ACCESS_KEY: Schema.NonEmptyString,
+});
+const reader = Schema.decodeUnknownEffect(Schema.fromJsonString(Reader));
 const secretResponse = Schema.decodeUnknownEffect(
   Schema.Struct({ secret: Schema.Struct({ secretValue: Schema.NonEmptyString }) }),
 );
@@ -126,6 +123,11 @@ const signedIn = Schema.decodeUnknownEffect(
   Schema.Struct({ user: Schema.Struct({ id: Schema.String, email: Schema.String }) }),
 );
 const decodeExecutor = Schema.decodeUnknownEffect(Executor);
+export const assessmentTools = [
+  "assessments.list",
+  "assessments.save",
+  "assessments.recordOutcome",
+];
 const propertyTools = [
   "list_items",
   "overview",
@@ -331,6 +333,14 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const copyKey = "COPY_" + id.toUpperCase();
   const intent = yield* secret("/executor-bots", copyKey);
   if (!expected && !copies.length && !intent) {
+    // Refuse an incompatible template before recording the irreversible copy intent.
+    const template = yield* settings(
+      yield* admin("/dashboard/api/apps-host/apps/" + source + "/settings"),
+    );
+    const required = Object.keys(Reader.fields);
+    if (task.reportingId) required.push("ASSESSMENT_OUTCOMES");
+    if (required.some((name) => !template.settings.some((field) => field.name === name)))
+      return yield* Effect.fail("Incompatible property template");
     // The copy endpoint has no idempotency key. A lost response can only
     // be reconciled by observing the copy, never by repeating the POST.
     yield* secret("/executor-bots", copyKey, source + "/" + commit);
@@ -387,7 +397,11 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     return yield* Effect.fail("Wrong company reader");
   const settingsPath = "/dashboard/api/apps-host/apps/" + copy.id + "/settings";
   const fields = (yield* settings(yield* admin(settingsPath))).settings;
-  for (const [name, value] of Object.entries(entry)) {
+  const assessments = fields.some((field) => field.name === "ASSESSMENT_OUTCOMES");
+  if (!assessments && (task.reportingId || task.outcomeProfile === "property"))
+    return yield* Effect.fail("Upgrade the property template before provisioning");
+  const values = { ...entry, ...(assessments && { ASSESSMENT_OUTCOMES: task.outcomeProfile }) };
+  for (const [name, value] of Object.entries(values)) {
     const field = fields.find((f) => f.name === name);
     const kind = name.includes("KEY") ? "secret" : "text";
     if (
@@ -403,7 +417,10 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const policy = {
     app: copy.id,
     runsAs: [{ kind: "app" }],
-    tools: { kind: "selected", names: propertyTools },
+    tools: {
+      kind: "selected",
+      names: assessments ? [...propertyTools, ...assessmentTools] : propertyTools,
+    },
     events: { kind: "selected", names: ["case.changed", "property.changed"] },
   };
   const url = api + "/mcp-connections";

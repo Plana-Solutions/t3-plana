@@ -3,7 +3,16 @@ import { Effect, Layer, Redacted, Schema } from "effect";
 import { McpProtocol, Tool, Toolkit } from "effect/ai";
 import { HttpClient, HttpClientRequest, HttpClientResponse, FetchHttpClient } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
-import { Api, type Command, Identity, Invitation, Pinned, PolicyStatus, Status } from "./api.ts";
+import {
+  Api,
+  type Command,
+  Reporting,
+  Identity,
+  Invitation,
+  Pinned,
+  PolicyStatus,
+  Status,
+} from "./api.ts";
 import skill from "./skills/plana-onboard/SKILL.md" with { type: "text" };
 
 export const settings = Settings.declare({
@@ -48,6 +57,10 @@ const command = Effect.fn("Operations.command")(
         slug,
         organizationId,
         apply: action !== "status",
+        ...(action === "start" && {
+          reportKey: input.reportKey,
+          outcomeProfile: input.outcomeProfile,
+        }),
         ...("adminEmail" in input
           ? {
               invitation: {
@@ -94,7 +107,7 @@ const tools = Toolkit.make(
   }).annotate(Tool.Readonly, true),
   Tool.make("start", {
     ...common,
-    parameters: lookup,
+    parameters: Schema.Struct({ ...lookup.fields, ...Reporting }),
     description: "Start approved company provisioning. No invitation is sent.",
   }),
   Tool.make("resume", {

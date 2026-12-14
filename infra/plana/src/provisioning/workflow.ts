@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { planaOrganizationId } from "@t3tools/shared/telemetryId";
 import * as Alchemy from "alchemy";
 import * as Workflows from "alchemy/Workflows";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -19,6 +20,7 @@ import * as OrgPolicyObject from "../orgPolicyObject.ts";
 import {
   Executor,
   OrgId,
+  type ReportingSelection,
   Progress,
   Receipt,
   Stage,
@@ -56,7 +58,9 @@ const read = Effect.fn("Provisioning.read")(function* (
   orgId: string,
 ) {
   const row = yield* db
-    .prepare("SELECT *, verified_at AS verifiedAt FROM plana_provisioning WHERE org_id = ?")
+    .prepare(
+      "SELECT *, verified_at AS verifiedAt, reporting_id AS reportingId, outcome_profile AS outcomeProfile FROM plana_provisioning WHERE org_id = ?",
+    )
     .bind(orgId)
     .first();
   return row ? yield* decodeProgress(row).pipe(Effect.orDie) : null;
@@ -115,14 +119,18 @@ const implementation = Workflows.layer(
                 .bind(now, orgId, generation)
                 .first<number>("verified_at");
               if (verifiedAt === null) return false;
-              const activated = yield* objects.jurisdiction("eu").getByName(orgId).activate({
-                orgId,
-                stage,
-                version: generation,
-                storage: row.storage,
-                executor: row.executor,
-                verifiedAt,
-              });
+              const activated = yield* objects
+                .jurisdiction("eu")
+                .getByName(orgId)
+                .activate({
+                  orgId,
+                  stage,
+                  version: generation,
+                  storage: row.storage,
+                  executor: row.executor,
+                  verifiedAt,
+                  ...(row.reportingId && { reportingId: row.reportingId }),
+                });
               if (!activated) return yield* block("conflict");
               yield* db
                 .prepare(
@@ -202,7 +210,11 @@ export const make = Effect.fn("Provisioning.make")(function* (
   const context: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
   const legacyIds = new Set(Object.values(legacy ?? {}));
   const command = Effect.fn("Provisioning.command")(
-    function* (orgId: string, action: "start" | "resume" | "verify" | "status") {
+    function* (
+      orgId: string,
+      action: "start" | "resume" | "verify" | "status",
+      selection: ReportingSelection = {},
+    ) {
       const current = yield* read(db, orgId);
       if (action !== "status") {
         const environment = yield* decodeStage(stage).pipe(Effect.orDie);
@@ -215,8 +227,14 @@ export const make = Effect.fn("Provisioning.make")(function* (
           return null;
         if (action === "start" && !current) {
           yield* db
-            .prepare("INSERT OR IGNORE INTO plana_provisioning(org_id) VALUES (?)")
-            .bind(orgId)
+            .prepare(
+              "INSERT OR IGNORE INTO plana_provisioning(org_id,reporting_id,outcome_profile) VALUES (?,?,?)",
+            )
+            .bind(
+              orgId,
+              selection.reportingId ?? planaOrganizationId(orgId),
+              selection.outcomeProfile ?? "standard",
+            )
             .run();
         } else if (current && (action === "resume" || action === "verify")) {
           const expired =
@@ -250,26 +268,34 @@ export const make = Effect.fn("Provisioning.make")(function* (
           }
         }
         const pending = yield* read(db, orgId);
+        if (
+          action === "start" &&
+          ((selection.reportingId && pending?.reportingId !== selection.reportingId) ||
+            (selection.outcomeProfile && pending?.outcomeProfile !== selection.outcomeProfile))
+        )
+          return null;
         if (pending?.step === "starting")
           yield* client.start({ orgId, stage: environment, generation: pending.generation });
       }
       const row = action === "status" ? current : yield* read(db, orgId);
       if (!row) return null;
-      const { step, generation, blocked, verifiedAt, storage, executor } = row;
+      const { storage, executor } = row;
+      const progress = Progress.make({
+        step: row.step,
+        generation: row.generation,
+        blocked: row.blocked,
+        verifiedAt: row.verifiedAt,
+        reportingId: row.reportingId,
+        outcomeProfile: row.outcomeProfile,
+        storage,
+        executor,
+      });
       if (
-        step === "ready" &&
+        row.step === "ready" &&
         (!parentToken || !storage || !executor || legacyIds.has(executor.connection))
-      ) {
-        return {
-          step,
-          generation,
-          blocked: "conflict" as const,
-          verifiedAt: null,
-          storage,
-          executor,
-        };
-      }
-      return { step, generation, blocked, verifiedAt, storage, executor };
+      )
+        return { ...progress, blocked: "conflict" as const, verifiedAt: null };
+      return progress;
     },
     Effect.provideService(Alchemy.RuntimeContext, context),
   );
@@ -293,7 +319,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
         .prepare(`UPDATE plana_provisioning SET lease=?,claimed_at=?
         WHERE org_id=(SELECT org_id FROM plana_provisioning WHERE step IN ('storage','executor','verify')
           AND blocked IS NULL AND lease IS NULL ORDER BY rowid LIMIT 1)
-        RETURNING org_id AS orgId,generation,step,lease,storage,executor`)
+        RETURNING org_id AS orgId,generation,step,lease,storage,executor,reporting_id AS reportingId,outcome_profile AS outcomeProfile`)
         .bind(yield* (yield* SecureRandom.SecureRandom).uuidV4(), yield* Clock.currentTimeMillis)
         .first();
       return HttpServerResponse.jsonUnsafe(

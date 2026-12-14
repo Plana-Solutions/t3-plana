@@ -6,6 +6,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
+import { reportingIdFor, type ReportingSelection } from "../src/provisioning/model.ts";
 import type { PlanaEmail } from "../src/auth/email.ts";
 import * as PlanaAuth from "../src/auth/planaAuth.ts";
 import { parseCustomerFlag, setupCustomer, type CustomerSetup } from "./auth-setup.ts";
@@ -15,7 +16,7 @@ const sent: PlanaEmail[] = [];
 
 const connected = new Set<string>();
 const verified = new Set<string>();
-const started = new Set<string>();
+const started = new Map<string, ReportingSelection>();
 const testLayer = PlanaAuth.layer({
   baseURL: BASE_URL,
   audience: "https://relay.plana.test",
@@ -24,12 +25,15 @@ const testLayer = PlanaAuth.layer({
     files: () => true,
     executor: (id) => connected.has(id),
     email: true,
-    provisioning: async (id, action) => {
-      if (action === "start") started.add(id);
+    provisioning: async (id, action, selection) => {
+      if (action === "start" && !started.has(id)) started.set(id, selection ?? {});
+      const current = started.get(id);
       return verified.has(id)
         ? {
             step: "ready",
             generation: 1,
+            reportingId: null,
+            outcomeProfile: "standard",
             blocked: null,
             verifiedAt: 1,
             storage: null,
@@ -39,6 +43,8 @@ const testLayer = PlanaAuth.layer({
           ? {
               step: "verify",
               generation: 1,
+              reportingId: current?.reportingId ?? null,
+              outcomeProfile: current?.outcomeProfile ?? "standard",
               blocked: "consent",
               verifiedAt: null,
               storage: null,
@@ -108,13 +114,37 @@ it.layer(testLayer)("auth-setup", (it) => {
     Effect.gen(function* () {
       const identity = { slug: "fresh", name: "Fresh" };
       const before = sent.length;
-      const created = yield* runSetup(true, { ...identity, action: "start" });
+      const reportKey = "22c74704-93bc-4153-9bf1-496dd7daec8d";
+      const created = yield* runSetup(true, {
+        ...identity,
+        action: "start",
+        reportKey,
+        outcomeProfile: "property",
+      });
+      assert.equal(created.progress?.outcomeProfile, "property");
+      assert.equal(created.progress?.reportingId, reportingIdFor("dev", identity.slug, reportKey));
+      assert.notEqual(
+        created.progress?.reportingId,
+        reportingIdFor("prod", identity.slug, reportKey),
+      );
+      assert.notEqual(created.progress?.reportingId, reportingIdFor("dev", "other", reportKey));
       assert.isTrue(created.created);
       assert.equal(created.progress?.blocked, "consent");
       const organizationId = created.organizationId!;
       const duplicate = yield* runSetup(true, { ...identity, action: "start" });
       assert.equal(duplicate.organizationId, organizationId);
       assert.isFalse(duplicate.created);
+      assert.equal(duplicate.progress?.reportingId, created.progress?.reportingId);
+      assert.isTrue(
+        yield* Effect.isFailure(
+          runSetup(true, {
+            ...identity,
+            organizationId,
+            action: "resume",
+            outcomeProfile: "property",
+          }),
+        ),
+      );
       const invitation = {
         action: "invite",
         adminEmail: "one@fresh.test",

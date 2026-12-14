@@ -1,9 +1,23 @@
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Schema from "effect/Schema";
 
 export const executorNextOrigin = "https://executor-next.planasolutions.ai";
 export const projectId = "44700023-a45c-40a7-9f95-2ca69713cce2";
 export const Stage = Schema.Literals(["dev", "staging", "prod"]);
 export const OrgId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/));
+export const OutcomeProfile = Schema.Literals(["standard", "property"]);
+export const ReportKey = Schema.String.check(Schema.isUUID(4));
+export interface ReportingSelection {
+  readonly reportingId?: string;
+  readonly outcomeProfile?: typeof OutcomeProfile.Type;
+}
+const ReportingId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
+
+// A pre-booked report belongs to one stage and the customer approved at first setup.
+// Keep the original assignment across slug changes, re-verification and retries.
+export const reportingIdFor = (stage: string, slug: string, key: string) =>
+  hashTelemetryId(JSON.stringify(["plana:report", stage, slug, key.toLowerCase()]));
+
 const Id = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,100}$/));
 export const Storage = Schema.Struct({
   bucket: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{3,63}$/)),
@@ -26,6 +40,7 @@ export const Runtime = Schema.Struct({
   orgId: OrgId,
   stage: Stage,
   version: Schema.Int,
+  reportingId: Schema.optionalKey(ReportingId),
   storage: Storage,
   executor: Executor,
   verifiedAt: Schema.Int,
@@ -51,6 +66,8 @@ export const Task = Schema.Struct({
   generation: Schema.Int,
   step: Step,
   lease: Id,
+  reportingId: Schema.NullOr(ReportingId),
+  outcomeProfile: OutcomeProfile,
   storage: Schema.NullOr(Storage),
   executor: Schema.NullOr(Executor),
 });
@@ -75,6 +92,8 @@ export const Progress = Schema.Struct({
   step: Schema.Literals(["starting", "storage", "executor", "verify", "ready"]),
   generation: Schema.Int,
   blocked: Schema.NullOr(Block),
+  reportingId: Schema.NullOr(ReportingId),
+  outcomeProfile: OutcomeProfile,
   verifiedAt: Schema.NullOr(Schema.Number),
   storage: Schema.NullOr(Storage),
   executor: Schema.NullOr(Executor),

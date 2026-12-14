@@ -749,14 +749,15 @@ it.effect(
         }),
         policySigningKey,
         overlayReadPolicy: ({ orgId, document }) =>
-          Effect.sync(() =>
-            applyAiGatewayPolicy(document, {
+          Effect.sync(() => ({
+            reportingId: "a".repeat(64),
+            document: applyAiGatewayPolicy(document, {
               accountId: "cf-acct-1",
               gatewayId: "plana",
               gatewayToken,
               orgId,
             }),
-          ),
+          })),
       };
       const { handler } = yield* Effect.acquireRelease(
         Effect.sync(() =>
@@ -834,6 +835,7 @@ it.effect(
         headers: { authorization: `Bearer ${acmeSandboxToken}`, "if-none-match": sandboxEtagV1 },
       });
       assert.equal(cached.status, 304);
+      assert.equal(cached.headers.get("x-plana-reporting-id"), "a".repeat(64));
 
       // Rotating the gateway token busts the sandbox ETag so sandboxes fetch the new token.
       gatewayToken = "cf-aig-token-v2";
@@ -927,7 +929,9 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
             url: "https://executor.example/mcp",
             connections,
           });
-          return applyPlanaReadOverlay(document, executor === undefined ? {} : { executor });
+          return {
+            document: applyPlanaReadOverlay(document, executor === undefined ? {} : { executor }),
+          };
         }),
     };
     const { handler } = yield* Effect.acquireRelease(

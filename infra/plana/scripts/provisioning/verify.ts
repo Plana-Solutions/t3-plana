@@ -7,7 +7,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as OAuth from "oauth4webapi";
 
 import type { Task, Receipt } from "../../src/provisioning/model.ts";
-import { nextOrigin, reconcileExecutor } from "./executor.ts";
+import { assessmentTools, nextOrigin, reconcileExecutor } from "./executor.ts";
 import { verifyAccess } from "./storage.ts";
 
 const response = Schema.decodeUnknownEffect(
@@ -28,10 +28,19 @@ const files = Schema.decodeUnknownEffect(
 );
 const cases = Schema.decodeUnknownEffect(Schema.Struct({ items: Schema.Array(Schema.Unknown) }));
 
+const appOnly = Schema.is(
+  Schema.Struct({
+    ui: Schema.Struct({
+      resourceUri: Schema.NonEmptyString,
+      visibility: Schema.Tuple([Schema.Literal("app")]),
+    }),
+  }),
+);
 const probe = Effect.fn("Provisioning.probe")(function* (
   url: string,
   access: string,
   slug: string,
+  reporting: boolean,
 ) {
   const client = yield* McpClient.make({ name: "plana-verification", version: "1" }).pipe(
     Effect.provideServiceEffect(
@@ -43,7 +52,15 @@ const probe = Effect.fn("Provisioning.probe")(function* (
       }),
     ),
   );
-  const tool = (yield* client.listTools({ timeout: "20 seconds" })).find((t) => t.name === "call");
+  const tools = yield* client.listTools({ timeout: "20 seconds" });
+  if (reporting) {
+    for (const name of assessmentTools) {
+      const scoped = tools.find((t) => t.name === slug + "." + name);
+      if (!scoped || !appOnly(scoped._meta))
+        return yield* Effect.fail("Missing app-only assessment tool");
+    }
+  }
+  const tool = tools.find((t) => t.name === "call");
   if (!tool) return yield* Effect.fail("Missing call tool");
   const call = Effect.fn("Provisioning.probeTool")(function* (path: string) {
     const out = yield* client.callTool(
@@ -169,9 +186,9 @@ export const verify = Effect.fn("Provisioning.verify")(function* (task: Task, co
   );
   const checked = yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const result = yield* restore(probe(resource, fresh.access_token, copy.slug)).pipe(
-        Effect.exit,
-      );
+      const result = yield* restore(
+        probe(resource, fresh.access_token, copy.slug, task.reportingId !== null),
+      ).pipe(Effect.exit);
       yield* revoke(fresh.refresh_token ?? refresh);
       return result;
     }),

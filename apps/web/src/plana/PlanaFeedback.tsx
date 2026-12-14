@@ -24,7 +24,11 @@ import { Textarea } from "../components/ui/textarea";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { globalEnvironmentIdAtom } from "../state/server";
-import { useEnvironmentScope } from "../state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  useEnvironmentSessionId,
+} from "../state/session";
 
 const submitFeedback = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-command:plana:submit-feedback",
@@ -33,13 +37,15 @@ const submitFeedback = createEnvironmentRpcCommand(connectionAtomRuntime, {
 
 export function PlanaFeedback() {
   const environmentId = useAtomValue(globalEnvironmentIdAtom);
-  const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  return environmentId && allowed ? (
-    <FeedbackForm key={environmentId} environmentId={environmentId} />
+  const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const sessionId = useEnvironmentSessionId(environmentId);
+  return environmentId && !denied ? (
+    <FeedbackForm key={JSON.stringify([environmentId, sessionId])} environmentId={environmentId} />
   ) : null;
 }
 
 function FeedbackForm({ environmentId }: { environmentId: EnvironmentId }) {
+  const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const gt = useGT();
   const page = useRouterState({
     select: ({ matches }) => {
@@ -54,6 +60,8 @@ function FeedbackForm({ environmentId }: { environmentId: EnvironmentId }) {
   const [category, setCategory] = useState<PlanaFeedbackInput["category"]>("other");
   const [message, setMessage] = useState("");
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "failed">("idle");
+  // Hide the form during a failed session refresh without discarding the draft.
+  if (!allowed) return null;
   const sending = status === "sending";
   async function send() {
     if (!message.trim() || sending) return;

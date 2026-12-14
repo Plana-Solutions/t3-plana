@@ -151,11 +151,14 @@ export async function startProjectChat(
   return started;
 }
 
-export function startPlanaChat(
+export async function startPlanaChat(
   target: NewChat,
   actions: ChatActions & Pick<ScratchActions, "startScratchThread">,
 ) {
-  if (target.project) return startProjectChat(target, actions);
+  if (target.project) {
+    await startProjectChat(target, actions);
+    return;
+  }
   actions.onNavigate?.();
   return actions.startScratchThread(target.environmentId);
 }

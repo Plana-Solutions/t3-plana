@@ -324,6 +324,47 @@ const verifyFromJwks = Effect.fn("test.verifyFromJwks")(function* (
 
 it.layer(testLayer)("BetterAuth for Plana", (it) => {
   it.effect(
+    "provisions isolated agent personas and refuses untrusted or cross-worktree sessions",
+    () =>
+      Effect.gen(function* () {
+        const scope = "a".repeat(32);
+        const start = (role: string, token = SETUP_TOKEN) =>
+          callAuth("/api/plana-auth/plana/agent-session", {
+            ...postJson({ scope, role }, newClient()),
+            headers: { ...authHeaders(newClient()), authorization: "Bearer " + token },
+          });
+        assert.equal((yield* start("member", "wrong")).status, 404);
+        assert.equal((yield* start("owner")).status, 400);
+        for (const role of ["admin", "member", "admin"]) {
+          const response = yield* start(role);
+          assert.equal(response.status, 200);
+          const cookie = response.headers
+            .getSetCookie()
+            .map((c) => c.split(";")[0])
+            .join("; ");
+          const get = (worktree: string) =>
+            callAuth("/api/plana-auth/get-session", {
+              headers: { ...authHeaders(newClient(), cookie), "x-plana-worktree": worktree },
+            });
+          const probe = yield* get(scope);
+          assert.equal(probe.status, 200);
+          const verified = yield* verifyFromJwks(probe.headers.get("set-auth-jwt")!, AUDIENCE);
+          assert.equal(verified.claims.org_id, "agent-" + scope);
+          assert.equal(verified.claims.org_role, role);
+          for (const refused of [
+            yield* get("b".repeat(32)),
+            yield* callAuth("/api/plana-auth/get-session", {
+              headers: authHeaders(newClient(), cookie),
+            }),
+          ]) {
+            assert.equal(refused.status, 403);
+            assert.isFalse(refused.headers.has("set-auth-jwt"));
+          }
+        }
+      }),
+  );
+
+  it.effect(
     "invites an admin, who sets a password, signs in and gets a token naming the organization",
     () =>
       Effect.gen(function* () {

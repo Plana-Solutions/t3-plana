@@ -30,7 +30,9 @@ export const companyFileBuckets = Effect.gen(function* () {
   const orgIds = yield* Config.schema(FileOrganizations, "PLANA_FILE_ORGS").pipe(
     Config.withDefault([]),
   );
-  return yield* Effect.forEach(new Set(orgIds), (orgId) =>
+  const ids = new Set(orgIds);
+  if (stage === "dev") ids.add("plana-agent-tests");
+  return yield* Effect.forEach(ids, (orgId) =>
     Effect.gen(function* () {
       const id = yield* companyFileId(orgId);
       const bucket = yield* Cloudflare.R2.Bucket(`CompanyFiles${id}`, {

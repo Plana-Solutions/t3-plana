@@ -5,6 +5,19 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import { listen } from "./bridge.mjs";
+
+// Older running releases already have a standalone bridge until their next reboot.
+if (!NodeFS.existsSync("/run/plana-dev/bridge.mjs")) {
+  listen(() => {
+    try {
+      return NodeFS.readFileSync("/run/plana-dev/key");
+    } catch {
+      return null;
+    }
+  });
+}
+
 const current = "/opt/plana-dev/current";
 const release = NodeFS.realpathSync(current);
 const child = NodeChildProcess.spawn(

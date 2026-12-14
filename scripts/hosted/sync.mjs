@@ -8,10 +8,15 @@ import { configureFiles } from "./files.mjs";
 import { dial } from "./bridge.mjs";
 
 const hash = (data) => NodeCrypto.createHash("sha256").update(data).digest("hex");
-const scope = NodeFS.readFileSync(".local/hosted/worktree", "utf8");
+const agent = process.env.PLANA_AGENT_ROLE;
+const scope = NodeFS.readFileSync(
+  agent ? ".local/hosted/agent-worktree" : ".local/hosted/worktree",
+  "utf8",
+);
 const subject = process.env.PLANA_DEV_SUBJECT;
 if (
   !/^[a-f0-9]{32}$/.test(scope) ||
+  (agent && subject !== "wt-" + scope + "-agent-" + scope + "-" + agent) ||
   !subject?.startsWith("wt-" + scope + "-") ||
   !/^wt-[a-f0-9]{32}-[A-Za-z0-9_-]+$/.test(subject)
 )
@@ -31,7 +36,7 @@ const token = readSecret("DAYTONA_SANDBOX_WAKE_API_KEY", "/sandbox-wake");
 const bundle = NodeFS.readFileSync(".local/hosted/t3.tgz");
 const supervisor = NodeFS.readFileSync("scripts/hosted/server.mjs");
 const bridge = NodeFS.readFileSync("scripts/hosted/bridge.mjs");
-const release = hash(hash(bundle) + hash(supervisor));
+const release = hash(hash(bundle) + hash(supervisor) + hash(bridge));
 const root = "/opt/plana-dev";
 const runtime = "/run/plana-dev";
 const ctrl = "https://api.daytona.com";
@@ -120,6 +125,7 @@ async function install(target) {
   await target.upload({
     [root + "/" + release + ".tgz"]: bundle,
     [root + "/" + release + ".mjs"]: supervisor,
+    [root + "/" + release + ".bridge.mjs"]: bridge,
   });
   await target.run(`# stage server and dependencies
     cd ${root}
@@ -127,6 +133,7 @@ async function install(target) {
     stage=$(mktemp -d)
     tar xzf ${release}.tgz -C "$stage" --strip-components=1
     mv ${release}.mjs "$stage/server.mjs"
+    mv ${release}.bridge.mjs "$stage/bridge.mjs"
     rm ${release}.tgz
     for candidate in current /usr/local/lib/node_modules/t3; do
       if test -d "$candidate/node_modules" && test "$(jq -Sc .dependencies "$stage/package.json")" = "$(jq -Sc .dependencies "$candidate/package.json")"; then
@@ -154,7 +161,7 @@ async function connect(target) {
       rm vpn.tgz
     fi
     ${ts} status --json 2>/dev/null | jq -r .BackendState || true`);
-  const files = { [runtime + "/key"]: key, [runtime + "/bridge.mjs"]: bridge };
+  const files = { [runtime + "/key"]: key };
   if (status !== "Running")
     files[runtime + "/enroll"] = secret(
       NodeOS.homedir() + "/.agents/skills/tailscale/scripts/mintkey",
@@ -170,9 +177,6 @@ async function connect(target) {
       fi
       ${ts} up --accept-dns=false --hostname=${host} --auth-key=file:${runtime}/enroll --timeout=15s >/dev/null
     fi
-    if ! curl -sS -o /dev/null http://127.0.0.1:49173/mcp; then
-      node bridge.mjs >bridge.log 2>&1 </dev/null &
-    fi
     ${ts} serve --bg --tcp=443 tcp://127.0.0.1:49174 >/dev/null
     ${ts} status --json | jq -r .Self.DNSName`);
   if (
@@ -184,7 +188,7 @@ async function connect(target) {
     host: dnsName.slice(0, -1),
     port: 443,
     key,
-    registration: ".local/executor/server.json",
+    registration: agent ? ".local/executor-agent/server.json" : ".local/executor/server.json",
   });
   socket.on("error", () => socket.destroy());
   try {
@@ -219,7 +223,7 @@ while (process.connected) {
   try {
     const target = await find();
     if (target) {
-      await configureFiles({ org: target.org, scope, readSecret });
+      await configureFiles({ org: target.org, scope, readSecret, agent });
       await install(target);
       await connect(target);
       attempt = 0;

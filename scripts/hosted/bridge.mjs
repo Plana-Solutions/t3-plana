@@ -1,5 +1,6 @@
 // The laptop dials the sandbox. Inside this mutually authenticated socket, the
 // sandbox is the HTTP client, so the laptop never opens a listening port.
+import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import * as NodeHttp2 from "node:http2";
 import * as NodeTls from "node:tls";
@@ -35,7 +36,7 @@ export function dial({ host, port, key, registration }) {
     rejectUnauthorized: false, // PSK-only suite, no certificates
     pskCallback: () => ({ identity: "executor", psk: key }),
   });
-  socket.setKeepAlive(true, 30000);
+  socket.setKeepAlive(true, 5000);
   socket.setTimeout(15000, () => socket.destroy());
   socket.once("secureConnect", () => {
     socket.setTimeout(0);
@@ -79,12 +80,23 @@ export function listen(key, port = 49173, tunnel = 49174) {
       const current = NodeHttp2.connect("http://localhost", { createConnection: () => socket });
       session?.destroy();
       session = current;
+      server.emit("executorReady");
       current.on("error", () => socket.destroy());
     },
   );
   server.listen(tunnel, "127.0.0.1");
-  const mcp = NodeHttp.createServer((req, res) => {
+  const mcp = NodeHttp.createServer(async (req, res) => {
     if (!valid(req.method, req.url)) return res.writeHead(403).end();
+    // Linking restarts Daytona. Discovery can arrive before the laptop reconnects.
+    // Wait inside T3's 30-second connect budget, and never replay a forwarded request.
+    if (!session || session.closed || session.destroyed) {
+      try {
+        await NodeEvents.once(server, "executorReady", { signal: AbortSignal.timeout(24000) });
+      } catch {
+        return res.writeHead(503).end();
+      }
+    }
+    if (res.destroyed) return;
     if (!session || session.closed || session.destroyed) return res.writeHead(503).end();
     const stream = session.request({
       ":method": req.method,
@@ -107,5 +119,3 @@ export function listen(key, port = 49173, tunnel = 49174) {
     },
   };
 }
-
-if (import.meta.main) listen(() => NodeFS.readFileSync("/run/plana-dev/key"));

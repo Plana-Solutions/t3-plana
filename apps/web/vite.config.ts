@@ -64,9 +64,25 @@ if (
 ) {
   previewOrigins.set(devServer.host, devServer.origin);
 }
+const agentRole = process.env.PLANA_AGENT_ROLE;
 function previewCookies(host: string | undefined) {
   const secure = previewOrigins.get(host ?? "")?.startsWith("https:");
-  return { secure, prefix: `${secure ? "__Secure-" : ""}plana-dev-${port}.` };
+  return {
+    secure,
+    prefix: `${secure ? "__Secure-" : ""}plana-dev-${port}${agentRole ? "-agent-" + agentRole : ""}.`,
+  };
+}
+function scopeCookies(cookies: string[], host: string | undefined) {
+  const { secure, prefix } = previewCookies(host);
+  return cookies
+    .filter((cookie) => cookie.startsWith(workerCookie))
+    .map((cookie) => {
+      const scoped = (prefix + cookie.slice(workerCookie.length)).replace(
+        /;\s*Path=\/(?=;|$)/i,
+        "; Path=/api/plana-auth",
+      );
+      return secure ? scoped : scoped.replace(/;\s*Secure(?=;|$)/i, "");
+    });
 }
 const authOrigin = URL.parse(configuredPlanaAuthUrl);
 const workerCookie =
@@ -449,12 +465,22 @@ export default defineConfig(({ command, mode }) => {
   if (previewAuth && !/^[a-f0-9]{32}$/.test(worktree ?? "")) {
     throw new Error("Missing worktree identity. Launch with vp run dev:hosted.");
   }
+  if (
+    agentRole &&
+    previewAuth &&
+    (sharedBuild ||
+      devServer?.protocol === "https:" ||
+      !["admin", "member"].includes(agentRole) ||
+      configuredPlanaPolicyUrl !== "https://plana-policy-api-dev.plana-marketing-site.workers.dev")
+  )
+    throw Error("Agent mode requires an unshared loopback dev server");
   const sessions = new Map<string, NodeChildProcess.ChildProcess>();
   function syncSession(subject: string) {
     if (
       !worktree ||
       !subject.startsWith(`wt-${worktree}-`) ||
       !/^wt-[a-f0-9]{32}-[A-Za-z0-9_-]+$/.test(subject) ||
+      (agentRole && subject !== "wt-" + worktree + "-agent-" + worktree + "-" + agentRole) ||
       sessions.has(subject)
     )
       return;
@@ -466,6 +492,7 @@ export default defineConfig(({ command, mode }) => {
         PATH: process.env.PATH,
         USER: process.env.USER,
         PLANA_DEV_SUBJECT: subject,
+        PLANA_AGENT_ROLE: agentRole,
       },
     });
     sessions.set(subject, child);
@@ -522,6 +549,49 @@ export default defineConfig(({ command, mode }) => {
         },
         configureServer(server) {
           server.httpServer?.once("close", stopSessions);
+          if (!agentRole || !worktree) return;
+          let claimed = false;
+          server.middlewares.use((request, response, next) => {
+            if (
+              claimed ||
+              request.url !== "/" ||
+              request.method !== "GET" ||
+              request.headers.host !== "127.0.0.1:" + port ||
+              request.socket.remoteAddress !== "127.0.0.1" ||
+              request.headers["sec-fetch-site"] !== "none" ||
+              request.headers["sec-fetch-dest"] !== "document" ||
+              request.headers["sec-fetch-mode"] !== "navigate" ||
+              request.headers.origin ||
+              request.headers.referer
+            )
+              return next();
+            claimed = true;
+            NodeChildProcess.execFile(
+              process.execPath,
+              ["scripts/hosted/agent.mjs", worktree, agentRole],
+              {
+                cwd: NodePath.resolve(import.meta.dirname, "../.."),
+                timeout: 45000,
+                env: { HOME: process.env.HOME, PATH: process.env.PATH, USER: process.env.USER },
+              },
+              (error, stdout) => {
+                response.setHeader("Cache-Control", "private, no-store");
+                if (error) {
+                  claimed = false;
+                  response.statusCode = 503;
+                  response.end(
+                    "Could not provision the dev agent. Check Infisical access and dev Policy.",
+                  );
+                  return;
+                }
+                const cookies: string[] = JSON.parse(stdout);
+                response.setHeader("Set-Cookie", scopeCookies(cookies, request.headers.host));
+                response.statusCode = 303;
+                response.setHeader("Location", "/");
+                response.end();
+              },
+            );
+          });
         },
         configurePreviewServer(server) {
           server.httpServer?.once("close", stopSessions);
@@ -683,16 +753,7 @@ export default defineConfig(({ command, mode }) => {
                     }
                     const cookies = response.headers["set-cookie"];
                     if (!cookies) return;
-                    const { secure, prefix } = previewCookies(incoming.headers.host);
-                    response.headers["set-cookie"] = cookies
-                      .filter((cookie) => cookie.startsWith(workerCookie))
-                      .map((cookie) => {
-                        const scoped = (prefix + cookie.slice(workerCookie.length)).replace(
-                          /;\s*Path=\/(?=;|$)/i,
-                          "; Path=/api/plana-auth",
-                        );
-                        return secure ? scoped : scoped.replace(/;\s*Secure(?=;|$)/i, "");
-                      });
+                    response.headers["set-cookie"] = scopeCookies(cookies, incoming.headers.host);
                   });
                 },
               },

@@ -417,17 +417,18 @@ const command = Command.make(
       Flag.withDescription("Source organization. Required with EXECUTOR_ACCESS_TOKEN."),
       Flag.optional,
     ),
+    agent: Flag.Boolean("agent").pipe(Flag.withDefault(false)),
     settle: Flag.Boolean("settle").pipe(Flag.withDefault(false)),
     stop: Flag.Boolean("stop").pipe(
       Flag.withDescription("Stop this worktree's Executor instead of seeding it."),
       Flag.withDefault(false),
     ),
   },
-  ({ slugs, sourceHost, organization, stop, settle }) =>
+  ({ slugs, sourceHost, organization, stop, settle, agent }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const root = path.dirname(import.meta.dirname);
-      const dataDir = path.join(root, ".local", "executor");
+      const dataDir = path.join(root, ".local", agent ? "executor-agent" : "executor");
       const fs = yield* FileSystem.FileSystem;
       const resume = path.join(dataDir, "resume-url");
       if (stop || settle) {
@@ -468,7 +469,7 @@ const command = Command.make(
         dataDir,
         rememberedHostFile: path.join(NodeOS.homedir(), ".local/state/executor/auth/host.json"),
       }).pipe(
-        Effect.tap((local) => writeWorktreeDevSettings(root, local)),
+        Effect.tap((local) => (agent ? Effect.void : writeWorktreeDevSettings(root, local))),
         Effect.tap((local) => writePrivateFile(resume, local.url)),
         Effect.onError(() =>
           alreadyRegistered
@@ -477,7 +478,9 @@ const command = Command.make(
         ),
       );
       yield* Console.log(yield* encodeLocalExecutor(seeded));
-      yield* Console.error("Stop this worktree's Executor with vp run executor:seed --stop.");
+      yield* Console.error(
+        `Stop this worktree's Executor with vp run executor:seed --stop${agent ? " --agent" : ""}.`,
+      );
     }).pipe(Effect.scoped),
 ).pipe(
   Command.withDescription(

@@ -12,7 +12,7 @@ automation system. For native mobile testing, use
 
 ## Start the app
 
-For Plana, use `vp run dev:hosted` from the current worktree. Only the web
+For Plana, use `vp run dev:hosted --agent` from the current worktree. Only the web
 client and the worktree Executor run locally. Use the dev account and confirm
 the sandbox belongs to this worktree before editing data. Report missing
 hosted prerequisites. Never start a local backend, Electron or Docker, pair
@@ -32,7 +32,7 @@ unavailable simply because no tab exists yet; opening a tab needs no user action
 Stop verification and explain the blocker only if the tools are absent or
 `preview_open` reports unavailable or fails.
 
-Open the printed web URL and sign in through hosted dev Better Auth.
+Open the printed loopback URL directly in a fresh browser tab. The first navigation signs in with a 30-minute test session. Use `--role member` to test non-admin access. Restart for another session. Never use a personal login for an agent test.
 Use approved test recipients only. Never paste credentials into chat.
 
 ## Verify and retain

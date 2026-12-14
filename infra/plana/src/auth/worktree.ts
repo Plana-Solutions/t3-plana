@@ -19,12 +19,17 @@ export const worktreeAuth = (options: JwtOptions) =>
           matcher: (ctx) => ctx.path === "/get-session" || ctx.path === "/token",
           handler: createAuthMiddleware(async (ctx) => {
             const scope = ctx.headers?.get("x-plana-worktree");
+            const session = ctx.context.session;
+            const agent =
+              session && /^agent-([a-f0-9]{32})-(?:admin|member)$/.exec(session.user.id);
+            // The preceding JWT plugin sets an unscoped token even on a later hook's refusal.
+            if (scope != null || agent) ctx.context.responseHeaders?.delete("set-auth-jwt");
+            if (agent && agent[1] !== scope) throw new APIError("FORBIDDEN");
             if (scope == null) return;
             if (!scopePattern.test(scope)) throw new APIError("BAD_REQUEST");
             ctx.setHeader("x-plana-worktree", scope);
             ctx.setHeader("cache-control", "private, no-store");
             const result: unknown = ctx.context.returned;
-            const session = ctx.context.session;
             if (!session || !result || typeof result !== "object" || isAPIError(result)) return;
             const id = `wt-${scope}-${session.user.id}`;
             if (!worktreeIdentity(id)) throw new APIError("BAD_REQUEST");

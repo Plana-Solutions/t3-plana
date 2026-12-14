@@ -11,6 +11,7 @@ import type { SendAccountEvent } from "./accountWebhook.ts";
 import { planaProvisionPlugin, type SetupConfig } from "./customers.ts";
 import type { SendPlanaEmail } from "./email.ts";
 import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
+import { agentAuth } from "./agent.ts";
 import { worktreeAuth } from "./worktree.ts";
 import { primaryRole } from "./roles.ts";
 
@@ -155,6 +156,9 @@ export const make = (settings: PlanaAuthSettings) => {
       }),
       jwt(jwtOptions),
       ...(settings.setup.stage === "dev" ? [worktreeAuth(jwtOptions)] : []),
+      ...(settings.setup.stage === "dev" && settings.setupToken
+        ? [agentAuth(settings.setupToken)]
+        : []),
       planaInvitePlugin(inviteDeps),
       planaProvisionPlugin({
         ...inviteDeps,

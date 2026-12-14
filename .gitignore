@@ -16,6 +16,8 @@ build/
 release/
 release-mock/
 .t3
+/.local/hosted/
+/.local/executor-agent/
 .idea/
 apps/web/.playwright
 apps/web/playwright-report

@@ -48,6 +48,11 @@ const WorktreePolicy = Context.Reference<boolean>("plana/WorktreePolicy", {
   defaultValue: () => false,
 });
 
+const fileBucket = (orgId: string, root: string) =>
+  /^agent-[a-f0-9]{32}$/.test(orgId) && root === "worktrees/" + orgId.slice(6) + "/"
+    ? "plana-agent-tests"
+    : orgId;
+
 const worktreePrefix = (auth: PolicyHttpAuthConfig, userId: string) => {
   const identity = auth.development && worktreeIdentity(userId);
   return identity ? `worktrees/${identity.scope}/` : "";
@@ -402,7 +407,7 @@ const projectFilesRoute = (
       const granted = grant(identity.orgId, params);
       if (!granted) return HttpServerResponse.text("invalid project slug", { status: 400 });
       const root = worktreePrefix(auth, identity.userId);
-      const credentials = config.buckets.get(identity.orgId);
+      const credentials = config.buckets.get(fileBucket(identity.orgId, root));
       if (root && !credentials) return HttpServerResponse.empty({ status: 503 });
       const s3 = credentials
         ? yield* credentials
@@ -476,7 +481,7 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       )
         return HttpServerResponse.empty({ status: 400 });
       const root = worktreePrefix(auth, userId);
-      if (root && !auth.projectFiles?.buckets.has(orgId))
+      if (root && !auth.projectFiles?.buckets.has(fileBucket(orgId, root)))
         return HttpServerResponse.empty({ status: 503 });
       const key = root + projectFileKey(orgId, undefined, path);
       if (new TextEncoder().encode(key).length > 1024)
@@ -487,7 +492,9 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       if (length > 100_000_000) return HttpServerResponse.empty({ status: 413 });
       const source = request.source;
       if (!(source instanceof Request)) return HttpServerResponse.empty({ status: 500 });
-      return HttpServerResponse.empty({ status: yield* upload(orgId, key, source.body) });
+      return HttpServerResponse.empty({
+        status: yield* upload(fileBucket(orgId, root), key, source.body),
+      });
     }),
   );
 

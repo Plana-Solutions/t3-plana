@@ -901,7 +901,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const state = path.join(root, ".local", "hosted");
-    const identity = path.join(state, "worktree");
+    const identity = path.join(state, env.PLANA_AGENT_ROLE ? "agent-worktree" : "worktree");
     yield* fs.makeDirectory(state, { recursive: true, mode: 0o700 });
     if (!(yield* fs.exists(identity))) {
       yield* fs.writeFileString(
@@ -949,6 +949,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
         command: yield* HostProcess.ExecutablePath,
         args: [
           "scripts/executor-seed.ts",
+          ...(env.PLANA_AGENT_ROLE ? ["--agent"] : []),
           "property-base",
           "--source-host",
           "https://executor-next.planasolutions.ai",

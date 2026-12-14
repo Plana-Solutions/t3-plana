@@ -196,7 +196,7 @@ export const layer = Api.make(
     const pairedStage = stage === "staging" ? "staging" : "dev";
     const planaAuthIssuer = Option.getOrElse(
       configuredPlanaAuthIssuer,
-      () => `https://plana-policy-api-${pairedStage}.planasolutions.workers.dev`,
+      () => `https://dashboard-${pairedStage}.planasolutions.ai`,
     ).trim();
     const planaAuthAudience = Option.getOrElse(
       configuredPlanaAuthAudience,

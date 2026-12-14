@@ -197,13 +197,15 @@ export const layer = PolicyApi.make(
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
       observability: POLICY_WORKER_OBSERVABILITY,
-      ...(stage === "prod"
+      ...(stage === "prod" ? { domain: POLICY_PROD_DOMAIN, workersDev: false } : {}),
+      ...(stage === "prod" || name === "PlanaPolicy"
         ? {
-            domain: POLICY_PROD_DOMAIN,
-            workersDev: false,
             // Sign-in is served from the dashboard host too, so its cookie is first-party there.
             routes: [
-              { pattern: `dashboard.${DASHBOARD_ZONE}/api/plana-auth/*`, zoneName: DASHBOARD_ZONE },
+              {
+                pattern: `dashboard${stage === "prod" ? "" : `-${stage}`}.${DASHBOARD_ZONE}/api/plana-auth/*`,
+                zoneName: DASHBOARD_ZONE,
+              },
             ],
           }
         : {}),
@@ -257,7 +259,7 @@ export const layer = PolicyApi.make(
     }
     const authBaseUrl = Option.getOrElse(
       configuredAuthBaseUrl,
-      () => `https://plana-policy-api-${stage}.planasolutions.workers.dev`,
+      () => `https://dashboard-${stage}.${DASHBOARD_ZONE}`,
     )
       .trim()
       .replace(/\/+$/, "");

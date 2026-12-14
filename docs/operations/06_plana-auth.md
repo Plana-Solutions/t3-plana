@@ -11,7 +11,7 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 
 ## How it fits together
 
-- **Where it lives.** The policy Worker serves `/api/plana-auth/*` on `dashboard.planasolutions.ai`, the web app's host, so the session cookie is first-party. That route must win over the `plana-dashboard-web` custom domain on the same host.
+- **Where it lives.** The policy Worker serves `/api/plana-auth/*` on the dashboard host, so the session cookie is first-party. That route must win over the web Worker's custom domain on the same host.
 - **Data.** Users, sessions and organizations are in the `PlanaAuthDb` D1 database, created with `jurisdiction: "eu"`. The deploy creates BetterAuth's tables. Changing the jurisdiction replaces the database and loses every account.
 - **Signing secret.** Alchemy provisions BetterAuth's secret on the first deploy and keeps it. Rotating it signs everyone out.
 - **Tokens.** The web app gets an EdDSA token from `/api/plana-auth/token` carrying `org_id` and `org_role`. The relay and the policy API verify it against `/api/plana-auth/jwks`. Owners and admins manage their organization's policy and members.
@@ -31,6 +31,23 @@ Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 `PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `PLANA_RELAY_URL`, a new member gets their sandbox when the app first asks for it. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
 
 Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `CLERK_PUBLISHABLE_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (`/` and `/relay`), `CLERK_SECRET_KEY` in `/`, every `T3CODE_CLERK_*` (`/`, `/relay`, `/sandbox-wake`), and the whole `/clerk-prod-staging` folder. The relay's optional `CLERK_SECRET_KEY` stays only if T3 Chat linking is in use.
+
+## Hosted dev dashboard
+
+The dev dashboard is `https://dashboard-dev.planasolutions.ai`. Set `PLANA_AUTH_BASE_URL` in the policy Worker's Infisical dev `/` folder and `PLANA_AUTH_ISSUER` in the relay's dev `/relay` folder to that origin. Deploy the policy Worker and relay with those settings before deploying the web Worker.
+
+From the repository root, build with the same four settings `deploy-web.yml` gives the production build, then deploy with Cloudflare credentials. Pass the build only those settings: a build run under `infisical run` would also bake in the folder's unused `T3CODE_CLERK_*` values.
+
+```sh
+export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
+export VITE_PLANA_AUTH_URL=https://dashboard-dev.planasolutions.ai
+export VITE_PLANA_POLICY_URL="$(infisical secrets get PLANA_POLICY_URL --env=dev --path=/ --plain)"
+export T3CODE_RELAY_URL="$(infisical secrets get T3CODE_RELAY_URL --env=dev --path=/ --plain)"
+vp run --filter @t3tools/web build
+node scripts/apply-web-brand-assets.ts --channel latest
+cd apps/web
+infisical run --env=dev --path=/ -- vp dlx wrangler@4.165.0 deploy --env dev
+```
 
 ## Hosted product analytics
 

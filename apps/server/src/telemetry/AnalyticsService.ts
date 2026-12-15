@@ -27,6 +27,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
 import * as EventSink from "./EventSink.ts";
+import { AgentTraceContext } from "./PlanaTracing.ts";
 import type { UsageService } from "../usage/UsageService.ts";
 import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
@@ -140,10 +141,7 @@ export class AnalyticsService extends Context.Service<
       },
     ) => Effect.Effect<boolean>;
 
-    readonly submitFeedback?: (
-      input: PlanaFeedbackInput,
-      traceId?: string,
-    ) => Effect.Effect<boolean>;
+    readonly submitFeedback?: (input: PlanaFeedbackInput) => Effect.Effect<boolean>;
     readonly planaBinding?: symbol | null;
     readonly planaBindings?: Stream.Stream<symbol> | undefined;
     readonly flush: Effect.Effect<void>;
@@ -470,14 +468,16 @@ export const make = Effect.gen(function* () {
     flush,
     recordOwners,
     submitFeedback: Effect.fn("AnalyticsService.submitFeedback")(
-      function* (input, traceId) {
+      function* (input) {
         if (!hosted || !(yield* telemetryEnabled) || !distinctId) return false;
         const uuid = yield* crypto.uuidV7();
         const capturedAt = DateTime.formatIso(yield* DateTime.now);
         const binding = policy.analytics;
         if (!binding) return false;
-        const { category, message, page, version } = input;
-        return yield* sink
+        const { category, message, page, version, answer } = input;
+        const link =
+          answer && (yield* AgentTraceContext).feedback?.(answer.threadId, answer.runId, message);
+        yield* sink
           .send(binding.context, [
             {
               event: "plana_feedback_submitted",
@@ -498,13 +498,15 @@ export const make = Effect.gen(function* () {
                       ),
                     }
                   : {}),
-                ...(traceId ? { $ai_trace_id: traceId } : {}),
+                ...(link ? { $ai_trace_id: link.traceId } : {}),
               },
               uuid,
               capturedAt,
             },
           ])
-          .pipe(Effect.timeout(SEND_TIMEOUT), Effect.as(true));
+          .pipe(Effect.timeout(SEND_TIMEOUT));
+        if (link) yield* link.submit;
+        return true;
       },
       Effect.orElseSucceed(() => false),
     ),

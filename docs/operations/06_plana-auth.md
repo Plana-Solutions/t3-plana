@@ -163,6 +163,12 @@ Deploy the platform once for each authorized stage. Review the Policy plan for a
 - [Plana Operations](https://plana-operations.executor.apps.planasolutions.ai) is a private Apps v2 app on the internal Executor host. Its [private Git repository](https://executor.planasolutions.ai/git/yGSGpADRfmwNNG40TGFjalqaL1PzbPFc/plana-operations.git) owns the dashboard, tools and bundled skill. Rebuild `ui/dist` with Vite before deploying UI changes because the internal host lacks the page build dependencies. Keep Operations separate from the customer host. Use a separate private app for another stage so the production app stays pinned to production.
 - Verify the audience before configuring `MAINTAINER_ORG`, `STAGE`, `POLICY_ORIGIN` and the stage's secret `SETUP_TOKEN`. Tools and dashboard require an owner or admin in the pinned internal organization with access to the app. Never put cloud, parent, bot or Infisical credentials in Operations.
 
+### Verify an existing internal dev app
+
+For an already provisioned internal organization, set `PLANA_DEV_ASSIGNMENT` in the dev policy project's root to the [DevAssignment](../../infra/plana/src/provisioning/model.ts) JSON, including the deployed app's public file key. Confirm the deployment uses the dev Policy origin. Pin the source and commit to the template revision used for the copy. The organization must match `PLANA_INTERNAL_ORG_ID`. While this setting is present, dev onboarding only verifies that organization. It cannot create new companies' resources.
+
+Use `PLANA_DEV_FILE_READER` with read access to dev `/executor-files` and `/executor-bots`, `PLANA_DEV_TOKEN_READER` with Account API Tokens Read, and the separate dev `PLANA_PARENT_READER` above. Keep the maintainer password and provisioning write tokens out of dev. Renew the readers before expiry and redeploy the dev Policy Worker. Use the normal setup and bot consent flow below. Review any change in deployment, app identity or audience before updating the assignment.
+
 ## Create a customer
 
 Use the [maintainer onboarding skill](../../.agents/skills/plana-onboard/SKILL.md) and Operations on the authorized stage. Check the exact slug and name, start setup, then save the Better Auth ID. The Cloudflare Effect Workflow automatically provisions EU R2 storage, tokens, Infisical secrets, the Executor bot, group, pinned property-base copy, audience and scoped connection, then prepares bot consent.

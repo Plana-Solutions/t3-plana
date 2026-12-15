@@ -57,6 +57,7 @@ export const CustomerResult = Schema.Struct({
 
 export interface SetupConfig {
   readonly stage: string;
+  readonly assignedDevOrgId?: string;
   readonly email: boolean;
   readonly provisioning: (
     orgId: string,
@@ -147,10 +148,11 @@ const provisionCustomer = async (
       !input.organizationId ||
       setup.files(organizationId) ||
       setup.executor(organizationId) ||
-      (await context.adapter.findOne({
-        model: "member",
-        where: [{ field: "organizationId", value: organizationId }],
-      }))
+      (!(setup.stage === "dev" && setup.assignedDevOrgId === organizationId) &&
+        (await context.adapter.findOne({
+          model: "member",
+          where: [{ field: "organizationId", value: organizationId }],
+        })))
     ) {
       throw new APIError("CONFLICT", {
         message: "Existing organization requires an explicit ID and an empty configuration",

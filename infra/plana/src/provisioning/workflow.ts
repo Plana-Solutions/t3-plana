@@ -18,6 +18,7 @@ import * as OrgPolicyObject from "../orgPolicyObject.ts";
 import { reconcileExecutor } from "./executor.ts";
 import {
   ConsentChallenge,
+  DevAssignment,
   Executor,
   OrgId,
   Progress,
@@ -26,6 +27,7 @@ import {
   StorageBlock,
   executorNextOrigin,
   type Block,
+  type ExistingDevConfig,
   type ProvisioningConfig,
   type ReportingSelection,
 } from "./model.ts";
@@ -47,6 +49,7 @@ const consentSubmitted = DurableDeferred.make("consent", { success: Schema.NonEm
 
 const isStorageBlock = Schema.is(StorageBlock);
 const decodeStage = Schema.decodeUnknownEffect(Stage);
+const decodeDevAssignment = Schema.decodeOption(Schema.fromJsonString(DevAssignment));
 const encodeStorage = Schema.encodeEffect(Schema.fromJsonString(Storage));
 const encodeExecutor = Schema.encodeEffect(Schema.fromJsonString(Executor));
 const decodeProgress = Schema.decodeUnknownEffect(
@@ -70,43 +73,74 @@ const nonEmptyRedacted = (name: string) =>
   );
 
 export const loadProvisioningConfig = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
   const accountId = yield* nonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID");
-  const cloudflareToken = yield* nonEmptyRedacted("PLANA_PROVISION_CF_TOKEN");
-  const infisicalToken = yield* nonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN");
   const nextOrg = yield* nonEmptyString("PLANA_NEXT_ORG");
   const nextDevelopers = yield* nonEmptyString("PLANA_NEXT_DEVELOPERS");
-  const nextMaintainer = yield* nonEmptyString("PLANA_NEXT_MAINTAINER");
-  const nextPassword = yield* nonEmptyRedacted("PLANA_NEXT_PASSWORD");
   const propertyBase = yield* nonEmptyString("PLANA_PROPERTY_BASE");
   const propertyCommit = yield* nonEmptyString("PLANA_PROPERTY_COMMIT");
+  if (
+    Option.isNone(accountId) ||
+    Option.isNone(nextOrg) ||
+    Option.isNone(nextDevelopers) ||
+    Option.isNone(propertyBase) ||
+    Option.isNone(propertyCommit)
+  )
+    return null;
+  const shared = {
+    accountId: accountId.value,
+    nextOrg: nextOrg.value,
+    nextDevelopers: nextDevelopers.value,
+    propertyBase: propertyBase.value,
+    propertyCommit: propertyCommit.value,
+  };
+  if (stage === "dev") {
+    const raw = yield* nonEmptyString("PLANA_DEV_ASSIGNMENT");
+    if (Option.isSome(raw)) {
+      const assignment = decodeDevAssignment(raw.value);
+      const internal = yield* nonEmptyString("PLANA_INTERNAL_ORG_ID");
+      const reader = yield* nonEmptyRedacted("PLANA_DEV_FILE_READER");
+      const inventory = yield* nonEmptyRedacted("PLANA_DEV_TOKEN_READER");
+      if (
+        Option.isNone(assignment) ||
+        Option.isNone(internal) ||
+        assignment.value.orgId !== internal.value ||
+        Option.isNone(reader) ||
+        Option.isNone(inventory)
+      )
+        return null;
+      return {
+        ...shared,
+        assignment: assignment.value,
+        nextOrigin: executorNextOrigin,
+        cloudflareToken: inventory.value,
+        infisicalToken: reader.value,
+      } satisfies ExistingDevConfig;
+    }
+  }
+  const cloudflareToken = yield* nonEmptyRedacted("PLANA_PROVISION_CF_TOKEN");
+  const infisicalToken = yield* nonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN");
+  const nextMaintainer = yield* nonEmptyString("PLANA_NEXT_MAINTAINER");
+  const nextPassword = yield* nonEmptyRedacted("PLANA_NEXT_PASSWORD");
   const nextOrigin = Option.getOrElse(
     yield* nonEmptyString("PLANA_NEXT_ORIGIN"),
     () => executorNextOrigin,
   );
   if (
-    Option.isNone(accountId) ||
     Option.isNone(cloudflareToken) ||
     Option.isNone(infisicalToken) ||
-    Option.isNone(nextOrg) ||
-    Option.isNone(nextDevelopers) ||
     Option.isNone(nextMaintainer) ||
-    Option.isNone(nextPassword) ||
-    Option.isNone(propertyBase) ||
-    Option.isNone(propertyCommit)
+    Option.isNone(nextPassword)
   ) {
     return null;
   }
   return {
-    accountId: accountId.value,
+    ...shared,
     cloudflareToken: cloudflareToken.value,
     infisicalToken: infisicalToken.value,
     nextOrigin,
-    nextOrg: nextOrg.value,
-    nextDevelopers: nextDevelopers.value,
     nextMaintainer: nextMaintainer.value,
     nextPassword: nextPassword.value,
-    propertyBase: propertyBase.value,
-    propertyCommit: propertyCommit.value,
   } satisfies ProvisioningConfig;
 });
 
@@ -168,7 +202,11 @@ const implementation = Workflows.layer(
     const legacyIds = yield* loadLegacyConnectionIds;
 
     return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }, execution) {
-      if (!config || !parentToken) {
+      if (
+        !config ||
+        !parentToken ||
+        ("assignment" in config && (stage !== "dev" || orgId !== config.assignment.orgId))
+      ) {
         yield* Activity.make({
           name: "reject-unconfigured",
           success: Schema.Boolean,
@@ -193,7 +231,9 @@ const implementation = Workflows.layer(
             .run();
           const id = yield* companyFileId(orgId);
           const outcome = yield* provideOutboundHttp(
-            provisionStorage(config, { orgId, stage }),
+            "assignment" in config
+              ? Effect.succeed(config.assignment.storage)
+              : provisionStorage(config, { orgId, stage }),
           ).pipe(
             Effect.map((storage) => ({ ok: true as const, storage })),
             Effect.catchCause((cause) => {
@@ -464,7 +504,7 @@ const isValidConsentCallback = (raw: string) => {
 
 export const make = Effect.fn("Provisioning.make")(function* (
   stage: string,
-  enabled: boolean,
+  config: ProvisioningConfig | ExistingDevConfig | null,
   legacy: Readonly<Record<string, string>> | undefined,
   parentToken: Redacted.Redacted<string> | undefined,
   legacyBuckets: ReadonlySet<string>,
@@ -485,7 +525,8 @@ export const make = Effect.fn("Provisioning.make")(function* (
       if (action !== "status") {
         const environment = yield* decodeStage(stage).pipe(Effect.orDie);
         if (
-          !enabled ||
+          !config ||
+          ("assignment" in config && (stage !== "dev" || orgId !== config.assignment.orgId)) ||
           !parentToken ||
           legacyBuckets.has(orgId) ||
           (legacy && Object.hasOwn(legacy, orgId))

@@ -12,7 +12,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
 import { ensureCopy } from "./copy.ts";
-import { ensureCompanyConnection } from "./executor.ts";
+import { ensureCompanyConnection, verifyDevAssignment } from "./executor.ts";
+import { executorNextOrigin, type ExistingDevConfig } from "./model.ts";
 import { provisionStorage, verifyAccess, type StorageConfig } from "./storage.ts";
 import { matchesReader } from "./verify.ts";
 
@@ -295,6 +296,58 @@ it.effect("refuses to create a duplicate token when Cloudflare and Infisical dis
     assert.equal(error, "Ambiguous one-time token");
     assert.deepEqual(state.writes, []);
   }),
+);
+
+it.effect(
+  "only accepts the pinned development app, key and bucket for the internal organization",
+  () =>
+    Effect.gen(function* () {
+      const orgId = "org_dev";
+      const id = yield* companyFileId(orgId);
+      const storage = {
+        bucket: "plana-files-dev-" + id,
+        account: storageConfig.accountId,
+        reader: "reader",
+        parent: "parent",
+        secret: "R2_" + id.toUpperCase(),
+      };
+      const executor = {
+        app: company.app,
+        source: company.source,
+        slug: "north",
+        bot: "bot",
+        group: "group",
+        deployment: "deployment",
+        commit: "commit",
+        connection: "plana-dev-" + id,
+        fileKey: "a".repeat(43),
+      };
+      const config: ExistingDevConfig = {
+        ...storageConfig,
+        nextOrigin: executorNextOrigin,
+        nextOrg: "org",
+        nextDevelopers: "developers",
+        propertyBase: executor.source,
+        propertyCommit: executor.commit,
+        assignment: { orgId, storage, executor },
+      };
+      const input = { orgId, storage, executor, outcomeProfile: null, stage: "dev" as const };
+      assert.deepEqual(yield* verifyDevAssignment(config, { ...input, executor: null }), executor);
+      assert.deepEqual(yield* verifyDevAssignment(config, input), executor);
+      for (const change of [
+        { stage: "prod" as const },
+        { stage: "staging" as const },
+        { orgId: "other" },
+        { storage: { ...storage, bucket: "plana-files-prod-" + id } },
+        { executor: { ...executor, app: company.source } },
+        { executor: { ...executor, fileKey: "b".repeat(43) } },
+      ]) {
+        assert.equal(
+          yield* Effect.flip(verifyDevAssignment(config, { ...input, ...change })),
+          "conflict",
+        );
+      }
+    }),
 );
 
 it.effect("rejects mis-scoped token policies during verifyAccess", () =>

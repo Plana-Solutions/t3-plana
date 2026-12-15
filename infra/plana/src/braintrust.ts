@@ -220,7 +220,7 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
       !Schema.is(pin)({ id: row.id, version: row._xact_id })
     )
       return yield* Effect.fail("Invalid organization parameters");
-    const text = row.function_data.data.organization_instructions;
+    const text = row.function_data.data.organization_instructions ?? "";
     if (
       typeof text !== "string" ||
       text.length > 8192 ||
@@ -234,17 +234,18 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
     Effect.provide([Braintrust.fromApiKey({ apiKey, apiBaseUrl }), FetchHttpClient.layer]),
     Effect.timeout("2 seconds"),
     Effect.catchCause(() =>
-      Effect.logWarning("Braintrust organization parameters unavailable").pipe(
-        Effect.as(cached?.value),
-      ),
+      Effect.logWarning("Braintrust organization parameters unavailable").pipe(Effect.as(null)),
     ),
   );
   const previous = instructionsCache.get(key);
-  if (previous && previous.until > now + 15000) return previous.value;
+  // A concurrent successful refresh can finish while this request is failing.
+  if (previous && (previous.until > now + 15000 || (result === null && previous.until > now)))
+    return previous.value;
+  const value = result === null ? previous?.value : result;
   if (instructionsCache.size >= 256)
     instructionsCache.delete(instructionsCache.keys().next().value ?? "");
-  instructionsCache.set(key, { value: result, until: now + 15000 });
-  return result;
+  instructionsCache.set(key, { value, until: now + 15000 });
+  return value;
 });
 
 const cache = new Map<string, { pin: Resolved; until: number }>();

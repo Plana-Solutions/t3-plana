@@ -1420,7 +1420,7 @@ it.effect(
           codex: [],
         },
       };
-      const read = (org: string, text: string, version = "1", owner = org) =>
+      const read = (org: string, text: string | null, version = "1", owner = org) =>
         refreshProject(project, org).pipe(
           Effect.provideService(FetchHttpClient.Fetch, async (input) => {
             const slug = new URL(new Request(input).url).searchParams.get("slug");
@@ -1465,5 +1465,7 @@ it.effect(
       assert.include(view(next).versions.claudeAgent, id + "@2");
       yield* TestClock.adjust("16 seconds");
       assert.deepEqual(yield* read("A", "B only", "3", "B"), next);
+      yield* TestClock.adjust("16 seconds");
+      assert.equal((yield* read("A", null, "4")).prompts.claudeAgent[0]?.text, "Shared");
     }),
 );

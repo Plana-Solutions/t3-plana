@@ -38,6 +38,7 @@ import { parseRateTable } from "../usage/usagePricing.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import * as EventSink from "./EventSink.ts";
+import { AgentTraceContext } from "./PlanaTracing.ts";
 import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
 const decodePlanaBatch = Schema.decodeUnknownEffect(
@@ -473,7 +474,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           runId: "private-run",
           itemId: TurnItemId.make("private-item"),
         };
-        assert.isTrue(yield* submit({ ...feedback, answer }, "a".repeat(32)));
+        const deliveries: number[] = [];
+        const sendAnswer = submit({ ...feedback, answer }).pipe(
+          Effect.provideService(AgentTraceContext, {
+            request: () => undefined,
+            feedback: (threadId, runId, comment) => {
+              assert.deepEqual(
+                [threadId, runId, comment],
+                [answer.threadId, answer.runId, feedback.message],
+              );
+              return {
+                traceId: "a".repeat(32),
+                submit: Effect.sync(() => {
+                  deliveries.push(sent.length);
+                }),
+              };
+            },
+          }),
+        );
+        assert.isTrue(yield* sendAnswer);
+        assert.deepEqual(deliveries, [4]);
         assert.notInclude(JSON.stringify(sent[3]?.body), "private-");
         expect(sent[3]?.body).toMatchObject({
           batch: [
@@ -493,7 +513,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         yield* policy.reload;
         assert.isFalse(yield* Queue.take(availability));
         assert.isFalse(yield* analytics.feedbackAvailable!);
-        assert.isFalse(yield* submit(feedback));
+        assert.isFalse(yield* sendAnswer);
+        assert.deepEqual(deliveries, [4]);
         assert.isFalse(yield* analytics.record("client.turn.requested"));
       }).pipe(Effect.provide(runtime));
       assert.equal(sent.length, 4);

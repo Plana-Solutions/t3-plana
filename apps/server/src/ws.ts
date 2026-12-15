@@ -301,7 +301,6 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
-import { AgentTraceContext } from "./telemetry/PlanaTracing.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as PlanaAnalytics from "./telemetry/PlanaAnalytics.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
@@ -2077,7 +2076,6 @@ export const layerWsRpc = (
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const analytics = yield* AnalyticsService.AnalyticsService;
-      const traces = yield* AgentTraceContext;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
@@ -3545,16 +3543,8 @@ export const layerWsRpc = (
               Effect.tap((catalog) => (catalog._tag === "ready" ? workspaceReady : Effect.void)),
             ),
         [WS_METHODS.mcpAppsOpenPage]: (input) => mcpAppPages.open(input),
-        [WS_METHODS.planaSubmitFeedback]: Effect.fn("Plana.submitFeedback")(function* (input) {
-          const link =
-            input.answer &&
-            traces.feedback?.(input.answer.threadId, input.answer.runId, input.message);
-          const sent = yield* (
-            analytics.submitFeedback?.(input, link?.traceId) ?? Effect.succeed(false)
-          );
-          if (sent && link) yield* link.submit;
-          return sent;
-        }),
+        [WS_METHODS.planaSubmitFeedback]: (input) =>
+          analytics.submitFeedback?.(input) ?? Effect.succeed(false),
         [WS_METHODS.mcpAppsPageVisited]: (visit) =>
           PlanaAnalytics.pageVisited(analytics, visit).pipe(Effect.asVoid),
         [WS_METHODS.mcpAppsPagesChanged]: () => mcpAppPages.subscribeChanges,

@@ -162,10 +162,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
   const config = yield* ServerConfig.ServerConfig.pipe(
     Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
-  const [selfUpdate, policy] = yield* Effect.all([
-    ServerSelfUpdate.make(),
-    ManagedPolicy.ManagedPolicy,
-  ]).pipe(
+  const selfUpdate = yield* ServerSelfUpdate.make().pipe(
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),
     Effect.provideService(
@@ -204,7 +201,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
         : {},
     ),
   );
-  return { selfUpdate, order, urls, baseDir, preflightProtocols, reload: policy.reload };
+  return { selfUpdate, order, urls, baseDir, preflightProtocols };
 });
 
 it.layer(NodeServices.layer)("server self update", (it) => {
@@ -221,7 +218,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         let currentPolicy: ManagedPolicyDocument = policy;
-        const { selfUpdate, baseDir, order, urls, reload } = yield* makeHarness({
+        const { selfUpdate, baseDir, order, urls } = yield* makeHarness({
           sandbox: true,
           get policy() {
             return currentPolicy;
@@ -250,18 +247,17 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         expect(
           (yield* selfUpdate.update({ targetVersion: sandboxVersion }).pipe(Effect.flip)).reason,
         ).toBe("Sandbox releases are managed by the host.");
-        yield* selfUpdate
-          .checkSandbox(Effect.die("reserved after updates were disabled"))
-          .pipe(Effect.flip);
+        expect((yield* selfUpdate.checkSandbox(Effect.void).pipe(Effect.flip)).reason).toBe(
+          "The sandbox update policy changed.",
+        );
         expect(order.splice(0)).toEqual(["download", "extract", "preflight"]);
         currentPolicy = policy;
         yield* selfUpdate
           .checkSandbox(Effect.fail(new ServerSelfUpdateError({ reason: "busy" })))
           .pipe(Effect.flip);
         expect(order.splice(0)).toEqual(["preflight"]);
-        const revoke = Effect.gen(function* () {
+        const revoke = Effect.sync(() => {
           currentPolicy = { ...policy, limits: { updates: { mode: "off", feedUrl } } };
-          yield* reload.pipe(Effect.orDie);
         });
         expect((yield* selfUpdate.checkSandbox(revoke).pipe(Effect.flip)).reason).toBe(
           "The sandbox update policy changed.",

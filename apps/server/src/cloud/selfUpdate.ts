@@ -368,10 +368,10 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     yield* update({ targetVersion }, (stage) => {
       if (stage !== "installing") return Effect.void;
       return Effect.gen(function* () {
-        if (!(yield* refresh)) return yield* failWith("The sandbox update policy changed.");
-        yield* reserve;
-        // A watcher can revoke authorization while we wait for SQLite's writer.
         if (!allowedMirror()) return yield* failWith("The sandbox update policy changed.");
+        yield* reserve;
+        // The SQLite transaction has ended. A watcher can retain stale policy on failure.
+        if (!(yield* refresh)) return yield* failWith("The sandbox update policy changed.");
       });
     });
     return true;

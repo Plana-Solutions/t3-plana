@@ -3,6 +3,7 @@ import { render } from "../../test/render";
 import { PlanaSignInGate } from "./PlanaSignInGate";
 
 const auth = vi.hoisted(() => ({
+  location: { pathname: "/", href: "/" },
   role: "support",
   orgId: null as string | null,
   preview: false,
@@ -24,7 +25,7 @@ vi.mock("./planaAuthClient", () => ({
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  useLocation: () => ({ pathname: "/", href: "/" }),
+  useLocation: () => auth.location,
 }));
 
 it("keeps the workspace unmounted during staff lookup and account preview", async () => {
@@ -44,6 +45,21 @@ it("keeps the workspace unmounted during staff lookup and account preview", asyn
   await screen.getByRole("button", { name: "Search" }).click();
   await expect.element(screen.getByText("Anna · anna@example.com")).toBeVisible();
   expect(screen.getByText("Preview account for 10 minutes").query()).toBeNull();
+  auth.location = { pathname: "/guest", href: "/guest?share=public" };
+  await screen.rerender(
+    <PlanaSignInGate>
+      <div>Public guest</div>
+    </PlanaSignInGate>,
+  );
+  await expect.element(screen.getByText("Public guest")).toBeVisible();
+  auth.location.href = "/guest?share=org_1234567890123456789012";
+  await screen.rerender(
+    <PlanaSignInGate>
+      <Workspace />
+    </PlanaSignInGate>,
+  );
+  await expect.element(screen.getByRole("textbox")).toBeVisible();
+  auth.location.href = "/guest?share=public";
   auth.preview = true;
   auth.orgId = "customer";
   auth.role = "user";
@@ -54,6 +70,7 @@ it("keeps the workspace unmounted during staff lookup and account preview", asyn
   );
   await expect.element(screen.getByRole("button", { name: "End preview" })).toBeVisible();
   expect(workspace).not.toHaveBeenCalled();
+  auth.location = { pathname: "/", href: "/" };
   auth.preview = false;
   await screen.rerender(
     <PlanaSignInGate>

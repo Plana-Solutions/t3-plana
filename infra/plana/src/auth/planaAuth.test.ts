@@ -23,6 +23,7 @@ import { PolicyStorage, layer as policyLayer } from "../service.ts";
 import { AccountEventNotDelivered, type AccountEvent } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
 import { inviteMember, isInviteError, type InviteContext } from "./invite.ts";
+import { sharedChatViewer } from "../sharedChats.ts";
 import * as PlanaAuth from "./planaAuth.ts";
 import { makePlanaTokenVerifier } from "./planaToken.ts";
 
@@ -909,7 +910,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
   it.effect("keeps platform sessions and audited account previews outside workspaces", () =>
     Effect.gen(function* () {
       yield* provision("preview", "customer@preview.test");
-      yield* acceptInvitation("customer@preview.test");
+      const customer = yield* acceptInvitation("customer@preview.test");
       const { context, userId: targetId } = yield* memberOf("customer@preview.test");
       const email = "staff@preview.test";
       const { id: actorId } = yield* Effect.promise(() =>
@@ -978,6 +979,12 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         .map((value) => value.split(";")[0])
         .filter((value) => !value?.endsWith("="))
         .join("; ");
+      const auth = yield* PlanaAuth.PlanaAuth;
+      assert.equal(
+        (yield* sharedChatViewer(auth, new Headers({ cookie: customer.cookie })))?.id,
+        targetId,
+      );
+      assert.isNull(yield* sharedChatViewer(auth, new Headers({ cookie })));
       const preview = yield* get("get-session", cookie);
       assert.equal(preview.headers.get("set-auth-jwt"), null);
       const data = (yield* readJson(preview)) as {

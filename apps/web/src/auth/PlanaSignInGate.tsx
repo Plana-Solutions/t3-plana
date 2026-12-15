@@ -19,9 +19,12 @@ function ConfiguredSignInGate({ children }: { readonly children: ReactNode }) {
     select: (location) => ({ pathname: location.pathname, href: location.href }),
   });
   const { isLoaded, isSignedIn, platformRole, preview, orgId, email, companyRole } = usePlanaAuth();
-  const staffPage =
-    platformRole !== "user" && new URL(href, window.location.origin).searchParams.has("platform");
-  if (isSignedIn && (preview || (!isAuthPagePath(pathname) && (!orgId || staffPage)))) {
+  const query = new URL(href, window.location.origin).searchParams;
+  const publicGuest =
+    pathname === GUEST_PAGE_PATH && !isOrganizationShare(query.get("share") ?? "");
+  if (!preview && (publicGuest || isAuthPagePath(pathname))) return children;
+  const staffPage = platformRole !== "user" && query.has("platform");
+  if (isSignedIn && (preview || !orgId || staffPage)) {
     return (
       <PlatformAdministration
         key={email}
@@ -33,14 +36,6 @@ function ConfiguredSignInGate({ children }: { readonly children: ReactNode }) {
       />
     );
   }
-  if (
-    (pathname === GUEST_PAGE_PATH &&
-      !isOrganizationShare(
-        new URL(href, window.location.origin).searchParams.get("share") ?? "",
-      )) ||
-    isAuthPagePath(pathname) ||
-    isSignedIn
-  )
-    return children;
+  if (isSignedIn) return children;
   return isLoaded ? <Navigate to={SIGN_IN_PATH} search={{ redirect: href }} replace /> : null;
 }

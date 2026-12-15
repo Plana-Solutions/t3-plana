@@ -69,6 +69,12 @@ const access = ` FROM plana_chat_access a
   JOIN user u ON u.id=o.userId
   WHERE v.userId=?`;
 
+export const sharedChatViewer = (auth: PlanaAuthInstance, headers: Headers) =>
+  auth.getSession(headers).pipe(
+    Effect.map((current) => (current && !current.session.impersonatedBy ? current.user : null)),
+    Effect.orElseSucceed(() => null),
+  );
+
 export const sharedChats = (config: {
   auth: PlanaAuthInstance;
   sendAccountEvent: SendAccountEvent;
@@ -142,10 +148,9 @@ export const sharedChats = (config: {
       source.headers.get("origin") !== origin
     )
       return denied;
-    const current = auth.getSession(source.headers).pipe(Effect.orElseSucceed(() => null));
-    const session = yield* current;
-    if (!session) return denied;
-    const viewer = session.user.id;
+    const current = sharedChatViewer(auth, source.headers);
+    const viewer = (yield* current)?.id;
+    if (!viewer) return denied;
     const id = url.searchParams.get("share");
     if (url.pathname === PLANA_SHARED_CHATS) {
       if (request.method !== "GET") return denied;
@@ -180,7 +185,7 @@ export const sharedChats = (config: {
     const active = yield* current;
     const confirmed = yield* lookup;
     if (
-      active?.user.id !== viewer ||
+      active?.id !== viewer ||
       confirmed?.userId !== owner.userId ||
       confirmed.orgId !== owner.orgId ||
       confirmed.environmentId !== owner.environmentId
@@ -189,7 +194,7 @@ export const sharedChats = (config: {
     const host = yield* endpoint(owner);
     const token = yield* signProjectFilesToken(key, owner);
     const now = yield* Clock.currentTimeMillis;
-    const claims = `org-chat-v1:${id}:${now}:${active.user.email}`;
+    const claims = `org-chat-v1:${id}:${now}:${active.email}`;
     const proof = Hex.encode(yield* hmacSign(token, claims));
     const headers = new Headers({ "x-plana-guest": claims + ":" + proof });
     if (request.method === "POST")
@@ -270,7 +275,7 @@ export const sharedChats = (config: {
             if (time - checked < 30000) return true;
             checked = time;
             const active = yield* current;
-            return active?.user.id === viewer && !!(yield* lookup);
+            return active?.id === viewer && !!(yield* lookup);
           }).pipe(Effect.provideContext(ctx)),
         ),
       );

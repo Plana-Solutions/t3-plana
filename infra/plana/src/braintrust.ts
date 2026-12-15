@@ -200,7 +200,12 @@ export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* (
 type Resolved = Prompts["claudeAgent"][number];
 const instructionsSlot = "{{organization_instructions}}";
 type Instructions = { id: string; version: string; text: string };
-const instructionsCache = new Map<string, { value: Instructions | undefined; until: number }>();
+// Order successful reads by request start, even within the same clock tick.
+let refreshSequence = 0;
+const instructionsCache = new Map<
+  string,
+  { value: Instructions | undefined; until: number; sequence: number }
+>();
 
 const organizationInstructions = Effect.fn("Braintrust.organizationInstructions")(function* (
   projectId: string,
@@ -212,6 +217,7 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
   const key = projectId + "/" + slug;
   const cached = instructionsCache.get(key);
   if (cached && cached.until > now) return cached.value;
+  const sequence = ++refreshSequence;
   const load = Effect.gen(function* () {
     const read = yield* Functions.getFunction;
     const { objects } = yield* read({ project_id: projectId, slug });
@@ -245,13 +251,16 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
     ),
   );
   const previous = instructionsCache.get(key);
-  // A concurrent successful refresh can finish while this request is failing.
-  if (previous && (previous.until > now + 15000 || (result === null && previous.until > now)))
+  if (previous && (previous.sequence > sequence || (result === null && previous !== cached)))
     return previous.value;
   const value = result === null ? previous?.value : result;
-  if (instructionsCache.size >= 256)
+  if (!previous && instructionsCache.size >= 256)
     instructionsCache.delete(instructionsCache.keys().next().value ?? "");
-  instructionsCache.set(key, { value, until: now + 15000 });
+  instructionsCache.set(key, {
+    value,
+    until: now + 15000,
+    sequence: result === null ? (previous?.sequence ?? 0) : sequence,
+  });
   return value;
 });
 

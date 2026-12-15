@@ -215,8 +215,13 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
 ) {
   const slug = "org-" + planaOrganizationId(orgId).slice(0, 32);
   const key = projectId + "/" + slug;
-  const cached = instructionsCache.get(key);
-  if (cached && cached.until > now) return cached.value;
+  let cached = instructionsCache.get(key);
+  if (!cached) {
+    if (instructionsCache.size >= 256)
+      instructionsCache.delete(instructionsCache.keys().next().value ?? "");
+    cached = { value: undefined, until: 0, sequence: 0 };
+    instructionsCache.set(key, cached);
+  } else if (cached.until > now) return cached.value;
   const sequence = ++refreshSequence;
   const load = Effect.gen(function* () {
     const read = yield* Functions.getFunction;
@@ -250,18 +255,15 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
       Effect.logWarning("Braintrust organization parameters unavailable").pipe(Effect.as(null)),
     ),
   );
-  const previous = instructionsCache.get(key);
-  if (previous && (previous.sequence > sequence || (result === null && previous !== cached)))
-    return previous.value;
-  const value = result === null ? previous?.value : result;
-  if (!previous && instructionsCache.size >= 256)
-    instructionsCache.delete(instructionsCache.keys().next().value ?? "");
-  instructionsCache.set(key, {
-    value,
-    until: now + 15000,
-    sequence: result === null ? (previous?.sequence ?? 0) : sequence,
-  });
-  return value;
+  const current = instructionsCache.get(key);
+  // An evicted entry no longer owns the result of this request.
+  if (current !== cached || cached.sequence > sequence) return current?.value;
+  if (result !== null) {
+    cached.value = result;
+    cached.sequence = sequence;
+  }
+  cached.until = Math.max(cached.until, now + 15000);
+  return cached.value;
 });
 
 const cache = new Map<string, { pin: Resolved; until: number; sequence: number }>();
@@ -296,7 +298,10 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
             ),
           );
           const latest = cache.get(key);
-          if (latest && (latest.sequence > sequence || (!fresh && latest !== cached)))
+          if (
+            latest &&
+            ((pin.environment && latest.sequence > sequence) || (!fresh && latest !== cached))
+          )
             return latest.pin;
           const previous = latest?.pin ?? pin;
           const current =

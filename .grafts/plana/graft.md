@@ -236,6 +236,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   Startup and host wake check the provisioned policy mirror. A busy handoff defers activation,
   and a failed trial cannot immediately select itself again. `apps/server/src/cloud/selfUpdate.test.ts`
   ("pins sandbox upgrades to the provisioned mirror and defers a busy handoff without losing staging"),
+  `apps/server/src/orchestration-v2/ProjectionControlReads.test.ts`
+  ("serializes sandbox updates with run admission and preserves pending approvals"),
   `apps/server/src/cloud/ManagedEndpointRuntime.test.ts` ("restarts the relay client as soon as the host wakes from sleep")
   and `apps/server/src/serviceLauncher.test.ts` ("rolls back invalid trials with the startup environment").
 - **Company roles cannot grant inspection.** The relay checks the current membership in the

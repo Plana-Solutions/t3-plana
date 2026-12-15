@@ -39,13 +39,19 @@ interface HarnessOptions {
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
-const releaseHttpClient = (order: string[], urls: string[], beforeDownload?: Effect.Effect<void>) =>
+const sandboxVersion = "1.1.0-plana.1";
+const releaseHttpClient = (
+  order: string[],
+  urls: string[],
+  beforeDownload?: Effect.Effect<void>,
+  version = "1.1.0",
+) =>
   HttpClient.make((request) =>
     Effect.gen(function* () {
       urls.push(request.url);
       if (request.url.endsWith("/latest-linux.yml")) {
         expect(request.headers.authorization).toBe("Bearer sandbox-token");
-        return HttpClientResponse.fromWeb(request, new Response("version: 1.1.0\n"));
+        return HttpClientResponse.fromWeb(request, new Response(`version: ${version}\n`));
       }
       if (request.url.endsWith("/SHA256SUMS")) {
         const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", archiveBytes));
@@ -54,7 +60,7 @@ const releaseHttpClient = (order: string[], urls: string[], beforeDownload?: Eff
         ).join("");
         return HttpClientResponse.fromWeb(
           request,
-          new Response(`${hex}  t3-1.1.0-linux-x64.tar.gz\n`),
+          new Response(`${hex}  t3-${version}-linux-x64.tar.gz\n`),
         );
       }
       if (beforeDownload) yield* beforeDownload;
@@ -68,6 +74,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const version = options.sandbox ? sandboxVersion : "1.1.0";
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-self-update-test-" });
   const order: string[] = [];
   const urls: string[] = [];
@@ -125,8 +132,8 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
         preflightProtocols.push(named);
         const result =
           options.preflight === "blocked"
-            ? { status: "blocked", version: "1.1.0", reason: "local update required" }
-            : { status: "ready", version: "1.1.0", launcherProtocol: Number(named) };
+            ? { status: "blocked", version, reason: "local update required" }
+            : { status: "ready", version, launcherProtocol: Number(named) };
         return {
           stdout: JSON.stringify(result),
           stderr: "",
@@ -167,7 +174,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     ),
     Effect.provideService(
       HttpClient.HttpClient,
-      options.httpClient ?? releaseHttpClient(order, urls, options.beforeDownload),
+      options.httpClient ?? releaseHttpClient(order, urls, options.beforeDownload, version),
     ),
     Effect.provideService(HostProcess.Platform, "linux"),
     Effect.provideService(HostProcess.Architecture, "x64"),
@@ -202,7 +209,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     "pins sandbox upgrades to the provisioned mirror and defers a busy handoff without losing staging",
     () =>
       Effect.gen(function* () {
-        const feedUrl = "https://policy.example.com/v1/sandbox-releases";
+        const feedUrl = "https://policy.example.com/v2/sandbox-releases";
         const policy = {
           schemaVersion: 1,
           organization: "Plana",
@@ -232,12 +239,12 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           status: "rolled-back",
           id: "u",
           fromVersion: packageJson.version,
-          targetVersion: "1.1.0",
+          targetVersion: sandboxVersion,
         });
         expect(yield* selfUpdate.checkSandbox(Effect.die("retry"))).toBe(false);
         expect(order).toEqual([]);
         yield* save();
-        yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
+        yield* selfUpdate.update({ targetVersion: sandboxVersion }).pipe(Effect.flip);
         yield* selfUpdate
           .checkSandbox(Effect.die("reserved after updates were disabled"))
           .pipe(Effect.flip);

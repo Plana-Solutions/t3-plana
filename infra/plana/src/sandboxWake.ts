@@ -13,7 +13,7 @@ import {
   makeDaytonaWakeHandlers,
   makeSandboxWakeHttpEffect,
 } from "./daytonaWake.ts";
-import { PlanaSandboxBackups } from "./sandboxBackup.ts";
+import { PlanaSandboxBackups, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
 import { makeDeleteBackup } from "./sandboxBackupDeletion.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
 
@@ -45,16 +45,7 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
       "PLANA_SANDBOX_BACKUP_KEY is not set, so new sandboxes are not backed up",
     );
   }
-  const nonEmpty = (name: string) =>
-    Config.option(Config.String(name)).pipe(Effect.map(Option.filter((v) => v.trim().length > 0)));
-  const explicitBackupUrl = yield* nonEmpty("PLANA_BACKUP_CREDENTIALS_URL");
-  const policyUrl = yield* nonEmpty("PLANA_POLICY_URL");
-  // Resolve credentials URL from config to avoid a circular Alchemy Worker.ref back to PlanaPolicy.
-  const backupCredentialsUrl = Option.isSome(explicitBackupUrl)
-    ? explicitBackupUrl.value.trim()
-    : `${Option.getOrElse(policyUrl, () => "https://policy.planasolutions.ai")
-        .trim()
-        .replace(/\/+$/, "")}/v1/sandbox-backup-credentials`;
+  const backupCredentialsUrl = yield* sandboxBackupCredentialsUrl(stage);
 
   const env: Record<string, string> = {
     T3CODE_ENVIRONMENT_LABEL: "Plana",

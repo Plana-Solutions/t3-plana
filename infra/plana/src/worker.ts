@@ -36,9 +36,9 @@ import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
+import { POLICY_PROD_DOMAIN, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
-const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
 const DASHBOARD_ZONE = "planasolutions.ai";
 
 // Keep console/exception logs without recording per-request invocation URLs/headers.
@@ -209,6 +209,7 @@ export const layer = PolicyApi.make(
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
     const isProd = stage === "prod";
+    const feedUrl = new URL(sandboxReleasePath, yield* sandboxBackupCredentialsUrl(stage)).href;
     const releases = yield* Cloudflare.R2.ReadBucket(yield* SandboxReleases.bucket);
     const orgPolicyObjects = yield* OrgPolicyObject.OrgPolicyObject;
     const configuredAuthBaseUrl = yield* nonEmptyStringConfig("PLANA_AUTH_BASE_URL");
@@ -463,10 +464,6 @@ export const layer = PolicyApi.make(
             });
       let document = input.document;
       if (input.sandboxUser) {
-        const feedUrl = new URL(
-          sandboxReleasePath,
-          isProd ? "https://" + POLICY_PROD_DOMAIN : authBaseUrl,
-        ).href;
         document = {
           ...document,
           limits: {

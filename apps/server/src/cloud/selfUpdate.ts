@@ -327,11 +327,15 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (!sandbox || !token || endpoint?.protocol !== "https:") return false;
     const allowedMirror = policy.reload.pipe(
       Effect.mapError((cause) => failWith("Cannot refresh sandbox update policy.", cause)),
-      Effect.map(({ document }) => {
+      Effect.flatMap(({ document }) => {
         const mirror = managedUpdateMirror(document);
-        return mirror?.feedUrl === endpoint.href && !managedUpdateRefusal(document, "stable")
-          ? mirror
-          : undefined;
+        if (!mirror || managedUpdateRefusal(document, "stable")) return Effect.undefined;
+        if (mirror.feedUrl !== endpoint.href) {
+          return Effect.logWarning(
+            "Sandbox update mirror differs from the provisioned endpoint.",
+          ).pipe(Effect.as(undefined));
+        }
+        return Effect.succeed(mirror);
       }),
     );
     const mirror = yield* allowedMirror;

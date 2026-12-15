@@ -301,7 +301,16 @@ setInterval(() => {}, 1_000);
           }),
       );
       const beforeSpawns = spawnedChildren.length;
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)));
+      const replication: boolean[] = [];
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          setDatabaseReplication: async (enabled) => {
+            replication.push(enabled);
+          },
+        },
+      );
       const running = launcher.run();
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
@@ -332,8 +341,10 @@ setInterval(() => {}, 1_000);
         yield* fs.exists(backupPath),
         scenario === "trial exit" || scenario === "failed trial start",
       );
-      if (scenario === "trial exit")
+      if (scenario === "trial exit") {
+        assert.deepEqual(replication, []);
         assert.equal(yield* fs.readFileString(databasePath), "migrated");
+      }
       if (scenario === "failed trial start") {
         yield* fs.remove(path.join(root, "runtime", "versions", "1.1.0"), { recursive: true });
       }
@@ -344,6 +355,8 @@ setInterval(() => {}, 1_000);
       // Stopping drains the queue, including the backup drop that follows the "committed" reply.
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       const state = yield* Effect.promise(() => readServiceState(statePath));
+      if (scenario === "update handoff") assert.deepEqual(replication, [true, false, true]);
+      if (scenario === "trial exit") assert.deepEqual(replication, [true]);
       assert.equal(
         state.activeVersion,
         ["pending update", "update handoff"].includes(scenario) ? "1.1.0" : "1.0.0",

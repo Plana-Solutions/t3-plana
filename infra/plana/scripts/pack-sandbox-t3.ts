@@ -20,10 +20,27 @@ const serverManifest = JSON.parse(
 // T3 compares exact semvers. The same source release must use the same number in both artifacts.
 const release =
   process.env.PLANA_RELEASE_NUMBER ??
-  NodeChildProcess.execFileSync("git", ["show", "-s", "--format=%ct", "HEAD"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  }).trim();
+  NodeChildProcess.execFileSync(
+    "git",
+    [
+      "log",
+      "-1",
+      "--format=%ct",
+      "--",
+      "apps/server",
+      "packages",
+      "patches",
+      "scripts",
+      "infra/plana/scripts/pack-sandbox-t3.ts",
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+    ],
+    {
+      cwd: repoRoot,
+      encoding: "utf8",
+    },
+  ).trim();
 if (!/^[1-9]\d{0,15}$/.test(release)) throw new Error("Invalid PLANA_RELEASE_NUMBER");
 const version = `${serverManifest.version}-plana.${release}`;
 

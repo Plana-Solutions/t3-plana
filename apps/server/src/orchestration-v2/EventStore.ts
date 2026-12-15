@@ -3,6 +3,7 @@ import {
   type ApplicationStoredEvent,
   CommandId,
   OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   OrchestrationV2StoredEvent,
   ThreadId,
 } from "@t3tools/contracts";
@@ -76,6 +77,15 @@ export class EventStoreV2 extends Context.Service<EventStoreV2, EventStoreV2Shap
   "t3/orchestration-v2/EventStore/EventStoreV2",
 ) {}
 
+// Waiting runs still own provider state. They can survive sleep, but not a server restart.
+export const unsettledRunStatuses: ReadonlyArray<OrchestrationV2Run["status"]> = [
+  "queued",
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+];
+
 export const RunAdmission = Context.Reference<{ closed: boolean } | undefined>("t3/RunAdmission", {
   defaultValue: () => undefined,
 });
@@ -119,7 +129,7 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
               (event) =>
                 event.type === "run.created" ||
                 (event.type === "run.updated" &&
-                  ["preparing", "starting", "running"].includes(event.payload.status)),
+                  unsettledRunStatuses.includes(event.payload.status)),
             )
           ) {
             return Effect.fail(

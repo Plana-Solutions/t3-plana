@@ -107,9 +107,11 @@ Test with two controlled inbox aliases. Open the owner's invitation, set a passw
 
 ## Sandbox server releases
 
-The image seeds T3’s [service launcher](../internals/07_server-updates.md) once. A linked sandbox checks the private T3 mirror at startup and when its tunnel detects a host wake. The policy Worker verifies the sandbox signature and current membership on every download. Set the organization's `limits.updates.mode` to `off` to suspend upgrades. The launcher owns the active version and database rollback. Files, mounts and replication stay with `sandbox-boot`.
+The image seeds T3’s [service launcher](../internals/07_server-updates.md) once. A linked sandbox checks the private T3 mirror at startup and when its tunnel detects a host wake. The policy Worker verifies the sandbox signature and current membership on every download. Set the organization's `limits.updates.mode` to `off` to suspend upgrades. The launcher owns the active version and database rollback. The launcher pauses Litestream before the trial and resumes it after commit or rollback. Queued runs and pending approvals also defer an update.
 
-Run `node infra/plana/scripts/pack-sandbox-t3.ts` at a clean release commit. The commit timestamp supplies the numeric Plana suffix. Set `PLANA_RELEASE_NUMBER` to a higher integer if needed. Use the same package for the image and the mirror. On Linux x64 with the image’s Node and npm versions, prepare the T3 archive from the repository root.
+Deploy the policy Worker before publishing a release. The v2 feed excludes launchers that cannot pause replication. The policy and wake stacks derive the same stage origin by default. If overriding `PLANA_BACKUP_CREDENTIALS_URL` or `PLANA_POLICY_URL`, use the same origin in both the root and `/sandbox-wake` Infisical folders.
+
+Run `node infra/plana/scripts/pack-sandbox-t3.ts` at a clean release commit. The last commit touching the server build inputs supplies the numeric Plana suffix. Set `PLANA_RELEASE_NUMBER` to a higher integer if needed. Use the same package for the image and the mirror. On Linux x64 with the image’s Node and npm versions, prepare the T3 archive from the repository root.
 
 ```sh
 set -eu
@@ -130,7 +132,7 @@ printf 'version: %s\n' "$version" > latest-linux.yml
 
 Upload the two files under `v$version/` to the same prefix in the stage's private EU `PlanaSandboxReleases` bucket. Verify their bytes before publishing `latest-linux.yml` at the bucket root. Never overwrite a version. If a trial rolls back, publish a corrected higher version. An active run defers the update to a later wake. Verify the serving version in the environment descriptor and the committed outcome in `$T3CODE_HOME/runtime/service-state.json`.
 
-A workspace created before the launcher needs a one-time bootstrap install on its existing disk. Check its owner and idle state first. Keep the previous executable available and verify a current backup before switching. Rebuilding the image only changes new sandboxes.
+A workspace created before the replication-aware launcher needs a one-time bootstrap install on its existing disk. Check its owner and idle state first. Keep the previous executable available and verify a current backup before switching. Rebuilding the image only changes new sandboxes.
 
 ## Monthly AI spend warnings
 

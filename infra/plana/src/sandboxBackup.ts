@@ -1,12 +1,32 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+
+export const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
+
+// Both stacks must pin the same Worker origin without a circular Worker.ref.
+export const sandboxBackupCredentialsUrl = Effect.fn("SandboxBackup.credentialsUrl")(function* (
+  stage: string,
+) {
+  const configured = yield* Config.String("PLANA_BACKUP_CREDENTIALS_URL").pipe(
+    Config.withDefault(""),
+  );
+  if (configured.trim()) return configured.trim();
+  const policy = yield* Config.String("PLANA_POLICY_URL").pipe(Config.withDefault(""));
+  const origin =
+    policy.trim() ||
+    (stage === "prod"
+      ? "https://" + POLICY_PROD_DOMAIN
+      : `https://plana-policy-api-${stage}.planasolutions.workers.dev`);
+  return new URL("/v1/sandbox-backup-credentials", origin).href;
+});
 
 export const PlanaSandboxBackups = Cloudflare.R2.Bucket("PlanaSandboxBackups", {
   jurisdiction: "eu",

@@ -11,6 +11,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ServerSelfUpdateError,
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2DomainEvent,
@@ -25,6 +26,8 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SandboxUpdates from "../background/SandboxUpdates.ts";
+import * as EventStore from "./EventStore.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -202,6 +205,41 @@ const storageCases = [
     ),
   },
 ];
+
+it.effect("serializes sandbox updates with run admission and preserves pending approvals", () =>
+  Effect.gen(function* () {
+    const store = yield* EventStore.EventStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const run = fixtureEvents(yield* DateTime.now).find((event) => event.type === "run.created")!;
+    const append = store.append({ events: [run] });
+    yield* SandboxUpdates.check((reserve) =>
+      Effect.gen(function* () {
+        yield* reserve;
+        assert.equal((yield* Effect.result(append))._tag, "Failure");
+        return yield* new ServerSelfUpdateError({ reason: "Launcher rejected the update." });
+      }),
+    );
+    assert.equal((yield* append).length, 1);
+    yield* SandboxUpdates.check((reserve) =>
+      Effect.gen(function* () {
+        yield* projections
+          .apply({ ...run, payload: { ...run.payload, status: "waiting" } })
+          .pipe(Effect.orDie);
+        yield* reserve;
+        return yield* Effect.die("Reserved while awaiting approval");
+      }),
+    );
+    yield* SandboxUpdates.check(() => Effect.die("Started staging while awaiting approval"));
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        EventStore.layer,
+        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+      ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+    ),
+    Effect.provideService(EventStore.RunAdmission, { closed: false }),
+  ),
+);
 
 it.effect.each(storageCases)(
   "$storage: finds the active root turn without an attempt reverse link",

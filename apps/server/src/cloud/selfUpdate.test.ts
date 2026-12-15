@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { ServerSelfUpdateError, type ManagedPolicyDocument } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -35,6 +35,7 @@ interface HarnessOptions {
   readonly requestUpdate?: ServiceLauncherClient.ServiceLauncherClient["Service"]["requestUpdate"];
   readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
   readonly policy?: ManagedPolicyDocument;
+  readonly sandbox?: boolean;
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
@@ -42,6 +43,10 @@ const releaseHttpClient = (order: string[], urls: string[], beforeDownload?: Eff
   HttpClient.make((request) =>
     Effect.gen(function* () {
       urls.push(request.url);
+      if (request.url.endsWith("/latest-linux.yml")) {
+        expect(request.headers.authorization).toBe("Bearer sandbox-token");
+        return HttpClientResponse.fromWeb(request, new Response("version: 1.1.0\n"));
+      }
       if (request.url.endsWith("/SHA256SUMS")) {
         const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", archiveBytes));
         const hex = Array.from(new Uint8Array(digest), (byte) =>
@@ -164,6 +169,16 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
       HttpClient.HttpClient,
       options.httpClient ?? releaseHttpClient(order, urls, options.beforeDownload),
     ),
+    Effect.provideService(
+      HostProcess.Environment,
+      options.sandbox
+        ? {
+            T3CODE_SANDBOX_UPDATES: "1",
+            PLANA_PROJECT_FILES_URL: "https://policy.example.com",
+            PLANA_PROJECT_FILES_TOKEN: "sandbox-token",
+          }
+        : {},
+    ),
     Effect.provideService(HostProcess.Platform, "linux"),
     Effect.provideService(HostProcess.Architecture, "x64"),
     Effect.provide(
@@ -177,6 +192,58 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
 });
 
 it.layer(NodeServices.layer)("server self update", (it) => {
+  it.effect(
+    "pins sandbox upgrades to the provisioned mirror and defers a busy handoff without losing staging",
+    () =>
+      Effect.gen(function* () {
+        const feedUrl = "https://policy.example.com/v1/sandbox-releases";
+        const policy = {
+          schemaVersion: 1,
+          organization: "Plana",
+          limits: { updates: { mode: "auto", feedUrl } },
+        } as const;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { selfUpdate, baseDir, order, urls } = yield* makeHarness({ sandbox: true, policy });
+        const dir = path.join(baseDir, "runtime");
+        yield* fs.makeDirectory(dir, { recursive: true });
+        const state = { protocol: SERVICE_LAUNCHER_PROTOCOL, activeVersion: packageJson.version };
+        const save = (update?: unknown) =>
+          fs.writeFileString(
+            path.join(dir, "service-state.json"),
+            JSON.stringify({ ...state, update }),
+          );
+        yield* save({
+          status: "rolled-back",
+          id: "u",
+          fromVersion: packageJson.version,
+          targetVersion: "1.1.0",
+        });
+        expect(yield* selfUpdate.checkSandbox(Effect.die("retry"))).toBe(false);
+        expect(order).toEqual([]);
+        yield* save();
+        yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
+        yield* selfUpdate
+          .checkSandbox(Effect.fail(new ServerSelfUpdateError({ reason: "busy" })))
+          .pipe(Effect.flip);
+        expect(order).toEqual(["download", "extract", "preflight"]);
+        expect(yield* selfUpdate.checkSandbox(Effect.void)).toBe(true);
+        expect(order).toEqual(["download", "extract", "preflight", "preflight", "accept"]);
+        expect(urls.every((url) => url.startsWith(feedUrl + "/"))).toBe(true);
+        for (const updates of [
+          { mode: "off", feedUrl },
+          { mode: "auto", feedUrl: "https://other.example.com" },
+        ] as const) {
+          const denied = yield* makeHarness({
+            sandbox: true,
+            policy: { ...policy, limits: { updates } },
+          });
+          expect(yield* denied.selfUpdate.checkSandbox(Effect.die("untrusted"))).toBe(false);
+          expect(denied.urls).toEqual([]);
+        }
+      }),
+  );
+
   it.effect.each([{ asset: "checksums", status: 504 }])(
     "reports an HTTP $status downloading $asset and allows retry",
     ({ asset, status }) =>

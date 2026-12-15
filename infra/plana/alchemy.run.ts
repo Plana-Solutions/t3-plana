@@ -12,6 +12,7 @@ import * as PlanaAiGateway from "./src/aiGateway.ts";
 import { BraintrustPromptSecrets } from "./src/braintrustDeployment.ts";
 import { companyFileBuckets, orgPrefix } from "./src/projectFiles.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
+import * as SandboxReleases from "./src/sandboxReleases.ts";
 import * as PolicyWorker from "./src/worker.ts";
 
 export default Alchemy.Stack(
@@ -78,6 +79,7 @@ export default Alchemy.Stack(
       companyBuckets: Object.fromEntries(
         companies.map(({ orgId, bucket }) => [orgId, bucket.bucketName]),
       ),
+      sandboxReleaseBucket: (yield* SandboxReleases.bucket).bucketName,
       workerName: api.workerName,
       url: api.url,
     };

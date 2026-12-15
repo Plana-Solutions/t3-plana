@@ -152,6 +152,14 @@ export function resolveKeepAwakeMode(input: {
   return input.hasInhibitorCommand ? "inhibitor" : "none";
 }
 
+export const hasActiveRun = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly active: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('preparing', 'starting', 'running')
+      ) AS active
+    `.pipe(Effect.map((rows) => rows[0]?.active === 1));
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
@@ -181,13 +189,7 @@ export const layer = Layer.effectDiscard(
     const sql = yield* SqlClient.SqlClient;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-    const hasActiveRun = sql<{ readonly active: number }>`
-      SELECT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs
-        WHERE status IN ('preparing', 'starting', 'running')
-      ) AS active
-    `.pipe(
-      Effect.map((rows) => rows[0]?.active === 1),
+    const readActive = hasActiveRun(sql).pipe(
       retryWithBackoff("keep-awake could not read active runs"),
     );
     // Read the cursor before the snapshot so a run changing in between is replayed, not missed.
@@ -210,7 +212,7 @@ export const layer = Layer.effectDiscard(
         ),
       ),
     ).pipe(
-      Stream.mapEffect(() => hasActiveRun),
+      Stream.mapEffect(() => readActive),
       // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
       Stream.tapCause((cause) =>
         Effect.logWarning("keep-awake run event stream failed", { cause }),

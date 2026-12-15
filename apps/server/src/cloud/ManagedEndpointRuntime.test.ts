@@ -447,6 +447,7 @@ describe("CloudManagedEndpointRuntime", () => {
       yield* TestClock.adjust(Duration.seconds(1));
       expect(yield* Queue.size(started)).toBe(1);
       expect(yield* Queue.take(started)).toBe(701);
+      expect(yield* Stream.runHead(runtime.hostWoke)).toEqual(Option.some(undefined));
     }).pipe(
       Effect.ensuring(
         Effect.suspend(() =>

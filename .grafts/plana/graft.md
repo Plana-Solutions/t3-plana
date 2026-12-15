@@ -232,6 +232,12 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `apps/server/src/background/KeepAwake.test.ts` ("uses relay keep-awake for provisioned sandboxes
   and OS inhibitor only for local hosts").
+- **A sandbox can upgrade T3 without replacing its disk.** The image seeds the native launcher.
+  Startup and host wake check the provisioned policy mirror. A busy handoff defers activation,
+  and a failed trial cannot immediately select itself again. `apps/server/src/cloud/selfUpdate.test.ts`
+  ("pins sandbox upgrades to the provisioned mirror and defers a busy handoff without losing staging"),
+  `apps/server/src/cloud/ManagedEndpointRuntime.test.ts` ("restarts the relay client as soon as the host wakes from sleep")
+  and `apps/server/src/serviceLauncher.test.ts` ("rolls back invalid trials with the startup environment").
 - **Company roles cannot grant inspection.** The relay checks the current membership in the
   stage's pinned organization. A developer must also have the explicit role. The internal
   endpoint denies unknown users and unconfigured stages. Invitations use verified email or

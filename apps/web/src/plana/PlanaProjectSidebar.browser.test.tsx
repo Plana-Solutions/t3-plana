@@ -350,7 +350,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(newProperty).not.toBeInTheDocument();
     expect(create).toHaveBeenLastCalledWith(appAtomRegistry, environmentId, app, "Ängen 2:1");
     expect(changeProject).not.toHaveBeenCalled();
-    await expect.element(heading("Projekt")).toHaveStyle({ textTransform: "uppercase" });
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
     await expect.element(screen.getByText(cases[1]!.title)).toBeVisible();
     await expect

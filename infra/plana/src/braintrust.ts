@@ -200,7 +200,12 @@ export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* (
 type Resolved = Prompts["claudeAgent"][number];
 const instructionsSlot = "{{organization_instructions}}";
 type Instructions = { id: string; version: string; text: string };
-const instructionsCache = new Map<string, { value: Instructions | undefined; until: number }>();
+// Order successful reads by request start, even within the same clock tick.
+let refreshSequence = 0;
+const instructionsCache = new Map<
+  string,
+  { value: Instructions | undefined; until: number; sequence: number }
+>();
 
 const organizationInstructions = Effect.fn("Braintrust.organizationInstructions")(function* (
   projectId: string,
@@ -212,6 +217,7 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
   const key = projectId + "/" + slug;
   const cached = instructionsCache.get(key);
   if (cached && cached.until > now) return cached.value;
+  const sequence = ++refreshSequence;
   const load = Effect.gen(function* () {
     const read = yield* Functions.getFunction;
     const { objects } = yield* read({ project_id: projectId, slug });
@@ -245,17 +251,20 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
     ),
   );
   const previous = instructionsCache.get(key);
-  // A concurrent successful refresh can finish while this request is failing.
-  if (previous && (previous.until > now + 15000 || (result === null && previous.until > now)))
+  if (previous && (previous.sequence > sequence || (result === null && previous !== cached)))
     return previous.value;
   const value = result === null ? previous?.value : result;
-  if (instructionsCache.size >= 256)
+  if (!previous && instructionsCache.size >= 256)
     instructionsCache.delete(instructionsCache.keys().next().value ?? "");
-  instructionsCache.set(key, { value, until: now + 15000 });
+  instructionsCache.set(key, {
+    value,
+    until: now + 15000,
+    sequence: result === null ? (previous?.sequence ?? 0) : sequence,
+  });
   return value;
 });
 
-const cache = new Map<string, { pin: Resolved; until: number }>();
+const cache = new Map<string, { pin: Resolved; until: number; sequence: number }>();
 export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
   project: Project,
   orgId: string,
@@ -272,6 +281,7 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
           const key = [project.projectId, pin.id, pin.environment].join("/");
           const cached = cache.get(key);
           if (cached && cached.until > now) return cached.pin;
+          const sequence = ++refreshSequence;
           const [fresh] = yield* resolvePins(project.projectId, [
             pin.environment
               ? { id: pin.id, environment: pin.environment }
@@ -285,12 +295,19 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
               ),
             ),
           );
-          const previous = cache.get(key)?.pin ?? pin;
+          const latest = cache.get(key);
+          if (latest && (latest.sequence > sequence || (!fresh && latest !== cached)))
+            return latest.pin;
+          const previous = latest?.pin ?? pin;
           const current =
             fresh && (pin.environment || BigInt(fresh.version) >= BigInt(previous.version))
               ? fresh
               : previous;
-          cache.set(key, { pin: current, until: now + 15000 });
+          cache.set(key, {
+            pin: current,
+            until: now + 15000,
+            sequence: fresh ? sequence : (latest?.sequence ?? 0),
+          });
           return current;
         }),
       { concurrency: 4 },

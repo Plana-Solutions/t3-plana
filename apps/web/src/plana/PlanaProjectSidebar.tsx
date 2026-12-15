@@ -157,7 +157,9 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
         ? {
             ...other,
             rows: other.rows.filter(
-              (row) => row.pageTool !== app.showCaseTool || row.action === "create",
+              (row) =>
+                row.action === "create" ||
+                (row.pageTool !== app.showCaseTool && row.pageTool !== app.showPropertyTool),
             ),
             pages: other.pages.filter((page) => page.pageTool !== app.overviewTool),
           }

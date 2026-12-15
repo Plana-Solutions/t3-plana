@@ -27,7 +27,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
 import * as EventSink from "./EventSink.ts";
-import { AgentTraceContext } from "./PlanaTracing.ts";
+import { AgentTraceContext } from "./AgentTraceContext.ts";
 import type { UsageService } from "../usage/UsageService.ts";
 import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 

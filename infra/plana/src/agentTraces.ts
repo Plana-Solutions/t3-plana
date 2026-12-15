@@ -178,11 +178,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     const policy = yield* PolicyControlPlane.PolicyControlPlane;
     const { document } = yield* policy.getOrgPolicy(owner.orgId);
     if (document.limits?.telemetry === false) return denied;
-    const policyView = applyBraintrustPolicy(
-      document,
-      yield* refreshProject(project, owner.orgId),
-      owner.orgId,
-    );
+    const policyView = applyBraintrustPolicy(document, yield* refreshProject(project), owner.orgId);
     const versions = new Map<string, PromptVersions>();
     const missing = new Set<string>();
     for (const span of batch) {

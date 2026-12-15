@@ -310,9 +310,8 @@ export const planaCatalog = Atom.make((get) => {
   const hidden = settings?.mcpAppPages.hidden ?? [];
   const visible = pages.apps.filter((app) => !hidden.includes(app.id));
   const app = findPropertyApp(visible);
-  if (!app) return null;
-  // The property app has dedicated project and property lists. Only add-ons need generic rows.
-  const rowApps = pages.rowApps?.filter((id) => id !== app.id && !hidden.includes(id));
+  if (!app) return hosted ? { environmentId, app: null, loading: false, catalogOnly: false } : null;
+  const rowApps = pages.rowApps?.filter((id) => !hidden.includes(id));
   if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app };
   const detail = AsyncResult.getOrElse(
     get(mcpAppPages.pages({ environmentId, input: { rowApps } })),

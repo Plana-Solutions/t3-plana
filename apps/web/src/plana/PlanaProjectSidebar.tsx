@@ -156,7 +156,9 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
       other.id === app.id
         ? {
             ...other,
-            rows: [],
+            rows: other.rows.filter(
+              (row) => row.pageTool !== app.showCaseTool || row.action === "create",
+            ),
             pages: other.pages.filter((page) => page.pageTool !== app.overviewTool),
           }
         : other,
@@ -282,7 +284,7 @@ type Chat = Pick<ReturnType<typeof looseChats>[number], "id" | "title">;
 function useChatActions(environmentId: EnvironmentId) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { deleteThread } = useThreadActions();
+  const { confirmAndDeleteThread } = useThreadActions();
   const update = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -301,15 +303,11 @@ function useChatActions(environmentId: EnvironmentId) {
       }
     },
     async remove(chat: Chat) {
-      const confirmed = await requestConfirmDialog(
-        [
-          gt`Delete thread "${{ title: chat.title }}"?`,
-          gt`This permanently clears conversation history for this thread.`,
-        ].join("\n\n"),
-        { variant: "destructive" },
+      const result = await confirmAndDeleteThread(
+        scopeThreadRef(environmentId, chat.id),
+        chat.title,
+        { alwaysConfirm: true },
       );
-      if (!confirmed) return;
-      const result = await deleteThread(scopeThreadRef(environmentId, chat.id));
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         toastManager.add({ type: "error", title: gt`Failed to delete thread` });
       }
@@ -879,7 +877,7 @@ function SharedChatRows({ userId }: { readonly userId: string }) {
 
 function LooseChats(props: {
   readonly environmentId: EnvironmentId;
-  readonly appId: string | null;
+  readonly appId: string | null | undefined;
   readonly onNavigate: () => void;
 }) {
   const { environmentId, appId } = props;
@@ -1434,7 +1432,7 @@ export function PlanaProjectSidebar(props: {
       <LooseChats
         key={target.environmentId}
         environmentId={target.environmentId}
-        appId={null}
+        appId={target.catalogOnly === false && !target.loading ? undefined : null}
         onNavigate={onNavigate}
       />
     </>

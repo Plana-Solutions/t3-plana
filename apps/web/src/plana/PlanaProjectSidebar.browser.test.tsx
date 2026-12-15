@@ -21,7 +21,7 @@ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
-import { useEnvironmentScope } from "../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
 import { PlanaProjectSidebar, ProjectTrash } from "./PlanaProjectSidebar";
 import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.logic";
@@ -270,6 +270,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     vi.mocked(appTool).mockImplementation(fakeAppTool);
     vi.mocked(useQuietThreadShells).mockReturnValue(shells);
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [environmentId, { environment: { capabilities: { issueLinkedThreads: true } } }],

@@ -40,6 +40,8 @@ Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/
 
 ## 2. Populate sidebar rows with `<app-slug>.list_items`
 
+A hosted catalog can supply apps and chats without a property provider. Plana still recognizes the original project and property pages for project-specific chat navigation. On that provider, ordinary `show_case` rows already appear in Projects. Other rows and create actions use the same Apps menu as every other provider.
+
 To list dynamic records in Plana's sidebar (for example, individual _fastigheter_), expose a `list_items` tool on the app returning:
 
 ```json

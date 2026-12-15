@@ -1395,7 +1395,7 @@ it.effect(
         403,
       );
       partial = true;
-      assert.equal(yield* send(token, previous), 422);
+      assert.equal(yield* send(token, previous), 202);
     }),
 );
 

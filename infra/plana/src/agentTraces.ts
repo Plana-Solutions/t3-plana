@@ -253,7 +253,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
         Effect.timeout("2 seconds"),
       );
       if (body.byteLength && new TextDecoder().decode(body).trim() !== "{}")
-        return Response.empty({ status: 422 });
+        return Response.empty({ status: 202 });
     }
     const events = batch.flatMap((span) => {
       if (

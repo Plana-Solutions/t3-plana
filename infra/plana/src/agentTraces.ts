@@ -245,6 +245,16 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       Effect.timeout("4 seconds"),
     );
     if (result.status < 200 || result.status >= 300) return Response.empty({ status: 502 });
+    // A full OTLP protobuf acknowledgement is empty. A partial response cannot tell
+    // us which root spans were rejected, so do not mark the batch as linkable.
+    if (result.status !== 204) {
+      const body = yield* result.arrayBuffer.pipe(
+        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.kilobytes(16)),
+        Effect.timeout("2 seconds"),
+      );
+      if (body.byteLength && new TextDecoder().decode(body).trim() !== "{}")
+        return Response.empty({ status: 422 });
+    }
     const events = batch.flatMap((span) => {
       if (
         !["chat", "agent.turn", "t3.run"].includes(span.name) ||

@@ -1213,6 +1213,7 @@ it.effect(
         status: "completed",
       };
       const { layer } = makeTestLayer();
+      let partial = false;
       const native: Request[] = [];
       const sent: Request[] = [];
       const live = { ...project, reader: Redacted.make("reader") };
@@ -1260,6 +1261,7 @@ it.effect(
           Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
             const outbound = new Request(input, init);
             (outbound.url.includes("/project_logs/") ? native : sent).push(outbound);
+            if (partial) return new Response(new Uint8Array([10, 2, 8, 1]));
             return new Response(null, { status: 204 });
           }),
           Effect.map((response) => response.status),
@@ -1392,6 +1394,8 @@ it.effect(
         }),
         403,
       );
+      partial = true;
+      assert.equal(yield* send(token, previous), 422);
     }),
 );
 

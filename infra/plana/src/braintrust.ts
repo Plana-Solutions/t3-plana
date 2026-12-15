@@ -298,7 +298,10 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
             ),
           );
           const latest = cache.get(key);
-          if (latest && (latest.sequence > sequence || (!fresh && latest !== cached)))
+          if (
+            latest &&
+            ((pin.environment && latest.sequence > sequence) || (!fresh && latest !== cached))
+          )
             return latest.pin;
           const previous = latest?.pin ?? pin;
           const current =

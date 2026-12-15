@@ -378,6 +378,33 @@ const verifyFromJwks = Effect.fn("test.verifyFromJwks")(function* (
   }).pipe(Effect.provideServiceEffect(Jwks.Jwks, Jwks.makeLocal(keySet)));
 });
 
+it.effect("rejects unassigned dev setup before reserving a slug", () =>
+  Effect.gen(function* () {
+    const request = (extra: Record<string, unknown>) =>
+      callAuth(
+        "/api/plana-auth/plana/customer-setup",
+        provisionRequest({
+          stage: "dev",
+          slug: "unassigned",
+          name: "Unassigned",
+          apply: true,
+          ...extra,
+        }),
+      );
+    assert.equal((yield* request({ action: "start" })).status, 409);
+    assert.equal((yield* request({})).status, 409);
+    assert.deepInclude(yield* readJson(yield* request({ apply: false })), { organizationId: null });
+  }).pipe(
+    Effect.provide(
+      PlanaAuth.layer({
+        ...settings,
+        setup: { ...settings.setup, assignedDevOrgId: "internal" },
+      }).pipe(Layer.provide(Memory())),
+    ),
+    Effect.provideService(RuntimeContext, requestRuntime),
+  ),
+);
+
 it.layer(testLayer)("BetterAuth for Plana", (it) => {
   it.effect(
     "invites an admin, who sets a password, signs in and gets a token naming the organization",

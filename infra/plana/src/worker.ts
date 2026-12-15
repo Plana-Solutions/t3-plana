@@ -307,7 +307,6 @@ export const layer = PolicyApi.make(
       );
     const parentToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
     const provisioningConfig = yield* Provisioning.loadProvisioningConfig;
-    const provisioningEnabled = provisioningConfig !== null;
     const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
@@ -382,7 +381,7 @@ export const layer = PolicyApi.make(
 
     const provisioning = yield* Provisioning.make(
       stage,
-      provisioningEnabled,
+      provisioningConfig,
       executorConnections,
       projectFilesConfig ? parentToken : undefined,
       new Set(projectFilesConfig?.buckets.keys()),
@@ -396,6 +395,9 @@ export const layer = PolicyApi.make(
       baseURL: authBaseUrl,
       setup: {
         stage,
+        ...(stage === "dev" && provisioningConfig && "assignment" in provisioningConfig
+          ? { assignedDevOrgId: provisioningConfig.assignment.orgId }
+          : {}),
         email: deliveryEnabled,
         provisioning: (...args) => runSetup(provisioning.command(...args)),
         files: (orgId) => projectFilesConfig?.buckets.has(orgId) ?? false,

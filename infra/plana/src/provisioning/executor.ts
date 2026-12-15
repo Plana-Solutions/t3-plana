@@ -12,13 +12,14 @@ import { readFileCredential } from "./storage.ts";
 import { ensureCopy } from "./copy.ts";
 import {
   Executor,
+  Storage,
+  type ExistingDevConfig,
   executorNextOrigin,
   projectId,
   type Block,
   type ProvisioningConfig,
   type OutcomeProfile,
   type Stage,
-  type Storage,
 } from "./model.ts";
 
 const directory = Schema.decodeUnknownEffect(
@@ -414,8 +415,121 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   });
 });
 
+const sameStorage = Schema.toEquivalence(Storage);
+const sameExecutor = Schema.toEquivalence(Executor);
+
+export const verifyDevAssignment = Effect.fn("Provisioning.verifyDevAssignment")(function* (
+  config: ExistingDevConfig,
+  input: Parameters<typeof reconcile>[1],
+) {
+  const { storage, executor, orgId } = config.assignment;
+  const id = yield* companyFileId(orgId);
+  if (
+    input.stage !== "dev" ||
+    input.orgId !== orgId ||
+    storage.bucket !== "plana-files-dev-" + id ||
+    storage.secret !== "R2_" + id.toUpperCase() ||
+    storage.reader === storage.parent ||
+    storage.account !== config.accountId ||
+    !sameStorage(storage, input.storage) ||
+    executor.connection !== "plana-dev-" + id ||
+    executor.source !== config.propertyBase ||
+    executor.commit !== config.propertyCommit ||
+    executor.app === executor.source ||
+    executor.slug === "property-base" ||
+    (input.executor && !sameExecutor(executor, input.executor))
+  )
+    return yield* Effect.fail("conflict" as const);
+  return executor;
+});
+
+const deployedApp = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    id: Schema.String,
+    slug: Schema.String,
+    hostDeployment: Schema.String,
+  }),
+);
+
+export const verifyDevAccess = Effect.fn("Provisioning.verifyDevAccess")(function* (
+  read: Effect.Success<ReturnType<typeof session>>,
+  org: string,
+  user: string,
+  executor: Executor,
+  profile: OutcomeProfile | null,
+) {
+  const roles = yield* members(
+    yield* read(
+      `/api/auth/organization/list-members?organizationId=${encodeURIComponent(org)}&filterField=userId&filterValue=${encodeURIComponent(user)}&filterOperator=eq`,
+    ),
+  );
+  if (!roles.members.some((m) => m.id === executor.bot && m.role === "member"))
+    return yield* Effect.fail("bot");
+  if (profile) {
+    const { settings } = yield* decodeSettings(yield* read(settingsPath(executor.app)));
+    const field = settings.find((s) => s.name === "ASSESSMENT_OUTCOMES");
+    if (field?.kind !== "text" || !field.set || field.value !== profile)
+      return yield* Effect.fail("settings");
+  }
+});
+
+const checkDevBot = Effect.fn("Provisioning.checkDevBot")(function* (
+  config: ExistingDevConfig,
+  executor: Executor,
+  profile: OutcomeProfile | null,
+) {
+  const { orgId } = config.assignment;
+  const api = "/api/organizations/" + encodeURIComponent(config.nextOrg);
+  const bot = yield* session(executorNextOrigin, config.nextOrg);
+  const id = yield* companyFileId(orgId);
+  const email = executor.connection + "@bots.plana.invalid";
+  const password = yield* vault(config.infisicalToken, "dev")(
+    "/executor-bots",
+    "BOT_" + id.toUpperCase(),
+  );
+  if (!password) return yield* Effect.fail("bot");
+  const user = yield* login(bot, email, password);
+  yield* verifyDevAccess(bot, config.nextOrg, user, executor, profile);
+  const view = yield* directory(yield* bot(api + "/groups"));
+  const groups = view.groups.filter((g) => g.memberIds.includes(executor.bot));
+  const group = groups[0];
+  if (
+    !view.members.some((m) => m.id === executor.bot && m.userId === user && m.email === email) ||
+    groups.length !== 1 ||
+    !group ||
+    group.id !== executor.group ||
+    group.name !== executor.connection ||
+    group.description !== "dev/" + orgId ||
+    group.memberIds.length !== 1 ||
+    group.id === config.nextDevelopers
+  )
+    return yield* Effect.fail("bot");
+  const path = api + "/apps/" + executor.app;
+  const current = yield* deployedApp(yield* bot(path));
+  const acl = yield* access(yield* bot(path + "/access"));
+  const audience = acl.audience.groups ?? [];
+  const list = yield* connections(yield* bot(api + "/mcp-connections"));
+  const link = list[0];
+  if (
+    current.id !== executor.app ||
+    current.slug !== executor.slug ||
+    current.hostDeployment !== executor.deployment ||
+    acl.app !== executor.app ||
+    acl.audience.kind !== "groups" ||
+    audience.length !== 2 ||
+    !audience.includes(group.id) ||
+    !audience.includes(config.nextDevelopers) ||
+    list.length !== 1 ||
+    link?.id !== executor.connection ||
+    link.policy.apps.length !== 1 ||
+    link.policy.apps[0]?.app !== executor.app
+  )
+    return yield* Effect.fail("connection");
+  yield* readFileCredential(config.infisicalToken, "dev", orgId, config.assignment.storage);
+});
+
 export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(function* (
-  config: ExecutorConfig,
+  config: ExecutorConfig | ExistingDevConfig,
   input: {
     readonly stage: Stage;
     readonly orgId: string;
@@ -425,6 +539,15 @@ export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(fun
     readonly outcomeProfile: OutcomeProfile | null;
   },
 ) {
+  if ("assignment" in config) {
+    const executor = yield* verifyDevAssignment(config, input);
+    yield* checkDevBot(config, executor, input.outcomeProfile).pipe(
+      Effect.mapError((error): Block =>
+        error === "bot" || error === "settings" ? error : "connection",
+      ),
+    );
+    return executor;
+  }
   let phase: Block = "directory";
   return yield* reconcile(config, input, (p) => {
     phase = p;

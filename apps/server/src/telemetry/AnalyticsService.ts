@@ -468,7 +468,7 @@ export const make = Effect.gen(function* () {
     submitFeedback: Effect.fn("AnalyticsService.submitFeedback")(
       function* (input) {
         if (!hosted || !(yield* telemetryEnabled) || !distinctId) return false;
-        const uuid = yield* crypto.uuidV7();
+        const uuid = input.submissionId ?? (yield* crypto.uuidV7());
         const capturedAt = DateTime.formatIso(yield* DateTime.now);
         const binding = policy.analytics;
         if (!binding) return false;

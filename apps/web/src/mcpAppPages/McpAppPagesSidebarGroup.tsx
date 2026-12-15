@@ -4,11 +4,12 @@ import {
   AuthSettingsWriteScope,
   isManagedSettingPath,
   type EnvironmentId,
+  type McpAppPageRow,
   type McpAppPagesApp,
 } from "@t3tools/contracts";
 import { deepEqual, Link, useMatchRoute, useSearch } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { AppWindowIcon, SlidersHorizontalIcon } from "lucide-react";
+import { AppWindowIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
 import { ManagedControl } from "../components/ManagedPolicy";
@@ -272,18 +273,41 @@ export function AppPagesMenu({
     <SidebarMenu>
       {apps.map((app) => {
         const pages = app.pages.filter((page) => page.sidebar);
-        const rows = app.rows.map((row) => (
-          <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
-            <SidebarMenuButton size="sm" {...link(row.pageTool, onNavigate, { row: row.id })}>
-              {flat ? <AppWindowIcon className="size-4" /> : null}
-              <span className="max-w-full shrink-0 truncate">{row.title}</span>
-              {row.subtitle === undefined ? null : (
-                <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
-                  {row.subtitle}
-                </span>
-              )}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+        const groups = new Map<string | undefined, McpAppPageRow[]>();
+        for (const row of app.rows) {
+          const group = groups.get(row.collection);
+          if (group) group.push(row);
+          else groups.set(row.collection, [row]);
+        }
+        const appHeading = formatAppHeading(app.id);
+        const showAppHeading = !flat && pages.length !== 1 && groups.size > 0;
+        const rows = Array.from(groups, ([collection, entries]) => (
+          <Fragment key={collection ?? ""}>
+            {collection && !(showAppHeading && collection === appHeading && groups.size === 1) && (
+              <SidebarMenuItem>
+                <h3 className="truncate px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                  {collection}
+                </h3>
+              </SidebarMenuItem>
+            )}
+            {entries.map((row) => (
+              <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
+                <SidebarMenuButton size="sm" {...link(row.pageTool, onNavigate, { row: row.id })}>
+                  {row.action === "create" ? (
+                    <PlusIcon className="size-4" />
+                  ) : flat ? (
+                    <AppWindowIcon className="size-4" />
+                  ) : null}
+                  <span className="max-w-full shrink-0 truncate">{row.title}</span>
+                  {row.subtitle === undefined ? null : (
+                    <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
+                      {row.subtitle}
+                    </span>
+                  )}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
+          </Fragment>
         ));
         return (
           <Fragment key={app.id}>
@@ -300,10 +324,10 @@ export function AppPagesMenu({
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}
-            {!flat && rows.length > 0 && pages.length !== 1 ? (
+            {showAppHeading ? (
               <div className="mt-1 flex items-center gap-2 px-2 py-1 text-muted-foreground text-xs font-medium">
                 <AppWindowIcon className="size-3.5 shrink-0" />
-                <span className="truncate">{formatAppHeading(app.id)}</span>
+                <span className="truncate">{appHeading}</span>
               </div>
             ) : null}
             {flat || rows.length === 0 ? (

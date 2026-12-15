@@ -17,7 +17,7 @@ import {
   TraceSpan,
 } from "@t3tools/contracts/sandbox";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
-import * as Context from "effect/Context";
+import { AgentTraceContext } from "./AgentTraceContext.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,6 +28,7 @@ import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Request from "effect/http/HttpClientRequest";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { allowedFor as tracingAllowed } from "../cloud/relayTracing.ts";
@@ -340,19 +341,6 @@ export function responseSpans(
   return spans;
 }
 const validSpan = Schema.is(TraceSpan);
-export class AgentTraceContext extends Context.Reference<{
-  readonly request: (
-    runId: string,
-    method: string | undefined,
-    start: number,
-  ) =>
-    | {
-        traceparent: string;
-        finish: (end: number, status: number | undefined) => void;
-      }
-    | undefined;
-}>("t3/telemetry/AgentTraceContext", { defaultValue: () => ({ request: () => undefined }) }) {}
-
 export const layer = Layer.effect(
   AgentTraceContext,
   Effect.gen(function* () {
@@ -374,6 +362,7 @@ export const layer = Layer.effect(
       turn?: string;
       userText?: string;
       assistantText?: string;
+      exported?: boolean;
       capture: boolean;
       tools: Map<string, TraceSpan["tool"]>;
     };
@@ -383,14 +372,25 @@ export const layer = Layer.effect(
     const allowed = (run: Pick<TraceSpan, "driver" | "revision">) =>
       allowsTraceRevision(revisionFor(run.driver), run.revision);
     const context = yield* Effect.context<never>();
+    // A partial batch is accepted (202) so the exporter keeps draining, but only
+    // a full acknowledgement (204) makes individual runs eligible for feedback.
+    const accepted = new WeakSet<HttpBody.HttpBody>();
     const client = (yield* HttpClient.HttpClient).pipe(
       HttpClient.timeout("5 seconds"),
       HttpClient.transform((send, request) =>
         request.body._tag === "Empty" || !tracingAllowed(env, undefined)
           ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 })))
-          : Effect.provideService(send, FetchHttpClient.RequestInit, { redirect: "error" }),
+          : send.pipe(
+              Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+              Effect.tap((response) =>
+                Effect.sync(() => {
+                  if (response.status === 204) accepted.add(request.body);
+                }),
+              ),
+            ),
       ),
     );
+    const roots = new WeakMap<TraceSpan, TracedRun>();
     const exporter = yield* OtlpExporter.make({
       url: endpoint.href,
       headers: { authorization: "Bearer " + token },
@@ -411,7 +411,17 @@ export const layer = Layer.effect(
           const { userText: _user, assistantText: _assistant, ...metadata } = span;
           return metadata;
         });
-        return [current.length ? HttpBody.jsonUnsafe(current) : HttpBody.empty, Effect.void];
+        const body = current.length ? HttpBody.jsonUnsafe(current) : HttpBody.empty;
+        return [
+          body,
+          Effect.sync(() => {
+            if (!accepted.has(body)) return;
+            for (const span of current) {
+              const run = roots.get(span);
+              if (run) run.exported = true;
+            }
+          }),
+        ];
       },
     }).pipe(Effect.provideService(HttpClient.HttpClient, client));
     let requestSequence = 0;
@@ -599,12 +609,38 @@ export const layer = Layer.effect(
             }
             for (const part of spans) exporter.push(part);
           } else {
+            if (event.type === "run.updated") roots.set(span, run);
             exporter.push(span);
           }
         });
       }),
     );
-    return { request };
+    const feedback = (threadId: string, runId: string, comment: string) => {
+      const run = runs.get(runId);
+      if (
+        !run?.exported ||
+        run.conversationId !== hashTelemetryId(threadId) ||
+        !allowed(run) ||
+        !tracingAllowed(env, undefined)
+      )
+        return;
+      return {
+        traceId: traceFor(run.revision, runId).traceId,
+        submit: Effect.suspend(() =>
+          allowed(run)
+            ? Request.post(endpoint.href).pipe(
+                Request.bearerToken(token),
+                Request.bodyJson({ revision: run.revision, driver: run.driver, runId, comment }),
+                Effect.flatMap(client.execute),
+                Effect.flatMap(HttpClientResponse.filterStatusOk),
+                Effect.asVoid,
+                Effect.catch(() => Effect.logWarning("Braintrust feedback unavailable")),
+              )
+            : Effect.void,
+        ),
+      };
+    };
+    return { request, feedback };
   }),
 ).pipe(
   Layer.provide([

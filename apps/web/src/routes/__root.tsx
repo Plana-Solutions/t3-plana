@@ -223,13 +223,12 @@ function RootRouteBranch() {
       <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
-      {isPlanaAuthConfigured() ? <PlanaFeedback /> : null}
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
-  const appShell = (
+  const shell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
@@ -238,6 +237,7 @@ function RootRouteBranch() {
     </CommandPalette>
   );
 
+  const appShell = isPlanaAuthConfigured() ? <PlanaFeedback>{shell}</PlanaFeedback> : shell;
   return (
     <>
       <ChatGptWelcomeCoordinator />

@@ -69,6 +69,7 @@ describe("RelayPolicyProxy", () => {
         };
         const proxy = RelayPolicyProxy.makeLive({
           projectToken: Redacted.make(projectToken),
+          surveyId: " malformed ",
           policySigningKey: SIGNING_KEY,
           policyBaseUrl: "http://plana-policy/",
           policyClient,

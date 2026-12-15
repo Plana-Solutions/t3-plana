@@ -182,18 +182,19 @@ const isListedChat = (shell: EnvironmentThreadShell) =>
 const newestFirst = (left: EnvironmentThreadShell, right: EnvironmentThreadShell) =>
   right.updatedAt.localeCompare(left.updatedAt);
 
-/** Chats not linked to any case in this property app, newest first. */
+/** While loading, null defers linked chats. Without a project provider, show every chat. */
 export const looseChats = (
   shells: ReadonlyArray<EnvironmentThreadShell>,
   environmentId: EnvironmentThreadShell["environmentId"],
-  appId: string | null,
+  appId: string | null | undefined,
 ): ReadonlyArray<EnvironmentThreadShell> =>
   shells
     .filter(
       (shell) =>
         shell.environmentId === environmentId &&
         isListedChat(shell) &&
-        !(shell.issues ?? []).some((link) => isExecutorAppLink(link, appId)),
+        (appId === undefined ||
+          !(shell.issues ?? []).some((link) => isExecutorAppLink(link, appId))),
     )
     .toSorted(newestFirst);
 

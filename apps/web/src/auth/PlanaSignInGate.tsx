@@ -3,6 +3,7 @@ import { Navigate, useLocation } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { GUEST_PAGE_PATH } from "../guestPage";
+import { PlatformAdministration } from "./PlatformAdministration";
 import { usePlanaAuth } from "./planaAuthClient";
 import { isPlanaAuthConfigured } from "./planaAuthConfig";
 import { isAuthPagePath, SIGN_IN_PATH } from "./signInRedirect";
@@ -17,7 +18,21 @@ function ConfiguredSignInGate({ children }: { readonly children: ReactNode }) {
   const { pathname, href } = useLocation({
     select: (location) => ({ pathname: location.pathname, href: location.href }),
   });
-  const { isLoaded, isSignedIn } = usePlanaAuth();
+  const { isLoaded, isSignedIn, platformRole, preview, orgId, email, companyRole } = usePlanaAuth();
+  const staffPage =
+    platformRole !== "user" && new URL(href, window.location.origin).searchParams.has("platform");
+  if (isSignedIn && (preview || (!isAuthPagePath(pathname) && (!orgId || staffPage)))) {
+    return (
+      <PlatformAdministration
+        key={email}
+        role={platformRole}
+        email={email}
+        preview={preview}
+        companyRole={companyRole}
+        orgId={orgId}
+      />
+    );
+  }
   if (
     (pathname === GUEST_PAGE_PATH &&
       !isOrganizationShare(

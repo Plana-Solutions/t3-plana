@@ -2,7 +2,8 @@ import { BetterAuth } from "@alchemy.run/better-auth";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
-import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
+import { platformAdmin, platformGuard } from "./platform.ts";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +13,7 @@ import type { SendAccountEvent } from "./accountWebhook.ts";
 import { planaProvisionPlugin, type SetupConfig } from "./customers.ts";
 import type { SendPlanaEmail } from "./email.ts";
 import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
-import { hasDeveloperRole, primaryRole, withDeveloperRole } from "@t3tools/shared/planaRoles";
+import { primaryRole } from "@t3tools/shared/planaRoles";
 
 export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
 
@@ -73,6 +74,30 @@ export const make = (settings: PlanaAuthSettings) => {
           .pipe(Effect.ignore),
       ),
   };
+  const workspaceJwt = jwt({
+    jwks: { keyPairConfig: { alg: "EdDSA", crv: "Ed25519" } },
+    jwt: {
+      issuer: baseURL,
+      audience: settings.audience,
+      definePayload: ({ user, session }) => {
+        if (session.impersonatedBy || typeof session.activeOrganizationId !== "string")
+          throw new APIError("FORBIDDEN");
+        return {
+          email: user.email,
+          org_id: session.activeOrganizationId,
+          org_role: primaryRole(session.activeOrganizationRole),
+        };
+      },
+    },
+  });
+  // Better Auth also signs a relay token on get-session, independently of /token.
+  workspaceJwt.hooks.after = workspaceJwt.hooks.after.map((hook) => ({
+    ...hook,
+    matcher: (ctx) => {
+      const session = ctx.context.session?.session;
+      return !!session?.activeOrganizationId && !session.impersonatedBy && hook.matcher(ctx);
+    },
+  }));
   return BetterAuth({
     basePath: PLANA_AUTH_BASE_PATH,
     baseURL,
@@ -119,12 +144,45 @@ export const make = (settings: PlanaAuthSettings) => {
         },
       },
       session: {
+        update: {
+          before: async (_, ctx) => {
+            // Better Auth can extend a short session if the dont_remember cookie is lost.
+            if (ctx?.context.session?.session.impersonatedBy) return false;
+          },
+        },
+        delete: {
+          after: async (session, ctx) => {
+            if (ctx && typeof session.impersonatedBy === "string") {
+              await ctx.context.adapter.create({
+                model: "platformAudit",
+                data: {
+                  actorId: session.impersonatedBy,
+                  targetId: session.userId,
+                  action: "stop",
+                  createdAt: DateTime.toDate(DateTime.nowUnsafe()),
+                },
+              });
+            }
+          },
+        },
         create: {
           before: async (session, ctx) => {
             const membership = await ctx?.context.adapter.findOne<{
               organizationId: string;
               role: string;
             }>({ model: "member", where: [{ field: "userId", value: session.userId }] });
+            if (ctx && typeof session.impersonatedBy === "string") {
+              if (!membership) throw new APIError("FORBIDDEN");
+              await ctx.context.adapter.create({
+                model: "platformAudit",
+                data: {
+                  actorId: session.impersonatedBy,
+                  targetId: session.userId,
+                  action: "start",
+                  createdAt: DateTime.toDate(DateTime.nowUnsafe()),
+                },
+              });
+            }
             return {
               data: {
                 ...session,
@@ -137,19 +195,14 @@ export const make = (settings: PlanaAuthSettings) => {
       },
     },
     plugins: [
+      platformAdmin,
       organization({
         allowUserToCreateOrganization: false,
         disableOrganizationDeletion: true,
-        roles: { ...defaultRoles, developer: memberAc },
         organizationHooks: {
-          beforeUpdateMemberRole: async ({ member, newRole }) => {
-            const developer = hasDeveloperRole(member.role);
-            if (hasDeveloperRole(newRole) && !developer) {
-              throw new APIError("FORBIDDEN", {
-                message: "The developer role is assigned by Plana maintainers.",
-              });
-            }
-            if (developer) return { data: { role: withDeveloperRole(newRole, true) } };
+          beforeUpdateMemberRole: async ({ newRole }) => {
+            if (newRole !== "owner" && newRole !== "admin" && newRole !== "member")
+              throw new APIError("FORBIDDEN");
           },
           beforeRemoveMember: async ({ member }) => {
             const stopped = await Effect.runPromise(
@@ -172,21 +225,8 @@ export const make = (settings: PlanaAuthSettings) => {
           },
         },
       }),
-      jwt({
-        jwks: { keyPairConfig: { alg: "EdDSA", crv: "Ed25519" } },
-        jwt: {
-          issuer: baseURL,
-          audience: settings.audience,
-          definePayload: ({ user, session }) => ({
-            email: user.email,
-            org_id:
-              typeof session.activeOrganizationId === "string"
-                ? session.activeOrganizationId
-                : null,
-            org_role: primaryRole(session.activeOrganizationRole),
-          }),
-        },
-      }),
+      workspaceJwt,
+      platformGuard,
       planaInvitePlugin(inviteDeps),
       planaProvisionPlugin({
         ...inviteDeps,
@@ -198,6 +238,13 @@ export const make = (settings: PlanaAuthSettings) => {
   }).pipe(
     Effect.map((instance) => ({
       ...instance,
+      canInspect: (userId: string) =>
+        instance.api
+          .userHasPermission({ body: { userId, permissions: { orchestration: ["inspect"] } } })
+          .pipe(
+            Effect.map((result) => result.success),
+            Effect.orElseSucceed(() => false),
+          ),
       // Notify relay before BetterAuth deletes sessions/credentials so relay refusal leaves login intact.
       deleteUser: Effect.fn("PlanaAuth.deleteUser")(function* (userId: string) {
         const context = yield* instance.auth.pipe(

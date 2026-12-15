@@ -1,28 +1,41 @@
-# Developer role
+# Platform access
 
-A member of Plana's internal organization may inspect when their roles include `developer`. The
-role adds no management rights and sits beside `owner`, `admin` or `member`. The relay reads it live
-from `GET /v1/internal/users/:userId/inspection` when granting a connection. After revocation, an
-existing connection credential and session can still allow inspection for up to 12 minutes.
+Alchemy applies the Better Auth Admin plugin schema and the preview audit table during
+Policy deployment. Deploy Policy before the web client. Existing accounts default to
+`user`. A legacy membership label cannot grant inspection. Review any existing grants
+before rollout and explicitly assign the corresponding platform roles.
 
-Set `PLANA_INTERNAL_ORG_ID` in the stage's Infisical configuration (folder `/`) to the internal
-organization's Better Auth ID, then deploy the policy Worker. While it is unset nobody may inspect.
+| Better Auth user role | Access                                                            |
+| --------------------- | ----------------------------------------------------------------- |
+| user                  | Company access according to membership                            |
+| developer             | Inspect own sandbox runs                                          |
+| support               | Look up an account by exact email                                 |
+| superadmin            | Look up accounts, preview a customer account and inspect own runs |
 
-## Grant or revoke
+A platform role leaves company membership unchanged. The relay checks inspection at
+connection time. Existing credentials and sessions can retain access for up to 12 minutes.
+Staff without a company land on the administration screen. Staff with a company can
+open it at `/?platform`. Plana Operations in Executor still controls onboarding and
+has separate access requirements.
 
-Only maintainers with access to the Cloudflare account can do this. Organization owners and admins
-can change company roles. Those changes preserve any existing developer grant. Removing the member
-ends eligibility.
+A preview uses Better Auth impersonation for up to ten minutes. It shows account and
+membership details. Policy blocks workspace credentials, chats, files and account
+changes. The `platformAudit` table records actor and target IDs on creation and removal.
+Expiration may precede removal. Use **End preview** to return to the original session.
 
-Run from `infra/plana` with the same stage's `PLANA_INTERNAL_ORG_ID`, plus `CLOUDFLARE_ACCOUNT_ID`
-and a `CLOUDFLARE_API_TOKEN` with D1 edit access, injected securely. Find the database ID of the
-stage's `PlanaAuthDb` under D1 in the Cloudflare dashboard. The person must already be a member.
+## Assign or revoke access
+
+Run from `infra/plana` with the stage's PlanaAuthDb ID, `CLOUDFLARE_ACCOUNT_ID` and
+a securely injected `CLOUDFLARE_API_TOKEN` with D1 edit access. The tool defaults to
+a dry run. Verify the database, email and resulting role before applying.
 
 ```sh
-node scripts/developer-role.ts --database "$database" --email "$email" --action status
-node scripts/developer-role.ts --database "$database" --email "$email" --action grant
-node scripts/developer-role.ts --database "$database" --email "$email" --action grant --apply
+node scripts/platform-role.ts --database "$database" --email "$email" --action status
+node scripts/platform-role.ts --database "$database" --email "$email" --action developer
+node scripts/platform-role.ts --database "$database" --email "$email" --action developer --apply
 ```
 
-`grant` and `revoke` are dry runs without `--apply`. Check `before` and `after`, then apply. Revoke
-with `--action revoke`.
+For a new staff account, use `--action create` first. Applying creates an unverified
+user without a password or company and sends no email. The person uses **Forgot password**
+on the sign-in page to verify the address and choose a password. Assign a role only
+after verification. Use `--action user --apply` to revoke platform privileges.

@@ -80,7 +80,7 @@ Count priced runs alongside total runs and leave unpriced amounts null.
 
 ## Developer access
 
-Set `PLANA_INTERNAL_ORG_ID` to the Better Auth organization ID for Plana Internal in each stage. Follow the [maintainer procedure](../../infra/plana/DEVELOPER_ROLE.md) to grant or revoke the additional `developer` role. With no ID configured, nobody can inspect. A company owner or admin can manage members without gaining access to diagnostics.
+Follow the [maintainer procedure](../../infra/plana/DEVELOPER_ROLE.md) to assign a Better Auth platform role. Company owners and admins can manage members without gaining access to diagnostics. Staff can sign in without joining a company. Use a dev company for internal testing.
 
 On a desktop computer, open **Settings → Chat → Developer** in your own Plana sandbox to preview the customer experience. Turning preview off restores inspection while you still have permission. Phones, tablets, unrecognized devices and guests get the customer view. The client reports its device type. Device type alone cannot grant access.
 

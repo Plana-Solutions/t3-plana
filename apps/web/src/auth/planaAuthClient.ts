@@ -1,5 +1,5 @@
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
-import { jwtClient, organizationClient } from "better-auth/client/plugins";
+import { adminClient, jwtClient, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import * as Effect from "effect/Effect";
 
@@ -41,7 +41,7 @@ export const authClient = createAuthClient({
       }
     },
   },
-  plugins: [organizationClient(), jwtClient()],
+  plugins: [adminClient(), organizationClient(), jwtClient()],
 });
 
 export async function getPlanaRelayToken(accountId: string): Promise<string | null> {
@@ -77,6 +77,14 @@ export function usePlanaAuth() {
     isSignedIn: data !== null && data !== undefined,
     userId: data?.user.id ?? null,
     email: data?.user.email ?? null,
+    platformRole: data?.user.role ?? "user",
+    preview: Boolean(data?.session.impersonatedBy),
+    companyRole:
+      data?.session &&
+      "activeOrganizationRole" in data.session &&
+      typeof data.session.activeOrganizationRole === "string"
+        ? data.session.activeOrganizationRole
+        : null,
     orgId: data?.session.activeOrganizationId ?? null,
   };
 }

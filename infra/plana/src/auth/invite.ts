@@ -6,12 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import type { SendPlanaEmail } from "./email.ts";
-import {
-  hasDeveloperRole,
-  isOrgAdminRole,
-  primaryRole,
-  withDeveloperRole,
-} from "@t3tools/shared/planaRoles";
+import { isOrgAdminRole, primaryRole } from "@t3tools/shared/planaRoles";
 
 type AuthContext = Awaited<Auth["$context"]>;
 
@@ -136,8 +131,6 @@ export const inviteMember = async (
   }
   const invitedRole = (stored: unknown): InviteRole =>
     primaryRole(stored) === "owner" ? "owner" : input.role;
-  const storedRole = (stored: string) =>
-    hasDeveloperRole(stored) ? withDeveloperRole(invitedRole(stored), true) : invitedRole(stored);
   let role = invitedRole(current?.role);
 
   if (current === undefined) {
@@ -194,14 +187,14 @@ export const inviteMember = async (
       await context.adapter.update({
         model: "member",
         where: [{ field: "id", value: winner.id }],
-        update: { role: storedRole(winner.role) },
+        update: { role: invitedRole(winner.role) },
       });
     }
-  } else if (storedRole(current.role) !== current.role) {
+  } else if (invitedRole(current.role) !== current.role) {
     await context.adapter.update({
       model: "member",
       where: [{ field: "id", value: current.id }],
-      update: { role: storedRole(current.role) },
+      update: { role: invitedRole(current.role) },
     });
   }
 

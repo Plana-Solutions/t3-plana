@@ -83,8 +83,10 @@ export function PlanaFeedback({ children }: { children: ReactNode }) {
   const sessionId = useEnvironmentSessionId(environmentId);
   const select = useRef<SelectAnswer | null>(null);
   const servers = useServerConfigs();
-  const supported =
-    environmentId && servers.get(environmentId)?.environment.capabilities.planaFeedbackAnswer;
+  const capabilities = environmentId
+    ? servers.get(environmentId)?.environment.capabilities
+    : undefined;
+  const supported = capabilities?.planaFeedbackAnswer;
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   return (
     <FeedbackContext
@@ -98,7 +100,8 @@ export function PlanaFeedback({ children }: { children: ReactNode }) {
       {environmentId && !denied ? (
         <FeedbackForm
           ref={select}
-          key={JSON.stringify([environmentId, sessionId])}
+          feedbackScope={capabilities?.planaFeedbackScope}
+          key={JSON.stringify([environmentId, sessionId, capabilities?.planaFeedbackScope])}
           environmentId={environmentId}
         />
       ) : null}
@@ -107,10 +110,12 @@ export function PlanaFeedback({ children }: { children: ReactNode }) {
 }
 
 function FeedbackForm({
+  feedbackScope,
   environmentId,
   ref,
 }: {
   environmentId: EnvironmentId;
+  feedbackScope: string | undefined;
   ref: Ref<SelectAnswer>;
 }) {
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -150,6 +155,7 @@ function FeedbackForm({
     if (!message.trim() || sending) return;
     setStatus("sending");
     const input = {
+      ...(feedbackScope ? { feedbackScope } : {}),
       ...(answer ? { answer: answer.ref } : {}),
       category,
       message: message.trim(),

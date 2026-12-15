@@ -141,8 +141,8 @@ export class AnalyticsService extends Context.Service<
       },
     ) => Effect.Effect<boolean>;
 
-    readonly feedbackAvailable?: Effect.Effect<boolean>;
-    readonly feedbackAvailability?: Stream.Stream<boolean> | undefined;
+    readonly feedbackScope?: Effect.Effect<string | undefined>;
+    readonly feedbackAvailability?: Stream.Stream<string | undefined> | undefined;
     readonly submitFeedback?: (input: PlanaFeedbackInput) => Effect.Effect<boolean>;
     readonly planaBinding?: symbol | null;
     readonly planaBindings?: Stream.Stream<symbol> | undefined;
@@ -470,12 +470,12 @@ export const make = Effect.gen(function* () {
     return policy.analytics;
   });
 
-  const feedbackAvailable = feedbackBinding.pipe(Effect.map(Boolean));
+  const feedbackScope = feedbackBinding.pipe(Effect.map((binding) => binding?.feedbackScope));
   const bindings = hosted ? policy.analyticsChanges : undefined;
   return AnalyticsService.of({
-    feedbackAvailable,
+    feedbackScope,
     feedbackAvailability: bindings?.pipe(
-      Stream.mapEffect(() => feedbackAvailable),
+      Stream.mapEffect(() => feedbackScope),
       Stream.changes,
     ),
     record,
@@ -484,7 +484,11 @@ export const make = Effect.gen(function* () {
     submitFeedback: Effect.fn("AnalyticsService.submitFeedback")(
       function* (input) {
         const binding = yield* feedbackBinding;
-        if (!binding) return false;
+        if (
+          !binding ||
+          (input.feedbackScope !== undefined && binding.feedbackScope !== input.feedbackScope)
+        )
+          return false;
         const uuid = input.submissionId ?? (yield* crypto.uuidV7());
         const capturedAt = DateTime.formatIso(yield* DateTime.now);
         const { category, message, page, version, answer } = input;

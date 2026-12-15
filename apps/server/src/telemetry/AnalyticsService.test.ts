@@ -332,9 +332,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         const analytics = yield* AnalyticsService.AnalyticsService;
         const policy = yield* ManagedPolicy.ManagedPolicy;
         const availability = yield* analytics.feedbackAvailability!.pipe(
-          Stream.toQueue({ capacity: 4 }),
+          Stream.toQueue({ capacity: 16 }),
         );
-        assert.isFalse(yield* Queue.take(availability));
+        assert.isUndefined(yield* Queue.take(availability));
         // A socket that closes before the first live binding must leave no pending events.
         yield* Effect.scoped(PlanaAnalytics.trackWorkspace(analytics).pipe(Effect.flatten));
         const queued = yield* Deferred.make<void>();
@@ -358,7 +358,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         assert.isFalse(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify(binding);
         yield* policy.reload;
-        assert.isTrue(yield* Queue.take(availability));
+        const staleScope = yield* Queue.take(availability);
+        assert.isString(staleScope);
         yield* Deferred.await(queued);
         yield* ready;
         yield* analytics.flush;
@@ -460,8 +461,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           version: "1.0",
         } as const;
         const submit = analytics.submitFeedback!;
-        assert.isTrue(yield* analytics.feedbackAvailable!);
-        assert.isTrue(yield* submit(feedback));
+        const feedbackScope = yield* analytics.feedbackScope!;
+        assert.isString(feedbackScope);
+        assert.isFalse(yield* submit({ ...feedback, feedbackScope: staleScope! }));
+        assert.isTrue(yield* submit({ ...feedback, feedbackScope: feedbackScope! }));
         expect(sent[2]?.body).toMatchObject({
           api_key: projectToken,
           batch: [{ event: "plana_feedback_submitted", properties: feedback }],
@@ -511,8 +514,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         });
         denied = true;
         yield* policy.reload;
-        assert.isFalse(yield* Queue.take(availability));
-        assert.isFalse(yield* analytics.feedbackAvailable!);
+        assert.isUndefined(yield* analytics.feedbackScope!);
         assert.isFalse(yield* sendAnswer);
         assert.deepEqual(deliveries, [4]);
         assert.isFalse(yield* analytics.record("client.turn.requested"));

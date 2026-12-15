@@ -397,9 +397,10 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
 
 const withFeedbackAvailability = (
   environment: ClientServerConfig["environment"],
-  available: boolean,
+  available: string | undefined,
 ) => {
   const {
+    planaFeedbackScope: _scope,
     planaSubmitFeedback: _submit,
     planaFeedbackAnswer: _answer,
     ...capabilities
@@ -407,7 +408,12 @@ const withFeedbackAvailability = (
   return {
     ...environment,
     capabilities: available
-      ? { ...capabilities, planaSubmitFeedback: true, planaFeedbackAnswer: true }
+      ? {
+          ...capabilities,
+          planaSubmitFeedback: true,
+          planaFeedbackAnswer: true,
+          planaFeedbackScope: available,
+        }
       : capabilities,
   };
 };
@@ -421,7 +427,7 @@ const withLateConfigDiscovery = <E, R>(
   environmentLabel: Effect.Effect<string>,
   options?: {
     readonly discoveryDeltas?: boolean;
-    readonly feedbackAvailability?: Stream.Stream<boolean> | undefined;
+    readonly feedbackAvailability?: Stream.Stream<string | undefined> | undefined;
   },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -490,7 +496,7 @@ const withLateConfigDiscovery = <E, R>(
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
           case "feedbackAvailability": {
-            if (Boolean(current.environment.capabilities.planaSubmitFeedback) === event.available)
+            if (current.environment.capabilities.planaFeedbackScope === event.available)
               return [current, []];
             const next = {
               ...current,
@@ -2505,9 +2511,10 @@ export const layerWsRpc = (
             currentSettings: serverSettings.getSettings,
             environment: Effect.gen(function* () {
               const descriptor = yield* serverEnvironment.getDescriptor;
-              return analytics.feedbackAvailable && (yield* analytics.feedbackAvailable)
-                ? withFeedbackAvailability(descriptor, true)
-                : descriptor;
+              return withFeedbackAvailability(
+                descriptor,
+                yield* analytics.feedbackScope ?? Effect.succeed(undefined),
+              );
             }),
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,

@@ -1624,7 +1624,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
   Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
   Layer.mock(AnalyticsService.AnalyticsService)({
-    feedbackAvailable: Effect.succeed(false),
+    feedbackScope: Effect.succeed(undefined),
     feedbackAvailability: Stream.empty,
   }),
   Layer.mock(AntigravityInstallation.AntigravityInstallation)({
@@ -2155,11 +2155,11 @@ it.effect(
         { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
       ];
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const feedback = yield* SubscriptionRef.make(false);
+      const feedback = yield* SubscriptionRef.make<string | undefined>(undefined);
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
         Layer.mock(AnalyticsService.AnalyticsService)({
-          feedbackAvailable: SubscriptionRef.get(feedback),
+          feedbackScope: SubscriptionRef.get(feedback),
           feedbackAvailability: SubscriptionRef.changes(feedback),
         }),
         Layer.mock(ExternalLauncher.ExternalLauncher)({
@@ -2283,13 +2283,19 @@ it.effect(
       const deltaBytes = JSON.stringify([remoteEvent, directEvent, editorsEvent]).length;
       assert.isBelow(deltaBytes, snapshotBytes * 0.25);
 
-      for (const available of [true, false]) {
+      for (const available of ["first", "second", undefined]) {
         yield* SubscriptionRef.set(feedback, available);
         const update = yield* Queue.take(responses);
         if (update.type !== "snapshot") return yield* Effect.die("Missing feedback snapshot");
         assert.deepEqual(update.config.environment.capabilities, {
           repositoryIdentity: false,
-          ...(available ? { planaSubmitFeedback: true, planaFeedbackAnswer: true } : {}),
+          ...(available
+            ? {
+                planaSubmitFeedback: true,
+                planaFeedbackAnswer: true,
+                planaFeedbackScope: available,
+              }
+            : {}),
         });
         assert.deepEqual(update.config.directEndpoints, endpoints);
         yield* acknowledge;

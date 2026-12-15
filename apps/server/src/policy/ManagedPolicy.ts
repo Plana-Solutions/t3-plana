@@ -63,6 +63,7 @@ export interface ManagedPolicySnapshot {
 }
 
 interface AnalyticsBinding {
+  readonly feedbackScope: string;
   readonly context: PlanaAnalyticsContext;
   readonly generation: symbol;
 }
@@ -364,7 +365,11 @@ export const layerFromSource = Layer.effect(
       SubscriptionRef.update(analytics, (current) =>
         Equal.equals(current?.context, context)
           ? current
-          : context && { context, generation: Symbol() },
+          : context && {
+              context,
+              generation: Symbol(),
+              feedbackScope: globalThis.crypto.randomUUID(),
+            },
       );
 
     const initialRead = yield* source.read;

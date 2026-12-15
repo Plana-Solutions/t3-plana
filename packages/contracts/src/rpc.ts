@@ -1978,6 +1978,7 @@ const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
 });
 
 const PlanaFeedbackInput = Schema.Struct({
+  feedbackScope: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
   answer: Schema.optionalKey(
     Schema.Struct({
       threadId: ThreadId,

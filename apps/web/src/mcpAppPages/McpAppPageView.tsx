@@ -666,7 +666,7 @@ export function McpAppPageView({
       ? project
       : null;
   const projectApp =
-    displayedProject && found && state?._tag === "ready" && state.server === "executor"
+    hosted && found && state?._tag === "ready" && state.server === "executor"
       ? findPropertyApp([found.app])
       : null;
   const [visit] = useState(createPageVisitTracker);
@@ -771,12 +771,14 @@ export function McpAppPageView({
               project={displayedProject}
             />
           )}
-          {projectApp && displayedProject ? (
-            <ProjectChatAction
-              environmentId={environmentId}
-              app={projectApp}
-              project={displayedProject}
-            />
+          {projectApp?.showCaseTool === pageTool ? (
+            displayedProject && (
+              <ProjectChatAction
+                environmentId={environmentId}
+                app={projectApp}
+                project={displayedProject}
+              />
+            )
           ) : (
             <div className="flex max-w-[60%] min-w-0 empty:hidden" ref={setActions} />
           )}

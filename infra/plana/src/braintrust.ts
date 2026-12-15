@@ -1,4 +1,5 @@
 import * as Braintrust from "@distilled.cloud/braintrust/Credentials";
+import * as Functions from "@distilled.cloud/braintrust/functions";
 import * as PromptApi from "@distilled.cloud/braintrust/prompts";
 import * as Clock from "effect/Clock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -7,7 +8,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import { hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
 import * as Schema from "effect/Schema";
 
 export const PromptPins = Schema.Array(
@@ -34,6 +35,7 @@ const pin = Schema.Struct({
 const resolved = Schema.Array(
   Schema.Struct({
     ...pin.fields,
+    parameters: Schema.optionalKey(pin),
     latest: Schema.optionalKey(Schema.Literal(true)),
     text: Schema.NonEmptyString,
   }),
@@ -57,7 +59,9 @@ export const projectForStage = Effect.fn("Braintrust.projectForStage")(function*
   const prompts = yield* Config.schema(resolvedPrompts, "PLANA_RESOLVED_PROMPTS").pipe(
     Config.withDefault({ claudeAgent: [], codex: [] }),
   );
-  const live = [...prompts.claudeAgent, ...prompts.codex].some((pin) => pin.latest);
+  const live = [...prompts.claudeAgent, ...prompts.codex].some(
+    (pin) => pin.latest || pin.text.includes(instructionsSlot),
+  );
   return {
     stage,
     projectId: id.value,
@@ -116,7 +120,11 @@ export function applyBraintrustPolicy(
     };
     pinned = true;
   }
-  const versions = (pins: Prompts["codex"]) => pins.map(({ id, version }) => [id, version]);
+  const versions = (pins: Prompts["codex"]) =>
+    pins.flatMap(({ id, version, parameters }) => [
+      [id, version],
+      ...(parameters ? [[parameters.id, parameters.version]] : []),
+    ]);
   const digest = hashTelemetryId(
     JSON.stringify([organizationId, versions(prompts.claudeAgent), versions(prompts.codex)]),
   );
@@ -124,7 +132,12 @@ export function applyBraintrustPolicy(
   const revision =
     traceHistory && project.reader ? organizationId.slice(0, 32) + digest.slice(32) : digest;
   const labels = (pins: Prompts["codex"]) =>
-    pins.map(({ id, version }) => id + "@" + version).join(",");
+    pins
+      .map(
+        ({ id, version, parameters }) =>
+          id + "@" + version + (parameters ? "+" + parameters.id + "@" + parameters.version : ""),
+      )
+      .join(",");
   return {
     organizationId,
     digest,
@@ -164,7 +177,8 @@ export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* (
         text.length > 16384 ||
         !/^[0-9]{1,24}$/.test(result._xact_id) ||
         text.includes("\0") ||
-        text.includes("{{")
+        text.replace(instructionsSlot, "").includes("{{") ||
+        !text.replace(instructionsSlot, "").trim()
       ) {
         return yield* Effect.die(
           "Expected an exact, project-local version with static system text",
@@ -177,8 +191,67 @@ export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* (
 
 // Cloudflare isolates can reuse completed values, but cannot share in-flight I/O between requests.
 type Resolved = Prompts["claudeAgent"][number];
+const instructionsSlot = "{{organization_instructions}}";
+type Instructions = { id: string; version: string; text: string };
+const instructionsCache = new Map<string, { value: Instructions | undefined; until: number }>();
+
+const organizationInstructions = Effect.fn("Braintrust.organizationInstructions")(function* (
+  projectId: string,
+  orgId: string,
+  now: number,
+  apiKey: NonNullable<Project["reader"]>,
+) {
+  const slug = "org-" + planaOrganizationId(orgId).slice(0, 32);
+  const key = projectId + "/" + slug;
+  const cached = instructionsCache.get(key);
+  if (cached && cached.until > now) return cached.value;
+  const load = Effect.gen(function* () {
+    const read = yield* Functions.getFunction;
+    const { objects } = yield* read({ project_id: projectId, slug });
+    if (!objects.length) return undefined;
+    const row = objects[0];
+    if (
+      objects.length !== 1 ||
+      !row ||
+      row.project_id !== projectId ||
+      row.slug !== slug ||
+      row.function_type !== "parameters" ||
+      row.function_data.type !== "parameters" ||
+      !Schema.is(pin)({ id: row.id, version: row._xact_id })
+    )
+      return yield* Effect.fail("Invalid organization parameters");
+    const text = row.function_data.data.organization_instructions;
+    if (
+      typeof text !== "string" ||
+      text.length > 8192 ||
+      text.includes("\0") ||
+      text.includes("{{")
+    )
+      return yield* Effect.fail("Invalid organization instructions");
+    return { id: row.id, version: row._xact_id, text };
+  });
+  const result = yield* load.pipe(
+    Effect.provide([Braintrust.fromApiKey({ apiKey, apiBaseUrl }), FetchHttpClient.layer]),
+    Effect.timeout("2 seconds"),
+    Effect.catchCause(() =>
+      Effect.logWarning("Braintrust organization parameters unavailable").pipe(
+        Effect.as(cached?.value),
+      ),
+    ),
+  );
+  const previous = instructionsCache.get(key);
+  if (previous && previous.until > now + 15000) return previous.value;
+  if (instructionsCache.size >= 256)
+    instructionsCache.delete(instructionsCache.keys().next().value ?? "");
+  instructionsCache.set(key, { value: result, until: now + 15000 });
+  return result;
+});
+
 const cache = new Map<string, { pin: Resolved; until: number }>();
-export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (project: Project) {
+export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
+  project: Project,
+  orgId: string,
+) {
   const apiKey = project.reader;
   if (!apiKey) return project;
   const now = yield* Clock.currentTimeMillis;
@@ -214,5 +287,25 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
     claudeAgent: refresh(project.prompts.claudeAgent),
     codex: refresh(project.prompts.codex),
   });
-  return { ...project, prompts };
+  if (
+    ![...prompts.claudeAgent, ...prompts.codex].some((pin) => pin.text.includes(instructionsSlot))
+  )
+    return { ...project, prompts };
+  const instructions = yield* organizationInstructions(project.projectId, orgId, now, apiKey);
+  const render = (pins: readonly Resolved[]) =>
+    pins.map((pin) =>
+      pin.text.includes(instructionsSlot)
+        ? {
+            ...pin,
+            text: pin.text.replace(instructionsSlot, () => instructions?.text ?? "").trim(),
+            ...(instructions
+              ? { parameters: { id: instructions.id, version: instructions.version } }
+              : {}),
+          }
+        : pin,
+    );
+  return {
+    ...project,
+    prompts: { claudeAgent: render(prompts.claudeAgent), codex: render(prompts.codex) },
+  };
 });

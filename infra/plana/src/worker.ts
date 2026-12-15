@@ -467,7 +467,7 @@ export const layer = PolicyApi.make(
       if (braintrust && input.orgScoped && input.agentTraces) {
         const view = Braintrust.applyBraintrustPolicy(
           document,
-          yield* Braintrust.refreshProject(braintrust),
+          yield* Braintrust.refreshProject(braintrust, input.orgId),
           input.orgId,
           input.traceHistory,
         );

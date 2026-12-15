@@ -9,7 +9,7 @@ import {
   type StoredOrgPolicy,
 } from "@t3tools/contracts";
 import { TraceDriver } from "@t3tools/contracts/sandbox";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import { hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Effect from "effect/Effect";
@@ -1361,8 +1361,13 @@ it.effect("refreshes saved instructions and retains the last valid project-local
       reader: Redacted.make("reader"),
       prompts: { claudeAgent: [{ id, version: "1", text: "snapshot", latest: true }], codex: [] },
     };
-    const read = (version: string, content: string, projectId = project.projectId) =>
-      refreshProject(project).pipe(
+    const read = (
+      version: string,
+      content: string,
+      projectId = project.projectId,
+      source = project,
+    ) =>
+      refreshProject(source, "org").pipe(
         Effect.provideService(FetchHttpClient.Fetch, async () =>
           Response.json({
             id,
@@ -1398,4 +1403,67 @@ it.effect("refreshes saved instructions and retains the last valid project-local
     yield* TestClock.adjust("16 seconds");
     assert.deepEqual(yield* read("5", "{{input}}"), next);
   }),
+);
+
+it.effect(
+  "uses only the signed organization's Braintrust parameters and tracks their version",
+  () =>
+    Effect.gen(function* () {
+      const id = "a517a57c-d473-413d-99ef-a2fa4cec4335";
+      const project: Project = {
+        stage: "dev",
+        projectId: "6e28ceb3-95fc-4f3c-889d-5637799104aa",
+        reader: Redacted.make("reader"),
+        token: Redacted.make("writer"),
+        prompts: {
+          claudeAgent: [{ id, version: "8", text: "Shared\n{{organization_instructions}}" }],
+          codex: [],
+        },
+      };
+      const read = (org: string, text: string, version = "1", owner = org) =>
+        refreshProject(project, org).pipe(
+          Effect.provideService(FetchHttpClient.Fetch, async (input) => {
+            const slug = new URL(new Request(input).url).searchParams.get("slug");
+            if (slug !== "org-" + planaOrganizationId(org).slice(0, 32))
+              return Response.json({ objects: [] });
+            return Response.json({
+              objects: [
+                {
+                  id,
+                  _xact_id: version,
+                  project_id: project.projectId,
+                  org_id: id,
+                  log_id: "p",
+                  slug: "org-" + planaOrganizationId(owner).slice(0, 32),
+                  name: "Instructions",
+                  function_type: "parameters",
+                  function_data: {
+                    type: "parameters",
+                    data: { organization_instructions: text },
+                    __schema: {
+                      type: "object",
+                      properties: { organization_instructions: { type: "string" } },
+                    },
+                  },
+                },
+              ],
+            });
+          }),
+        );
+      const first = yield* read("A", "A's rules $&");
+      assert.equal(first.prompts.claudeAgent[0]?.text, "Shared\nA's rules $&");
+      assert.equal(
+        (yield* read("B", "A's rules", "1", "A")).prompts.claudeAgent[0]?.text,
+        "Shared",
+      );
+      yield* TestClock.adjust("16 seconds");
+      assert.equal((yield* read("B", "B only")).prompts.claudeAgent[0]?.text, "Shared\nB only");
+      const next = yield* read("A", "next", "2");
+      assert.equal(next.prompts.claudeAgent[0]?.text, "Shared\nnext");
+      const view = (source: Project) => applyBraintrustPolicy(STARTING_ORG_POLICY, source, "A");
+      assert.notEqual(view(first).digest, view(next).digest);
+      assert.include(view(next).versions.claudeAgent, id + "@2");
+      yield* TestClock.adjust("16 seconds");
+      assert.deepEqual(yield* read("A", "B only", "3", "B"), next);
+    }),
 );

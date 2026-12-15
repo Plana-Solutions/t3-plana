@@ -372,12 +372,22 @@ export const layer = Layer.effect(
     const allowed = (run: Pick<TraceSpan, "driver" | "revision">) =>
       allowsTraceRevision(revisionFor(run.driver), run.revision);
     const context = yield* Effect.context<never>();
+    // A partial batch is accepted (202) so the exporter keeps draining, but only
+    // a full acknowledgement (204) makes individual runs eligible for feedback.
+    const accepted = new WeakSet<HttpBody.HttpBody>();
     const client = (yield* HttpClient.HttpClient).pipe(
       HttpClient.timeout("5 seconds"),
       HttpClient.transform((send, request) =>
         request.body._tag === "Empty" || !tracingAllowed(env, undefined)
           ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 })))
-          : Effect.provideService(send, FetchHttpClient.RequestInit, { redirect: "error" }),
+          : send.pipe(
+              Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+              Effect.tap((response) =>
+                Effect.sync(() => {
+                  if (response.status === 204) accepted.add(request.body);
+                }),
+              ),
+            ),
       ),
     );
     const roots = new WeakMap<TraceSpan, TracedRun>();
@@ -401,10 +411,11 @@ export const layer = Layer.effect(
           const { userText: _user, assistantText: _assistant, ...metadata } = span;
           return metadata;
         });
+        const body = current.length ? HttpBody.jsonUnsafe(current) : HttpBody.empty;
         return [
-          current.length ? HttpBody.jsonUnsafe(current) : HttpBody.empty,
+          body,
           Effect.sync(() => {
-            if (!tracingAllowed(env, undefined)) return;
+            if (!accepted.has(body)) return;
             for (const span of current) {
               const run = roots.get(span);
               if (run) run.exported = true;

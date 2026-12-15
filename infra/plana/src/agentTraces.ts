@@ -31,7 +31,6 @@ function traceData(
   organizationId: string,
   prompts: ReadonlyMap<string, PromptVersions>,
   batch: readonly TraceSpan[],
-  version: string | undefined,
 ): TraceData {
   return {
     resourceSpans: [
@@ -62,10 +61,6 @@ function traceData(
                   organizationId + ":" + span.conversationId,
                 ),
                 "plana.driver": span.driver,
-                ...(version && {
-                  "braintrust.metadata.server_version": version,
-                  "service.version": version,
-                }),
                 "plana.status": span.status,
               };
               if (versions) attributes["plana.prompt_versions"] = versions;
@@ -238,15 +233,12 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       });
       return Response.empty({ status: 204 });
     }
-    const version = request.headers["x-t3-server-version"]?.match(
-      /^\d+\.\d+\.\d+-plana(?:\.\d{1,16})?$/,
-    )?.[0];
     const encoder = yield* OtlpSerialization.OtlpSerialization;
     const result = yield* Request.post(apiBaseUrl + "/otel/v1/traces").pipe(
       Request.bearerToken(Redacted.value(project.token)),
       Request.setHeader("x-bt-parent", "project_id:" + project.projectId),
       Request.setBody(
-        encoder.traces(traceData(project, policyView.organizationId, versions, batch, version)),
+        encoder.traces(traceData(project, policyView.organizationId, versions, batch)),
       ),
       HttpClient.execute,
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),

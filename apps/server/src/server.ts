@@ -36,8 +36,6 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
-import * as SandboxUpdates from "./background/SandboxUpdates.ts";
-import { RunAdmission } from "./orchestration-v2/EventStore.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import * as ServerConfig from "./config.ts";
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
@@ -342,7 +340,6 @@ const layerDesktopAppUpdate = DesktopAppUpdate.layer.pipe(
   Layer.provide(layerDesktopTelemetryReceiver),
 );
 
-const layerServerUpdates = ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate));
 const layerBackground = BackgroundPolicy.layer.pipe(
   Layer.provide(layerHostPowerMonitor),
   Layer.provideMerge(layerServerSettings),
@@ -777,7 +774,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   layerThreadPullRequestWorker,
   KeepAwake.layer,
-  SandboxUpdates.layer.pipe(Layer.provide(layerServerUpdates)),
   DelegatedTaskAnalytics.layer,
   PlanaTracing.layer,
   Layer.effectDiscard(
@@ -1058,7 +1054,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
-  Layer.provide(layerServerUpdates),
+  Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),
   Layer.provide(ServerHttp.layerBrowserApiCors),
@@ -1409,14 +1405,6 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
       Layer.provide(layerActivation),
-      Layer.provide(
-        Layer.succeed(
-          RunAdmission,
-          (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1"
-            ? { closed: false }
-            : undefined,
-        ),
-      ),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
       ),

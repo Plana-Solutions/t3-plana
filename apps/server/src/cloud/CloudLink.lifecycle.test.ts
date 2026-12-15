@@ -218,7 +218,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
             recoveryRequests: Stream.empty,
             requestRecovery: () => Effect.void,
             restartConnector: () => Effect.succeed(false),
-            hostWoke: Stream.empty,
             tunnelConnected: Stream.empty,
             inspectConnector: Effect.succeed(harness.connector ?? null),
             readinessChanged: Stream.empty,

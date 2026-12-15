@@ -85,7 +85,6 @@ export class CloudManagedEndpointRuntime extends Context.Service<
       pid: number,
       stillDead: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean>;
-    readonly hostWoke: Stream.Stream<void>;
     readonly tunnelConnected: Stream.Stream<void>;
     readonly withLinkStateLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
@@ -252,7 +251,6 @@ export const make = Effect.gen(function* () {
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
   const recoveryRequests = yield* Queue.sliding<RelayManagedEndpointRuntimeConfig>(1);
-  const hostWakes = yield* Queue.sliding<void>(1);
   const tunnelConnections = yield* Queue.sliding<void>(1);
   const readinessChanges = yield* Queue.sliding<void>(1);
   const reconcileSemaphore = yield* Semaphore.make(1);
@@ -984,7 +982,6 @@ export const make = Effect.gen(function* () {
         pid: Number(active.child.pid),
         sleptMillis,
       });
-      yield* Queue.offer(hostWakes, undefined);
       // Its connections are dead, so there is nothing to drain; SIGTERM would wait for them.
       yield* active.child.kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore);
     },
@@ -1059,7 +1056,6 @@ export const make = Effect.gen(function* () {
       return Queue.offer(recoveryRequests, config).pipe(Effect.asVoid);
     }),
     restartConnector,
-    hostWoke: Stream.fromQueue(hostWakes),
     tunnelConnected: Stream.fromQueue(tunnelConnections),
     withLinkStateLock: linkStateSemaphore.withPermits(1),
   });

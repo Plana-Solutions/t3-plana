@@ -76,15 +76,10 @@ export class EventStoreV2 extends Context.Service<EventStoreV2, EventStoreV2Shap
   "t3/orchestration-v2/EventStore/EventStoreV2",
 ) {}
 
-export const RunAdmission = Context.Reference<{ closed: boolean } | undefined>("t3/RunAdmission", {
-  defaultValue: () => undefined,
-});
-
 const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.OrchestrationEventStore> =
   Layer.effect(
     EventStoreV2,
     Effect.gen(function* () {
-      const admission = yield* RunAdmission;
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
 
       const read: EventStoreV2Shape["read"] = (input) =>
@@ -113,22 +108,6 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
 
       return EventStoreV2.of({
         append: Effect.fn("EventStoreV2.append")(function (input) {
-          if (
-            admission?.closed &&
-            input.events.some(
-              (event) =>
-                event.type === "run.created" ||
-                (event.type === "run.updated" &&
-                  ["preparing", "starting", "running"].includes(event.payload.status)),
-            )
-          ) {
-            return Effect.fail(
-              new EventStoreAppendEventsError({
-                eventCount: input.events.length,
-                cause: "Server is restarting for an update.",
-              }),
-            );
-          }
           return applicationEvents.appendAgentEvents(input).pipe(
             Effect.mapError(
               (cause) =>

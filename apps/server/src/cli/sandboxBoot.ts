@@ -26,11 +26,6 @@ import * as Scope from "effect/Scope";
 import * as ScopedRef from "effect/ScopedRef";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import packageJson from "../../package.json" with { type: "json" };
-import { pinnedRuntimePaths } from "../cloud/pinnedRuntime.ts";
-import { SERVICE_STATE_FILE } from "../cloud/serviceProtocol.ts";
-import * as Path from "effect/Path";
-import * as FileSystem from "effect/FileSystem";
 import {
   createSandboxBackupSyncState,
   restoreSandboxFiles,
@@ -255,11 +250,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
       const server = yield* start({
         command: "t3",
         args: config.serverArgs,
-        env: {
-          T3CODE_RESTRICT_THREAD_DETAILS: "1",
-          T3CODE_SANDBOX_UPDATES: "1",
-          T3CODE_HOME: NodePath.dirname(config.stateDir),
-        },
+        env: { T3CODE_RESTRICT_THREAD_DETAILS: "1" },
       });
       const first = yield* Effect.raceFirst(waitReady, server.exited);
       if (typeof first === "number") {
@@ -438,35 +429,13 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
   };
 }
 
-// Seed only a new home. After that the launcher owns selection, including pending trials.
-const seedSandboxRuntime = Effect.fn("SandboxBoot.seedRuntime")(function* (
-  home: string,
-  executable: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  if (yield* fs.exists(path.join(home, "runtime", SERVICE_STATE_FILE))) return;
-  const paths = pinnedRuntimePaths(path, home, packageJson.version, "linux");
-  yield* fs.makeDirectory(paths.versionDir, { recursive: true });
-  if (!(yield* fs.exists(paths.entryPath))) {
-    yield* fs.symlink(yield* fs.realPath(executable), paths.entryPath);
-  }
-  yield* fs.writeFileString(paths.sentinelPath, packageJson.version);
-});
-
 export async function runSandboxBootCli(args: ReadonlyArray<string>): Promise<void> {
   const home = process.env.T3CODE_HOME?.trim() || NodePath.join(NodeOS.homedir(), ".t3");
   const port = Number(process.env.T3CODE_PORT ?? 3773);
-  // Explicit CLI flags belong to foreground invocations. Daytona configures the service via env.
-  if (args.length === 0) {
-    await Effect.runPromise(
-      seedSandboxRuntime(home, process.argv[1]!).pipe(Effect.provide(NodeServices.layer)),
-    );
-  }
   const config: SandboxBootConfig = {
     stateDir: NodePath.join(home, "userdata"),
     statusPath: SANDBOX_BOOT_STATUS_PATH,
-    serverArgs: args.length === 0 ? ["__service-launcher"] : args,
+    serverArgs: args,
     serverPort: Number.isInteger(port) && port > 0 ? port : 3773,
     backupToken: process.env.PLANA_BACKUP_TOKEN,
     backupCredentialsUrl: process.env.PLANA_BACKUP_CREDENTIALS_URL,

@@ -100,6 +100,15 @@ const provisionCustomer = async (
     });
   }
   const created = !org && input.apply && (!input.action || input.action === "start");
+  if (
+    setup.stage === "dev" &&
+    setup.assignedDevOrgId &&
+    (created || (input.action === "start" && input.organizationId !== setup.assignedDevOrgId))
+  ) {
+    throw new APIError("CONFLICT", {
+      message: "Only the assigned development organization can be provisioned",
+    });
+  }
   if (created) {
     org = await context.adapter.create<Record<string, unknown>, { id: string; name: string }>({
       model: "organization",

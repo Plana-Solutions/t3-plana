@@ -451,9 +451,32 @@ const deployedApp = Schema.decodeUnknownEffect(
   }),
 );
 
+export const verifyDevAccess = Effect.fn("Provisioning.verifyDevAccess")(function* (
+  read: Effect.Success<ReturnType<typeof session>>,
+  org: string,
+  user: string,
+  executor: Executor,
+  profile: OutcomeProfile | null,
+) {
+  const roles = yield* members(
+    yield* read(
+      `/api/auth/organization/list-members?organizationId=${encodeURIComponent(org)}&filterField=userId&filterValue=${encodeURIComponent(user)}&filterOperator=eq`,
+    ),
+  );
+  if (!roles.members.some((m) => m.id === executor.bot && m.role === "member"))
+    return yield* Effect.fail("bot");
+  if (profile) {
+    const { settings } = yield* decodeSettings(yield* read(settingsPath(executor.app)));
+    const field = settings.find((s) => s.name === "ASSESSMENT_OUTCOMES");
+    if (field?.kind !== "text" || !field.set || field.value !== profile)
+      return yield* Effect.fail("settings");
+  }
+});
+
 const checkDevBot = Effect.fn("Provisioning.checkDevBot")(function* (
   config: ExistingDevConfig,
   executor: Executor,
+  profile: OutcomeProfile | null,
 ) {
   const { orgId } = config.assignment;
   const api = "/api/organizations/" + encodeURIComponent(config.nextOrg);
@@ -466,6 +489,7 @@ const checkDevBot = Effect.fn("Provisioning.checkDevBot")(function* (
   );
   if (!password) return yield* Effect.fail("bot");
   const user = yield* login(bot, email, password);
+  yield* verifyDevAccess(bot, config.nextOrg, user, executor, profile);
   const view = yield* directory(yield* bot(api + "/groups"));
   const groups = view.groups.filter((g) => g.memberIds.includes(executor.bot));
   const group = groups[0];
@@ -517,8 +541,10 @@ export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(fun
 ) {
   if ("assignment" in config) {
     const executor = yield* verifyDevAssignment(config, input);
-    yield* checkDevBot(config, executor).pipe(
-      Effect.catchCause(() => Effect.fail("connection" as const)),
+    yield* checkDevBot(config, executor, input.outcomeProfile).pipe(
+      Effect.mapError((error): Block =>
+        error === "bot" || error === "settings" ? error : "connection",
+      ),
     );
     return executor;
   }

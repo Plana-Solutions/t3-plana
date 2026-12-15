@@ -12,7 +12,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
 import { ensureCopy } from "./copy.ts";
-import { ensureCompanyConnection, verifyDevAssignment } from "./executor.ts";
+import { ensureCompanyConnection, verifyDevAccess, verifyDevAssignment } from "./executor.ts";
 import { executorNextOrigin, type ExistingDevConfig } from "./model.ts";
 import { provisionStorage, verifyAccess, type StorageConfig } from "./storage.ts";
 import { matchesReader } from "./verify.ts";
@@ -334,6 +334,29 @@ it.effect(
       const input = { orgId, storage, executor, outcomeProfile: null, stage: "dev" as const };
       assert.deepEqual(yield* verifyDevAssignment(config, { ...input, executor: null }), executor);
       assert.deepEqual(yield* verifyDevAssignment(config, input), executor);
+      const access = (role: string, value: string | null) =>
+        verifyDevAccess(
+          (path) =>
+            Effect.succeed(
+              path.endsWith("/settings")
+                ? {
+                    settings: [
+                      { name: "ASSESSMENT_OUTCOMES", kind: "text", set: value !== null, value },
+                    ],
+                  }
+                : { members: [{ id: executor.bot, role }] },
+            ),
+          config.nextOrg,
+          "user",
+          executor,
+          "property",
+        );
+      yield* access("member", "property");
+      for (const role of ["owner", "admin", "member,admin"]) {
+        assert.equal(yield* Effect.flip(access(role, "property")), "bot");
+      }
+      assert.equal(yield* Effect.flip(access("member", "standard")), "settings");
+      assert.equal(yield* Effect.flip(access("member", null)), "settings");
       for (const change of [
         { stage: "prod" as const },
         { stage: "staging" as const },

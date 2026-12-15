@@ -92,7 +92,7 @@ export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
   ManagedPolicySnapshot & {
     readonly analytics?: AnalyticsBinding | undefined;
-    readonly analyticsChanges?: Stream.Stream<symbol>;
+    readonly analyticsChanges?: Stream.Stream<symbol | undefined>;
     readonly subscribeChanges: Effect.Effect<
       Stream.Stream<ManagedPolicySnapshot>,
       never,
@@ -471,8 +471,7 @@ export const layerFromSource = Layer.effect(
         return SubscriptionRef.getUnsafe(analytics);
       },
       analyticsChanges: SubscriptionRef.changes(analytics).pipe(
-        Stream.filter((current) => current !== undefined),
-        Stream.map((current) => current.generation),
+        Stream.map((current) => current?.generation),
         Stream.changes,
       ),
       get path() {

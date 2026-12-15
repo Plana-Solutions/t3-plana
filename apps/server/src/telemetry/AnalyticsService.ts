@@ -17,7 +17,7 @@ import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
-import type * as Stream from "effect/Stream";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -141,6 +141,7 @@ export class AnalyticsService extends Context.Service<
     ) => Effect.Effect<boolean>;
 
     readonly feedbackAvailable?: Effect.Effect<boolean>;
+    readonly feedbackAvailability?: Stream.Stream<boolean> | undefined;
     readonly submitFeedback?: (
       input: PlanaFeedbackInput,
       traceId?: string,
@@ -471,8 +472,14 @@ export const make = Effect.gen(function* () {
     return policy.analytics;
   });
 
+  const feedbackAvailable = feedbackBinding.pipe(Effect.map(Boolean));
+  const bindings = hosted ? policy.analyticsChanges : undefined;
   return AnalyticsService.of({
-    feedbackAvailable: feedbackBinding.pipe(Effect.map(Boolean)),
+    feedbackAvailable,
+    feedbackAvailability: bindings?.pipe(
+      Stream.mapEffect(() => feedbackAvailable),
+      Stream.changes,
+    ),
     record,
     flush,
     recordOwners,
@@ -517,7 +524,7 @@ export const make = Effect.gen(function* () {
     get planaBinding() {
       return hosted ? (policy.analytics?.generation ?? null) : null;
     },
-    planaBindings: hosted ? policy.analyticsChanges : undefined,
+    planaBindings: bindings?.pipe(Stream.filter((binding) => binding !== undefined)),
   });
 });
 

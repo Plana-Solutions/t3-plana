@@ -396,6 +396,23 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+const withFeedbackAvailability = (
+  environment: ClientServerConfig["environment"],
+  available: boolean,
+) => {
+  const {
+    planaSubmitFeedback: _submit,
+    planaFeedbackAnswer: _answer,
+    ...capabilities
+  } = environment.capabilities;
+  return {
+    ...environment,
+    capabilities: available
+      ? { ...capabilities, planaSubmitFeedback: true, planaFeedbackAnswer: true }
+      : capabilities,
+  };
+};
+
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
@@ -403,7 +420,10 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
-  options?: { readonly discoveryDeltas?: boolean },
+  options?: {
+    readonly discoveryDeltas?: boolean;
+    readonly feedbackAvailability?: Stream.Stream<boolean> | undefined;
+  },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
   // A settings change can rename the environment; its label rides along to the accumulator.
@@ -459,14 +479,26 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  const feedbackUpdates = (options?.feedbackAvailability ?? Stream.empty).pipe(
+    Stream.map((available) => ({ type: "feedbackAvailability" as const, available })),
+  );
   return Stream.merge(
-    labelledUpdates,
+    Stream.merge(labelledUpdates, feedbackUpdates),
     Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
+          case "feedbackAvailability": {
+            if (Boolean(current.environment.capabilities.planaSubmitFeedback) === event.available)
+              return [current, []];
+            const next = {
+              ...current,
+              environment: withFeedbackAvailability(current.environment, event.available),
+            };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           case "editorsResolved": {
             const {
               availableEditors: _editors,
@@ -2475,16 +2507,9 @@ export const layerWsRpc = (
             currentSettings: serverSettings.getSettings,
             environment: Effect.gen(function* () {
               const descriptor = yield* serverEnvironment.getDescriptor;
-              if (!analytics.feedbackAvailable || !(yield* analytics.feedbackAvailable))
-                return descriptor;
-              return {
-                ...descriptor,
-                capabilities: {
-                  ...descriptor.capabilities,
-                  planaSubmitFeedback: true,
-                  planaFeedbackAnswer: true,
-                },
-              };
+              return analytics.feedbackAvailable && (yield* analytics.feedbackAvailable)
+                ? withFeedbackAvailability(descriptor, true)
+                : descriptor;
             }),
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
@@ -4696,7 +4721,10 @@ export const layerWsRpc = (
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
-                { discoveryDeltas: input.discoveryDeltas === true },
+                {
+                  discoveryDeltas: input.discoveryDeltas === true,
+                  feedbackAvailability: analytics.feedbackAvailability,
+                },
               );
               const events = Stream.concat(
                 rpcInitialItems([

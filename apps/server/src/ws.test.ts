@@ -93,6 +93,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
@@ -1622,7 +1623,10 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
   Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
-  Layer.mock(AnalyticsService.AnalyticsService)({ feedbackAvailable: Effect.succeed(false) }),
+  Layer.mock(AnalyticsService.AnalyticsService)({
+    feedbackAvailable: Effect.succeed(false),
+    feedbackAvailability: Stream.empty,
+  }),
   Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: "/unused",
     supported: true,
@@ -2151,8 +2155,13 @@ it.effect(
         { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
       ];
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const feedback = yield* SubscriptionRef.make(false);
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        Layer.mock(AnalyticsService.AnalyticsService)({
+          feedbackAvailable: SubscriptionRef.get(feedback),
+          feedbackAvailability: SubscriptionRef.changes(feedback),
+        }),
         Layer.mock(ExternalLauncher.ExternalLauncher)({
           resolveAvailableEditors: () =>
             Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
@@ -2273,6 +2282,18 @@ it.effect(
 
       const deltaBytes = JSON.stringify([remoteEvent, directEvent, editorsEvent]).length;
       assert.isBelow(deltaBytes, snapshotBytes * 0.25);
+
+      for (const available of [true, false]) {
+        yield* SubscriptionRef.set(feedback, available);
+        const update = yield* Queue.take(responses);
+        if (update.type !== "snapshot") return yield* Effect.die("Missing feedback snapshot");
+        assert.deepEqual(update.config.environment.capabilities, {
+          repositoryIdentity: false,
+          ...(available ? { planaSubmitFeedback: true, planaFeedbackAnswer: true } : {}),
+        });
+        assert.deepEqual(update.config.directEndpoints, endpoints);
+        yield* acknowledge;
+      }
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(

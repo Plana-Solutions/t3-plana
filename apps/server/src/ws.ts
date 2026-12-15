@@ -2473,7 +2473,19 @@ export const layerWsRpc = (
               : keybindings.loadConfigState,
             currentProviders: providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
-            environment: serverEnvironment.getDescriptor,
+            environment: Effect.gen(function* () {
+              const descriptor = yield* serverEnvironment.getDescriptor;
+              if (!analytics.feedbackAvailable || !(yield* analytics.feedbackAvailable))
+                return descriptor;
+              return {
+                ...descriptor,
+                capabilities: {
+                  ...descriptor.capabilities,
+                  planaSubmitFeedback: true,
+                  planaFeedbackAnswer: true,
+                },
+              };
+            }),
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,

@@ -140,6 +140,7 @@ export class AnalyticsService extends Context.Service<
       },
     ) => Effect.Effect<boolean>;
 
+    readonly feedbackAvailable?: Effect.Effect<boolean>;
     readonly submitFeedback?: (
       input: PlanaFeedbackInput,
       traceId?: string,
@@ -465,17 +466,22 @@ export const make = Effect.gen(function* () {
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
   );
 
+  const feedbackBinding = Effect.gen(function* () {
+    if (!hosted || !distinctId || !(yield* telemetryEnabled)) return null;
+    return policy.analytics;
+  });
+
   return AnalyticsService.of({
+    feedbackAvailable: feedbackBinding.pipe(Effect.map(Boolean)),
     record,
     flush,
     recordOwners,
     submitFeedback: Effect.fn("AnalyticsService.submitFeedback")(
       function* (input, traceId) {
-        if (!hosted || !(yield* telemetryEnabled) || !distinctId) return false;
+        const binding = yield* feedbackBinding;
+        if (!binding) return false;
         const uuid = yield* crypto.uuidV7();
         const capturedAt = DateTime.formatIso(yield* DateTime.now);
-        const binding = policy.analytics;
-        if (!binding) return false;
         const { category, message, page, version } = input;
         return yield* sink
           .send(binding.context, [

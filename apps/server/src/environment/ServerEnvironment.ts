@@ -332,8 +332,6 @@ export const make = Effect.gen(function* () {
       shellOlderSettled: true,
       htmlPreviewTheme: true,
       agentFeedback: true,
-      planaSubmitFeedback: true,
-      planaFeedbackAnswer: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };

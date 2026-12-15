@@ -452,6 +452,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           version: "1.0",
         } as const;
         const submit = analytics.submitFeedback!;
+        assert.isTrue(yield* analytics.feedbackAvailable!);
         assert.isTrue(yield* submit(feedback));
         expect(sent[2]?.body).toMatchObject({
           api_key: projectToken,
@@ -483,6 +484,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         });
         denied = true;
         yield* policy.reload;
+        assert.isFalse(yield* analytics.feedbackAvailable!);
         assert.isFalse(yield* submit(feedback));
         assert.isFalse(yield* analytics.record("client.turn.requested"));
       }).pipe(Effect.provide(runtime));

@@ -9,8 +9,9 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CheckIcon, MessageSquareTextIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { randomUUID } from "../lib/utils";
 import { APP_VERSION } from "../branding";
 import { Button } from "../components/ui/button";
 import {
@@ -63,18 +64,22 @@ function FeedbackForm({ environmentId }: { environmentId: EnvironmentId }) {
   const [category, setCategory] = useState<PlanaFeedbackInput["category"]>("other");
   const [message, setMessage] = useState("");
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "failed">("idle");
+  const retry = useRef<{ key: string; id: string } | null>(null);
   // Hide the form during a failed session refresh without discarding the draft.
   if (!allowed || !supported) return null;
   const sending = status === "sending";
   async function send() {
     if (!message.trim() || sending) return;
     setStatus("sending");
+    const input = { category, message: message.trim(), page, version: APP_VERSION };
+    const key = JSON.stringify(input);
+    if (retry.current?.key !== key) retry.current = { key, id: randomUUID() };
     const result = await runAtomCommand(
       appAtomRegistry,
       submitFeedback,
       {
         environmentId,
-        input: { category, message: message.trim(), page, version: APP_VERSION },
+        input: { ...input, submissionId: retry.current.id },
       },
       { reportFailure: false },
     );
@@ -82,6 +87,7 @@ function FeedbackForm({ environmentId }: { environmentId: EnvironmentId }) {
       setStatus("failed");
       return;
     }
+    retry.current = null;
     setMessage("");
     setCategory("other");
     setStatus("sent");

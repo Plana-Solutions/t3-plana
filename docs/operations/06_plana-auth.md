@@ -167,6 +167,8 @@ Deploy the platform once for each authorized stage. Review the Policy plan for a
 
 For an already provisioned internal organization, set `PLANA_DEV_ASSIGNMENT` in the dev policy project's root to the [DevAssignment](../../infra/plana/src/provisioning/model.ts) JSON, including the deployed app's public file key. Confirm the deployment uses the dev Policy origin. Pin the source and commit to the template revision used for the copy. The organization must match `PLANA_INTERNAL_ORG_ID`. While this setting is present, dev onboarding only verifies that organization. It cannot create new companies' resources.
 
+Before the first deploy or upgrade, a maintainer must read the deployed copy's `ASSESSMENT_OUTCOMES` in Executor. Record the observed setting in the assignment's `assessment` object with `app` and `deployment` matching the verified copy and `profile` set to the observed `standard` or `property` value. An existing assignment without this record will block deployment. The bot cannot read management settings. Repeat this check after any change to the setting or deployment, including before re-verification. Changes to live settings alone are invisible to the bot.
+
 Use `PLANA_DEV_FILE_READER` with read access to dev `/executor-files` and `/executor-bots`, `PLANA_DEV_TOKEN_READER` with Account API Tokens Read, and the separate dev `PLANA_PARENT_READER` above. Keep the maintainer password and provisioning write tokens out of dev. Renew the readers before expiry and redeploy the dev Policy Worker. Use the normal setup and bot consent flow below. Review any change in deployment, app identity or audience before updating the assignment.
 
 ## Create a customer

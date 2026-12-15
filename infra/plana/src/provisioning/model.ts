@@ -130,6 +130,7 @@ export const DevAssignment = Schema.Struct({
   orgId: OrgId,
   storage: Storage,
   executor: Schema.Struct({ ...Executor.fields, fileKey: FileKey }),
+  assessment: Schema.Struct({ app: Id, deployment: Id, profile: OutcomeProfile }),
 });
 
 export type ExistingDevConfig = Pick<

@@ -1,4 +1,6 @@
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as ConfigProvider from "effect/ConfigProvider";
+import { provisioningConfigForStage } from "./workflow.ts";
 import * as Clock from "effect/Clock";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { workspaceMcp, workspaceToken } from "./workspace.ts";
@@ -329,34 +331,79 @@ it.effect(
         nextDevelopers: "developers",
         propertyBase: executor.source,
         propertyCommit: executor.commit,
-        assignment: { orgId, storage, executor },
+        assignment: {
+          orgId,
+          storage,
+          executor,
+          assessment: { app: executor.app, deployment: executor.deployment, profile: "property" },
+        },
       };
       const input = { orgId, storage, executor, outcomeProfile: null, stage: "dev" as const };
       assert.deepEqual(yield* verifyDevAssignment(config, { ...input, executor: null }), executor);
       assert.deepEqual(yield* verifyDevAssignment(config, input), executor);
-      const access = (role: string, value: string | null) =>
+      const env = {
+        PLANA_DEV_ASSIGNMENT: JSON.stringify(config.assignment),
+        PLANA_INTERNAL_ORG_ID: orgId,
+        PLANA_PROVISION_CF_ACCOUNT_ID: storage.account,
+        PLANA_NEXT_ORG: config.nextOrg,
+        PLANA_NEXT_DEVELOPERS: config.nextDevelopers,
+        PLANA_PROPERTY_BASE: executor.source,
+        PLANA_PROPERTY_COMMIT: executor.commit,
+        PLANA_DEV_FILE_READER: "reader",
+        PLANA_DEV_TOKEN_READER: "inventory",
+        PLANA_PARENT_READER: "parent",
+      };
+      const load = (stage: string, overrides: Record<string, string> = {}) =>
+        provisioningConfigForStage(stage).pipe(
+          Effect.provide(
+            ConfigProvider.layer(ConfigProvider.fromUnknown({ ...env, ...overrides })),
+          ),
+        );
+      assert.isNotNull(yield* load("dev"));
+      assert.isNull(yield* load("prod"));
+      for (const invalid of [
+        { PLANA_DEV_TOKEN_READER: "" },
+        { PLANA_INTERNAL_ORG_ID: "other" },
+        { PLANA_PROPERTY_COMMIT: "" },
+        {
+          PLANA_DEV_ASSIGNMENT: JSON.stringify({
+            ...config.assignment,
+            assessment: { ...config.assignment.assessment, deployment: "other" },
+          }),
+        },
+      ]) {
+        assert.isFalse(yield* Effect.isSuccess(load("dev", invalid).pipe(Effect.sandbox)));
+      }
+      yield* verifyDevAssignment(config, { ...input, outcomeProfile: "property" });
+      assert.equal(
+        yield* Effect.flip(verifyDevAssignment(config, { ...input, outcomeProfile: "standard" })),
+        "settings",
+      );
+      const access = (role: string, canUse = true, canManage = false) =>
         verifyDevAccess(
           (path) =>
             Effect.succeed(
-              path.endsWith("/settings")
+              path.endsWith("/access")
                 ? {
-                    settings: [
-                      { name: "ASSESSMENT_OUTCOMES", kind: "text", set: value !== null, value },
-                    ],
+                    app: executor.app,
+                    creator: "owner",
+                    revision: "1",
+                    audience: { kind: "groups" },
+                    canUse,
+                    canManage,
                   }
                 : { members: [{ id: executor.bot, role }] },
             ),
           config.nextOrg,
           "user",
           executor,
-          "property",
         );
-      yield* access("member", "property");
+      yield* access("member");
       for (const role of ["owner", "admin", "member,admin"]) {
-        assert.equal(yield* Effect.flip(access(role, "property")), "bot");
+        assert.equal(yield* Effect.flip(access(role)), "bot");
       }
-      assert.equal(yield* Effect.flip(access("member", "standard")), "settings");
-      assert.equal(yield* Effect.flip(access("member", null)), "settings");
+      assert.equal(yield* Effect.flip(access("member", true, true)), "bot");
+      assert.equal(yield* Effect.flip(access("member", false)), "bot");
       for (const change of [
         { stage: "prod" as const },
         { stage: "staging" as const },

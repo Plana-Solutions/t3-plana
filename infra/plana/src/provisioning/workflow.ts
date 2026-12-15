@@ -72,8 +72,13 @@ const nonEmptyRedacted = (name: string) =>
     Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
   );
 
-export const loadProvisioningConfig = Effect.gen(function* () {
-  const { stage } = yield* Alchemy.Stack;
+export const provisioningConfigForStage = Effect.fn("Provisioning.config")(function* (
+  stage: string,
+) {
+  const raw =
+    stage === "dev"
+      ? yield* Config.option(Config.String("PLANA_DEV_ASSIGNMENT"))
+      : Option.none<string>();
   const accountId = yield* nonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID");
   const nextOrg = yield* nonEmptyString("PLANA_NEXT_ORG");
   const nextDevelopers = yield* nonEmptyString("PLANA_NEXT_DEVELOPERS");
@@ -85,8 +90,13 @@ export const loadProvisioningConfig = Effect.gen(function* () {
     Option.isNone(nextDevelopers) ||
     Option.isNone(propertyBase) ||
     Option.isNone(propertyCommit)
-  )
+  ) {
+    if (Option.isSome(raw))
+      return yield* Effect.die(
+        "Missing account, Executor or template configuration for PLANA_DEV_ASSIGNMENT",
+      );
     return null;
+  }
   const shared = {
     accountId: accountId.value,
     nextOrg: nextOrg.value,
@@ -94,29 +104,32 @@ export const loadProvisioningConfig = Effect.gen(function* () {
     propertyBase: propertyBase.value,
     propertyCommit: propertyCommit.value,
   };
-  if (stage === "dev") {
-    const raw = yield* nonEmptyString("PLANA_DEV_ASSIGNMENT");
-    if (Option.isSome(raw)) {
-      const assignment = decodeDevAssignment(raw.value);
-      const internal = yield* nonEmptyString("PLANA_INTERNAL_ORG_ID");
-      const reader = yield* nonEmptyRedacted("PLANA_DEV_FILE_READER");
-      const inventory = yield* nonEmptyRedacted("PLANA_DEV_TOKEN_READER");
-      if (
-        Option.isNone(assignment) ||
-        Option.isNone(internal) ||
-        assignment.value.orgId !== internal.value ||
-        Option.isNone(reader) ||
-        Option.isNone(inventory)
-      )
-        return null;
-      return {
-        ...shared,
-        assignment: assignment.value,
-        nextOrigin: executorNextOrigin,
-        cloudflareToken: inventory.value,
-        infisicalToken: reader.value,
-      } satisfies ExistingDevConfig;
-    }
+  if (Option.isSome(raw)) {
+    const assignment = decodeDevAssignment(raw.value);
+    const internal = yield* nonEmptyString("PLANA_INTERNAL_ORG_ID");
+    const reader = yield* nonEmptyRedacted("PLANA_DEV_FILE_READER");
+    const inventory = yield* nonEmptyRedacted("PLANA_DEV_TOKEN_READER");
+    const parent = yield* nonEmptyRedacted("PLANA_PARENT_READER");
+    if (
+      Option.isNone(assignment) ||
+      Option.isNone(internal) ||
+      assignment.value.orgId !== internal.value ||
+      assignment.value.assessment.app !== assignment.value.executor.app ||
+      assignment.value.assessment.deployment !== assignment.value.executor.deployment ||
+      Option.isNone(parent) ||
+      Option.isNone(reader) ||
+      Option.isNone(inventory)
+    )
+      return yield* Effect.die(
+        "Invalid PLANA_DEV_ASSIGNMENT, internal organization, assessment or reader configuration",
+      );
+    return {
+      ...shared,
+      assignment: assignment.value,
+      nextOrigin: executorNextOrigin,
+      cloudflareToken: inventory.value,
+      infisicalToken: reader.value,
+    } satisfies ExistingDevConfig;
   }
   const cloudflareToken = yield* nonEmptyRedacted("PLANA_PROVISION_CF_TOKEN");
   const infisicalToken = yield* nonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN");
@@ -142,6 +155,10 @@ export const loadProvisioningConfig = Effect.gen(function* () {
     nextMaintainer: nextMaintainer.value,
     nextPassword: nextPassword.value,
   } satisfies ProvisioningConfig;
+});
+
+export const loadProvisioningConfig = Effect.gen(function* () {
+  return yield* provisioningConfigForStage((yield* Alchemy.Stack).stage);
 });
 
 const decodeLegacyMap = Schema.decodeUnknownExit(
@@ -547,6 +564,11 @@ export const make = Effect.fn("Provisioning.make")(function* (
           }
           yield* client.get(current.execution).signal(consentSubmitted, consentCallback.trim());
         } else if (action === "start" && !current) {
+          if (
+            "assignment" in config &&
+            (selection.outcomeProfile ?? "standard") !== config.assignment.assessment.profile
+          )
+            return null;
           yield* db
             .prepare(
               "INSERT OR IGNORE INTO plana_provisioning(org_id,reporting_id,outcome_profile) VALUES (?,?,?)",

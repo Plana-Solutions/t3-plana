@@ -53,15 +53,21 @@ const invitations = Schema.decodeUnknownEffect(
   ),
 );
 const withId = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }));
-const access = Schema.decodeUnknownEffect(
+const appAccess = Schema.Struct({
+  app: Schema.String,
+  revision: Schema.String,
+  creator: Schema.NullOr(Schema.String),
+  audience: Schema.Struct({
+    kind: Schema.String,
+    groups: Schema.optional(Schema.Array(Schema.String)),
+  }),
+});
+const access = Schema.decodeUnknownEffect(appAccess);
+const devAccess = Schema.decodeUnknownEffect(
   Schema.Struct({
-    app: Schema.String,
-    revision: Schema.String,
-    creator: Schema.NullOr(Schema.String),
-    audience: Schema.Struct({
-      kind: Schema.String,
-      groups: Schema.optional(Schema.Array(Schema.String)),
-    }),
+    ...appAccess.fields,
+    canManage: Schema.Boolean,
+    canUse: Schema.Boolean,
   }),
 );
 const decodeSettings = Schema.decodeUnknownEffect(
@@ -440,6 +446,8 @@ export const verifyDevAssignment = Effect.fn("Provisioning.verifyDevAssignment")
     (input.executor && !sameExecutor(executor, input.executor))
   )
     return yield* Effect.fail("conflict" as const);
+  if (input.outcomeProfile && input.outcomeProfile !== config.assignment.assessment.profile)
+    return yield* Effect.fail("settings" as const);
   return executor;
 });
 
@@ -456,7 +464,6 @@ export const verifyDevAccess = Effect.fn("Provisioning.verifyDevAccess")(functio
   org: string,
   user: string,
   executor: Executor,
-  profile: OutcomeProfile | null,
 ) {
   const roles = yield* members(
     yield* read(
@@ -465,18 +472,18 @@ export const verifyDevAccess = Effect.fn("Provisioning.verifyDevAccess")(functio
   );
   if (!roles.members.some((m) => m.id === executor.bot && m.role === "member"))
     return yield* Effect.fail("bot");
-  if (profile) {
-    const { settings } = yield* decodeSettings(yield* read(settingsPath(executor.app)));
-    const field = settings.find((s) => s.name === "ASSESSMENT_OUTCOMES");
-    if (field?.kind !== "text" || !field.set || field.value !== profile)
-      return yield* Effect.fail("settings");
-  }
+  const acl = yield* devAccess(
+    yield* read(
+      "/api/organizations/" + encodeURIComponent(org) + "/apps/" + executor.app + "/access",
+    ),
+  );
+  if (acl.app !== executor.app || acl.canManage || !acl.canUse) return yield* Effect.fail("bot");
+  return acl;
 });
 
 const checkDevBot = Effect.fn("Provisioning.checkDevBot")(function* (
   config: ExistingDevConfig,
   executor: Executor,
-  profile: OutcomeProfile | null,
 ) {
   const { orgId } = config.assignment;
   const api = "/api/organizations/" + encodeURIComponent(config.nextOrg);
@@ -489,7 +496,7 @@ const checkDevBot = Effect.fn("Provisioning.checkDevBot")(function* (
   );
   if (!password) return yield* Effect.fail("bot");
   const user = yield* login(bot, email, password);
-  yield* verifyDevAccess(bot, config.nextOrg, user, executor, profile);
+  const acl = yield* verifyDevAccess(bot, config.nextOrg, user, executor);
   const view = yield* directory(yield* bot(api + "/groups"));
   const groups = view.groups.filter((g) => g.memberIds.includes(executor.bot));
   const group = groups[0];
@@ -506,7 +513,6 @@ const checkDevBot = Effect.fn("Provisioning.checkDevBot")(function* (
     return yield* Effect.fail("bot");
   const path = api + "/apps/" + executor.app;
   const current = yield* deployedApp(yield* bot(path));
-  const acl = yield* access(yield* bot(path + "/access"));
   const audience = acl.audience.groups ?? [];
   const list = yield* connections(yield* bot(api + "/mcp-connections"));
   const link = list[0];
@@ -514,7 +520,6 @@ const checkDevBot = Effect.fn("Provisioning.checkDevBot")(function* (
     current.id !== executor.app ||
     current.slug !== executor.slug ||
     current.hostDeployment !== executor.deployment ||
-    acl.app !== executor.app ||
     acl.audience.kind !== "groups" ||
     audience.length !== 2 ||
     !audience.includes(group.id) ||
@@ -541,10 +546,8 @@ export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(fun
 ) {
   if ("assignment" in config) {
     const executor = yield* verifyDevAssignment(config, input);
-    yield* checkDevBot(config, executor, input.outcomeProfile).pipe(
-      Effect.mapError((error): Block =>
-        error === "bot" || error === "settings" ? error : "connection",
-      ),
+    yield* checkDevBot(config, executor).pipe(
+      Effect.mapError((error): Block => (error === "bot" ? "bot" : "connection")),
     );
     return executor;
   }

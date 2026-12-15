@@ -256,8 +256,9 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
     ),
   );
   const current = instructionsCache.get(key);
-  // An evicted entry no longer owns the result of this request.
-  if (current !== cached || cached.sequence > sequence) return current?.value;
+  // An evicted entry can finish its own requests without rejoining the cache.
+  if (current && current.sequence > sequence) return current.value;
+  if (cached.sequence > sequence) return cached.value;
   if (result !== null) {
     cached.value = result;
     cached.sequence = sequence;

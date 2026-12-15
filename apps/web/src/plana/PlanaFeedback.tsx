@@ -19,6 +19,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { randomUUID } from "../lib/utils";
 import { APP_VERSION } from "../branding";
 import { Button } from "../components/ui/button";
 import {
@@ -141,24 +142,28 @@ function FeedbackForm({
     },
     [status],
   );
+  const retry = useRef<{ key: string; id: string } | null>(null);
   // Hide the form during a failed session refresh without discarding the draft.
   if (!allowed || !supported) return null;
   const sending = status === "sending";
   async function send() {
     if (!message.trim() || sending) return;
     setStatus("sending");
+    const input = {
+      ...(answer ? { answer: answer.ref } : {}),
+      category,
+      message: message.trim(),
+      page,
+      version: APP_VERSION,
+    };
+    const key = JSON.stringify(input);
+    if (retry.current?.key !== key) retry.current = { key, id: randomUUID() };
     const result = await runAtomCommand(
       appAtomRegistry,
       submitFeedback,
       {
         environmentId,
-        input: {
-          ...(answer ? { answer: answer.ref } : {}),
-          category,
-          message: message.trim(),
-          page,
-          version: APP_VERSION,
-        },
+        input: { ...input, submissionId: retry.current.id },
       },
       { reportFailure: false },
     );
@@ -167,6 +172,7 @@ function FeedbackForm({
       return;
     }
     setAnswer(undefined);
+    retry.current = null;
     setMessage("");
     setCategory("other");
     setStatus("sent");

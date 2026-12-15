@@ -38,7 +38,7 @@ import { parseRateTable } from "../usage/usagePricing.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import * as EventSink from "./EventSink.ts";
-import { AgentTraceContext } from "./PlanaTracing.ts";
+import { AgentTraceContext } from "./AgentTraceContext.ts";
 import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
 const decodePlanaBatch = Schema.decodeUnknownEffect(

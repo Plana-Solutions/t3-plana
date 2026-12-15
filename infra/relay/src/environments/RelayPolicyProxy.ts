@@ -53,6 +53,7 @@ export const layerNoop = Layer.succeed(
   }),
 );
 
+const isSurveyId = Schema.is(PlanaAnalyticsContext.fields.surveyId);
 const isAnalyticsContext = Schema.is(PlanaAnalyticsContext);
 const OrgMemberships = Schema.Struct({
   organizationIds: Schema.Array(Schema.NonEmptyString),
@@ -107,6 +108,7 @@ export const makeLive = (options: {
   readonly policyClient: HttpClient.HttpClient;
   readonly resolveOrgId: (userId: string) => Effect.Effect<string | null, RelayPolicyProxyError>;
 }): RelayPolicyProxy["Service"] => {
+  const surveyId = options.surveyId?.trim();
   const orgCache = new Map<string, { readonly orgId: string | null; readonly expiresAt: number }>();
 
   const cachedOrgId = Effect.fn("RelayPolicyProxy.resolveOrgId")(function* (userId: string) {
@@ -140,7 +142,7 @@ export const makeLive = (options: {
       const etag = response.headers.etag ?? undefined;
       const reportingId = response.headers[PLANA_REPORTING_HEADER];
       const context = options.projectToken && {
-        ...(options.surveyId ? { surveyId: options.surveyId } : {}),
+        ...(surveyId && isSurveyId(surveyId) ? { surveyId } : {}),
         projectToken: Redacted.value(options.projectToken).trim(),
         userId: hashTelemetryId(`plana:user:${userId}`),
         organizationId: planaOrganizationId(orgId),

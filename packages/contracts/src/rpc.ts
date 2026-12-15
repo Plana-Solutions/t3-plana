@@ -1985,6 +1985,7 @@ const PlanaFeedbackInput = Schema.Struct({
       itemId: TurnItemId,
     }),
   ),
+  submissionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
   category: Schema.Literals(["problem", "idea", "other"]),
   message: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
   page: Schema.Literals(["chat", "app", "settings", "dashboard"]),

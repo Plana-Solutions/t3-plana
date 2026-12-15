@@ -27,7 +27,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
 import * as EventSink from "./EventSink.ts";
-import { AgentTraceContext } from "./PlanaTracing.ts";
+import { AgentTraceContext } from "./AgentTraceContext.ts";
 import type { UsageService } from "../usage/UsageService.ts";
 import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
@@ -485,7 +485,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const binding = yield* feedbackBinding;
         if (!binding) return false;
-        const uuid = yield* crypto.uuidV7();
+        const uuid = input.submissionId ?? (yield* crypto.uuidV7());
         const capturedAt = DateTime.formatIso(yield* DateTime.now);
         const { category, message, page, version, answer } = input;
         const link =

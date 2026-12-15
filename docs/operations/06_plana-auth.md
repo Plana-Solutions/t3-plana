@@ -40,8 +40,9 @@ personal API key. Deploy the relay and update the sandbox server image. Existing
 the updated server before they can use this route. Subsequent token changes need only a relay deploy.
 
 Set `PLANA_POSTHOG_SURVEY_ID` in the same folder to the ID of the stage’s **Plana feedback**
-API survey. Keep its open question ID stable when editing the wording. The T3 form controls
+API survey. Provision its open question with ID `1e65c10d-ca04-4fb9-878d-c05d064e22d7` in every stage and keep it stable when editing the wording. The T3 form controls
 display. Without that setting, submissions continue as `plana_feedback_submitted` events.
+Explicitly submitted answer feedback can include the user’s comment in Braintrust even when automatic chat excerpt capture is off. The answer preview stays in the browser.
 For answer feedback, deploy the policy Worker before the new server. Verify a recent answer
 with the same trace ID in PostHog and Braintrust. An unambiguous single prompt appears as the
 span origin. Runs with several prompts retain the complete version list in metadata.

@@ -17,7 +17,7 @@ import {
   TraceSpan,
 } from "@t3tools/contracts/sandbox";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
-import * as Context from "effect/Context";
+import { AgentTraceContext } from "./AgentTraceContext.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -341,24 +341,6 @@ export function responseSpans(
   return spans;
 }
 const validSpan = Schema.is(TraceSpan);
-export class AgentTraceContext extends Context.Reference<{
-  readonly feedback?: (
-    threadId: string,
-    runId: string,
-    comment: string,
-  ) => { traceId: string; submit: Effect.Effect<void> } | undefined;
-  readonly request: (
-    runId: string,
-    method: string | undefined,
-    start: number,
-  ) =>
-    | {
-        traceparent: string;
-        finish: (end: number, status: number | undefined) => void;
-      }
-    | undefined;
-}>("t3/telemetry/AgentTraceContext", { defaultValue: () => ({ request: () => undefined }) }) {}
-
 export const layer = Layer.effect(
   AgentTraceContext,
   Effect.gen(function* () {
@@ -380,6 +362,7 @@ export const layer = Layer.effect(
       turn?: string;
       userText?: string;
       assistantText?: string;
+      completed?: boolean;
       capture: boolean;
       tools: Map<string, TraceSpan["tool"]>;
     };
@@ -606,14 +589,16 @@ export const layer = Layer.effect(
             for (const part of spans) exporter.push(part);
           } else {
             exporter.push(span);
+            if (event.type === "run.updated") run.completed = true;
           }
         });
       }),
     );
+    const flusher = yield* OtlpExporter.Flusher;
     const feedback = (threadId: string, runId: string, comment: string) => {
       const run = runs.get(runId);
       if (
-        !run ||
+        !run?.completed ||
         run.conversationId !== hashTelemetryId(threadId) ||
         !allowed(run) ||
         !tracingAllowed(env, undefined)
@@ -621,17 +606,21 @@ export const layer = Layer.effect(
         return;
       return {
         traceId: traceFor(run.revision, runId).traceId,
-        submit: Effect.suspend(() =>
-          allowed(run)
-            ? Request.post(endpoint.href).pipe(
-                Request.bearerToken(token),
-                Request.bodyJson({ revision: run.revision, driver: run.driver, runId, comment }),
-                Effect.flatMap(client.execute),
-                Effect.flatMap(HttpClientResponse.filterStatusOk),
-                Effect.asVoid,
-                Effect.catch(() => Effect.logWarning("Braintrust feedback unavailable")),
-              )
-            : Effect.void,
+        submit: flusher.flush.pipe(
+          Effect.timeout("5 seconds"),
+          Effect.flatMap(() =>
+            allowed(run)
+              ? Request.post(endpoint.href).pipe(
+                  Request.bearerToken(token),
+                  Request.bodyJson({ revision: run.revision, driver: run.driver, runId, comment }),
+                  Effect.flatMap(client.execute),
+                  Effect.flatMap(HttpClientResponse.filterStatusOk),
+                  Effect.asVoid,
+                  Effect.catch(() => Effect.logWarning("Braintrust feedback unavailable")),
+                )
+              : Effect.void,
+          ),
+          Effect.ignore,
         ),
       };
     };

@@ -1,11 +1,9 @@
-import { isPlanaAuthConfigured } from "../../auth/planaAuthConfig";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { getFormattingLocale } from "~/i18n/runtime";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ChatFileAttachment,
-  isTemporaryPlanaUpload,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -201,10 +199,6 @@ export function useComposerAttachmentIntake(input: {
     const acceptedFiles: ComposerFileAttachment[] = [];
     let error: string | null = null;
     for (const file of files) {
-      if (isPlanaAuthConfigured() && isTemporaryPlanaUpload(file.name)) {
-        error = m(msg("Temporary files cannot be attached."));
-        continue;
-      }
       const attachmentKind = classifyComposerAttachmentFile(file);
       const fileMimeType =
         attachmentKind === "file" ? composerFileAttachmentMimeType(file) : file.type;

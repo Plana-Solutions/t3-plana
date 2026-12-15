@@ -322,17 +322,7 @@ export const inbox: FakeExecutorApp = {
       uri: INBOX_URI,
       value: () => ({
         items: [
-          {
-            id: "compose",
-            title: "Compose",
-            collection: "Mail",
-            action: "create",
-            tool: "list_inbox",
-            arguments: { mode: "compose" },
-          },
-          { id: "bad", title: "Bad", action: "create", tool: "mark_read", arguments: {} },
           ...MESSAGES.map((message) => ({
-            collection: "Mail",
             id: message.id,
             title: message.subject,
             subtitle: message.from,

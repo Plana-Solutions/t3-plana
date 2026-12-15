@@ -295,15 +295,6 @@ describe("McpAppPages", () => {
             // Rows name a page of their own app without its slug; anything else is dropped.
             rows: [
               {
-                id: "compose",
-                title: "Compose",
-                collection: "Mail",
-                action: "create",
-                pageTool: "mcp-apps-inbox.list_inbox",
-                arguments: { mode: "compose" },
-              },
-              {
-                collection: "Mail",
                 id: "m1",
                 title: "Hello",
                 subtitle: "Ada",

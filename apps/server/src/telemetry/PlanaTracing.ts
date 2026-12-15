@@ -28,7 +28,6 @@ import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as Request from "effect/http/HttpClientRequest";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { allowedFor as tracingAllowed } from "../cloud/relayTracing.ts";
@@ -342,11 +341,6 @@ export function responseSpans(
 }
 const validSpan = Schema.is(TraceSpan);
 export class AgentTraceContext extends Context.Reference<{
-  readonly feedback?: (
-    threadId: string,
-    runId: string,
-    comment: string,
-  ) => { traceId: string; submit: Effect.Effect<void> } | undefined;
   readonly request: (
     runId: string,
     method: string | undefined,
@@ -610,32 +604,7 @@ export const layer = Layer.effect(
         });
       }),
     );
-    const feedback = (threadId: string, runId: string, comment: string) => {
-      const run = runs.get(runId);
-      if (
-        !run ||
-        run.conversationId !== hashTelemetryId(threadId) ||
-        !allowed(run) ||
-        !tracingAllowed(env, undefined)
-      )
-        return;
-      return {
-        traceId: traceFor(run.revision, runId).traceId,
-        submit: Effect.suspend(() =>
-          allowed(run)
-            ? Request.post(endpoint.href).pipe(
-                Request.bearerToken(token),
-                Request.bodyJson({ revision: run.revision, driver: run.driver, runId, comment }),
-                Effect.flatMap(client.execute),
-                Effect.flatMap(HttpClientResponse.filterStatusOk),
-                Effect.asVoid,
-                Effect.catch(() => Effect.logWarning("Braintrust feedback unavailable")),
-              )
-            : Effect.void,
-        ),
-      };
-    };
-    return { request, feedback };
+    return { request };
   }),
 ).pipe(
   Layer.provide([

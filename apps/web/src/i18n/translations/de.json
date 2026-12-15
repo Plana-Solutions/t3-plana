@@ -1,5 +1,4 @@
 {
-  "3f991b282f0ee27e": "Temporäre Dateien können nicht angehängt werden.",
   "f500bb4ab237111e": "Give feedback",
   "afc1864e2f5245a3": "Thanks for your feedback!",
   "1618f4c587684826": "Send more feedback",
@@ -9518,6 +9517,7 @@
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "5d6280780d12d0ab": "Immobilienname oder Bezeichnung",
+  "718d6c4c66fdfd16": "Eine Immobilie mit diesem Namen existiert bereits.",
   "99f6453e24717501": "Immobilie konnte nicht erstellt werden.",
   "669732096f737c8f": "Projekt konnte nicht erstellt werden.",
   "9cdee20b768684da": "Neue Immobilie",

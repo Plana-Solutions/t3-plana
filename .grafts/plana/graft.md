@@ -150,7 +150,6 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("hands its running app a new
   row's call without reloading"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").
-- **Apps supply sidebar collections.** Generic app rows can group records and open a creation form on a read-only page of the same app. An inbox or checklist needs no property tools. See `apps/server/src/mcpApps/McpAppPages.test.ts` ("lists pages, sidebar pages and list_items rows") and `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` ("drills into a project").
 - **Project chats follow the case.** Opening a case through an app link or restoring a project page
   from its URL selects the same app, desk and case in the sidebar. Property pages leave that
   selection intact. `apps/web/src/mcpAppPages/framePool.test.ts` and

@@ -246,10 +246,4 @@ export const TraceSpan = Schema.Struct({
   otherOutputTokens: Schema.optionalKey(measure),
 });
 export type TraceSpan = typeof TraceSpan.Type;
-export const TraceFeedback = Schema.Struct({
-  revision: TraceSpan.fields.revision,
-  driver: TraceDriver,
-  runId: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
-  comment: Schema.NonEmptyString.check(Schema.isMaxLength(2000)),
-});
 export const TraceBatch = Schema.NonEmptyArray(TraceSpan).check(Schema.isMaxLength(traceBatchSize));

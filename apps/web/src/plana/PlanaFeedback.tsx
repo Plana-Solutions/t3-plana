@@ -9,15 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CheckIcon, MessageSquareTextIcon, XIcon } from "lucide-react";
-import {
-  createContext,
-  use,
-  useState,
-  useRef,
-  useImperativeHandle,
-  type Ref,
-  type ReactNode,
-} from "react";
+import { useState } from "react";
 
 import { APP_VERSION } from "../branding";
 import { Button } from "../components/ui/button";
@@ -44,74 +36,16 @@ const submitFeedback = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.planaSubmitFeedback,
 });
 
-type Answer = { ref: NonNullable<PlanaFeedbackInput["answer"]>; preview: string };
-type SelectAnswer = (answer: Answer) => void;
-const FeedbackContext = createContext<{
-  environmentId: EnvironmentId;
-  select: SelectAnswer;
-} | null>(null);
-
-export function AnswerFeedback({
-  environmentId,
-  answer,
-  preview,
-}: {
-  environmentId: EnvironmentId;
-  answer: Answer["ref"];
-  preview: string;
-}) {
-  const target = use(FeedbackContext);
-  const gt = useGT();
-  if (!target || target.environmentId !== environmentId) return null;
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm-pill"
-      aria-label={gt`Give feedback`}
-      title={gt`Give feedback`}
-      onClick={() => target.select({ ref: answer, preview: preview.slice(0, 160) })}
-    >
-      <MessageSquareTextIcon />
-    </Button>
-  );
-}
-
-export function PlanaFeedback({ children }: { children: ReactNode }) {
+export function PlanaFeedback() {
   const environmentId = useAtomValue(globalEnvironmentIdAtom);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const sessionId = useEnvironmentSessionId(environmentId);
-  const select = useRef<SelectAnswer | null>(null);
-  const servers = useServerConfigs();
-  const supported =
-    environmentId && servers.get(environmentId)?.environment.capabilities.planaFeedbackAnswer;
-  const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  return (
-    <FeedbackContext
-      value={
-        environmentId && allowed && supported
-          ? { environmentId, select: (answer) => select.current?.(answer) }
-          : null
-      }
-    >
-      {children}
-      {environmentId && !denied ? (
-        <FeedbackForm
-          ref={select}
-          key={JSON.stringify([environmentId, sessionId])}
-          environmentId={environmentId}
-        />
-      ) : null}
-    </FeedbackContext>
-  );
+  return environmentId && !denied ? (
+    <FeedbackForm key={JSON.stringify([environmentId, sessionId])} environmentId={environmentId} />
+  ) : null;
 }
 
-function FeedbackForm({
-  environmentId,
-  ref,
-}: {
-  environmentId: EnvironmentId;
-  ref: Ref<SelectAnswer>;
-}) {
+function FeedbackForm({ environmentId }: { environmentId: EnvironmentId }) {
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const supported =
     useServerConfigs().get(environmentId)?.environment.capabilities.planaSubmitFeedback;
@@ -129,18 +63,6 @@ function FeedbackForm({
   const [category, setCategory] = useState<PlanaFeedbackInput["category"]>("other");
   const [message, setMessage] = useState("");
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "failed">("idle");
-  const [answer, setAnswer] = useState<Answer>();
-  const [open, setOpen] = useState(false);
-  useImperativeHandle(
-    ref,
-    () => (selected) => {
-      if (status === "sending") return;
-      setStatus("idle");
-      setAnswer(selected);
-      setOpen(true);
-    },
-    [status],
-  );
   // Hide the form during a failed session refresh without discarding the draft.
   if (!allowed || !supported) return null;
   const sending = status === "sending";
@@ -152,13 +74,7 @@ function FeedbackForm({
       submitFeedback,
       {
         environmentId,
-        input: {
-          ...(answer ? { answer: answer.ref } : {}),
-          category,
-          message: message.trim(),
-          page,
-          version: APP_VERSION,
-        },
+        input: { category, message: message.trim(), page, version: APP_VERSION },
       },
       { reportFailure: false },
     );
@@ -166,7 +82,6 @@ function FeedbackForm({
       setStatus("failed");
       return;
     }
-    setAnswer(undefined);
     setMessage("");
     setCategory("other");
     setStatus("sent");
@@ -174,9 +89,7 @@ function FeedbackForm({
   return (
     <div className="fixed right-4 bottom-20 z-40 lg:bottom-4">
       <Popover
-        open={open}
         onOpenChange={(open) => {
-          setOpen(open);
           if (!open && status === "sent") setStatus("idle");
         }}
       >
@@ -235,21 +148,6 @@ function FeedbackForm({
                   </Button>
                 ))}
               </div>
-              {answer && (
-                <div className="flex items-center gap-2 rounded-md bg-muted p-2 text-sm">
-                  <blockquote className="line-clamp-2 flex-1">{answer.preview}</blockquote>
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    size="icon-sm-pill"
-                    disabled={sending}
-                    aria-label={gt`Remove`}
-                    onClick={() => setAnswer(undefined)}
-                  >
-                    <XIcon />
-                  </Button>
-                </div>
-              )}
               <Textarea
                 rows={4}
                 maxLength={2000}

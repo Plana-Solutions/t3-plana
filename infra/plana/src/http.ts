@@ -3,7 +3,6 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import {
-  isTemporaryPlanaUpload,
   PLANA_REPORTING_HEADER,
   PolicyAccessLevel,
   PolicyActor,
@@ -502,7 +501,6 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       const path = url.searchParams.get("path")?.normalize("NFC");
       if (
         !path ||
-        isTemporaryPlanaUpload(path) ||
         path.split("/").some((part) => !part || part.startsWith(".")) ||
         /[\\\p{Cc}]/u.test(path)
       )

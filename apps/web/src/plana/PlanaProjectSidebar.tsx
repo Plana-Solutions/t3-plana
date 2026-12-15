@@ -768,13 +768,9 @@ function NewItemDialog(props: {
     setSaving(true);
     setError(null);
     if (property) {
-      const result = await createProperty(appAtomRegistry, environmentId, app, name.trim());
-      if (result === "created") return props.onClose();
-      setError(
-        result === "duplicate"
-          ? gt`A property with this name already exists.`
-          : gt`Could not create property.`,
-      );
+      if (await createProperty(appAtomRegistry, environmentId, app, name.trim()))
+        return props.onClose();
+      setError(gt`Could not create property.`);
     } else {
       const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
       if (project) {

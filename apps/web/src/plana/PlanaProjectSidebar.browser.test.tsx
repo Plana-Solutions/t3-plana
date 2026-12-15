@@ -115,6 +115,15 @@ const apps: ReadonlyArray<McpAppPagesApp> = [
     ],
     rows: [
       {
+        id: "new-checklist",
+        title: "Ny checklista",
+        collection: "Checklistor",
+        action: "create",
+        pageTool: "zz-addon-spike.checklist",
+        arguments: { mode: "create" },
+      },
+      {
+        collection: "Checklistor",
         id: "row-viby",
         title: "Viby etapp 2",
         subtitle: "3 kvar",
@@ -320,19 +329,21 @@ describe("PlanaProjectSidebar in Chromium", () => {
     for (const name of ["Projekt", "Fastigheter", "Appar", "Chattar"]) {
       await expect.element(heading(name)).toBeVisible();
     }
+    await expect.element(heading("Checklistor")).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Ny checklista" }))
+      .toHaveAttribute("href", expect.stringContaining("new-checklist"));
     const create = vi
       .mocked(createProperty)
-      .mockResolvedValueOnce("duplicate")
-      .mockResolvedValueOnce("created");
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
     await userEvent.click(screen.getByRole("button", { name: "Ny fastighet" }));
     const newProperty = page.getByRole("dialog");
     const save = newProperty.getByRole("button", { name: "Skapa", exact: true });
     await expect.element(save).toBeDisabled();
     await userEvent.fill(newProperty.getByRole("textbox"), "Gustavshem 6");
     await userEvent.click(save);
-    await expect
-      .element(newProperty.getByText("Det finns redan en fastighet med det namnet."))
-      .toBeVisible();
+    await expect.element(newProperty.getByText("Kunde inte skapa fastigheten.")).toBeVisible();
     await userEvent.fill(newProperty.getByRole("textbox"), "  Ängen 2:1  ");
     await userEvent.click(save);
     await expect.element(newProperty).not.toBeInTheDocument();

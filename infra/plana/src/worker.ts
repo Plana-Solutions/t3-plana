@@ -353,6 +353,7 @@ export const layer = PolicyApi.make(
       });
       projectFilesConfig = {
         tokenKey: filesKey.value,
+        executorFor: (orgId) => runtimeFor(orgId).pipe(Effect.map((runtime) => runtime?.executor)),
         buckets,
         resolve,
         upload: Effect.fn("PolicyWorker.upload")(function* (orgId, key, body) {

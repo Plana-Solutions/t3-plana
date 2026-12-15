@@ -98,6 +98,7 @@ export interface McpAppToolCall {
 
 /** What differs between an app in a thread and an app page. */
 export interface McpAppFrameHandlers {
+  readonly authorizeApp?: McpAppHostOptions["authorizeApp"];
   readonly experimentalCapabilities?: McpAppHostOptions["experimentalCapabilities"];
   /**
    * A thread's is sent after the frame's approval. A page's asks the user itself, then calls
@@ -424,6 +425,26 @@ export function McpAppFrameView(props: {
     const host = makeMcpAppHost({
       app,
       hostVersion: APP_VERSION,
+      ...(props.handlers.authorizeApp
+        ? {
+            authorizeApp: async (request) => {
+              requireCurrentDocument();
+              requireActive();
+              const current = readLive().props;
+              if (!current.handlers.authorizeApp)
+                throw new McpAppHostRefusal({ message: "App authorization unavailable." });
+              const grant = await current.handlers.authorizeApp(request);
+              requireCurrentDocument();
+              requireActive();
+              if (
+                readLive().props.toolCall !== current.toolCall ||
+                !readLive().props.handlers.authorizeApp
+              )
+                throw new McpAppHostRefusal({ message: "The app page changed." });
+              return grant;
+            },
+          }
+        : {}),
       ...(props.handlers.experimentalCapabilities
         ? { experimentalCapabilities: props.handlers.experimentalCapabilities }
         : {}),

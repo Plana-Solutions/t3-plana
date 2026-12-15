@@ -15,6 +15,13 @@ import { readFileCredential } from "./storage.ts";
 
 const common = { app: Executor.fields.app, timestamp: Schema.Int };
 const command = Schema.Union([
+  Schema.Struct({
+    ...common,
+    operation: Schema.Literal("upload"),
+    folder: Schema.NonEmptyString,
+    name: Schema.NonEmptyString,
+    size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+  }),
   Schema.Struct({ ...common, operation: Schema.Literal("scope") }),
   Schema.Struct({
     ...common,
@@ -30,7 +37,7 @@ const command = Schema.Union([
   }),
 ]);
 const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(command));
-const envelope = Schema.decodeUnknownEffect(
+export const envelope = Schema.decodeUnknownEffect(
   Schema.Struct({
     message: Schema.String.check(Schema.isMaxLength(8192)),
     signature: Schema.String.check(Schema.isPattern(/^[\w-]{86}$/)),
@@ -131,6 +138,7 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
       row.executor.fileKey,
       yield* Clock.currentTimeMillis,
     );
+    if (input.operation === "upload") return denied;
     const environment = yield* stageOf(stage);
     const id = yield* companyFileId(row.orgId);
     if (

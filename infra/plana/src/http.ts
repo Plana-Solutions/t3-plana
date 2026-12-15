@@ -1,3 +1,4 @@
+import { originalKey, authorizeApp, uploadFromApp } from "./appUploads.ts";
 import * as Context from "effect/Context";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
@@ -37,7 +38,6 @@ import { hasDeveloperRole, isOrgAdminRole, primaryRole } from "@t3tools/shared/p
 import {
   orgProjectsPrefix,
   projectFilesPrefix,
-  projectFileKey,
   projectOutputsPrefix,
   verifyProjectFilesToken,
 } from "./projectFiles.ts";
@@ -90,6 +90,9 @@ export interface PolicyHttpAuthConfig {
           orgId: string,
         ) => Effect.Effect<Cloudflare.R2.S3CredentialsValue | undefined, "unavailable">;
         readonly buckets: ReadonlyMap<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>;
+        readonly executorFor?: (
+          orgId: string,
+        ) => Effect.Effect<{ app: string; fileKey?: string } | undefined>;
         readonly upload?: (
           orgId: string,
           key: string,
@@ -499,15 +502,8 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       if (!upload) return HttpServerResponse.empty({ status: 503 });
       const url = new URL(request.url, "https://policy.plana.local");
       const path = url.searchParams.get("path")?.normalize("NFC");
-      if (
-        !path ||
-        path.split("/").some((part) => !part || part.startsWith(".")) ||
-        /[\\\p{Cc}]/u.test(path)
-      )
-        return HttpServerResponse.empty({ status: 400 });
-      const key = projectFileKey(orgId, undefined, path);
-      if (new TextEncoder().encode(key).length > 1024)
-        return HttpServerResponse.empty({ status: 400 });
+      const key = path && originalKey(orgId, path);
+      if (!key) return HttpServerResponse.empty({ status: 400 });
       const length = Number(request.headers["content-length"]);
       if (!Number.isSafeInteger(length) || length < 0)
         return HttpServerResponse.empty({ status: 411 });
@@ -559,6 +555,8 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
         }),
       }),
     ),
+    authorizeApp(auth),
+    uploadFromApp(auth),
     uploadSource(auth),
     layerUserOrganizationsRoute(auth),
     layerUserInspectionRoute(auth),

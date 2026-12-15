@@ -1978,6 +1978,13 @@ const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
 });
 
 const PlanaFeedbackInput = Schema.Struct({
+  answer: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      runId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+      itemId: TurnItemId,
+    }),
+  ),
   category: Schema.Literals(["problem", "idea", "other"]),
   message: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
   page: Schema.Literals(["chat", "app", "settings", "dashboard"]),

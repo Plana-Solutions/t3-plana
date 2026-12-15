@@ -100,6 +100,7 @@ const executePolicyGet = (
 };
 
 export const makeLive = (options: {
+  readonly surveyId?: string | undefined;
   readonly projectToken?: Redacted.Redacted<string> | undefined;
   readonly policySigningKey: Redacted.Redacted<string>;
   readonly policyBaseUrl: string;
@@ -139,6 +140,7 @@ export const makeLive = (options: {
       const etag = response.headers.etag ?? undefined;
       const reportingId = response.headers[PLANA_REPORTING_HEADER];
       const context = options.projectToken && {
+        ...(options.surveyId ? { surveyId: options.surveyId } : {}),
         projectToken: Redacted.value(options.projectToken).trim(),
         userId: hashTelemetryId(`plana:user:${userId}`),
         organizationId: planaOrganizationId(orgId),
@@ -213,6 +215,7 @@ export class PolicyBinding extends Context.Service<
     readonly client: Option.Option<HttpClient.HttpClient>;
     readonly options:
       | {
+          surveyId?: string | undefined;
           projectToken: Redacted.Redacted<string> | undefined;
           policySigningKey: Redacted.Redacted<string>;
           policyBaseUrl: string;

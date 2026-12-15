@@ -31,32 +31,36 @@ import {
   planaSidebarView,
 } from "./projectSidebarState";
 
+export const deskProjectsFor = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const connections = AsyncResult.getOrElse(
+      get(issueTrackerEnvironment.connections({ environmentId, input: {} })),
+      () => null,
+    );
+    if (!connections) return null;
+    const projects = get(environmentProjects.projectsAtom);
+    const bindings = issueTrackerBindings(connections);
+    const deskProjects = new Map<string, ScopedProjectRef | null>();
+    const primary = new Set<string>();
+    for (const project of projects) {
+      if (project.environmentId !== environmentId) continue;
+      const binding = bindings[project.id];
+      if (binding?.tracker !== EXECUTOR_TRACKER) continue;
+      for (const scope of new Set(issueTrackerBindingScopes(binding))) {
+        const exact = binding.scope === scope;
+        if (!exact && primary.has(scope)) continue;
+        const ambiguous = exact ? primary.has(scope) : deskProjects.has(scope);
+        if (exact) primary.add(scope);
+        deskProjects.set(scope, ambiguous ? null : scopeProjectRef(environmentId, project.id));
+      }
+    }
+    return deskProjects;
+  }),
+);
+
 export const planaDeskProjects = Atom.make((get) => {
   const catalog = get(planaCatalog);
-  if (!catalog?.app) return null;
-  const { environmentId } = catalog;
-  const connections = AsyncResult.getOrElse(
-    get(issueTrackerEnvironment.connections({ environmentId, input: {} })),
-    () => null,
-  );
-  if (!connections) return null;
-  const projects = get(environmentProjects.projectsAtom);
-  const bindings = issueTrackerBindings(connections);
-  const deskProjects = new Map<string, ScopedProjectRef | null>();
-  const primary = new Set<string>();
-  for (const project of projects) {
-    if (project.environmentId !== environmentId) continue;
-    const binding = bindings[project.id];
-    if (binding?.tracker !== EXECUTOR_TRACKER) continue;
-    for (const scope of new Set(issueTrackerBindingScopes(binding))) {
-      const exact = binding.scope === scope;
-      if (!exact && primary.has(scope)) continue;
-      const ambiguous = exact ? primary.has(scope) : deskProjects.has(scope);
-      if (exact) primary.add(scope);
-      deskProjects.set(scope, ambiguous ? null : scopeProjectRef(environmentId, project.id));
-    }
-  }
-  return deskProjects;
+  return catalog?.app ? get(deskProjectsFor(catalog.environmentId)) : null;
 });
 
 interface ProjectChat {

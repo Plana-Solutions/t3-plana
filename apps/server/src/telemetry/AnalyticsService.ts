@@ -17,7 +17,7 @@ import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
-import type * as Stream from "effect/Stream";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -141,6 +141,8 @@ export class AnalyticsService extends Context.Service<
       },
     ) => Effect.Effect<boolean>;
 
+    readonly feedbackScope?: Effect.Effect<string | undefined>;
+    readonly feedbackAvailability?: Stream.Stream<string | undefined> | undefined;
     readonly submitFeedback?: (input: PlanaFeedbackInput) => Effect.Effect<boolean>;
     readonly planaBinding?: symbol | null;
     readonly planaBindings?: Stream.Stream<symbol> | undefined;
@@ -463,17 +465,32 @@ export const make = Effect.gen(function* () {
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
   );
 
+  const feedbackBinding = Effect.gen(function* () {
+    if (!hosted || !distinctId || !(yield* telemetryEnabled)) return null;
+    return policy.analytics;
+  });
+
+  const feedbackScope = feedbackBinding.pipe(Effect.map((binding) => binding?.feedbackScope));
+  const bindings = hosted ? policy.analyticsChanges : undefined;
   return AnalyticsService.of({
+    feedbackScope,
+    feedbackAvailability: bindings?.pipe(
+      Stream.mapEffect(() => feedbackScope),
+      Stream.changes,
+    ),
     record,
     flush,
     recordOwners,
     submitFeedback: Effect.fn("AnalyticsService.submitFeedback")(
       function* (input) {
-        if (!hosted || !(yield* telemetryEnabled) || !distinctId) return false;
+        const binding = yield* feedbackBinding;
+        if (
+          !binding ||
+          (input.feedbackScope !== undefined && binding.feedbackScope !== input.feedbackScope)
+        )
+          return false;
         const uuid = input.submissionId ?? (yield* crypto.uuidV7());
         const capturedAt = DateTime.formatIso(yield* DateTime.now);
-        const binding = policy.analytics;
-        if (!binding) return false;
         const { category, message, page, version, answer } = input;
         const link =
           answer && (yield* AgentTraceContext).feedback?.(answer.threadId, answer.runId, message);
@@ -513,7 +530,7 @@ export const make = Effect.gen(function* () {
     get planaBinding() {
       return hosted ? (policy.analytics?.generation ?? null) : null;
     },
-    planaBindings: hosted ? policy.analyticsChanges : undefined,
+    planaBindings: bindings?.pipe(Stream.filter((binding) => binding !== undefined)),
   });
 });
 

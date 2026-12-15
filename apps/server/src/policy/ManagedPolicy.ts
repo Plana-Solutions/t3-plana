@@ -11,6 +11,7 @@ import {
   type PlanaAnalyticsContext,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -63,6 +64,7 @@ export interface ManagedPolicySnapshot {
 }
 
 interface AnalyticsBinding {
+  readonly feedbackScope: string;
   readonly context: PlanaAnalyticsContext;
   readonly generation: symbol;
 }
@@ -92,7 +94,7 @@ export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
   ManagedPolicySnapshot & {
     readonly analytics?: AnalyticsBinding | undefined;
-    readonly analyticsChanges?: Stream.Stream<symbol>;
+    readonly analyticsChanges?: Stream.Stream<symbol | undefined>;
     readonly subscribeChanges: Effect.Effect<
       Stream.Stream<ManagedPolicySnapshot>,
       never,
@@ -364,7 +366,13 @@ export const layerFromSource = Layer.effect(
       SubscriptionRef.update(analytics, (current) =>
         Equal.equals(current?.context, context)
           ? current
-          : context && { context, generation: Symbol() },
+          : context && {
+              context,
+              generation: Symbol(),
+              feedbackScope: hashTelemetryId(
+                ["feedback", context.userId, context.organizationId, context.reportingId].join(":"),
+              ),
+            },
       );
 
     const initialRead = yield* source.read;
@@ -471,8 +479,7 @@ export const layerFromSource = Layer.effect(
         return SubscriptionRef.getUnsafe(analytics);
       },
       analyticsChanges: SubscriptionRef.changes(analytics).pipe(
-        Stream.filter((current) => current !== undefined),
-        Stream.map((current) => current.generation),
+        Stream.map((current) => current?.generation),
         Stream.changes,
       ),
       get path() {

@@ -8,8 +8,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -329,6 +331,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       yield* Effect.gen(function* () {
         const analytics = yield* AnalyticsService.AnalyticsService;
         const policy = yield* ManagedPolicy.ManagedPolicy;
+        const availability = yield* analytics.feedbackAvailability!.pipe(
+          Stream.toQueue({ capacity: 4 }),
+        );
+        assert.isUndefined(yield* Queue.take(availability));
         // A socket that closes before the first live binding must leave no pending events.
         yield* Effect.scoped(PlanaAnalytics.trackWorkspace(analytics).pipe(Effect.flatten));
         const queued = yield* Deferred.make<void>();
@@ -352,6 +358,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         assert.isFalse(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify(binding);
         yield* policy.reload;
+        const initialScope = yield* Queue.take(availability);
+        assert.isString(initialScope);
         yield* Deferred.await(queued);
         yield* ready;
         yield* analytics.flush;
@@ -363,6 +371,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         assert.isTrue(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify({ ...binding, reportingId: "5".repeat(64) });
         yield* policy.reload;
+        const staleScope = yield* analytics.feedbackScope!;
+        assert.isString(staleScope);
         assert.isTrue(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify(binding);
         yield* policy.reload;
@@ -453,7 +463,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           version: "1.0",
         } as const;
         const submit = analytics.submitFeedback!;
-        assert.isTrue(yield* submit(feedback));
+        const feedbackScope = yield* analytics.feedbackScope!;
+        assert.equal(feedbackScope, initialScope);
+        assert.isFalse(yield* submit({ ...feedback, feedbackScope: staleScope! }));
+        assert.isTrue(yield* submit({ ...feedback, feedbackScope: feedbackScope! }));
         expect(sent[2]?.body).toMatchObject({
           api_key: projectToken,
           batch: [{ event: "plana_feedback_submitted", properties: feedback }],
@@ -503,6 +516,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         });
         denied = true;
         yield* policy.reload;
+        assert.isUndefined(yield* analytics.feedbackScope!);
         assert.isFalse(yield* sendAnswer);
         assert.deepEqual(deliveries, [4]);
         assert.isFalse(yield* analytics.record("client.turn.requested"));

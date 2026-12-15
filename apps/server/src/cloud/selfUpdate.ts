@@ -324,15 +324,18 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const checkSandbox = Effect.fn("ServerSelfUpdate.checkSandbox")(function* (
     reserve: Effect.Effect<void, ServerSelfUpdateError>,
   ) {
-    const mirror = managedUpdateMirror(policy.document);
-    if (
-      !sandbox ||
-      !token ||
-      endpoint?.protocol !== "https:" ||
-      mirror?.feedUrl !== endpoint.href ||
-      managedUpdateRefusal(policy.document, "stable")
-    )
-      return false;
+    if (!sandbox || !token || endpoint?.protocol !== "https:") return false;
+    const allowedMirror = policy.reload.pipe(
+      Effect.mapError((cause) => failWith("Cannot refresh sandbox update policy.", cause)),
+      Effect.map(({ document }) => {
+        const mirror = managedUpdateMirror(document);
+        return mirror?.feedUrl === endpoint.href && !managedUpdateRefusal(document, "stable")
+          ? mirror
+          : undefined;
+      }),
+    );
+    const mirror = yield* allowedMirror;
+    if (!mirror) return false;
     const targetVersion = yield* resolveMirrorVersion(mirror, "stable").pipe(
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(HostProcess.Platform, platform),
@@ -356,10 +359,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       return false;
     yield* update({ targetVersion }, (stage) => {
       if (stage !== "installing") return Effect.void;
-      return managedUpdateRefusal(policy.document, "stable") ||
-        managedUpdateMirror(policy.document)?.feedUrl !== endpoint.href
-        ? Effect.fail(failWith("The sandbox update policy changed."))
-        : reserve;
+      return allowedMirror.pipe(
+        Effect.flatMap((current) =>
+          current ? reserve : Effect.fail(failWith("The sandbox update policy changed.")),
+        ),
+      );
     });
     return true;
   });

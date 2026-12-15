@@ -169,6 +169,20 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
       HttpClient.HttpClient,
       options.httpClient ?? releaseHttpClient(order, urls, options.beforeDownload),
     ),
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.Architecture, "x64"),
+    Effect.provide(
+      Layer.merge(
+        ServerConfig.layer({ ...config, mode: options.mode ?? "web" }),
+        ManagedPolicy.layerFromSource.pipe(
+          Layer.provide(
+            Layer.succeed(ManagedPolicy.PolicySource, {
+              read: Effect.sync(() => ({ path: "/test/policy.json", document: options.policy })),
+            }),
+          ),
+        ),
+      ),
+    ),
     Effect.provideService(
       HostProcess.Environment,
       options.sandbox
@@ -178,14 +192,6 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
             PLANA_PROJECT_FILES_TOKEN: "sandbox-token",
           }
         : {},
-    ),
-    Effect.provideService(HostProcess.Platform, "linux"),
-    Effect.provideService(HostProcess.Architecture, "x64"),
-    Effect.provide(
-      Layer.merge(
-        ServerConfig.layer({ ...config, mode: options.mode ?? "web" }),
-        ManagedPolicy.layerTest(options.policy),
-      ),
     ),
   );
   return { selfUpdate, order, urls, baseDir, preflightProtocols };
@@ -204,7 +210,16 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         } as const;
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { selfUpdate, baseDir, order, urls } = yield* makeHarness({ sandbox: true, policy });
+        let currentPolicy: ManagedPolicyDocument = policy;
+        const { selfUpdate, baseDir, order, urls } = yield* makeHarness({
+          sandbox: true,
+          get policy() {
+            return currentPolicy;
+          },
+          beforeDownload: Effect.sync(() => {
+            currentPolicy = { ...policy, limits: { updates: { mode: "off", feedUrl } } };
+          }),
+        });
         const dir = path.join(baseDir, "runtime");
         yield* fs.makeDirectory(dir, { recursive: true });
         const state = { protocol: SERVICE_LAUNCHER_PROTOCOL, activeVersion: packageJson.version };
@@ -224,11 +239,16 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         yield* save();
         yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
         yield* selfUpdate
+          .checkSandbox(Effect.die("reserved after updates were disabled"))
+          .pipe(Effect.flip);
+        expect(order.splice(0)).toEqual(["download", "extract", "preflight"]);
+        currentPolicy = policy;
+        yield* selfUpdate
           .checkSandbox(Effect.fail(new ServerSelfUpdateError({ reason: "busy" })))
           .pipe(Effect.flip);
-        expect(order).toEqual(["download", "extract", "preflight"]);
+        expect(order.splice(0)).toEqual(["preflight"]);
         expect(yield* selfUpdate.checkSandbox(Effect.void)).toBe(true);
-        expect(order).toEqual(["download", "extract", "preflight", "preflight", "accept"]);
+        expect(order).toEqual(["preflight", "accept"]);
         expect(urls.every((url) => url.startsWith(feedUrl + "/"))).toBe(true);
         for (const updates of [
           { mode: "off", feedUrl },

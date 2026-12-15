@@ -1,6 +1,7 @@
 import { ServerSelfUpdateError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -9,6 +10,22 @@ import * as ServerSelfUpdate from "../cloud/selfUpdate.ts";
 import { RunAdmission } from "../orchestration-v2/EventStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import { hasActiveRun } from "./KeepAwake.ts";
+
+// Launcher and preflight messages may contain paths or subprocess output.
+function deferredReason({ cause, reason }: ServerSelfUpdateError) {
+  if (Predicate.isTagged(cause, "CliUpdateError")) return "release feed unavailable";
+  if (Predicate.isTagged(cause, "ManagedPolicyFileError")) return "policy refresh failed";
+  if (Predicate.isTagged(cause, "PinnedRuntimePreflightBlockedError")) return "preflight blocked";
+  if (Predicate.isTagged(cause, "PinnedRuntimeInstallError"))
+    return "step" in cause && typeof cause.step === "string" && cause.step.includes("preflight")
+      ? "preflight failed"
+      : "runtime installation failed";
+  if (Predicate.isTagged(cause, "ServiceLauncherRejectedError")) return "launcher rejected update";
+  if (Predicate.isTagged(cause, "ServiceLauncherClientError")) return "launcher unavailable";
+  if (reason === "The sandbox update policy changed.") return "policy changed";
+  if (reason === "Cannot reserve idle sandbox.") return "idle reservation failed";
+  return "sandbox check failed";
+}
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -40,9 +57,11 @@ export const layer = Layer.effectDiscard(
       if (admission.closed || (yield* busy)) return;
       yield* updater.checkSandbox(reserve);
     }).pipe(
-      Effect.catch(() => {
+      Effect.catch((error) => {
         admission.closed = false;
-        return Effect.logWarning("Sandbox update deferred until the next wake.");
+        return Effect.logWarning("Sandbox update deferred until the next wake.", {
+          reason: deferredReason(error),
+        });
       }),
     );
     yield* forkParked(

@@ -197,7 +197,7 @@ type Instructions = { id: string; version: string; text: string };
 let refreshSequence = 0;
 const instructionsCache = new Map<
   string,
-  { value: Instructions | undefined; until: number; sequence: number }
+  { value: Instructions | undefined; until: number; sequence: number; readers: number }
 >();
 
 const organizationInstructions = Effect.fn("Braintrust.organizationInstructions")(function* (
@@ -208,13 +208,15 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
 ) {
   const slug = "org-" + planaOrganizationId(orgId).slice(0, 32);
   const key = projectId + "/" + slug;
-  let cached = instructionsCache.get(key);
-  if (!cached) {
-    if (instructionsCache.size >= 256)
-      instructionsCache.delete(instructionsCache.keys().next().value ?? "");
-    cached = { value: undefined, until: 0, sequence: 0 };
-    instructionsCache.set(key, cached);
-  } else if (cached.until > now) return cached.value;
+  const cached = instructionsCache.get(key) ?? {
+    value: undefined,
+    until: 0,
+    sequence: 0,
+    readers: 0,
+  };
+  if (cached.until > now) return cached.value;
+  instructionsCache.set(key, cached);
+  cached.readers++;
   const sequence = ++refreshSequence;
   const load = Effect.gen(function* () {
     const read = yield* Functions.getFunction;
@@ -241,23 +243,34 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
       return yield* Effect.fail("Invalid organization instructions");
     return { id: row.id, version: row._xact_id, text };
   });
-  const result = yield* load.pipe(
+  return yield* load.pipe(
     Effect.provide([Braintrust.fromApiKey({ apiKey, apiBaseUrl }), FetchHttpClient.layer]),
     Effect.timeout("2 seconds"),
     Effect.catchCause(() =>
       Effect.logWarning("Braintrust organization parameters unavailable").pipe(Effect.as(null)),
     ),
+    Effect.map((result) => {
+      if (result !== null && sequence > cached.sequence) {
+        cached.value = result;
+        cached.sequence = sequence;
+      }
+      cached.until = Math.max(cached.until, now + 15000);
+      return cached.value;
+    }),
+    Effect.ensuring(
+      Effect.sync(() => {
+        cached.readers--;
+        // Keep successful clears visible to every overlapping read, even during eviction.
+        if (instructionsCache.size > 256) {
+          for (const [id, entry] of instructionsCache) {
+            if (entry.readers) continue;
+            instructionsCache.delete(id);
+            break;
+          }
+        }
+      }),
+    ),
   );
-  const current = instructionsCache.get(key);
-  // An evicted entry can finish its own requests without rejoining the cache.
-  if (current && current.sequence > sequence) return current.value;
-  if (cached.sequence > sequence) return cached.value;
-  if (result !== null) {
-    cached.value = result;
-    cached.sequence = sequence;
-  }
-  cached.until = Math.max(cached.until, now + 15000);
-  return cached.value;
 });
 
 const cache = new Map<string, { pin: Resolved; until: number }>();

@@ -264,7 +264,7 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
   return value;
 });
 
-const cache = new Map<string, { pin: Resolved; until: number }>();
+const cache = new Map<string, { pin: Resolved; until: number; sequence: number }>();
 export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
   project: Project,
   orgId: string,
@@ -281,6 +281,7 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
           const key = [project.projectId, pin.id, pin.environment].join("/");
           const cached = cache.get(key);
           if (cached && cached.until > now) return cached.pin;
+          const sequence = ++refreshSequence;
           const [fresh] = yield* resolvePins(project.projectId, [
             pin.environment
               ? { id: pin.id, environment: pin.environment }
@@ -294,12 +295,19 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
               ),
             ),
           );
-          const previous = cache.get(key)?.pin ?? pin;
+          const latest = cache.get(key);
+          if (latest && (latest.sequence > sequence || (!fresh && latest !== cached)))
+            return latest.pin;
+          const previous = latest?.pin ?? pin;
           const current =
             fresh && (pin.environment || BigInt(fresh.version) >= BigInt(previous.version))
               ? fresh
               : previous;
-          cache.set(key, { pin: current, until: now + 15000 });
+          cache.set(key, {
+            pin: current,
+            until: now + 15000,
+            sequence: fresh ? sequence : (latest?.sequence ?? 0),
+          });
           return current;
         }),
       { concurrency: 4 },

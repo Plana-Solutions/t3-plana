@@ -2513,7 +2513,7 @@ export const layerWsRpc = (
               const descriptor = yield* serverEnvironment.getDescriptor;
               return withFeedbackAvailability(
                 descriptor,
-                yield* analytics.feedbackScope ?? Effect.succeed(undefined),
+                yield* analytics.feedbackScope ?? Effect.undefined,
               );
             }),
             auth: serverAuth.getDescriptor(),

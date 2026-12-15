@@ -11,6 +11,7 @@ import {
   type PlanaAnalyticsContext,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -368,7 +369,9 @@ export const layerFromSource = Layer.effect(
           : context && {
               context,
               generation: Symbol(),
-              feedbackScope: globalThis.crypto.randomUUID(),
+              feedbackScope: hashTelemetryId(
+                ["feedback", context.userId, context.organizationId, context.reportingId].join(":"),
+              ),
             },
       );
 

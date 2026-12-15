@@ -1624,7 +1624,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
   Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
   Layer.mock(AnalyticsService.AnalyticsService)({
-    feedbackScope: Effect.succeed(undefined),
+    feedbackScope: Effect.undefined,
     feedbackAvailability: Stream.empty,
   }),
   Layer.mock(AntigravityInstallation.AntigravityInstallation)({

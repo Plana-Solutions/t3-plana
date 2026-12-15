@@ -87,6 +87,10 @@ export function PlanaFeedback({ children }: { children: ReactNode }) {
     ? servers.get(environmentId)?.environment.capabilities
     : undefined;
   const supported = capabilities?.planaFeedbackAnswer;
+  const scope = capabilities?.planaFeedbackScope;
+  const [draftScope, setDraftScope] = useState(scope);
+  // A missing binding hides the form while policy refreshes. Only a known assignment can replace a draft.
+  if (capabilities?.planaSubmitFeedback && scope !== draftScope) setDraftScope(scope);
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   return (
     <FeedbackContext
@@ -100,8 +104,8 @@ export function PlanaFeedback({ children }: { children: ReactNode }) {
       {environmentId && !denied ? (
         <FeedbackForm
           ref={select}
-          feedbackScope={capabilities?.planaFeedbackScope}
-          key={JSON.stringify([environmentId, sessionId, capabilities?.planaFeedbackScope])}
+          feedbackScope={draftScope}
+          key={JSON.stringify([environmentId, sessionId, draftScope])}
           environmentId={environmentId}
         />
       ) : null}

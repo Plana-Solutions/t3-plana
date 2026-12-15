@@ -779,7 +779,7 @@ export function McpAppPageView({
                 project={displayedProject}
               />
             )
-          ) : (
+          ) : hosted && !found && pageTool.endsWith(".show_case") ? null : (
             <div className="flex max-w-[60%] min-w-0 empty:hidden" ref={setActions} />
           )}
           <Button

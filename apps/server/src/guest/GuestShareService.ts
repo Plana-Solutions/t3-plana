@@ -1,3 +1,4 @@
+import { isTemporaryPlanaUpload } from "@t3tools/contracts";
 import {
   type ChatAttachment,
   ChatAttachmentId,
@@ -459,6 +460,8 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     uploads: ReadonlyArray<GuestUpload>,
   ) {
+    if (plana && uploads.some((upload) => isTemporaryPlanaUpload(upload.name)))
+      return yield* new GuestShareAccessError({ reason: "unsupported_file" });
     const inspected = yield* Effect.forEach(uploads, (upload) =>
       Effect.gen(function* () {
         const info = yield* fileSystem.stat(upload.path);

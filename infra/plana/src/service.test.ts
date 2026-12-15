@@ -646,7 +646,15 @@ it.effect(
       role = null;
       assert.equal((yield* put(path)).status, 403);
       role = "admin";
-      for (const invalid of ["../out", "a/.private", "a//b", "a\\b", "å".repeat(510)]) {
+      for (const invalid of [
+        "a/test.tmp",
+        "a/test.PART",
+        "../out",
+        "a/.private",
+        "a//b",
+        "a\\b",
+        "å".repeat(510),
+      ]) {
         assert.equal((yield* put(invalid)).status, 400);
       }
       assert.equal((yield* put(path, "admin", "acme", 100_000_001)).status, 413);

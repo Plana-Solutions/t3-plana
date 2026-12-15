@@ -143,3 +143,5 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
     )
     .middleware(PolicyRequestErrors),
 );
+
+export const isTemporaryPlanaUpload = (name: string) => /\.(?:part|tmp)$/iu.test(name.trimEnd());

@@ -1,4 +1,5 @@
 // T3 ingest retains events and deduplicates retries by UUID.
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isCiEnvironment, isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";
 import type { ClientOs, PlanaFeedbackInput } from "@t3tools/contracts";
@@ -139,7 +140,10 @@ export class AnalyticsService extends Context.Service<
       },
     ) => Effect.Effect<boolean>;
 
-    readonly submitFeedback?: (input: PlanaFeedbackInput) => Effect.Effect<boolean>;
+    readonly submitFeedback?: (
+      input: PlanaFeedbackInput,
+      traceId?: string,
+    ) => Effect.Effect<boolean>;
     readonly planaBinding?: symbol | null;
     readonly planaBindings?: Stream.Stream<symbol> | undefined;
     readonly flush: Effect.Effect<void>;
@@ -466,7 +470,7 @@ export const make = Effect.gen(function* () {
     flush,
     recordOwners,
     submitFeedback: Effect.fn("AnalyticsService.submitFeedback")(
-      function* (input) {
+      function* (input, traceId) {
         if (!hosted || !(yield* telemetryEnabled) || !distinctId) return false;
         const uuid = yield* crypto.uuidV7();
         const capturedAt = DateTime.formatIso(yield* DateTime.now);
@@ -477,7 +481,25 @@ export const make = Effect.gen(function* () {
           .send(binding.context, [
             {
               event: "plana_feedback_submitted",
-              properties: { schema_version: 1, category, message, page, version },
+              properties: {
+                schema_version: 1,
+                category,
+                message,
+                page,
+                version,
+                ...(input.answer
+                  ? {
+                      answer_id: hashTelemetryId(
+                        binding.context.organizationId +
+                          ":" +
+                          input.answer.threadId +
+                          ":" +
+                          input.answer.itemId,
+                      ),
+                    }
+                  : {}),
+                ...(traceId ? { $ai_trace_id: traceId } : {}),
+              },
               uuid,
               capturedAt,
             },

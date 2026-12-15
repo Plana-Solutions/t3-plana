@@ -102,6 +102,9 @@ const layerPolicyBinding = Layer.effect(
     return {
       client: policyClientOption,
       options: {
+        surveyId: Option.getOrUndefined(
+          yield* Config.option(Config.NonEmptyString("PLANA_POSTHOG_SURVEY_ID")),
+        ),
         projectToken: Option.getOrUndefined(
           yield* Config.option(Config.Redacted("PLANA_POSTHOG_PROJECT_TOKEN")),
         ),

@@ -22,6 +22,8 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
+  ThreadId,
+  TurnItemId,
   EXECUTOR_HOST,
   EXECUTOR_TRACKER,
   type ManagedPolicyDocument,
@@ -455,12 +457,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           api_key: projectToken,
           batch: [{ event: "plana_feedback_submitted", properties: feedback }],
         });
+        const surveyId = "01a27931-c47f-0000-a9d0-83fad31edfdc";
+        header = JSON.stringify({ ...binding, surveyId });
+        yield* policy.reload;
+        const answer = {
+          threadId: ThreadId.make("private-thread"),
+          runId: "private-run",
+          itemId: TurnItemId.make("private-item"),
+        };
+        assert.isTrue(yield* submit({ ...feedback, answer }, "a".repeat(32)));
+        assert.notInclude(JSON.stringify(sent[3]?.body), "private-");
+        expect(sent[3]?.body).toMatchObject({
+          batch: [
+            {
+              event: "survey sent",
+              properties: {
+                $survey_id: surveyId,
+                $survey_completed: true,
+                answer_id: expect.stringMatching(/^[0-9a-f]{64}$/),
+                $ai_trace_id: "a".repeat(32),
+                "$survey_response_1e65c10d-ca04-4fb9-878d-c05d064e22d7": "Tack!",
+              },
+            },
+          ],
+        });
         denied = true;
         yield* policy.reload;
         assert.isFalse(yield* submit(feedback));
         assert.isFalse(yield* analytics.record("client.turn.requested"));
       }).pipe(Effect.provide(runtime));
-      assert.equal(sent.length, 3);
+      assert.equal(sent.length, 4);
       assert.equal(sent[1]?.url, "https://eu.i.posthog.com/batch/");
       const body = yield* decodePlanaBatch(sent[1]?.body);
       const projectId = body.batch[2]?.properties.project_id;

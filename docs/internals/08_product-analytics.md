@@ -21,8 +21,11 @@ The organization hash is an event property. Verified provisioning can also suppl
 It travels with the live membership on both 200 and 304 responses. A change invalidates pending
 events. The report ID selects a report and never grants access to the organization. A connection measures workspace authentication,
 including reconnections, and cannot measure failed sign-ins or identify individual guests.
-The dashboard feedback form sends only the submitted message, category, page kind and app
-version with the live hosted identity. It bypasses the retry queue so the user sees whether
+The dashboard feedback form sends the submitted message, category, page kind and app
+version with the live hosted identity. Selecting an answer adds a hashed answer reference.
+The preview stays in the browser. When the server can match that thread and run in its recent
+trace history, it adds the trace ID and forwards the comment to Braintrust after PostHog accepts
+it. A missing trace or failed Braintrust write leaves the PostHog submission intact. It bypasses the retry queue so the user sees whether
 PostHog accepted the request and a failed draft stays in the form. Never attach a raw URL,
 chat transcript or file contents. Anonymous agent feedback stays local. The install-based rules below apply to standard T3 ingestion.
 

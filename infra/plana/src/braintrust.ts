@@ -37,6 +37,7 @@ const resolved = Schema.Array(
     ...pin.fields,
     parameters: Schema.optionalKey(pin),
     latest: Schema.optionalKey(Schema.Literal(true)),
+    environment: Schema.optionalKey(Schema.NonEmptyString),
     text: Schema.NonEmptyString,
   }),
 ).check(Schema.isMaxLength(16));
@@ -60,7 +61,7 @@ export const projectForStage = Effect.fn("Braintrust.projectForStage")(function*
     Config.withDefault({ claudeAgent: [], codex: [] }),
   );
   const live = [...prompts.claudeAgent, ...prompts.codex].some(
-    (pin) => pin.latest || pin.text.includes(instructionsSlot),
+    (pin) => pin.latest || pin.environment || pin.text.includes(instructionsSlot),
   );
   return {
     stage,
@@ -184,7 +185,13 @@ export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* (
           "Expected an exact, project-local version with static system text",
         );
       }
-      return { id, ...(latest ? { latest } : {}), version: result._xact_id, text };
+      return {
+        id,
+        ...(latest ? { latest } : {}),
+        ...(pin.environment ? { environment: pin.environment } : {}),
+        version: result._xact_id,
+        text,
+      };
     }),
   );
 });
@@ -260,12 +267,14 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
       pins,
       (pin) =>
         Effect.gen(function* () {
-          if (!pin.latest) return pin;
-          const key = project.projectId + "/" + pin.id;
+          if (!pin.latest && !pin.environment) return pin;
+          const key = [project.projectId, pin.id, pin.environment].join("/");
           const cached = cache.get(key);
           if (cached && cached.until > now) return cached.pin;
           const [fresh] = yield* resolvePins(project.projectId, [
-            { id: pin.id, latest: true },
+            pin.environment
+              ? { id: pin.id, environment: pin.environment }
+              : { id: pin.id, latest: true },
           ]).pipe(
             Effect.provide([Braintrust.fromApiKey({ apiKey, apiBaseUrl }), FetchHttpClient.layer]),
             Effect.timeout("2 seconds"),
@@ -277,7 +286,9 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
           );
           const previous = cache.get(key)?.pin ?? pin;
           const current =
-            fresh && BigInt(fresh.version) >= BigInt(previous.version) ? fresh : previous;
+            fresh && (pin.environment || BigInt(fresh.version) >= BigInt(previous.version))
+              ? fresh
+              : previous;
           cache.set(key, { pin: current, until: now + 15000 });
           return current;
         }),

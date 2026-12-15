@@ -22,6 +22,8 @@ export const McpAppPageRow = Schema.Struct({
   id: TrimmedNonEmptyString,
   title: Schema.String,
   subtitle: Schema.optionalKey(Schema.String),
+  collection: Schema.optionalKey(TrimmedNonEmptyString),
+  action: Schema.optionalKey(Schema.Literal("create")),
   /** Always a page tool of the same app; `list_items` names it without the app's slug. */
   pageTool: TrimmedNonEmptyString,
   arguments: ToolArguments,

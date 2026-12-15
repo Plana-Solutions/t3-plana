@@ -310,9 +310,8 @@ export const planaCatalog = Atom.make((get) => {
   const hidden = settings?.mcpAppPages.hidden ?? [];
   const visible = pages.apps.filter((app) => !hidden.includes(app.id));
   const app = findPropertyApp(visible);
-  if (!app) return null;
-  // The property app has dedicated project and property lists. Only add-ons need generic rows.
-  const rowApps = pages.rowApps?.filter((id) => id !== app.id && !hidden.includes(id));
+  if (!app) return hosted ? { environmentId, app: null, loading: false, catalogOnly: false } : null;
+  const rowApps = pages.rowApps?.filter((id) => !hidden.includes(id));
   if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app };
   const detail = AsyncResult.getOrElse(
     get(mcpAppPages.pages({ environmentId, input: { rowApps } })),
@@ -483,47 +482,23 @@ export function showMoreItems(
   else registry.update(pageLimits(key), (count) => count + 1);
 }
 
-const decodePropertyMatches = Schema.decodeUnknownOption(
-  Schema.Struct({
-    items: Schema.Array(Schema.Struct({ title: Schema.String })),
-    nextCursor: Schema.optional(Schema.String),
-  }),
-);
-
 export async function createProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   app: { readonly id: string; readonly showPropertyTool: string },
   title: string,
-): Promise<"created" | "duplicate" | "failed"> {
-  const request = (action: "list" | "create", args: Record<string, unknown>) =>
-    invoke(registry, {
-      environmentId,
-      input: {
-        pageTool: app.showPropertyTool,
-        name: `${app.id}.properties.${action}`,
-        arguments: args,
-      },
-    });
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  do {
-    const result = await request("list", {
-      query: title,
-      includeArchived: true,
-      ...(cursor ? { cursor } : {}),
-    });
-    const page = decodePropertyMatches(result?.structuredContent);
-    if (Option.isNone(page)) return "failed";
-    if (page.value.items.some((item) => item.title.trim().toLowerCase() === title.toLowerCase()))
-      return "duplicate";
-    cursor = page.value.nextCursor;
-    if (cursor && seen.has(cursor)) return "failed";
-    if (cursor) seen.add(cursor);
-  } while (cursor);
-  if (!(await request("create", { title }))) return "failed";
+) {
+  const result = await invoke(registry, {
+    environmentId,
+    input: {
+      pageTool: app.showPropertyTool,
+      name: `${app.id}.properties.create`,
+      arguments: { title },
+    },
+  });
+  if (!result) return false;
   mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
-  return "created";
+  return true;
 }
 
 export async function createBlankProject(

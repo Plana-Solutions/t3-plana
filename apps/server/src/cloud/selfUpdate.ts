@@ -325,20 +325,24 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     reserve: Effect.Effect<void, ServerSelfUpdateError>,
   ) {
     if (!sandbox || !token || endpoint?.protocol !== "https:") return false;
-    const allowedMirror = policy.reload.pipe(
+    const allowedMirror = () => {
+      const mirror = managedUpdateMirror(policy.document);
+      return mirror?.feedUrl === endpoint.href && !managedUpdateRefusal(policy.document, "stable")
+        ? mirror
+        : undefined;
+    };
+    const refresh = policy.reload.pipe(
       Effect.mapError((cause) => failWith("Cannot refresh sandbox update policy.", cause)),
-      Effect.flatMap(({ document }) => {
-        const mirror = managedUpdateMirror(document);
-        if (!mirror || managedUpdateRefusal(document, "stable")) return Effect.undefined;
-        if (mirror.feedUrl !== endpoint.href) {
-          return Effect.logWarning(
-            "Sandbox update mirror differs from the provisioned endpoint.",
-          ).pipe(Effect.as(undefined));
-        }
-        return Effect.succeed(mirror);
-      }),
+      Effect.map(allowedMirror),
     );
-    const mirror = yield* allowedMirror;
+    const mirror = yield* refresh;
+    if (
+      !mirror &&
+      managedUpdateMirror(policy.document)?.feedUrl &&
+      !managedUpdateRefusal(policy.document, "stable")
+    ) {
+      yield* Effect.logWarning("Sandbox update mirror differs from the provisioned endpoint.");
+    }
     if (!mirror) return false;
     const targetVersion = yield* resolveMirrorVersion(mirror, "stable").pipe(
       Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -358,16 +362,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       state?.activeVersion !== packageJson.version ||
       state.update?.status === "pending" ||
       state.update?.targetVersion === targetVersion ||
-      managedUpdateMirror(policy.document)?.feedUrl !== endpoint.href
+      !allowedMirror()
     )
       return false;
     yield* update({ targetVersion }, (stage) => {
       if (stage !== "installing") return Effect.void;
-      return allowedMirror.pipe(
-        Effect.flatMap((current) =>
-          current ? reserve : Effect.fail(failWith("The sandbox update policy changed.")),
-        ),
-      );
+      return Effect.gen(function* () {
+        if (!(yield* refresh)) return yield* failWith("The sandbox update policy changed.");
+        yield* reserve;
+        // A watcher can revoke authorization while we wait for SQLite's writer.
+        if (!allowedMirror()) return yield* failWith("The sandbox update policy changed.");
+      });
     });
     return true;
   });

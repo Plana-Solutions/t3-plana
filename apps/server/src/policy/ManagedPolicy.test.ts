@@ -768,6 +768,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             }),
           ),
         ),
+        Layer.provide(Layer.succeed(HostProcess.Environment, { T3CODE_SANDBOX_UPDATES: "1" })),
         Layer.provide(FetchHttpClient.layer),
         Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchStub)),
       );

@@ -208,23 +208,21 @@ const storageCases = [
 
 it.effect("serializes sandbox updates with run admission and preserves pending approvals", () =>
   Effect.gen(function* () {
-    const store = yield* EventStore.EventStoreV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
     const run = fixtureEvents(yield* DateTime.now).find((event) => event.type === "run.created")!;
-    const append = store.append({ events: [run] });
+    const start = sink.write({
+      events: [{ ...run, payload: { ...run.payload, status: "waiting" } }],
+    });
     yield* SandboxUpdates.check((reserve) =>
       Effect.gen(function* () {
         yield* reserve;
-        assert.equal((yield* Effect.result(append))._tag, "Failure");
+        assert.equal((yield* Effect.result(start))._tag, "Failure");
         return yield* new ServerSelfUpdateError({ reason: "Launcher rejected the update." });
       }),
     );
-    assert.equal((yield* append).length, 1);
     yield* SandboxUpdates.check((reserve) =>
       Effect.gen(function* () {
-        yield* projections
-          .apply({ ...run, payload: { ...run.payload, status: "waiting" } })
-          .pipe(Effect.orDie);
+        assert.equal((yield* start.pipe(Effect.orDie)).length, 1);
         yield* reserve;
         return yield* Effect.die("Reserved while awaiting approval");
       }),
@@ -232,10 +230,15 @@ it.effect("serializes sandbox updates with run admission and preserves pending a
     yield* SandboxUpdates.check(() => Effect.die("Started staging while awaiting approval"));
   }).pipe(
     Effect.provide(
-      Layer.merge(
-        EventStore.layer,
-        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
-      ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+      EventSink.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            EventStore.layer,
+            ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          ),
+        ),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
     ),
     Effect.provideService(EventStore.RunAdmission, { closed: false }),
   ),

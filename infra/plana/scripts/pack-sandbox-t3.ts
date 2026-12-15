@@ -30,11 +30,13 @@ const release =
       "apps/server",
       "packages",
       "patches",
-      "scripts",
+      "scripts/lib",
+      "vite.config.ts",
       "infra/plana/scripts/pack-sandbox-t3.ts",
       "package.json",
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
+      ":(exclude)**/*.md",
     ],
     {
       cwd: repoRoot,
@@ -52,7 +54,7 @@ NodeChildProcess.execFileSync("vp", ["pack"], {
 NodeChildProcess.execFileSync(process.execPath, ["--run", "build:bundle"], {
   cwd: serverDir,
   stdio: "inherit",
-  env: { ...process.env, APP_VERSION: version },
+  env: { ...process.env, APP_VERSION: version, T3CODE_SANDBOX_BUILD: "1" },
 });
 
 // The bundle inlines everything but the runtime externals, which npm installs at their locked

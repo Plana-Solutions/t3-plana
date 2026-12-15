@@ -186,7 +186,7 @@ it.layer(NodeServices.layer)("service state persistence", (it) => {
       yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
       yield* fs.writeFileString(databasePath, "before trial");
       const childSource = `
-const fs = require("node:fs");
+import * as fs from "node:fs";
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 if (context.update?.status === "pending") {
   if (context.childVersion !== context.update.targetVersion) throw new Error("wrong trial version");
@@ -727,7 +727,8 @@ process.exit(0);
         path,
         path.join(root, "runtime", "versions", "1.0.0"),
         [
-          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+          `import { DatabaseSync } from "node:sqlite";`,
+          `const db = new DatabaseSync(${JSON.stringify(ownerPath)});`,
           `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
           `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
           'process.send("owner");',
@@ -804,13 +805,15 @@ process.exit(0);
             path,
             path.join(root, "runtime", "versions", version),
             [
-              `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+              `import { DatabaseSync } from "node:sqlite";`,
+              `const db = new DatabaseSync(${JSON.stringify(ownerPath)});`,
               `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
               `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
               "const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);",
-              `require("node:fs").appendFileSync(${JSON.stringify(startsPath)}, context.childVersion + "\\n");`,
+              'import * as fs from "node:fs";',
+              `fs.appendFileSync(${JSON.stringify(startsPath)}, context.childVersion + "\\n");`,
               'if (context.update?.status === "pending") {',
-              `  require("node:fs").writeFileSync(${JSON.stringify(databasePath)}, "migrated by failed trial");`,
+              `  fs.writeFileSync(${JSON.stringify(databasePath)}, "migrated by failed trial");`,
               "  process.exit(1);",
               "}",
               'process.send("active");',
@@ -1442,7 +1445,7 @@ if (context.update?.status === "pending") {
         markerPath: path.join(root, "runtime", SERVICE_STOP_MARKER_FILE),
       });
       const childSource = `
-const fs = require("node:fs");
+import * as fs from "node:fs";
 const paths = ${encoded};
 process.on("message", (message) => {
   if (message.type !== "stop") return;

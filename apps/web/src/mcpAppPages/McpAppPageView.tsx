@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { pageAppId } from "@t3tools/shared/mcpApp";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import { AtomRegistry } from "effect/reactivity";
@@ -67,7 +67,15 @@ import { useManagedPolicy } from "../state/managedPolicy";
 import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfirmation";
 import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
 import { ProjectPropertyAction } from "../plana/ProjectPropertyAction";
-import { decodeProjectCase, findPropertyApp } from "../plana/projectSidebar.logic";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { deskProjectsFor, startProjectChat } from "../plana/projectChat";
+import {
+  caseIssueKey,
+  decodeProjectCase,
+  findPropertyApp,
+  type ProjectCase,
+  type PropertyApp,
+} from "../plana/projectSidebar.logic";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
@@ -226,7 +234,6 @@ function PooledPage({
   const { environmentId, pageTool, rowId, toolCall } = entry;
   const appId = pageAppId(pageTool);
   const found = findPage(state, pageTool);
-  const gt = useGT();
   const navigate = useNavigate();
   const { openScratchProject, startUnlinkedThread } = useScratchProject();
   const [selection, setSelection] = useState<{
@@ -448,16 +455,7 @@ function PooledPage({
     <>
       {actions && selected
         ? createPortal(
-            <Button
-              type="button"
-              className="min-w-0 max-w-64"
-              size="xs"
-              variant="outline"
-              onClick={() => void chatAboutSelection()}
-            >
-              <MessageSquareIcon className="size-3.5" />
-              <span className="truncate">{gt`Chat about ${{ name: selected.label }}`}</span>
-            </Button>,
+            <ChatAboutButton name={selected.label} onClick={() => void chatAboutSelection()} />,
             actions,
           )
         : null}
@@ -486,6 +484,60 @@ function PooledPage({
         />
       )}
     </>
+  );
+}
+
+function ChatAboutButton({
+  name,
+  onClick,
+  disabled,
+}: {
+  name: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <Button
+      type="button"
+      className="min-w-0 max-w-64"
+      size="xs"
+      variant="outline"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <MessageSquareIcon className="size-3.5" />
+      <span className="truncate">{gt`Chat about ${{ name }}`}</span>
+    </Button>
+  );
+}
+
+function ProjectChatAction({
+  environmentId,
+  app,
+  project,
+}: {
+  environmentId: EnvironmentId;
+  app: PropertyApp;
+  project: ProjectCase;
+}) {
+  const desks = useAtomValue(deskProjectsFor(environmentId));
+  const deskProject = desks?.get(caseIssueKey(app.id, project).scope);
+  const router = useRouter();
+  const handleNewThread = useNewThreadHandler();
+  const { openScratchProject } = useScratchProject();
+  return (
+    <ChatAboutButton
+      name={project.title}
+      disabled={!desks || deskProject === null}
+      onClick={() => {
+        if (!desks || deskProject === null) return;
+        void startProjectChat(
+          { environmentId, app, project, deskProject },
+          { router, handleNewThread, openScratchProject },
+        );
+      }}
+    />
   );
 }
 
@@ -604,6 +656,19 @@ export function McpAppPageView({
     rowTitle: row?.title,
   });
   const shown = displayActive !== undefined && failureMessage === null;
+  const displayedProject =
+    shown &&
+    project &&
+    !project.deletedAt &&
+    isContext(sidebarArguments) &&
+    project.key === sidebarArguments.key &&
+    project.desk === sidebarArguments.desk
+      ? project
+      : null;
+  const projectApp =
+    displayedProject && found && state?._tag === "ready" && state.server === "executor"
+      ? findPropertyApp([found.app])
+      : null;
   const [visit] = useState(createPageVisitTracker);
   const visibleCall = hosted && canOperate && shown ? displayActive.toolCall : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- report a successful route visit to the server even when the frame was already pooled
@@ -693,20 +758,28 @@ export function McpAppPageView({
           findPropertyApp([found.app])?.filesTool === pageTool ? (
             <FolderImport header environmentId={environmentId} app={found.app.id} />
           ) : null}
-          {shown &&
-            project?.supportsPropertyLinks &&
-            !project.deletedAt &&
-            isContext(sidebarArguments) &&
-            project.key === sidebarArguments.key &&
-            project.desk === sidebarArguments.desk && (
-              <ProjectPropertyAction
-                key={JSON.stringify([environmentId, pageTool, project.desk, project.key])}
-                appId={pageAppId(pageTool)}
-                environmentId={environmentId}
-                project={project}
-              />
-            )}
-          <div className="flex max-w-[60%] min-w-0 empty:hidden" ref={setActions} />
+          {displayedProject?.supportsPropertyLinks && (
+            <ProjectPropertyAction
+              key={JSON.stringify([
+                environmentId,
+                pageTool,
+                displayedProject.desk,
+                displayedProject.key,
+              ])}
+              appId={pageAppId(pageTool)}
+              environmentId={environmentId}
+              project={displayedProject}
+            />
+          )}
+          {projectApp && displayedProject ? (
+            <ProjectChatAction
+              environmentId={environmentId}
+              app={projectApp}
+              project={displayedProject}
+            />
+          ) : (
+            <div className="flex max-w-[60%] min-w-0 empty:hidden" ref={setActions} />
+          )}
           <Button
             aria-label={gt`Reload ${{ page: heading }}`}
             onClick={reopen}

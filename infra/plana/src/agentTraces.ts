@@ -197,7 +197,11 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     const policy = yield* PolicyControlPlane.PolicyControlPlane;
     const { document } = yield* policy.getOrgPolicy(owner.orgId);
     if (document.limits?.telemetry === false) return denied;
-    const policyView = applyBraintrustPolicy(document, yield* refreshProject(project), owner.orgId);
+    const policyView = applyBraintrustPolicy(
+      document,
+      yield* refreshProject(project, owner.orgId),
+      owner.orgId,
+    );
     const versions = new Map<string, PromptVersions>();
     const missing = new Set<string>();
     for (const span of "comment" in batch ? [batch] : batch) {
@@ -249,7 +253,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
         return [];
       const label = versions.get(span.revision)?.[span.driver];
       if (!label || label.includes(",")) return [];
-      const [id, version] = label.split("@");
+      const [id, version] = label.split(/[+@]/);
       return [
         {
           id: span.spanId,

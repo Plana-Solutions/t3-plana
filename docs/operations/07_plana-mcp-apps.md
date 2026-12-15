@@ -40,8 +40,6 @@ Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/
 
 ## 2. Populate sidebar rows with `<app-slug>.list_items`
 
-A hosted catalog can supply apps and chats without a property provider. Plana still recognizes the original project and property pages for project-specific chat navigation. On that provider, ordinary `show_case` rows already appear in Projects. Other rows and create actions use the same Apps menu as every other provider.
-
 To list dynamic records in Plana's sidebar (for example, individual _fastigheter_), expose a `list_items` tool on the app returning:
 
 ```json
@@ -58,35 +56,7 @@ To list dynamic records in Plana's sidebar (for example, individual _fastigheter
 }
 ```
 
-Clicking a row opens `tool` with `arguments` inside the running page frame. Give each row a stable ID unique within the app, including action rows. Name the page without the installed app slug.
-
-### Collections and creation
-
-In the generic Apps menu, add `collection` to group rows under an app-supplied heading. T3 preserves the first appearance of each group and the order within each group. Rows without a heading stay together. For example, a contacts app can return a creation row even before it has contacts.
-
-```json
-{
-  "items": [
-    {
-      "id": "new",
-      "collection": "Contacts",
-      "action": "create",
-      "title": "New contact",
-      "tool": "contact",
-      "arguments": { "mode": "create" }
-    },
-    {
-      "id": "ada",
-      "collection": "Contacts",
-      "title": "Ada",
-      "tool": "contact",
-      "arguments": { "id": "ada" }
-    }
-  ]
-}
-```
-
-A `create` row opens a form. Its target must be a model-visible, app-callable page of the same app with `readOnlyHint: true`. Opening or refreshing the page must never create a record. On submission, call the same app operation that agents use. Keep validation and duplicate handling there. Return updated rows on the next `list_items` call. Existing clients display the action as an ordinary page link.
+Clicking a row opens `tool` with `arguments` inside the running page frame.
 
 ## 3. Support in-place updates (`ui/notifications/tool-result`)
 

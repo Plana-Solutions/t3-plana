@@ -156,9 +156,7 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
       other.id === app.id
         ? {
             ...other,
-            rows: other.rows.filter(
-              (row) => row.pageTool !== app.showCaseTool || row.action === "create",
-            ),
+            rows: [],
             pages: other.pages.filter((page) => page.pageTool !== app.overviewTool),
           }
         : other,
@@ -284,7 +282,7 @@ type Chat = Pick<ReturnType<typeof looseChats>[number], "id" | "title">;
 function useChatActions(environmentId: EnvironmentId) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { confirmAndDeleteThread } = useThreadActions();
+  const { deleteThread } = useThreadActions();
   const update = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -303,11 +301,15 @@ function useChatActions(environmentId: EnvironmentId) {
       }
     },
     async remove(chat: Chat) {
-      const result = await confirmAndDeleteThread(
-        scopeThreadRef(environmentId, chat.id),
-        chat.title,
-        { alwaysConfirm: true },
+      const confirmed = await requestConfirmDialog(
+        [
+          gt`Delete thread "${{ title: chat.title }}"?`,
+          gt`This permanently clears conversation history for this thread.`,
+        ].join("\n\n"),
+        { variant: "destructive" },
       );
+      if (!confirmed) return;
+      const result = await deleteThread(scopeThreadRef(environmentId, chat.id));
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         toastManager.add({ type: "error", title: gt`Failed to delete thread` });
       }
@@ -766,9 +768,13 @@ function NewItemDialog(props: {
     setSaving(true);
     setError(null);
     if (property) {
-      if (await createProperty(appAtomRegistry, environmentId, app, name.trim()))
-        return props.onClose();
-      setError(gt`Could not create property.`);
+      const result = await createProperty(appAtomRegistry, environmentId, app, name.trim());
+      if (result === "created") return props.onClose();
+      setError(
+        result === "duplicate"
+          ? gt`A property with this name already exists.`
+          : gt`Could not create property.`,
+      );
     } else {
       const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
       if (project) {
@@ -877,7 +883,7 @@ function SharedChatRows({ userId }: { readonly userId: string }) {
 
 function LooseChats(props: {
   readonly environmentId: EnvironmentId;
-  readonly appId: string | null | undefined;
+  readonly appId: string | null;
   readonly onNavigate: () => void;
 }) {
   const { environmentId, appId } = props;
@@ -1432,7 +1438,7 @@ export function PlanaProjectSidebar(props: {
       <LooseChats
         key={target.environmentId}
         environmentId={target.environmentId}
-        appId={target.catalogOnly === false && !target.loading ? undefined : null}
+        appId={null}
         onNavigate={onNavigate}
       />
     </>

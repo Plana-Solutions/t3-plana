@@ -1,4 +1,4 @@
-import { isTemporaryPlanaUpload, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { T, Var, useGT } from "gt-react";
 import { FolderUpIcon } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
@@ -36,8 +36,7 @@ function prepareFolder(orgId: string, selection: FileList) {
   for (const file of Array.from(selection)) {
     const path = file.webkitRelativePath.normalize("NFC");
     const parts = path.split("/");
-    if (!path || isTemporaryPlanaUpload(path) || parts.some((part) => part.startsWith(".")))
-      continue;
+    if (!path || parts.some((part) => part.startsWith("."))) continue;
     if (
       file.size > 100_000_000 ||
       parts.includes("") ||

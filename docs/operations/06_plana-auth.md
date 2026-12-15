@@ -39,13 +39,6 @@ PostHog EU project token for Plana development in dev and Plana prod in producti
 personal API key. Deploy the relay and update the sandbox server image. Existing sandboxes need
 the updated server before they can use this route. Subsequent token changes need only a relay deploy.
 
-Set `PLANA_POSTHOG_SURVEY_ID` in the same folder to the ID of the stage’s **Plana feedback**
-API survey. Keep its open question ID stable when editing the wording. The T3 form controls
-display. Without that setting, submissions continue as `plana_feedback_submitted` events.
-For answer feedback, deploy the policy Worker before the new server. Verify a recent answer
-with the same trace ID in PostHog and Braintrust. An unambiguous single prompt appears as the
-span origin. Runs with several prompts retain the complete version list in metadata.
-
 Before production rollout, use a development account to connect, load the app catalog and send
 one message. In PostHog, filter to `source = plana_t3` and check the same pseudonymous user and
 organization across authentication, readiness, message and reply. Use the first occurrence per
@@ -226,6 +219,6 @@ Message capture defaults to off. Only with explicit approval for the organizatio
 
 ### Optional prompt references
 
-Leave `BRAINTRUST_PROMPTS` unset to preserve launch arguments. If configured in `/braintrust`, this JSON object applies across the stage. Its optional `claudeAgent` and `codex` arrays contain existing prompt IDs (`id`) with exactly one of `version` (decimal transaction ID as a string), `environment` or `"latest": true`. The deployment reads static text or a single system/developer message from the same project with a separate prompt and Parameters reader (`BRAINTRUST_API_KEY`). A version stays fixed until deployment. With `environment` or `latest`, the policy Worker refreshes the selected version on demand. Promote or roll back the environment in Braintrust to change the instructions without redeploying. Only `latest` follows each save. It caches results for 15 seconds and falls back to the last valid version in that isolate or the deployment snapshot. New provider sessions pick up changes after the next policy refresh. Restrict prompt editing to trusted administrators since saves affect all organizations. Existing instruction flags take precedence. Prompt text is visible in managed policy and launch arguments. Never put secrets in it. The integration creates and edits no prompts.
+Leave `BRAINTRUST_PROMPTS` unset to preserve launch arguments. If configured in `/braintrust`, this JSON object applies across the stage. Its optional `claudeAgent` and `codex` arrays contain existing prompt IDs (`id`) with exactly one of `version` (decimal transaction ID as a string), `environment` or `"latest": true`. The deployment reads static text or a single system/developer message from the same project with a separate prompt and Parameters reader (`BRAINTRUST_API_KEY`). Version and environment references resolve at deployment. With `latest`, the policy Worker also uses the prompt reader to refresh saved versions on demand. It caches results for 15 seconds and falls back to the last valid version in that isolate or the deployment snapshot. New provider sessions pick up changes after the next policy refresh. Restrict prompt editing to trusted administrators since saves affect all organizations. Existing instruction flags take precedence. Prompt text is visible in managed policy and launch arguments. Never put secrets in it. The integration creates and edits no prompts.
 
 A shared prompt can include `{{organization_instructions}}` once alongside its shared text. Create a Braintrust Parameters object in the same project with a string field named `organization_instructions`. Its slug is `org-` followed by the first 32 hex characters of `planaOrganizationId(orgId)`. Use the company name as its display name. Parameter values always follow the latest save, even for pinned templates. An empty field or absent object leaves just the shared instructions. On lookup failure the Worker uses the last valid value for that organization in the current isolate, or just the shared text. Trace labels include both versions as `promptId@version+parametersId@version`.

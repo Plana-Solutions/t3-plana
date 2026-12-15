@@ -1,13 +1,11 @@
 import { agentTraceRevisionFor, allowsTraceRevision } from "@t3tools/contracts";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
-import * as Schema from "effect/Schema";
-import { TraceFeedback, TraceBatch, type TraceSpan } from "@t3tools/contracts/sandbox";
+import { TraceBatch, type TraceSpan } from "@t3tools/contracts/sandbox";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Request from "effect/http/HttpClientRequest";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -154,20 +152,6 @@ function traceData(
   };
 }
 
-const writeNative = Effect.fn("AgentTraces.writeNative")(function* (
-  project: Project,
-  operation: "feedback" | "insert",
-  body: object,
-) {
-  yield* Request.post(apiBaseUrl + "/v1/project_logs/" + project.projectId + "/" + operation).pipe(
-    Request.bearerToken(Redacted.value(project.token)),
-    Request.bodyJson(body),
-    Effect.flatMap(HttpClient.execute),
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-    Effect.timeout("2 seconds"),
-  );
-});
 const denied = Response.empty({ status: 403 });
 export const ingest = Effect.fn("AgentTraces.ingest")(
   function* (
@@ -184,12 +168,9 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     if (!token || request.method !== "POST") return denied;
     const owner = yield* verifyProjectFilesToken(key, token);
     if (!owner || !(yield* role(owner))) return denied;
-    const batch = yield* HttpIncomingMessage.schemaBodyJson(
-      Schema.Union([TraceBatch, TraceFeedback]),
-      {
-        onExcessProperty: "error",
-      },
-    )(request).pipe(
+    const batch = yield* HttpIncomingMessage.schemaBodyJson(TraceBatch, {
+      onExcessProperty: "error",
+    })(request).pipe(
       Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.kilobytes(256)),
       Effect.orElseSucceed(() => undefined),
     );
@@ -204,11 +185,10 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     );
     const versions = new Map<string, PromptVersions>();
     const missing = new Set<string>();
-    for (const span of "comment" in batch ? [batch] : batch) {
+    for (const span of batch) {
       const current = agentTraceRevisionFor(policyView.document, span.driver);
-      if (!current || ("end" in span && span.end < span.start)) return denied;
+      if (!current || span.end < span.start) return denied;
       if (
-        "name" in span &&
         (span.userText !== undefined || span.assistantText !== undefined) &&
         (document.agentTraceMessages !== "redacted" ||
           (span.name !== "agent.turn" && span.name !== "chat"))
@@ -225,14 +205,6 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       for (const row of yield* history(owner.orgId, [...missing])) versions.set(row.revision, row);
       for (const revision of missing) if (!versions.has(revision)) return denied;
     }
-    if ("comment" in batch) {
-      const traceId = agentTraceId(batch.revision, hashTelemetryId(batch.runId));
-      const id = hashTelemetryId(traceId + ":t3.run:" + batch.runId).slice(0, 16);
-      yield* writeNative(project, "feedback", {
-        feedback: [{ id, comment: batch.comment, source: "external" }],
-      });
-      return Response.empty({ status: 204 });
-    }
     const encoder = yield* OtlpSerialization.OtlpSerialization;
     const result = yield* Request.post(apiBaseUrl + "/otel/v1/traces").pipe(
       Request.bearerToken(Redacted.value(project.token)),
@@ -244,29 +216,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.timeout("4 seconds"),
     );
-    if (result.status < 200 || result.status >= 300) return Response.empty({ status: 502 });
-    const events = batch.flatMap((span) => {
-      if (
-        !["chat", "agent.turn", "t3.run"].includes(span.name) ||
-        (span.driver !== "codex" && span.driver !== "claudeAgent")
-      )
-        return [];
-      const label = versions.get(span.revision)?.[span.driver];
-      if (!label || label.includes(",")) return [];
-      const [id, version] = label.split(/[+@]/);
-      return [
-        {
-          id: span.spanId,
-          _is_merge: true,
-          origin: { object_type: "prompt", object_id: project.projectId, id, _xact_id: version },
-        },
-      ];
-    });
-    if (events.length)
-      yield* writeNative(project, "insert", { events }).pipe(
-        Effect.catch(() => Effect.logWarning("Braintrust prompt origin unavailable")),
-      );
-    return Response.empty({ status: 204 });
+    return Response.empty({ status: result.status >= 200 && result.status < 300 ? 204 : 502 });
   },
   Effect.provide([FetchHttpClient.layer, OtlpSerialization.layerProtobuf]),
   Effect.catchCause(() => Effect.succeed(Response.empty({ status: 503 }))),

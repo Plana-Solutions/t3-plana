@@ -21,7 +21,7 @@ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
 import { PlanaProjectSidebar, ProjectTrash } from "./PlanaProjectSidebar";
 import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.logic";
@@ -115,15 +115,6 @@ const apps: ReadonlyArray<McpAppPagesApp> = [
     ],
     rows: [
       {
-        id: "new-checklist",
-        title: "Ny checklista",
-        collection: "Checklistor",
-        action: "create",
-        pageTool: "zz-addon-spike.checklist",
-        arguments: { mode: "create" },
-      },
-      {
-        collection: "Checklistor",
         id: "row-viby",
         title: "Viby etapp 2",
         subtitle: "3 kvar",
@@ -270,7 +261,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
     vi.mocked(appTool).mockImplementation(fakeAppTool);
     vi.mocked(useQuietThreadShells).mockReturnValue(shells);
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
-    vi.mocked(readEnvironmentScope).mockReturnValue(true);
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [environmentId, { environment: { capabilities: { issueLinkedThreads: true } } }],
@@ -330,21 +320,19 @@ describe("PlanaProjectSidebar in Chromium", () => {
     for (const name of ["Projekt", "Fastigheter", "Appar", "Chattar"]) {
       await expect.element(heading(name)).toBeVisible();
     }
-    await expect.element(heading("Checklistor")).toBeVisible();
-    await expect
-      .element(screen.getByRole("link", { name: "Ny checklista" }))
-      .toHaveAttribute("href", expect.stringContaining("new-checklist"));
     const create = vi
       .mocked(createProperty)
-      .mockResolvedValueOnce(false)
-      .mockResolvedValueOnce(true);
+      .mockResolvedValueOnce("duplicate")
+      .mockResolvedValueOnce("created");
     await userEvent.click(screen.getByRole("button", { name: "Ny fastighet" }));
     const newProperty = page.getByRole("dialog");
     const save = newProperty.getByRole("button", { name: "Skapa", exact: true });
     await expect.element(save).toBeDisabled();
     await userEvent.fill(newProperty.getByRole("textbox"), "Gustavshem 6");
     await userEvent.click(save);
-    await expect.element(newProperty.getByText("Kunde inte skapa fastigheten.")).toBeVisible();
+    await expect
+      .element(newProperty.getByText("Det finns redan en fastighet med det namnet."))
+      .toBeVisible();
     await userEvent.fill(newProperty.getByRole("textbox"), "  Ängen 2:1  ");
     await userEvent.click(save);
     await expect.element(newProperty).not.toBeInTheDocument();

@@ -1,6 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off -- exclusive copy and streaming hashes are filesystem boundaries missing from Effect's API.
-import { isTemporaryPlanaUpload } from "@t3tools/contracts";
-import * as PlanaShare from "../guest/planaShare.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import {
@@ -153,13 +151,6 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
   claims: AttachmentUploadClaims,
   body: Uint8Array | HttpServerRequest.HttpServerRequest["stream"],
 ) {
-  if (isTemporaryPlanaUpload(claims.name) && (yield* PlanaShare.configured)) {
-    return {
-      ok: false,
-      status: 400,
-      detail: "Temporary files cannot be attached.",
-    } satisfies StoreAttachmentUploadResult;
-  }
   if (body instanceof Uint8Array && body.byteLength !== claims.sizeBytes) {
     return {
       ok: false,

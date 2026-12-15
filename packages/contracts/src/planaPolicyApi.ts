@@ -14,10 +14,6 @@ export const PLANA_ANALYTICS_HEADER = "x-plana-analytics";
 export const PLANA_REPORTING_HEADER = "x-plana-reporting-id";
 const AnalyticsId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 export const PlanaAnalyticsContext = Schema.Struct({
-  // PostHog uses UUID-shaped identifiers without RFC version or variant restrictions.
-  surveyId: Schema.optionalKey(
-    Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu)),
-  ),
   projectToken: Schema.String.check(Schema.isPattern(/^phc_[A-Za-z0-9_-]{16,128}$/u)),
   userId: AnalyticsId,
   organizationId: AnalyticsId,
@@ -147,5 +143,3 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
     )
     .middleware(PolicyRequestErrors),
 );
-
-export const isTemporaryPlanaUpload = (name: string) => /\.(?:part|tmp)$/iu.test(name.trimEnd());

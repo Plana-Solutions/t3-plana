@@ -9,7 +9,7 @@ import {
   type StoredOrgPolicy,
 } from "@t3tools/contracts";
 import { TraceDriver } from "@t3tools/contracts/sandbox";
-import { agentTraceId, hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
+import { hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Effect from "effect/Effect";
@@ -652,15 +652,7 @@ it.effect(
       role = null;
       assert.equal((yield* put(path)).status, 403);
       role = "admin";
-      for (const invalid of [
-        "a/test.tmp",
-        "a/test.PART",
-        "../out",
-        "a/.private",
-        "a//b",
-        "a\\b",
-        "å".repeat(510),
-      ]) {
+      for (const invalid of ["../out", "a/.private", "a//b", "a\\b", "å".repeat(510)]) {
         assert.equal((yield* put(invalid)).status, 400);
       }
       assert.equal((yield* put(path, "admin", "acme", 100_000_001)).status, 413);
@@ -713,7 +705,7 @@ it.effect("binds an app upload to a signed file, current membership and a short 
     assert.equal((yield* authorize(yield* intent("plan.pdf", "app_other"))).status, 403);
     assert.equal((yield* authorize(yield* intent("../plan.pdf"))).status, 403);
     assert.equal((yield* authorize(yield* intent("large", "app_acme", 100_000_001))).status, 403);
-    assert.equal((yield* authorize(yield* intent("plan.tmp"))).status, 400);
+    assert.equal((yield* authorize(yield* intent(".hidden"))).status, 400);
     const response = yield* authorize(proof);
     assert.equal(response.status, 200);
     const { grant } = yield* Effect.promise(() => response.json() as Promise<{ grant: string }>);
@@ -1276,7 +1268,6 @@ it.effect(
         status: "completed",
       };
       const { layer } = makeTestLayer();
-      const native: Request[] = [];
       const sent: Request[] = [];
       const live = { ...project, reader: Redacted.make("reader") };
       const legacy = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org", false);
@@ -1306,7 +1297,7 @@ it.effect(
             new Request("https://policy.example/v1/internal/agent-traces", {
               method: "POST",
               headers: { authorization: "Bearer " + bearer },
-              body: JSON.stringify(Array.isArray(body) || "comment" in body ? body : [body]),
+              body: JSON.stringify(Array.isArray(body) ? body : [body]),
             }),
           ),
           key,
@@ -1321,8 +1312,7 @@ it.effect(
         ).pipe(
           Effect.provide(layer),
           Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
-            const outbound = new Request(input, init);
-            (outbound.url.includes("/project_logs/") ? native : sent).push(outbound);
+            sent.push(new Request(input, init));
             return new Response(null, { status: 204 });
           }),
           Effect.map((response) => response.status),
@@ -1364,41 +1354,7 @@ it.effect(
       assert.equal(yield* send(token, [previous, { ...span, revision: current }]), 204);
       const encoded = yield* Effect.promise(() => sent[2]!.text());
       assert.include(encoded, project.projectId + "@42");
-      assert.deepEqual(yield* Effect.promise(() => native[0]!.json()), {
-        events: [
-          {
-            id: span.spanId,
-            _is_merge: true,
-            origin: {
-              object_type: "prompt",
-              object_id: project.projectId,
-              id: project.projectId,
-              _xact_id: "42",
-            },
-          },
-        ],
-      });
       assert.notInclude(encoded, "private instructions");
-      const feedback = {
-        revision,
-        driver: span.driver,
-        runId: "local-run",
-        comment: "Please add sources",
-      };
-      assert.equal(yield* send(other, feedback), 403);
-      assert.equal(yield* send(token, feedback, false), 403);
-      assert.equal(yield* send(token, feedback), 204);
-      assert.isTrue(native[1]!.url.endsWith("/feedback"));
-      const traceId = agentTraceId(revision, hashTelemetryId(feedback.runId));
-      assert.deepEqual(yield* Effect.promise(() => native[1]!.json()), {
-        feedback: [
-          {
-            id: hashTelemetryId(traceId + ":t3.run:local-run").slice(0, 16),
-            comment: feedback.comment,
-            source: "external",
-          },
-        ],
-      });
       assert.equal(
         yield* send(token, [
           {
@@ -1509,22 +1465,6 @@ it.effect("refreshes saved instructions and retains the last valid project-local
     assert.deepEqual(yield* read("4", "wrong", id), next);
     yield* TestClock.adjust("16 seconds");
     assert.deepEqual(yield* read("5", "{{input}}"), next);
-    const promoted = {
-      ...project,
-      prompts: {
-        claudeAgent: [{ id, version: "2", text: "snapshot", environment: "production" }],
-        codex: [],
-      },
-    };
-    assert.equal(
-      (yield* read("7", "promoted", project.projectId, promoted)).prompts.claudeAgent[0]?.version,
-      "7",
-    );
-    yield* TestClock.adjust("16 seconds");
-    assert.equal(
-      (yield* read("2", "rollback", project.projectId, promoted)).prompts.claudeAgent[0]?.version,
-      "2",
-    );
   }),
 );
 

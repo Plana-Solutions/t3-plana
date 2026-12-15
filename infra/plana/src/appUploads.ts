@@ -1,4 +1,3 @@
-import { isTemporaryPlanaUpload } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -31,7 +30,6 @@ const Grant = Schema.fromJsonString(
 const decode = Schema.decodeUnknownOption(Grant);
 const encode = Schema.encodeEffect(Grant);
 export function originalKey(orgId: string, path: string) {
-  if (isTemporaryPlanaUpload(path)) return;
   if (path.split("/").some((part) => !part || part.startsWith(".")) || /[\\\p{Cc}]/u.test(path))
     return;
   const key = projectFileKey(orgId, undefined, path);

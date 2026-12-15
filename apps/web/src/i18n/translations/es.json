@@ -1,5 +1,4 @@
 {
-  "3f991b282f0ee27e": "No se pueden adjuntar archivos temporales.",
   "f500bb4ab237111e": "Give feedback",
   "afc1864e2f5245a3": "Thanks for your feedback!",
   "1618f4c587684826": "Send more feedback",
@@ -9428,6 +9427,7 @@
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "5d6280780d12d0ab": "Nombre o designación del inmueble",
+  "718d6c4c66fdfd16": "Ya existe un inmueble con este nombre.",
   "99f6453e24717501": "No se pudo crear el inmueble.",
   "669732096f737c8f": "No se pudo crear el proyecto.",
   "9cdee20b768684da": "Nuevo inmueble",

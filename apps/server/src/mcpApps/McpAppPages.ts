@@ -213,8 +213,6 @@ const ListItem = Schema.Struct({
   id: Schema.Trimmed.check(Schema.isNonEmpty()),
   title: Schema.String,
   subtitle: Schema.optionalKey(Schema.String),
-  collection: Schema.optionalKey(Schema.Unknown),
-  action: Schema.optionalKey(Schema.Literal("create")),
   tool: Schema.String,
   arguments: Schema.Record(Schema.String, Schema.Unknown),
 });
@@ -251,7 +249,7 @@ function pagesFromTools(input: {
     const hidden = input.hidden.has(id);
     // Sorted, so the choice does not depend on the order Executor lists tools in.
     const projectTool = hidden ? undefined : projectTools.toSorted()[0];
-    const pageTools = new Map(pages.map((page) => [page.pageTool, page]));
+    const pageTools = new Set(pages.map((page) => page.pageTool));
     const listed = Option.getOrUndefined(decodeListItems(input.rowsByApp.get(id)))?.items ?? [];
     const rows = hidden
       ? []
@@ -260,15 +258,11 @@ function pagesFromTools(input: {
           if (row === undefined) return [];
           // An app names its own tools without the slug Executor gave it at install.
           const pageTool = `${id}.${row.tool}`;
-          const page = pageTools.get(pageTool);
-          if (!page || (row.action === "create" && !page.readOnly)) return [];
-          const collection = typeof row.collection === "string" ? row.collection.trim() : "";
+          if (!pageTools.has(pageTool)) return [];
           return [
             {
               id: row.id,
               title: row.title,
-              ...(collection ? { collection } : {}),
-              ...(row.action === "create" ? { action: row.action } : {}),
               ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
               pageTool,
               arguments: row.arguments,

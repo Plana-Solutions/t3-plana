@@ -47,7 +47,12 @@ export const authClient = createAuthClient({
 export async function getPlanaRelayToken(accountId: string): Promise<string | null> {
   const session: ReturnType<typeof authClient.useSession> | undefined =
     authClient.$store.atoms.session?.get();
-  if (!session?.data || session.data.user.id !== accountId) return null;
+  if (
+    !session?.data?.session.activeOrganizationId ||
+    session.data.session.impersonatedBy ||
+    session.data.user.id !== accountId
+  )
+    return null;
   const initial = sessionTokens.get(session.data);
   if (initial) {
     sessionTokens.delete(session.data);
@@ -78,13 +83,6 @@ export function usePlanaAuth() {
     userId: data?.user.id ?? null,
     email: data?.user.email ?? null,
     platformRole: data?.user.role ?? "user",
-    preview: Boolean(data?.session.impersonatedBy),
-    companyRole:
-      data?.session &&
-      "activeOrganizationRole" in data.session &&
-      typeof data.session.activeOrganizationRole === "string"
-        ? data.session.activeOrganizationRole
-        : null,
     orgId: data?.session.activeOrganizationId ?? null,
   };
 }

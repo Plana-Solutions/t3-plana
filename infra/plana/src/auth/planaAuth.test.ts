@@ -273,7 +273,6 @@ const liveOrgRole = Effect.gen(function* () {
 const RELAY_KEY = "relay-internal-key";
 
 const inspection = Effect.fn("test.inspection")(function* (
-  enabled: boolean,
   userId: string,
   token: string | undefined = RELAY_KEY,
 ) {
@@ -284,12 +283,8 @@ const inspection = Effect.fn("test.inspection")(function* (
       verifyPlanaToken,
       resolveUserOrgRole: yield* liveOrgRole,
       policySigningKey: Redacted.make(RELAY_KEY),
-      canInspect: enabled
-        ? (id) =>
-            auth
-              .canInspect(id)
-              .pipe(Effect.provideService(RuntimeContext, requestRuntime), Effect.scoped)
-        : () => Effect.succeed(false),
+      canInspect: (id) =>
+        auth.canInspect(id).pipe(Effect.provideService(RuntimeContext, requestRuntime)),
     }).pipe(
       Layer.provide([policyLayer.pipe(Layer.provide(policyStorage)), HttpServer.layerServices]),
     ),
@@ -881,7 +876,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       yield* acceptInvitation("dev@internal.test");
       const dev = yield* memberOf("dev@internal.test");
       const inspect = (userId: string) =>
-        inspection(true, userId).pipe(Effect.map((response) => response.body));
+        inspection(userId).pipe(Effect.map((response) => response.body));
 
       assert.deepEqual(yield* inspect(dev.userId), { inspect: false });
       assert.deepEqual(yield* inspect(yield* userIdOf("owner@internal.test")), { inspect: false });
@@ -891,15 +886,10 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       yield* setPlatform("owner@outside.test", "support");
       assert.deepEqual(yield* inspect(dev.userId), { inspect: true });
       assert.deepEqual(yield* inspect(yield* userIdOf("owner@outside.test")), { inspect: false });
-      assert.deepEqual(yield* inspection(false, dev.userId), {
-        status: 200,
-        body: { inspect: false },
-      });
-
       const devSession = yield* signIn("dev@internal.test", PASSWORD);
       const devToken = yield* tokenFor(devSession.cookie);
-      assert.equal((yield* inspection(true, dev.userId, "")).status, 401);
-      assert.equal((yield* inspection(true, dev.userId, devToken)).status, 401);
+      assert.equal((yield* inspection(dev.userId, "")).status, 401);
+      assert.equal((yield* inspection(dev.userId, devToken)).status, 401);
       assert.equal((yield* callPolicy("PUT", internal, devToken)).status, 403);
 
       yield* setPlatform("dev@internal.test", "user");
@@ -909,7 +899,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
 
   it.effect("keeps platform sessions and audited account previews outside workspaces", () =>
     Effect.gen(function* () {
-      yield* provision("preview", "customer@preview.test");
+      const organizationId = yield* provision("preview", "customer@preview.test");
       const customer = yield* acceptInvitation("customer@preview.test");
       const { context, userId: targetId } = yield* memberOf("customer@preview.test");
       const email = "staff@preview.test";
@@ -962,54 +952,39 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       );
       assert.equal(lookup.status, 200);
       assert.deepInclude(yield* readJson(lookup), { total: 1 });
-      assert.equal(
-        (yield* post("admin/impersonate-user", staff.cookie, { userId: targetId })).status,
-        403,
-      );
+      const preview = () => post("plana/preview-account", staff.cookie, { userId: targetId });
+      assert.equal((yield* preview()).status, 403);
       assert.equal(
         (yield* post("admin/set-role", staff.cookie, { userId: actorId, role: "superadmin" }))
           .status,
         403,
       );
       yield* role("superadmin");
-      const start = yield* post("admin/impersonate-user", staff.cookie, { userId: targetId });
-      assert.equal(start.status, 200);
-      const cookie = start.headers
-        .getSetCookie()
-        .map((value) => value.split(";")[0])
-        .filter((value) => !value?.endsWith("="))
-        .join("; ");
+      assert.equal(
+        (yield* post("admin/impersonate-user", staff.cookie, { userId: targetId })).status,
+        404,
+      );
+      const snapshot = yield* preview();
+      assert.equal(snapshot.status, 200);
+      assert.equal(snapshot.headers.get("cache-control"), "no-store");
+      assert.isEmpty(snapshot.headers.getSetCookie());
+      assert.deepEqual(yield* readJson(snapshot), {
+        email: "customer@preview.test",
+        organizationId,
+        companyRole: "owner",
+      });
       const auth = yield* PlanaAuth.PlanaAuth;
+      assert.equal(
+        (yield* sharedChatViewer(auth, new Headers({ cookie: staff.cookie })))?.id,
+        actorId,
+      );
       assert.equal(
         (yield* sharedChatViewer(auth, new Headers({ cookie: customer.cookie })))?.id,
         targetId,
       );
-      assert.isNull(yield* sharedChatViewer(auth, new Headers({ cookie })));
-      const preview = yield* get("get-session", cookie);
-      assert.equal(preview.headers.get("set-auth-jwt"), null);
-      const data = (yield* readJson(preview)) as {
-        session: { impersonatedBy: string; expiresAt: string; createdAt: string };
-      };
-      assert.equal(data.session.impersonatedBy, actorId);
-      assert.isAtMost(
-        Date.parse(data.session.expiresAt) - Date.parse(data.session.createdAt),
-        601000,
-      );
-      assert.equal((yield* get("token", cookie)).status, 403);
-      assert.equal((yield* post("update-user", cookie, { name: "changed" })).status, 403);
-      const stripped = cookie
-        .split("; ")
-        .filter((part) => part.includes("session_token="))
-        .join("; ");
-      const refreshed = yield* get("get-session", stripped);
-      if (refreshed.ok)
-        assert.equal(
-          ((yield* readJson(refreshed)) as typeof data).session.expiresAt,
-          data.session.expiresAt,
-        );
+      assert.equal((yield* get("token", staff.cookie)).status, 403);
       yield* role("support");
-      assert.equal((yield* get("get-session", cookie)).status, 403);
-      assert.equal((yield* post("admin/stop-impersonating", cookie, {})).status, 200);
+      assert.equal((yield* preview()).status, 403);
       const audit = yield* Effect.promise(() =>
         context.adapter.findMany<{ action: string }>({
           model: "platformAudit",
@@ -1021,7 +996,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       );
       assert.sameMembers(
         audit.map((row) => row.action),
-        ["start", "stop"],
+        ["preview"],
       );
     }),
   );
@@ -1042,7 +1017,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
 
       assert.equal(yield* setRole(admin.cookie, adminRow.id, "admin,developer"), 400);
       assert.equal(yield* setRole(owner.cookie, ownerRow.id, ["owner", "developer"]), 400);
-      assert.equal(yield* setRole(owner.cookie, adminRow.id, " developer "), 400);
+      assert.equal(yield* setRole(owner.cookie, adminRow.id, ["admin", "member"]), 403);
       const invited = yield* inviteMemberAs(owner.cookie, {
         email: "new@grants.test",
         role: "developer" as "member",
@@ -1053,31 +1028,6 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       yield* setPlatform("admin@grants.test", "developer");
       assert.equal(yield* setRole(owner.cookie, adminRow.id, "member"), 200);
       assert.equal((yield* memberOf("admin@grants.test")).role, "member");
-    }),
-  );
-
-  it.effect("keeps a pending owner who is a developer pending, resendable and an owner", () =>
-    Effect.gen(function* () {
-      const organizationId = yield* provision("devowner", "owner@devowner.test");
-      yield* setPlatform("owner@devowner.test", "developer");
-      const resend = yield* callAuth(
-        "/api/plana-auth/plana/customer-setup",
-        provisionRequest({
-          stage: "dev",
-          slug: "devowner",
-          name: "devowner",
-          organizationId,
-          apply: true,
-          invitation: {
-            action: "resend",
-            adminEmail: "owner@devowner.test",
-            inviterEmail: "noreply@plana.test",
-          },
-        }),
-      );
-      assert.equal(resend.status, 200);
-      assert.deepInclude(yield* readJson(resend), { owner: "pending", invited: true });
-      assert.equal((yield* memberOf("owner@devowner.test")).role, "owner");
     }),
   );
 

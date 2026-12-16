@@ -1,5 +1,14 @@
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+import { primaryRole } from "@t3tools/shared/planaRoles";
 import type { BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import {
+  APIError,
+  createAuthEndpoint,
+  createAuthMiddleware,
+  getSessionFromCtx,
+  sessionMiddleware,
+} from "better-auth/api";
 import { admin, createAccessControl } from "better-auth/plugins";
 import { defaultStatements } from "better-auth/plugins/admin/access";
 
@@ -11,14 +20,13 @@ const roles = {
   user: access.newRole({}),
   developer: access.newRole({ orchestration: ["inspect"] }),
   support: access.newRole({ user: ["list"] }),
-  superadmin: access.newRole({ user: ["list", "impersonate"], orchestration: ["inspect"] }),
+  superadmin: access.newRole({ user: ["list"], orchestration: ["inspect"] }),
 };
 
 export const platformAdmin = admin({
   ac: access,
   roles,
   adminRoles: ["superadmin", "developer", "support"],
-  impersonationSessionDuration: 600,
 });
 
 export const platformGuard = {
@@ -33,20 +41,50 @@ export const platformGuard = {
       },
     },
   },
-  hooks: {
-    after: [
+  endpoints: {
+    previewAccount: createAuthEndpoint(
+      "/plana/preview-account",
       {
-        matcher: (ctx) => ctx.path === "/get-session",
-        handler: createAuthMiddleware(async (ctx) => {
-          const session = ctx.context.session?.session;
-          if (typeof session?.impersonatedBy === "string") {
-            const actor = await ctx.context.internalAdapter.findUserById(session.impersonatedBy);
-            if (!actor || !("role" in actor) || actor.role !== "superadmin" || !actor.emailVerified)
-              throw new APIError("FORBIDDEN");
-          }
-        }),
+        method: "POST",
+        body: Schema.toStandardSchemaV1(Schema.Struct({ userId: Schema.NonEmptyString })),
+        use: [sessionMiddleware],
       },
-    ],
+      async (ctx) => {
+        const { user, session } = ctx.context.session;
+        if (
+          !user.emailVerified ||
+          !("role" in user) ||
+          user.role !== "superadmin" ||
+          ("impersonatedBy" in session && session.impersonatedBy)
+        )
+          throw new APIError("FORBIDDEN");
+        const target = await ctx.context.internalAdapter.findUserById(ctx.body.userId);
+        if (!target || ("role" in target && target.role != null && target.role !== "user"))
+          throw new APIError("NOT_FOUND");
+        const member = await ctx.context.adapter.findOne<{ organizationId: string; role: string }>({
+          model: "member",
+          where: [{ field: "userId", value: target.id }],
+        });
+        if (!member) throw new APIError("NOT_FOUND");
+        await ctx.context.adapter.create({
+          model: "platformAudit",
+          data: {
+            actorId: user.id,
+            targetId: target.id,
+            action: "preview",
+            createdAt: DateTime.toDate(DateTime.nowUnsafe()),
+          },
+        });
+        ctx.setHeader("Cache-Control", "no-store");
+        return ctx.json({
+          email: target.email,
+          organizationId: member.organizationId,
+          companyRole: primaryRole(member.role),
+        });
+      },
+    ),
+  },
+  hooks: {
     before: [
       {
         matcher: (ctx) => ctx.path !== "/get-session" && !!ctx.headers?.has("cookie"),
@@ -55,7 +93,7 @@ export const platformGuard = {
           if (!current) return;
           const actor = current.session.impersonatedBy;
           if (typeof actor === "string") {
-            if (ctx.path === "/admin/stop-impersonating" || ctx.path === "/sign-out") return;
+            if (ctx.path === "/sign-out") return;
             throw new APIError("FORBIDDEN");
           }
           if (
@@ -70,9 +108,6 @@ export const platformGuard = {
             throw new APIError("FORBIDDEN");
           if (ctx.path?.startsWith("/admin/") && !current.user.emailVerified)
             throw new APIError("FORBIDDEN");
-          if (ctx.path === "/admin/impersonate-user") {
-            if (current.user.role !== "superadmin") throw new APIError("FORBIDDEN");
-          }
         }),
       },
     ],

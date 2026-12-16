@@ -6,7 +6,7 @@ const auth = vi.hoisted(() => ({
   location: { pathname: "/", href: "/" },
   role: "support",
   orgId: null as string | null,
-  preview: false,
+  preview: vi.fn(),
   listUsers: vi.fn(),
 }));
 vi.mock("./planaAuthConfig", () => ({ isPlanaAuthConfigured: () => true }));
@@ -14,13 +14,11 @@ vi.mock("./planaAuthClient", () => ({
   usePlanaAuth: () => ({
     isLoaded: true,
     isSignedIn: true,
-    email: auth.preview ? "anna@example.com" : "staff@example.com",
-    companyRole: auth.preview ? "owner" : null,
+    email: "staff@example.com",
     orgId: auth.orgId,
     platformRole: auth.role,
-    preview: auth.preview,
   }),
-  authClient: { admin: { listUsers: auth.listUsers } },
+  authClient: { $fetch: auth.preview, admin: { listUsers: auth.listUsers } },
   signOutOfPlana: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -33,7 +31,15 @@ it("keeps the workspace unmounted during staff lookup and account preview", asyn
   const Workspace = workspace;
   auth.listUsers.mockResolvedValue({
     data: {
-      users: [{ name: "Anna", email: "anna@example.com", emailVerified: true, role: "user" }],
+      users: [
+        {
+          id: "customer",
+          name: "Anna",
+          email: "anna@example.com",
+          emailVerified: true,
+          role: "user",
+        },
+      ],
     },
   });
   await using screen = await render(
@@ -59,19 +65,35 @@ it("keeps the workspace unmounted during staff lookup and account preview", asyn
     </PlanaSignInGate>,
   );
   await expect.element(screen.getByRole("textbox")).toBeVisible();
-  auth.location.href = "/guest?share=public";
-  auth.preview = true;
-  auth.orgId = "customer";
+  auth.location = { pathname: "/", href: "/" };
+  auth.role = "superadmin";
+  auth.preview.mockResolvedValue({
+    data: { email: "anna@example.com", organizationId: "company-id", companyRole: "owner" },
+  });
+  await screen.rerender(
+    <PlanaSignInGate>
+      <Workspace />
+    </PlanaSignInGate>,
+  );
+  await screen.getByRole("textbox").fill("anna@example.com");
+  await screen.getByRole("button", { name: "Search" }).click();
+  await screen.getByRole("button", { name: "Preview account for 10 minutes" }).click();
+  await expect.element(screen.getByText("company-id")).toBeVisible();
+  expect(auth.preview).toHaveBeenCalledWith("/plana/preview-account", {
+    method: "POST",
+    body: { userId: "customer" },
+  });
+  await screen.getByRole("button", { name: "End preview" }).click();
+  await expect.element(screen.getByText("staff@example.com")).toBeVisible();
   auth.role = "user";
   await screen.rerender(
     <PlanaSignInGate>
       <Workspace />
     </PlanaSignInGate>,
   );
-  await expect.element(screen.getByRole("button", { name: "End preview" })).toBeVisible();
+  await expect.element(screen.getByText(/Ask your administrator/)).toBeVisible();
   expect(workspace).not.toHaveBeenCalled();
-  auth.location = { pathname: "/", href: "/" };
-  auth.preview = false;
+  auth.orgId = "customer";
   await screen.rerender(
     <PlanaSignInGate>
       <Workspace />

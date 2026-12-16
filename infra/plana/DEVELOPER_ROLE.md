@@ -18,10 +18,10 @@ Staff without a company land on the administration screen. Staff with a company 
 open it at `/?platform`. Plana Operations in Executor still controls onboarding and
 has separate access requirements.
 
-A preview uses Better Auth impersonation for up to ten minutes. It shows account and
-membership details. Policy blocks workspace credentials, chats, files and account
-changes. The `platformAudit` table records actor and target IDs on creation and removal.
-Expiration may precede removal. Use **End preview** to return to the original session.
+A preview reads a customer’s email, company ID and membership role under the staff
+member’s own session. Policy records the actor, target and time in `platformAudit` before
+returning the snapshot. It issues no customer session or workspace credentials. The
+dashboard clears the snapshot after ten minutes or when you select **End preview**.
 
 ## Assign or revoke access
 

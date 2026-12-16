@@ -63,7 +63,11 @@ export function startManagedRelayAuthentication() {
       session.subscribe(({ data, isPending, error }: ReturnType<typeof authClient.useSession>) => {
         // An unreachable auth API must leave saved environments available offline.
         if (isPending || error) return;
-        listener({ client: { id: "plana" }, user: data?.user ?? null });
+        listener({
+          client: { id: "plana" },
+          user:
+            data?.session.activeOrganizationId && !data.session.impersonatedBy ? data.user : null,
+        });
       }),
   });
 }

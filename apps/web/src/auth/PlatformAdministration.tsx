@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -9,15 +9,11 @@ import { authClient, signOutOfPlana } from "./planaAuthClient";
 export function PlatformAdministration({
   role,
   email,
-  preview,
   orgId,
-  companyRole,
 }: {
   readonly role: string;
   readonly email: string | null;
-  readonly preview: boolean;
   readonly orgId: string | null;
-  readonly companyRole: string | null;
 }) {
   const gt = useGT();
   const [busy, setBusy] = useState(false);
@@ -54,17 +50,34 @@ export function PlatformAdministration({
     if (user) setAccount(user);
     else setError(gt`Account not found.`);
   };
-  const changePreview = async (userId?: string) => {
-    const result = userId
-      ? await authClient.admin.impersonateUser({ userId })
-      : await authClient.admin.stopImpersonating();
+  const [preview, setPreview] = useState<{
+    email: string;
+    organizationId: string;
+    companyRole: string | null;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clear the account snapshot on timeout or when leaving the page.
+  useEffect(() => {
+    if (!preview) return;
+    const close = () => setPreview(null);
+    const timer = window.setTimeout(close, 600000);
+    window.addEventListener("pagehide", close);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pagehide", close);
+    };
+  }, [preview]);
+  const openPreview = async (userId: string) => {
+    const result = await authClient.$fetch<NonNullable<typeof preview>>("/plana/preview-account", {
+      method: "POST",
+      body: { userId },
+    });
     if (result.error) throw result.error;
-    window.location.assign("/?platform");
+    setPreview(result.data);
   };
   return (
     <StandalonePage>
       <StandalonePageHeader
-        context={preview ? companyRole : role}
+        context={preview ? preview.companyRole : role === "user" ? null : role}
         title={
           preview
             ? gt`Read-only account preview`
@@ -72,25 +85,32 @@ export function PlatformAdministration({
               ? gt`No organization`
               : gt`Platform administration`
         }
-        description={email}
+        description={preview?.email ?? email}
       />
       <div className="mt-6 space-y-4">
         {preview ? (
           <>
-            <p className="break-all text-sm">{orgId}</p>
+            <p className="break-all text-sm">{preview.organizationId}</p>
             <p>
               <T>
                 This preview is logged and expires after 10 minutes. Chats and files are
                 unavailable.
               </T>
             </p>
-            <Button disabled={busy} onClick={() => void run(() => changePreview())}>
+            <Button disabled={busy} onClick={() => setPreview(null)}>
               <T>End preview</T>
             </Button>
           </>
         ) : (
           <>
-            {role !== "user" && (
+            {role === "user" ? (
+              <p className="text-sm">
+                <T>
+                  Your account is not a member of an organization yet. Ask your administrator for an
+                  invite, or sign in with another account.
+                </T>
+              </p>
+            ) : (
               <p className="text-sm">
                 <T>Use Plana Operations in Executor to set up companies and invite owners.</T>
               </p>
@@ -131,7 +151,7 @@ export function PlatformAdministration({
                     {role === "superadmin" && (account.role ?? "user") === "user" && (
                       <Button
                         disabled={busy}
-                        onClick={() => void run(() => changePreview(account.id))}
+                        onClick={() => void run(() => openPreview(account.id))}
                       >
                         <T>Preview account for 10 minutes</T>
                       </Button>

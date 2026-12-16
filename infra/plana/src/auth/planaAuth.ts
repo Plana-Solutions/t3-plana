@@ -3,7 +3,6 @@ import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
 import { platformAdmin, platformGuard } from "./platform.ts";
-import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -124,6 +123,8 @@ export const make = (settings: PlanaAuthSettings) => {
     },
     rateLimit: { enabled: true, storage: "database" },
     disabledPaths: [
+      "/admin/impersonate-user",
+      "/admin/stop-impersonating",
       "/organization/invite-member",
       "/organization/accept-invitation",
       "/organization/leave",
@@ -144,45 +145,12 @@ export const make = (settings: PlanaAuthSettings) => {
         },
       },
       session: {
-        update: {
-          before: async (_, ctx) => {
-            // Better Auth can extend a short session if the dont_remember cookie is lost.
-            if (ctx?.context.session?.session.impersonatedBy) return false;
-          },
-        },
-        delete: {
-          after: async (session, ctx) => {
-            if (ctx && typeof session.impersonatedBy === "string") {
-              await ctx.context.adapter.create({
-                model: "platformAudit",
-                data: {
-                  actorId: session.impersonatedBy,
-                  targetId: session.userId,
-                  action: "stop",
-                  createdAt: DateTime.toDate(DateTime.nowUnsafe()),
-                },
-              });
-            }
-          },
-        },
         create: {
           before: async (session, ctx) => {
             const membership = await ctx?.context.adapter.findOne<{
               organizationId: string;
               role: string;
             }>({ model: "member", where: [{ field: "userId", value: session.userId }] });
-            if (ctx && typeof session.impersonatedBy === "string") {
-              if (!membership) throw new APIError("FORBIDDEN");
-              await ctx.context.adapter.create({
-                model: "platformAudit",
-                data: {
-                  actorId: session.impersonatedBy,
-                  targetId: session.userId,
-                  action: "start",
-                  createdAt: DateTime.toDate(DateTime.nowUnsafe()),
-                },
-              });
-            }
             return {
               data: {
                 ...session,

@@ -18,20 +18,18 @@ function ConfiguredSignInGate({ children }: { readonly children: ReactNode }) {
   const { pathname, href } = useLocation({
     select: (location) => ({ pathname: location.pathname, href: location.href }),
   });
-  const { isLoaded, isSignedIn, platformRole, preview, orgId, email, companyRole } = usePlanaAuth();
+  const { isLoaded, isSignedIn, platformRole, orgId, email, userId } = usePlanaAuth();
   const query = new URL(href, window.location.origin).searchParams;
   const publicGuest =
     pathname === GUEST_PAGE_PATH && !isOrganizationShare(query.get("share") ?? "");
-  if (!preview && (publicGuest || isAuthPagePath(pathname))) return children;
+  if (publicGuest || isAuthPagePath(pathname)) return children;
   const staffPage = platformRole !== "user" && query.has("platform");
-  if (isSignedIn && (preview || !orgId || staffPage)) {
+  if (isSignedIn && (!orgId || staffPage)) {
     return (
       <PlatformAdministration
-        key={email}
+        key={`${userId}-${platformRole}`}
         role={platformRole}
         email={email}
-        preview={preview}
-        companyRole={companyRole}
         orgId={orgId}
       />
     );

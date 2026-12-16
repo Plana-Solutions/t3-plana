@@ -115,8 +115,11 @@ export const inviteMember = async (
     model: "member",
     where: [{ field: "userId", value: user.id }],
   });
-  // A person belongs to one organization.
-  if (memberships.some((member) => member.organizationId !== organization.id)) {
+  // A company invitation must never enroll platform staff or move someone between companies.
+  if (
+    ("role" in user && user.role != null && user.role !== "user") ||
+    memberships.some((member) => member.organizationId !== organization.id)
+  ) {
     throw new InviteError({ reason: "in_other_organization" });
   }
   const current = memberships[0];

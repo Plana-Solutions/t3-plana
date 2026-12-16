@@ -1,6 +1,6 @@
 # Plana: sign-in and the organization admin
 
-Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana`). Sign-up is off: people exist only because an organization admin invited them. Desktop, mobile and the manual `t3 connect` CLI login still use upstream's [Clerk setup](./02_connect-setup.md#clerk-setup); Plana doesn't configure it.
+Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana`). Public sign-up is off. Company users join by invitation. [Platform staff](../../infra/plana/DEVELOPER_ROLE.md) can have accounts without a company. Desktop, mobile and the manual `t3 connect` CLI login still use upstream's [Clerk setup](./02_connect-setup.md#clerk-setup); Plana doesn't configure it.
 
 ## Terms
 

@@ -899,7 +899,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
   it.effect("keeps platform sessions and audited account previews outside workspaces", () =>
     Effect.gen(function* () {
       const organizationId = yield* provision("preview", "customer@preview.test");
-      yield* acceptInvitation("customer@preview.test");
+      const customer = yield* acceptInvitation("customer@preview.test");
       const { context, userId: targetId } = yield* memberOf("customer@preview.test");
       const email = "staff@preview.test";
       const { id: actorId } = yield* Effect.promise(() =>
@@ -940,6 +940,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       const post = (path: string, cookie: string, body: unknown) =>
         callAuth("/api/plana-auth/" + path, postJson(body, newClient(), cookie));
       yield* role("support");
+      assert.equal((yield* inviteMemberAs(customer.cookie, { email, role: "member" })).status, 409);
       const staff = yield* signIn("staff@preview.test", PASSWORD);
       assert.equal(staff.status, 200);
       assert.equal((yield* get("get-session", staff.cookie)).headers.get("set-auth-jwt"), null);

@@ -2,7 +2,6 @@ import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
-  createEnvironmentRpcCommand,
   environmentSessionGenerationAtom,
   runAtomCommand,
   type AtomCommandResult,
@@ -13,7 +12,6 @@ import {
   ScopedThreadRef,
   ThreadIssueKey,
   threadIssueKeysEqual,
-  WS_METHODS,
   type EnvironmentId,
   type InitialThreadIssue,
   type McpAppCallToolInput,
@@ -31,6 +29,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
 import { pageAppId } from "@t3tools/shared/mcpApp";
+import { mcpAppEnvironment } from "../state/mcpApps";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import {
@@ -361,11 +360,6 @@ const pagesConnection = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`plana:pages-connection:${environmentId}`)),
 );
 
-const callTool = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "environment-command:plana:app-tool",
-  tag: WS_METHODS.mcpAppsCallTool,
-});
-
 type PageRequest = {
   readonly environmentId: EnvironmentId;
   readonly input: Extract<McpAppCallToolInput, { pageTool: string; name: string }>;
@@ -375,7 +369,10 @@ async function invoke(
   registry: AtomRegistry.AtomRegistry,
   request: { environmentId: EnvironmentId; input: McpAppCallToolInput },
 ) {
-  const result = await runAtomCommand(registry, callTool, request, { reportFailure: false });
+  const result = await runAtomCommand(registry, mcpAppEnvironment.callTool, request, {
+    reportFailure: false,
+    label: "environment-command:plana:app-tool",
+  });
   return result._tag === "Success" && !result.value.isError ? result.value : null;
 }
 

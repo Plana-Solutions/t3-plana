@@ -9,23 +9,10 @@ import * as Schema from "effect/Schema";
 import { sign } from "@distilled.cloud/aws4signer";
 import { R2 } from "@alchemy.run/cloudflare";
 import { companyFileId, projectFilesPrefix, projectOutputsPrefix } from "../projectFiles.ts";
-import { projectId, type Runtime } from "./model.ts";
+import { ParentSecret, projectId, type Runtime } from "./model.ts";
 
 const parentResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    secret: Schema.Struct({
-      secretValue: Schema.fromJsonString(
-        Schema.Struct({
-          orgId: Schema.String,
-          bucketName: Schema.String,
-          accessKeyId: Schema.String,
-          endpoint: Schema.String,
-          secretAccessKey: Schema.NonEmptyString,
-          region: Schema.Literal("auto"),
-        }),
-      ),
-    }),
-  }),
+  Schema.Struct({ secret: Schema.Struct({ secretValue: ParentSecret }) }),
 );
 
 // The Worker identity can only read /plana-parents in its own stage.

@@ -7,6 +7,7 @@ export function attachMcpAppDocumentLink(
   proof: string,
   deliver: (data: unknown) => void,
   onStop: (reason: "missing" | "navigated") => void,
+  documentCss?: string,
 ) {
   let port: MessagePort | undefined;
   let disposed = false;
@@ -48,6 +49,7 @@ export function attachMcpAppDocumentLink(
       }
       clearTimeout(handshakeTimeout);
       port = candidate;
+      if (documentCss) port.postMessage({ documentCss });
       port.onmessage = (reply: MessageEvent) => {
         if (disposed) return;
         if (reply.data?.clicked === true) {

@@ -287,6 +287,13 @@ port.onmessage=function(event){
   checkDocument(check);
   if(!confirmed){stop();return;}
   if("alive" in data)post({alive:data.alive});
+  else if(typeof data.documentCss==="string"){
+    var style=document.createElement("style");
+    style.textContent=data.documentCss;
+    var install=function(){if(live)document.head.appendChild(style);};
+    if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",install,{once:true});
+    else install();
+  }
   else window.dispatchEvent(new MessageEvent("message",{data:data.message,origin:data.origin,source:host}));
 };
 host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);

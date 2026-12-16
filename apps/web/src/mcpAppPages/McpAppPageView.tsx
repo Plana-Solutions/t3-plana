@@ -92,6 +92,7 @@ import {
 import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 import { MCP_APP_HOST_CONTROLS_CSS } from "./hostControls";
+import { PLANA_PAGE_CSS } from "~/plana/mcpPageStyles";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 
 const NO_ARGUMENTS = {};
@@ -475,6 +476,11 @@ function PooledPage({
         active={active}
         handlers={handlers}
         hostControlsCss={MCP_APP_HOST_CONTROLS_CSS}
+        documentCss={
+          entry.document.server === "executor" && appId === propertyAppId
+            ? PLANA_PAGE_CSS
+            : undefined
+        }
       />
       {!active || !messageRequest ? null : (
         <PageMessageDialog

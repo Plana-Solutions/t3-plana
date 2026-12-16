@@ -195,6 +195,7 @@ export function McpAppFrameView(props: {
   readonly active: boolean;
   readonly handlers: McpAppFrameHandlers;
   readonly hostControlsCss?: string;
+  readonly documentCss?: string | undefined;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -420,6 +421,7 @@ export function McpAppFrameView(props: {
         else setNavigatedAway(true);
         setDisplayMode("inline");
       },
+      readLive().props.documentCss,
     );
     const host = makeMcpAppHost({
       app,

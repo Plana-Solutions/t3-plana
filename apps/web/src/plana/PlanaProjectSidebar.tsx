@@ -123,7 +123,12 @@ import {
   planaCatalog,
   planaSidebarView,
 } from "./projectSidebarState";
-import { readCachedSidebarTool, writeCachedSidebarTool } from "./sidebarCache";
+import {
+  readCachedSidebarTool,
+  sidebarCacheKey,
+  useCacheSidebarCatalog,
+  useCacheSidebarValue,
+} from "./sidebarCache";
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
 const LOOSE_CHAT_LIMIT = 20;
@@ -149,6 +154,7 @@ interface PendingCatalog {
 
 export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   const catalog = useAtomValue(planaCatalog);
+  useCacheSidebarCatalog(catalog?.environmentId, catalog?.app ? catalog.livePages : undefined);
   const deskProjects = useAtomValue(planaDeskProjects);
   if (!catalog?.app) return catalog;
   const { environmentId, pages, hidden, shown, app } = catalog;
@@ -511,11 +517,9 @@ function useAppItems<A>(
   const result = useAtomValue(appTool(target.environmentId, target.app.showCaseTool, name, args));
   const livePage = AsyncResult.getOrElse(result, () => null);
   const loading = AsyncResult.isInitial(result) || (result._tag !== "Success" && result.waiting);
-  if (livePage !== null) {
-    writeCachedSidebarTool(target.environmentId, name, args, livePage);
-  }
-  const page =
-    livePage ?? (loading ? readCachedSidebarTool(target.environmentId, name, args) : null);
+  const cacheKey = sidebarCacheKey(target.environmentId, name, args);
+  useCacheSidebarValue(cacheKey, livePage);
+  const page = livePage ?? (loading ? readCachedSidebarTool(cacheKey) : null);
   const more = page && typeof page === "object" && "nextCursor" in page && page.nextCursor;
   return {
     page,
@@ -1525,6 +1529,7 @@ function ProjectSidebar(props: {
   const selected = useAtomValue(
     selectedProject({ environmentId: target.environmentId, app: target.app }),
   );
+  useCacheSidebarValue(selected?.cacheKey, selected?.liveCase);
   return selected ? (
     <ProjectView
       key={JSON.stringify([target.environmentId, target.app.id, selected.desk, selected.caseKey])}

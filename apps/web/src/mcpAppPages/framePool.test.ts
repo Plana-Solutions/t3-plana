@@ -291,6 +291,10 @@ it("counts visits to cached records once per navigation, independently of refres
   expect(visit(page, { ...call, result: { content: [], isError: true } })).toBeUndefined();
   expect(visit(page, call)).toEqual({ _tag: "case", ...project });
   expect(visit({ ...page }, { ...call })).toBeUndefined();
+  expect(visit(page)).toBeUndefined();
+  expect(visit(page, call)).toBeUndefined();
+  visit(undefined);
+  expect(visit(page, call)).toEqual({ _tag: "case", ...project });
   expect(visit({ ...page, pageTool: "other.show_files" }, call)).toEqual({ _tag: "files" });
   expect(visit(page, call)).toEqual({ _tag: "case", ...project });
   expect(visit(page, { ...call })).toBeUndefined();

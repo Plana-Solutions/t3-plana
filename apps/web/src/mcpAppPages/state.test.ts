@@ -99,7 +99,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
       }),
   );
   it.effect(
-    "prefetches multiple distinct pages without blocking each other and reuses each on open",
+    "bounds concurrent hover reads, reuses both previews on open and frees slots after completion",
     () =>
       Effect.gen(function* () {
         const runtime = Atom.runtime(
@@ -144,11 +144,10 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
             pageTool: "property.show_case",
             arguments: { desk: "general", key: "1" },
           });
-          // Repeat hover on the same target is deduplicated.
+          // Both hover requests are still in flight.
           atoms.prefetchPage(registry, {
             environmentId: ENV_ID,
-            pageTool: "property.show_case",
-            arguments: { desk: "general", key: "1" },
+            pageTool: "property.show_files",
           });
           expect(executeOpenPage).toHaveBeenCalledTimes(2);
           expect(registry.get(atoms.framePool)).toHaveLength(0);
@@ -176,6 +175,19 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
             }),
           );
           expect(executeOpenPage).toHaveBeenCalledTimes(2);
+          atoms.prefetchPage(registry, { environmentId: ENV_ID, pageTool: "property.show_files" });
+          expect(executeOpenPage).toHaveBeenCalledTimes(3);
+          yield* AtomRegistry.getResult(
+            registry,
+            atoms.openedPage({
+              environmentId: ENV_ID,
+              connection: CONNECTION,
+              pageTool: "property.show_files",
+              rowId: null,
+              arguments: {},
+              refreshGeneration: 0,
+            }),
+          );
         } finally {
           registry.dispose();
         }

@@ -41,6 +41,7 @@ export type McpAppPageOpenOutcome =
 
 const PREFETCH_TTL_MS = 10_000;
 const PREFETCH_MAX_ENTRIES = 8;
+const PREFETCH_MAX_RUNNING = 2;
 
 function descriptorKey(descriptor: McpAppPageOpenDescriptor): string {
   return JSON.stringify([
@@ -126,6 +127,7 @@ export function createMcpAppPagesAtoms<R, E>(
     options.executeOpenPage ??
     ((registry, input) => runAtomCommand(registry, openPage, input, { reportFailure: false }));
   // Speculative reads must never replace a visible frame or claim ownership of an open.
+  const running = new Set<string>();
   const previews = new Map<
     string,
     {
@@ -148,16 +150,23 @@ export function createMcpAppPagesAtoms<R, E>(
     registry: AtomRegistry.AtomRegistry,
     descriptor: McpAppPageOpenDescriptor,
   ) => {
+    const key = descriptorKey(descriptor);
+    if (running.size >= PREFETCH_MAX_RUNNING || running.has(key)) return;
+    if (
+      descriptor.refreshGeneration > 0 &&
+      !registry.get(framePool).some((entry) => poolKey(entry) === poolKey(descriptor))
+    )
+      return;
     const now = performance.now();
     for (const [k, entry] of previews) {
       if (entry.expires <= now) previews.delete(k);
     }
-    const key = descriptorKey(descriptor);
     if (previews.has(key)) return;
     if (previews.size >= PREFETCH_MAX_ENTRIES) {
       const oldest = previews.keys().next().value;
       if (oldest !== undefined) previews.delete(oldest);
     }
+    running.add(key);
     previews.set(key, {
       descriptor,
       expires: now + PREFETCH_TTL_MS,
@@ -168,7 +177,9 @@ export function createMcpAppPagesAtoms<R, E>(
           arguments: descriptor.arguments,
           reuseCatalog: true,
         },
-      }).catch(() => null),
+      })
+        .catch(() => null)
+        .finally(() => running.delete(key)),
     });
   };
   const refreshGeneration = Atom.family((key: string) =>

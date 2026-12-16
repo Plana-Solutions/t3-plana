@@ -31,7 +31,7 @@ import {
   planaCatalog,
   planaSidebarView,
 } from "./projectSidebarState";
-import { readCachedSidebarTool, writeCachedSidebarTool } from "./sidebarCache";
+import { readCachedSidebarTool, sidebarCacheKey } from "./sidebarCache";
 
 export const deskProjectsFor = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -83,10 +83,9 @@ export const selectedProject = Atom.family(
       const current = get(activeCaseResult(environmentId, app.id, desk, key));
       const matches = (item: ProjectCase) => item.desk === desk && item.key === key;
       const displayed = decodeProjectCase(current?.case).find(matches);
-      if (displayed) {
-        writeCachedSidebarTool(environmentId, `${app.id}.cases.get`, { desk, key }, current?.case);
-      }
-      if (displayed?.states || displayed?.deletedAt) return { ...view, project: displayed };
+      const cacheKey = sidebarCacheKey(environmentId, `${app.id}.cases.get`, { desk, key });
+      if (displayed?.states || displayed?.deletedAt)
+        return { ...view, project: displayed, cacheKey, liveCase: current?.case };
       // Reuse the already-loaded open project list so sidebar sections and linked properties
       // render on frame #1 before show_case / cases.get finishes.
       const listedOpen = AsyncResult.getOrElse(
@@ -99,24 +98,21 @@ export const selectedProject = Atom.family(
         () => null,
       );
       const listed = decodeProjectCases(listedOpen).find(matches);
-      const result = AsyncResult.getOrElse(
-        get(appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key })),
-        () => null,
+      const result = get(
+        appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key }),
       );
-      if (result !== null) {
-        writeCachedSidebarTool(environmentId, `${app.id}.cases.get`, { desk, key }, result);
-      }
-      const fetched = decodeProjectCase(result).find(matches);
-      const cached =
-        displayed || fetched
-          ? undefined
-          : decodeProjectCase(
-              readCachedSidebarTool(environmentId, `${app.id}.cases.get`, { desk, key }),
-            ).find(matches);
-      const base = displayed ?? fetched ?? cached ?? listed;
+      const liveCase = AsyncResult.getOrElse(result, () => null);
+      const fetched = decodeProjectCase(liveCase).find(matches);
+      const loading = AsyncResult.isInitial(result) || result.waiting;
+      const base =
+        displayed ??
+        fetched ??
+        (loading
+          ? (listed ?? decodeProjectCase(readCachedSidebarTool(cacheKey)).find(matches))
+          : undefined);
       const project =
         base && fetched?.states && !base.states ? { ...base, states: fetched.states } : base;
-      return { ...view, project };
+      return { ...view, project, cacheKey, liveCase: fetched ? liveCase : current?.case };
     }),
 );
 

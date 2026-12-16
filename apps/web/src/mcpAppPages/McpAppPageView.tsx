@@ -692,7 +692,10 @@ export function McpAppPageView({
       : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- report a successful route visit to the server even when the frame was already pooled
   useEffect(() => {
-    const input = visit({ environmentId, pageTool, rowId, args }, visibleCall);
+    const input = visit(
+      background ? undefined : { environmentId, pageTool, rowId, args },
+      visibleCall,
+    );
     if (!input) return;
     void runAtomCommand(
       appAtomRegistry,
@@ -700,7 +703,7 @@ export function McpAppPageView({
       { environmentId, input },
       { reportFailure: false },
     );
-  }, [visit, environmentId, pageTool, rowId, args, visibleCall]);
+  }, [visit, background, environmentId, pageTool, rowId, args, visibleCall]);
 
   const status = shown ? null : failureMessage !== null ? (
     <>
@@ -772,7 +775,8 @@ export function McpAppPageView({
           <h1 className="min-w-0 flex-1 truncate font-semibold text-foreground text-sm">
             {heading}
           </h1>
-          {hosted &&
+          {!background &&
+          hosted &&
           canOperate &&
           shown &&
           found &&

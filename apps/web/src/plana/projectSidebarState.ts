@@ -41,11 +41,7 @@ import {
   type PlanaSidebarView,
   type ProjectFileTarget,
 } from "./projectSidebar.logic";
-import {
-  clearCachedSidebar,
-  readCachedSidebarCatalog,
-  writeCachedSidebarCatalog,
-} from "./sidebarCache";
+import { clearCachedSidebar, readCachedSidebarCatalog } from "./sidebarCache";
 import { STARTING_LOOK } from "./startingLook";
 
 const PendingCaseLink = Schema.Struct({
@@ -328,13 +324,13 @@ export const planaCatalog = Atom.make((get) => {
     };
   }
   const pages = result.value;
-  if (hosted) writeCachedSidebarCatalog(environmentId, pages);
+  const livePages = hosted ? pages : undefined;
   const hidden = settings?.mcpAppPages.hidden ?? [];
   const visible = pages.apps.filter((app) => !hidden.includes(app.id));
   const app = findPropertyApp(visible);
   if (!app) return hosted ? { environmentId, app: null, loading: false, catalogOnly: false } : null;
   const rowApps = pages.rowApps?.filter((id) => !hidden.includes(id));
-  if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app };
+  if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app, livePages };
   const detail = AsyncResult.getOrElse(
     get(mcpAppPages.pages({ environmentId, input: { rowApps } })),
     () => null,
@@ -347,7 +343,7 @@ export const planaCatalog = Atom.make((get) => {
             : entry,
         )
       : visible;
-  return { environmentId, pages, hidden, shown, app };
+  return { environmentId, pages, hidden, shown, app, livePages };
 }).pipe(Atom.withLabel("plana:catalog"));
 
 export const planaChatEnvironment = Atom.map(

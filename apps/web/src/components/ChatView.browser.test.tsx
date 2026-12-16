@@ -1,6 +1,18 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import { draftFanoutSelectionsAtom } from "./chat/chatViewSend";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import {
+  EXECUTOR_TRACKER,
+  ProviderInstanceId,
+  ORCHESTRATION_V2_WS_METHODS,
+  RunId,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -138,6 +150,66 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it.each([1, 2])("includes the draft project in every launch with %i model(s)", async (count) => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make(`linked-draft-${count}`);
+  const threadId = ThreadId.make(`linked-thread-${count}`);
+  const initialIssue = {
+    tracker: EXECUTOR_TRACKER,
+    host: "executor",
+    scope: "property-base/general",
+    key: "4",
+    url: "https://app.example/4",
+    displayKey: "#4",
+    title: "Solceller",
+  };
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId,
+      branch: "main",
+      initialIssue,
+    });
+  using _layout = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+    Effect.succeed({ commands: [] }),
+  );
+  using launch = holdRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(new LaunchRefused()),
+  );
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  if (count === 2) {
+    const selections = draftFanoutSelectionsAtom(
+      scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, threadId)),
+    );
+    await act(() =>
+      appAtomRegistry.set(
+        selections,
+        ["gpt-5.4", "gpt-5.5"].map((model) => ({
+          instanceId: ProviderInstanceId.make("codex"),
+          model,
+        })),
+      ),
+    );
+  }
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("Check the project");
+  await userEvent.keyboard("{Enter}");
+  try {
+    await vi.waitFor(() => expect(launch.calls).toHaveLength(count));
+    for (const request of launch.calls) expect(request).toMatchObject({ initialIssue });
+  } finally {
+    launch.release();
+  }
 });
 
 it.each(["image only", "text with an image"] as const)(

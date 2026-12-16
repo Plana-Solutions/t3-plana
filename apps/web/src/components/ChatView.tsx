@@ -991,7 +991,10 @@ export default function ChatView(props: ChatViewProps) {
     : undefined;
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
-  const planaChat = usePlanaChat(activeThread);
+  const planaChat = usePlanaChat(
+    activeThread,
+    isServerThread ? undefined : draftThread?.initialIssue,
+  );
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =

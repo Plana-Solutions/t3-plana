@@ -69,7 +69,7 @@ import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { ThreadRenameInput } from "../components/sidebar/SidebarThreadRow";
 import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
-import { useComposerDraftStore } from "../composerDraftStore";
+import { type DraftSessionState, useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -118,7 +118,6 @@ import {
   createProperty,
   changeProject,
   type ProjectLifecycleChange,
-  caseLinks,
   planaCatalog,
   planaSidebarView,
 } from "./projectSidebarState";
@@ -183,20 +182,14 @@ function linkedCase(thread: EnvironmentThreadShell, appId: string | null) {
   return links?.length === 1 ? links[0] : undefined;
 }
 
-export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
+export function usePlanaChat(
+  thread: EnvironmentThreadShell | undefined,
+  initialIssue: DraftSessionState["initialIssue"],
+) {
   const target = useAtomValue(planaCatalog);
-  const pending = useAtomValue(caseLinks.pending);
   const appId = target?.app?.id ?? null;
-  const draft =
-    thread &&
-    pending.find(
-      ({ link }) =>
-        link.threadRef.environmentId === thread.environmentId &&
-        link.threadRef.threadId === thread.id &&
-        link.projectId === thread.projectId &&
-        isExecutorAppLink(link.key, appId),
-    )?.link;
-  const project = thread && (linkedCase(thread, appId) ?? (draft && { ...draft, ...draft.key }));
+  const draft = initialIssue && isExecutorAppLink(initialIssue, appId) ? initialIssue : undefined;
+  const project = thread && (linkedCase(thread, appId) ?? draft);
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =
@@ -1430,7 +1423,6 @@ function ProjectView(props: {
 }
 
 export function PlanaDrafts(props: ComponentProps<typeof SidebarDraftBlock>) {
-  const pending = useAtomValue(caseLinks.pending);
   const gt = useGT();
   return (
     <SidebarGroup>
@@ -1438,12 +1430,7 @@ export function PlanaDrafts(props: ComponentProps<typeof SidebarDraftBlock>) {
         <SidebarDraftBlock
           {...props}
           draftLabel={(session) => {
-            const project = pending.find(
-              ({ link }) =>
-                link.threadRef.environmentId === session.environmentId &&
-                link.threadRef.threadId === session.threadId &&
-                link.projectId === session.projectId,
-            )?.link;
+            const project = session.initialIssue;
             return project ? `${project.displayKey} ${project.title}` : gt`No project`;
           }}
         />
@@ -1503,7 +1490,6 @@ function ProjectSidebar(props: {
   readonly onNavigate: () => void;
 }): ReactNode {
   const { target } = props;
-  useAtomValue(caseLinks.watcher);
   const selected = useAtomValue(
     selectedProject({ environmentId: target.environmentId, app: target.app }),
   );

@@ -15,8 +15,6 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
-import { caseLinks, initialCaseLink } from "../plana/projectSidebarState";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { discardComposerDraft } from "./discardComposerDraft";
 
 vi.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
@@ -65,20 +63,15 @@ describe("discardComposerDraft", () => {
   it("restores a discarded new-thread draft with its project mapping and a usable preview", async () => {
     using preview = imagePreview();
     const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId: threadRef.threadId });
     const key = {
       tracker: EXECUTOR_TRACKER,
       host: EXECUTOR_HOST,
       scope: executorDeskScope("property-base", "general"),
       key: "4",
     };
-    caseLinks.request(appAtomRegistry, {
-      threadRef,
-      projectId: projectRef.projectId,
-      key,
-      url: "https://app.example/4",
-      title: "Solceller",
-      displayKey: "#4",
+    store.setProjectDraftThreadId(projectRef, draftId, {
+      threadId: threadRef.threadId,
+      initialIssue: { ...key, url: "https://app.example/4", title: "Solceller", displayKey: "#4" },
     });
     store.setPrompt(draftId, "half-written prompt");
     store.addImage(draftId, preview.image);
@@ -101,12 +94,10 @@ describe("discardComposerDraft", () => {
     } finally {
       URL.revokeObjectURL(restoredUrl);
     }
-    expect(
-      initialCaseLink(appAtomRegistry, threadRef, projectRef.projectId).initialIssue,
-    ).toMatchObject(key);
+    expect(after.getDraftSession(draftId)?.initialIssue).toMatchObject(key);
     discardComposerDraft(draftId);
     undoNotice().commit?.();
-    expect(initialCaseLink(appAtomRegistry, threadRef, projectRef.projectId)).toEqual({});
+    expect(after.getDraftSessionByRef(threadRef)).toBeNull();
   });
 
   it("keeps newer draft content and releases the discarded preview when Undo is refused", async () => {

@@ -1,3 +1,4 @@
+import { migrateLegacyDraftIssues } from "./plana/legacyDraftIssues";
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -5,6 +6,7 @@ import {
 } from "./components/chat/composerAttachmentFiles";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
+  InitialThreadIssue,
   ResponseContextRecord,
   ElementContextDetails,
   DEFAULT_MODEL,
@@ -118,6 +120,7 @@ const isResponseContextRecord = Schema.is(ResponseContextRecord);
 
 export const COMPOSER_DRAFT_STORAGE_KEY = "t3code:composer-drafts:v1";
 const COMPOSER_DRAFT_STORAGE_VERSION = 9;
+const isInitialIssue = Schema.is(InitialThreadIssue);
 const DraftThreadEnvModeSchema = Schema.Literals(["local", "worktree"]);
 export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
 
@@ -418,6 +421,7 @@ const PersistedDraftThreadState = Schema.Struct({
   envMode: DraftThreadEnvModeSchema,
   startFromOrigin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   workspaceExplicit: Schema.optionalKey(Schema.Boolean),
+  initialIssue: Schema.optionalKey(Schema.NullOr(InitialThreadIssue)),
   checkoutPullRequest: Schema.optionalKey(
     Schema.Struct({ url: Schema.String, branch: Schema.String }),
   ),
@@ -431,7 +435,7 @@ const PersistedDraftThreadState = Schema.Struct({
     ),
   ),
 });
-type PersistedDraftThreadState = typeof PersistedDraftThreadState.Type;
+export type PersistedDraftThreadState = typeof PersistedDraftThreadState.Type;
 
 const PersistedComposerDraftStoreState = Schema.Struct({
   draftsByThreadKey: Schema.Record(Schema.String, PersistedComposerThreadDraftState),
@@ -520,6 +524,7 @@ export interface DraftSessionState {
   startFromOrigin: boolean;
   /** The user chose the workspace; without it a draft moving machine takes the new project's default. */
   workspaceExplicit?: true;
+  initialIssue?: InitialThreadIssue;
   /** Linked to the thread when the draft is sent on this branch. */
   checkoutPullRequest?: DraftCheckoutPullRequest;
   /**
@@ -589,6 +594,7 @@ interface ComposerDraftStoreState {
     draftId: DraftId,
     options?: {
       threadId?: ThreadId;
+      initialIssue?: InitialThreadIssue | null;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -607,6 +613,7 @@ interface ComposerDraftStoreState {
     draftId: DraftId,
     options?: {
       threadId?: ThreadId;
+      initialIssue?: InitialThreadIssue | null;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -1734,6 +1741,7 @@ function createDraftThreadState(
   existingThread: DraftThreadState | undefined,
   options?: {
     threadId?: ThreadId;
+    initialIssue?: InitialThreadIssue | null;
     branch?: string | null;
     worktreePath?: string | null;
     createdAt?: string;
@@ -1769,6 +1777,12 @@ function createDraftThreadState(
       : options.startFromOrigin;
   const environmentSelection =
     options?.environmentSelection ?? existingThread?.environmentSelection;
+  const initialIssue =
+    options?.initialIssue !== undefined
+      ? options.initialIssue
+      : !projectChanged && existingThread?.threadId === threadId
+        ? existingThread.initialIssue
+        : undefined;
   const checkoutPullRequest = resolveCheckoutPullRequest(
     existingThread,
     options?.checkoutPullRequest,
@@ -1801,6 +1815,7 @@ function createDraftThreadState(
     ...((options?.workspaceExplicit ?? existingThread?.workspaceExplicit)
       ? { workspaceExplicit: true as const }
       : {}),
+    ...(initialIssue ? { initialIssue } : {}),
     ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
     ...(!projectChanged && existingThread?.worktreeRepositories !== undefined
       ? { worktreeRepositories: existingThread.worktreeRepositories }
@@ -1866,6 +1881,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.envMode === right.envMode &&
     left.startFromOrigin === right.startFromOrigin &&
     left.workspaceExplicit === right.workspaceExplicit &&
+    left.initialIssue === right.initialIssue &&
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
@@ -2041,6 +2057,13 @@ function normalizePersistedDraftThreads(
           : candidateDraftThread.loadBalancedEnvironmentId === null
             ? { loadBalancedEnvironmentId: null }
             : {}),
+        ...("initialIssue" in candidateDraftThread
+          ? {
+              initialIssue: isInitialIssue(candidateDraftThread.initialIssue)
+                ? candidateDraftThread.initialIssue
+                : null,
+            }
+          : {}),
         ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
         ...(Array.isArray(candidateDraftThread.worktreeRepositories)
           ? {
@@ -2530,6 +2553,8 @@ export function partializeComposerDraftStoreState(
     const { worktreeRepositories, ...persistedDraftThread } = draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
+      // Only pre-migration drafts omit this key. An explicit null prevents restoring a cleared link.
+      initialIssue: draftThread.initialIssue ?? null,
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
     };
   }
@@ -2830,6 +2855,9 @@ function toHydratedDraftThreadState(
             persistedDraftThread.loadBalancedEnvironmentId as EnvironmentId | null,
         }
       : {}),
+    ...(persistedDraftThread.initialIssue
+      ? { initialIssue: persistedDraftThread.initialIssue }
+      : {}),
     ...(persistedDraftThread.checkoutPullRequest
       ? { checkoutPullRequest: persistedDraftThread.checkoutPullRequest }
       : {}),
@@ -3127,6 +3155,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               startFromOrigin: nextStartFromOrigin,
               ...((options.workspaceExplicit ?? existing.workspaceExplicit)
                 ? { workspaceExplicit: true as const }
+                : {}),
+              ...(!projectChanged && existing.initialIssue
+                ? { initialIssue: existing.initialIssue }
                 : {}),
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
@@ -4651,9 +4682,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           ]),
         );
         const draftThreadsByThreadKey = Object.fromEntries(
-          Object.entries(normalizedPersisted.draftThreadsByThreadKey).map(
-            ([threadKey, draftThread]) => [threadKey, toHydratedDraftThreadState(draftThread)],
-          ),
+          Object.entries(
+            migrateLegacyDraftIssues(
+              normalizedPersisted.draftThreadsByThreadKey,
+              composerDraftBaseStorage,
+            ),
+          ).map(([threadKey, draftThread]) => [threadKey, toHydratedDraftThreadState(draftThread)]),
         ) as Record<string, DraftThreadState>;
         return {
           ...currentState,

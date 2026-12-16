@@ -1399,7 +1399,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   if (extensions.preview) return flattenPreview(hast, extensions.preview);
   addHeadingIds(hast);
   addTextDirection(hast as never);
-  groupChipPunctuation(hast as never);
+  if (extensions.inert !== "app-page") groupChipPunctuation(hast as never);
   return hast;
 }
 

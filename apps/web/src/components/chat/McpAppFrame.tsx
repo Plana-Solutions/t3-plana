@@ -49,6 +49,8 @@ import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 
+const loadPageMarkdown = () => import("~/plana/renderPageMarkdown");
+
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
@@ -431,9 +433,8 @@ export function McpAppFrameView(props: {
         ? {
             renderMarkdown: async (text: string) => {
               requireActive();
-              const { renderPageMarkdown } = await import("~/plana/renderPageMarkdown");
-              requireCurrentDocument();
-              return renderPageMarkdown(text);
+              const { renderPageMarkdown } = await loadPageMarkdown();
+              return renderPageMarkdown(text, requireCurrentDocument);
             },
           }
         : {}),

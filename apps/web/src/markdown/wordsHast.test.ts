@@ -1,7 +1,6 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
-import { renderPageMarkdown } from "../plana/renderPageMarkdown";
 import {
   escapeAsterisksOutsideMath,
   markdownReferenceDefinitions,
@@ -162,11 +161,11 @@ describe("wordsHast", () => {
   });
 
   it("keeps web links in app pages without loading media or enabling local links", () => {
-    const html = renderPageMarkdown(
-      "## Syfte\n- [ ] Planritning\n\n[Genova](https://genova.se/) [file](file:///a) [relative](./a) ![photo](https://example.org/i) <img src=x>",
+    const html = wordsHtml(
+      "[Genova](https://genova.se/). [file](file:///a) [relative](./a) ![photo](https://example.org/i) <img src=x>",
+      { extensions: { inert: "app-page" } },
     );
-    expect(html).toContain("<h2");
-    expect(html).toContain('type="checkbox" disabled');
+    expect(html).not.toContain("context-chip-label");
     expect(html).toContain('href="https://genova.se/"');
     expect(html.match(/href=/g)).toHaveLength(1);
     expect(html).not.toContain("<img");

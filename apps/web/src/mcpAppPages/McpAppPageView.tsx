@@ -832,6 +832,7 @@ export function McpAppPageView({
           return (
             <div
               key={frameKey(entry)}
+              inert={visible && switchingInPlace}
               aria-busy={visible && switchingInPlace ? true : undefined}
               className={cn(
                 visible ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden",

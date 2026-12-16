@@ -17,7 +17,6 @@ import {
 import { pageAppId, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 
@@ -85,14 +84,6 @@ export function createMcpAppPagesAtoms<R, E>(
   const scopedChanges = Atom.family((_key: string) => Atom.make(0));
   const changesFor = (environmentId: EnvironmentId, app?: string) =>
     scopedChanges(JSON.stringify([environmentId, app]));
-  const invalidateRows = (
-    registry: AtomRegistry.AtomRegistry,
-    environmentId: EnvironmentId,
-    app?: string,
-  ) => {
-    registry.update(appChanges(environmentId), (count) => count + 1);
-    registry.update(changesFor(environmentId, app), (count) => count + 1);
-  };
   const pagesConfig = (environmentId: EnvironmentId, rowApps?: ReadonlyArray<string>) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
@@ -146,17 +137,21 @@ export function createMcpAppPagesAtoms<R, E>(
       }
     }
   };
+  const invalidateRows = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    app?: string,
+  ) => {
+    clearPreviews(environmentId, app);
+    registry.update(appChanges(environmentId), (count) => count + 1);
+    registry.update(changesFor(environmentId, app), (count) => count + 1);
+  };
   const schedulePrefetch = (
     registry: AtomRegistry.AtomRegistry,
     descriptor: McpAppPageOpenDescriptor,
   ) => {
     const key = descriptorKey(descriptor);
     if (running.size >= PREFETCH_MAX_RUNNING || running.has(key)) return;
-    if (
-      descriptor.refreshGeneration > 0 &&
-      !registry.get(framePool).some((entry) => poolKey(entry) === poolKey(descriptor))
-    )
-      return;
     const now = performance.now();
     for (const [k, entry] of previews) {
       if (entry.expires <= now) previews.delete(k);
@@ -175,7 +170,7 @@ export function createMcpAppPagesAtoms<R, E>(
         input: {
           pageTool: descriptor.pageTool,
           arguments: descriptor.arguments,
-          reuseCatalog: true,
+          reuseCatalog: "fresh-read-only",
         },
       })
         .catch(() => null)
@@ -211,8 +206,8 @@ export function createMcpAppPagesAtoms<R, E>(
     environmentId: EnvironmentId,
     event: McpAppPagesChangedEvent,
   ) => {
-    clearPreviews(environmentId, event.catalog === true ? undefined : event.app);
     if (event.catalog === true) {
+      clearPreviews(environmentId);
       registry.update(catalogChanges(environmentId), (c) => c + 1);
       return;
     }
@@ -373,6 +368,7 @@ export function createMcpAppPagesAtoms<R, E>(
       connection,
       pageTool: input.pageTool,
     });
+    if (registry.get(stalePages).includes(key)) return;
     const gen = registry.get(refreshGeneration(key));
     const existing = pool.find((entry) => poolKey(entry) === key);
     if (
@@ -394,45 +390,11 @@ export function createMcpAppPagesAtoms<R, E>(
     schedulePrefetch(registry, descriptor);
   };
 
-  const prefetchSection = (
-    registry: AtomRegistry.AtomRegistry,
-    environmentId: EnvironmentId,
-    pageTool: string,
-    args: Readonly<Record<string, unknown>>,
-  ) => {
-    const active = registry.get(activePoolKeyAtom);
-    const frame = registry.get(framePool).find((entry) => poolKey(entry) === active);
-    if (
-      !active ||
-      !frame ||
-      frame.environmentId !== environmentId ||
-      frame.pageTool !== pageTool ||
-      !frame.toolCall.readOnlyTools?.includes(pageTool) ||
-      frame.rowId !== null ||
-      !Predicate.isObject(frame.toolCall.arguments) ||
-      !("key" in frame.toolCall.arguments) ||
-      !("desk" in frame.toolCall.arguments) ||
-      frame.toolCall.arguments.key !== args.key ||
-      frame.toolCall.arguments.desk !== args.desk ||
-      Equal.equals(frame.toolCall.arguments, args)
-    )
-      return;
-    schedulePrefetch(registry, {
-      environmentId,
-      connection: frame.connection,
-      pageTool,
-      rowId: null,
-      arguments: args,
-      refreshGeneration: registry.get(refreshGeneration(active)),
-    });
-  };
-
   const reopen = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
     key: string | null,
   ) => {
-    clearPreviews(environmentId);
     invalidateRows(registry, environmentId);
     if (key === null) return;
     refreshInPlace(registry, key);
@@ -457,7 +419,6 @@ export function createMcpAppPagesAtoms<R, E>(
     applyPagesChanged,
     openedPage,
     prefetchPage,
-    prefetchSection,
     pageVisited,
     idleOpenResultAtom,
     reopen,

@@ -7,7 +7,7 @@ type PageSearch = {
   readonly args?: Readonly<Record<string, unknown>>;
 };
 
-// _chat owns McpAppPageView so pooled iframes survive switching to chats or settings.
+// The root route owns McpAppPageHost so pooled iframes survive switching to chats or settings.
 export const Route = createFileRoute("/_chat/$environmentId/pages/$pageTool")({
   validateSearch: (search: Record<string, unknown>): PageSearch => ({
     ...(typeof search.row === "string" && search.row !== "" ? { row: search.row } : {}),

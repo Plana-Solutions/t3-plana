@@ -70,16 +70,7 @@ function IndexDraftLanding() {
       if (!canStart || !bootstrapped) return;
       startedAttemptRef.current = attempt;
       const location = router.state.location;
-      const existingScratch = projects.find(
-        (project) =>
-          project.environmentId === plana &&
-          project.archivedAt == null &&
-          project.isScratch === true,
-      );
-      const scratchReady = existingScratch
-        ? Promise.resolve(existingScratch)
-        : openScratchProject(plana);
-      void scratchReady
+      void openScratchProject(plana)
         .then(async (project) => {
           if (router.state.location !== location) return;
           const opened =
@@ -110,7 +101,6 @@ function IndexDraftLanding() {
     handleNewThread,
     mostRecentProject,
     plana,
-    projects,
     canStart,
     bootstrapped,
     openScratchProject,

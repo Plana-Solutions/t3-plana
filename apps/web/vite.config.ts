@@ -427,8 +427,7 @@ function bootstrapTitlePlugin(): Plugin {
   };
 }
 
-function hostedDashboardAssetsPlugin(): Plugin {
-  const isPlanaBuild = configuredPlanaPolicyUrl.length > 0;
+function hostedDashboardAssetsPlugin(previewAuth: boolean): Plugin {
   const relayOrigin = URL.parse(configuredRelayUrl)?.origin;
   const policyOrigin = URL.parse(configuredPlanaPolicyUrl)?.origin;
   return {
@@ -503,10 +502,10 @@ function hostedDashboardAssetsPlugin(): Plugin {
         const hints: Array<string> = [];
         const preconnectOrigins = new Set<string>();
         if (relayOrigin) preconnectOrigins.add(relayOrigin);
-        if (policyOrigin && policyOrigin !== configuredHostedAppUrl) {
+        if (policyOrigin && policyOrigin !== URL.parse(configuredHostedAppUrl ?? "")?.origin) {
           preconnectOrigins.add(policyOrigin);
         }
-        if (isPlanaBuild) preconnectOrigins.add("https://planasolutions.ai");
+        preconnectOrigins.add("https://planasolutions.ai");
         for (const origin of preconnectOrigins) {
           hints.push(`    <link rel="preconnect" href="${origin}" crossorigin />`);
         }
@@ -525,8 +524,9 @@ function hostedDashboardAssetsPlugin(): Plugin {
               }
             }
           } else if (
-            isPlanaBuild &&
-            (chunk.name === "managedAuth" || chunk.name === "_chat" || chunk.name === "sv")
+            chunk.name === "managedAuth" ||
+            chunk.name === "_chat" ||
+            chunk.name === "sv"
           ) {
             preloadModules.add(chunk.fileName);
           }
@@ -538,10 +538,10 @@ function hostedDashboardAssetsPlugin(): Plugin {
         }
 
         for (const file of hashedFiles) {
+          if (indexAsset.source.includes(`/${file}`)) continue;
           if (/^assets\/(?:app|entry~epub-preview~main)-[\w-]{8}\.css$/u.test(file)) {
             hints.push(`    <link rel="preload" as="style" crossorigin href="/${file}" />`);
           } else if (
-            isPlanaBuild &&
             /^assets\/(?:instrument-sans|inter)-latin-wght-normal-[\w-]{8}\.woff2$/u.test(file)
           ) {
             hints.push(
@@ -552,7 +552,7 @@ function hostedDashboardAssetsPlugin(): Plugin {
 
         // Start Better Auth's session check at HTML parse time (before JS parses) so the session
         // and initial relay JWT are already in flight when planaAuthClient initializes.
-        if (configuredPlanaAuthUrl) {
+        if (configuredPlanaAuthUrl && !previewAuth) {
           const sessionUrl = JSON.stringify(
             `${configuredPlanaAuthUrl.replace(/\/+$/u, "")}/api/plana-auth/get-session`,
           );
@@ -611,7 +611,7 @@ export default defineConfig(({ command, mode }) => {
     ...(command === "serve" ? { oxc: { target: "es2024" } } : {}),
     plugins: [
       bootstrapTitlePlugin(),
-      Boolean(configuredHostedAppUrl || configuredPlanaPolicyUrl) && hostedDashboardAssetsPlugin(),
+      configuredPlanaPolicyUrl !== "" && hostedDashboardAssetsPlugin(previewAuth),
       devCompressionPlugin(),
       sharedBuild && {
         name: "t3code:shared-preview-cache",

@@ -53,8 +53,17 @@ export function readCachedSidebarCatalog(environmentId: EnvironmentId) {
   return isCatalog(pages) && pages._tag === "ready" ? pages : null;
 }
 
-export function useCacheSidebarCatalog(environmentId?: EnvironmentId, pages?: Catalog) {
-  useCacheSidebarValue(environmentId && prefix(environmentId) + "catalog", pages);
+export function useCacheSidebarCatalog(
+  environmentId?: EnvironmentId,
+  pages?: Catalog,
+  hidden?: readonly string[],
+) {
+  // Before settings hydrate, the cached catalog is the only source of sidebar visibility.
+  const visible =
+    pages && hidden?.length
+      ? { ...pages, apps: pages.apps.filter((app) => !hidden.includes(app.id)) }
+      : pages;
+  useCacheSidebarValue(environmentId && prefix(environmentId) + "catalog", visible);
 }
 
 export function useCacheSidebarValue(key: string | undefined, value: unknown) {
@@ -64,7 +73,14 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
     const store = storage();
     if (!store) return;
     try {
-      store.setItem(key, JSON.stringify({ savedAt: Date.now(), value }));
+      const raw = JSON.stringify({ savedAt: Date.now(), value });
+      try {
+        store.setItem(key, raw);
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) return;
+        clearCachedSidebar();
+        store.setItem(key, raw);
+      }
     } catch {
       // Storage may be full or disabled.
     }

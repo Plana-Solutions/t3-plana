@@ -8,6 +8,8 @@ import "./index.css";
 
 import { trackKeyboardLayout } from "./keyboardLayout";
 import { hasCloudPublicConfig } from "./cloud/publicConfig";
+import { isElectron } from "./env";
+import { resolvePolicyApiUrl } from "./plana/policyApiUrl";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
@@ -30,17 +32,18 @@ const managedAuth = hasCloudPublicConfig()
 
 const initialRouteLoad = router.load();
 const initialLocaleReady = whenLocaleReady();
-if (router.routesById && router.getMatchedRoutes && router.state) {
+const plana = resolvePolicyApiUrl() !== null;
+if (plana || isElectron) {
   const pathname = router.state.location.pathname;
   const chatRoute = router.routesById["/_chat"];
   const { matchedRoutes } = router.getMatchedRoutes(pathname);
-  if (chatRoute && matchedRoutes.includes(chatRoute)) {
-    for (const route of matchedRoutes) {
+  if (matchedRoutes.includes(chatRoute)) {
+    for (const route of plana ? matchedRoutes : [chatRoute]) {
       void router.loadRouteChunk(route)?.catch(() => undefined);
     }
-    if (pathname === "/" || pathname.startsWith("/draft/")) {
+    if (plana && (pathname === "/" || pathname.startsWith("/draft/"))) {
       void import("./components/ChatView").catch(() => undefined);
-    } else if (pathname.includes("/pages/")) {
+    } else if (plana && pathname.includes("/pages/")) {
       void import("./mcpAppPages/McpAppPageView").catch(() => undefined);
     }
   }

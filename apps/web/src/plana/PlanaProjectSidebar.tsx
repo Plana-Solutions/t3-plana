@@ -97,7 +97,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { ProjectPropertyAction } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
-import { planaDeskProjects, selectedProject, startProjectChat } from "./projectChat";
+import { OPEN_PROJECTS, planaDeskProjects, selectedProject, startProjectChat } from "./projectChat";
 import {
   isExecutorAppLink,
   caseIssueKey,
@@ -132,8 +132,6 @@ import {
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
 const LOOSE_CHAT_LIMIT = 20;
-const PROJECT_PAGE_SIZE = 50;
-const OPEN_PROJECTS = { state: "open", limit: PROJECT_PAGE_SIZE };
 
 interface PlanaSidebarTarget {
   readonly environmentId: EnvironmentId;
@@ -154,7 +152,7 @@ interface PendingCatalog {
 
 export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   const catalog = useAtomValue(planaCatalog);
-  useCacheSidebarCatalog(catalog?.environmentId, catalog?.app ? catalog.livePages : undefined);
+  useCacheSidebarCatalog(catalog?.environmentId, catalog?.livePages, catalog?.hidden);
   const deskProjects = useAtomValue(planaDeskProjects);
   if (!catalog?.app) return catalog;
   const { environmentId, pages, hidden, shown, app } = catalog;
@@ -290,15 +288,6 @@ function PageRow(props: {
         pageTool: props.pageTool,
         ...(props.args === undefined ? {} : { arguments: props.args }),
       });
-      return;
-    }
-    if (
-      props.pageTool.endsWith(".show_case") &&
-      props.args &&
-      typeof props.args.key === "string" &&
-      typeof props.args.desk === "string"
-    ) {
-      mcpAppPages.prefetchSection(appAtomRegistry, props.environmentId, props.pageTool, props.args);
     }
   };
   return (
@@ -516,7 +505,7 @@ function useAppItems<A>(
   const gt = useGT();
   const result = useAtomValue(appTool(target.environmentId, target.app.showCaseTool, name, args));
   const livePage = AsyncResult.getOrElse(result, () => null);
-  const loading = AsyncResult.isInitial(result) || (result._tag !== "Success" && result.waiting);
+  const loading = AsyncResult.isInitial(result) || result.waiting;
   const cacheKey = sidebarCacheKey(target.environmentId, name, args);
   useCacheSidebarValue(cacheKey, livePage);
   const page = livePage ?? (loading ? readCachedSidebarTool(cacheKey) : null);
@@ -589,7 +578,7 @@ function ClosedProjects(props: {
   const projects = useAppItems(
     props.target,
     `${props.target.app.id}.cases.list`,
-    { state: "closed", limit: PROJECT_PAGE_SIZE },
+    { state: "closed", limit: OPEN_PROJECTS.limit },
     decodeProjectCases,
   );
   if (!projects.items.length) return null;
@@ -674,7 +663,7 @@ function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
   const projects = useAppItems(
     target,
     `${app.id}.cases.list`,
-    { state: "deleted", limit: PROJECT_PAGE_SIZE },
+    { state: "deleted", limit: OPEN_PROJECTS.limit },
     decodeProjectCases,
   );
   if (projects.loading) return <LoadingRows />;

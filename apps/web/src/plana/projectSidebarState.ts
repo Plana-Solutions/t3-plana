@@ -324,11 +324,14 @@ export const planaCatalog = Atom.make((get) => {
     };
   }
   const pages = result.value;
-  const livePages = hosted ? pages : undefined;
   const hidden = settings?.mcpAppPages.hidden ?? [];
   const visible = pages.apps.filter((app) => !hidden.includes(app.id));
+  const livePages = hosted && settings ? pages : undefined;
   const app = findPropertyApp(visible);
-  if (!app) return hosted ? { environmentId, app: null, loading: false, catalogOnly: false } : null;
+  if (!app)
+    return hosted
+      ? { environmentId, app: null, loading: false, catalogOnly: false, livePages, hidden }
+      : null;
   const rowApps = pages.rowApps?.filter((id) => !hidden.includes(id));
   if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app, livePages };
   const detail = AsyncResult.getOrElse(

@@ -531,6 +531,11 @@ describe("McpAppPages", () => {
       );
       assert.include(stored, '<ul id="items"></ul>');
 
+      yield* pages.open({
+        pageTool: "items.show_items",
+        arguments: {},
+        reuseCatalog: "fresh-read-only",
+      });
       const before = fake.requests.length;
       const warm = yield* pages.open({
         pageTool: "items.show_item",
@@ -544,6 +549,9 @@ describe("McpAppPages", () => {
       assert.deepEqual(warm.toolCall.result.structuredContent, {
         items: [{ id: "2", text: "milk" }],
       });
+      yield* TestClock.adjust("61 seconds");
+      assert.isTrue((yield* pages.knownReads("executor")).has("items.show_item"));
+
       yield* pages.notifyCatalogChanged;
       assert.isFalse((yield* pages.knownReads("executor")).has("items.show_item"));
       const afterChange = fake.requests.length;
@@ -561,9 +569,6 @@ describe("McpAppPages", () => {
         first.document.attachmentId,
       );
 
-      yield* TestClock.adjust("61 seconds");
-      assert.isTrue((yield* pages.knownReads("executor")).has("items.show_item"));
-
       const clear = {
         name: "clear",
         readOnly: false,
@@ -577,11 +582,25 @@ describe("McpAppPages", () => {
           ...items,
           tools: [...items.tools, clear].map((tool) => ({
             ...tool,
+            readOnly: tool.name === "show_item" ? false : tool.readOnly,
             uri: "ui://items/redeployed.html",
           })),
           pages: { "ui://items/redeployed.html": "<ol></ol>" },
         },
       ]);
+      // The sidebar may still advertise the previous read-only version of this now-writable page.
+      const beforeHover = fake.requests.length;
+      assert.strictEqual(
+        yield* reason(
+          pages.open({
+            pageTool: "items.show_item",
+            arguments: { id: "1" },
+            reuseCatalog: "fresh-read-only",
+          }),
+        ),
+        "not-a-page",
+      );
+      assert.isFalse(fake.requests.slice(beforeHover).some((r) => r.method === "tools/call"));
       const redeployed = yield* open("items.show_item", { id: "1" });
       assert.notStrictEqual(redeployed.document.attachmentId, first.document.attachmentId);
       // The redeployed document can call a tool the earlier listing lacked.

@@ -65,12 +65,13 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
         };
         try {
           yield* AtomRegistry.getResult(registry, atoms.openedPage(descriptor));
-          registry.mount(atoms.activePageTracker(poolKey(descriptor)));
           const before = registry.get(atoms.framePool);
-          atoms.prefetchSection(registry, ENV_ID, pageTool, { ...section, key: "B" });
+          const hover = (args: Record<string, unknown>) =>
+            atoms.prefetchPage(registry, { environmentId: ENV_ID, pageTool, arguments: args });
+          hover(args);
           expect(executeOpenPage).toHaveBeenCalledTimes(1);
-          atoms.prefetchSection(registry, ENV_ID, pageTool, section);
-          atoms.prefetchSection(registry, ENV_ID, pageTool, section);
+          hover(section);
+          hover(section);
           expect(executeOpenPage).toHaveBeenCalledTimes(2);
           expect(registry.get(atoms.framePool)).toBe(before);
           yield* AtomRegistry.getResult(
@@ -79,15 +80,10 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
           );
           expect(executeOpenPage).toHaveBeenCalledTimes(2);
           expect(registry.get(atoms.framePool)[0]?.toolCall.arguments).toEqual(section);
-          yield* AtomRegistry.getResult(
-            registry,
-            atoms.openedPage({ ...descriptor, arguments: { ...args } }),
-          );
-          expect(executeOpenPage).toHaveBeenCalledTimes(2);
           const next = { ...args, section: "files" };
-          atoms.prefetchSection(registry, ENV_ID, pageTool, next);
+          hover(next);
           expect(executeOpenPage).toHaveBeenCalledTimes(3);
-          atoms.applyPagesChanged(registry, ENV_ID, { catalog: true });
+          atoms.invalidateRows(registry, ENV_ID, "property");
           yield* AtomRegistry.getResult(
             registry,
             atoms.openedPage({ ...descriptor, arguments: next }),
@@ -188,6 +184,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
               refreshGeneration: 0,
             }),
           );
+          expect(executeOpenPage).toHaveBeenCalledTimes(3);
         } finally {
           registry.dispose();
         }

@@ -2,10 +2,6 @@ import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-export const decodeExecutorConnections = Schema.decodeUnknownExit(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.NonEmptyString)),
-);
-
 export const executorNextOrigin = "https://executor-next.planasolutions.ai";
 export const projectId = "44700023-a45c-40a7-9f95-2ca69713cce2";
 export const Stage = Schema.Literals(["dev", "staging", "prod"]);

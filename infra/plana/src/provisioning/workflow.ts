@@ -3,9 +3,7 @@ import { planaOrganizationId } from "@t3tools/shared/telemetryId";
 import * as Alchemy from "alchemy";
 import * as Workflows from "alchemy/Workflows";
 import * as Clock from "effect/Clock";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -13,6 +11,11 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Activity, DurableDeferred, Workflow } from "effect/workflow";
 
+import {
+  loadExecutorConnections,
+  nonEmptyRedactedConfig,
+  nonEmptyStringConfig,
+} from "../config.ts";
 import { companyFileId } from "../projectFiles.ts";
 import * as OrgPolicyObject from "../orgPolicyObject.ts";
 import { reconcileExecutor } from "./executor.ts";
@@ -24,7 +27,6 @@ import {
   Stage,
   Storage,
   StorageBlock,
-  decodeExecutorConnections,
   executorNextOrigin,
   type Block,
   type ProvisioningConfig,
@@ -60,24 +62,16 @@ const decodeProgress = Schema.decodeUnknownEffect(
 );
 
 const nonEmptyString = (name: string) =>
-  Config.option(Config.String(name)).pipe(
-    Effect.map(Option.filter((value) => value.trim().length > 0)),
-    Effect.map(Option.map((value) => value.trim())),
-  );
-
-const nonEmptyRedacted = (name: string) =>
-  Config.option(Config.Redacted(name)).pipe(
-    Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
-  );
+  nonEmptyStringConfig(name).pipe(Effect.map(Option.map((value) => value.trim())));
 
 export const loadProvisioningConfig = Effect.gen(function* () {
   const accountId = yield* nonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID");
-  const cloudflareToken = yield* nonEmptyRedacted("PLANA_PROVISION_CF_TOKEN");
-  const infisicalToken = yield* nonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN");
+  const cloudflareToken = yield* nonEmptyRedactedConfig("PLANA_PROVISION_CF_TOKEN");
+  const infisicalToken = yield* nonEmptyRedactedConfig("PLANA_PROVISION_INFISICAL_TOKEN");
   const nextOrg = yield* nonEmptyString("PLANA_NEXT_ORG");
   const nextDevelopers = yield* nonEmptyString("PLANA_NEXT_DEVELOPERS");
   const nextMaintainer = yield* nonEmptyString("PLANA_NEXT_MAINTAINER");
-  const nextPassword = yield* nonEmptyRedacted("PLANA_NEXT_PASSWORD");
+  const nextPassword = yield* nonEmptyRedactedConfig("PLANA_NEXT_PASSWORD");
   const propertyBase = yield* nonEmptyString("PLANA_PROPERTY_BASE");
   const propertyCommit = yield* nonEmptyString("PLANA_PROPERTY_COMMIT");
   const nextOrigin = Option.getOrElse(
@@ -109,13 +103,6 @@ export const loadProvisioningConfig = Effect.gen(function* () {
     propertyBase: propertyBase.value,
     propertyCommit: propertyCommit.value,
   } satisfies ProvisioningConfig;
-});
-
-const loadLegacyConnectionIds = Effect.gen(function* () {
-  const raw = yield* nonEmptyString("PLANA_EXECUTOR_CONNECTIONS");
-  if (Option.isNone(raw)) return new Set<string>();
-  const decoded = decodeExecutorConnections(raw.value);
-  return Exit.isSuccess(decoded) ? new Set(Object.values(decoded.value)) : new Set<string>();
 });
 
 const provideOutboundHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -161,8 +148,8 @@ const implementation = Workflows.layer(
     const db = yield* Cloudflare.D1.QueryDatabase(yield* PlanaAuthDb);
     const objects = yield* OrgPolicyObject.OrgPolicyObject;
     const config = yield* loadProvisioningConfig;
-    const parentToken = Option.getOrUndefined(yield* nonEmptyRedacted("PLANA_PARENT_READER"));
-    const legacyIds = yield* loadLegacyConnectionIds;
+    const parentToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
+    const legacyIds = new Set(Object.values((yield* loadExecutorConnections) ?? {}));
 
     return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }, execution) {
       if (!config || !parentToken) {

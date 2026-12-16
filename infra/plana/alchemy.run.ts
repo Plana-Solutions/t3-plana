@@ -11,6 +11,7 @@ import * as Redacted from "effect/Redacted";
 import * as PlanaAiGateway from "./src/aiGateway.ts";
 import { BraintrustPromptSecrets } from "./src/braintrustDeployment.ts";
 import { companyFileBuckets, orgPrefix } from "./src/projectFiles.ts";
+import { projectId } from "./src/provisioning/model.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
 import * as PolicyWorker from "./src/worker.ts";
 
@@ -47,7 +48,7 @@ export default Alchemy.Stack(
         ],
       });
       yield* Infisical.Secret(`CompanySettings${id}`, {
-        project: "44700023-a45c-40a7-9f95-2ca69713cce2",
+        project: projectId,
         environment: stage,
         path: "/executor-files",
         name: `R2_${id.toUpperCase()}`,

@@ -262,6 +262,14 @@ export function useAppPageLink(environmentId: EnvironmentId) {
   };
 }
 
+export function prefetchAppPage(
+  readOnly: boolean | undefined,
+  input: Parameters<typeof mcpAppPages.prefetchPage>[1],
+) {
+  preloadMcpAppPageView();
+  if (readOnly) mcpAppPages.prefetchPage(appAtomRegistry, input);
+}
+
 export function AppPagesMenu({
   environmentId,
   apps,
@@ -305,15 +313,12 @@ export function AppPagesMenu({
               const target = link(row.pageTool, onNavigate, { row: row.id });
               const prefetch = () => {
                 if (target.disabled || target.isActive) return;
-                preloadMcpAppPageView();
-                if (row.action !== "create" && readOnlyPages.has(row.pageTool)) {
-                  mcpAppPages.prefetchPage(appAtomRegistry, {
-                    environmentId,
-                    pageTool: row.pageTool,
-                    rowId: row.id,
-                    arguments: row.arguments,
-                  });
-                }
+                prefetchAppPage(row.action !== "create" && readOnlyPages.has(row.pageTool), {
+                  environmentId,
+                  pageTool: row.pageTool,
+                  rowId: row.id,
+                  arguments: row.arguments,
+                });
               };
               return (
                 <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
@@ -346,13 +351,7 @@ export function AppPagesMenu({
               const target = link(page.pageTool, onNavigate, flat ? {} : undefined);
               const prefetch = () => {
                 if (target.disabled || target.isActive) return;
-                preloadMcpAppPageView();
-                if (page.readOnly === true) {
-                  mcpAppPages.prefetchPage(appAtomRegistry, {
-                    environmentId,
-                    pageTool: page.pageTool,
-                  });
-                }
+                prefetchAppPage(page.readOnly, { environmentId, pageTool: page.pageTool });
               };
               return (
                 <SidebarMenuItem key={page.pageTool}>

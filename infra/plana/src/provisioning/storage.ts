@@ -10,7 +10,14 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
-import { projectId, Storage, StorageBlock, type ProvisioningConfig, type Stage } from "./model.ts";
+import {
+  ParentSecret,
+  projectId,
+  Storage,
+  StorageBlock,
+  type ProvisioningConfig,
+  type Stage,
+} from "./model.ts";
 
 const READ_PERMISSION_NAME = "Workers R2 Storage Bucket Item Read";
 const WRITE_PERMISSION_NAME = "Workers R2 Storage Bucket Item Write";
@@ -30,17 +37,6 @@ const ReaderSecret = Schema.fromJsonString(
     R2_ORG_PREFIX: Schema.NonEmptyString,
     R2_ACCESS_KEY_ID: Schema.NonEmptyString,
     R2_SECRET_ACCESS_KEY: Schema.NonEmptyString,
-  }),
-);
-
-const ParentSecret = Schema.fromJsonString(
-  Schema.Struct({
-    orgId: Schema.NonEmptyString,
-    endpoint: Schema.NonEmptyString,
-    bucketName: Schema.NonEmptyString,
-    region: Schema.Literal("auto"),
-    accessKeyId: Schema.NonEmptyString,
-    secretAccessKey: Schema.NonEmptyString,
   }),
 );
 

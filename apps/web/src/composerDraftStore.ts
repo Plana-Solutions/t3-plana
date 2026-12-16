@@ -164,7 +164,7 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
-  combine?: (local: V, previous: V, stored: V) => V,
+  combine?: (local: V, previous: V, stored: V, explicit: boolean) => V,
   preferLocal?: ReadonlySet<string>,
 ): Record<string, V> {
   const merged = { ...stored };
@@ -177,7 +177,7 @@ function mergeDraftRecord<V>(
       const previous = baseline[key];
       const saved = stored?.[key];
       merged[key] =
-        !explicit && combine && previous && saved ? combine(value, previous, saved) : value;
+        combine && previous && saved ? combine(value, previous, saved, !!explicit) : value;
     }
   }
   return merged;
@@ -203,15 +203,26 @@ function mergeComposerDraftStates(
       stored.draftThreadsByThreadKey,
       local.draftThreadsByThreadKey,
       baseline.draftThreadsByThreadKey,
-      // A branch change in a stale tab must not undo another tab's project choice.
-      (draft, previous, saved) =>
-        saved.initialIssue !== undefined &&
-        draft.threadId === saved.threadId &&
-        draft.environmentId === saved.environmentId &&
-        draft.projectId === saved.projectId &&
-        Equal.equals(draft.initialIssue, previous.initialIssue)
+      (draft, previous, saved, explicit) => {
+        if (
+          draft.threadId !== saved.threadId ||
+          draft.environmentId !== saved.environmentId ||
+          draft.projectId !== saved.projectId
+        )
+          return draft;
+        // A project selection and a branch edit can come from different tabs.
+        if (explicit) {
+          const merged = mergeDraftRecord<unknown>(saved, draft, previous);
+          return {
+            ...merged,
+            initialIssue: draft.initialIssue ?? null,
+          } as PersistedDraftThreadState;
+        }
+        return saved.initialIssue !== undefined &&
+          Equal.equals(draft.initialIssue, previous.initialIssue)
           ? { ...draft, initialIssue: saved.initialIssue }
-          : draft,
+          : draft;
+      },
       pendingIssueSelections,
     ),
     logicalProjectDraftThreadKeyByLogicalProjectKey: mergeDraftRecord(

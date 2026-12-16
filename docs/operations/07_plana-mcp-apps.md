@@ -95,7 +95,7 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 - Always listen for repeated `ui/notifications/tool-input` and `ui/notifications/tool-result` messages over `postMessage` and re-render from `params.structuredContent` (do not assume they arrive only once at load).
 - When calling tools from inside the page (`tools/call`), prefix tool names with `<app-slug>.<tool>` (derived from `hostContext.toolInfo.tool.name` in the `ui/initialize` response if the page shouldn't hardcode its slug).
 - Use the host-injected CSS variables rather than hardcoding colors or fonts so the app automatically matches the organization's Plana theme and light/dark mode.
-- Property template copies share the [Plana page stylesheet](../../apps/web/src/plana/mcpPage.css). Keep the template's semantic classes stable across copies. Change shared spacing, typography and row layouts there, and check the published MCP resource against the stylesheet when changing markup. The frame installs it once per document, so replacement tool results and theme changes must reuse the same structure and CSS variables.
+- Property template copies share the [Plana page stylesheet](../../apps/web/src/plana/mcpPage.css). Keep the template's semantic classes stable across copies. Change shared spacing, typography and row layouts there, and check the published MCP resource against the stylesheet when changing markup. The frame reuses one stylesheet per document, so replacement tool results and theme changes must reuse the same structure and CSS variables.
 
 ## 4. Live auto-refresh
 

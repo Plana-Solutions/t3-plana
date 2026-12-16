@@ -301,16 +301,16 @@ describe("McpAppFrameView as a page", () => {
     expect(commands.labels).toEqual([]);
   });
 
-  it("hands its running app a new row's call without reloading", async () => {
+  it("updates the stylesheet and row call without reloading the app", async () => {
     setup(
       injectMcpAppDocumentBootstrap(
-        `<script>
+        `<style>html{--source:template}</style><script>
 addEventListener("message", (event) => {
   if (event.data?.id === "init" && event.data.result.hostContext.toolInfo?.tool.name === "items.show_item") {
     parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
   }
   if (event.data?.method !== "ui/notifications/tool-input") return;
-  const text = event.data.params.arguments.id;
+  const text = event.data.params.arguments.id + ":" + getComputedStyle(document.documentElement).getPropertyValue("--source");
   parent.postMessage({ jsonrpc: "2.0", id: text, method: "ui/update-model-context", params: { content: [{ type: "text", text }] } }, "*");
 });
 parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
@@ -323,7 +323,7 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       seen.push(params.content);
     });
     // StrictMode attaches a late-mounting frame twice; the second host still needs the call.
-    const page = (id: string) => (
+    const page = (id: string, documentCss?: string) => (
       <StrictMode>
         <McpAppFrameView
           environmentId={EnvironmentId.make("environment")}
@@ -339,21 +339,27 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
             arguments: { id },
             result: { content: [] },
           }}
+          documentCss={documentCss}
           active
           handlers={{ sendMessage: undefined, updateModelContext }}
         />
       </StrictMode>
     );
     asset.loading = true;
-    await using screen = await render(page("1"));
+    await using screen = await render(page("1", "html{--source:host}"));
     asset.loading = false;
-    await screen.rerender(page("1"));
+    await screen.rerender(page("1", "html{--source:host}"));
     const frame = screen.getByTitle("executor app").element();
-    await vi.waitFor(() => expect(seen).toEqual([[{ type: "text", text: "1" }]]));
-    await screen.rerender(page("2"));
+    await vi.waitFor(() => expect(seen).toEqual([[{ type: "text", text: "1:host" }]]));
+    await screen.rerender(page("2", ""));
     await vi.waitFor(() =>
-      expect(seen).toEqual([[{ type: "text", text: "1" }], [{ type: "text", text: "2" }]]),
+      expect(seen).toEqual([
+        [{ type: "text", text: "1:host" }],
+        [{ type: "text", text: "2:template" }],
+      ]),
     );
+    await screen.rerender(page("3", "html{--source:late}"));
+    await vi.waitFor(() => expect(seen.at(-1)).toEqual([{ type: "text", text: "3:late" }]));
     expect(screen.getByTitle("executor app").element()).toBe(frame);
   });
 });

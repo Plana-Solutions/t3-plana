@@ -280,6 +280,7 @@ window.addEventListener("pagehide",function(event){
 window.addEventListener("click",function(event){
   if(live&&event.isTrusted&&event.target.closest?.("button,input[type=submit],input[type=button]"))post({clicked:true});
 },true);
+var sheet;
 port.onmessage=function(event){
   var data=event.data;
   if(!live||!data)return;
@@ -288,15 +289,15 @@ port.onmessage=function(event){
   if(!confirmed){stop();return;}
   if("alive" in data)post({alive:data.alive});
   else if(typeof data.documentCss==="string"){
-    var style=document.createElement("style");
-    style.textContent=data.documentCss;
-    var install=function(){if(live)document.head.appendChild(style);};
-    if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",install,{once:true});
-    else install();
+    if(!sheet){
+      sheet=new CSSStyleSheet();
+      document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet];
+    }
+    sheet.replaceSync(data.documentCss);
   }
   else window.dispatchEvent(new MessageEvent("message",{data:data.message,origin:data.origin,source:host}));
 };
-host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
+host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},documentCss:"adoptedStyleSheets" in document,proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
 })();</script>`;
   // Preserve captured CSP ahead of executable code, including this bootstrap.
   const prefix =

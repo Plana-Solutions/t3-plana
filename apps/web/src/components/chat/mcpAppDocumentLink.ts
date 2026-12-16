@@ -10,6 +10,7 @@ export function attachMcpAppDocumentLink(
   documentCss?: string,
 ) {
   let port: MessagePort | undefined;
+  let supportsDocumentCss = false;
   let disposed = false;
   let loaded = false;
   let handshakeTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -49,7 +50,8 @@ export function attachMcpAppDocumentLink(
       }
       clearTimeout(handshakeTimeout);
       port = candidate;
-      if (documentCss) port.postMessage({ documentCss });
+      supportsDocumentCss = event.data.documentCss === true;
+      if (supportsDocumentCss && documentCss) port.postMessage({ documentCss });
       port.onmessage = (reply: MessageEvent) => {
         if (disposed) return;
         if (reply.data?.clicked === true) {
@@ -86,6 +88,12 @@ export function attachMcpAppDocumentLink(
   frame.addEventListener("load", onLoad);
   return {
     dispose,
+    setDocumentCss: (css: string | undefined) => {
+      // A pending catalog has no opinion on a pooled document. Only an explicit empty string clears it.
+      if (css === undefined || css === (documentCss ?? "")) return;
+      documentCss = css;
+      if (supportsDocumentCss) port?.postMessage({ documentCss: css });
+    },
     consumeClick: () => {
       const recent = performance.now() - clickedAt < 1_000;
       clickedAt = Number.NEGATIVE_INFINITY;

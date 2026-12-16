@@ -477,9 +477,11 @@ function PooledPage({
         handlers={handlers}
         hostControlsCss={MCP_APP_HOST_CONTROLS_CSS}
         documentCss={
-          entry.document.server === "executor" && appId === propertyAppId
-            ? PLANA_PAGE_CSS
-            : undefined
+          entry.document.server !== "executor" || state?._tag !== "ready"
+            ? undefined
+            : appId === propertyAppId
+              ? PLANA_PAGE_CSS
+              : ""
         }
       />
       {!active || !messageRequest ? null : (

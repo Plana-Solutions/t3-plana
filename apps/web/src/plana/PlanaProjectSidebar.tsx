@@ -76,13 +76,12 @@ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
 import {
   AppPagesMenu,
+  prefetchAppPage,
   useAppPageLink,
   ManageAppsButton,
   McpAppPagesSidebarGroup,
 } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
-import { preloadMcpAppPageView } from "../mcpAppPages/preload";
-import { mcpAppPages } from "../mcpAppPages/state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   useAnyEnvironmentHiding,
@@ -281,14 +280,11 @@ function PageRow(props: {
   );
   const prefetch = () => {
     if (target.disabled || target.isActive) return;
-    preloadMcpAppPageView();
-    if (props.readOnly) {
-      mcpAppPages.prefetchPage(appAtomRegistry, {
-        environmentId: props.environmentId,
-        pageTool: props.pageTool,
-        ...(props.args === undefined ? {} : { arguments: props.args }),
-      });
-    }
+    prefetchAppPage(props.readOnly, {
+      environmentId: props.environmentId,
+      pageTool: props.pageTool,
+      ...(props.args === undefined ? {} : { arguments: props.args }),
+    });
   };
   return (
     <SidebarMenuItem className={props.action ? "flex items-center" : undefined}>
@@ -1004,9 +1000,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const showCaseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
   const prefetchProject = (project: ProjectCase) => {
     if (!canOperate) return;
-    preloadMcpAppPageView();
-    if (!showCaseReadOnly) return;
-    mcpAppPages.prefetchPage(appAtomRegistry, {
+    prefetchAppPage(showCaseReadOnly, {
       environmentId,
       pageTool: app.showCaseTool,
       arguments: { desk: project.desk, key: project.key },
@@ -1289,12 +1283,7 @@ function ProjectView(props: {
     app.overviewTool !== null && isReadOnlyPageTool(target.apps, app.overviewTool);
   const prefetchOverview = () => {
     if (!canOperate || !app.overviewTool) return;
-    preloadMcpAppPageView();
-    if (!overviewReadOnly) return;
-    mcpAppPages.prefetchPage(appAtomRegistry, {
-      environmentId,
-      pageTool: app.overviewTool,
-    });
+    prefetchAppPage(overviewReadOnly, { environmentId, pageTool: app.overviewTool });
   };
 
   return (

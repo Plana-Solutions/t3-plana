@@ -34,6 +34,15 @@ The host checks the active project and requests fresh access through `files.pres
 Keep signed URLs out of navigation and model context. For hosts without this capability,
 the app can still request a download link.
 
+### Rendering Markdown in a page
+
+When `ui/initialize` advertises `hostCapabilities.experimental["plana/render-markdown"]`,
+send `plana/render-markdown` with `{ text }` to render up to 65,536 UTF-16 code units.
+The web and desktop hosts return `{ html }` using T3's Markdown renderer. The fragment
+omits raw HTML and replaces images with their alt text. Handle clicks on its HTTP(S)
+links with `ui/open-link`. Keep the original text for editing and show it as plain text
+if the capability is absent or the request fails. Discard replies for replaced views.
+
 ### Attaching the current selection
 
 Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/blob/6b94a18563b3bece3f81e94ea87c6583a486217e/packages/apps-next/skills/app-authoring/SKILL.md) with their own authorized connection. Standalone pages publish a named JSON object through `ui/update-model-context`. Opening a chat snapshots that selection into a removable attachment. The chip reopens the page, while the agent receives the selection and the app slug. No property link is stored on the thread.

@@ -107,6 +107,25 @@ describe("makeMcpAppHost", () => {
     ]);
   });
 
+  it("negotiates page Markdown alongside other capabilities and bounds render requests", async () => {
+    const method = "plana/render-markdown";
+    const { host, sent } = setup({
+      experimentalCapabilities: { "plana/project-file-preview": {} },
+      renderMarkdown: async (text) => "<p>" + text + "</p>",
+    });
+    initialize(host);
+    expect(sent[0]).toMatchObject({
+      result: {
+        hostCapabilities: { experimental: { [method]: {}, "plana/project-file-preview": {} } },
+      },
+    });
+    host.receive({ jsonrpc: "2.0", id: 1, method, params: { text: "a".repeat(65537) } });
+    host.receive({ jsonrpc: "2.0", id: 2, method, params: { text: "hello" } });
+    await flush();
+    expect(sent[1]).toMatchObject({ id: 1, error: { code: -32602 } });
+    expect(sent[2]).toMatchObject({ id: 2, result: { html: "<p>hello</p>" } });
+  });
+
   it("drops null fields providers report, which the MCP Apps SDK rejects", async () => {
     const { host, sent } = setup({
       callTool: async () => ({ content: [], structuredContent: null, _meta: null }),

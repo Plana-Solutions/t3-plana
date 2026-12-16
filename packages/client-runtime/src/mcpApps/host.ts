@@ -86,6 +86,7 @@ export interface McpAppHostOptions {
   readonly app: McpAppReference;
   readonly hostVersion: string;
   readonly experimentalCapabilities?: Readonly<Record<string, Record<string, never>>>;
+  readonly renderMarkdown?: (text: string) => Promise<string>;
   readonly post: (message: unknown) => void;
   readonly hostContext: () => McpAppHostContext;
 
@@ -253,8 +254,13 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
             requested === MCP_APP_PROTOCOL_VERSION ? requested : MCP_APP_PROTOCOL_VERSION,
           hostInfo: { name: "t3-code", version: options.hostVersion },
           hostCapabilities: {
-            ...(options.experimentalCapabilities
-              ? { experimental: options.experimentalCapabilities }
+            ...(options.experimentalCapabilities || options.renderMarkdown
+              ? {
+                  experimental: {
+                    ...options.experimentalCapabilities,
+                    ...(options.renderMarkdown ? { "plana/render-markdown": {} } : {}),
+                  },
+                }
               : {}),
             openLinks: {},
             serverTools: {},
@@ -298,6 +304,20 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
           return;
         }
         answer(id, () => options.readResource({ uri }));
+        return;
+      }
+      case "plana/render-markdown": {
+        const { renderMarkdown } = options;
+        if (!renderMarkdown) {
+          fail(id, -32601, `Method not found: ${method}`);
+          return;
+        }
+        const { text } = params;
+        if (typeof text !== "string" || text.length > 64 * 1024) {
+          fail(id, -32602, "Expected Markdown text up to 65536 characters.");
+          return;
+        }
+        answer(id, async () => ({ html: await renderMarkdown(text) }));
         return;
       }
       case "ui/open-link": {

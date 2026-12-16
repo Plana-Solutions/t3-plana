@@ -3,8 +3,38 @@ import { adminClient, jwtClient, organizationClient } from "better-auth/client/p
 import { createAuthClient } from "better-auth/react";
 import * as Effect from "effect/Effect";
 
+import { clearCachedSidebar } from "../plana/sidebarCache";
 import { isPlanaAuthConfigured, resolvePlanaAuthUrl } from "./planaAuthConfig";
 import { SIGN_IN_PATH } from "./signInRedirect";
+
+declare global {
+  interface Window {
+    __planaSessionPreflight?: {
+      readonly url: string;
+      readonly expiresAt: number;
+      readonly response: Promise<Response | null>;
+    };
+  }
+}
+
+function consumeSessionPreflight(
+  input: string | URL | Request,
+  init?: RequestInit,
+): Promise<Response> | null {
+  if (typeof window === "undefined") return null;
+  const pending = window.__planaSessionPreflight;
+  if (!pending) return null;
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  if (method !== "GET") return null;
+  const url =
+    typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  if (pending.url !== url || Date.now() > pending.expiresAt) {
+    if (Date.now() > pending.expiresAt) delete window.__planaSessionPreflight;
+    return null;
+  }
+  delete window.__planaSessionPreflight;
+  return pending.response.then((res) => res ?? globalThis.fetch(input, init));
+}
 
 // BetterAuth's client constructor rejects non-HTTP origins such as Electron's `t3code://app` or
 // `file://` when `VITE_PLANA_AUTH_URL` is unset. Keep a reserved placeholder URL so importing this
@@ -34,6 +64,8 @@ export const authClient = createAuthClient({
   basePath: "/api/plana-auth",
   fetchOptions: {
     credentials: "include",
+    customFetchImpl: (input, init) =>
+      consumeSessionPreflight(input, init) ?? globalThis.fetch(input, init),
     onSuccess({ response, data }) {
       const token = response.headers.get("set-auth-jwt");
       if (token && data && typeof data === "object") {
@@ -88,6 +120,7 @@ export function usePlanaAuth() {
 }
 
 export async function signOutOfPlana(): Promise<void> {
+  clearCachedSidebar();
   await authClient.signOut();
   window.location.assign(SIGN_IN_PATH);
 }

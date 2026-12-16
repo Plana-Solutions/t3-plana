@@ -49,6 +49,8 @@ import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 
+const loadPageMarkdown = () => import("~/plana/renderPageMarkdown");
+
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
@@ -195,6 +197,7 @@ export function McpAppFrameView(props: {
   readonly active: boolean;
   readonly handlers: McpAppFrameHandlers;
   readonly hostControlsCss?: string;
+  readonly documentCss?: string | undefined;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -293,6 +296,7 @@ export function McpAppFrameView(props: {
     displayMode,
     toolDefinition,
   }));
+  const documentLinkRef = useRef<ReturnType<typeof attachMcpAppDocumentLink> | null>(null);
   const hostRef = useRef<McpAppHost | null>(null);
 
   const [stepAsideFor, setStepAsideFor] = useState(props.awaitingUser);
@@ -420,10 +424,20 @@ export function McpAppFrameView(props: {
         else setNavigatedAway(true);
         setDisplayMode("inline");
       },
+      readLive().props.documentCss,
     );
     const host = makeMcpAppHost({
       app,
       hostVersion: APP_VERSION,
+      ...(page
+        ? {
+            renderMarkdown: async (text: string) => {
+              requireActive();
+              const { renderPageMarkdown } = await loadPageMarkdown();
+              return renderPageMarkdown(text, requireCurrentDocument);
+            },
+          }
+        : {}),
       ...(props.handlers.experimentalCapabilities
         ? { experimentalCapabilities: props.handlers.experimentalCapabilities }
         : {}),
@@ -599,6 +613,7 @@ export function McpAppFrameView(props: {
         if (size.height !== undefined) setHeight(clampMcpAppHeight(size.height));
       },
     });
+    documentLinkRef.current = documentLink;
     hostRef.current = host;
     lastPageCall.current = undefined;
     sendToolCall(host);
@@ -607,9 +622,15 @@ export function McpAppFrameView(props: {
       frameRef.current = null;
       void host.teardown();
       host.dispose();
+      documentLinkRef.current = null;
       documentLink.dispose();
     };
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pooled iframe can attach before the app catalog identifies its stylesheet
+  useEffect(() => {
+    documentLinkRef.current?.setDocumentCss(props.documentCss);
+  }, [props.documentCss]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes theme, size, display mode and tool definition to the MCP app host in the iframe
   useEffect(() => {

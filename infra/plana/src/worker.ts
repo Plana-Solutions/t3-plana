@@ -33,7 +33,7 @@ import { workspacePath } from "@t3tools/shared/planaPolicyToken";
 import { workspaceMcp, workspaceToken } from "./provisioning/workspace.ts";
 import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
-import { executorNextOrigin } from "./provisioning/model.ts";
+import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
 import * as PolicyControlPlane from "./service.ts";
 
@@ -70,10 +70,6 @@ const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
   }
   return decoded.value;
 });
-
-const decodeExecutorConnections = Schema.decodeUnknownExit(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.NonEmptyString)),
-);
 
 const parseExecutorConnections = Effect.fn("PolicyWorker.parseExecutorConnections")(function* (
   raw: Option.Option<string>,

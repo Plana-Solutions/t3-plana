@@ -67,7 +67,10 @@ export type McpAppListPagesInput = typeof McpAppListPagesInput.Type;
 
 export const McpAppOpenPageInput = Schema.Struct({
   ...McpAppPageTarget,
-  reuseCatalog: Schema.optionalKey(Schema.Boolean),
+  // Older servers must reject speculative opens instead of stripping an unknown flag and running them.
+  reuseCatalog: Schema.optionalKey(
+    Schema.Union([Schema.Boolean, Schema.Literal("fresh-read-only")]),
+  ),
   arguments: ToolArguments,
 });
 export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;

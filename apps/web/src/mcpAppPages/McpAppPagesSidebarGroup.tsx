@@ -29,7 +29,9 @@ import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
+import { preloadMcpAppPageView } from "./preload";
 import { mcpAppPages } from "./state";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
 
@@ -246,12 +248,26 @@ export function useAppPageLink(environmentId: EnvironmentId) {
       ...(canOpen
         ? {
             render: (
-              <Link to={to} params={params} {...(search ? { search } : {})} onClick={onClick} />
+              <Link
+                to={to}
+                params={params}
+                preload="intent"
+                {...(search ? { search } : {})}
+                onClick={onClick}
+              />
             ),
           }
         : {}),
     };
   };
+}
+
+export function prefetchAppPage(
+  readOnly: boolean | undefined,
+  input: Parameters<typeof mcpAppPages.prefetchPage>[1],
+) {
+  preloadMcpAppPageView();
+  if (readOnly) mcpAppPages.prefetchPage(appAtomRegistry, input);
 }
 
 export function AppPagesMenu({
@@ -272,6 +288,9 @@ export function AppPagesMenu({
   return (
     <SidebarMenu>
       {apps.map((app) => {
+        const readOnlyPages = new Set(
+          app.pages.filter((page) => page.readOnly === true).map((page) => page.pageTool),
+        );
         const pages = app.pages.filter((page) => page.sidebar);
         const groups = new Map<string | undefined, McpAppPageRow[]>();
         for (const row of app.rows) {
@@ -290,40 +309,66 @@ export function AppPagesMenu({
                 </h3>
               </SidebarMenuItem>
             )}
-            {entries.map((row) => (
-              <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
-                <SidebarMenuButton size="sm" {...link(row.pageTool, onNavigate, { row: row.id })}>
-                  {row.action === "create" ? (
-                    <PlusIcon className="size-4" />
-                  ) : flat ? (
-                    <AppWindowIcon className="size-4" />
-                  ) : null}
-                  <span className="max-w-full shrink-0 truncate">{row.title}</span>
-                  {row.subtitle === undefined ? null : (
-                    <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
-                      {row.subtitle}
-                    </span>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
+            {entries.map((row) => {
+              const target = link(row.pageTool, onNavigate, { row: row.id });
+              const prefetch = () => {
+                if (target.disabled || target.isActive) return;
+                prefetchAppPage(row.action !== "create" && readOnlyPages.has(row.pageTool), {
+                  environmentId,
+                  pageTool: row.pageTool,
+                  rowId: row.id,
+                  arguments: row.arguments,
+                });
+              };
+              return (
+                <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
+                  <SidebarMenuButton
+                    size="sm"
+                    {...target}
+                    onFocus={prefetch}
+                    onPointerEnter={prefetch}
+                  >
+                    {row.action === "create" ? (
+                      <PlusIcon className="size-4" />
+                    ) : flat ? (
+                      <AppWindowIcon className="size-4" />
+                    ) : null}
+                    <span className="max-w-full shrink-0 truncate">{row.title}</span>
+                    {row.subtitle === undefined ? null : (
+                      <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
+                        {row.subtitle}
+                      </span>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
           </Fragment>
         ));
         return (
           <Fragment key={app.id}>
-            {pages.map((page) => (
-              <SidebarMenuItem key={page.pageTool}>
-                <SidebarMenuButton
-                  size={flat ? "sm" : "default"}
-                  {...link(page.pageTool, onNavigate, flat ? {} : undefined)}
-                >
-                  <AppWindowIcon className="size-4" />
-                  <span className={flat ? "min-w-0 flex-1 truncate" : "flex-1 truncate"}>
-                    {formatAppPageTitle(page.title, page.pageTool)}
-                  </span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
+            {pages.map((page) => {
+              const target = link(page.pageTool, onNavigate, flat ? {} : undefined);
+              const prefetch = () => {
+                if (target.disabled || target.isActive) return;
+                prefetchAppPage(page.readOnly, { environmentId, pageTool: page.pageTool });
+              };
+              return (
+                <SidebarMenuItem key={page.pageTool}>
+                  <SidebarMenuButton
+                    size={flat ? "sm" : "default"}
+                    {...target}
+                    onFocus={prefetch}
+                    onPointerEnter={prefetch}
+                  >
+                    <AppWindowIcon className="size-4" />
+                    <span className={flat ? "min-w-0 flex-1 truncate" : "flex-1 truncate"}>
+                      {formatAppPageTitle(page.title, page.pageTool)}
+                    </span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
             {showAppHeading ? (
               <div className="mt-1 flex items-center gap-2 px-2 py-1 text-muted-foreground text-xs font-medium">
                 <AppWindowIcon className="size-3.5 shrink-0" />

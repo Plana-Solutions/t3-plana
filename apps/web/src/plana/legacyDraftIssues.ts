@@ -4,21 +4,18 @@ import * as Schema from "effect/Schema";
 import type { PersistedDraftThreadState } from "../composerDraftStore";
 import type { StateStorage } from "../lib/storage";
 
-const decode = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Array(
-      Schema.Struct({
-        link: Schema.Struct({
-          threadRef: ScopedThreadRef,
-          projectId: ProjectId,
-          key: ThreadIssueKey,
-          url: InitialThreadIssue.fields.url,
-          displayKey: InitialThreadIssue.fields.displayKey,
-          title: InitialThreadIssue.fields.title,
-        }),
-      }),
-    ),
-  ),
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
+const isEntry = Schema.is(
+  Schema.Struct({
+    link: Schema.Struct({
+      threadRef: ScopedThreadRef,
+      projectId: ProjectId,
+      key: ThreadIssueKey,
+      url: InitialThreadIssue.fields.url,
+      displayKey: InitialThreadIssue.fields.displayKey,
+      title: InitialThreadIssue.fields.title,
+    }),
+  }),
 );
 
 export function migrateLegacyDraftIssues(
@@ -28,10 +25,12 @@ export function migrateLegacyDraftIssues(
   if (!Object.values(drafts).some((draft) => draft.initialIssue === undefined)) return drafts;
   const raw = storage.getItem("plana:case-links:pending:v1");
   if (typeof raw !== "string") return drafts;
-  const links = Option.getOrElse(decode(raw), () => []);
+  const entries = decode(raw);
+  if (Option.isNone(entries)) return drafts;
+  const links = entries.value.filter(isEntry);
   const migrated = { ...drafts };
   for (const [id, draft] of Object.entries(drafts)) {
-    if (draft.promotedTo || draft.initialIssue !== undefined) continue;
+    if (draft.initialIssue !== undefined) continue;
     const match = links.find(
       ({ link }) =>
         link.threadRef.environmentId === draft.environmentId &&

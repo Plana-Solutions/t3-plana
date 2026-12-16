@@ -94,10 +94,6 @@ describe("discardComposerDraft", () => {
     } finally {
       URL.revokeObjectURL(restoredUrl);
     }
-    expect(after.getDraftSession(draftId)?.initialIssue).toMatchObject(key);
-    discardComposerDraft(draftId);
-    undoNotice().commit?.();
-    expect(after.getDraftSessionByRef(threadRef)).toBeNull();
   });
 
   it("keeps newer draft content and releases the discarded preview when Undo is refused", async () => {

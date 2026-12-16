@@ -123,7 +123,7 @@ describe("Plana project sidebar", () => {
     expect(registry.get(view)).toMatchObject({ _tag: "project", desk: "general", caseKey: "4" });
   });
 
-  it("upgrades old project drafts once and clears the issue on reuse outside a project", async () => {
+  it("recovers an interrupted project send and respects a cleared link across tabs", async () => {
     const storage = createMemoryStorage();
     vi.stubGlobal("localStorage", storage);
     vi.stubGlobal("window", new EventTarget());
@@ -134,6 +134,7 @@ describe("Plana project sidebar", () => {
       storage.setItem(
         "plana:case-links:pending:v1",
         JSON.stringify([
+          { link: { ...link, title: "" }, requestedAt: 1 },
           { link: { ...link, projectId: "other", title: "Wrong workspace" }, requestedAt: 1 },
           { link, requestedAt: 1 },
         ]),
@@ -144,7 +145,9 @@ describe("Plana project sidebar", () => {
           version: 9,
           state: {
             draftsByThreadKey: { [draftId]: { prompt: "Continue this project" } },
-            draftThreadsByThreadKey: { [draftId]: { ...ref, threadId: threadRef.threadId } },
+            draftThreadsByThreadKey: {
+              [draftId]: { ...ref, threadId: threadRef.threadId, promotedTo: threadRef },
+            },
           },
         }),
       );
@@ -156,9 +159,14 @@ describe("Plana project sidebar", () => {
       window.dispatchEvent(new Event("beforeunload"));
       await useComposerDraftStore.persist.rehydrate();
       expect(issue()).toMatchObject({ ...link.key, title: project.title });
+      vi.resetModules();
+      const staleTab = (await import("../composerDraftStore")).useComposerDraftStore.getState();
       store.setProjectDraftThreadId(ref, draftId, { initialIssue: null });
       window.dispatchEvent(new Event("beforeunload"));
+      staleTab.setDraftThreadContext(draftId, { branch: "other" });
+      window.dispatchEvent(new Event("beforeunload"));
       await useComposerDraftStore.persist.rehydrate();
+      expect(store.getDraftSession(draftId)?.branch).toBe("other");
       expect(issue()).toBeUndefined();
       expect(store.getComposerDraft(draftId)?.prompt).toBe("Continue this project");
     } finally {

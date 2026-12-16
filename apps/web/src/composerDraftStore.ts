@@ -162,13 +162,18 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
+  combine?: (local: V, previous: V, stored: V) => V,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
     if (Equal.equals(local[key], baseline[key])) continue;
     const value = local[key];
     if (value === undefined) delete merged[key];
-    else merged[key] = value;
+    else {
+      const previous = baseline[key];
+      const saved = stored?.[key];
+      merged[key] = combine && previous && saved ? combine(value, previous, saved) : value;
+    }
   }
   return merged;
 }
@@ -193,6 +198,15 @@ function mergeComposerDraftStates(
       stored.draftThreadsByThreadKey,
       local.draftThreadsByThreadKey,
       baseline.draftThreadsByThreadKey,
+      // A branch change in a stale tab must not undo another tab's project choice.
+      (draft, previous, saved) =>
+        saved.initialIssue !== undefined &&
+        draft.threadId === saved.threadId &&
+        draft.environmentId === saved.environmentId &&
+        draft.projectId === saved.projectId &&
+        Equal.equals(draft.initialIssue, previous.initialIssue)
+          ? { ...draft, initialIssue: saved.initialIssue }
+          : draft,
     ),
     logicalProjectDraftThreadKeyByLogicalProjectKey: mergeDraftRecord(
       stored.logicalProjectDraftThreadKeyByLogicalProjectKey,
@@ -1881,7 +1895,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.envMode === right.envMode &&
     left.startFromOrigin === right.startFromOrigin &&
     left.workspaceExplicit === right.workspaceExplicit &&
-    left.initialIssue === right.initialIssue &&
+    Equal.equals(left.initialIssue, right.initialIssue) &&
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)

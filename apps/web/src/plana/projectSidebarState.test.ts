@@ -157,10 +157,12 @@ describe("Plana project sidebar", () => {
       expect(issue()).toMatchObject({ ...link.key, title: project.title });
       store.setDraftThreadContext(draftId, { branch: "main" });
       window.dispatchEvent(new Event("beforeunload"));
+      storage.removeItem("plana:case-links:pending:v1");
       await useComposerDraftStore.persist.rehydrate();
       expect(issue()).toMatchObject({ ...link.key, title: project.title });
       vi.resetModules();
       const staleTab = (await import("../composerDraftStore")).useComposerDraftStore.getState();
+      const selected = issue()!;
       store.setProjectDraftThreadId(ref, draftId, { initialIssue: null });
       window.dispatchEvent(new Event("beforeunload"));
       staleTab.setDraftThreadContext(draftId, { branch: "other" });
@@ -168,6 +170,10 @@ describe("Plana project sidebar", () => {
       await useComposerDraftStore.persist.rehydrate();
       expect(store.getDraftSession(draftId)?.branch).toBe("other");
       expect(issue()).toBeUndefined();
+      staleTab.setProjectDraftThreadId(ref, draftId, { initialIssue: { ...selected } });
+      window.dispatchEvent(new Event("beforeunload"));
+      await useComposerDraftStore.persist.rehydrate();
+      expect(issue()).toEqual(selected);
       expect(store.getComposerDraft(draftId)?.prompt).toBe("Continue this project");
     } finally {
       vi.unstubAllGlobals();

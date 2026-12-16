@@ -15,6 +15,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { PlanaFeedback } from "../plana/PlanaFeedback";
+import { McpAppPageHost } from "../mcpAppPages/McpAppPageHost";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { PlanaSignInGate } from "../auth/PlanaSignInGate";
 import { isAuthPagePath } from "../auth/signInRedirect";
@@ -223,21 +224,22 @@ function RootRouteBranch() {
       <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
-      {isPlanaAuthConfigured() ? <PlanaFeedback /> : null}
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
-  const appShell = (
+  const shell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
         <Outlet />
+        <McpAppPageHost />
       </AppSidebarLayout>
     </CommandPalette>
   );
 
+  const appShell = isPlanaAuthConfigured() ? <PlanaFeedback>{shell}</PlanaFeedback> : shell;
   return (
     <>
       <ChatGptWelcomeCoordinator />

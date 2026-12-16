@@ -8,8 +8,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -22,6 +24,8 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
+  ThreadId,
+  TurnItemId,
   EXECUTOR_HOST,
   EXECUTOR_TRACKER,
   type ManagedPolicyDocument,
@@ -34,6 +38,7 @@ import { parseRateTable } from "../usage/usagePricing.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import * as EventSink from "./EventSink.ts";
+import { AgentTraceContext } from "./AgentTraceContext.ts";
 import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 
 const decodePlanaBatch = Schema.decodeUnknownEffect(
@@ -326,6 +331,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       yield* Effect.gen(function* () {
         const analytics = yield* AnalyticsService.AnalyticsService;
         const policy = yield* ManagedPolicy.ManagedPolicy;
+        const availability = yield* analytics.feedbackAvailability!.pipe(
+          Stream.toQueue({ capacity: 4 }),
+        );
+        assert.isUndefined(yield* Queue.take(availability));
         // A socket that closes before the first live binding must leave no pending events.
         yield* Effect.scoped(PlanaAnalytics.trackWorkspace(analytics).pipe(Effect.flatten));
         const queued = yield* Deferred.make<void>();
@@ -349,6 +358,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         assert.isFalse(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify(binding);
         yield* policy.reload;
+        const initialScope = yield* Queue.take(availability);
+        assert.isString(initialScope);
         yield* Deferred.await(queued);
         yield* ready;
         yield* analytics.flush;
@@ -360,6 +371,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         assert.isTrue(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify({ ...binding, reportingId: "5".repeat(64) });
         yield* policy.reload;
+        const staleScope = yield* analytics.feedbackScope!;
+        assert.isString(staleScope);
         assert.isTrue(yield* analytics.record("client.turn.requested"));
         header = JSON.stringify(binding);
         yield* policy.reload;
@@ -450,17 +463,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           version: "1.0",
         } as const;
         const submit = analytics.submitFeedback!;
-        assert.isTrue(yield* submit(feedback));
+        const feedbackScope = yield* analytics.feedbackScope!;
+        assert.equal(feedbackScope, initialScope);
+        assert.isFalse(yield* submit({ ...feedback, feedbackScope: staleScope! }));
+        assert.isTrue(yield* submit({ ...feedback, feedbackScope: feedbackScope! }));
         expect(sent[2]?.body).toMatchObject({
           api_key: projectToken,
           batch: [{ event: "plana_feedback_submitted", properties: feedback }],
         });
+        const surveyId = "01a27931-c47f-0000-a9d0-83fad31edfdc";
+        header = JSON.stringify({ ...binding, surveyId });
+        yield* policy.reload;
+        const answer = {
+          threadId: ThreadId.make("private-thread"),
+          runId: "private-run",
+          itemId: TurnItemId.make("private-item"),
+        };
+        const deliveries: number[] = [];
+        const sendAnswer = submit({ ...feedback, answer }).pipe(
+          Effect.provideService(AgentTraceContext, {
+            request: () => undefined,
+            feedback: (threadId, runId, comment) => {
+              assert.deepEqual(
+                [threadId, runId, comment],
+                [answer.threadId, answer.runId, feedback.message],
+              );
+              return {
+                traceId: "a".repeat(32),
+                submit: Effect.sync(() => {
+                  deliveries.push(sent.length);
+                }),
+              };
+            },
+          }),
+        );
+        assert.isTrue(yield* sendAnswer);
+        assert.deepEqual(deliveries, [4]);
+        assert.notInclude(JSON.stringify(sent[3]?.body), "private-");
+        expect(sent[3]?.body).toMatchObject({
+          batch: [
+            {
+              event: "survey sent",
+              properties: {
+                $survey_id: surveyId,
+                $survey_completed: true,
+                answer_id: expect.stringMatching(/^[0-9a-f]{64}$/),
+                $ai_trace_id: "a".repeat(32),
+                "$survey_response_1e65c10d-ca04-4fb9-878d-c05d064e22d7": "Tack!",
+              },
+            },
+          ],
+        });
         denied = true;
         yield* policy.reload;
-        assert.isFalse(yield* submit(feedback));
+        assert.isUndefined(yield* analytics.feedbackScope!);
+        assert.isFalse(yield* sendAnswer);
+        assert.deepEqual(deliveries, [4]);
         assert.isFalse(yield* analytics.record("client.turn.requested"));
       }).pipe(Effect.provide(runtime));
-      assert.equal(sent.length, 3);
+      assert.equal(sent.length, 4);
       assert.equal(sent[1]?.url, "https://eu.i.posthog.com/batch/");
       const body = yield* decodePlanaBatch(sent[1]?.body);
       const projectId = body.batch[2]?.properties.project_id;

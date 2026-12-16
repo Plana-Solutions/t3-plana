@@ -130,6 +130,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   A live catalog subscription lets page switches reuse the signed-in connection’s current
   tool list and snapshot of the app document. Reload and catalog changes force fresh discovery.
   The server rechecks guarded reads against the listed tool before execution.
+  The root route owns the page host so pooled documents survive chat navigation. Hover opens
+  require a fresh read-only declaration because catalog notifications can lag a deployment.
   Executor discovery and recognized reads leave pages alone. A known single-app edit refreshes that app’s
   lists without invalidating the tool catalog. Opaque calls still refresh all apps.
   `packages/client-runtime/src/mcpApps/host.test.ts` ("forwards ui:// links only to openAppLink",
@@ -147,9 +149,10 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   completes a configured MCP server tool call", "Layer 2 verifies Standard Webhooks challenge,
   rejects invalid HMAC, delivers executor.app_event, and unsubscribes on scope close", "Layer 2
   degrades silently when MCP server does not support events/subscribe"),
-  `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("hands its running app a new
-  row's call without reloading"),
+  `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("updates the stylesheet and row
+  call without reloading the app"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").
+- **Apps supply sidebar collections.** Generic app rows can group records and open a creation form on a read-only page of the same app. An inbox or checklist needs no property tools. See `apps/server/src/mcpApps/McpAppPages.test.ts` ("lists pages, sidebar pages and list_items rows") and `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` ("drills into a project").
 - **Project chats follow the case.** Opening a case through an app link or restoring a project page
   from its URL selects the same app, desk and case in the sidebar. Property pages leave that
   selection intact. `apps/web/src/mcpAppPages/framePool.test.ts` and

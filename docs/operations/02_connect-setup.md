@@ -1,5 +1,7 @@
 # T3 Connect setup
 
+Plana uses [BetterAuth and sandbox link grants](06_plana-auth.md). Clerk-only settings below apply to upstream T3 Connect and cannot enable sign-in in this fork.
+
 Deployment and client configuration for T3 Connect. See [T3 Connect](../internals/06_t3-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
 
 ## Public application configuration

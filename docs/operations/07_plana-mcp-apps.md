@@ -40,6 +40,8 @@ Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/
 
 ## 2. Populate sidebar rows with `<app-slug>.list_items`
 
+A hosted catalog can supply apps and chats without a property provider. Plana still recognizes the original project and property pages for project-specific chat navigation. On that provider, ordinary `show_case` and `show_property` rows already appear in Projects and Properties. Other rows and create actions use the same Apps menu as every other provider.
+
 To list dynamic records in Plana's sidebar (for example, individual _fastigheter_), expose a `list_items` tool on the app returning:
 
 ```json
@@ -56,7 +58,35 @@ To list dynamic records in Plana's sidebar (for example, individual _fastigheter
 }
 ```
 
-Clicking a row opens `tool` with `arguments` inside the running page frame.
+Clicking a row opens `tool` with `arguments` inside the running page frame. Give each row a stable ID unique within the app, including action rows. Name the page without the installed app slug.
+
+### Collections and creation
+
+In the generic Apps menu, add `collection` to group rows under an app-supplied heading. T3 preserves the first appearance of each group and the order within each group. Rows without a heading stay together. For example, a contacts app can return a creation row even before it has contacts.
+
+```json
+{
+  "items": [
+    {
+      "id": "new",
+      "collection": "Contacts",
+      "action": "create",
+      "title": "New contact",
+      "tool": "contact",
+      "arguments": { "mode": "create" }
+    },
+    {
+      "id": "ada",
+      "collection": "Contacts",
+      "title": "Ada",
+      "tool": "contact",
+      "arguments": { "id": "ada" }
+    }
+  ]
+}
+```
+
+A `create` row opens a form. Its target must be a model-visible, app-callable page of the same app with `readOnlyHint: true`. Opening or refreshing the page must never create a record. On submission, call the same app operation that agents use. Keep validation and duplicate handling there. Return updated rows on the next `list_items` call. Existing clients display the action as an ordinary page link.
 
 ## 3. Support in-place updates (`ui/notifications/tool-result`)
 
@@ -65,6 +95,7 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 - Always listen for repeated `ui/notifications/tool-input` and `ui/notifications/tool-result` messages over `postMessage` and re-render from `params.structuredContent` (do not assume they arrive only once at load).
 - When calling tools from inside the page (`tools/call`), prefix tool names with `<app-slug>.<tool>` (derived from `hostContext.toolInfo.tool.name` in the `ui/initialize` response if the page shouldn't hardcode its slug).
 - Use the host-injected CSS variables rather than hardcoding colors or fonts so the app automatically matches the organization's Plana theme and light/dark mode.
+- Property template copies share the [Plana page stylesheet](../../apps/web/src/plana/mcpPage.css). Keep the template's semantic classes stable across copies. Change shared spacing, typography and row layouts there, and check the published MCP resource against the stylesheet when changing markup. The frame reuses one stylesheet per document, so replacement tool results and theme changes must reuse the same structure and CSS variables.
 
 ## 4. Live auto-refresh
 

@@ -22,6 +22,8 @@ export const McpAppPageRow = Schema.Struct({
   id: TrimmedNonEmptyString,
   title: Schema.String,
   subtitle: Schema.optionalKey(Schema.String),
+  collection: Schema.optionalKey(TrimmedNonEmptyString),
+  action: Schema.optionalKey(Schema.Literal("create")),
   /** Always a page tool of the same app; `list_items` names it without the app's slug. */
   pageTool: TrimmedNonEmptyString,
   arguments: ToolArguments,
@@ -65,7 +67,10 @@ export type McpAppListPagesInput = typeof McpAppListPagesInput.Type;
 
 export const McpAppOpenPageInput = Schema.Struct({
   ...McpAppPageTarget,
-  reuseCatalog: Schema.optionalKey(Schema.Boolean),
+  // Older servers must reject speculative opens instead of stripping an unknown flag and running them.
+  reuseCatalog: Schema.optionalKey(
+    Schema.Union([Schema.Boolean, Schema.Literal("fresh-read-only")]),
+  ),
   arguments: ToolArguments,
 });
 export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;

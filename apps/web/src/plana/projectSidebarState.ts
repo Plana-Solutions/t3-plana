@@ -2,7 +2,6 @@ import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
-  createEnvironmentRpcCommand,
   environmentSessionGenerationAtom,
   runAtomCommand,
   type AtomCommandResult,
@@ -13,7 +12,6 @@ import {
   ScopedThreadRef,
   ThreadIssueKey,
   threadIssueKeysEqual,
-  WS_METHODS,
   type EnvironmentId,
   type InitialThreadIssue,
   type McpAppCallToolInput,
@@ -31,6 +29,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
 import { pageAppId } from "@t3tools/shared/mcpApp";
+import { mcpAppEnvironment } from "../state/mcpApps";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import {
@@ -41,6 +40,7 @@ import {
   type PlanaSidebarView,
   type ProjectFileTarget,
 } from "./projectSidebar.logic";
+import { clearCachedSidebar, readCachedSidebarCatalog } from "./sidebarCache";
 import { STARTING_LOOK } from "./startingLook";
 
 const PendingCaseLink = Schema.Struct({
@@ -283,7 +283,13 @@ export const planaCatalog = Atom.make((get) => {
   if (environmentId === null) {
     if (!STARTING_LOOK) return null;
     const [only, other] = enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom));
-    return only && !other ? { environmentId: only, app: null, loading: true } : null;
+    if (!only || other) return null;
+    const cached = readCachedSidebarCatalog(only);
+    if (cached) {
+      const app = findPropertyApp(cached.apps);
+      if (app) return { environmentId: only, pages: cached, hidden: [], shown: cached.apps, app };
+    }
+    return { environmentId: only, app: null, loading: true };
   }
   get(mcpAppPages.pagesChangedListener(environmentId));
   const settings = get(serverEnvironment.settingsValueAtom(environmentId));
@@ -299,21 +305,34 @@ export const planaCatalog = Atom.make((get) => {
       return null;
     const reconnecting =
       result._tag === "Failure" && isConnectionTransientError(Cause.squash(result.cause));
+    const loading = AsyncResult.isInitial(result) || result.waiting || reconnecting;
+    if (loading) {
+      const cached = readCachedSidebarCatalog(environmentId);
+      if (cached) {
+        const hidden = settings?.mcpAppPages.hidden ?? [];
+        const visible = cached.apps.filter((entry) => !hidden.includes(entry.id));
+        const app = findPropertyApp(visible);
+        if (app) return { environmentId, pages: cached, hidden, shown: visible, app };
+      }
+    }
     return {
       environmentId,
       app: null,
       catalogOnly: hosted,
-      loading: AsyncResult.isInitial(result) || result.waiting || reconnecting,
+      loading,
     };
   }
   const pages = result.value;
   const hidden = settings?.mcpAppPages.hidden ?? [];
   const visible = pages.apps.filter((app) => !hidden.includes(app.id));
+  const livePages = hosted && settings ? pages : undefined;
   const app = findPropertyApp(visible);
-  if (!app) return null;
-  // The property app has dedicated project and property lists. Only add-ons need generic rows.
-  const rowApps = pages.rowApps?.filter((id) => id !== app.id && !hidden.includes(id));
-  if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app };
+  if (!app)
+    return hosted
+      ? { environmentId, app: null, loading: false, catalogOnly: false, livePages, hidden }
+      : null;
+  const rowApps = pages.rowApps?.filter((id) => !hidden.includes(id));
+  if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app, livePages };
   const detail = AsyncResult.getOrElse(
     get(mcpAppPages.pages({ environmentId, input: { rowApps } })),
     () => null,
@@ -326,7 +345,7 @@ export const planaCatalog = Atom.make((get) => {
             : entry,
         )
       : visible;
-  return { environmentId, pages, hidden, shown, app };
+  return { environmentId, pages, hidden, shown, app, livePages };
 }).pipe(Atom.withLabel("plana:catalog"));
 
 export const planaChatEnvironment = Atom.map(
@@ -341,11 +360,6 @@ const pagesConnection = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`plana:pages-connection:${environmentId}`)),
 );
 
-const callTool = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "environment-command:plana:app-tool",
-  tag: WS_METHODS.mcpAppsCallTool,
-});
-
 type PageRequest = {
   readonly environmentId: EnvironmentId;
   readonly input: Extract<McpAppCallToolInput, { pageTool: string; name: string }>;
@@ -355,7 +369,10 @@ async function invoke(
   registry: AtomRegistry.AtomRegistry,
   request: { environmentId: EnvironmentId; input: McpAppCallToolInput },
 ) {
-  const result = await runAtomCommand(registry, callTool, request, { reportFailure: false });
+  const result = await runAtomCommand(registry, mcpAppEnvironment.callTool, request, {
+    reportFailure: false,
+    label: "environment-command:plana:app-tool",
+  });
   return result._tag === "Success" && !result.value.isError ? result.value : null;
 }
 
@@ -483,47 +500,24 @@ export function showMoreItems(
   else registry.update(pageLimits(key), (count) => count + 1);
 }
 
-const decodePropertyMatches = Schema.decodeUnknownOption(
-  Schema.Struct({
-    items: Schema.Array(Schema.Struct({ title: Schema.String })),
-    nextCursor: Schema.optional(Schema.String),
-  }),
-);
-
 export async function createProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   app: { readonly id: string; readonly showPropertyTool: string },
   title: string,
-): Promise<"created" | "duplicate" | "failed"> {
-  const request = (action: "list" | "create", args: Record<string, unknown>) =>
-    invoke(registry, {
-      environmentId,
-      input: {
-        pageTool: app.showPropertyTool,
-        name: `${app.id}.properties.${action}`,
-        arguments: args,
-      },
-    });
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  do {
-    const result = await request("list", {
-      query: title,
-      includeArchived: true,
-      ...(cursor ? { cursor } : {}),
-    });
-    const page = decodePropertyMatches(result?.structuredContent);
-    if (Option.isNone(page)) return "failed";
-    if (page.value.items.some((item) => item.title.trim().toLowerCase() === title.toLowerCase()))
-      return "duplicate";
-    cursor = page.value.nextCursor;
-    if (cursor && seen.has(cursor)) return "failed";
-    if (cursor) seen.add(cursor);
-  } while (cursor);
-  if (!(await request("create", { title }))) return "failed";
+) {
+  const result = await invoke(registry, {
+    environmentId,
+    input: {
+      pageTool: app.showPropertyTool,
+      name: `${app.id}.properties.create`,
+      arguments: { title },
+    },
+  });
+  if (!result) return false;
+  clearCachedSidebar(environmentId);
   mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
-  return "created";
+  return true;
 }
 
 export async function createBlankProject(
@@ -537,6 +531,7 @@ export async function createBlankProject(
     input: { pageTool: app.showCaseTool, name: `${app.id}.cases.create`, arguments: { title } },
   });
   if (!result) return null;
+  clearCachedSidebar(environmentId);
   mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
   return decodeProjectCase(result.structuredContent)[0] ?? null;
 }
@@ -568,6 +563,7 @@ export async function changeProject(
     },
   });
   if (!result) return false;
+  clearCachedSidebar(environmentId);
   mcpAppPages.applyPagesChanged(registry, environmentId, { app: appId });
   return true;
 }

@@ -29,12 +29,12 @@ interface PageRoute {
 export function createPageVisitTracker() {
   let route: PageRoute | undefined;
   let counted = false;
-  return (next: PageRoute, call?: McpAppToolCall): McpAppPageVisit | undefined => {
+  return (next: PageRoute | undefined, call?: McpAppToolCall): McpAppPageVisit | undefined => {
     if (!Equal.equals(route, next)) {
       route = next;
       counted = false;
     }
-    if (counted || !call?.result || call.result.isError) return;
+    if (!next || counted || !call?.result || call.result.isError) return;
     counted = true;
     const { pageTool } = next;
     const app = pageAppId(pageTool);

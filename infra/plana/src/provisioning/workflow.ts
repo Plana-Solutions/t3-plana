@@ -25,6 +25,7 @@ import {
   Stage,
   Storage,
   StorageBlock,
+  decodeExecutorConnections,
   executorNextOrigin,
   type Block,
   type ExistingDevConfig,
@@ -161,14 +162,10 @@ export const loadProvisioningConfig = Effect.gen(function* () {
   return yield* provisioningConfigForStage((yield* Alchemy.Stack).stage);
 });
 
-const decodeLegacyMap = Schema.decodeUnknownExit(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.NonEmptyString)),
-);
-
 const loadLegacyConnectionIds = Effect.gen(function* () {
   const raw = yield* nonEmptyString("PLANA_EXECUTOR_CONNECTIONS");
   if (Option.isNone(raw)) return new Set<string>();
-  const decoded = decodeLegacyMap(raw.value);
+  const decoded = decodeExecutorConnections(raw.value);
   return Exit.isSuccess(decoded) ? new Set(Object.values(decoded.value)) : new Set<string>();
 });
 

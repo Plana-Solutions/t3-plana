@@ -87,15 +87,9 @@ export const platformGuard = {
   hooks: {
     before: [
       {
-        matcher: (ctx) => ctx.path !== "/get-session" && !!ctx.headers?.has("cookie"),
+        matcher: (ctx) =>
+          !!ctx.request && (ctx.path === "/token" || !!ctx.path?.startsWith("/admin/")),
         handler: createAuthMiddleware(async (ctx) => {
-          const current = await getSessionFromCtx(ctx, { disableRefresh: true });
-          if (!current) return;
-          const actor = current.session.impersonatedBy;
-          if (typeof actor === "string") {
-            if (ctx.path === "/sign-out") return;
-            throw new APIError("FORBIDDEN");
-          }
           if (
             ctx.path === "/admin/list-users" &&
             (ctx.query?.filterField !== "email" ||
@@ -104,6 +98,9 @@ export const platformGuard = {
               !ctx.query.filterValue)
           )
             throw new APIError("FORBIDDEN");
+          const current = await getSessionFromCtx(ctx, { disableRefresh: true });
+          if (!current) throw new APIError("UNAUTHORIZED");
+          if (current.session.impersonatedBy) throw new APIError("FORBIDDEN");
           if (ctx.path === "/token" && !current.session.activeOrganizationId)
             throw new APIError("FORBIDDEN");
           if (ctx.path?.startsWith("/admin/") && !current.user.emailVerified)

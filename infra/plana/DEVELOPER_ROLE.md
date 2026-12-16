@@ -23,6 +23,15 @@ member’s own session. Policy records the actor, target and time in `platformAu
 returning the snapshot. It issues no customer session or workspace credentials. The
 dashboard clears the snapshot after ten minutes or when you select **End preview**.
 
+## Cutover and rollback
+
+Before enabling platform roles, record any legacy developer grants. Remove
+`PLANA_INTERNAL_ORG_ID` from the stage and deploy the previous Policy with that
+setting absent. Verify the internal inspection endpoint denies a legacy developer.
+Keep this build as the rollback target. Rolling back to a version with the old
+organization ID can restore revoked inspection through stale membership roles.
+After deploying the new Policy, explicitly assign verified staff their platform roles.
+
 ## Assign or revoke access
 
 Run from `infra/plana` with the stage's PlanaAuthDb ID, `CLOUDFLARE_ACCOUNT_ID` and

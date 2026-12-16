@@ -69,12 +69,6 @@ const access = ` FROM plana_chat_access a
   JOIN user u ON u.id=o.userId
   WHERE v.userId=?`;
 
-export const sharedChatViewer = (auth: PlanaAuthInstance, headers: Headers) =>
-  auth.getSession(headers).pipe(
-    Effect.map((current) => (current && !current.session.impersonatedBy ? current.user : null)),
-    Effect.orElseSucceed(() => null),
-  );
-
 export const sharedChats = (config: {
   auth: PlanaAuthInstance;
   sendAccountEvent: SendAccountEvent;
@@ -148,7 +142,10 @@ export const sharedChats = (config: {
       source.headers.get("origin") !== origin
     )
       return denied;
-    const current = sharedChatViewer(auth, source.headers);
+    const current = auth.getSession(source.headers).pipe(
+      Effect.map((current) => (current && !current.session.impersonatedBy ? current.user : null)),
+      Effect.orElseSucceed(() => null),
+    );
     const viewer = (yield* current)?.id;
     if (!viewer) return denied;
     const id = url.searchParams.get("share");

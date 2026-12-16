@@ -23,7 +23,6 @@ import { PolicyStorage, layer as policyLayer } from "../service.ts";
 import { AccountEventNotDelivered, type AccountEvent } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
 import { inviteMember, isInviteError, type InviteContext } from "./invite.ts";
-import { sharedChatViewer } from "../sharedChats.ts";
 import * as PlanaAuth from "./planaAuth.ts";
 import { makePlanaTokenVerifier } from "./planaToken.ts";
 
@@ -900,7 +899,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
   it.effect("keeps platform sessions and audited account previews outside workspaces", () =>
     Effect.gen(function* () {
       const organizationId = yield* provision("preview", "customer@preview.test");
-      const customer = yield* acceptInvitation("customer@preview.test");
+      yield* acceptInvitation("customer@preview.test");
       const { context, userId: targetId } = yield* memberOf("customer@preview.test");
       const email = "staff@preview.test";
       const { id: actorId } = yield* Effect.promise(() =>
@@ -946,6 +945,13 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal((yield* get("get-session", staff.cookie)).headers.get("set-auth-jwt"), null);
       assert.equal((yield* get("token", staff.cookie)).status, 403);
       assert.equal((yield* get("admin/list-users", staff.cookie)).status, 403);
+      assert.equal(
+        (yield* get(
+          "admin/list-users?filterField=email&filterOperator=eq&filterValue=customer%40preview.test",
+          "",
+        )).status,
+        401,
+      );
       const lookup = yield* get(
         "admin/list-users?filterField=email&filterOperator=eq&filterValue=customer%40preview.test",
         staff.cookie,
@@ -973,15 +979,6 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         organizationId,
         companyRole: "owner",
       });
-      const auth = yield* PlanaAuth.PlanaAuth;
-      assert.equal(
-        (yield* sharedChatViewer(auth, new Headers({ cookie: staff.cookie })))?.id,
-        actorId,
-      );
-      assert.equal(
-        (yield* sharedChatViewer(auth, new Headers({ cookie: customer.cookie })))?.id,
-        targetId,
-      );
       assert.equal((yield* get("token", staff.cookie)).status, 403);
       yield* role("support");
       assert.equal((yield* preview()).status, 403);

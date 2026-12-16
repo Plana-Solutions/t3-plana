@@ -1,6 +1,7 @@
 import { T, useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
@@ -54,25 +55,21 @@ export function PlatformAdministration({
     email: string;
     organizationId: string;
     companyRole: string | null;
+    expiresAt: number;
   } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clear the account snapshot on timeout or when leaving the page.
-  useEffect(() => {
-    if (!preview) return;
-    const close = () => setPreview(null);
-    const timer = window.setTimeout(close, 600000);
-    window.addEventListener("pagehide", close);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("pagehide", close);
-    };
-  }, [preview]);
+  const expired = useDeadlinePassed(preview?.expiresAt ?? null);
+  if (preview && expired) setPreview(null);
   const openPreview = async (userId: string) => {
-    const result = await authClient.$fetch<NonNullable<typeof preview>>("/plana/preview-account", {
-      method: "POST",
-      body: { userId },
-    });
+    const result = await authClient.$fetch<Omit<NonNullable<typeof preview>, "expiresAt">>(
+      "/plana/preview-account",
+      {
+        method: "POST",
+        body: { userId },
+      },
+    );
+    if (result.error?.status === 404) return setError(gt`No organization`);
     if (result.error) throw result.error;
-    setPreview(result.data);
+    setPreview({ ...result.data, expiresAt: Date.now() + 10 * 60_000 });
   };
   return (
     <StandalonePage>
@@ -91,7 +88,7 @@ export function PlatformAdministration({
         {preview ? (
           <>
             <p className="break-all text-sm">{preview.organizationId}</p>
-            <p>
+            <p className="text-sm text-muted-foreground">
               <T>
                 This preview is logged and expires after 10 minutes. Chats and files are
                 unavailable.
@@ -125,7 +122,7 @@ export function PlatformAdministration({
                     void run(() => lookup(value));
                   }}
                 >
-                  <label className="min-w-0 flex-1 space-y-2 text-sm">
+                  <label className="flex min-w-0 flex-1 flex-col gap-2 text-sm">
                     <T>Email</T>
                     <Input
                       nativeInput

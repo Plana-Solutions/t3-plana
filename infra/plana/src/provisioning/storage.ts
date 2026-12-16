@@ -63,10 +63,10 @@ const storageFailure = (operation: typeof StorageBlock.Type) =>
 const cloudflare = (config: Pick<StorageConfig, "cloudflareToken">) =>
   Credentials.fromApiToken({ apiToken: config.cloudflareToken });
 
-const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
+export const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
   token: Redacted.Redacted<string>,
   stage: Stage,
-  path: "/executor-files" | "/plana-parents",
+  path: "/executor-files" | "/plana-parents" | "/executor-bots",
   name: string,
   create?: string,
 ) {
@@ -112,7 +112,9 @@ const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
   if (!result) return null;
   if (result.secret.secretValueHidden) return yield* Effect.fail("Secret unavailable");
   const value = result.secret.secretValue;
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
+  const raw = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+  if (!raw) return yield* Effect.fail("Secret unavailable");
+  return raw;
 });
 
 const ensureEuBucket = Effect.fn("Storage.ensureEuBucket")(function* (

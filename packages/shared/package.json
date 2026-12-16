@@ -32,6 +32,10 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./planaJwt": {
+      "types": "./src/planaJwt.ts",
+      "import": "./src/planaJwt.ts"
+    },
     "./planaRoles": {
       "types": "./src/planaRoles.ts",
       "import": "./src/planaRoles.ts"

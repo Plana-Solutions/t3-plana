@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Signature from "effect/crypto/Signature";
-import { Jwks, Jwt } from "effect/jose";
+import { Jwks } from "effect/jose";
+import { verifyPlanaJwt } from "@t3tools/shared/planaJwt";
 
 import * as RelayConfiguration from "../Config.ts";
 
@@ -23,12 +24,6 @@ export interface PlanaPrincipal {
   readonly email: string | null;
 }
 
-const Claims = Schema.Struct({
-  email: Schema.optional(Schema.NullOr(Schema.String)),
-  org_id: Schema.optional(Schema.NullOr(Schema.String)),
-  org_role: Schema.optional(Schema.NullOr(Schema.String)),
-});
-
 export const jwksUrl = (issuer: string) => `${issuer.replace(/\/+$/, "")}/api/plana-auth/jwks`;
 
 export class PlanaTokens extends Context.Service<
@@ -40,27 +35,21 @@ export const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const jwks = yield* Jwks.Jwks;
   const signature = yield* Signature.Signature;
-  const issuer = config.planaAuthIssuer.replace(/\/+$/, "");
-
   return PlanaTokens.of({
     verify: Effect.fn("relay.auth.plana.verify")(function* (token) {
-      const verified = yield* Jwt.verifyWithKeySet(Claims, token, {
-        issuer,
+      const { claims } = yield* verifyPlanaJwt(token, {
+        issuer: config.planaAuthIssuer,
         audience: config.planaAuthAudience,
-        algorithms: ["EdDSA"],
-        requiredClaims: ["sub", "exp"],
       }).pipe(
         Effect.provideService(Jwks.Jwks, jwks),
         Effect.provideService(Signature.Signature, signature),
         Effect.mapError((cause) => new PlanaTokenRejected({ cause })),
       );
-      const userId = verified.registeredClaims.sub;
-      if (!userId) return yield* new PlanaTokenRejected({ cause: "missing_subject" });
       return {
-        userId,
-        orgId: verified.claims.org_id || null,
-        orgRole: verified.claims.org_role || null,
-        email: verified.claims.email || null,
+        userId: claims.sub,
+        orgId: claims.org_id || null,
+        orgRole: claims.org_role || null,
+        email: claims.email || null,
       };
     }),
   });

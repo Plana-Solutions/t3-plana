@@ -34,8 +34,8 @@ export interface MarkdownExtensions {
   readonly userMessage?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
   readonly leadingWhitespace?: boolean;
-  /** A saved file's Markdown, which must not load URLs or act: links, images and HTML are text. */
-  readonly inert?: boolean;
+  /** Saved files are inert. App pages can keep web links and inline code, but never load media. */
+  readonly inert?: boolean | "app-page";
   /** The whole message flattened to one line of text and math, or `fallback` when empty. */
   readonly preview?: { readonly fallback: string; readonly maxLength: number };
   /** A change request's body: root-relative media resolve on its host, and references link. */
@@ -1258,13 +1258,15 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
   };
 }
 
-/** Links become their text, images their alt text, inline code plain text, Mermaid plain code. */
-function makeInert(node: Root | Element) {
+function makeInert(node: Root | Element, appPage: boolean) {
   const children = node.children as ElementContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type !== "element") continue;
-    if (child.tagName === "a") {
+    if (
+      child.tagName === "a" &&
+      !(appPage && /^https?:\/\//i.test(String(child.properties.href)))
+    ) {
       children.splice(index, 1, ...child.children);
       index--;
       continue;
@@ -1273,7 +1275,7 @@ function makeInert(node: Root | Element) {
       children[index] = { type: "text", value: String(child.properties.alt ?? "") };
       continue;
     }
-    if (child.tagName === "code" && child.properties.dataInlineCode !== undefined) {
+    if (!appPage && child.tagName === "code" && child.properties.dataInlineCode !== undefined) {
       children[index] = { type: "text", value: textOf(child) };
       continue;
     }
@@ -1283,7 +1285,7 @@ function makeInert(node: Root | Element) {
     ) {
       child.properties.className = ["language-text"];
     }
-    makeInert(child);
+    makeInert(child, appPage);
   }
 }
 
@@ -1393,7 +1395,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (insights) restorePositions(hast, insights.toOriginal);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
-  if (extensions.inert) makeInert(hast);
+  if (extensions.inert) makeInert(hast, extensions.inert === "app-page");
   if (extensions.preview) return flattenPreview(hast, extensions.preview);
   addHeadingIds(hast);
   addTextDirection(hast as never);

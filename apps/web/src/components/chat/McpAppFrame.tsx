@@ -427,6 +427,16 @@ export function McpAppFrameView(props: {
     const host = makeMcpAppHost({
       app,
       hostVersion: APP_VERSION,
+      ...(page
+        ? {
+            renderMarkdown: async (text: string) => {
+              requireActive();
+              const { renderPageMarkdown } = await import("~/plana/renderPageMarkdown");
+              requireCurrentDocument();
+              return renderPageMarkdown(text);
+            },
+          }
+        : {}),
       ...(props.handlers.experimentalCapabilities
         ? { experimentalCapabilities: props.handlers.experimentalCapabilities }
         : {}),

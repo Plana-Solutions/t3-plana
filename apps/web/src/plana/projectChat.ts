@@ -20,6 +20,7 @@ import {
   caseDisplayKey,
   caseIssueKey,
   decodeProjectCase,
+  decodeProjectCases,
   type ProjectCase,
   type PropertyApp,
 } from "./projectSidebar.logic";
@@ -30,6 +31,7 @@ import {
   planaCatalog,
   planaSidebarView,
 } from "./projectSidebarState";
+import { readCachedSidebarTool, writeCachedSidebarTool } from "./sidebarCache";
 
 export const deskProjectsFor = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -81,16 +83,39 @@ export const selectedProject = Atom.family(
       const current = get(activeCaseResult(environmentId, app.id, desk, key));
       const matches = (item: ProjectCase) => item.desk === desk && item.key === key;
       const displayed = decodeProjectCase(current?.case).find(matches);
+      if (displayed) {
+        writeCachedSidebarTool(environmentId, `${app.id}.cases.get`, { desk, key }, current?.case);
+      }
       if (displayed?.states || displayed?.deletedAt) return { ...view, project: displayed };
+      // Reuse the already-loaded open project list so sidebar sections and linked properties
+      // render on frame #1 before show_case / cases.get finishes.
+      const listedOpen = AsyncResult.getOrElse(
+        get(
+          appTool(environmentId, app.showCaseTool, `${app.id}.cases.list`, {
+            state: "open",
+            limit: 50,
+          }),
+        ),
+        () => null,
+      );
+      const listed = decodeProjectCases(listedOpen).find(matches);
       const result = AsyncResult.getOrElse(
         get(appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key })),
         () => null,
       );
+      if (result !== null) {
+        writeCachedSidebarTool(environmentId, `${app.id}.cases.get`, { desk, key }, result);
+      }
       const fetched = decodeProjectCase(result).find(matches);
+      const cached =
+        displayed || fetched
+          ? undefined
+          : decodeProjectCase(
+              readCachedSidebarTool(environmentId, `${app.id}.cases.get`, { desk, key }),
+            ).find(matches);
+      const base = displayed ?? fetched ?? cached ?? listed;
       const project =
-        displayed && fetched?.states
-          ? { ...displayed, states: fetched.states }
-          : (displayed ?? fetched);
+        base && fetched?.states && !base.states ? { ...base, states: fetched.states } : base;
       return { ...view, project };
     }),
 );

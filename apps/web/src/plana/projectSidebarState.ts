@@ -41,6 +41,11 @@ import {
   type PlanaSidebarView,
   type ProjectFileTarget,
 } from "./projectSidebar.logic";
+import {
+  clearCachedSidebar,
+  readCachedSidebarCatalog,
+  writeCachedSidebarCatalog,
+} from "./sidebarCache";
 import { STARTING_LOOK } from "./startingLook";
 
 const PendingCaseLink = Schema.Struct({
@@ -283,7 +288,13 @@ export const planaCatalog = Atom.make((get) => {
   if (environmentId === null) {
     if (!STARTING_LOOK) return null;
     const [only, other] = enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom));
-    return only && !other ? { environmentId: only, app: null, loading: true } : null;
+    if (!only || other) return null;
+    const cached = readCachedSidebarCatalog(only);
+    if (cached) {
+      const app = findPropertyApp(cached.apps);
+      if (app) return { environmentId: only, pages: cached, hidden: [], shown: cached.apps, app };
+    }
+    return { environmentId: only, app: null, loading: true };
   }
   get(mcpAppPages.pagesChangedListener(environmentId));
   const settings = get(serverEnvironment.settingsValueAtom(environmentId));
@@ -299,14 +310,25 @@ export const planaCatalog = Atom.make((get) => {
       return null;
     const reconnecting =
       result._tag === "Failure" && isConnectionTransientError(Cause.squash(result.cause));
+    const loading = AsyncResult.isInitial(result) || result.waiting || reconnecting;
+    if (loading) {
+      const cached = readCachedSidebarCatalog(environmentId);
+      if (cached) {
+        const hidden = settings?.mcpAppPages.hidden ?? [];
+        const visible = cached.apps.filter((entry) => !hidden.includes(entry.id));
+        const app = findPropertyApp(visible);
+        if (app) return { environmentId, pages: cached, hidden, shown: visible, app };
+      }
+    }
     return {
       environmentId,
       app: null,
       catalogOnly: hosted,
-      loading: AsyncResult.isInitial(result) || result.waiting || reconnecting,
+      loading,
     };
   }
   const pages = result.value;
+  if (hosted) writeCachedSidebarCatalog(environmentId, pages);
   const hidden = settings?.mcpAppPages.hidden ?? [];
   const visible = pages.apps.filter((app) => !hidden.includes(app.id));
   const app = findPropertyApp(visible);
@@ -497,6 +519,7 @@ export async function createProperty(
     },
   });
   if (!result) return false;
+  clearCachedSidebar(environmentId);
   mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
   return true;
 }
@@ -512,6 +535,7 @@ export async function createBlankProject(
     input: { pageTool: app.showCaseTool, name: `${app.id}.cases.create`, arguments: { title } },
   });
   if (!result) return null;
+  clearCachedSidebar(environmentId);
   mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
   return decodeProjectCase(result.structuredContent)[0] ?? null;
 }
@@ -543,6 +567,7 @@ export async function changeProject(
     },
   });
   if (!result) return false;
+  clearCachedSidebar(environmentId);
   mcpAppPages.applyPagesChanged(registry, environmentId, { app: appId });
   return true;
 }

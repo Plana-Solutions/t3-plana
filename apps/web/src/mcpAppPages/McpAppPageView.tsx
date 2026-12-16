@@ -546,11 +546,13 @@ export function McpAppPageView({
   pageTool,
   rowId,
   args,
+  background = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly pageTool: string;
   readonly rowId: string | null;
   readonly args?: Readonly<Record<string, unknown>> | null;
+  readonly background?: boolean;
 }): ReactNode {
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -598,13 +600,15 @@ export function McpAppPageView({
       : { environmentId, connection, pageTool, rowId };
   const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
   const wantKey = want === undefined ? null : targetKey;
-  useAtomValue(mcpAppPages.activePageTracker(wantKey ?? ""));
+  useAtomValue(mcpAppPages.activePageTracker(background ? "" : (wantKey ?? "")));
   const openArguments = row === null ? (args ?? NO_ARGUMENTS) : row?.arguments;
   const sidebarArguments = openArguments ?? (want && pooled?.toolCall.arguments);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the active MCP page's resolved arguments to the Plana sidebar registry before paint
   useLayoutEffect(() => {
-    if (!appHidden) enterPlanaPage(appAtomRegistry, environmentId, pageTool, sidebarArguments);
-  }, [appHidden, environmentId, pageTool, sidebarArguments]);
+    if (!background && !appHidden) {
+      enterPlanaPage(appAtomRegistry, environmentId, pageTool, sidebarArguments);
+    }
+  }, [background, appHidden, environmentId, pageTool, sidebarArguments]);
   const active = want === undefined ? undefined : pooled;
   const sameRecord =
     active !== undefined &&
@@ -612,22 +616,26 @@ export function McpAppPageView({
     (openArguments === undefined || Equal.equals(active.toolCall.arguments ?? {}, openArguments));
   const activeMatches = sameRecord && (active.refreshGeneration ?? 0) === refreshGeneration;
   const openResult = useAtomValue(
-    want !== undefined && openArguments !== undefined && !activeMatches
+    !background && want !== undefined && openArguments !== undefined && !activeMatches
       ? mcpAppPages.openedPage({ ...want, arguments: openArguments, refreshGeneration })
       : mcpAppPages.idleOpenResultAtom,
   );
   const outcome = openResult._tag === "Success" ? openResult.value : null;
-  const displayActive = outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined;
+  const switchingInPlace =
+    !background && active !== undefined && !sameRecord && outcome === null && openResult.waiting;
+  const displayActive =
+    outcome?._tag === "Ready" ? outcome.frame : sameRecord || switchingInPlace ? active : undefined;
   const visiblePool = nextFramePool(
     pool,
-    displayActive,
+    outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined,
     keepAliveKeys({ environmentId, connection, state, hidden, pool }),
   );
   const failureMessage = outcome?._tag === "Failed" ? outcome.message : null;
-  const pageResult = displayActive?.toolCall.result;
-  const caseResult = appHidden
-    ? null
-    : caseResultForPage(environmentId, pageTool, sidebarArguments);
+  const resolvedActive =
+    outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined;
+  const pageResult = resolvedActive?.toolCall.result;
+  const caseResult =
+    background || appHidden ? null : caseResultForPage(environmentId, pageTool, sidebarArguments);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState shares the visible frame result with the sidebar, independently of navigation
   useLayoutEffect(() => {
     if (!caseResult || (!pageResult && !failureMessage)) return;
@@ -670,7 +678,10 @@ export function McpAppPageView({
       ? findPropertyApp([found.app])
       : null;
   const [visit] = useState(createPageVisitTracker);
-  const visibleCall = hosted && canOperate && shown ? displayActive.toolCall : undefined;
+  const visibleCall =
+    !background && hosted && canOperate && resolvedActive !== undefined && failureMessage === null
+      ? resolvedActive.toolCall
+      : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- report a successful route visit to the server even when the frame was already pooled
   useEffect(() => {
     const input = visit({ environmentId, pageTool, rowId, args }, visibleCall);
@@ -734,9 +745,13 @@ export function McpAppPageView({
 
   return (
     <SidebarInset
-      {...workspaceAreaProps("home", 1, heading)}
-      role="main"
-      className="h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none"
+      {...(background ? {} : workspaceAreaProps("home", 1, heading))}
+      role={background ? undefined : "main"}
+      inert={background}
+      className={cn(
+        "h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none",
+        background && "hidden",
+      )}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {isElectron ? <WorkspacePageHeader electron /> : null}
@@ -801,11 +816,15 @@ export function McpAppPageView({
           </div>
         )}
         {visiblePool.map((entry) => {
-          const visible = shown && poolKey(entry) === wantKey;
+          const visible = !background && shown && poolKey(entry) === wantKey;
           return (
             <div
               key={frameKey(entry)}
-              className={visible ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}
+              aria-busy={visible && switchingInPlace ? true : undefined}
+              className={cn(
+                visible ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden",
+                visible && switchingInPlace && "opacity-70 transition-opacity duration-150",
+              )}
             >
               <PooledPage
                 actions={
@@ -814,7 +833,7 @@ export function McpAppPageView({
                     : null
                 }
                 entry={entry}
-                active={visible}
+                active={visible && !switchingInPlace}
                 managedPropertyAppId={managedPropertyAppId}
                 propertyAppId={propertyAppId}
                 state={state}
@@ -824,7 +843,7 @@ export function McpAppPageView({
           );
         })}
       </div>
-      {propertyAppId && !appHidden ? (
+      {!background && propertyAppId && !appHidden ? (
         <ProjectPageFilePanel environmentId={environmentId} appId={propertyAppId} />
       ) : null}
     </SidebarInset>

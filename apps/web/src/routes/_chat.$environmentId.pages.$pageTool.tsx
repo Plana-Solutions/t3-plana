@@ -1,21 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 import * as Predicate from "effect/Predicate";
-
-import { McpAppPageView } from "../mcpAppPages/McpAppPageView";
-
-function McpAppPageRouteView() {
-  const { environmentId, pageTool } = Route.useParams();
-  const { row, args } = Route.useSearch();
-  return (
-    <McpAppPageView
-      environmentId={EnvironmentId.make(environmentId)}
-      pageTool={pageTool}
-      rowId={row ?? null}
-      args={args ?? null}
-    />
-  );
-}
 
 type PageSearch = {
   readonly row?: string;
@@ -23,6 +7,7 @@ type PageSearch = {
   readonly args?: Readonly<Record<string, unknown>>;
 };
 
+// _chat owns McpAppPageView so pooled iframes survive switching to chats or settings.
 export const Route = createFileRoute("/_chat/$environmentId/pages/$pageTool")({
   validateSearch: (search: Record<string, unknown>): PageSearch => ({
     ...(typeof search.row === "string" && search.row !== "" ? { row: search.row } : {}),
@@ -30,5 +15,4 @@ export const Route = createFileRoute("/_chat/$environmentId/pages/$pageTool")({
       ? { args: search.args as Readonly<Record<string, unknown>> }
       : {}),
   }),
-  component: McpAppPageRouteView,
 });

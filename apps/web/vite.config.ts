@@ -427,6 +427,151 @@ function bootstrapTitlePlugin(): Plugin {
   };
 }
 
+function hostedDashboardAssetsPlugin(): Plugin {
+  const isPlanaBuild = configuredPlanaPolicyUrl.length > 0;
+  const relayOrigin = URL.parse(configuredRelayUrl)?.origin;
+  const policyOrigin = URL.parse(configuredPlanaPolicyUrl)?.origin;
+  return {
+    name: "plana:hosted-dashboard-assets",
+    apply: "build",
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        // Cloudflare Workers Assets caps `_headers` at 100 rules, and a wildcard `/assets/*` would
+        // cache SPA fallback HTML for missing chunks. Prioritize boot-critical static deps first,
+        // then fill the remaining budget with ChatView/McpAppPageView/auth chunks by byte size.
+        const hashedAsset =
+          /^assets\/.+-[\w-]{8}\.(?:js|mjs|css|woff2|wasm|svg|png|webp|glb|zst)$/u;
+        const collectTier = (pattern: RegExp) => {
+          const files = new Set<string>();
+          const visit = (file: string) => {
+            const entry = bundle[file];
+            if (entry?.type !== "chunk" || files.has(file)) return;
+            files.add(file);
+            for (const dep of entry.imports) visit(dep);
+          };
+          for (const chunk of Object.values(bundle)) {
+            if (chunk.type === "chunk" && pattern.test(chunk.name)) visit(chunk.fileName);
+          }
+          return files;
+        };
+        const tier0 = collectTier(/^(?:index|app|managedAuth|_chat|_chat\.index|sv)$/u);
+        const hashedFiles = Object.keys(bundle).filter((file) => hashedAsset.test(file));
+        for (const file of hashedFiles) {
+          if (
+            /^assets\/(?:app|entry~epub-preview~main|inter-latin-wght-normal|instrument-sans-latin-wght-normal)-[\w-]{8}\.(?:css|woff2)$/u.test(
+              file,
+            )
+          ) {
+            tier0.add(file);
+          }
+        }
+        const tier1 = collectTier(/^(?:ChatView|McpAppPageView)$/u);
+        const tier2 = collectTier(/^(?:sign-in|PlanaAuthPage)$/u);
+        const byteSize = (file: string) => {
+          const entry = bundle[file];
+          if (!entry) return 0;
+          if (entry.type === "chunk") return entry.code.length;
+          return typeof entry.source === "string" ? entry.source.length : entry.source.byteLength;
+        };
+        const headerSet = new Set<string>();
+        for (const tier of [tier0, tier1, tier2]) {
+          const sorted = [...tier]
+            .filter((file) => hashedAsset.test(file) && !headerSet.has(file))
+            .toSorted((a, b) => byteSize(b) - byteSize(a));
+          for (const file of sorted) {
+            if (headerSet.size >= 100) break;
+            headerSet.add(file);
+          }
+        }
+        const headerFiles = [...headerSet].toSorted();
+        if (headerFiles.length > 0) {
+          this.emitFile({
+            type: "asset",
+            fileName: "_headers",
+            source: headerFiles
+              .map((file) => `/${file}\n  Cache-Control: public, max-age=31536000, immutable\n`)
+              .join("\n"),
+          });
+        }
+
+        // Inject preconnect + critical modulepreload/preload hints into index.html so the browser
+        // fetches app, CSS, fonts, auth, and Plana's Swedish catalog on Round-Trip #1.
+        const indexAsset = bundle["index.html"];
+        if (indexAsset?.type !== "asset" || typeof indexAsset.source !== "string") return;
+
+        const hints: Array<string> = [];
+        const preconnectOrigins = new Set<string>();
+        if (relayOrigin) preconnectOrigins.add(relayOrigin);
+        if (policyOrigin && policyOrigin !== configuredHostedAppUrl) {
+          preconnectOrigins.add(policyOrigin);
+        }
+        if (isPlanaBuild) preconnectOrigins.add("https://planasolutions.ai");
+        for (const origin of preconnectOrigins) {
+          hints.push(`    <link rel="preconnect" href="${origin}" crossorigin />`);
+        }
+
+        const preloadModules = new Set<string>();
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== "chunk") continue;
+          if (chunk.name === "app") {
+            preloadModules.add(chunk.fileName);
+            // Preload only substantial static imports (>48 kB) so tiny shared chunks don't clog
+            // the browser's HTTP/2 preload queue during initial HTML parse.
+            for (const dep of chunk.imports) {
+              const depChunk = bundle[dep];
+              if (depChunk?.type === "chunk" && depChunk.code.length >= 48 * 1024) {
+                preloadModules.add(dep);
+              }
+            }
+          } else if (
+            isPlanaBuild &&
+            (chunk.name === "managedAuth" || chunk.name === "_chat" || chunk.name === "sv")
+          ) {
+            preloadModules.add(chunk.fileName);
+          }
+        }
+        for (const file of preloadModules) {
+          if (!indexAsset.source.includes(`/${file}`)) {
+            hints.push(`    <link rel="modulepreload" crossorigin href="/${file}" />`);
+          }
+        }
+
+        for (const file of hashedFiles) {
+          if (/^assets\/(?:app|entry~epub-preview~main)-[\w-]{8}\.css$/u.test(file)) {
+            hints.push(`    <link rel="preload" as="style" crossorigin href="/${file}" />`);
+          } else if (
+            isPlanaBuild &&
+            /^assets\/(?:instrument-sans|inter)-latin-wght-normal-[\w-]{8}\.woff2$/u.test(file)
+          ) {
+            hints.push(
+              `    <link rel="preload" as="font" type="font/woff2" crossorigin href="/${file}" />`,
+            );
+          }
+        }
+
+        // Start Better Auth's session check at HTML parse time (before JS parses) so the session
+        // and initial relay JWT are already in flight when planaAuthClient initializes.
+        if (configuredPlanaAuthUrl) {
+          const sessionUrl = JSON.stringify(
+            `${configuredPlanaAuthUrl.replace(/\/+$/u, "")}/api/plana-auth/get-session`,
+          );
+          hints.push(
+            `    <script>(()=>{const p=location.pathname;if(p==="/sign-in"||p==="/set-password"||p==="/guest")return;const u=${sessionUrl};window.__planaSessionPreflight={url:u,expiresAt:Date.now()+10000,response:fetch(u,{credentials:"include"}).then(r=>r.ok?r:null).catch(()=>null)};})();</script>`,
+          );
+        }
+
+        if (hints.length > 0) {
+          indexAsset.source = indexAsset.source.replace(
+            "</head>",
+            `${hints.join("\n")}\n  </head>`,
+          );
+        }
+      },
+    },
+  };
+}
+
 // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
 const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .split(",")
@@ -466,6 +611,7 @@ export default defineConfig(({ command, mode }) => {
     ...(command === "serve" ? { oxc: { target: "es2024" } } : {}),
     plugins: [
       bootstrapTitlePlugin(),
+      Boolean(configuredHostedAppUrl || configuredPlanaPolicyUrl) && hostedDashboardAssetsPlugin(),
       devCompressionPlugin(),
       sharedBuild && {
         name: "t3code:shared-preview-cache",

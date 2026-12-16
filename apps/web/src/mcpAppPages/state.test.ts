@@ -28,6 +28,168 @@ function makeOpenResult(pageTool: string, attachmentId: string): McpAppPageOpene
 }
 
 describe("createMcpAppPagesAtoms openedPage & framePool", () => {
+  it.effect(
+    "shares a section read with navigation without replacing the current page on hover",
+    () =>
+      Effect.gen(function* () {
+        const pageTool = "property.show_case";
+        const args = { desk: "main", key: "A" };
+        const section = { ...args, section: "details" };
+        const runtime = Atom.runtime(
+          Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+        );
+        const page = makeOpenResult(pageTool, "doc");
+        const executeOpenPage = vi.fn(
+          async (
+            _registry: AtomRegistry.AtomRegistry,
+            { input }: { input: { arguments: Readonly<Record<string, unknown>> } },
+          ) =>
+            AsyncResult.success({
+              ...page,
+              toolCall: { ...page.toolCall, arguments: input.arguments, readOnlyTools: [pageTool] },
+            }),
+        );
+        const atoms = createMcpAppPagesAtoms(
+          runtime,
+          () => Atom.make<ServerSettings | null>(null),
+          { executeOpenPage },
+        );
+        const registry = AtomRegistry.make();
+        const descriptor = {
+          environmentId: ENV_ID,
+          connection: CONNECTION,
+          pageTool,
+          rowId: null,
+          arguments: args,
+          refreshGeneration: 0,
+        };
+        try {
+          yield* AtomRegistry.getResult(registry, atoms.openedPage(descriptor));
+          const before = registry.get(atoms.framePool);
+          const hover = (args: Record<string, unknown>) =>
+            atoms.prefetchPage(registry, { environmentId: ENV_ID, pageTool, arguments: args });
+          hover(args);
+          expect(executeOpenPage).toHaveBeenCalledTimes(1);
+          hover(section);
+          hover(section);
+          expect(executeOpenPage).toHaveBeenCalledTimes(2);
+          expect(registry.get(atoms.framePool)).toBe(before);
+          yield* AtomRegistry.getResult(
+            registry,
+            atoms.openedPage({ ...descriptor, arguments: { ...section } }),
+          );
+          expect(executeOpenPage).toHaveBeenCalledTimes(2);
+          expect(registry.get(atoms.framePool)[0]?.toolCall.arguments).toEqual(section);
+          const next = { ...args, section: "files" };
+          hover(next);
+          expect(executeOpenPage).toHaveBeenCalledTimes(3);
+          atoms.invalidateRows(registry, ENV_ID, "property");
+          yield* AtomRegistry.getResult(
+            registry,
+            atoms.openedPage({ ...descriptor, arguments: next }),
+          );
+          expect(executeOpenPage).toHaveBeenCalledTimes(4);
+        } finally {
+          registry.dispose();
+        }
+      }),
+  );
+  it.effect(
+    "bounds concurrent hover reads, reuses both previews on open and frees slots after completion",
+    () =>
+      Effect.gen(function* () {
+        const runtime = Atom.runtime(
+          Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+        );
+        const settings = {
+          mcpAppPages: { server: "executor", hidden: [] },
+          mcpServers: {},
+        } as unknown as ServerSettings;
+        const executeOpenPage = vi.fn(
+          async (
+            _registry: AtomRegistry.AtomRegistry,
+            {
+              input,
+            }: {
+              input: {
+                pageTool: string;
+                arguments?: Readonly<Record<string, unknown>>;
+              };
+            },
+          ) => {
+            const page = makeOpenResult(input.pageTool, `doc:${input.pageTool}`);
+            return AsyncResult.success({
+              ...page,
+              toolCall: { ...page.toolCall, arguments: input.arguments ?? {} },
+            });
+          },
+        );
+        const atoms = createMcpAppPagesAtoms(
+          runtime,
+          () => Atom.make<ServerSettings | null>(settings),
+          { executeOpenPage },
+        );
+        const registry = AtomRegistry.make();
+        try {
+          atoms.prefetchPage(registry, {
+            environmentId: ENV_ID,
+            pageTool: "property.overview",
+          });
+          atoms.prefetchPage(registry, {
+            environmentId: ENV_ID,
+            pageTool: "property.show_case",
+            arguments: { desk: "general", key: "1" },
+          });
+          // Both hover requests are still in flight.
+          atoms.prefetchPage(registry, {
+            environmentId: ENV_ID,
+            pageTool: "property.show_files",
+          });
+          expect(executeOpenPage).toHaveBeenCalledTimes(2);
+          expect(registry.get(atoms.framePool)).toHaveLength(0);
+
+          yield* AtomRegistry.getResult(
+            registry,
+            atoms.openedPage({
+              environmentId: ENV_ID,
+              connection: CONNECTION,
+              pageTool: "property.show_case",
+              rowId: null,
+              arguments: { desk: "general", key: "1" },
+              refreshGeneration: 0,
+            }),
+          );
+          yield* AtomRegistry.getResult(
+            registry,
+            atoms.openedPage({
+              environmentId: ENV_ID,
+              connection: CONNECTION,
+              pageTool: "property.overview",
+              rowId: null,
+              arguments: {},
+              refreshGeneration: 0,
+            }),
+          );
+          expect(executeOpenPage).toHaveBeenCalledTimes(2);
+          atoms.prefetchPage(registry, { environmentId: ENV_ID, pageTool: "property.show_files" });
+          expect(executeOpenPage).toHaveBeenCalledTimes(3);
+          yield* AtomRegistry.getResult(
+            registry,
+            atoms.openedPage({
+              environmentId: ENV_ID,
+              connection: CONNECTION,
+              pageTool: "property.show_files",
+              rowId: null,
+              arguments: {},
+              refreshGeneration: 0,
+            }),
+          );
+          expect(executeOpenPage).toHaveBeenCalledTimes(3);
+        } finally {
+          registry.dispose();
+        }
+      }),
+  );
   it.effect("keeps the newer record in a shared frame when the first open finishes last", () =>
     Effect.gen(function* () {
       const first = Promise.withResolvers<McpAppPageOpened>();

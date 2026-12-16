@@ -81,6 +81,8 @@ import {
   McpAppPagesSidebarGroup,
 } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
+import { preloadMcpAppPageView } from "../mcpAppPages/preload";
+import { mcpAppPages } from "../mcpAppPages/state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   useAnyEnvironmentHiding,
@@ -95,7 +97,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { ProjectPropertyAction } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
-import { planaDeskProjects, selectedProject, startProjectChat } from "./projectChat";
+import { OPEN_PROJECTS, planaDeskProjects, selectedProject, startProjectChat } from "./projectChat";
 import {
   isExecutorAppLink,
   caseIssueKey,
@@ -121,11 +123,15 @@ import {
   planaCatalog,
   planaSidebarView,
 } from "./projectSidebarState";
+import {
+  readCachedSidebarTool,
+  sidebarCacheKey,
+  useCacheSidebarCatalog,
+  useCacheSidebarValue,
+} from "./sidebarCache";
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
 const LOOSE_CHAT_LIMIT = 20;
-const PROJECT_PAGE_SIZE = 50;
-const OPEN_PROJECTS = { state: "open", limit: PROJECT_PAGE_SIZE };
 
 interface PlanaSidebarTarget {
   readonly environmentId: EnvironmentId;
@@ -146,6 +152,7 @@ interface PendingCatalog {
 
 export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   const catalog = useAtomValue(planaCatalog);
+  useCacheSidebarCatalog(catalog?.environmentId, catalog?.livePages, catalog?.hidden);
   const deskProjects = useAtomValue(planaDeskProjects);
   if (!catalog?.app) return catalog;
   const { environmentId, pages, hidden, shown, app } = catalog;
@@ -249,10 +256,17 @@ function EmptyRow(props: { readonly children: ReactNode }) {
   return <p className="px-2 py-1 text-muted-foreground text-xs">{props.children}</p>;
 }
 
+function isReadOnlyPageTool(apps: ReadonlyArray<McpAppPagesApp>, pageTool: string): boolean {
+  return apps.some((app) =>
+    app.pages.some((page) => page.pageTool === pageTool && page.readOnly === true),
+  );
+}
+
 function PageRow(props: {
   readonly environmentId: EnvironmentId;
   readonly pageTool: string;
   readonly args?: Readonly<Record<string, unknown>>;
+  readonly readOnly?: boolean;
   readonly icon: ReactNode;
   readonly label: string;
   readonly action?: ReactNode;
@@ -260,16 +274,25 @@ function PageRow(props: {
   readonly onClick?: () => void;
 }) {
   const link = useAppPageLink(props.environmentId);
+  const target = link(
+    props.pageTool,
+    props.onClick,
+    props.args === undefined ? {} : { args: props.args },
+  );
+  const prefetch = () => {
+    if (target.disabled || target.isActive) return;
+    preloadMcpAppPageView();
+    if (props.readOnly) {
+      mcpAppPages.prefetchPage(appAtomRegistry, {
+        environmentId: props.environmentId,
+        pageTool: props.pageTool,
+        ...(props.args === undefined ? {} : { arguments: props.args }),
+      });
+    }
+  };
   return (
     <SidebarMenuItem className={props.action ? "flex items-center" : undefined}>
-      <SidebarMenuButton
-        size="sm"
-        {...link(
-          props.pageTool,
-          props.onClick,
-          props.args === undefined ? {} : { args: props.args },
-        )}
-      >
+      <SidebarMenuButton size="sm" {...target} onFocus={prefetch} onPointerEnter={prefetch}>
         {props.icon}
         <span className="min-w-0 flex-1 truncate">{props.label}</span>
         {props.detail === undefined ? null : (
@@ -349,6 +372,7 @@ function ChatRow(props: {
           <Link
             to="/$environmentId/$threadId"
             params={{ environmentId: props.environmentId, threadId: chat.id }}
+            preload="intent"
             activeOptions={{ exact: true, includeSearch: false }}
             activeProps={{ "data-active": true }}
             onClick={props.onNavigate}
@@ -386,6 +410,7 @@ function ActionRow(props: {
   readonly disabled?: boolean;
   readonly expanded?: boolean;
   readonly onClick: () => void;
+  readonly onPrefetch?: () => void;
 }) {
   return (
     <SidebarMenuItem>
@@ -394,6 +419,8 @@ function ActionRow(props: {
         disabled={props.disabled}
         aria-expanded={props.expanded}
         onClick={props.onClick}
+        onFocus={props.onPrefetch}
+        onPointerEnter={props.onPrefetch}
       >
         {props.icon}
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{props.label}</span>
@@ -426,6 +453,7 @@ function ProjectApps(props: {
             environmentId={target.environmentId}
             pageTool={page.pageTool}
             args={{ project }}
+            readOnly={page.readOnly === true}
             icon={<AppWindowIcon className="size-4" />}
             label={formatAppPageTitle(page.title, page.pageTool)}
             onClick={props.onNavigate}
@@ -476,13 +504,16 @@ function useAppItems<A>(
 ) {
   const gt = useGT();
   const result = useAtomValue(appTool(target.environmentId, target.app.showCaseTool, name, args));
-  const page = AsyncResult.getOrElse(result, () => null);
-  const loading = AsyncResult.isInitial(result) || (result._tag !== "Success" && result.waiting);
+  const livePage = AsyncResult.getOrElse(result, () => null);
+  const loading = AsyncResult.isInitial(result) || result.waiting;
+  const cacheKey = sidebarCacheKey(target.environmentId, name, args);
+  useCacheSidebarValue(cacheKey, livePage);
+  const page = livePage ?? (loading ? readCachedSidebarTool(cacheKey) : null);
   const more = page && typeof page === "object" && "nextCursor" in page && page.nextCursor;
   return {
     page,
     items: decode(page),
-    loading,
+    loading: loading && page === null,
     unavailable: !loading && !page,
     more: more
       ? {
@@ -505,13 +536,20 @@ function useAppItems<A>(
 function ProjectRow(props: {
   readonly project: ProjectCase;
   readonly onOpen: (project: ProjectCase) => void;
+  readonly onPrefetch?: (project: ProjectCase) => void;
 }) {
   const { project } = props;
   const gt = useGT();
   const count = project.properties?.length ?? 0;
+  const prefetch = props.onPrefetch ? () => props.onPrefetch?.(project) : undefined;
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton size="sm" onClick={() => props.onOpen(project)}>
+      <SidebarMenuButton
+        size="sm"
+        onClick={() => props.onOpen(project)}
+        onFocus={prefetch}
+        onPointerEnter={prefetch}
+      >
         <FolderIcon className="size-4" />
         <span className="min-w-0 flex-1 truncate">{project.title}</span>
         <span aria-hidden className="shrink-0 text-muted-foreground text-xs">
@@ -540,7 +578,7 @@ function ClosedProjects(props: {
   const projects = useAppItems(
     props.target,
     `${props.target.app.id}.cases.list`,
-    { state: "closed", limit: PROJECT_PAGE_SIZE },
+    { state: "closed", limit: OPEN_PROJECTS.limit },
     decodeProjectCases,
   );
   if (!projects.items.length) return null;
@@ -625,7 +663,7 @@ function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
   const projects = useAppItems(
     target,
     `${app.id}.cases.list`,
-    { state: "deleted", limit: PROJECT_PAGE_SIZE },
+    { state: "deleted", limit: OPEN_PROJECTS.limit },
     decodeProjectCases,
   );
   if (projects.loading) return <LoadingRows />;
@@ -714,6 +752,7 @@ function PropertyRow({
       environmentId={environmentId}
       pageTool={app.showPropertyTool}
       args={ref.arguments}
+      readOnly={isReadOnlyPageTool(target.apps, app.showPropertyTool)}
       icon={<Building2Icon className="size-4" />}
       label={property.title}
       detail={property.subtitle ?? undefined}
@@ -962,6 +1001,17 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
+  const showCaseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
+  const prefetchProject = (project: ProjectCase) => {
+    if (!canOperate) return;
+    preloadMcpAppPageView();
+    if (!showCaseReadOnly) return;
+    mcpAppPages.prefetchPage(appAtomRegistry, {
+      environmentId,
+      pageTool: app.showCaseTool,
+      arguments: { desk: project.desk, key: project.key },
+    });
+  };
 
   return (
     <>
@@ -995,6 +1045,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
             <PageRow
               environmentId={environmentId}
               pageTool={app.overviewTool}
+              readOnly={isReadOnlyPageTool(target.apps, app.overviewTool)}
               icon={<AppWindowIcon className="size-4" />}
               label={gt`All projects`}
               onClick={props.onNavigate}
@@ -1005,6 +1056,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
               key={JSON.stringify([project.desk, project.key])}
               project={project}
               onOpen={openProject}
+              onPrefetch={prefetchProject}
             />
           ))}
           {cases.more && <ActionRow {...cases.more} />}
@@ -1232,6 +1284,19 @@ function ProjectView(props: {
     }
   };
 
+  const showCaseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
+  const overviewReadOnly =
+    app.overviewTool !== null && isReadOnlyPageTool(target.apps, app.overviewTool);
+  const prefetchOverview = () => {
+    if (!canOperate || !app.overviewTool) return;
+    preloadMcpAppPageView();
+    if (!overviewReadOnly) return;
+    mcpAppPages.prefetchPage(appAtomRegistry, {
+      environmentId,
+      pageTool: app.overviewTool,
+    });
+  };
+
   return (
     <>
       <SidebarGroup>
@@ -1240,6 +1305,7 @@ function ProjectView(props: {
             icon={<ArrowLeftIcon className="size-4" />}
             label={gt`All projects`}
             onClick={backToProjects}
+            onPrefetch={prefetchOverview}
           />
         </SidebarMenu>
         <div className="flex flex-col items-start gap-1 px-2 pt-1.5 pb-2">
@@ -1282,6 +1348,7 @@ function ProjectView(props: {
             environmentId={environmentId}
             pageTool={app.showCaseTool}
             args={{ desk: props.desk, key: props.caseKey }}
+            readOnly={showCaseReadOnly}
             icon={<LayoutDashboardIcon className="size-4" />}
             label={gt`Overview`}
             onClick={props.onNavigate}
@@ -1294,6 +1361,7 @@ function ProjectView(props: {
                 environmentId={environmentId}
                 pageTool={app.showCaseTool}
                 args={{ desk: props.desk, key: props.caseKey, section: id }}
+                readOnly={showCaseReadOnly}
                 icon={<Icon className="size-4" />}
                 label={label}
                 onClick={props.onNavigate}
@@ -1450,6 +1518,7 @@ function ProjectSidebar(props: {
   const selected = useAtomValue(
     selectedProject({ environmentId: target.environmentId, app: target.app }),
   );
+  useCacheSidebarValue(selected?.cacheKey, selected?.liveCase);
   return selected ? (
     <ProjectView
       key={JSON.stringify([target.environmentId, target.app.id, selected.desk, selected.caseKey])}

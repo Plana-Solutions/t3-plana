@@ -165,6 +165,9 @@ const visibleToModel = (tool: McpSchema.Tool) => {
 const pageUriOf = (tool: McpSchema.Tool) =>
   visibleToModel(tool) ? mcpAppToolResourceUri(tool._meta) : undefined;
 
+const isAppRead = (tool: McpSchema.Tool) =>
+  tool.annotations?.readOnlyHint === true && mcpAppToolCallableByApp(tool._meta);
+
 const requiresNothing = (schema: unknown) =>
   !Predicate.isObject(schema) || !Array.isArray(schema.required) || schema.required.length === 0;
 
@@ -241,9 +244,7 @@ function pagesFromTools(input: {
       title: toolTitle(tool),
       resourceUri,
       sidebar: requiresNothing(tool.inputSchema),
-      ...(tool.annotations?.readOnlyHint === true && mcpAppToolCallableByApp(tool._meta)
-        ? { readOnly: true as const }
-        : {}),
+      ...(isAppRead(tool) ? { readOnly: true as const } : {}),
     });
     apps.set(appId, app);
   }
@@ -692,12 +693,19 @@ const make = Effect.gen(function* () {
     withConnection(server, (connection) =>
       Effect.gen(function* () {
         const discovery = connection.discovery;
+        // A deployment can make a page writable before the catalog change notification arrives.
+        const speculative = open?.reuseCatalog === "fresh-read-only";
         const reuse = open?.reuseCatalog === true && isWatched(connection);
         const snapshot = !open || reuse ? yield* discovery.cached : undefined;
-        const tools = snapshot?.some((tool) => tool.name === name)
-          ? snapshot
-          : yield* discovery.list;
-        const tool = tools.find((candidate) => candidate.name === name);
+        // Keep speculative discovery separate so it cannot evict other pages’ warm documents.
+        const tools = speculative
+          ? yield* connection.client.listTools({ timeout: REQUEST_TIMEOUT })
+          : snapshot?.some((tool) => tool.name === name)
+            ? snapshot
+            : yield* discovery.list;
+        const tool = tools.find(
+          (candidate) => candidate.name === name && (!speculative || isAppRead(candidate)),
+        );
         const document = reuse && tool ? discovery.documents.get(tool) : undefined;
         const warm =
           open && tool && document
@@ -847,12 +855,7 @@ const make = Effect.gen(function* () {
     const page = yield* resolvePage(input.pageTool, input);
     const { document, result } = page.warm ?? (yield* loadPage(page, input));
     const readOnlyTools = page.tools
-      .filter(
-        (tool) =>
-          appIdOf(tool.name) === page.appId &&
-          tool.annotations?.readOnlyHint === true &&
-          mcpAppToolCallableByApp(tool._meta),
-      )
+      .filter((tool) => appIdOf(tool.name) === page.appId && isAppRead(tool))
       .map((tool) => tool.name);
     return {
       document,

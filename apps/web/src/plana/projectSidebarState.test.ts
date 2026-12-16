@@ -177,6 +177,18 @@ describe("Plana project sidebar", () => {
       await useComposerDraftStore.persist.rehydrate();
       expect(issue()).toEqual(selected);
       expect(store.getDraftSession(draftId)?.branch).toBe("feature");
+      staleTab.setProjectDraftThreadId(ref, draftId, {
+        initialIssue: null,
+        branch: "other",
+        worktreePath: null,
+        envMode: "local",
+        startFromOrigin: false,
+        workspaceExplicit: true,
+      });
+      window.dispatchEvent(new Event("beforeunload"));
+      await useComposerDraftStore.persist.rehydrate();
+      expect(store.getDraftSession(draftId)?.branch).toBe("other");
+      expect(issue()).toBeUndefined();
       expect(store.getComposerDraft(draftId)?.prompt).toBe("Continue this project");
     } finally {
       vi.unstubAllGlobals();

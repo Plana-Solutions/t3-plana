@@ -145,8 +145,8 @@ interface ComposerDraftWrite {
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: ComposerDraftWrite | null = null;
-// Reselecting the same project (or no project) is an edit even when this tab's value is unchanged.
-const pendingIssueSelections = new Set<string>();
+// Explicit choices can match this tab's baseline while differing from another tab's saved draft.
+const pendingDraftChoices = new Map<string, Set<string>>();
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
@@ -164,20 +164,18 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
-  combine?: (local: V, previous: V, stored: V, explicit: boolean) => V,
-  preferLocal?: ReadonlySet<string>,
+  combine?: (local: V, previous: V, stored: V, key: string) => V,
+  preferLocal?: Pick<ReadonlySet<string>, "has">,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
-    const explicit = preferLocal?.has(key);
-    if (!explicit && Equal.equals(local[key], baseline[key])) continue;
+    if (!preferLocal?.has(key) && Equal.equals(local[key], baseline[key])) continue;
     const value = local[key];
     if (value === undefined) delete merged[key];
     else {
       const previous = baseline[key];
       const saved = stored?.[key];
-      merged[key] =
-        combine && previous && saved ? combine(value, previous, saved, !!explicit) : value;
+      merged[key] = combine && previous && saved ? combine(value, previous, saved, key) : value;
     }
   }
   return merged;
@@ -203,7 +201,7 @@ function mergeComposerDraftStates(
       stored.draftThreadsByThreadKey,
       local.draftThreadsByThreadKey,
       baseline.draftThreadsByThreadKey,
-      (draft, previous, saved, explicit) => {
+      (draft, previous, saved, id) => {
         if (
           draft.threadId !== saved.threadId ||
           draft.environmentId !== saved.environmentId ||
@@ -211,19 +209,22 @@ function mergeComposerDraftStates(
         )
           return draft;
         // A project selection and a branch edit can come from different tabs.
-        if (explicit) {
-          const merged = mergeDraftRecord<unknown>(saved, draft, previous);
-          return {
-            ...merged,
-            initialIssue: draft.initialIssue ?? null,
-          } as PersistedDraftThreadState;
+        const choices = pendingDraftChoices.get(id);
+        if (choices) {
+          return mergeDraftRecord<unknown>(
+            saved,
+            draft,
+            previous,
+            undefined,
+            choices,
+          ) as PersistedDraftThreadState;
         }
         return saved.initialIssue !== undefined &&
           Equal.equals(draft.initialIssue, previous.initialIssue)
           ? { ...draft, initialIssue: saved.initialIssue }
           : draft;
       },
-      pendingIssueSelections,
+      pendingDraftChoices,
     ),
     logicalProjectDraftThreadKeyByLogicalProjectKey: mergeDraftRecord(
       stored.logicalProjectDraftThreadKeyByLogicalProjectKey,
@@ -254,13 +255,13 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
     getItem: (name) => composerDraftBaseStorage.getItem(name),
     setItem: (name, text) => {
       composerDraftBaseStorage.setItem(name, text);
-      pendingIssueSelections.clear();
+      pendingDraftChoices.clear();
       if (composerDraftPendingWrite?.text === text)
         composerDraftLastWrite = composerDraftPendingWrite;
     },
     removeItem: (name) => {
       composerDraftBaseStorage.removeItem(name);
-      pendingIssueSelections.clear();
+      pendingDraftChoices.clear();
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
     },
@@ -3012,7 +3013,22 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (normalizedLogicalProjectKey.length === 0 || draftId.length === 0) {
             return;
           }
-          if (options?.initialIssue !== undefined) pendingIssueSelections.add(draftId);
+          if (options?.initialIssue !== undefined) {
+            const choices = pendingDraftChoices.get(draftId) ?? new Set<string>();
+            choices.add("initialIssue");
+            if (options.workspaceExplicit !== false) {
+              for (const field of [
+                "branch",
+                "worktreePath",
+                "envMode",
+                "startFromOrigin",
+                "workspaceExplicit",
+              ] as const) {
+                if (options[field] !== undefined) choices.add(field);
+              }
+            }
+            pendingDraftChoices.set(draftId, choices);
+          }
           set((state) => {
             const existingThread = state.draftThreadsByThreadKey[draftId];
             const previousThreadKeyForLogicalProject =

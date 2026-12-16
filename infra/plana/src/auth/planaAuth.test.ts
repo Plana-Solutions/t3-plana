@@ -908,6 +908,16 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
           { method: "staff-bootstrap" },
         ),
       );
+      const role = (role: string) =>
+        Effect.promise(() =>
+          context.adapter.update({
+            model: "user",
+            where: [{ field: "id", value: actorId }],
+            update: { role },
+          }),
+        );
+      yield* role("pending");
+      assert.equal((yield* inviteMemberAs(customer.cookie, { email, role: "member" })).status, 409);
       const requested = yield* callAuth(
         "/api/plana-auth/request-password-reset",
         postJson({ email, redirectTo: `${AUTH_URL}/set-password` }, newClient()),
@@ -927,14 +937,6 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.isTrue(
         (yield* Effect.promise(() => context.internalAdapter.findUserById(actorId)))?.emailVerified,
       );
-      const role = (role: string) =>
-        Effect.promise(() =>
-          context.adapter.update({
-            model: "user",
-            where: [{ field: "id", value: actorId }],
-            update: { role },
-          }),
-        );
       const get = (path: string, cookie: string) =>
         callAuth("/api/plana-auth/" + path, { headers: authHeaders(newClient(), cookie) });
       const post = (path: string, cookie: string, body: unknown) =>

@@ -45,6 +45,9 @@ node scripts/platform-role.ts --database "$database" --email "$email" --action d
 ```
 
 For a new staff account, use `--action create` first. Applying creates an unverified
-user without a password or company and sends no email. The person uses **Forgot password**
+account with the `pending` role and sends no email. This role grants no permissions and
+blocks company invitations throughout setup. The person uses **Forgot password**
 on the sign-in page to verify the address and choose a password. Assign a role only
-after verification. Use `--action user --apply` to revoke platform privileges.
+after verification. Use `--action user --apply` to revoke platform privileges and allow
+company invitations again. For staff who need a company, establish membership before
+assigning a platform role.

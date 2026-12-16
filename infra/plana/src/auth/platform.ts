@@ -18,6 +18,7 @@ const access = createAccessControl({
 });
 const roles = {
   user: access.newRole({}),
+  pending: access.newRole({}),
   developer: access.newRole({ orchestration: ["inspect"] }),
   support: access.newRole({ user: ["list"] }),
   superadmin: access.newRole({ user: ["list"], orchestration: ["inspect"] }),

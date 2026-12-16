@@ -47,10 +47,10 @@ export const setPlatformRole = Effect.fn("PlatformRole.set")(function* (
     if (user) return yield* Effect.fail("Account already exists");
     if (input.apply)
       yield* query(
-        "INSERT INTO user (id,name,email,emailVerified,role,createdAt,updatedAt) VALUES (lower(hex(randomblob(16))),?,?,0,'user',strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+        "INSERT INTO user (id,name,email,emailVerified,role,createdAt,updatedAt) VALUES (lower(hex(randomblob(16))),?,?,0,'pending',strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
         [email, email],
       );
-    return { before: null, after: "user", applied: input.apply };
+    return { before: null, after: "pending", applied: input.apply };
   }
   if (!user) return yield* Effect.fail("Account not found");
   const after = input.action === "status" ? user.role : input.action;

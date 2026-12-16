@@ -13,7 +13,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
 import { ensureCopy } from "./copy.ts";
 import { ensureCompanyConnection } from "./executor.ts";
-import { provisionStorage, verifyAccess, type StorageConfig } from "./storage.ts";
+import { infisicalSecret, provisionStorage, verifyAccess, type StorageConfig } from "./storage.ts";
 import { matchesReader } from "./verify.ts";
 
 const company = {
@@ -184,6 +184,31 @@ const makeFakeStorageClient = (state: {
     ),
   );
 };
+
+it.effect("rejects redirected secret reads and unconfirmed copy intents", () =>
+  Effect.gen(function* () {
+    const methods: string[] = [];
+    const client = HttpClient.make((request) => {
+      methods.push(request.method);
+      const response =
+        request.method === "GET"
+          ? Response.redirect("https://eu.infisical.com/other")
+          : Response.json({});
+      return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+    });
+    const secret = (value?: string) =>
+      infisicalSecret(
+        storageConfig.infisicalToken,
+        "dev",
+        "/executor-bots",
+        "COPY_TEST",
+        value,
+      ).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
+    assert.equal(yield* secret(), "Infisical secret lookup");
+    assert.equal(yield* secret("app/commit"), "Secret unavailable");
+    assert.deepEqual(methods, ["GET", "POST"]);
+  }),
+);
 
 it.effect("reports a denied token inventory lookup without attempting creation", () =>
   Effect.gen(function* () {

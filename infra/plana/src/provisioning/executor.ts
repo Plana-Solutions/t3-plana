@@ -8,12 +8,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { companyFileId } from "../projectFiles.ts";
-import { readFileCredential } from "./storage.ts";
+import { infisicalSecret, readFileCredential } from "./storage.ts";
 import { ensureCopy } from "./copy.ts";
 import {
   Executor,
   executorNextOrigin,
-  projectId,
   type Block,
   type ProvisioningConfig,
   type OutcomeProfile,
@@ -84,9 +83,6 @@ const connections = Schema.decodeUnknownEffect(
     }),
   ),
 );
-const secretResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ secret: Schema.Struct({ secretValue: Schema.NonEmptyString }) }),
-);
 const signedIn = Schema.decodeUnknownEffect(
   Schema.Struct({ user: Schema.Struct({ id: Schema.String, email: Schema.String }) }),
 );
@@ -116,32 +112,6 @@ export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function*
   }
   return origin;
 });
-
-const vault = (token: Redacted.Redacted<string>, stage: Stage) =>
-  Effect.fn("Provisioning.secret")(function* (path: string, name: string, create?: string) {
-    const params = { projectId, environment: stage, secretPath: path };
-    const url = `https://eu.infisical.com/api/v4/secrets/${name}`;
-    const request =
-      create === undefined
-        ? HttpClientRequest.get(url).pipe(
-            HttpClientRequest.setUrlParams({ ...params, expandSecretReferences: false }),
-          )
-        : HttpClientRequest.post(url).pipe(
-            HttpClientRequest.bodyJsonUnsafe({
-              ...params,
-              secretValue: create,
-              skipMultilineEncoding: true,
-            }),
-          );
-    const response = yield* request.pipe(
-      HttpClientRequest.bearerToken(Redacted.value(token)),
-      HttpClient.execute,
-    );
-    if (response.status === 404 && create === undefined) return null;
-    if (response.status !== 200 && response.status !== 201)
-      return yield* Effect.fail("Secret unavailable");
-    return (yield* secretResponse(yield* response.json)).secret.secretValue;
-  });
 
 const session = Effect.fn("Provisioning.session")(function* (origin: string, org: string) {
   const cookies = yield* Ref.make<ReadonlyArray<Cookies.Cookie>>([]);
@@ -249,7 +219,8 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const key = `plana-${stage}-${id}`;
   const email = key + "@bots.plana.invalid";
   const api = "/api/organizations/" + encodeURIComponent(org);
-  const secret = vault(config.infisicalToken, stage);
+  const botSecret = (name: string, create?: string) =>
+    infisicalSecret(config.infisicalToken, stage, "/executor-bots", name, create);
   const admin = yield* session(origin, org);
   const owner = yield* login(admin, config.nextMaintainer, Redacted.value(config.nextPassword));
   const bot = yield* session(origin, org);
@@ -264,11 +235,11 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   setStep("bot");
   let member = view.members.find((m) => m.email === email);
   const botKey = "BOT_" + id.toUpperCase();
-  let password = yield* secret("/executor-bots", botKey);
+  let password = yield* botSecret(botKey);
   if (!member && !expected) {
     if (!password) {
-      yield* secret("/executor-bots", botKey, yield* randomHex(32));
-      password = yield* secret("/executor-bots", botKey);
+      yield* botSecret(botKey, yield* randomHex(32));
+      password = yield* botSecret(botKey);
     }
     if (!password) return yield* Effect.fail("Bot password unavailable");
     const pending = (yield* invitations(
@@ -332,7 +303,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
 
   setStep("copy");
   const copyKey = "COPY_" + id.toUpperCase();
-  const intent = yield* secret("/executor-bots", copyKey);
+  const intent = yield* botSecret(copyKey);
   const profile = input.outcomeProfile;
   if (profile && !expected && !intent) {
     // Check compatibility before recording a copy intent that cannot be replayed.
@@ -345,7 +316,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
       return yield* Effect.fail("Incompatible property template");
   }
   setStep("copy");
-  const copy = yield* ensureCopy(admin, (value) => secret("/executor-bots", copyKey, value), {
+  const copy = yield* ensureCopy(admin, (value) => botSecret(copyKey, value), {
     api,
     key,
     source,

@@ -38,6 +38,7 @@ const makeKeys = Effect.gen(function* () {
 const mint = Effect.fnUntraced(function* (
   key: Jwk.KeyPair,
   overrides: Partial<typeof TokenClaims.Type> = {},
+  includeExpiry = true,
 ) {
   const privateKey = yield* Jwk.importPrivate(key.privateKey, "EdDSA");
   return yield* Jwt.sign(
@@ -50,7 +51,7 @@ const mint = Effect.fnUntraced(function* (
       org_id: "org_1",
       org_role: "admin",
       iat: nowSeconds(),
-      exp: nowSeconds() + 900,
+      ...(includeExpiry ? { exp: nowSeconds() + 900 } : {}),
       ...overrides,
     },
     privateKey,
@@ -113,6 +114,8 @@ describe("PlanaTokens", () => {
           trusted.publicKey,
           yield* mint(trusted, { iat: nowSeconds() - 2_000, exp: nowSeconds() - 1_000 }),
         ),
+        yield* rejected("missing expiry", trusted.publicKey, yield* mint(trusted, {}, false)),
+        yield* rejected("empty subject", trusted.publicKey, yield* mint(trusted, { sub: "" })),
         yield* rejected("signature", trusted.publicKey, yield* mint(rogue)),
         yield* rejected("garbage", trusted.publicKey, "not-a-jwt"),
       ];
@@ -120,6 +123,8 @@ describe("PlanaTokens", () => {
         "issuer:PlanaTokenRejected",
         "audience:PlanaTokenRejected",
         "expired:PlanaTokenRejected",
+        "missing expiry:PlanaTokenRejected",
+        "empty subject:PlanaTokenRejected",
         "signature:PlanaTokenRejected",
         "garbage:PlanaTokenRejected",
       ]);

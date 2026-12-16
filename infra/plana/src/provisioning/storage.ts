@@ -6,6 +6,7 @@ import * as infisical from "@distilled.cloud/infisical";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -63,10 +64,24 @@ const storageFailure = (operation: typeof StorageBlock.Type) =>
 const cloudflare = (config: Pick<StorageConfig, "cloudflareToken">) =>
   Credentials.fromApiToken({ apiToken: config.cloudflareToken });
 
-const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
+// Distilled follows redirects itself even when Fetch uses manual redirects.
+const noRedirects = Effect.updateService(
+  HttpClient.HttpClient,
+  HttpClient.filterStatus((status) => status < 300 || status >= 400),
+);
+
+const secretValue = (secret: { secretValue: unknown; secretValueHidden?: boolean } | undefined) => {
+  const value = secret?.secretValue;
+  const raw = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+  return !secret?.secretValueHidden && typeof raw === "string" && raw.length > 0
+    ? Effect.succeed(raw)
+    : Effect.fail("Secret unavailable" as const);
+};
+
+export const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
   token: Redacted.Redacted<string>,
   stage: Stage,
-  path: "/executor-files" | "/plana-parents",
+  path: "/executor-files" | "/plana-parents" | "/executor-bots",
   name: string,
   create?: string,
 ) {
@@ -90,11 +105,15 @@ const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
       })
       .pipe(
         infisical.Retry.none,
+        noRedirects,
         Effect.provide(credentials),
         storageFailure("Infisical secret creation"),
       );
-    if ("approval" in result) return yield* Effect.fail("Secret approval pending");
-    return create;
+    if (result && typeof result === "object" && "approval" in result)
+      return yield* Effect.fail("Secret approval pending");
+    const saved = yield* secretValue(result?.secret);
+    if (saved !== create) return yield* Effect.fail("Secret unavailable");
+    return saved;
   }
   const result = yield* infisical
     .getSecretByNameV4({
@@ -104,15 +123,16 @@ const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
       includeImports: false,
     })
     .pipe(
-      Effect.catchTags({ NotFound: () => Effect.succeed(null) }),
       infisical.Retry.none,
+      noRedirects,
       Effect.provide(credentials),
+      Effect.map((response) => response?.secret ?? undefined),
+      Effect.catchTags({ NotFound: () => Effect.succeed(null) }),
       storageFailure("Infisical secret lookup"),
     );
-  if (!result) return null;
-  if (result.secret.secretValueHidden) return yield* Effect.fail("Secret unavailable");
-  const value = result.secret.secretValue;
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
+  if (result === null) return null;
+  if (result?.secretValueHidden !== false) return yield* Effect.fail("Secret unavailable");
+  return yield* secretValue(result);
 });
 
 const ensureEuBucket = Effect.fn("Storage.ensureEuBucket")(function* (

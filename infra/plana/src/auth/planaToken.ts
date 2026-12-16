@@ -2,7 +2,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Jwks from "effect/jose/Jwks";
-import * as Jwt from "effect/jose/Jwt";
+import { verifyPlanaJwt } from "@t3tools/shared/planaJwt";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { RuntimeContext } from "alchemy";
@@ -25,11 +25,6 @@ export type PlanaTokenVerifier = (
   token: string,
 ) => Effect.Effect<PlanaOrgClaims, PlanaTokenRejected>;
 
-const Claims = Schema.Struct({
-  sub: Schema.String,
-  org_id: Schema.optional(Schema.NullOr(Schema.String)),
-  org_role: Schema.optional(Schema.NullOr(Schema.String)),
-});
 const decodeKeySet = Schema.decodeUnknownEffect(Jwks.KeySet);
 const cryptoLayer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
 
@@ -39,15 +34,12 @@ export const makePlanaTokenVerifier = Effect.fn("PlanaToken.makeVerifier")(funct
 }): Effect.fn.Return<PlanaTokenVerifier, never, PlanaAuth | RuntimeContext> {
   const auth = yield* PlanaAuth;
   const runtime = yield* RuntimeContext;
-  const issuer = config.issuer.replace(/\/+$/, "");
   return Effect.fn("PolicyHttp.verifyPlanaToken")(
     function* (token: string) {
       const keySet = yield* auth.api.getJwks().pipe(Effect.flatMap(decodeKeySet));
-      const { claims } = yield* Jwt.verifyWithKeySet(Claims, token, {
-        issuer,
-        audience: config.audience,
-        algorithms: ["EdDSA"],
-      }).pipe(Effect.provideServiceEffect(Jwks.Jwks, Jwks.makeLocal(keySet)));
+      const { claims } = yield* verifyPlanaJwt(token, config).pipe(
+        Effect.provideServiceEffect(Jwks.Jwks, Jwks.makeLocal(keySet)),
+      );
       return {
         userId: claims.sub,
         orgId: claims.org_id ?? null,

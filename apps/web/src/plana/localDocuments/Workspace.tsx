@@ -175,6 +175,9 @@ export function LocalLibrary({
       show({ ...record, parts });
       setArchive(record.archived);
     });
+  const folders = choices.flatMap((c) =>
+    c.folder && draft?.links.includes(c.id) ? [c.folder] : [],
+  );
   const isOld = !!draft && draft.version < latest;
   const controls = () =>
     draft && (
@@ -477,11 +480,9 @@ export function LocalLibrary({
                   {draft.id && edit && !dirty && !draft.archived && share && (
                     <ShareRevision
                       {...share}
-                      key={draft.version}
+                      key={JSON.stringify([share.org.id, draft.id, draft.version, folders])}
                       draft={draft}
-                      folders={choices.flatMap((c) =>
-                        c.folder && draft.links.includes(c.id) ? [c.folder] : [],
-                      )}
+                      folders={folders}
                     />
                   )}
                   {edit &&

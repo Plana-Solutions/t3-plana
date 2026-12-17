@@ -25,6 +25,7 @@ export function ShareRevision({
 }) {
   const gt = useGT();
   const [status, setStatus] = useState<"ready" | "saving" | "shared" | "error">("ready");
+  const [progress, setProgress] = useState({ added: 0, skipped: 0 });
   const apiUrl = resolvePolicyApiUrl();
   if (!apiUrl || !draft.id) return null;
   const name =
@@ -59,13 +60,19 @@ export function ShareRevision({
     const result = await uploadFolder(
       { apiUrl, orgId: org.id, getBearerToken: getPlanaToken },
       files,
-      { added: 0, skipped: 0 },
+      progress,
       new AbortController().signal,
-      () => {},
+      setProgress,
     );
     mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { app });
-    setStatus(typeof result === "number" || result.skipped > 0 ? "error" : "shared");
+    setStatus(typeof result === "number" ? "error" : "shared");
   };
+  if (status === "shared" && progress.skipped > 0) {
+    const { added, skipped } = progress;
+    return (
+      <span role="status">{gt`Uploaded ${{ added }} files. Skipped ${{ skipped }} existing files.`}</span>
+    );
+  }
   return status === "shared" ? (
     <span role="status">{gt`Copy available in shared files`}</span>
   ) : (

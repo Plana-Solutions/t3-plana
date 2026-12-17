@@ -51,13 +51,15 @@ export function htmlSource(body: string, state: string) {
 }
 
 export function exportBody(part: Part) {
-  return part.type === "html" ? htmlSource(part.body, part.controls ?? "[]") : part.body;
+  return part.type === "html" && part.controls ? htmlSource(part.body, part.controls) : part.body;
 }
 
 function Visual({ part, change }: { part: Part; change: (state: string) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [src] = useState(
-    () => "data:text/html;charset=utf-8," + encodeURIComponent(exportBody(part)),
+    () =>
+      "data:text/html;charset=utf-8," +
+      encodeURIComponent(htmlSource(part.body, part.controls ?? "[]")),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- receives form edits from this sandboxed document
   useEffect(() => {

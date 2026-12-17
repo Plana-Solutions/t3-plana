@@ -1,13 +1,14 @@
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
-import { authClient, usePlanaAuth } from "~/auth/planaAuthClient";
-import { planaCatalog, appTool } from "../projectSidebarState";
+import { readCachedSidebarTool, sidebarCacheKey } from "../sidebarCache";
+import { authClient } from "~/auth/planaAuthClient";
+import { planaCatalog } from "../projectSidebarState";
 import { OPEN_PROJECTS } from "../projectChat";
-import { decodeProperties, decodeProjectCases, type PropertyApp } from "../projectSidebar.logic";
+import { decodeProperties, decodeProjectCases } from "../projectSidebar.logic";
+import { RecentDocuments } from "./LocalDocumentsButton";
 import { ShareRevision } from "./ShareRevision";
-import { useState, useEffect, type ReactNode } from "react";
+import { useState, useEffect } from "react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -20,26 +21,14 @@ import {
   PlusIcon,
   Undo2Icon,
 } from "lucide-react";
-import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useAssetUrls } from "~/assets/assetUrls";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { NativePreview } from "./NativePreview";
-import type { Source } from "./LocalDocumentsButton";
-import {
-  attachments,
-  emptyDraft,
-  documents,
-  titleFor,
-  type Draft,
-  type Entry,
-  type Part,
-  partKey,
-} from "./files";
+import { emptyDraft, documents, type Draft, type Entry, type Part, partKey } from "./files";
 
 function download(part: Part) {
   const url = URL.createObjectURL(new Blob([part.body], { type: "application/octet-stream" }));
@@ -51,40 +40,6 @@ function download(part: Part) {
 }
 const errorText = (e: unknown) =>
   e instanceof Error ? e.message : m(msg("Something went wrong."));
-type Load = () => Promise<Part[]>;
-function WithAttachments({
-  environmentId,
-  refs,
-  children,
-}: {
-  environmentId: EnvironmentId;
-  refs: ReturnType<typeof attachments>;
-  children: (load: Load) => ReactNode;
-}) {
-  const gt = useGT();
-  const urls = useAssetUrls(
-    environmentId,
-    refs.map((r) => ({
-      _tag: "attachment",
-      attachmentId: r.attachmentId,
-      fileName: htmlRenderFileName(r.title),
-      mimeType: "text/html",
-      disposition: "inline",
-    })),
-  );
-  return children(() =>
-    Promise.all(
-      refs.map(async (r, i) => {
-        const url = urls[i];
-        if (!url) throw Error(gt`Wait for the visualization to load and try again.`);
-        const res = await fetch(url, { referrerPolicy: "no-referrer" });
-        if (!res.ok || !res.headers.get("content-type")?.includes("text/html"))
-          throw Error(gt`Could not load the visualization.`);
-        return { type: "html" as const, title: r.title, body: await res.text() };
-      }),
-    ),
-  );
-}
 type Choice = { id: string; title: string; folder?: string };
 function Links({
   choices,
@@ -116,14 +71,16 @@ function Links({
 }
 
 export function LocalLibrary({
-  source,
+  initial = null,
+  onDirty,
   example,
   scope = "example",
   choices = [],
   share,
   close,
 }: {
-  source: Source;
+  initial?: Draft | null;
+  onDirty?: (dirty: boolean) => void;
   example?: Draft;
   scope?: string;
   choices?: Choice[];
@@ -136,36 +93,19 @@ export function LocalLibrary({
   const names = (ids: string[]) =>
     ids.map((id) => choices.find((c) => c.id === id)?.title ?? id).join(" · ");
   const gt = useGT();
-  const [refs] = useState(() => attachments(source));
-  const [draft, setDraft] = useState<Draft | null>(
-    () =>
-      example ??
-      (source.kind === "library"
-        ? null
-        : source.kind === "html"
-          ? emptyDraft(source.title, [])
-          : emptyDraft(titleFor(source.text) || gt`New document`, [
-              { type: "md", title: gt`Answer`, body: source.text },
-            ])),
-  );
+  const [draft, setDraft] = useState<Draft | null>(example ?? initial);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof library>>>();
   const [archive, setArchive] = useState(false),
     [query, setQuery] = useState(""),
-    [edit, setEdit] = useState(!example && source.kind !== "library"),
+    [edit, setEdit] = useState(false),
     [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [history, setHistory] = useState(false),
-    [latest, setLatest] = useState(0);
-  const [include, setInclude] = useState(true);
+    [latest, setLatest] = useState(initial?.version ?? 0);
+
   const [epoch, setEpoch] = useState(0);
   const [showExample, setShowExample] = useState(!!example);
-  const env =
-    source.kind === "html"
-      ? source.environmentId
-      : source.kind === "answer"
-        ? source.thread?.environmentId
-        : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the browser document index when the library opens
   useEffect(() => {
     let active = true;
@@ -199,6 +139,7 @@ export function LocalLibrary({
     setEdit(false);
     setShowExample(false);
     setDirty(false);
+    onDirty?.(false);
     setLatest(top);
     setHistory(false);
     setEpoch((n) => n + 1);
@@ -215,12 +156,11 @@ export function LocalLibrary({
   const change = (v: Draft) => {
     setDraft(v);
     setDirty(true);
+    onDirty?.(true);
   };
-  const save = (value: Draft, load?: Load) =>
+  const save = (value: Draft) =>
     perform(async () => {
-      const extra = load && include ? await load() : [];
-      const parts = [...value.parts, ...extra];
-      const { name, links, archived, id } = value;
+      const { parts, name, links, archived, id } = value;
       const record = await saveDocument({
         name,
         links,
@@ -233,15 +173,13 @@ export function LocalLibrary({
       setArchive(record.archived);
     });
   const isOld = !!draft && draft.version < latest;
-  const controls = (load?: Load) =>
+  const controls = () =>
     draft && (
       <Button
         disabled={
-          busy ||
-          !draft.name.trim() ||
-          (!draft.parts.some((p) => p.type !== "json" && p.body.trim()) && !(load && include))
+          busy || !draft.name.trim() || !draft.parts.some((p) => p.type !== "json" && p.body.trim())
         }
-        onClick={() => void save(draft, load)}
+        onClick={() => void save(draft)}
       >
         <BookmarkIcon />
         {isOld ? gt`Restore as new version` : draft.id ? gt`Save changes` : gt`Save and open`}
@@ -283,372 +221,350 @@ export function LocalLibrary({
     );
   }
   return (
-    <div className="flex h-full flex-col overflow-hidden text-sm">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <div className="flex items-center gap-2">
-          {draft ? (
-            <Button variant="ghost" size="compact" disabled={busy} onClick={back}>
-              <ArrowLeftIcon />
-              {gt`Working documents`}
-            </Button>
-          ) : (
-            <strong>{gt`Working documents`}</strong>
-          )}
-          <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
-            {gt`Local`}
-          </span>
-        </div>
-        <div className="flex gap-2">
-          {draft && !showExample && !edit && !isOld && (
-            <Button variant="outline" size="compact" onClick={() => setEdit(true)}>
-              <PencilIcon />
-              {gt`Edit`}
-            </Button>
-          )}
-          {draft?.id && (
-            <Button variant="outline" size="compact" onClick={() => setHistory(!history)}>
-              <HistoryIcon />v{draft.version}
-            </Button>
-          )}
-          {close && (
-            <Button
-              variant="ghost"
-              size="compact"
-              disabled={busy}
-              onClick={() => {
-                if (leave()) close();
-              }}
-            >
-              {gt`Close`}
-            </Button>
-          )}
-        </div>
-      </header>
-      <div className="flex-1 overflow-y-auto scrollbar-gutter-both" key={epoch}>
-        <div className="mx-auto max-w-3xl space-y-5 px-5 py-6 sm:px-8">
-          {error && (
-            <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">
-              {error}
-            </p>
-          )}
-          {!draft ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h1 className="text-2xl font-semibold tracking-tight">
-                  {archive ? gt`Archived documents` : gt`Working documents`}
-                </h1>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    show(emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]));
-                    setEdit(true);
-                  }}
-                >
-                  <PlusIcon />
-                  {gt`New document`}
-                </Button>
-              </div>
-              <p className="text-muted-foreground">
-                {gt`Saved in this browser. Clearing site data removes these documents.`}
+    <div className="flex h-full min-h-0">
+      {example && (
+        <aside className="hidden w-56 shrink-0 border-r border-border bg-sidebar p-3 text-sidebar-foreground md:block">
+          <RecentDocuments
+            scope={scope}
+            onPick={(value) => {
+              if (!value) back();
+              else if (leave()) show(value);
+            }}
+          />
+        </aside>
+      )}
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden text-sm">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="flex items-center gap-2">
+            {draft ? (
+              <Button variant="ghost" size="compact" disabled={busy} onClick={back}>
+                <ArrowLeftIcon />
+                {gt`Working documents`}
+              </Button>
+            ) : (
+              <strong>{gt`Working documents`}</strong>
+            )}
+            <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+              {gt`Local`}
+            </span>
+          </div>
+          <div className="flex gap-2">
+            {draft && !showExample && !edit && !isOld && (
+              <Button variant="outline" size="compact" onClick={() => setEdit(true)}>
+                <PencilIcon />
+                {gt`Edit`}
+              </Button>
+            )}
+            {draft?.id && (
+              <Button variant="outline" size="compact" onClick={() => setHistory(!history)}>
+                <HistoryIcon />v{draft.version}
+              </Button>
+            )}
+            {close && (
+              <Button
+                variant="ghost"
+                size="compact"
+                disabled={busy}
+                onClick={() => {
+                  if (leave()) close();
+                }}
+              >
+                {gt`Close`}
+              </Button>
+            )}
+          </div>
+        </header>
+        <div className="flex-1 overflow-y-auto scrollbar-gutter-both" key={epoch}>
+          <div className="mx-auto max-w-3xl space-y-5 px-5 py-6 sm:px-8">
+            {error && (
+              <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">
+                {error}
               </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  placeholder={gt`Search by name, project or property`}
-                  value={query}
-                  onChange={(e) => setQuery(e.currentTarget.value)}
-                />
-                <Button size="compact" variant="ghost" onClick={() => setArchive(!archive)}>
-                  <ArchiveIcon />
-                  {archive ? gt`Show active` : gt`Archived documents`}
-                </Button>
-                {example && (
+            )}
+            {!draft ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h1 className="text-2xl font-semibold tracking-tight">
+                    {archive ? gt`Archived documents` : gt`Working documents`}
+                  </h1>
                   <Button
-                    variant="ghost"
-                    size="compact"
+                    variant="outline"
                     onClick={() => {
-                      show(example);
-                      setShowExample(true);
+                      show(emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]));
+                      setEdit(true);
                     }}
                   >
-                    {gt`Show example`}
+                    <PlusIcon />
+                    {gt`New document`}
                   </Button>
-                )}
-              </div>
-              <div>
-                {docs?.map(row)}
-                {docs?.length === 0 && (
-                  <p className="py-6 text-muted-foreground">{gt`No documents here yet.`}</p>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              {history && draft.id && (
-                <div className="flex flex-wrap gap-2">
-                  {Array.from({ length: latest }, (_, i) => latest - i).map((v) => (
-                    <Button
-                      variant={v === draft.version ? "secondary" : "outline"}
-                      size="compact"
-                      key={v}
-                      onClick={() => open(draft.id!, v, latest)}
-                    >
-                      v{v}
-                    </Button>
-                  ))}
                 </div>
-              )}
-              {edit ? (
-                <>
-                  <h1 className="text-xl font-semibold">
-                    {draft.id ? gt`Edit document` : gt`Save answer`}
-                  </h1>
-                  <label className="block space-y-2">
-                    <span>{gt`Name`}</span>
-                    <Input
-                      autoFocus
-                      value={draft.name}
-                      maxLength={150}
-                      onChange={(e) => change({ ...draft, name: e.currentTarget.value })}
-                    />
-                  </label>
-                  <p className="text-muted-foreground">
-                    {gt`Saved in this browser. Links are used for local search.`}
-                  </p>
-                  <Links choices={choices} draft={draft} change={change} />
-                  {!draft.id && refs.length > 0 && (
-                    <label className="flex gap-2">
-                      <Checkbox
-                        disabled={source.kind === "html"}
-                        checked={include}
-                        onCheckedChange={(v) => {
-                          setInclude(v);
-                          setDirty(true);
+                <p className="text-muted-foreground">
+                  {gt`Saved in this browser. Clearing site data removes these documents.`}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    placeholder={gt`Search by name, project or property`}
+                    value={query}
+                    onChange={(e) => setQuery(e.currentTarget.value)}
+                  />
+                  <Button size="compact" variant="ghost" onClick={() => setArchive(!archive)}>
+                    <ArchiveIcon />
+                    {archive ? gt`Show active` : gt`Archived documents`}
+                  </Button>
+                  {example && (
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      onClick={() => {
+                        show(example);
+                        setShowExample(true);
+                      }}
+                    >
+                      {gt`Show example`}
+                    </Button>
+                  )}
+                </div>
+                <div>
+                  {docs?.map(row)}
+                  {docs?.length === 0 && (
+                    <p className="py-6 text-muted-foreground">{gt`No documents here yet.`}</p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                {history && draft.id && (
+                  <div className="flex flex-wrap gap-2">
+                    {Array.from({ length: latest }, (_, i) => latest - i).map((v) => (
+                      <Button
+                        variant={v === draft.version ? "secondary" : "outline"}
+                        size="compact"
+                        key={v}
+                        onClick={() => open(draft.id!, v, latest)}
+                      >
+                        v{v}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                {edit ? (
+                  <>
+                    <h1 className="text-xl font-semibold">
+                      {draft.id ? gt`Edit document` : gt`Save answer`}
+                    </h1>
+                    <label className="block space-y-2">
+                      <span>{gt`Name`}</span>
+                      <Input
+                        autoFocus
+                        value={draft.name}
+                        maxLength={150}
+                        onChange={(e) => change({ ...draft, name: e.currentTarget.value })}
+                      />
+                    </label>
+                    <p className="text-muted-foreground">
+                      {gt`Saved in this browser. Links are used for local search.`}
+                    </p>
+                    <Links choices={choices} draft={draft} change={change} />
+                    {draft.parts.map((p, i) =>
+                      p.type === "json" ? null : (
+                        <details
+                          key={partKey(draft.parts, p)}
+                          open={Boolean(draft.id) || !showExample}
+                          className="space-y-2"
+                        >
+                          <summary className="cursor-pointer font-medium">
+                            {p.title} · {p.type.toUpperCase()}
+                          </summary>
+                          <Textarea
+                            aria-label={p.title}
+                            rows={p.type === "md" ? 8 : 4}
+                            value={p.body}
+                            onChange={(e) => {
+                              const body = e.currentTarget.value;
+                              change({
+                                ...draft,
+                                parts: draft.parts
+                                  .map((x, j) => (i === j ? { ...x, body } : x))
+                                  .filter(
+                                    (x) =>
+                                      p.type !== "html" ||
+                                      x.type !== "json" ||
+                                      x.title !== "controls-" + i,
+                                  ),
+                              });
+                            }}
+                          />
+                        </details>
+                      ),
+                    )}
+                    <label className="block space-y-2">
+                      <span>{gt`Add a Markdown or HTML file`}</span>
+                      <input
+                        type="file"
+                        className="block w-full text-sm"
+                        accept=".md,.html,.htm"
+                        onChange={(e) => {
+                          const file = e.currentTarget.files?.[0];
+                          if (file)
+                            void perform(async () => {
+                              if (file.size > 5000000)
+                                throw Error(gt`Choose a file smaller than 5 MB.`);
+                              const part: Part = {
+                                title: file.name.replace(/\.[^.]+$/, ""),
+                                type: /\.md$/i.test(file.name) ? "md" : "html",
+                                body: await file.text(),
+                              };
+                              change({
+                                ...draft,
+                                name: draft.name || part.title,
+                                parts: [...draft.parts, part],
+                              });
+                            });
                         }}
                       />
-                      {gt`Include interactive HTML`} ({refs.map((r) => r.title).join(", ")})
                     </label>
-                  )}
-                  {draft.parts.map((p, i) =>
-                    p.type === "json" ? null : (
-                      <details
-                        key={partKey(draft.parts, p)}
-                        open={Boolean(draft.id) || (!showExample && source.kind === "library")}
-                        className="space-y-2"
-                      >
-                        <summary className="cursor-pointer font-medium">
-                          {p.title} · {p.type.toUpperCase()}
-                        </summary>
-                        <Textarea
-                          aria-label={p.title}
-                          rows={p.type === "md" ? 8 : 4}
-                          value={p.body}
-                          onChange={(e) => {
-                            const body = e.currentTarget.value;
-                            change({
-                              ...draft,
-                              parts: draft.parts
-                                .map((x, j) => (i === j ? { ...x, body } : x))
-                                .filter(
-                                  (x) =>
-                                    p.type !== "html" ||
-                                    x.type !== "json" ||
-                                    x.title !== "controls-" + i,
-                                ),
-                            });
-                          }}
-                        />
-                      </details>
-                    ),
-                  )}
-                  <label className="block space-y-2">
-                    <span>{gt`Add a Markdown or HTML file`}</span>
-                    <input
-                      type="file"
-                      className="block w-full text-sm"
-                      accept=".md,.html,.htm"
-                      onChange={(e) => {
-                        const file = e.currentTarget.files?.[0];
-                        if (file)
-                          void perform(async () => {
-                            if (file.size > 5000000)
-                              throw Error(gt`Choose a file smaller than 5 MB.`);
-                            const part: Part = {
-                              title: file.name.replace(/\.[^.]+$/, ""),
-                              type: /\.md$/i.test(file.name) ? "md" : "html",
-                              body: await file.text(),
-                            };
-                            change({
-                              ...draft,
-                              name: draft.name || part.title,
-                              parts: [...draft.parts, part],
-                            });
-                          });
-                      }}
-                    />
-                  </label>
-                </>
-              ) : (
-                <>
-                  {showExample && (
-                    <p className="text-xs font-medium text-muted-foreground">
-                      {gt`Example answer · Markdown + HTML`}
-                    </p>
-                  )}
-                  {draft.id && (
-                    <>
-                      <h1 className="text-2xl font-semibold tracking-tight">{draft.name}</h1>
-                      <p className="text-xs text-muted-foreground">
-                        {names(draft.links)} {isOld ? gt`Previous version` : ""}
-                      </p>
-                    </>
-                  )}
-                  <NativePreview
-                    parts={draft.parts}
-                    update={(parts) => change({ ...draft, parts })}
-                  />
-                </>
-              )}
-              <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-                {showExample && !edit ? (
-                  <Button onClick={() => setEdit(true)}>
-                    <BookmarkIcon />
-                    {gt`Save answer`}
-                  </Button>
-                ) : !draft.id && env && refs.length > 0 ? (
-                  <WithAttachments environmentId={env} refs={refs}>
-                    {controls}
-                  </WithAttachments>
+                  </>
                 ) : (
-                  controls()
-                )}
-                {edit && (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      if (draft.id || showExample) setEdit(false);
-                      else back();
-                    }}
-                  >
-                    {gt`Back`}
-                  </Button>
-                )}
-                {draft.id && !isOld && !edit && (
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void save({ ...draft, archived: !draft.archived })}
-                  >
-                    {draft.archived ? <Undo2Icon /> : <ArchiveIcon />}
-                    {draft.archived ? gt`Unarchive` : gt`Archive document`}
-                  </Button>
-                )}
-                {draft.id && !edit && !dirty && !draft.archived && share && (
-                  <ShareRevision
-                    {...share}
-                    key={draft.version}
-                    draft={draft}
-                    folders={choices.flatMap((c) =>
-                      c.folder && draft.links.includes(c.id) ? [c.folder] : [],
+                  <>
+                    {showExample && (
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {gt`Example answer · Markdown + HTML`}
+                      </p>
                     )}
-                  />
+                    {draft.id && (
+                      <>
+                        <h1 className="text-2xl font-semibold tracking-tight">{draft.name}</h1>
+                        <p className="text-xs text-muted-foreground">
+                          {names(draft.links)} {isOld ? gt`Previous version` : ""}
+                        </p>
+                      </>
+                    )}
+                    <NativePreview
+                      parts={draft.parts}
+                      update={(parts) => change({ ...draft, parts })}
+                    />
+                  </>
                 )}
-                {files.map((f) => (
-                  <Button
-                    key={partKey(files, f)}
-                    variant="ghost"
-                    size="compact"
-                    onClick={() => download(f)}
-                  >
-                    <DownloadIcon />
-                    {f.type.toUpperCase()}
-                  </Button>
-                ))}
-                {dirty && (
-                  <span className="text-xs text-muted-foreground">{gt`Unsaved changes`}</span>
-                )}
-              </div>
-            </>
-          )}
+                <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+                  {showExample && !edit ? (
+                    <Button disabled={busy} onClick={() => void save(draft)}>
+                      <BookmarkIcon />
+                      {gt`Save answer`}
+                    </Button>
+                  ) : dirty || edit || isOld ? (
+                    controls()
+                  ) : null}
+                  {edit && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        if (draft.id || showExample) setEdit(false);
+                        else back();
+                      }}
+                    >
+                      {gt`Back`}
+                    </Button>
+                  )}
+                  {draft.id && !isOld && edit && (
+                    <Button
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void save({ ...draft, archived: !draft.archived })}
+                    >
+                      {draft.archived ? <Undo2Icon /> : <ArchiveIcon />}
+                      {draft.archived ? gt`Unarchive` : gt`Archive document`}
+                    </Button>
+                  )}
+                  {draft.id && edit && !dirty && !draft.archived && share && (
+                    <ShareRevision
+                      {...share}
+                      key={draft.version}
+                      draft={draft}
+                      folders={choices.flatMap((c) =>
+                        c.folder && draft.links.includes(c.id) ? [c.folder] : [],
+                      )}
+                    />
+                  )}
+                  {edit &&
+                    files.map((f) => (
+                      <Button
+                        key={partKey(files, f)}
+                        variant="ghost"
+                        size="compact"
+                        onClick={() => download(f)}
+                      >
+                        <DownloadIcon />
+                        {f.type.toUpperCase()}
+                      </Button>
+                    ))}
+                  {dirty && (
+                    <span className="text-xs text-muted-foreground">{gt`Unsaved changes`}</span>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>
   );
 }
-export default function Workspace({ source, close }: { source: Source; close: () => void }) {
+export default function Workspace({
+  scope,
+  initial,
+  close,
+}: {
+  scope: string;
+  initial: Draft | null;
+  close: () => void;
+}) {
   const gt = useGT();
+  const [dirty, setDirty] = useState(false);
   const catalog = useAtomValue(planaCatalog);
-  const { orgId, userId } = usePlanaAuth();
   const { data: org } = authClient.useActiveOrganization();
+  const environmentId = catalog?.environmentId;
+  const app = catalog?.app;
+  const choices: Choice[] =
+    app && environmentId
+      ? [
+          ...decodeProperties(
+            readCachedSidebarTool(sidebarCacheKey(environmentId, app.id + ".properties.list", {})),
+          ).map((p) => ({
+            id: "p:" + p.id,
+            title: p.title,
+            ...(p.sourceFolder ? { folder: p.sourceFolder } : {}),
+          })),
+          ...decodeProjectCases(
+            readCachedSidebarTool(
+              sidebarCacheKey(environmentId, app.id + ".cases.list", OPEN_PROJECTS),
+            ),
+          ).map((c) => ({ id: "c:" + c.desk + ":" + c.key, title: c.title })),
+        ]
+      : [];
   return (
     <Dialog
       open
       onOpenChange={(v) => {
-        if (!v && window.confirm(gt`Close working documents and discard unsaved changes?`)) close();
+        if (
+          !v &&
+          (!dirty || window.confirm(gt`Close working documents and discard unsaved changes?`))
+        )
+          close();
       }}
     >
       <DialogPopup showCloseButton={false} className="h-[88dvh] w-[94vw] max-w-4xl">
         <DialogTitle className="sr-only">{gt`Working documents`}</DialogTitle>
-        {catalog?.app &&
-        (source.kind === "library" ||
-          (source.kind === "answer" ? source.thread?.environmentId : source.environmentId) ===
-            catalog.environmentId) &&
-        org &&
-        org.id === orgId &&
-        userId &&
-        catalog.pages?.server === "executor" ? (
-          <ConnectedLibrary
-            key={JSON.stringify([orgId, userId, catalog.environmentId, catalog.app.id])}
-            scope={JSON.stringify([orgId, userId, catalog.environmentId, catalog.app.id])}
-            environmentId={catalog.environmentId}
-            org={org}
-            app={catalog.app}
-            source={source}
-            close={close}
-          />
-        ) : (
-          <p>{gt`Open a Plana workspace to save documents.`}</p>
-        )}
+        <LocalLibrary
+          initial={initial}
+          onDirty={setDirty}
+          close={close}
+          scope={scope}
+          choices={choices}
+          share={
+            org && app?.filesTool && environmentId ? { org, environmentId, app: app.id } : undefined
+          }
+        />
       </DialogPopup>
     </Dialog>
-  );
-}
-function ConnectedLibrary({
-  scope,
-  environmentId,
-  app,
-  org,
-  source,
-  close,
-}: {
-  scope: string;
-  environmentId: EnvironmentId;
-  app: PropertyApp;
-  org: { id: string; name: string };
-  source: Source;
-  close: () => void;
-}) {
-  const props = useAtomValue(appTool(environmentId, app.showCaseTool, app.id + ".properties.list"));
-  const cases = useAtomValue(
-    appTool(environmentId, app.showCaseTool, app.id + ".cases.list", OPEN_PROJECTS),
-  );
-  const choices: Choice[] = [
-    ...decodeProperties(AsyncResult.getOrElse(props, () => null)).map((p) => ({
-      id: "p:" + p.id,
-      title: p.title,
-      ...(p.sourceFolder ? { folder: p.sourceFolder } : {}),
-    })),
-    ...decodeProjectCases(AsyncResult.getOrElse(cases, () => null)).map((c) => ({
-      id: "c:" + c.desk + ":" + c.key,
-      title: c.title,
-    })),
-  ];
-  return (
-    <LocalLibrary
-      source={source}
-      close={close}
-      scope={scope}
-      choices={choices}
-      share={app.filesTool ? { org, environmentId, app: app.id } : undefined}
-    />
   );
 }

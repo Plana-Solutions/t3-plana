@@ -14,6 +14,7 @@ import { SharedTooltipProvider } from "~/components/ui/shared-tooltip";
 import { ToastProvider, AnchoredToastProvider } from "~/components/ui/toast";
 import { LocalLibrary } from "./Workspace";
 import { emptyDraft } from "./files";
+import { SidebarProvider } from "~/components/ui/sidebar";
 import { localDocumentsEnabled } from "./LocalDocumentsButton";
 
 const example = emptyDraft("Entréstudie · Gustavsberg", [
@@ -69,18 +70,19 @@ function Trial() {
     <ToastProvider>
       <AnchoredToastProvider>
         <SharedTooltipProvider>
-          <main className="mx-auto h-dvh max-w-5xl bg-background text-foreground">
-            <LocalLibrary
-              source={{ kind: "library" }}
-              example={example}
-              choices={[
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- fictional record in the Swedish example
-                { id: "p:example", title: "Gustavsberg 1:24" },
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- fictional record in the Swedish example
-                { id: "c:example", title: "Entréprojektet" },
-              ]}
-            />
-          </main>
+          <SidebarProvider>
+            <main className="mx-auto h-dvh w-full max-w-6xl bg-background text-foreground">
+              <LocalLibrary
+                example={example}
+                choices={[
+                  // oxlint-disable-next-line t3code/no-untranslated-copy -- fictional record in the Swedish example
+                  { id: "p:example", title: "Gustavsberg 1:24" },
+                  // oxlint-disable-next-line t3code/no-untranslated-copy -- fictional record in the Swedish example
+                  { id: "c:example", title: "Entréprojektet" },
+                ]}
+              />
+            </main>
+          </SidebarProvider>
         </SharedTooltipProvider>
       </AnchoredToastProvider>
     </ToastProvider>

@@ -14,3 +14,15 @@ it("keeps earlier versions and rejects stale edits without exposing another acco
   expect(await store.library()).toMatchObject([{ id, archived: true, version: 2 }]);
   expect(await documents(randomUUID()).library()).toEqual([]);
 });
+
+it("saving the same answer twice keeps a single entry and preserves edits", async () => {
+  const store = documents(randomUUID());
+  const answer = {
+    ...emptyDraft("Original", [{ type: "md" as const, title: "Part", body: "Original" }]),
+    sourceId: "unique",
+  };
+  const first = await store.saveDocument(answer);
+  await store.saveDocument({ ...answer, id: first.id, version: 1, name: "Edited" });
+  await store.saveDocument(answer);
+  expect(await store.library()).toMatchObject([{ name: "Edited", version: 2 }]);
+});

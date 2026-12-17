@@ -17,6 +17,7 @@ export type Entry = {
 };
 export type Draft = Pick<Entry, "name" | "links" | "archived" | "version"> & {
   id?: string;
+  sourceId?: string;
   parts: Part[];
 };
 
@@ -51,7 +52,10 @@ function transact<T>(
       let result: T;
       tx.onabort = () =>
         reject(tx.error ?? Error(m(msg("The document has changed. Open the latest version."))));
-      tx.oncomplete = () => resolve(result);
+      tx.oncomplete = () => {
+        if (mode === "readwrite") window.dispatchEvent(new Event("plana:documents-changed"));
+        resolve(result);
+      };
       work(tx, (v) => {
         result = v;
       });
@@ -73,11 +77,15 @@ export function documents(scope: string) {
       }),
     saveDocument: (draft: Draft) =>
       transact<Entry>(scope, "readwrite", (tx, done) => {
-        const id = draft.id ?? randomUUID();
+        const id = draft.id ?? draft.sourceId ?? randomUUID();
         const index = tx.objectStore("latest");
         const read = index.get(id);
         read.onsuccess = () => {
-          if ((read.result?.version ?? 0) !== draft.version) {
+          if (draft.sourceId && !draft.id && read.result && !read.result.archived) {
+            done(read.result);
+            return;
+          }
+          if (draft.id && (read.result?.version ?? 0) !== draft.version) {
             tx.abort();
             return;
           }
@@ -87,7 +95,7 @@ export function documents(scope: string) {
             links: draft.links,
             archived: draft.archived,
             time: Date.now(),
-            version: draft.version + 1,
+            version: (read.result?.version ?? 0) + 1,
             files: draft.parts.map(({ type, title }) => ({ type, title })),
           };
           tx.objectStore("versions").add({ ...record, parts: draft.parts });

@@ -242,7 +242,7 @@ function AssistantMessageMeta({
     <div
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
-        alwaysVisible
+        alwaysVisible || (localDocumentsEnabled && !copyStreaming && !message.streaming)
           ? "opacity-100"
           : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
         className,
@@ -275,9 +275,11 @@ function AssistantMessageMeta({
         <LocalDocumentsButton
           source={{
             kind: "answer",
+            environmentId: ctx.activeThreadEnvironmentId,
+            messageId: message.id,
             text: message.text,
             thread: ctx.threadRef ?? null,
-            run: projectedItem?.item.runId ?? null,
+            run: projectedItem?.item.runId ?? message.runId ?? null,
           }}
         />
       )}

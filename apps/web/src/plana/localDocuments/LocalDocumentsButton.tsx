@@ -1,8 +1,27 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { BookmarkIcon, FilesIcon } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
+import { BookmarkIcon, CheckIcon, FileTextIcon, FilesIcon } from "lucide-react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import { Button } from "~/components/ui/button";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "~/components/ui/sidebar";
+import { toastManager } from "~/components/ui/toast";
+import { usePlanaAuth } from "~/auth/planaAuthClient";
+import { resolveAssetUrl } from "~/assets/assetUrls";
+import { assetEnvironment } from "~/state/assets";
+import { usePreparedConnection } from "~/state/session";
+import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { planaCatalog } from "../projectSidebarState";
+import {
+  attachments,
+  documents,
+  emptyDraft,
+  titleFor,
+  type Entry,
+  type Draft,
+  type Part,
+} from "./files";
 
 export const localDocumentsEnabled =
   import.meta.env.DEV &&
@@ -11,32 +30,170 @@ export const localDocumentsEnabled =
   ["localhost", "127.0.0.1"].includes(location.hostname);
 
 export type Source =
-  | { kind: "answer"; text: string; thread: ScopedThreadRef | null; run: string | null }
-  | { kind: "html"; title: string; environmentId: EnvironmentId; attachmentId: string }
-  | { kind: "library" };
+  | {
+      kind: "answer";
+      text: string;
+      thread: ScopedThreadRef | null;
+      run: string | null;
+      environmentId: EnvironmentId;
+      messageId: string;
+    }
+  | { kind: "html"; title: string; environmentId: EnvironmentId; attachmentId: string };
 
 const Workspace = lazy(() => import("./Workspace"));
 
+function useDocumentScope(environmentId: EnvironmentId) {
+  const { orgId, userId } = usePlanaAuth();
+  const catalog = useAtomValue(planaCatalog);
+  return userId && orgId && catalog?.environmentId === environmentId && catalog.app
+    ? JSON.stringify([orgId, userId, environmentId, catalog.app.id])
+    : null;
+}
+
 export function LocalDocumentsButton({ source }: { source: Source }) {
-  const [open, setOpen] = useState(false);
-  const library = source.kind === "library";
   const gt = useGT();
-  const label = library ? gt`Working documents` + " · " + gt`Local` : gt`Save answer`;
+  const { environmentId } = source;
+  const scope = useDocumentScope(environmentId);
+  const connection = usePreparedConnection(environmentId);
+  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
+    refresh: true,
+    reportFailure: false,
+  });
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const sourceId = JSON.stringify(
+    source.kind === "answer" ? [source.thread?.threadId, source.messageId] : [source.attachmentId],
+  );
+  const id = JSON.stringify([scope, sourceId]);
+  const save = async () => {
+    if (!scope || saving || saved === id) return;
+    setSaving(true);
+    try {
+      const refs = attachments(source);
+      const parts: Part[] =
+        source.kind === "answer" ? [{ type: "md", title: gt`Answer`, body: source.text }] : [];
+      for (const ref of refs) {
+        if (connection._tag !== "Some") throw Error();
+        const result = await createUrl({
+          environmentId,
+          input: {
+            resource: {
+              _tag: "attachment",
+              attachmentId: ref.attachmentId,
+              fileName: htmlRenderFileName(ref.title),
+              mimeType: "text/html",
+              disposition: "inline",
+            },
+          },
+        });
+        if (result._tag !== "Success") throw Error();
+        const url = resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
+        if (!url) throw Error(gt`Wait for the visualization to load and try again.`);
+        const response = await fetch(url, { referrerPolicy: "no-referrer", redirect: "error" });
+        if (!response.ok || !response.headers.get("content-type")?.includes("text/html"))
+          throw Error(gt`Could not load the visualization.`);
+        parts.push({ type: "html", title: ref.title, body: await response.text() });
+      }
+      const name = source.kind === "answer" ? titleFor(source.text) : source.title;
+      await documents(scope).saveDocument({
+        ...emptyDraft(name || gt`New document`, parts),
+        sourceId: Array.from(
+          new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id))),
+          (byte) => byte.toString(16).padStart(2, "0"),
+        ).join(""),
+      });
+      setSaved(id);
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save file`,
+        description: error instanceof Error ? error.message : "",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+  if (!scope) return null;
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="ghost"
+      disabled={saving || saved === id}
+      onClick={() => void save()}
+    >
+      {saved === id ? <CheckIcon /> : <BookmarkIcon />}
+      {saving ? gt`Saving…` : saved === id ? gt`Saved` : gt`Save`}
+    </Button>
+  );
+}
+
+export function DocumentSidebar({ environmentId }: { environmentId: EnvironmentId }) {
+  const scope = useDocumentScope(environmentId);
+  return scope ? <RecentDocuments scope={scope} key={scope} /> : null;
+}
+export function RecentDocuments({
+  scope,
+  onPick,
+}: {
+  scope: string;
+  onPick?: (draft: Draft | null) => void;
+}) {
+  const gt = useGT();
+  const [rows, setRows] = useState<Entry[]>([]);
+  const [selected, setSelected] = useState<Draft | null | undefined>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the sidebar in sync with completed IndexedDB writes
+  useEffect(() => {
+    let generation = 0;
+    const refresh = () => {
+      const current = ++generation;
+      void documents(scope)
+        .library()
+        .then(
+          (entries) => {
+            if (generation === current) setRows(entries.filter((e) => !e.archived).slice(0, 4));
+          },
+          () => {
+            if (generation === current) setRows([]);
+          },
+        );
+    };
+    refresh();
+    window.addEventListener("plana:documents-changed", refresh);
+    return () => {
+      generation++;
+      window.removeEventListener("plana:documents-changed", refresh);
+    };
+  }, [scope]);
+  const pick = onPick ?? setSelected;
+  const open = async (entry: Entry) => {
+    try {
+      pick(await documents(scope).getDocument(entry.id, entry.version));
+    } catch {
+      toastManager.add({ type: "error", title: gt`Could not open file.` });
+    }
+  };
   return (
     <>
-      <Button
-        type="button"
-        size={library ? "compact" : "xs"}
-        variant={source.kind === "html" ? "glass" : "ghost"}
-        onClick={() => setOpen(true)}
-        title={label}
-      >
-        {library ? <FilesIcon /> : <BookmarkIcon />}
-        {label}
-      </Button>
-      {open && (
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton onClick={() => pick(null)}>
+            <FilesIcon />
+            <span>{gt`Working documents`}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+        {rows.map((entry) => (
+          <SidebarMenuItem key={entry.id}>
+            <SidebarMenuButton onClick={() => void open(entry)} title={entry.name}>
+              <FileTextIcon />
+              <span className="truncate">{entry.name}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        ))}
+      </SidebarMenu>
+      {selected !== undefined && (
         <Suspense fallback={null}>
-          <Workspace source={source} close={() => setOpen(false)} />
+          <Workspace scope={scope} initial={selected} close={() => setSelected(undefined)} />
         </Suspense>
       )}
     </>

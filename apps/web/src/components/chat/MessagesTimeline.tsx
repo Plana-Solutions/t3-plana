@@ -733,9 +733,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
+  const resolveAppLink = useMcpAppLinks(activeThreadEnvironmentId, timelineEntries);
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
-    resolveAppLink: useMcpAppLinks(activeThreadEnvironmentId, timelineEntries),
+    resolveAppLink,
     pendingApprovalRequestIds,
     latestRun,
     usageLimitRunId,

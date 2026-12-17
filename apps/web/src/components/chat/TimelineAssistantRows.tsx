@@ -431,7 +431,12 @@ export function HtmlRenderTimelineRow({
 export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mcp-app" }> }) {
   const ctx = use(TimelineRowCtx);
   const { awaitingUser } = use(TimelineRowActivityCtx);
-  if (row.resource) return <McpAppResourceChip record={row.resource} />;
+  if (row.resource)
+    return (
+      <div className="min-w-0 px-1">
+        <McpAppResourceChip record={row.resource} />
+      </div>
+    );
 
   return (
     <div className="min-w-0 px-1">

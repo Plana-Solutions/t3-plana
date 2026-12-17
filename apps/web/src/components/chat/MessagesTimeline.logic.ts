@@ -2728,6 +2728,11 @@ function attachResponseSummaries(
     if (row.kind === "message" && row.showAssistantMeta && row.message.runId) {
       terminalIndexes.set(row.message.runId, index);
     }
+    if (row.kind === "mcp-app" && row.resource && row.runId) {
+      const group = links.get(row.runId) ?? new Map<string, McpAppResourceContextRecord>();
+      group.set(row.resource.contextId, row.resource);
+      links.set(row.runId, group);
+    }
   }
   for (const entry of timelineEntries) {
     const projectedItem =
@@ -2744,15 +2749,7 @@ function attachResponseSummaries(
     }
   }
   return rows.flatMap((row, index): MessagesTimelineRow[] => {
-    if (
-      row.kind === "mcp-app" &&
-      row.resource &&
-      row.runId &&
-      (terminalIndexes.get(row.runId) ?? -1) > index
-    ) {
-      const group = links.get(row.runId) ?? new Map<string, McpAppResourceContextRecord>();
-      group.set(row.resource.contextId, row.resource);
-      links.set(row.runId, group);
+    if (row.kind === "mcp-app" && row.resource && row.runId && terminalIndexes.has(row.runId)) {
       return [];
     }
     if (row.kind === "event" && row.projectedItem.item.type === "thread_created") {
@@ -3123,8 +3120,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.createdAt === bm.createdAt &&
         a.revision === bm.revision &&
-        a.resource?.contextId === bm.resource?.contextId &&
-        a.resource?.label === bm.resource?.label &&
+        Equal.equals(a.resource, bm.resource) &&
         mcpAppReferencesEqual(a.mcpApp, bm.mcpApp)
       );
     }

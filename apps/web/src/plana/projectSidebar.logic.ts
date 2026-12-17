@@ -72,6 +72,7 @@ export type ProjectCase = typeof ProjectCase.Type;
 
 const Property = Schema.Struct({
   ...PropertyRef.fields,
+  sourceFolder: Text,
   subtitle: Text,
   archived: Schema.optional(Schema.Boolean),
 });

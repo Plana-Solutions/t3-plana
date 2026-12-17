@@ -1,0 +1,120 @@
+import { randomUUID } from "~/lib/utils";
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import { readThreadTurnItems } from "~/state/entities";
+import type { Source } from "./LocalDocumentsButton";
+
+export type Part = { type: "html" | "md" | "json"; title: string; body: string };
+export type Entry = {
+  id: string;
+  name: string;
+  version: number;
+  archived: boolean;
+  time: number;
+  links: string[];
+  files: { title: string; type: Part["type"] }[];
+};
+export type Draft = Pick<Entry, "name" | "links" | "archived" | "version"> & {
+  id?: string;
+  parts: Part[];
+};
+
+export function attachments(source: Source) {
+  if (source.kind === "html") return [source];
+  if (source.kind !== "answer" || !source.thread || !source.run) return [];
+  return readThreadTurnItems(source.thread).flatMap(({ item }) => {
+    if (item.type !== "dynamic_tool" || item.runId !== source.run || item.status !== "completed")
+      return [];
+    const ref = htmlRenderFromToolItem(item);
+    return ref ? [ref] : [];
+  });
+}
+
+// Keep the index separate so opening the library never loads HTML or embedded images.
+function transact<T>(
+  scope: string,
+  mode: IDBTransactionMode,
+  work: (tx: IDBTransaction, done: (result: T) => void) => void,
+) {
+  return new Promise<T>((resolve, reject) => {
+    const request = indexedDB.open("plana-working-documents:" + scope, 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore("latest", { keyPath: "id" });
+      request.result.createObjectStore("versions", { keyPath: ["id", "version"] });
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction(["latest", "versions"], mode);
+      db.close();
+      let result: T;
+      tx.onabort = () =>
+        reject(tx.error ?? Error(m(msg("The document has changed. Open the latest version."))));
+      tx.oncomplete = () => resolve(result);
+      work(tx, (v) => {
+        result = v;
+      });
+    };
+  });
+}
+
+export function documents(scope: string) {
+  return {
+    library: () =>
+      transact<Entry[]>(scope, "readonly", (tx, done) => {
+        const read = tx.objectStore("latest").getAll();
+        read.onsuccess = () => done((read.result as Entry[]).sort((a, b) => b.time - a.time));
+      }),
+    getDocument: (id: string, version: number) =>
+      transact<Entry & Draft>(scope, "readonly", (tx, done) => {
+        const read = tx.objectStore("versions").get([id, version]);
+        read.onsuccess = () => (read.result ? done(read.result) : tx.abort());
+      }),
+    saveDocument: (draft: Draft) =>
+      transact<Entry>(scope, "readwrite", (tx, done) => {
+        const id = draft.id ?? randomUUID();
+        const index = tx.objectStore("latest");
+        const read = index.get(id);
+        read.onsuccess = () => {
+          if ((read.result?.version ?? 0) !== draft.version) {
+            tx.abort();
+            return;
+          }
+          const record = {
+            id,
+            name: draft.name.trim(),
+            links: draft.links,
+            archived: draft.archived,
+            time: Date.now(),
+            version: draft.version + 1,
+            files: draft.parts.map(({ type, title }) => ({ type, title })),
+          };
+          tx.objectStore("versions").add({ ...record, parts: draft.parts });
+          index.put(record);
+          done(record);
+        };
+      }),
+  };
+}
+
+export const emptyDraft = (name: string, parts: Part[]): Draft => ({
+  name,
+  parts,
+  links: [],
+  archived: false,
+  version: 0,
+});
+export const titleFor = (text: string) =>
+  text
+    .trim()
+    .split("\n")[0]
+    ?.replace(/^[#*\s]+|\*+$/g, "")
+    .slice(0, 110);
+
+export function partKey(parts: Part[], part: Part) {
+  const occurrence = parts
+    .slice(0, parts.indexOf(part))
+    .filter((p) => p.type === part.type && p.title === part.title).length;
+  return JSON.stringify([part.type, part.title, occurrence]);
+}

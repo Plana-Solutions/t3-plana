@@ -17,6 +17,10 @@ import { GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { AnswerFeedback } from "../../plana/PlanaFeedback";
+import {
+  localDocumentsEnabled,
+  LocalDocumentsButton,
+} from "../../plana/localDocuments/LocalDocumentsButton";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
@@ -267,6 +271,16 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
+      {localDocumentsEnabled && !copyStreaming && !message.streaming && message.text?.trim() && (
+        <LocalDocumentsButton
+          source={{
+            kind: "answer",
+            text: message.text,
+            thread: ctx.threadRef ?? null,
+            run: projectedItem?.item.runId ?? null,
+          }}
+        />
+      )}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}

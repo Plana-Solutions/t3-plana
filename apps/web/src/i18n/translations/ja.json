@@ -8772,7 +8772,7 @@
   "1fc19eb94c2fb413": "No thread runs with more access than this.",
   "cc84de5aae856d4e": "No limit",
   "3484d82b65f2022d": "製品の利用状況分析",
-  "c293dc6cb0a2abcc": "Off stops usage data and relay tracing.",
+  "c293dc6cb0a2abcc": "オフにすると、利用状況データの収集とリレーのトレースが停止します。",
   "02e1b594e2acb6ed": "T3 Connect",
   "3a76c05491ffa620": "Webhook tasks",
   "0f0b7398a705e465": "Off stops scheduled tasks and workflows from taking webhooks.",
@@ -22368,6 +22368,6 @@
   "bb3b672937484716": [["telemetryOff"], "プライバシーについては管理者にお問い合わせください。"],
   "a0c3d808e99f3b1c": "データの利用",
   "1e3318cb9f0eab81": "メンバーに表示される現在のデータ利用に関するお知らせ",
-  "f134d6d0a1508d61": "アプリはエージェントへのこのサーバーの提供を停止し、サインアウトします。",
-  "a872018951d79cf6": "アプリはエージェントへのこのサーバーの提供を停止します。"
+  "a872018951d79cf6": "アプリはエージェントへのこのサーバーの提供を停止します。",
+  "635784088bac0f18": "アプリはこのサーバーからサインアウトし、エージェントへの提供を停止します。"
 }

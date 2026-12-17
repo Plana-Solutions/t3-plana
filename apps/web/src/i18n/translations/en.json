@@ -23091,6 +23091,6 @@
   "bb3b672937484716": [["telemetryOff"], " Ask your administrator about privacy."],
   "a0c3d808e99f3b1c": "Data use",
   "1e3318cb9f0eab81": "Current data use notice for members",
-  "f134d6d0a1508d61": "The app stops providing this server to agents and signs out.",
-  "a872018951d79cf6": "The app stops providing this server to agents."
+  "a872018951d79cf6": "The app stops providing this server to agents.",
+  "635784088bac0f18": "The app signs out of this server and stops providing it to agents."
 }

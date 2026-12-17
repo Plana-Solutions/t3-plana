@@ -8672,7 +8672,7 @@
   "1fc19eb94c2fb413": "No thread runs with more access than this.",
   "cc84de5aae856d4e": "No limit",
   "3484d82b65f2022d": "제품 사용 분석",
-  "c293dc6cb0a2abcc": "Off stops usage data and relay tracing.",
+  "c293dc6cb0a2abcc": "끄면 사용 데이터 수집과 릴레이 추적이 중지됩니다.",
   "02e1b594e2acb6ed": "T3 Connect",
   "3a76c05491ffa620": "Webhook tasks",
   "0f0b7398a705e465": "Off stops scheduled tasks and workflows from taking webhooks.",
@@ -22206,6 +22206,6 @@
   "bb3b672937484716": [["telemetryOff"], " 개인정보 보호에 관한 문의는 관리자에게 연락하세요."],
   "a0c3d808e99f3b1c": "데이터 사용",
   "1e3318cb9f0eab81": "현재 멤버에게 표시되는 데이터 사용 안내",
-  "f134d6d0a1508d61": "앱이 에이전트에게 이 서버를 더 이상 제공하지 않고 로그아웃합니다.",
-  "a872018951d79cf6": "앱이 에이전트에게 이 서버를 더 이상 제공하지 않습니다."
+  "a872018951d79cf6": "앱이 에이전트에게 이 서버를 더 이상 제공하지 않습니다.",
+  "635784088bac0f18": "앱이 이 서버에서 로그아웃하고 에이전트에게 이 서버를 더 이상 제공하지 않습니다."
 }

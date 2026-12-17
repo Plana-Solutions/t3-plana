@@ -23240,6 +23240,6 @@
   ],
   "a0c3d808e99f3b1c": "Dataanvändning",
   "1e3318cb9f0eab81": "Aktuell information om dataanvändning för medlemmar",
-  "f134d6d0a1508d61": "Appen slutar ge agenter tillgång till den här servern och loggar ut.",
-  "a872018951d79cf6": "Appen slutar ge agenter tillgång till den här servern."
+  "a872018951d79cf6": "Appen slutar ge agenter tillgång till den här servern.",
+  "635784088bac0f18": "Appen loggar ut från den här servern och slutar ge agenter tillgång till den."
 }

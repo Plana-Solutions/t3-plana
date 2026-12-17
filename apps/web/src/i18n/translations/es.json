@@ -9256,7 +9256,7 @@
   "1fc19eb94c2fb413": "No thread runs with more access than this.",
   "cc84de5aae856d4e": "No limit",
   "3484d82b65f2022d": "Análisis de uso del producto",
-  "c293dc6cb0a2abcc": "Off stops usage data and relay tracing.",
+  "c293dc6cb0a2abcc": "Al desactivar esta opción, se detienen la recopilación de datos de uso y el rastreo del tráfico del relé.",
   "02e1b594e2acb6ed": "T3 Connect",
   "3a76c05491ffa620": "Webhook tasks",
   "0f0b7398a705e465": "Off stops scheduled tasks and workflows from taking webhooks.",
@@ -23398,6 +23398,6 @@
   ],
   "a0c3d808e99f3b1c": "Uso de datos",
   "1e3318cb9f0eab81": "Aviso actual sobre el uso de datos para miembros",
-  "f134d6d0a1508d61": "La aplicación deja de proporcionar este servidor a los agentes y cierra la sesión.",
-  "a872018951d79cf6": "La aplicación deja de proporcionar este servidor a los agentes."
+  "a872018951d79cf6": "La aplicación deja de proporcionar este servidor a los agentes.",
+  "635784088bac0f18": "La aplicación cierra la sesión en este servidor y deja de proporcionarlo a los agentes."
 }

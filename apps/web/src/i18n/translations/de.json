@@ -9346,7 +9346,7 @@
   "1fc19eb94c2fb413": "No thread runs with more access than this.",
   "cc84de5aae856d4e": "No limit",
   "3484d82b65f2022d": "Produktanalyse",
-  "c293dc6cb0a2abcc": "Off stops usage data and relay tracing.",
+  "c293dc6cb0a2abcc": "Wenn diese Option deaktiviert ist, werden keine Nutzungsdaten erfasst und die Relay-Protokollierung wird gestoppt.",
   "02e1b594e2acb6ed": "T3 Connect",
   "3a76c05491ffa620": "Webhook tasks",
   "0f0b7398a705e465": "Off stops scheduled tasks and workflows from taking webhooks.",
@@ -23467,6 +23467,6 @@
   ],
   "a0c3d808e99f3b1c": "Datennutzung",
   "1e3318cb9f0eab81": "Aktueller Hinweis zur Datennutzung für Mitglieder",
-  "f134d6d0a1508d61": "Die App stellt diesen Server für Agenten nicht mehr bereit und meldet sich ab.",
-  "a872018951d79cf6": "Die App stellt diesen Server für Agenten nicht mehr bereit."
+  "a872018951d79cf6": "Die App stellt diesen Server für Agenten nicht mehr bereit.",
+  "635784088bac0f18": "Die App meldet sich von diesem Server ab und stellt ihn Agenten nicht mehr bereit."
 }

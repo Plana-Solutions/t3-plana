@@ -8474,7 +8474,7 @@
   "1fc19eb94c2fb413": "No thread runs with more access than this.",
   "cc84de5aae856d4e": "No limit",
   "3484d82b65f2022d": "产品使用分析",
-  "c293dc6cb0a2abcc": "Off stops usage data and relay tracing.",
+  "c293dc6cb0a2abcc": "关闭后将停止收集使用数据和跟踪中继流量。",
   "02e1b594e2acb6ed": "T3 Connect",
   "3a76c05491ffa620": "Webhook tasks",
   "0f0b7398a705e465": "Off stops scheduled tasks and workflows from taking webhooks.",
@@ -21812,6 +21812,6 @@
   "bb3b672937484716": [["telemetryOff"], "如有隐私方面的问题，请咨询管理员。"],
   "a0c3d808e99f3b1c": "数据使用",
   "1e3318cb9f0eab81": "当前向成员显示的数据使用说明",
-  "f134d6d0a1508d61": "应用将停止向智能体提供此服务器并退出登录。",
-  "a872018951d79cf6": "应用将停止向智能体提供此服务器。"
+  "a872018951d79cf6": "应用将停止向智能体提供此服务器。",
+  "635784088bac0f18": "应用将退出此服务器的登录，并停止向智能体提供此服务器。"
 }

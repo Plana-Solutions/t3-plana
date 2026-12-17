@@ -43,6 +43,62 @@ omits raw HTML and replaces images with their alt text. Handle clicks on its HTT
 links with `ui/open-link`. Keep the original text for editing and show it as plain text
 if the capability is absent or the request fails. Discard replies for replaced views.
 
+The dashboard and Executor apps ship separately. Deploy the host first and verify
+the capability on the target dashboard before switching an app to host rendering.
+An older dashboard will show the Markdown source, including link syntax.
+
+### Test a host change on the dev dashboard
+
+These commands update the existing `plana-dashboard-web-dev` Worker. Version uploads
+and deployments leave domain triggers unchanged. Cloudflare must route
+`dashboard-dev.planasolutions.ai/api/plana-auth/*` to `plana-policy-api-dev` ahead of
+the static site. This route is managed outside the repo. If it disappears, add
+the pattern above as a Worker route for `plana-policy-api-dev` in the Cloudflare
+dashboard for the `planasolutions.ai` zone. Keep the dashboard's custom domain
+on the static Worker. The dev policy Worker's
+`PLANA_AUTH_BASE_URL` must be `https://dashboard-dev.planasolutions.ai`.
+
+Run this in Bash at the repo root in a clean checkout without local env files.
+Vite embeds service URLs at build time. Keep `--env dev` on both Wrangler commands
+because the default target is production. The signing key check rejects the static
+site's HTML fallback if the auth route is missing.
+
+```bash
+(
+  set -e
+  tag=$(git rev-parse --short=12 HEAD)
+  changes=$(git status --porcelain)
+  if [ -n "$changes" ]; then echo "Use a clean checkout before tagging the build" >&2; exit 1; fi
+  for file in .env .env.local apps/web/.env apps/web/.env.local apps/web/.env.production apps/web/.env.production.local; do
+    if [ -f "$file" ]; then echo "Use a clean checkout without $file" >&2; exit 1; fi
+  done
+  unset APP_VERSION "${!VITE_@}" "${!T3CODE_@}" "${!EXPO_PUBLIC_@}" "${!PLANA_@}"
+  export NODE_ENV=production
+  export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
+  export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
+  export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
+  export T3CODE_RELAY_URL=https://relay-dev.planasolutions.ai
+  node --input-type=module -e '
+    const res = await fetch(process.env.VITE_PLANA_AUTH_URL + "/api/plana-auth/jwks")
+    const { keys } = await res.json().catch(() => ({}))
+    if (!res.ok || !Array.isArray(keys) || !keys.length) throw Error("Check dev auth routing")
+  '
+  vp run --filter @t3tools/web build
+  node scripts/apply-web-brand-assets.ts --channel latest
+  cd apps/web
+  vp dlx wrangler@4.165.0 versions upload --env dev --tag "$tag" --message "$tag"
+)
+```
+
+After a successful upload, use the version ID it printed. Run from the repo root.
+
+```sh
+(cd apps/web && vp dlx wrangler@4.165.0 versions deploy "<uploaded-version-id>@100%" --env dev --yes)
+```
+
+For Markdown changes, check that `**Status** [Report](https://example.org/)` in a standalone app page
+shows bold text and a clickable link. Reopen the editor to verify the source is intact.
+
 ### Attaching the current selection
 
 Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/blob/6b94a18563b3bece3f81e94ea87c6583a486217e/packages/apps-next/skills/app-authoring/SKILL.md) with their own authorized connection. Standalone pages publish a named JSON object through `ui/update-model-context`. Opening a chat snapshots that selection into a removable attachment. The chip reopens the page, while the agent receives the selection and the app slug. No property link is stored on the thread.

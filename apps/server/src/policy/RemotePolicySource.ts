@@ -7,6 +7,7 @@ import {
   PLANA_ANALYTICS_HEADER,
   PlanaAnalyticsContext,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -118,6 +119,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
   options: RemotePolicySourceOptions,
 ) {
   const client = yield* HttpClient.HttpClient;
+  const sandboxUpdates = (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1";
   let cache: CacheEntry | undefined;
   let hasCompletedInitialRead = false;
   const pollInterval = Duration.fromInputUnsafe(options.pollInterval ?? Duration.seconds(30));
@@ -230,14 +232,25 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         }
         return candidate(cache, "unchanged", outcome.analytics);
       case "Deferred":
-        return { path, document: cache?.document };
+        if (!sandboxUpdates) return { path, document: cache?.document };
+        if (cache) {
+          return yield* new ManagedPolicyFileError({
+            path,
+            reason: "Policy credentials unavailable",
+          });
+        }
+        hasCompletedInitialRead = true;
+        return { path, document: undefined };
       case "NoPolicy":
         // Never drop live locks on a transient 404.
         if (cache) return yield* new ManagedPolicyFileError({ path, reason: "HTTP 404" });
         hasCompletedInitialRead = true;
         return { path, document: undefined };
       case "Unreachable": {
-        const persisted = cache ? undefined : readPersistedCache(options.cachePath, path);
+        const persisted =
+          cache || (sandboxUpdates && hasCompletedInitialRead)
+            ? undefined
+            : readPersistedCache(options.cachePath, path);
         if (!persisted) {
           return yield* new ManagedPolicyFileError({
             path,

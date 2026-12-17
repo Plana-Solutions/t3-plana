@@ -391,12 +391,14 @@ export const layerFromSource = Layer.effect(
 
     let currentSnapshot = initial;
     let currentSignature = snapshotSignature(initial);
-    // Boot-only limit keys require a restart; `providers` and `maxRuntimeMode` reload live.
+    // Only the sandbox launcher rechecks update policy before handing off a staged release.
+    const sandboxUpdates = (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1";
     const extractBootOnlyLimits = (
       limits: ManagedPolicyLimits | undefined,
     ): Partial<ManagedPolicyLimits> => {
       if (!limits) return {};
       const { providers: _p, maxRuntimeMode: _m, ...bootOnly } = limits;
+      if (sandboxUpdates) delete bootOnly.updates;
       return Object.fromEntries(Object.entries(bootOnly).filter(([, v]) => v !== undefined));
     };
     const startupBootOnlyLimits = extractBootOnlyLimits(initial.document?.limits);
@@ -417,6 +419,9 @@ export const layerFromSource = Layer.effect(
       if (!document) return startupLimitsOnly;
       const liveLimits: Record<string, unknown> = {
         ...startupBootOnlyLimits,
+        ...(sandboxUpdates && document.limits?.updates !== undefined
+          ? { updates: document.limits.updates }
+          : {}),
         ...(document.limits?.providers !== undefined
           ? { providers: document.limits.providers }
           : {}),

@@ -18,8 +18,8 @@ const chatPages = Atom.family(({ environmentId, server, ids }: Catalog) =>
     if (ids.length) get(mcpAppPages.pagesChangedListener(environmentId));
     return ids.map((id) => {
       const result = get(mcpAppPages.pages({ environmentId, input: { rowApps: [id] } }));
+      if (AsyncResult.isInitial(result) && result.waiting) return { id, app: null };
       const data = AsyncResult.getOrElse(result, () => null);
-      if (!data && result.waiting) return { id, app: null };
       const apps = data?._tag === "ready" && data.server === server ? data.apps : [];
       return { id, app: apps.find((entry) => entry.id === id) };
     });

@@ -70,9 +70,7 @@ it.effect("bootstraps an unprivileged account without a company", () =>
     const staff = { ...input, email: "new@plana.test" };
     yield* setPlatformRole(query, { ...staff, action: "create" });
     assert.equal((yield* setPlatformRole(query, { ...staff, action: "status" })).before, "pending");
-    assert.isTrue(
-      yield* Effect.isFailure(setPlatformRole(query, { ...staff, action: "superadmin" })),
-    );
+    assert.isTrue(yield* Effect.isFailure(setPlatformRole(query, { ...staff, action: "admin" })));
     assert.deepEqual(roles(), ["owner", "admin"]);
   }),
 );

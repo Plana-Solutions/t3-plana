@@ -115,6 +115,7 @@ export function usePlanaAuth() {
     userId: data?.user.id ?? null,
     email: data?.user.email ?? null,
     platformRole: data?.user.role ?? "user",
+    impersonating: !!data?.session.impersonatedBy,
     orgId: data?.session.activeOrganizationId ?? null,
   };
 }
@@ -123,4 +124,10 @@ export async function signOutOfPlana(): Promise<void> {
   clearCachedSidebar();
   await authClient.signOut();
   window.location.assign(SIGN_IN_PATH);
+}
+
+// Reload to discard organization and sidebar state held under the previous identity.
+export function reloadPlatformAccount() {
+  clearCachedSidebar();
+  window.location.replace("/?platform");
 }

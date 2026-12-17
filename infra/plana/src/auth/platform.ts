@@ -1,34 +1,34 @@
 import * as DateTime from "effect/DateTime";
-import * as Schema from "effect/Schema";
-import { primaryRole } from "@t3tools/shared/planaRoles";
 import type { BetterAuthPlugin } from "better-auth";
-import {
-  APIError,
-  createAuthEndpoint,
-  createAuthMiddleware,
-  getSessionFromCtx,
-  sessionMiddleware,
-} from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { admin, createAccessControl } from "better-auth/plugins";
-import { defaultStatements } from "better-auth/plugins/admin/access";
+import { adminAc, defaultStatements } from "better-auth/plugins/admin/access";
 
 const access = createAccessControl({
   ...defaultStatements,
   orchestration: ["inspect"],
 });
-const roles = {
-  user: access.newRole({}),
-  pending: access.newRole({}),
-  developer: access.newRole({ orchestration: ["inspect"] }),
-  support: access.newRole({ user: ["list"] }),
-  superadmin: access.newRole({ user: ["list"], orchestration: ["inspect"] }),
-};
 
 export const platformAdmin = admin({
   ac: access,
-  roles,
-  adminRoles: ["superadmin", "developer", "support"],
+  roles: {
+    user: access.newRole({}),
+    pending: access.newRole({}),
+    developer: access.newRole({ orchestration: ["inspect"] }),
+    support: access.newRole({ user: ["list"] }),
+    admin: access.newRole({ ...adminAc.statements, orchestration: ["inspect"] }),
+  },
+  adminRoles: ["admin", "developer", "support", "pending"],
+  impersonationSessionDuration: 600,
 });
+
+const memberRoutes = new Set([
+  "/organization/get-full-organization",
+  "/organization/get-active-member",
+  "/organization/update-member-role",
+  "/organization/remove-member",
+  "/plana/invite-member",
+]);
 
 export const platformGuard = {
   id: "plana-platform",
@@ -42,69 +42,59 @@ export const platformGuard = {
       },
     },
   },
-  endpoints: {
-    previewAccount: createAuthEndpoint(
-      "/plana/preview-account",
-      {
-        method: "POST",
-        body: Schema.toStandardSchemaV1(Schema.Struct({ userId: Schema.NonEmptyString })),
-        use: [sessionMiddleware],
-      },
-      async (ctx) => {
-        const { user, session } = ctx.context.session;
-        if (
-          !user.emailVerified ||
-          !("role" in user) ||
-          user.role !== "superadmin" ||
-          ("impersonatedBy" in session && session.impersonatedBy)
-        )
-          throw new APIError("FORBIDDEN");
-        const target = await ctx.context.internalAdapter.findUserById(ctx.body.userId);
-        if (!target || ("role" in target && target.role != null && target.role !== "user"))
-          throw new APIError("NOT_FOUND");
-        const member = await ctx.context.adapter.findOne<{ organizationId: string; role: string }>({
-          model: "member",
-          where: [{ field: "userId", value: target.id }],
-        });
-        if (!member) throw new APIError("NOT_FOUND");
-        await ctx.context.adapter.create({
-          model: "platformAudit",
-          data: {
-            actorId: user.id,
-            targetId: target.id,
-            action: "preview",
-            createdAt: DateTime.toDate(DateTime.nowUnsafe()),
-          },
-        });
-        ctx.setHeader("Cache-Control", "no-store");
-        return ctx.json({
-          email: target.email,
-          organizationId: member.organizationId,
-          companyRole: primaryRole(member.role),
-        });
-      },
-    ),
-  },
   hooks: {
     before: [
       {
         matcher: (ctx) =>
-          !!ctx.request && (ctx.path === "/token" || !!ctx.path?.startsWith("/admin/")),
+          !!ctx.request &&
+          !!ctx.path &&
+          !["/get-session", "/sign-out", "/sign-in/email", "/admin/stop-impersonating"].includes(
+            ctx.path,
+          ) &&
+          (!!ctx.headers?.has("cookie") || ctx.path.startsWith("/admin/")),
         handler: createAuthMiddleware(async (ctx) => {
+          const current = await getSessionFromCtx(ctx, { disableRefresh: true });
+          if (!current) {
+            if (
+              ctx.path.startsWith("/admin/") ||
+              memberRoutes.has(ctx.path) ||
+              (await ctx.getSignedCookie(
+                ctx.context.authCookies.sessionToken.name,
+                ctx.context.secret,
+              ))
+            )
+              throw new APIError("UNAUTHORIZED");
+            return;
+          }
+          const actor = current.session.impersonatedBy;
+          if (actor) {
+            if (!memberRoutes.has(ctx.path)) throw new APIError("FORBIDDEN");
+            // Better Auth keeps the original login in this signed cookie until stopImpersonating.
+            const cookie = ctx.context.createAuthCookie("admin_session");
+            const original = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
+            const token = original && original.split(":")[0];
+            const login = token && (await ctx.context.internalAdapter.findSession(token));
+            if (
+              !login ||
+              login.session.expiresAt <= DateTime.toDate(DateTime.nowUnsafe()) ||
+              login.user.id !== actor ||
+              !login.user.emailVerified ||
+              !("role" in login.user) ||
+              login.user.role !== "admin"
+            )
+              throw new APIError("FORBIDDEN");
+            return;
+          }
+          if (ctx.path.startsWith("/admin/") && !current.user.emailVerified)
+            throw new APIError("FORBIDDEN");
           if (
             ctx.path === "/admin/list-users" &&
+            current.user.role !== "admin" &&
             (ctx.query?.filterField !== "email" ||
               ctx.query?.filterOperator !== "eq" ||
-              typeof ctx.query?.filterValue !== "string" ||
+              typeof ctx.query.filterValue !== "string" ||
               !ctx.query.filterValue)
           )
-            throw new APIError("FORBIDDEN");
-          const current = await getSessionFromCtx(ctx, { disableRefresh: true });
-          if (!current) throw new APIError("UNAUTHORIZED");
-          if (current.session.impersonatedBy) throw new APIError("FORBIDDEN");
-          if (ctx.path === "/token" && !current.session.activeOrganizationId)
-            throw new APIError("FORBIDDEN");
-          if (ctx.path?.startsWith("/admin/") && !current.user.emailVerified)
             throw new APIError("FORBIDDEN");
         }),
       },

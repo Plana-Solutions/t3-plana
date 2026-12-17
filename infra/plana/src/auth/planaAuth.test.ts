@@ -896,7 +896,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
     }),
   );
 
-  it.effect("keeps platform sessions and audited account previews outside workspaces", () =>
+  it.effect("keeps native admin impersonation inside company membership management", () =>
     Effect.gen(function* () {
       const organizationId = yield* provision("preview", "customer@preview.test");
       const customer = yield* acceptInvitation("customer@preview.test");
@@ -961,30 +961,63 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       );
       assert.equal(lookup.status, 200);
       assert.deepInclude(yield* readJson(lookup), { total: 1 });
-      const preview = () => post("plana/preview-account", staff.cookie, { userId: targetId });
-      assert.equal((yield* preview()).status, 403);
+      const impersonate = () => post("admin/impersonate-user", staff.cookie, { userId: targetId });
+      assert.equal((yield* impersonate()).status, 403);
       assert.equal(
-        (yield* post("admin/set-role", staff.cookie, { userId: actorId, role: "superadmin" }))
-          .status,
+        (yield* post("admin/set-role", staff.cookie, { userId: actorId, role: "admin" })).status,
         403,
       );
-      yield* role("superadmin");
+      yield* role("admin");
+      assert.equal((yield* get("admin/list-users", staff.cookie)).status, 200);
+      assert.equal((yield* post("admin/ban-user", staff.cookie, { userId: targetId })).status, 200);
+      assert.equal((yield* signIn("customer@preview.test", PASSWORD)).status, 403);
       assert.equal(
-        (yield* post("admin/impersonate-user", staff.cookie, { userId: targetId })).status,
-        404,
+        (yield* post("admin/unban-user", staff.cookie, { userId: targetId })).status,
+        200,
       );
-      const snapshot = yield* preview();
-      assert.equal(snapshot.status, 200);
-      assert.equal(snapshot.headers.get("cache-control"), "no-store");
-      assert.isEmpty(snapshot.headers.getSetCookie());
-      assert.deepEqual(yield* readJson(snapshot), {
-        email: "customer@preview.test",
-        organizationId,
-        companyRole: "owner",
-      });
-      assert.equal((yield* get("token", staff.cookie)).status, 403);
+      const signedIn = yield* signIn("customer@preview.test", PASSWORD);
+      assert.equal(signedIn.status, 200);
+      assert.equal(
+        (yield* post("admin/revoke-user-sessions", staff.cookie, { userId: targetId })).status,
+        200,
+      );
+      assert.equal(yield* readJson(yield* get("get-session", signedIn.cookie)), null);
+      const switched = yield* impersonate();
+      assert.equal(switched.status, 200);
+      const cookies = (response: Response) =>
+        response.headers
+          .getSetCookie()
+          .map((header) => header.split(";")[0])
+          .filter((pair) => pair && !pair.endsWith("="))
+          .join("; ");
+      const acting = cookies(switched);
+      const active = yield* get("get-session", acting);
+      assert.equal(active.headers.get("set-auth-jwt"), null);
+      const data = (yield* readJson(active)) as {
+        session: {
+          impersonatedBy: string;
+          activeOrganizationId: string;
+          expiresAt: string;
+          createdAt: string;
+        };
+      };
+      assert.equal(data.session.impersonatedBy, actorId);
+      assert.equal(data.session.activeOrganizationId, organizationId);
+      assert.isAtMost(
+        Date.parse(data.session.expiresAt) - Date.parse(data.session.createdAt),
+        601000,
+      );
+      assert.equal((yield* get("token", acting)).status, 403);
+      assert.equal((yield* get("admin/list-users", acting)).status, 403);
+      assert.equal((yield* post("update-user", acting, { name: "Changed" })).status, 403);
+      assert.equal((yield* get("organization/get-full-organization", acting)).status, 200);
       yield* role("support");
-      assert.equal((yield* preview()).status, 403);
+      assert.equal((yield* get("organization/get-full-organization", acting)).status, 403);
+      const stopped = yield* post("admin/stop-impersonating", acting, {});
+      assert.equal(stopped.status, 200);
+      const restored = yield* get("get-session", cookies(stopped));
+      assert.equal(((yield* readJson(restored)) as { user: { id: string } }).user.id, actorId);
+      assert.equal((yield* get("organization/get-full-organization", acting)).status, 401);
       const audit = yield* Effect.promise(() =>
         context.adapter.findMany<{ action: string }>({
           model: "platformAudit",
@@ -996,7 +1029,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       );
       assert.sameMembers(
         audit.map((row) => row.action),
-        ["preview"],
+        ["impersonate"],
       );
     }),
   );

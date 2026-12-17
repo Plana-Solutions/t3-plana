@@ -123,8 +123,8 @@ export const make = (settings: PlanaAuthSettings) => {
     },
     rateLimit: { enabled: true, storage: "database" },
     disabledPaths: [
-      "/admin/impersonate-user",
-      "/admin/stop-impersonating",
+      // Account deletion must also tear down the relay and sandbox.
+      "/admin/remove-user",
       "/organization/invite-member",
       "/organization/accept-invitation",
       "/organization/leave",
@@ -145,7 +145,24 @@ export const make = (settings: PlanaAuthSettings) => {
         },
       },
       session: {
+        update: {
+          before: async (_, ctx) => {
+            if (ctx?.context.session?.session.impersonatedBy) return false;
+          },
+        },
         create: {
+          after: async (session, ctx) => {
+            if (!ctx || !("impersonatedBy" in session) || !session.impersonatedBy) return;
+            await ctx.context.adapter.create({
+              model: "platformAudit",
+              data: {
+                actorId: session.impersonatedBy,
+                targetId: session.userId,
+                action: "impersonate",
+                createdAt: session.createdAt,
+              },
+            });
+          },
           before: async (session, ctx) => {
             const membership = await ctx?.context.adapter.findOne<{
               organizationId: string;

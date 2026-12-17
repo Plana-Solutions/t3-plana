@@ -1,16 +1,17 @@
 # Platform access
 
-Alchemy applies the Better Auth Admin plugin schema and the preview audit table during
+Alchemy applies the Better Auth Admin plugin schema and the impersonation audit table during
 Policy deployment. Deploy Policy before the web client. Existing accounts default to
 `user`. A legacy membership label cannot grant inspection. Review any existing grants
 before rollout and explicitly assign the corresponding platform roles.
 
-| Better Auth user role | Access                                                            |
-| --------------------- | ----------------------------------------------------------------- |
-| user                  | Company access according to membership                            |
-| developer             | Inspect own sandbox runs                                          |
-| support               | Look up an account by exact email                                 |
-| superadmin            | Look up accounts, preview a customer account and inspect own runs |
+| Better Auth user role | Access                                                                                         |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| user                  | Company access according to membership                                                         |
+| developer             | Inspect own sandbox runs                                                                       |
+| support               | Look up an account by exact email                                                              |
+| pending               | Await verification and assignment without company invitations                                  |
+| admin                 | Better Auth user and session administration, customer impersonation and inspection of own runs |
 
 A platform role leaves company membership unchanged. The relay checks inspection at
 connection time. Existing credentials and sessions can retain access for up to 12 minutes.
@@ -18,17 +19,25 @@ Staff without a company land on the administration screen. Staff with a company 
 open it at `/?platform`. Plana Operations in Executor still controls onboarding and
 has separate access requirements.
 
-A preview reads a customer’s email, company ID and membership role under the staff
-member’s own session. Policy records the actor, target and time in `platformAudit` before
-returning the snapshot. It issues no customer session or workspace credentials. The
-dashboard clears the snapshot after ten minutes or when you select **End preview**.
+Platform `admin` is separate from company `admin`. Grant it only to trusted operators.
+It includes Better Auth's role and password management permissions. Account deletion
+still goes through Plana so the relay and sandbox are cleaned up.
+
+Find a customer by email and select **Sign in as customer** to manage members with
+that customer's company permissions. Changes are live. Better Auth keeps the original
+login for **Return to my account**. The switch is logged in `platformAudit` and lasts
+at most ten minutes. If it expires, sign in again. Workspace tokens and shared chats
+are unavailable while impersonating. Banning or revoking Better Auth sessions does
+not immediately invalidate previously issued relay credentials.
 
 ## Cutover and rollback
 
 Before enabling platform roles, record any legacy developer grants. Remove
 `PLANA_INTERNAL_ORG_ID` from the stage and deploy the previous Policy with that
 setting absent. Verify the internal inspection endpoint denies a legacy developer.
-Keep this build as the rollback target. Rolling back to a version with the old
+Before rolling back to any build unaware of impersonation, stop new impersonations,
+delete sessions with a non-null `impersonatedBy` from the stage's auth database and
+verify none remain. An older build could otherwise treat them as customer logins. Rolling back to a version with the old
 organization ID can restore revoked inspection through stale membership roles.
 After deploying the new Policy, explicitly assign verified staff their platform roles.
 

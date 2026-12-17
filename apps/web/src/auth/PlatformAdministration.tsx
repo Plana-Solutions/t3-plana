@@ -1,17 +1,21 @@
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
-import { useDeadlinePassed } from "../hooks/useDeadline";
+import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+import { requestConfirmDialog } from "../confirmDialog";
+import { PlanaOrganizationMembers } from "../plana/PlanaOrganizationMembers";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
-import { authClient, signOutOfPlana } from "./planaAuthClient";
+import { authClient, reloadPlatformAccount, signOutOfPlana } from "./planaAuthClient";
 
 export function PlatformAdministration({
+  impersonating,
   role,
   email,
   orgId,
 }: {
+  readonly impersonating: boolean;
   readonly role: string;
   readonly email: string | null;
   readonly orgId: string | null;
@@ -24,6 +28,7 @@ export function PlatformAdministration({
     email: string;
     name: string;
     emailVerified: boolean;
+    banned?: boolean | null | undefined;
     role?: string | null | undefined;
   } | null>(null);
   const run = async (action: () => Promise<void>) => {
@@ -51,53 +56,40 @@ export function PlatformAdministration({
     if (user) setAccount(user);
     else setError(gt`Account not found.`);
   };
-  const [preview, setPreview] = useState<{
-    email: string;
-    organizationId: string;
-    companyRole: string | null;
-    expiresAt: number;
-  } | null>(null);
-  const expired = useDeadlinePassed(preview?.expiresAt ?? null);
-  if (preview && expired) setPreview(null);
-  const openPreview = async (userId: string) => {
-    const result = await authClient.$fetch<Omit<NonNullable<typeof preview>, "expiresAt">>(
-      "/plana/preview-account",
-      {
-        method: "POST",
-        body: { userId },
-      },
-    );
-    if (result.error?.status === 404) return setError(gt`No organization`);
+  const switchAccount = async (userId?: string) => {
+    const result = userId
+      ? await authClient.admin.impersonateUser({ userId })
+      : await authClient.admin.stopImpersonating();
     if (result.error) throw result.error;
-    setPreview({ ...result.data, expiresAt: Date.now() + 10 * 60_000 });
+    reloadPlatformAccount();
   };
   return (
     <StandalonePage>
+      <ConfirmDialogHost />
       <StandalonePageHeader
-        context={preview ? preview.companyRole : role === "user" ? null : role}
+        context={impersonating || role === "user" ? null : role}
         title={
-          preview
-            ? gt`Read-only account preview`
+          impersonating
+            ? gt`Managing company members`
             : role === "user"
               ? gt`No organization`
               : gt`Platform administration`
         }
-        description={preview?.email ?? email}
+        description={email}
       />
       <div className="mt-6 space-y-4">
-        {preview ? (
+        {impersonating ? (
           <>
-            <p className="break-all text-sm">{preview.organizationId}</p>
-            <p className="text-sm text-muted-foreground">
-              <T>
-                This preview is logged and expires after 10 minutes. Chats and files are
-                unavailable.
-              </T>
+            <p className="text-sm">
+              <T>You are signed in as this customer for up to 10 minutes. Changes are live.</T>
             </p>
-            <Button disabled={busy} onClick={() => setPreview(null)}>
-              <T>End preview</T>
+            <Button disabled={busy} onClick={() => void run(() => switchAccount())}>
+              <T>Return to my account</T>
             </Button>
+            {orgId ? <PlanaOrganizationMembers /> : <p>{gt`No organization`}</p>}
           </>
+        ) : role === "pending" ? (
+          <p>{gt`Waiting for an administrator to assign your role.`}</p>
         ) : (
           <>
             {role === "user" ? (
@@ -112,7 +104,7 @@ export function PlatformAdministration({
                 <T>Use Plana Operations in Executor to set up companies and invite owners.</T>
               </p>
             )}
-            {(role === "superadmin" || role === "support") && (
+            {(role === "admin" || role === "support") && (
               <>
                 <form
                   className="flex items-end gap-2"
@@ -145,13 +137,43 @@ export function PlatformAdministration({
                     <p className="text-sm">
                       {account.emailVerified ? gt`Verified` : gt`Unverified`}
                     </p>
-                    {role === "superadmin" && (account.role ?? "user") === "user" && (
-                      <Button
-                        disabled={busy}
-                        onClick={() => void run(() => openPreview(account.id))}
-                      >
-                        <T>Preview account for 10 minutes</T>
-                      </Button>
+                    {role === "admin" && (account.role ?? "user") === "user" && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          disabled={busy || !!account.banned}
+                          onClick={() => void run(() => switchAccount(account.id))}
+                        >
+                          <T>Sign in as customer</T>
+                        </Button>
+                        <AccountAction
+                          email={account.email}
+                          disabled={busy}
+                          label={gt`Revoke sessions`}
+                          onConfirm={() =>
+                            void run(async () => {
+                              const result = await authClient.admin.revokeUserSessions({
+                                userId: account.id,
+                              });
+                              if (result.error) throw result.error;
+                              setAccount(null);
+                            })
+                          }
+                        />
+                        <AccountAction
+                          email={account.email}
+                          disabled={busy}
+                          label={account.banned ? gt`Unban user` : gt`Ban user`}
+                          onConfirm={() =>
+                            void run(async () => {
+                              const result = account.banned
+                                ? await authClient.admin.unbanUser({ userId: account.id })
+                                : await authClient.admin.banUser({ userId: account.id });
+                              if (result.error) throw result.error;
+                              await lookup(account.email);
+                            })
+                          }
+                        />
+                      </div>
                     )}
                   </div>
                 )}
@@ -176,5 +198,29 @@ export function PlatformAdministration({
         </div>
       </div>
     </StandalonePage>
+  );
+}
+
+function AccountAction({
+  email,
+  label,
+  disabled,
+  onConfirm,
+}: {
+  email: string;
+  label: string;
+  disabled: boolean;
+  onConfirm: () => void;
+}) {
+  return (
+    <Button
+      disabled={disabled}
+      variant="outline"
+      onClick={async () => {
+        if (await requestConfirmDialog(`${label}?\n${email}`)) onConfirm();
+      }}
+    >
+      {label}
+    </Button>
   );
 }

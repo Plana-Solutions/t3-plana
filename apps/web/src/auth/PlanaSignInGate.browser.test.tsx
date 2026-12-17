@@ -1,3 +1,4 @@
+import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { PlanaSignInGate } from "./PlanaSignInGate";
@@ -6,7 +7,10 @@ const auth = vi.hoisted(() => ({
   location: { pathname: "/", href: "/" },
   role: "support",
   orgId: null as string | null,
-  preview: vi.fn(),
+  impersonating: false,
+  banUser: vi.fn().mockResolvedValue({ error: null }),
+  impersonateUser: vi.fn(),
+  stopImpersonating: vi.fn(),
   listUsers: vi.fn(),
 }));
 vi.mock("./planaAuthConfig", () => ({ isPlanaAuthConfigured: () => true }));
@@ -17,8 +21,10 @@ vi.mock("./planaAuthClient", () => ({
     email: "staff@example.com",
     orgId: auth.orgId,
     platformRole: auth.role,
+    impersonating: auth.impersonating,
   }),
-  authClient: { $fetch: auth.preview, admin: { listUsers: auth.listUsers } },
+  authClient: { admin: auth },
+  reloadPlatformAccount: vi.fn(),
   signOutOfPlana: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -26,7 +32,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useLocation: () => auth.location,
 }));
 
-it("keeps the workspace unmounted during staff lookup and account preview", async () => {
+vi.mock("../plana/PlanaOrganizationMembers", () => ({
+  PlanaOrganizationMembers: () => <div>Company members</div>,
+}));
+
+it("keeps the workspace unmounted during staff lookup and native impersonation", async () => {
   const workspace = vi.fn(() => <div>workspace</div>);
   const Workspace = workspace;
   auth.listUsers.mockResolvedValue({
@@ -50,7 +60,7 @@ it("keeps the workspace unmounted during staff lookup and account preview", asyn
   await screen.getByRole("textbox").fill("anna@example.com");
   await screen.getByRole("button", { name: "Search" }).click();
   await expect.element(screen.getByText("Anna · anna@example.com")).toBeVisible();
-  expect(screen.getByText("Preview account for 10 minutes").query()).toBeNull();
+  expect(screen.getByText("Sign in as customer").query()).toBeNull();
   auth.location = { pathname: "/guest", href: "/guest?share=public" };
   await screen.rerender(
     <PlanaSignInGate>
@@ -66,10 +76,9 @@ it("keeps the workspace unmounted during staff lookup and account preview", asyn
   );
   await expect.element(screen.getByRole("textbox")).toBeVisible();
   auth.location = { pathname: "/", href: "/" };
-  auth.role = "superadmin";
-  auth.preview.mockResolvedValue({
-    data: { email: "anna@example.com", organizationId: "company-id", companyRole: "owner" },
-  });
+  auth.role = "admin";
+  auth.impersonateUser.mockResolvedValue({ error: null });
+  auth.stopImpersonating.mockResolvedValue({ error: null });
   await screen.rerender(
     <PlanaSignInGate>
       <Workspace />
@@ -77,14 +86,25 @@ it("keeps the workspace unmounted during staff lookup and account preview", asyn
   );
   await screen.getByRole("textbox").fill("anna@example.com");
   await screen.getByRole("button", { name: "Search" }).click();
-  await screen.getByRole("button", { name: "Preview account for 10 minutes" }).click();
-  await expect.element(screen.getByText("company-id")).toBeVisible();
-  expect(auth.preview).toHaveBeenCalledWith("/plana/preview-account", {
-    method: "POST",
-    body: { userId: "customer" },
-  });
-  await screen.getByRole("button", { name: "End preview" }).click();
-  await expect.element(screen.getByText("staff@example.com")).toBeVisible();
+  await screen.getByRole("button", { name: "Ban user" }).click();
+  expect(auth.banUser).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Confirm" }).click();
+  expect(auth.banUser).toHaveBeenCalledWith({ userId: "customer" });
+  await screen.getByRole("button", { name: "Sign in as customer" }).click();
+  expect(auth.impersonateUser).toHaveBeenCalledWith({ userId: "customer" });
+  auth.impersonating = true;
+  auth.orgId = "customer";
+  auth.role = "user";
+  await screen.rerender(
+    <PlanaSignInGate>
+      <Workspace />
+    </PlanaSignInGate>,
+  );
+  await expect.element(screen.getByText("Company members")).toBeVisible();
+  await screen.getByRole("button", { name: "Return to my account" }).click();
+  expect(auth.stopImpersonating).toHaveBeenCalledOnce();
+  auth.impersonating = false;
+  auth.orgId = null;
   auth.role = "user";
   await screen.rerender(
     <PlanaSignInGate>

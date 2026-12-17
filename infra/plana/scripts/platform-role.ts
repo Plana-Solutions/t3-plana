@@ -23,7 +23,7 @@ const encodeResult = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const UserRows = Schema.Array(
   Schema.Struct({ id: Schema.String, role: Schema.String, verified: Schema.Number }),
 );
-const actions = ["status", "create", "user", "support", "developer", "superadmin"] as const;
+const actions = ["status", "create", "user", "support", "developer", "admin"] as const;
 
 export const setPlatformRole = Effect.fn("PlatformRole.set")(function* (
   query: AuthDbQuery,

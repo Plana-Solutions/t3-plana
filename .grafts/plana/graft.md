@@ -234,7 +234,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   and OS inhibitor only for local hosts").
 - **Company roles cannot grant inspection.** The relay asks Policy for the current
   Better Auth platform permission. Staff need no company for account administration.
-  Account previews cannot mint relay tokens. The internal endpoint denies unknown users
+  Impersonation allows company member management without relay tokens. The internal endpoint denies unknown users
   and fails closed on lookup errors. Invitations use verified email or
   a linked account to determine activation. `infra/plana/src/auth/planaAuth.test.ts` and
   `infra/plana/scripts/platform-role.test.ts` exercise these boundaries.

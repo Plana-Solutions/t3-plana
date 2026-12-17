@@ -1,3 +1,4 @@
+import "../pageLayout.css";
 import { SidebarMenu } from "~/components/ui/sidebar";
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
@@ -199,13 +200,15 @@ export function LocalLibrary({
         key={entry.id}
         disabled={busy}
         onClick={() => open(entry.id, entry.version)}
-        className="flex w-full items-center gap-4 border-b border-border py-4 text-left hover:bg-accent/40"
+        className="flex min-h-(--row-height) w-full items-center gap-2.5 border-b border-border px-2 py-1.5 text-left hover:bg-muted"
       >
-        <span className="rounded-lg bg-muted p-3">
-          {html ? <ChartColumnIcon className="size-5" /> : <FileTextIcon className="size-5" />}
+        <span className="shrink-0 text-muted-foreground">
+          {html ? <ChartColumnIcon className="size-4" /> : <FileTextIcon className="size-4" />}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{entry.name}</span>
+          <span data-slot="row-title" className="block truncate">
+            {entry.name}
+          </span>
           <span className="text-xs text-muted-foreground">
             {entry.files
               .map((f) => f.type)
@@ -215,7 +218,7 @@ export function LocalLibrary({
             · v{entry.version} {names(entry.links)}
           </span>
         </span>
-        <span className="text-xs text-muted-foreground">
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
           {new Date(entry.time).toLocaleDateString()}
         </span>
       </button>
@@ -236,17 +239,18 @@ export function LocalLibrary({
           </SidebarMenu>
         </aside>
       )}
-      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden text-sm">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+      <div
+        data-plana-page=""
+        className="flex h-full min-w-0 flex-1 flex-col overflow-hidden text-(length:--ui-size)"
+      >
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-(--page-gutter) py-2.5">
           <div className="flex items-center gap-2">
             {draft ? (
               <Button variant="ghost" size="compact" disabled={busy} onClick={back}>
                 <ArrowLeftIcon />
                 {gt`Working documents`}
               </Button>
-            ) : (
-              <strong>{gt`Working documents`}</strong>
-            )}
+            ) : null}
             <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
               {gt`Local`}
             </span>
@@ -278,7 +282,9 @@ export function LocalLibrary({
           </div>
         </header>
         <div className="flex-1 overflow-y-auto scrollbar-gutter-both" key={epoch}>
-          <div className="mx-auto max-w-3xl space-y-5 px-5 py-6 sm:px-8">
+          <div
+            className={`mx-auto space-y-(--section-gap) px-(--page-gutter) pt-(--page-top) pb-10 ${draft ? "max-w-3xl" : "max-w-(--page-width)"}`}
+          >
             {error && (
               <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">
                 {error}
@@ -286,31 +292,32 @@ export function LocalLibrary({
             )}
             {!draft ? (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h1 className="text-2xl font-semibold tracking-tight">
-                    {archive ? gt`Archived documents` : gt`Working documents`}
-                  </h1>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      show(emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]));
-                      setEdit(true);
-                    }}
-                  >
-                    <PlusIcon />
-                    {gt`New document`}
-                  </Button>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-3 [--primary:var(--foreground)] [--primary-foreground:var(--background)]">
+                    <h1>{archive ? gt`Archived documents` : gt`Working documents`}</h1>
+                    <Button
+                      onClick={() => {
+                        show(emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]));
+                        setEdit(true);
+                      }}
+                    >
+                      <PlusIcon />
+                      {gt`New document`}
+                    </Button>
+                  </div>
+                  <p className="text-muted-foreground">
+                    {gt`Saved in this browser. Clearing site data removes these documents.`}
+                  </p>
                 </div>
-                <p className="text-muted-foreground">
-                  {gt`Saved in this browser. Clearing site data removes these documents.`}
-                </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    placeholder={gt`Search by name, project or property`}
-                    value={query}
-                    onChange={(e) => setQuery(e.currentTarget.value)}
-                  />
-                  <Button size="compact" variant="ghost" onClick={() => setArchive(!archive)}>
+                  <div className="min-w-0 basis-full sm:max-w-96 sm:flex-1">
+                    <Input
+                      placeholder={gt`Search by name, project or property`}
+                      value={query}
+                      onChange={(e) => setQuery(e.currentTarget.value)}
+                    />
+                  </div>
+                  <Button variant="outline" onClick={() => setArchive(!archive)}>
                     <ArchiveIcon />
                     {archive ? gt`Show active` : gt`Archived documents`}
                   </Button>
@@ -436,16 +443,18 @@ export function LocalLibrary({
                     )}
                     {draft.id && (
                       <>
-                        <h1 className="text-2xl font-semibold tracking-tight">{draft.name}</h1>
+                        <h1>{draft.name}</h1>
                         <p className="text-xs text-muted-foreground">
                           {names(draft.links)} {isOld ? gt`Previous version` : ""}
                         </p>
                       </>
                     )}
-                    <NativePreview
-                      parts={draft.parts}
-                      update={(parts) => change({ ...draft, parts })}
-                    />
+                    <div data-content="">
+                      <NativePreview
+                        parts={draft.parts}
+                        update={(parts) => change({ ...draft, parts })}
+                      />
+                    </div>
                   </>
                 )}
                 <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
@@ -555,7 +564,7 @@ export default function Workspace({
           close();
       }}
     >
-      <DialogPopup showCloseButton={false} className="h-[88dvh] w-[94vw] max-w-4xl">
+      <DialogPopup showCloseButton={false} className="h-[88dvh] w-[94vw] max-w-6xl">
         <DialogTitle className="sr-only">{gt`Working documents`}</DialogTitle>
         <LocalLibrary
           initial={initial}

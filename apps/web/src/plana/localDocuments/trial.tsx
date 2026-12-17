@@ -1,4 +1,4 @@
-import "@fontsource-variable/inter";
+import "@fontsource-variable/instrument-sans";
 import "~/index.css";
 import { createRoot } from "react-dom/client";
 import {
@@ -71,7 +71,10 @@ function Trial() {
       <AnchoredToastProvider>
         <SharedTooltipProvider>
           <SidebarProvider>
-            <main className="mx-auto h-dvh w-full max-w-6xl bg-background text-foreground">
+            <main
+              style={{ fontFamily: '"Instrument Sans Variable", system-ui' }}
+              className="mx-auto h-dvh w-full max-w-6xl bg-background text-foreground"
+            >
               <LocalLibrary
                 example={example}
                 choices={[

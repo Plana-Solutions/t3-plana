@@ -240,11 +240,13 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   ("serializes sandbox updates with run admission and preserves pending approvals"),
   `apps/server/src/cloud/ManagedEndpointRuntime.test.ts` ("restarts the relay client as soon as the host wakes from sleep")
   and `apps/server/src/serviceLauncher.test.ts` ("rolls back invalid trials with the startup environment").
-- **Company roles cannot grant inspection.** The relay checks the current membership in the
-  stage's pinned organization. A developer must also have the explicit role. The internal
-  endpoint denies unknown users and unconfigured stages. Invitations use verified email or
+- **Company roles cannot grant inspection.** The relay asks Policy for the current
+  Better Auth platform permission. Staff need no company for account administration.
+  An audited admin switch opens the customer workspace with short-lived customer tokens.
+  The internal endpoint denies unknown users
+  and fails closed on lookup errors. Invitations use verified email or
   a linked account to determine activation. `infra/plana/src/auth/planaAuth.test.ts` and
-  `infra/plana/scripts/developer-role.test.ts` exercise these boundaries.
+  `infra/plana/scripts/platform-role.test.ts` exercise these boundaries.
 - **Chat inspection is private to the authorized sandbox owner.** Hosted thread snapshots,
   replay and live updates preserve progress without sending diagnostics to customers.
   Command output requires a separate inspection grant. A guest always gets the customer view.

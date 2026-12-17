@@ -14,51 +14,57 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { hasDeveloperRole, withDeveloperRole } from "@t3tools/shared/planaRoles";
-
 export type AuthDbQuery = (
   sql: string,
   params: ReadonlyArray<string>,
 ) => Effect.Effect<ReadonlyArray<unknown>, string>;
 
 const encodeResult = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const MemberRows = Schema.Array(Schema.Struct({ id: Schema.String, role: Schema.String }));
+const UserRows = Schema.Array(
+  Schema.Struct({ id: Schema.String, role: Schema.String, verified: Schema.Number }),
+);
+const actions = ["status", "create", "user", "support", "developer", "admin"] as const;
 
-export const setDeveloperRole = Effect.fn("DeveloperRole.set")(function* (
+export const setPlatformRole = Effect.fn("PlatformRole.set")(function* (
   query: AuthDbQuery,
   input: {
-    readonly orgId: string;
     readonly email: string;
-    readonly action: "status" | "grant" | "revoke";
+    readonly action: (typeof actions)[number];
     readonly apply: boolean;
   },
 ) {
-  const [member] = yield* query(
-    "SELECT m.id, m.role FROM member m JOIN user u ON u.id = m.userId WHERE m.organizationId = ? AND u.email = ?",
-    [input.orgId, input.email.trim().toLowerCase()],
+  const email = input.email.trim().toLowerCase();
+  if (!Schema.is(Schema.String.check(Schema.isPattern(/^[^@\s]+@[^@\s]+$/)))(email))
+    return yield* Effect.fail("Invalid email");
+  const [user] = yield* query(
+    "SELECT id, coalesce(role, 'user') AS role, emailVerified AS verified FROM user WHERE email = ?",
+    [email],
   ).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(MemberRows)),
-    Effect.mapError(() => "Could not read the membership"),
+    Effect.flatMap(Schema.decodeUnknownEffect(UserRows)),
+    Effect.mapError(() => "Could not read the account"),
   );
-  if (!member) return yield* Effect.fail("Not a member of the internal organization");
-  const after =
-    input.action === "status"
-      ? member.role
-      : withDeveloperRole(member.role, input.action === "grant");
-  const applied = input.apply && after !== member.role;
+  if (input.action === "create") {
+    if (user) return yield* Effect.fail("Account already exists");
+    if (input.apply)
+      yield* query(
+        "INSERT INTO user (id,name,email,emailVerified,role,createdAt,updatedAt) VALUES (lower(hex(randomblob(16))),?,?,0,'pending',strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+        [email, email],
+      );
+    return { before: null, after: "pending", applied: input.apply };
+  }
+  if (!user) return yield* Effect.fail("Account not found");
+  const after = input.action === "status" ? user.role : input.action;
+  if (input.action !== "status" && after !== "user" && !user.verified)
+    return yield* Effect.fail("Verify the email first");
+  const applied = input.apply && after !== user.role;
   if (applied) {
     const changed = yield* query(
-      "UPDATE member SET role = ? WHERE id = ? AND role = ? RETURNING id",
-      [after, member.id, member.role],
+      "UPDATE user SET role = ?, updatedAt = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND email = ? AND coalesce(role,'user') = ? AND (emailVerified = 1 OR ? = 'user') RETURNING id",
+      [after, user.id, email, user.role, after],
     );
-    if (changed.length === 0) return yield* Effect.fail("The roles changed meanwhile. Run again.");
+    if (!changed.length) return yield* Effect.fail("Account changed meanwhile. Run again.");
   }
-  return {
-    before: member.role,
-    after,
-    applied,
-    inspect: hasDeveloperRole(applied ? after : member.role),
-  };
+  return { before: user.role, after, applied };
 });
 
 const QueryResponse = Schema.Struct({
@@ -67,19 +73,16 @@ const QueryResponse = Schema.Struct({
 });
 
 const command = Command.make(
-  "developer-role",
+  "platform-role",
   {
     database: Flag.String("database").pipe(
       Flag.withDescription("ID of the stage's PlanaAuthDb D1 database"),
     ),
     email: Flag.String("email"),
-    action: Flag.Literals("action", ["status", "grant", "revoke"]).pipe(
-      Flag.withDefault("status" as const),
-    ),
+    action: Flag.Literals("action", actions).pipe(Flag.withDefault("status" as const)),
     apply: Flag.Boolean("apply").pipe(Flag.withDefault(false)),
   },
-  Effect.fn("DeveloperRole.run")(function* ({ database, email, action, apply }) {
-    const orgId = yield* Config.NonEmptyString("PLANA_INTERNAL_ORG_ID");
+  Effect.fn("PlatformRole.run")(function* ({ database, email, action, apply }) {
     const account = yield* Config.NonEmptyString("CLOUDFLARE_ACCOUNT_ID");
     const token = yield* Config.Redacted("CLOUDFLARE_API_TOKEN");
     const client = yield* HttpClient.HttpClient;
@@ -98,10 +101,10 @@ const command = Command.make(
             : Effect.fail("D1 rejected the query"),
         ),
       );
-    const result = yield* setDeveloperRole(query, { orgId, email, action, apply });
+    const result = yield* setPlatformRole(query, { email, action, apply });
     yield* Console.log(
       yield* encodeResult({
-        organizationId: orgId,
+        email,
         action,
         dryRun: !apply || action === "status",
         ...result,

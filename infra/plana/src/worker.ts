@@ -267,9 +267,6 @@ export const layer = PolicyApi.make(
     const authAudience = Option.getOrElse(configuredAuthAudience, () => defaultAuthAudience).trim();
     const policySigningKey = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
     const readToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_READ_TOKEN");
-    const internalOrgId = Option.getOrUndefined(
-      yield* nonEmptyStringConfig("PLANA_INTERNAL_ORG_ID"),
-    )?.trim();
     const orgTokens = yield* parseOrgTokens(
       yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS")),
     );
@@ -577,7 +574,8 @@ export const layer = PolicyApi.make(
       verifyPlanaToken,
       resolveUserOrgRole,
       listUserOrganizations,
-      internalOrgId,
+      canInspect: (userId) =>
+        auth.canInspect(userId).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
       policySigningKey: Option.getOrUndefined(policySigningKey),
       readToken: Option.getOrUndefined(readToken),
       orgTokens,

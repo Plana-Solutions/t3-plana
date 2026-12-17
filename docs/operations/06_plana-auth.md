@@ -1,6 +1,6 @@
 # Plana: sign-in and the organization admin
 
-Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana`). Sign-up is off: people exist only because an organization admin invited them. Desktop, mobile and the manual `t3 connect` CLI login still use upstream's [Clerk setup](./02_connect-setup.md#clerk-setup); Plana doesn't configure it.
+Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana`). Public sign-up is off. Company users join by invitation. [Platform staff](../../infra/plana/DEVELOPER_ROLE.md) can have accounts without a company. Desktop, mobile and the manual `t3 connect` CLI login still use upstream's [Clerk setup](./02_connect-setup.md#clerk-setup); Plana doesn't configure it.
 
 ## Terms
 
@@ -80,7 +80,7 @@ Count priced runs alongside total runs and leave unpriced amounts null.
 
 ## Developer access
 
-Set `PLANA_INTERNAL_ORG_ID` to the Better Auth organization ID for Plana Internal in each stage. Follow the [maintainer procedure](../../infra/plana/DEVELOPER_ROLE.md) to grant or revoke the additional `developer` role. With no ID configured, nobody can inspect. A company owner or admin can manage members without gaining access to diagnostics.
+Follow the [maintainer procedure](../../infra/plana/DEVELOPER_ROLE.md) to assign a Better Auth platform role. Company owners and admins can manage members without gaining access to diagnostics. Staff can sign in without joining a company. Use a dev company for internal testing.
 
 On a desktop computer, open **Settings → Chat → Developer** in your own Plana sandbox to preview the customer experience. Turning preview off restores inspection while you still have permission. Phones, tablets, unrecognized devices and guests get the customer view. The client reports its device type. Device type alone cannot grant access.
 

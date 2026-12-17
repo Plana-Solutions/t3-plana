@@ -57,12 +57,17 @@ the static site. This route is managed outside the repo. The dev policy Worker's
 
 Start at the repo root in a clean checkout without local env files or inherited Vite overrides.
 Vite embeds service URLs at build time. Keep `--env dev` on both Wrangler commands
-because the default target is production. The first check rejects the static
+because the default target is production. The signing key check rejects the static
 site's HTML fallback if the auth route is missing.
 
 ```sh
 (
   set -e
+  tag=$(git rev-parse --short=12 HEAD)
+  for file in .env .env.local apps/web/.env apps/web/.env.local apps/web/.env.production apps/web/.env.production.local; do
+    if [ -f "$file" ]; then echo "Use a clean checkout without $file" >&2; exit 1; fi
+  done
+  unset VITE_WS_URL VITE_HTTP_URL VITE_HOSTED_APP_CHANNEL T3CODE_BUILT_DEV PLANA_LOCAL_PREVIEW
   export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
   export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
   export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
@@ -75,7 +80,7 @@ site's HTML fallback if the auth route is missing.
   vp run --filter @t3tools/web build
   node scripts/apply-web-brand-assets.ts --channel latest
   cd apps/web
-  vp dlx wrangler@4.165.0 versions upload --env dev --tag "$(git rev-parse --short=12 HEAD)"
+  vp dlx wrangler@4.165.0 versions upload --env dev --tag "$tag"
 )
 ```
 
@@ -85,7 +90,7 @@ After a successful upload, use the version ID it printed. Run from the repo root
 (cd apps/web && vp dlx wrangler@4.165.0 versions deploy "<uploaded-version-id>@100%" --env dev --yes)
 ```
 
-In a standalone app page, check that `**Status** [Report](https://example.org/)`
+For Markdown changes, check that `**Status** [Report](https://example.org/)` in a standalone app page
 shows bold text and a clickable link. Reopen the editor to verify the source is intact.
 
 ### Attaching the current selection

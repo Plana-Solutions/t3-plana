@@ -1,3 +1,4 @@
+// Cloudflare static assets for the dashboard, the Plana counterpart of upstream's vercel.ts.
 // .depot/workflows/deploy-web.yml uses the production defaults. Pass --env dev for dashboard-dev.
 {
   "name": "plana-dashboard-web",

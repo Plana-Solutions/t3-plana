@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { localDocumentsEnabled, DocumentSidebar } from "./localDocuments/LocalDocumentsButton";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -113,6 +114,7 @@ import {
 } from "./projectSidebar.logic";
 import {
   appTool,
+  documentApp,
   showMoreItems,
   createBlankProject,
   createProperty,
@@ -425,6 +427,18 @@ function ActionRow(props: {
   );
 }
 
+function browserDocuments(target: PlanaSidebarTarget, canOpen: boolean) {
+  if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
+  const library = target.apps.find((app) =>
+    app.pages.some((page) => page.sidebar && page.pageTool === app.id + ".artifacts.library"),
+  );
+  if (library && target.hidden.includes(library.id)) return null;
+  return {
+    pageTool: library ? library.id + ".artifacts.library" : null,
+    item: <DocumentSidebar environmentId={target.environmentId} />,
+  };
+}
+
 function ProjectApps(props: {
   readonly target: PlanaSidebarTarget;
   readonly desk: string;
@@ -435,7 +449,9 @@ function ProjectApps(props: {
   const pages = target.sidebarApps.flatMap((app) =>
     app.pages.filter((page) => page.pageTool === app.projectTool),
   );
-  if (pages.length === 0) return null;
+  const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const documents = browserDocuments(target, canOpenPages);
+  if (pages.length === 0 && !documents) return null;
   const project = { app: target.app.id, desk: props.desk, key: props.caseKey };
   return (
     <SidebarGroup>
@@ -455,6 +471,7 @@ function ProjectApps(props: {
             onClick={props.onNavigate}
           />
         ))}
+        {documents?.item}
       </SidebarMenu>
     </SidebarGroup>
   );
@@ -466,6 +483,7 @@ function AppsSection(props: {
 }) {
   const { environmentId } = props.target;
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const documents = browserDocuments(props.target, canOpenPages);
   return (
     <SidebarGroup>
       <SectionLabel
@@ -482,10 +500,18 @@ function AppsSection(props: {
       </SectionLabel>
       <AppPagesMenu
         environmentId={environmentId}
-        apps={props.target.sidebarApps}
+        apps={
+          documents?.pageTool
+            ? props.target.sidebarApps.map((app) => ({
+                ...app,
+                pages: app.pages.filter((page) => page.pageTool !== documents.pageTool),
+              }))
+            : props.target.sidebarApps
+        }
         onNavigate={props.onNavigate}
         layout="flat"
       >
+        {documents?.item}
         {canOpenPages && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
       </AppPagesMenu>
     </SidebarGroup>
@@ -1097,6 +1123,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
           ) : null}
         </SidebarMenu>
       </SidebarGroup>
+
       <AppsSection target={target} onNavigate={props.onNavigate} />
       <PlanaSharedChats />
       <LooseChats

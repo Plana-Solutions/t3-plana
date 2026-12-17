@@ -1039,6 +1039,19 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       const restored = yield* get("get-session", cookies(stopped));
       assert.equal(((yield* readJson(restored)) as { user: { id: string } }).user.id, actorId);
       assert.equal((yield* get("organization/get-full-organization", acting)).status, 401);
+      yield* role("admin");
+      const secondSwitch = yield* impersonate();
+      assert.equal(secondSwitch.status, 200);
+      const second = cookies(secondSwitch);
+      assert.equal((yield* get("token", second)).status, 200);
+      yield* Effect.promise(() =>
+        context.adapter.updateMany({
+          model: "session",
+          where: [{ field: "userId", value: actorId }],
+          update: { expiresAt: DateTime.toDate(DateTime.makeUnsafe(0)) },
+        }),
+      );
+      assert.equal((yield* get("token", second)).status, 403);
       const audit = yield* Effect.promise(() =>
         context.adapter.findMany<{ action: string }>({
           model: "platformAudit",
@@ -1050,7 +1063,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       );
       assert.sameMembers(
         audit.map((row) => row.action),
-        ["impersonate"],
+        ["impersonate", "impersonate"],
       );
     }),
   );

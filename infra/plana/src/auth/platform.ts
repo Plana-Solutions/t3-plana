@@ -1,5 +1,4 @@
-import * as DateTime from "effect/DateTime";
-import type { BetterAuthPlugin } from "better-auth";
+import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { admin, createAccessControl } from "better-auth/plugins";
 import { adminAc, defaultStatements } from "better-auth/plugins/admin/access";
@@ -22,23 +21,25 @@ export const platformAdmin = admin({
   impersonationSessionDuration: 600,
 });
 
+// The Admin plugin only exposes its original login through stopImpersonating.
+// Keep its signed token:remember-me format at this boundary.
+async function originalAdmin(ctx: GenericEndpointContext) {
+  const { name } = ctx.context.createAuthCookie("admin_session");
+  const signed = await ctx.getSignedCookie(name, ctx.context.secret);
+  const token = signed && signed.split(":", 1)[0];
+  if (!token) return null;
+  const [login] = await ctx.context.internalAdapter.findSessions([token], {
+    onlyActiveSessions: true,
+  });
+  const user = login?.user;
+  return user && "role" in user && user.role === "admin" ? user : null;
+}
+
 const checkOperator = createAuthMiddleware(async (ctx) => {
   const actor = ctx.context.session?.session.impersonatedBy;
   if (!actor) return;
-  // Better Auth keeps the original login in this signed cookie until stopImpersonating.
-  const cookie = ctx.context.createAuthCookie("admin_session");
-  const original = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
-  const token = original && original.split(":")[0];
-  const login = token && (await ctx.context.internalAdapter.findSession(token));
-  if (
-    !login ||
-    login.session.expiresAt <= DateTime.toDate(DateTime.nowUnsafe()) ||
-    login.user.id !== actor ||
-    !login.user.emailVerified ||
-    !("role" in login.user) ||
-    login.user.role !== "admin"
-  )
-    throw new APIError("FORBIDDEN");
+  const user = await originalAdmin(ctx);
+  if (!user?.emailVerified || user.id !== actor) throw new APIError("FORBIDDEN");
 });
 
 // Workspace actions use the customer's permissions. Keep credentials and recovery under their control.
@@ -68,28 +69,23 @@ export const platformGuard = {
           ) &&
           (!!ctx.headers?.has("cookie") || ctx.path.startsWith("/admin/")),
         handler: createAuthMiddleware(async (ctx) => {
+          const adminRoute = ctx.path.startsWith("/admin/");
           const current = await getSessionFromCtx(ctx, { disableRefresh: true });
           if (!current) {
-            if (
-              ctx.path.startsWith("/admin/") ||
-              customerRoutes.has(ctx.path) ||
-              (await ctx.getSignedCookie(
-                ctx.context.authCookies.sessionToken.name,
-                ctx.context.secret,
-              ))
-            )
+            if (adminRoute || customerRoutes.has(ctx.path)) throw new APIError("UNAUTHORIZED");
+            const { sessionToken } = ctx.context.authCookies;
+            if (await ctx.getSignedCookie(sessionToken.name, ctx.context.secret))
               throw new APIError("UNAUTHORIZED");
             return;
           }
-          const actor = current.session.impersonatedBy;
-          if (actor) {
+          if (current.session.impersonatedBy) {
             if (!customerRoutes.has(ctx.path) && !ctx.path.startsWith("/organization/"))
               throw new APIError("FORBIDDEN");
             await checkOperator(ctx);
             return;
           }
-          if (ctx.path.startsWith("/admin/") && !current.user.emailVerified)
-            throw new APIError("FORBIDDEN");
+          if (!adminRoute) return;
+          if (!current.user.emailVerified) throw new APIError("FORBIDDEN");
           if (
             ctx.path === "/admin/list-users" &&
             current.user.role !== "admin" &&

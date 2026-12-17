@@ -9314,7 +9314,7 @@
   "24ce0e74db5fe925": "Highest permission mode",
   "1fc19eb94c2fb413": "No thread runs with more access than this.",
   "cc84de5aae856d4e": "No limit",
-  "3484d82b65f2022d": "Product analytics",
+  "3484d82b65f2022d": "Analyse de l’utilisation du produit",
   "c293dc6cb0a2abcc": "Off stops usage data and relay tracing.",
   "02e1b594e2acb6ed": "T3 Connect",
   "3a76c05491ffa620": "Webhook tasks",
@@ -23490,8 +23490,6 @@
   "6807714cb21d7d7b": "Fonctionne sur cet ordinateur. L’application reste connectée.",
   "4846860fc01f1bd3": "Une connexion sécurisée à l’autre ordinateur est requise pour s’identifier. L’application reste connectée.",
   "a64ece6b30cb0f5b": "Une connexion sécurisée à l’autre ordinateur est requise pour s’identifier.",
-  "f182d4fa96066ed0": "Les agents perdent l’accès et l’application se déconnecte.",
-  "5ce8a7e097cfeba2": "Les agents perdent l’accès.",
   "887dd7d6d8814128": "Serveurs configurés par vos agents. L’ajout copie le serveur ici sans modifier leurs fichiers.",
   "43f59792a9d2f5fa": "Chargez la suite pour rechercher les biens supprimés.",
   "b4954cddb49bfa0f": "Type de connexion",
@@ -23508,5 +23506,9 @@
   "bb3b672937484716": [
     ["telemetryOff"],
     " Pour toute question sur la confidentialité, contactez votre administrateur."
-  ]
+  ],
+  "a0c3d808e99f3b1c": "Utilisation des données",
+  "1e3318cb9f0eab81": "Avis actuel aux membres sur l’utilisation des données",
+  "f134d6d0a1508d61": "L’application cesse de fournir ce serveur aux agents et se déconnecte.",
+  "a872018951d79cf6": "L’application cesse de fournir ce serveur aux agents."
 }

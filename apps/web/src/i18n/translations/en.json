@@ -23078,8 +23078,6 @@
   "6807714cb21d7d7b": "Runs on this machine. The app retains its sign-in.",
   "4846860fc01f1bd3": "Sign-in requires a secure connection to the other machine. The app retains its sign-in.",
   "a64ece6b30cb0f5b": "Sign-in requires a secure connection to the other machine.",
-  "f182d4fa96066ed0": "Agents lose access and the app signs out.",
-  "5ce8a7e097cfeba2": "Agents lose access.",
   "887dd7d6d8814128": "Servers from your agents' own configs. Adding one copies it here without changing their files.",
   "43f59792a9d2f5fa": "Load more to look for deleted properties.",
   "b4954cddb49bfa0f": "Connection type",
@@ -23090,5 +23088,9 @@
   "628bcdc42a428476": "A server with this name already exists.",
   "6932c6ae82d6e73f": "Depending on your organization’s settings, usage data, prompts and agent responses may be recorded. Ask your administrator about privacy.",
   "e771e345e8a77ed5": ["Waiting for device approval. Verification code: ", ["code"]],
-  "bb3b672937484716": [["telemetryOff"], " Ask your administrator about privacy."]
+  "bb3b672937484716": [["telemetryOff"], " Ask your administrator about privacy."],
+  "a0c3d808e99f3b1c": "Data use",
+  "1e3318cb9f0eab81": "Current data use notice for members",
+  "f134d6d0a1508d61": "The app stops providing this server to agents and signs out.",
+  "a872018951d79cf6": "The app stops providing this server to agents."
 }

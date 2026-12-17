@@ -22,6 +22,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "../components/settings/settingsLayout";
+import { SettingsGroup } from "../components/settings/SettingsGroup";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import {
@@ -269,11 +270,12 @@ export function CompanyPolicyPage(): ReactNode {
   const customThemes = useCustomThemes();
 
   const dataUse = (
-    <SettingsSection title={gt`Product analytics`}>
-      <p className="text-sm text-muted-foreground">
-        {planaDataUse(messages, managedTelemetryOffMessage(policy, messages))}
-      </p>
-    </SettingsSection>
+    <SettingsGroup>
+      <SettingsRow
+        title={session === null ? gt`Data use` : gt`Current data use notice for members`}
+        description={planaDataUse(messages, managedTelemetryOffMessage(policy, messages))}
+      />
+    </SettingsGroup>
   );
 
   if (session === null) {

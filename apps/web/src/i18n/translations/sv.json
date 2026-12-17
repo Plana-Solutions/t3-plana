@@ -23224,8 +23224,6 @@
   "6807714cb21d7d7b": "Körs på den här datorn. Appen behåller inloggningen.",
   "4846860fc01f1bd3": "Inloggning kräver en säker anslutning till den andra datorn. Appen behåller inloggningen.",
   "a64ece6b30cb0f5b": "Inloggning kräver en säker anslutning till den andra datorn.",
-  "f182d4fa96066ed0": "Agenterna förlorar åtkomst och appen loggar ut.",
-  "5ce8a7e097cfeba2": "Agenterna förlorar åtkomst.",
   "887dd7d6d8814128": "Servrar från agenternas egna konfigurationer. När du lägger till en server kopieras den hit utan att agenternas filer ändras.",
   "43f59792a9d2f5fa": "Läs in fler för att hitta borttagna fastigheter.",
   "b4954cddb49bfa0f": "Anslutningstyp",
@@ -23239,5 +23237,9 @@
   "bb3b672937484716": [
     ["telemetryOff"],
     " Kontakta administratören om du har frågor om integritet."
-  ]
+  ],
+  "a0c3d808e99f3b1c": "Dataanvändning",
+  "1e3318cb9f0eab81": "Aktuell information om dataanvändning för medlemmar",
+  "f134d6d0a1508d61": "Appen slutar ge agenter tillgång till den här servern och loggar ut.",
+  "a872018951d79cf6": "Appen slutar ge agenter tillgång till den här servern."
 }

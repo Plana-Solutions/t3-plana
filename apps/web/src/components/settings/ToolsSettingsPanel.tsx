@@ -635,9 +635,9 @@ function McpGatewayServerRow({
             <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
-                <T>Agents lose access and the app signs out.</T>
+                <T>The app stops providing this server to agents and signs out.</T>
               ) : (
-                <T>Agents lose access.</T>
+                <T>The app stops providing this server to agents.</T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>

@@ -9295,7 +9295,7 @@
   "24ce0e74db5fe925": "Highest permission mode",
   "1fc19eb94c2fb413": "No thread runs with more access than this.",
   "cc84de5aae856d4e": "No limit",
-  "3484d82b65f2022d": "Product analytics",
+  "3484d82b65f2022d": "Análise de uso do produto",
   "c293dc6cb0a2abcc": "Off stops usage data and relay tracing.",
   "02e1b594e2acb6ed": "T3 Connect",
   "3a76c05491ffa620": "Webhook tasks",
@@ -23392,8 +23392,6 @@
   "6807714cb21d7d7b": "Executado neste computador. O aplicativo mantém a sessão.",
   "4846860fc01f1bd3": "O login exige conexão segura com o outro computador. O aplicativo mantém a sessão.",
   "a64ece6b30cb0f5b": "O login exige conexão segura com o outro computador.",
-  "f182d4fa96066ed0": "Os agentes perdem o acesso e o aplicativo encerra a sessão.",
-  "5ce8a7e097cfeba2": "Os agentes perdem o acesso.",
   "887dd7d6d8814128": "Servidores configurados pelos agentes. A adição copia o servidor aqui sem alterar os arquivos.",
   "43f59792a9d2f5fa": "Carregue mais para procurar imóveis excluídos.",
   "b4954cddb49bfa0f": "Tipo de conexão",
@@ -23407,5 +23405,9 @@
   "bb3b672937484716": [
     ["telemetryOff"],
     " Em caso de dúvidas sobre privacidade, consulte o administrador."
-  ]
+  ],
+  "a0c3d808e99f3b1c": "Uso de dados",
+  "1e3318cb9f0eab81": "Aviso atual de uso de dados para membros",
+  "f134d6d0a1508d61": "O aplicativo deixa de disponibilizar este servidor aos agentes e encerra a sessão.",
+  "a872018951d79cf6": "O aplicativo deixa de disponibilizar este servidor aos agentes."
 }

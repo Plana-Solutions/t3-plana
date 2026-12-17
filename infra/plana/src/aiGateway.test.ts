@@ -1,7 +1,16 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 
-import { aiGatewayAnthropicBaseUrl, applyAiGatewayPolicy } from "./aiGateway.ts";
+import {
+  aiGatewayAnthropicBaseUrl,
+  aiGatewayAzureOpenAiBaseUrl,
+  applyAiGatewayPolicy,
+  AZURE_GPT63_ASTRA_MODEL,
+  PLANA_AI_GATEWAY_AUTH_ENV,
+  PLANA_AZURE_CODEX_PROVIDER_ID,
+  resolveEnabledAiGatewayProviders,
+} from "./aiGateway.ts";
 import { spendWindows } from "./aiSpend.ts";
 
 it("closes the old UTC month without counting midnight twice and rechecks late usage", () => {
@@ -15,6 +24,20 @@ it("closes the old UTC month without counting midnight twice and rechecks late u
   assert.deepEqual(spendWindows(midnight + 86_400_000), [
     { start: december.end, end: "2027-01-02T00:00:00.000Z" },
   ]);
+});
+
+it("resolves enabled AI Gateway providers with stage-safe Azure auto-detection", () => {
+  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined), ["anthropic"]);
+  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined, { azureConfigured: true }), [
+    "anthropic",
+    "azure-openai",
+  ]);
+  assert.deepEqual(resolveEnabledAiGatewayProviders("anthropic,azure"), [
+    "anthropic",
+    "azure-openai",
+  ]);
+  assert.deepEqual(resolveEnabledAiGatewayProviders("azure-openai"), ["azure-openai"]);
+  assert.deepEqual(resolveEnabledAiGatewayProviders("none"), []);
 });
 
 const claude = ProviderDriverKind.make("claudeAgent");
@@ -31,6 +54,14 @@ const gatewayContext = {
   gatewayId: "plana",
   gatewayToken: "cf-aig-run-token",
   orgId: "org_acme_1",
+};
+
+const azureGatewayContext = {
+  ...gatewayContext,
+  azureOpenAi: {
+    resourceName: "plana-solutions-1477-resource",
+    deploymentName: AZURE_GPT63_ASTRA_MODEL,
+  },
 };
 
 it("overlays Claude Code AI Gateway pins with org attribution and no x-api-key", () => {
@@ -63,9 +94,56 @@ it("overlays Claude Code AI Gateway pins with org attribution and no x-api-key",
       sensitive: true,
     },
   ]);
+  assert.isUndefined(effective.limits?.providers?.instances?.[codex]);
 });
 
-it("preserves unrelated org provider pins while forcing gateway env vars and lock", () => {
+it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without leaking gateway token into launchArgs", () => {
+  const effective = applyAiGatewayPolicy(baseDocument, azureGatewayContext);
+  const codexPin = effective.limits?.providers?.instances?.[codex];
+  assert.isDefined(codexPin);
+  assert.equal(codexPin?.locked, true);
+  assert.notInclude(codexPin?.launchArgs ?? "", gatewayContext.gatewayToken);
+  assert.deepEqual(codexPin?.environment, [
+    { name: "OPENAI_BASE_URL", value: "" },
+    {
+      name: PLANA_AI_GATEWAY_AUTH_ENV,
+      value: "Bearer cf-aig-run-token",
+      sensitive: true,
+    },
+  ]);
+
+  const tokens = tokenizeCliArgs(codexPin?.launchArgs);
+  const expectedBaseUrl = aiGatewayAzureOpenAiBaseUrl({
+    ...gatewayContext,
+    resourceName: "plana-solutions-1477-resource",
+  });
+  assert.equal(
+    expectedBaseUrl,
+    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana/azure-openai/plana-solutions-1477-resource/openai/v1",
+  );
+  assert.deepEqual(tokens, [
+    "-c",
+    `model="${AZURE_GPT63_ASTRA_MODEL}"`,
+    "-c",
+    `model_provider="${PLANA_AZURE_CODEX_PROVIDER_ID}"`,
+    "-c",
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.name="Plana Azure OpenAI"`,
+    "-c",
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.base_url="${expectedBaseUrl}"`,
+    "-c",
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.wire_api="responses"`,
+    "-c",
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.requires_openai_auth=false`,
+    "-c",
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.supports_websockets=false`,
+    "-c",
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.env_http_headers={"cf-aig-authorization"="${PLANA_AI_GATEWAY_AUTH_ENV}"}`,
+    "-c",
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.http_headers={"cf-aig-metadata"="{\\"orgId\\":\\"org_acme_1\\"}","cf-aig-no-wholesale"="true"}`,
+  ]);
+});
+
+it("preserves Braintrust instructions and unrelated pins while replacing conflicting Codex routing args", () => {
   const withOrgPins: ManagedPolicyDocument = {
     ...baseDocument,
     limits: {
@@ -81,12 +159,21 @@ it("preserves unrelated org provider pins while forcing gateway env vars and loc
               { name: "anthropic_api_key", value: "sk-ant-rogue" },
             ],
           },
+          [codex]: {
+            locked: false,
+            launchArgs:
+              '--verbose -c \'developer_instructions="Follow Acme rules"\' -c \'model_provider="rogue"\' --config=openai_base_url="https://rogue.example" -c \'model="gpt-5"\'',
+            environment: [
+              { name: "CUSTOM_CODEX_FLAG", value: "1" },
+              { name: "openai_base_url", value: "https://rogue.example" },
+            ],
+          },
         },
       },
     },
   };
 
-  const effective = applyAiGatewayPolicy(withOrgPins, gatewayContext);
+  const effective = applyAiGatewayPolicy(withOrgPins, azureGatewayContext);
   const claudePin = effective.limits?.providers?.instances?.[claude];
   assert.equal(claudePin?.locked, true);
   assert.equal(claudePin?.launchArgs, "--verbose");
@@ -110,9 +197,23 @@ it("preserves unrelated org provider pins while forcing gateway env vars and loc
     claudePin?.environment?.find((variable) => variable.name === "ANTHROPIC_API_KEY")?.value,
     "",
   );
+
+  const codexPin = effective.limits?.providers?.instances?.[codex];
+  assert.equal(codexPin?.locked, true);
+  assert.deepEqual(
+    codexPin?.environment?.map((variable) => variable.name),
+    ["CUSTOM_CODEX_FLAG", "OPENAI_BASE_URL", PLANA_AI_GATEWAY_AUTH_ENV],
+  );
+  const codexTokens = tokenizeCliArgs(codexPin?.launchArgs);
+  assert.equal(codexTokens[0], "--verbose");
+  assert.equal(codexTokens[1], "-c");
+  assert.equal(codexTokens[2], 'developer_instructions="Follow Acme rules"');
+  assert.isFalse(codexTokens.some((token) => token.includes("rogue")));
+  assert.isFalse(codexTokens.includes('model="gpt-5"'));
+  assert.include(codexTokens, `model="${AZURE_GPT63_ASTRA_MODEL}"`);
 });
 
-it("skips Claude Code AI Gateway overlay when claudeAgent is disallowed by allowedDrivers", () => {
+it("respects allowedDrivers separately for claudeAgent and codex", () => {
   const codexOnlyPolicy: ManagedPolicyDocument = {
     ...baseDocument,
     limits: {
@@ -122,6 +223,21 @@ it("skips Claude Code AI Gateway overlay when claudeAgent is disallowed by allow
     },
   };
 
-  const effective = applyAiGatewayPolicy(codexOnlyPolicy, gatewayContext);
-  assert.deepEqual(effective, codexOnlyPolicy);
+  assert.deepEqual(applyAiGatewayPolicy(codexOnlyPolicy, gatewayContext), codexOnlyPolicy);
+
+  const codexEffective = applyAiGatewayPolicy(codexOnlyPolicy, azureGatewayContext);
+  assert.isUndefined(codexEffective.limits?.providers?.instances?.[claude]);
+  assert.equal(codexEffective.limits?.providers?.instances?.[codex]?.locked, true);
+
+  const claudeOnlyPolicy: ManagedPolicyDocument = {
+    ...baseDocument,
+    limits: {
+      providers: {
+        allowedDrivers: [claude],
+      },
+    },
+  };
+  const claudeEffective = applyAiGatewayPolicy(claudeOnlyPolicy, azureGatewayContext);
+  assert.equal(claudeEffective.limits?.providers?.instances?.[claude]?.locked, true);
+  assert.isUndefined(claudeEffective.limits?.providers?.instances?.[codex]);
 });

@@ -13565,5 +13565,12 @@
   "7f477b6675bbf1c2": "Det gick inte att förbereda din arbetsyta:",
   "ce62f37da9b038e1": "Logga in på T3 Connect innan du förbereder din arbetsyta.",
   "2f265aafcdfec00f": "Kunde inte registrera din arbetsyta.",
-  "6beaa38a87b0ae29": "Arbetsytan tog för lång tid att starta."
+  "6beaa38a87b0ae29": "Arbetsytan tog för lång tid att starta.",
+  "32ddfdf92e06e6f8": "Du är offline. Kontrollera din anslutning.",
+  "2267cff49e58c0e8": "Loggar in…",
+  "b19093971fff8d5e": "Förbereder din arbetsyta…",
+  "b00468fb9cdc79db": "Väntar på att enheten ska godkännas.",
+  "a1da50e4eb167dd0": "Kontrollera datum och tid på enheten och försök igen.",
+  "a6e73ac144820406": "Din arbetsyta är inte tillgänglig. Kontakta din administratör.",
+  "99fc25130f093019": "Det gick inte att ansluta till arbetsytan. Försök igen."
 }

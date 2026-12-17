@@ -6,6 +6,7 @@ import {
   policyDraftSettings,
   settingForKey,
   withHiddenSetting,
+  withSettingsSection,
   withPolicyValues,
 } from "../components/settings/managedPolicyEdit.logic";
 import {
@@ -21,6 +22,20 @@ import {
 } from "./companyPolicy.logic";
 
 describe("editing the company policy from Settings rows", () => {
+  it("hides and restores sections without dropping unknown paths or allowing an empty list", () => {
+    const paths = ["/settings/general", "/settings/chat"];
+    const start = { schemaVersion: 1, organization: "Example" } as const;
+    const hidden = withSettingsSection(start, paths, "/settings/chat", false);
+    expect(hidden.ui?.settingsSections).toEqual(["/settings/general"]);
+    expect(withSettingsSection(hidden, paths, "/settings/general", false)).toBe(hidden);
+    const restored = withSettingsSection(hidden, paths, "/settings/chat", true);
+    expect(restored.ui?.settingsSections).toEqual(paths);
+    const newer = withUi(start, { settingsSections: ["/settings/future", "/settings/chat"] });
+    expect(withSettingsSection(newer, paths, "/settings/chat", false).ui?.settingsSections).toEqual(
+      ["/settings/future"],
+    );
+  });
+
   it("writes row changes into the policy, keeping locks, and reads them back", () => {
     const start: ManagedPolicyDocument = {
       schemaVersion: 1,

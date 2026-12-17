@@ -33,6 +33,7 @@ export interface ConnectionDiagnosis {
 }
 
 export interface ConnectionDiagnosisInput {
+  readonly hideConnectionDetails?: boolean;
   readonly hostLabel: string;
   readonly state: SupervisorConnectionState;
   /** The environment's usual route, used when the failure does not name one. */
@@ -353,6 +354,27 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
   }
 }
 
+function workspaceHeadline(located: Located, resolve: M): string {
+  switch (located.cause) {
+    case "offline":
+      return resolve(msg("You are offline. Check your connection."));
+    case "session_pending":
+      return resolve(msg("Signing you in…"));
+    case "tunnel_pending":
+      return resolve(msg("Preparing your workspace…"));
+    case "approval_pending":
+      return resolve(msg("Waiting for device approval."));
+    case "clock_skew":
+      return resolve(msg("Check the date and time on this device and try again."));
+    case "not_linked":
+    case "tunnel_not_enabled":
+    case "outdated":
+      return resolve(msg("Your workspace is unavailable. Contact your administrator."));
+    default:
+      return resolve(msg("Could not connect to your workspace. Try again."));
+  }
+}
+
 /**
  * Turns a connection state into what failed, in order, and what to try. Returns
  * null when nothing has failed. Web and mobile render this same model.
@@ -363,6 +385,15 @@ export function presentConnectionDiagnosis(
 ): ConnectionDiagnosis | null {
   const located = locate(input);
   if (located === null) return null;
+  if (input.hideConnectionDetails) {
+    return {
+      headline: workspaceHeadline(located, resolve),
+      hops: [],
+      steps: [],
+      facts: [],
+      moreInfoUrl: null,
+    };
+  }
   const host = input.hostLabel;
   const failure = input.state.lastFailure;
   const relayPath =

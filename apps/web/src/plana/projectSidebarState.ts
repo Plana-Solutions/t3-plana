@@ -500,18 +500,21 @@ export function showMoreItems(
   else registry.update(pageLimits(key), (count) => count + 1);
 }
 
-export async function createProperty(
+export async function saveProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   app: { readonly id: string; readonly showPropertyTool: string },
-  title: string,
+  change:
+    | { readonly title: string }
+    | { readonly id: string; readonly title: string }
+    | { readonly id: string; readonly archived: boolean },
 ) {
   const result = await invoke(registry, {
     environmentId,
     input: {
       pageTool: app.showPropertyTool,
-      name: `${app.id}.properties.create`,
-      arguments: { title },
+      name: `${app.id}.properties.${"id" in change ? "update" : "create"}`,
+      arguments: change,
     },
   });
   if (!result) return false;

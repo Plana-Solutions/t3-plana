@@ -1,3 +1,4 @@
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -29,6 +30,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
  */
 export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
   const m = useMessages();
+  const hideConnectionDetails = !usePrimaryUiSurfaces().visible("connect");
   const environmentId = environment.environmentId;
   const state = AsyncResult.getOrElse(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
@@ -45,6 +47,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
     !environment.connection.wakingSandbox
       ? presentConnectionDiagnosis(
           {
+            hideConnectionDetails,
             hostLabel: environment.label,
             state,
             via: relayOnly ? "relay" : "direct",
@@ -114,22 +117,26 @@ export function ConnectionDiagnosisSummary({
             </T>
           </span>
         ) : null}
-        {retryAt !== null || attempt > 0 ? <span aria-hidden>·</span> : null}
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={onToggle}
-          className="inline-flex items-center gap-0.5 rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <T>Details</T>
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "size-3 transition-transform duration-150 motion-reduce:transition-none",
-              expanded && "rotate-90",
-            )}
-          />
-        </button>
+        {diagnosis.hops.length > 0 ? (
+          <>
+            {retryAt !== null || attempt > 0 ? <span aria-hidden>·</span> : null}
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={onToggle}
+              className="inline-flex items-center gap-0.5 rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <T>Details</T>
+              <ChevronRightIcon
+                aria-hidden
+                className={cn(
+                  "size-3 transition-transform duration-150 motion-reduce:transition-none",
+                  expanded && "rotate-90",
+                )}
+              />
+            </button>
+          </>
+        ) : null}
       </p>
     </div>
   );

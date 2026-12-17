@@ -1,3 +1,5 @@
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
+import { useAppName } from "../hooks/useAppName";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -84,6 +86,8 @@ const ConnectDevicesSeenThrough = Schema.Record(Schema.String, Schema.Number);
  */
 function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<ManagedHost> }) {
   const navigate = useNavigate();
+  const appName = useAppName();
+  const product = usePrimaryUiSurfaces().visible("connect") ? "T3 Connect" : appName;
   const access = useAtomValue(
     accessChangesAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
   );
@@ -131,6 +135,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     // The watermark is part of the key: Dismiss and Review save the one they were built with.
     // So is the device text: a reconnect can change a known device's details.
     const renderedKey = [
+      product,
       ...notice.hosts.map((host) => `${host.environmentId}:${host.newest}`),
       ...notice.devices.map(({ proofKeyThumbprint }) => proofKeyThumbprint),
       device,
@@ -152,9 +157,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
             ),
       description:
         notice.devices.length === 1
-          ? m(
-              msg`${{ device }} connected through ${{ product: "T3 Connect" }}. Not you? Review it.`,
-            )
+          ? m(msg`${{ device }} connected through ${{ product }}. Not you? Review it.`)
           : m(
               msg`${plural(
                 { count: notice.devices.length },
@@ -162,7 +165,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
                   one: part`${{ count: notice.devices.length }} device`,
                   other: part`${{ count: notice.devices.length }} devices`,
                 },
-              )} connected through ${{ product: "T3 Connect" }}. Not you? Review them.`,
+              )} connected through ${{ product }}. Not you? Review them.`,
             ),
       timeout: 0,
       actionProps: {

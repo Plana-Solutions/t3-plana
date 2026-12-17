@@ -17,7 +17,13 @@ export interface UiSurfaces {
 }
 
 export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
-  const hiddenRows = hiddenSettingRowIds(ui?.hiddenSettings ?? []);
+  const hiddenRows = new Set(hiddenSettingRowIds(ui?.hiddenSettings ?? []));
+  if (!isUiSurfaceVisible(ui, "mobileClients")) hiddenRows.add("mobile-app");
+  if (!isUiSurfaceVisible(ui, "connect")) {
+    hiddenRows.add("t3-connect");
+    hiddenRows.add("connect-device-approval");
+    hiddenRows.add("mcp-url");
+  }
   return {
     visible: (surface) => isUiSurfaceVisible(ui, surface),
     settingsSectionVisible: (pathname) => isSettingsSectionVisible(ui, pathname),

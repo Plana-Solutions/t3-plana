@@ -28,7 +28,7 @@ import {
   connectionAtomRuntime,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
-import { STARTING_LOOK } from "../plana/startingLook";
+import { dashboardUi, STARTING_LOOK } from "../plana/startingLook";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
@@ -151,7 +151,7 @@ export function createShortcutKeybindingsAtom(input: GlobalConfigSources) {
   const sourceConfigAtom = createGlobalConfigAtom(input);
   // Selected before merging, so unrelated config updates keep the merged array.
   const customAtom = Atom.make((get) => get(sourceConfigAtom)?.keybindings ?? null);
-  const uiAtom = Atom.make((get) => get(sourceConfigAtom)?.managedPolicy?.ui);
+  const uiAtom = Atom.make((get) => dashboardUi(get(sourceConfigAtom)?.managedPolicy));
   return Atom.make((get): ServerConfig["keybindings"] =>
     withoutHiddenKeybindings(mergeWithDefaultKeybindings(get(customAtom) ?? []), get(uiAtom)),
   );
@@ -207,9 +207,9 @@ export const globalEnvironmentIdAtom = Atom.make(
     null,
 ).pipe(Atom.withLabel("web-global-environment-id"));
 
-export const globalUiPolicyAtom = Atom.make((get) => get(globalManagedPolicyAtom)?.ui).pipe(
-  Atom.withLabel("web-global-ui-policy"),
-);
+export const globalUiPolicyAtom = Atom.make((get) =>
+  dashboardUi(get(globalManagedPolicyAtom)),
+).pipe(Atom.withLabel("web-global-ui-policy"));
 
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 

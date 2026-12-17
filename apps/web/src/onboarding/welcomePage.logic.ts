@@ -1,5 +1,6 @@
 import {
   isProviderAvailable,
+  isUiSurfaceVisible,
   managedCapabilityDenial,
   type ManagedPolicySummary,
   type ProviderInstanceConfig,
@@ -143,6 +144,8 @@ export function welcomeOffersPhone(input: {
     input.isPrimary &&
     input.cloud &&
     input.canShare &&
+    isUiSurfaceVisible(input.policy?.ui, "mobileClients") &&
+    isUiSurfaceVisible(input.policy?.ui, "connect") &&
     managedCapabilityDenial(input.policy, "remoteClients") === undefined &&
     managedCapabilityDenial(input.policy, "connect") === undefined
   );

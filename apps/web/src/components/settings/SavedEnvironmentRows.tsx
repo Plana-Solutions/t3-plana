@@ -1,3 +1,4 @@
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { openSignIn } from "../../auth/signInRedirect";
 import { SessionPermissions } from "./SessionPermissions";
@@ -24,6 +25,7 @@ import {
   hasSavedBearerRoute,
   connectionErrorText,
   connectionStatusText,
+  connectionStatusTitle,
   environmentMcpUrl,
   localEnvironmentMcpUrl,
   type ConnectionCatalogEntry,
@@ -184,7 +186,8 @@ export function SavedBackendListRow({
   const enabled = environment.entry.enabled && !unsupported;
   const isConnected = environment.connection.phase === "connected";
   const isRemoving = removingEnvironmentId === environmentId;
-  const errorTraceId = environment.connection.traceId;
+  const showConnect = usePrimaryUiSurfaces().visible("connect");
+  const errorTraceId = showConnect ? environment.connection.traceId : null;
   const { copyToClipboard: copyTraceIdToClipboard } = useCopyToClipboard<{ traceId: string }>({
     target: {
       target: "trace ID",
@@ -250,7 +253,9 @@ export function SavedBackendListRow({
   );
   const routeCount = connectionRoutes(environment.entry).length;
   const subtitleText = [
-    environmentTransportLabel(environment, connectedTarget, messages),
+    showConnect
+      ? environmentTransportLabel(environment, connectedTarget, messages)
+      : messages(msg("Workspace")),
     // The headline below names the failure in full.
     diagnosis ? null : resumingServerUpdate ? gt`Restarting` : status.text,
     enabled && versionMismatch ? serverVersion : null,
@@ -264,18 +269,21 @@ export function SavedBackendListRow({
     versionMismatch !== null &&
     (serverUpdateState.status === "idle" || serverUpdateState.status === "failed");
 
-  const statusTooltip = `${
-    unsupported
-      ? (connectionErrorText(environment.connection, messages) ??
-        connectionStatusText(environment.connection, messages))
-      : enabled
-        ? connectionStatusText(environment.connection, messages)
-        : gt`Switched off`
-  }${
-    versionMismatch
-      ? `\n${gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`}`
-      : ""
-  }`;
+  const statusTooltip =
+    !showConnect && (enabled || unsupported)
+      ? (diagnosis?.headline ?? connectionStatusTitle(environment.connection, messages))
+      : `${
+          unsupported
+            ? (connectionErrorText(environment.connection, messages) ??
+              connectionStatusText(environment.connection, messages))
+            : enabled
+              ? connectionStatusText(environment.connection, messages)
+              : gt`Switched off`
+        }${
+          versionMismatch
+            ? `\n${gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`}`
+            : ""
+        }`;
 
   return (
     <EnvironmentRow
@@ -308,32 +316,36 @@ export function SavedBackendListRow({
               {statusTooltip}
             </TooltipPopup>
           </Tooltip>
-          <span aria-hidden className="shrink-0">
-            ·
-          </span>
-          <button
-            type="button"
-            aria-expanded={routesOpen}
-            onClick={() => setRoutesOpen((open) => !open)}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            {routeCount === 1
-              ? gt`Routes`
-              : gt`${plural(
-                  { count: routeCount },
-                  {
-                    one: part`${{ count: routeCount }} route`,
-                    other: part`${{ count: routeCount }} routes`,
-                  },
-                )}`}
-            <ChevronRightIcon
-              aria-hidden
-              className={cn(
-                "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                routesOpen && "rotate-90",
-              )}
-            />
-          </button>
+          {showConnect && (
+            <>
+              <span aria-hidden className="shrink-0">
+                ·
+              </span>
+              <button
+                type="button"
+                aria-expanded={routesOpen}
+                onClick={() => setRoutesOpen((open) => !open)}
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                {routeCount === 1
+                  ? gt`Routes`
+                  : gt`${plural(
+                      { count: routeCount },
+                      {
+                        one: part`${{ count: routeCount }} route`,
+                        other: part`${{ count: routeCount }} routes`,
+                      },
+                    )}`}
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn(
+                    "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                    routesOpen && "rotate-90",
+                  )}
+                />
+              </button>
+            </>
+          )}
           <span aria-hidden className="shrink-0">
             ·
           </span>
@@ -375,7 +387,7 @@ export function SavedBackendListRow({
       }
       detail={
         <>
-          {diagnosis && diagnosisOpen ? (
+          {diagnosis && diagnosis.hops.length > 0 && diagnosisOpen ? (
             <ConnectionDiagnosisPanel
               hostLabel={environment.label}
               diagnosis={diagnosis}
@@ -383,7 +395,7 @@ export function SavedBackendListRow({
               onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
             />
           ) : null}
-          {routesOpen && (
+          {showConnect && routesOpen && (
             <EnvironmentRoutesList
               environment={environment}
               onAddRoute={() => onAddRoute(environment)}
@@ -509,11 +521,13 @@ export function SavedBackendListRow({
             <PencilIcon />
             <T>Rename…</T>
           </MenuItem>
-          <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
-            <RouteIcon />
-            {routesOpen ? gt`Hide routes` : gt`Routes`}
-          </MenuItem>
-          {mcpUrl ? (
+          {showConnect && (
+            <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
+              <RouteIcon />
+              {routesOpen ? gt`Hide routes` : gt`Routes`}
+            </MenuItem>
+          )}
+          {showConnect && mcpUrl ? (
             <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
               <T>Copy MCP URL</T>
             </MenuItem>

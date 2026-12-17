@@ -407,7 +407,7 @@ it("shows the starting policy in a Plana build until an environment's own policy
   expect(signedIn.get(plana.globalUiPolicyAtom)).toEqual({ appName: "Acme" });
   expect(signedIn.get(plana.themeServerSettingsAtom).defaultTheme).toBe("");
 
-  // An unmanaged server makes the hosted Plana build plain T3 Code, starting look included.
+  // Without hosted sign-in an unmanaged server still supplies its own look.
   const unmanaged = config([]);
   const plain = AtomRegistry.make({
     initialValues: [
@@ -422,6 +422,26 @@ it("shows the starting policy in a Plana build until an environment's own policy
   expect(plain.get(plana.globalUiPolicyAtom)).toBeUndefined();
   expect(plain.get(plana.themeServerSettingsAtom)).toEqual(DEFAULT_SERVER_SETTINGS);
   expect(plain.get(plana.themeServerEnvironmentThemesAtom)).toBeNull();
+
+  vi.stubEnv("VITE_PLANA_AUTH_URL", "https://dashboard.example.com");
+  try {
+    const hosted = AtomRegistry.make({
+      initialValues: [
+        [planaPrimaryAtom, PRIMARY],
+        [plana.primaryServerConfigAtom, unmanaged],
+      ],
+    });
+    registries.push(hosted);
+    expect(hosted.get(plana.globalManagedPolicyAtom)).toBeUndefined();
+    expect(hosted.get(plana.globalUiPolicyAtom)?.hidden).toEqual(
+      expect.arrayContaining(["connect", "t3Chat", "mobileClients"]),
+    );
+    expect(hosted.get(plana.globalUiPolicyAtom)?.settingsSections).not.toContain(
+      "/settings/access",
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("web server config subscription options", () => {

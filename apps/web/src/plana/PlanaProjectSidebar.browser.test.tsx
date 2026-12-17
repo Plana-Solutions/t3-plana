@@ -17,6 +17,7 @@ import { render } from "../../test/render";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { DraftId } from "../composerDraftStore";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShells, useServerConfigs } from "../state/entities";
@@ -28,7 +29,7 @@ import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.l
 import {
   appTool,
   changeProject,
-  createProperty,
+  saveProperty,
   caseLinks,
   planaSidebarView,
   type PendingCaseLink,
@@ -65,7 +66,7 @@ vi.mock(import("./projectSidebarState"), async (original) => {
     ...actual,
     appTool: vi.fn(),
     changeProject: vi.fn(),
-    createProperty: vi.fn(),
+    saveProperty: vi.fn(),
     caseLinks: actual.createCaseLinkAtoms({
       threadShellAtom: () => shell,
       linkCase: hoisted.linkCase,
@@ -75,6 +76,8 @@ vi.mock(import("./projectSidebarState"), async (original) => {
 
 const environmentId = EnvironmentId.make("env-spike");
 const hiddenProjectId = ProjectId.make("plana-hidden-t3-project");
+vi.mock("../hooks/useThreadRouteTarget", () => ({ useThreadRouteTarget: vi.fn(() => null) }));
+
 const APP_ID = "zz-property-spike";
 
 const apps: ReadonlyArray<McpAppPagesApp> = [
@@ -313,6 +316,12 @@ describe("PlanaProjectSidebar in Chromium", () => {
     vi.mocked(useNewThreadHandler).mockReturnValue(startThread);
 
     const onNavigate = vi.fn();
+    const threadId = ThreadId.make("chat-loose");
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(environmentId, threadId),
+    });
+    stack.defer(() => vi.mocked(useThreadRouteTarget).mockReset());
 
     await using screen = await render(
       <AppAtomRegistryProvider>
@@ -334,10 +343,23 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect
       .element(screen.getByRole("link", { name: "Ny checklista" }))
       .toHaveAttribute("href", expect.stringContaining("new-checklist"));
-    const create = vi
-      .mocked(createProperty)
-      .mockResolvedValueOnce(false)
-      .mockResolvedValueOnce(true);
+    const section = (name: string) => screen.getByRole("button", { name, exact: true });
+    const propertiesToggle = section("Fastigheter");
+    await propertiesToggle.click();
+    await expect.element(propertiesToggle).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .element(screen.getByText(properties[0]!.title, { exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
+    await section("Checklistor").click();
+    await section("Appar").click();
+    await expect.element(heading("Checklistor")).not.toBeInTheDocument();
+    await expect.element(section("Hantera appar")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(section("Checklistor")).toHaveAttribute("aria-expanded", "false");
+    await section("Checklistor").click();
+    await expect.element(screen.getByRole("link", { name: "Ny checklista" })).toBeVisible();
+    const create = vi.mocked(saveProperty).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     await userEvent.click(screen.getByRole("button", { name: "Ny fastighet" }));
     const newProperty = page.getByRole("dialog");
     const save = newProperty.getByRole("button", { name: "Skapa", exact: true });
@@ -348,7 +370,11 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await userEvent.fill(newProperty.getByRole("textbox"), "  Ängen 2:1  ");
     await userEvent.click(save);
     await expect.element(newProperty).not.toBeInTheDocument();
-    expect(create).toHaveBeenLastCalledWith(appAtomRegistry, environmentId, app, "Ängen 2:1");
+    await expect.element(propertiesToggle).toHaveAttribute("aria-expanded", "false");
+    await propertiesToggle.click();
+    expect(create).toHaveBeenLastCalledWith(appAtomRegistry, environmentId, app, {
+      title: "Ängen 2:1",
+    });
     expect(changeProject).not.toHaveBeenCalled();
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
     await expect.element(screen.getByText(cases[1]!.title)).toBeVisible();
@@ -382,12 +408,15 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(page.getByRole("alertdialog", { name: /om taxering/ })).toBeVisible();
     await userEvent.keyboard("{Escape}");
     const looseChat = screen.getByRole("link", { name: "Snabbfråga om taxering" });
-    const threadId = ThreadId.make("chat-loose");
     await screen.router!.navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId, threadId },
     });
     await expect.element(looseChat).toHaveAttribute("data-active", "true");
+    const propertyLink = screen.getByRole("link", { name: /Gustavshem 6\s?Stockholm/ });
+    await propertyLink.click({ button: "right" });
+    await expect.element(page.getByRole("menuitem", { name: "Lägg till i chatten" })).toBeEnabled();
+    await userEvent.keyboard("{Escape}");
     await screen.router!.navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId: EnvironmentId.make("other"), threadId },
@@ -441,7 +470,8 @@ describe("PlanaProjectSidebar in Chromium", () => {
       expect.objectContaining({ desk: "general", key: "1" }),
       { action: "linkProperties", properties: ["prop-viby-19-3", "prop-viby-19-1"] },
     );
-    await userEvent.click(screen.getByRole("button", { name: /Koppla bort fastighet/ }));
+    await screen.getByRole("button", { name: /Fastighetsåtgärder · Gustavshem/ }).click();
+    await page.getByRole("menuitem", { name: "Koppla bort fastighet" }).click();
     await userEvent.click(dialog.getByRole("button", { name: "Koppla bort fastighet" }));
     expect(changeLinks).toHaveBeenLastCalledWith(
       appAtomRegistry,
@@ -526,9 +556,24 @@ describe("PlanaProjectSidebar in Chromium", () => {
         }),
       ),
     );
+    const property = Atom.make({ ...properties[0]!, archived: false }).pipe(Atom.keepAlive);
+    const propertyList = Atom.family((includeArchived: boolean) =>
+      Atom.map(property, (item) =>
+        AsyncResult.success<unknown>({ items: includeArchived || !item.archived ? [item] : [] }),
+      ),
+    );
+    const save = vi
+      .mocked(saveProperty)
+      .mockClear()
+      .mockImplementation(async (registry, _env, _app, change) => {
+        registry.update(property, (item) => ({ ...item, ...change }));
+        return true;
+      });
     vi.mocked(appTool)
       .mockClear()
       .mockImplementation((env, tool, name, args = {}) => {
+        if (name === `${APP_ID}.properties.list`)
+          return propertyList(args["includeArchived"] === true);
         if (name === `${APP_ID}.cases.list`) return list(String(args["state"]));
         if (name === `${APP_ID}.cases.get`) return detail;
         return fakeAppTool(env, tool, name, args);
@@ -568,6 +613,35 @@ describe("PlanaProjectSidebar in Chromium", () => {
       await userEvent.click(button("Project actions"));
       await userEvent.click(page.getByRole("menuitem", { name, exact: true }));
     };
+    const propertyMenu = (title: string) => button("Property actions · " + title);
+    (propertyMenu(properties[0]!.title).element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const rename = page.getByRole("dialog");
+    await expect.element(rename.getByRole("textbox")).toHaveValue(properties[0]!.title);
+    await expect.element(rename.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    await rename.getByRole("textbox").fill("  New name  ");
+    await rename.getByRole("button", { name: "Save changes" }).click();
+    for (const choice of ["Cancel", "Confirm"]) {
+      await propertyMenu("New name").click();
+      await page.getByRole("menuitem", { name: "Delete property" }).click();
+      const confirmation = page.getByRole("alertdialog");
+      await expect.element(confirmation).toBeVisible();
+      expect(confirmation.element().textContent).toContain("New name");
+      await confirmation.getByRole("button", { name: choice }).click();
+      if (choice === "Cancel") expect(save).toHaveBeenCalledTimes(1);
+    }
+    await expect.element(propertyMenu("New name")).not.toBeInTheDocument();
+    await button("Trash").click();
+    await button("Restore property").click();
+    await expect.element(propertyMenu("New name")).toBeVisible();
+    await button("Trash").click();
+    expect(save.mock.calls.map((call) => call[3])).toEqual([
+      { id: properties[0]!.id, title: "New name" },
+      { id: properties[0]!.id, archived: true },
+      { id: properties[0]!.id, archived: false },
+    ]);
+    vi.mocked(appTool).mockClear();
     const title = screen.getByText(cases[0]!.title, { exact: true });
     expect(button("Closed").elements()).toHaveLength(0);
     await userEvent.click(title);
@@ -640,6 +714,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     ]) {
       await expect.element(screen.getByRole("button", { name })).toBeDisabled();
     }
+    expect(screen.getByRole("button", { name: /Fastighetsåtgärder/ }).elements()).toHaveLength(0);
     const links = screen.getByRole("link").elements();
     expect(links.filter((link) => link.getAttribute("href")?.includes("/pages/"))).toEqual([]);
   });

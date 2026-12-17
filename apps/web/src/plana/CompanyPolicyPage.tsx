@@ -1,3 +1,5 @@
+import { withSettingsSection } from "../components/settings/managedPolicyEdit.logic";
+import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "../components/settings/settingsSearch";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   EnvironmentTheme,
@@ -48,6 +50,7 @@ import { ProjectTrash, usePlanaSidebar } from "./PlanaProjectSidebar";
 import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
 
 const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
+const sectionPaths = settingsNavGroups(true, true).flatMap((group) => group.paths);
 const UNSET = "__unset";
 type OptionItem = { readonly value: string; readonly label: string };
 
@@ -91,12 +94,12 @@ const SURFACE_LABELS = {
     detail: msg("Settled threads stay searchable and can still be opened."),
   },
   connect: {
-    title: msg("T3 Connect"),
-    detail: msg("Connect onboarding and account server management."),
+    title: msg("Connection management"),
+    detail: msg("Connection setup and linked computers."),
   },
   t3Chat: {
-    title: msg("T3 Chat"),
-    detail: msg("The T3 Chat account link tab."),
+    title: msg("Chat account linking"),
+    detail: msg("The tab for linking an external chat account."),
   },
   mobileClients: {
     title: msg("Mobile clients"),
@@ -427,11 +430,11 @@ export function CompanyPolicyPage(): ReactNode {
       <SettingsSection title={gt`Look`}>
         {textRow(
           gt`App name`,
-          gt`Replaces T3 Code in the window title and at the top of the sidebar.`,
+          gt`Shown in the window title and at the top of the sidebar.`,
           ui.appName ?? "",
           (appName) =>
             update((doc) => withUi(doc, { appName: appName.trim() ? appName : undefined })),
-          { placeholder: "T3 Code" },
+          { placeholder: document.organization },
         )}
         {textRow(
           gt`Logo`,
@@ -516,6 +519,25 @@ export function CompanyPolicyPage(): ReactNode {
           );
         })}
       </SettingsSection>
+      <SettingsSection
+        title={gt`Visible settings sections`}
+        description={gt`Choose which sections members can open. You can always see all sections while editing the policy.`}
+      >
+        {sectionPaths.map((path) => {
+          const label = messages(SETTINGS_SECTION_LABELS[path]);
+          const visible = ui.settingsSections?.includes(path) ?? true;
+          return switchRow(
+            path,
+            label,
+            visible,
+            (checked) => update((doc) => withSettingsSection(doc, sectionPaths, path, checked)),
+            {
+              ariaLabel: gt`Show ${{ section: label }}`,
+              disabled: visible && ui.settingsSections?.length === 1,
+            },
+          );
+        })}
+      </SettingsSection>
       <SettingsSection title={gt`Limits`}>
         <SettingsRow
           title={gt`Highest permission mode`}
@@ -544,7 +566,11 @@ export function CompanyPolicyPage(): ReactNode {
         {(
           [
             ["telemetry", gt`Product analytics`, gt`Off stops usage data and relay tracing.`],
-            ["connect", gt`T3 Connect`, gt`Off turns T3 Connect off and unlinks machines.`],
+            [
+              "connect",
+              gt`Remote connections`,
+              gt`Turning this off unlinks computers and disables chat sharing.`,
+            ],
             [
               "webhookTasks",
               gt`Webhook tasks`,

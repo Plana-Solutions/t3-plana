@@ -117,3 +117,17 @@ export function withHiddenSetting(
   const next = hidden ? [...rest, key] : rest;
   return withUi(document, { hiddenSettings: next.length === 0 ? undefined : next });
 }
+
+export function withSettingsSection(
+  document: ManagedPolicyDocument,
+  paths: readonly string[],
+  path: string,
+  visible: boolean,
+): ManagedPolicyDocument {
+  const current = document.ui?.settingsSections ?? paths;
+  if (current.includes(path) === visible) return document;
+  const [first, ...rest] = visible
+    ? [...current, path]
+    : current.filter((section) => section !== path);
+  return first ? withUi(document, { settingsSections: [first, ...rest] }) : document;
+}

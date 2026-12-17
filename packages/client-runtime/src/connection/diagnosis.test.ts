@@ -50,6 +50,22 @@ const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
 
 describe("presentConnectionDiagnosis", () => {
+  it("keeps host details and troubleshooting links out of hidden connection surfaces", () => {
+    const diagnosis = presentConnectionDiagnosis({
+      hostLabel: "Private host",
+      state: backoff(unavailable("origin_unreachable")),
+      via: "relay",
+      hideConnectionDetails: true,
+    });
+    expect(diagnosis).toEqual({
+      headline: "Could not connect to your workspace. Try again.",
+      hops: [],
+      steps: [],
+      facts: [],
+      moreInfoUrl: null,
+    });
+  });
+
   it("tells a working tunnel apart from T3 Code not answering", () => {
     expect(diagnose(backoff(unavailable("origin_unreachable")))?.headline).toBe(
       "Tunnel works, but T3 Code on Mac mini did not answer",

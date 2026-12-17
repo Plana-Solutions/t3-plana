@@ -1,3 +1,4 @@
+import { useAppName } from "../../hooks/useAppName";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -2531,6 +2532,7 @@ export function MaintenanceSettingsPanel() {
 }
 
 export function AboutSettingsPanel() {
+  const appName = useAppName();
   const setting = useSearchableSetting();
   const gt = useGT();
   const messages = useMessages();
@@ -2590,7 +2592,7 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
+              ? gt`How we handle your data, including the pseudonymous product usage data ${{ appName }} collects.`
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
@@ -2605,7 +2607,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by ${{ appName }}.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

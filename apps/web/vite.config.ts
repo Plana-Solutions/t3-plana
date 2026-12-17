@@ -396,9 +396,31 @@ function bundledDevStableNamesPlugin(): Plugin {
 // loads, so a tab opens on the right channel instead of flashing another's.
 // Desktop swaps in its injected branding from an inline script in index.html.
 function bootstrapTitlePlugin(): Plugin {
+  const isPlanaBuild = configuredPlanaPolicyUrl.length > 0;
+  const { appName, logoUrl } = STARTING_ORG_POLICY.ui;
+  const manifest = JSON.stringify({
+    id: "/",
+    name: appName,
+    short_name: appName,
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    icons: [{ src: logoUrl, sizes: "any", type: "image/svg+xml" }],
+  });
   let development = false;
   return {
     name: "t3code:bootstrap-title",
+    configureServer(server) {
+      if (!isPlanaBuild) return;
+      server.middlewares.use("/plana.webmanifest", (_req, res) => {
+        res.setHeader("Content-Type", "application/manifest+json");
+        res.end(manifest);
+      });
+    },
+    generateBundle() {
+      if (isPlanaBuild)
+        this.emitFile({ type: "asset", fileName: "plana.webmanifest", source: manifest });
+    },
     configResolved(config) {
       // The same flag Vite exposes to the app as import.meta.env.DEV.
       development = !config.isProduction;
@@ -408,13 +430,14 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const isPlanaBuild = configuredPlanaPolicyUrl.length > 0;
+
       const baseName = isPlanaBuild ? STARTING_ORG_POLICY.ui.appName : "T3 Code";
       const title = formatAppDisplayName({ baseName, stageLabel });
       let next = html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
       if (isPlanaBuild) {
-        const logoUrl = STARTING_ORG_POLICY.ui.logoUrl;
         next = next
+          .replace('href="/manifest.webmanifest"', 'href="/plana.webmanifest"')
+          .replace('href="/apple-touch-icon.png"', `href="${logoUrl}"`)
           .replace(/<link rel="icon" href="[^"]*"[^>]*\/>/, `<link rel="icon" href="${logoUrl}" />`)
           .replace(/aria-label="T3 Code splash screen"/, `aria-label="${baseName} splash screen"`)
           .replace(

@@ -1,3 +1,4 @@
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import type { ManagedPolicySummary } from "@t3tools/contracts";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
@@ -25,3 +26,9 @@ export const STARTING_LOOK =
         defaultTheme,
         environmentThemes: [PLANA_ENVIRONMENT_THEME],
       };
+
+// A hosted sandbox can connect before its first policy read succeeds. Keep the
+// dashboard controls hidden during that gap without imposing any server limits.
+export function dashboardUi(policy: ManagedPolicySummary | undefined) {
+  return policy === undefined && isPlanaAuthConfigured() ? STARTING_LOOK?.policy.ui : policy?.ui;
+}

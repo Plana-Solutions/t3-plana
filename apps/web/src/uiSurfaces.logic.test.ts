@@ -60,6 +60,16 @@ describe("resolveUiSurfaces", () => {
     expect(ui.settingRowVisible(undefined)).toBe(true);
   });
 
+  it("keeps hidden connection and mobile controls out of visible sections and search", () => {
+    const hidden = resolveUiSurfaces({ hidden: ["connect", "mobileClients"] });
+    const restored = resolveUiSurfaces({ hidden: [] });
+    for (const id of ["t3-connect", "connect-device-approval", "mcp-url", "mobile-app"]) {
+      expect(hidden.settingRowVisible(id)).toBe(false);
+      expect(restored.settingRowVisible(id)).toBe(true);
+    }
+    expect(hidden.settingRowVisible("language")).toBe(true);
+  });
+
   it("hides only the listed surfaces and Settings pages", () => {
     const ui = resolveUiSurfaces({
       hidden: ["modelPicker"],

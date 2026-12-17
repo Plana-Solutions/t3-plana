@@ -1,3 +1,4 @@
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -70,6 +71,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     autoUpdateEnvironments,
   } = input;
   const gt = useGT();
+  const showConnect = usePrimaryUiSurfaces().visible("connect");
   const messages = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
@@ -211,18 +213,25 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
             : "warning",
         group: "environment",
         icon: wakingSandbox ? <SunriseIcon /> : <WifiOffIcon />,
-        title: awaitingApproval
-          ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is waiting to approve this device`
-          : wakingSandbox
+        title: !showConnect
+          ? wakingSandbox
             ? gt`Waking your workspace…`
             : environmentReconnecting
-              ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
-              : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
-        description: awaitingApproval ? (
-          (unavailableConnection.error ?? undefined)
-        ) : wakingSandbox ? undefined : activeEnvironment ? (
-          <ConnectionDiagnosisHeadline environment={activeEnvironment} />
-        ) : undefined,
+              ? gt`Reconnecting…`
+              : gt`Workspace unavailable`
+          : awaitingApproval
+            ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is waiting to approve this device`
+            : wakingSandbox
+              ? gt`Waking your workspace…`
+              : environmentReconnecting
+                ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
+                : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
+        description:
+          showConnect && awaitingApproval ? (
+            (unavailableConnection.error ?? undefined)
+          ) : wakingSandbox ? undefined : activeEnvironment ? (
+            <ConnectionDiagnosisHeadline environment={activeEnvironment} />
+          ) : undefined,
         actions: (
           <>
             {unavailableConnection.phase !== "connecting" ? (
@@ -238,7 +247,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                 {environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
               </Button>
             ) : null}
-            {disconnectAction}
+            {showConnect ? disconnectAction : null}
           </>
         ),
       });

@@ -12723,4 +12723,132 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
   });
+
+  it.effect("enforces a policy-locked model on thread/start, thread/resume, and turn/start", () =>
+    Effect.gen(function* () {
+      const scenario = "locked-model";
+      const nativeThreadId = "native-locked-model";
+      const nativeTurnId = "turn-locked-model";
+      const lockedModel = "gpt-6.3-astra";
+      const savedSelection = {
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        model: "gpt-5.6-sol",
+        options: [{ id: "serviceTier", value: "fast" }],
+      } as const;
+      const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const emit = (frame: unknown) =>
+        Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+      const preamble = withConfigReadBeforeTurnStart(
+        codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" }),
+      );
+      const requests: Array<{ readonly method: string; readonly params: Record<string, unknown> }> =
+        [];
+      const client = yield* CodexClient.make(
+        Stdio.make({
+          args: Effect.succeed([]),
+          stdin: Stream.fromQueue(input),
+          stdout: () =>
+            Sink.forEach((chunk: string | Uint8Array) =>
+              Effect.gen(function* () {
+                const frame = JSON.parse(
+                  typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+                ) as {
+                  readonly id?: number;
+                  readonly method: string;
+                  readonly params?: Record<string, unknown>;
+                };
+                if (frame.id === undefined) return;
+                requests.push({ method: frame.method, params: frame.params ?? {} });
+                const lookupMethod =
+                  frame.method === "thread/resume" ? "thread/start" : frame.method;
+                const response = preamble.find(
+                  (entry) =>
+                    entry.type === "emit_inbound" &&
+                    entry.label === lookupMethod &&
+                    Predicate.isObject(entry.frame) &&
+                    "id" in entry.frame,
+                );
+                if (response?.type === "emit_inbound" && Predicate.isObject(response.frame)) {
+                  yield* emit({ ...response.frame, id: frame.id });
+                }
+              }),
+            ),
+          stderr: () => Sink.drain,
+        }),
+      );
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+        lockedModel,
+        clientFactory: { open: () => Effect.succeed(client) },
+        digest: yield* Digest.Digest,
+        fileSystem: yield* FileSystem.FileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+          Effect.orDie,
+        ),
+      });
+      const threadId = ThreadId.make(`thread-${scenario}`);
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`session-${scenario}`),
+        modelSelection: savedSelection,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      assert.equal(runtime.providerSession.model, lockedModel);
+
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: savedSelection,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* runtime.resumeThread({
+        threadId,
+        providerThread,
+        modelSelection: savedSelection,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* runtime.resumeThread({
+        threadId,
+        providerThread,
+      });
+      yield* runtime.startTurn({
+        ...makeCodexTestTurnInput({
+          threadId,
+          providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`attempt-${scenario}`),
+          text: "work",
+        }),
+        modelSelection: savedSelection,
+      });
+
+      const threadStart = requests.find((req) => req.method === "thread/start");
+      const resumes = requests.filter((req) => req.method === "thread/resume");
+      const turnStart = requests.find((req) => req.method === "turn/start");
+      assert.equal(threadStart?.params.model, lockedModel);
+      assert.deepEqual(
+        resumes.map((req) => req.params.model),
+        [lockedModel, lockedModel],
+      );
+      assert.equal(turnStart?.params.model, lockedModel);
+      assert.equal(
+        (turnStart?.params.collaborationMode as { settings?: { model?: string } } | undefined)
+          ?.settings?.model,
+        lockedModel,
+      );
+      assert.isUndefined(turnStart?.params.serviceTier);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 });

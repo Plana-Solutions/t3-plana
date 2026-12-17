@@ -38,7 +38,7 @@ import {
   probeCodexUsageLimits,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
-import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import { resolveCodexLaunchArgs, resolveLockedCodexModel } from "../codexLaunchArgs.ts";
 import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
@@ -204,6 +204,7 @@ export const CodexDriver: ProviderDriver<
     const processEnv = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
+    const lockedModel = resolveLockedCodexModel(environment);
     const environmentHome = processEnv.CODEX_HOME;
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()
@@ -296,7 +297,7 @@ export const CodexDriver: ProviderDriver<
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv),
+          checkCodexProviderStatus(effectiveConfig, undefined, processEnv, undefined, lockedModel),
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
           { concurrent: true },
@@ -322,7 +323,7 @@ export const CodexDriver: ProviderDriver<
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         Effect.zipWith(
-          makePendingCodexProvider(settings.provider),
+          makePendingCodexProvider(settings.provider, lockedModel),
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
         ),
@@ -372,6 +373,8 @@ export const CodexDriver: ProviderDriver<
       effectiveConfig,
       processEnv,
       snapshot.getSnapshot,
+      undefined,
+      lockedModel,
     );
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

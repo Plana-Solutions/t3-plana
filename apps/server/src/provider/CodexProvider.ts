@@ -357,6 +357,20 @@ function parseCodexModelListResponse(
   }));
 }
 
+export function applyLockedCodexModel(
+  models: ReadonlyArray<ServerProviderModel>,
+  lockedModel: string | undefined,
+): ReadonlyArray<ServerProviderModel> {
+  if (!lockedModel) return models;
+  const matched = models.find((model) => model.slug === lockedModel);
+  if (matched) {
+    return [matched.isDefault ? matched : { ...matched, isDefault: true }];
+  }
+  return [
+    { slug: lockedModel, name: lockedModel, isCustom: true, isDefault: true, capabilities: null },
+  ];
+}
+
 export function applyPreferredCodexDefaultModel(
   models: ReadonlyArray<ServerProviderModel>,
 ): ReadonlyArray<ServerProviderModel> {
@@ -1078,9 +1092,10 @@ const emptyCodexModelsFromSettings = (codexSettings: CodexSettings): ServerProvi
 
 const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvider")(function* (
   codexSettings: CodexSettings,
+  lockedModel?: string,
 ): Effect.fn.Return<ServerProviderDraft> {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
-  const models = emptyCodexModelsFromSettings(codexSettings);
+  const models = applyLockedCodexModel(emptyCodexModelsFromSettings(codexSettings), lockedModel);
 
   if (!codexSettings.enabled) {
     return buildServerProvider({
@@ -1174,6 +1189,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
   managedAuth?: ServerProvider["auth"],
+  lockedModel?: string,
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
@@ -1181,7 +1197,10 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
 > {
   const resolvedEnvironment = providerProbeEnvironment(environment ?? process.env);
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const emptyModels = emptyCodexModelsFromSettings(codexSettings);
+  const emptyModels = applyLockedCodexModel(
+    emptyCodexModelsFromSettings(codexSettings),
+    lockedModel,
+  );
 
   if (!codexSettings.enabled) {
     return buildServerProvider({
@@ -1305,6 +1324,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       applyPreferredCodexDefaultModel,
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
+      (models) => applyLockedCodexModel(models, lockedModel),
     ),
     skills: snapshot.skills,
     slashCommands: [

@@ -101,6 +101,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     import("@t3tools/contracts").ProviderSetupError,
     Scope.Scope
   >,
+  lockedModel?: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -300,13 +301,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         )?.slug ??
         listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
       const model =
+        lockedModel ??
         matchedModel ??
         listed.find((candidate) => candidate.isDefault)?.slug ??
         listed.find((candidate) => !candidate.isLegacy)?.slug ??
         listed[0]?.slug ??
         requestedModel;
       // The selection's options were chosen for the requested model and may not fit a fallback.
-      const fellBack = matchedModel === undefined && model !== requestedModel;
+      const fellBack =
+        (lockedModel !== undefined && lockedModel !== requestedModel) ||
+        (matchedModel === undefined && model !== requestedModel);
       const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
       const reasoningEffort =
         (fellBack

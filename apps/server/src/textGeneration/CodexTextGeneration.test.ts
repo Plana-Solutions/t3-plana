@@ -212,6 +212,7 @@ function withFakeCodexEnv<A, E, R>(
     customModels?: ReadonlyArray<string>;
     managedRuntime?: boolean;
     cliVersion?: string | null;
+    lockedModel?: string;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
@@ -244,6 +245,7 @@ function withFakeCodexEnv<A, E, R>(
             revision: "test",
           })
         : undefined,
+      input.lockedModel,
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
@@ -383,6 +385,36 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             })
             .pipe(Effect.flip);
           expect(error.detail).toContain("could not list its MCP servers");
+        }),
+    ),
+  );
+
+  it.effect("enforces a policy-locked model over the requested model and drops stale options", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Locked model title" }),
+        models: ["gpt-6-luna", "gpt-6.3-astra"],
+        defaultModel: "gpt-6-luna",
+        lockedModel: "gpt-6.3-astra",
+        requireArg: "--model gpt-6.3-astra",
+        requireReasoningEffort: "low",
+        forbidArg: "service_tier",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Describe this change",
+            modelSelection: {
+              ...DEFAULT_TEST_MODEL_SELECTION,
+              model: "gpt-6-luna",
+              options: [
+                { id: "reasoningEffort", value: "high" },
+                { id: "serviceTier", value: "fast" },
+              ],
+            },
+          });
+          expect(result.title).toBe("Locked model title");
         }),
     ),
   );

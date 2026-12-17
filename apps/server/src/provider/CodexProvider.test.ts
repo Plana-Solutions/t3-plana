@@ -12,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
+  applyLockedCodexModel,
   applyPreferredCodexDefaultModel,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
@@ -281,6 +282,37 @@ it("marks the most preferred available model as default", () => {
       { slug: "gpt-5.4", isDefault: undefined },
     ],
   );
+});
+
+it("narrows advertised models to the policy-locked Codex model", () => {
+  const catalog = [
+    {
+      slug: "gpt-6-astra",
+      name: "GPT-6 Astra",
+      isCustom: false,
+      isDefault: true,
+      capabilities: null,
+    },
+    { slug: "gpt-6.3-astra", name: "GPT-6.3 Astra", isCustom: false, capabilities: null },
+  ];
+  assert.deepStrictEqual(applyLockedCodexModel(catalog, "gpt-6.3-astra"), [
+    {
+      slug: "gpt-6.3-astra",
+      name: "GPT-6.3 Astra",
+      isCustom: false,
+      isDefault: true,
+      capabilities: null,
+    },
+  ]);
+  assert.deepStrictEqual(applyLockedCodexModel(catalog, "custom-azure-deployment"), [
+    {
+      slug: "custom-azure-deployment",
+      name: "custom-azure-deployment",
+      isCustom: true,
+      isDefault: true,
+      capabilities: null,
+    },
+  ]);
 });
 
 it("reports native quota only for an OpenAI login on a native route", () => {

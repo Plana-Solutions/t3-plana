@@ -13572,5 +13572,6 @@
   "b00468fb9cdc79db": "Väntar på att enheten ska godkännas.",
   "a1da50e4eb167dd0": "Kontrollera datum och tid på enheten och försök igen.",
   "a6e73ac144820406": "Din arbetsyta är inte tillgänglig. Kontakta din administratör.",
-  "99fc25130f093019": "Det gick inte att ansluta till arbetsytan. Försök igen."
+  "99fc25130f093019": "Det gick inte att ansluta till arbetsytan. Försök igen.",
+  "e771e345e8a77ed5": ["Väntar på att enheten ska godkännas. Verifieringskod: ", ["code"]]
 }

@@ -33,10 +33,6 @@ export function firstManagedDenial(
   return undefined;
 }
 
-export const PLANA_DATA_USE = msg(
-  "Depending on your organization’s settings, usage data, prompts and agent responses may be recorded. Ask your administrator about privacy.",
-);
-
 /** What usage-data notices say when the policy turns product analytics off. */
 export function managedTelemetryOffMessage(
   policy: ManagedPolicySummary | undefined,

@@ -13714,5 +13714,9 @@
   "b00468fb9cdc79db": "Esperando la aprobación del dispositivo.",
   "a1da50e4eb167dd0": "Comprueba la fecha y la hora del dispositivo e inténtalo de nuevo.",
   "a6e73ac144820406": "Tu espacio de trabajo no está disponible. Contacta con el administrador.",
-  "99fc25130f093019": "No se pudo conectar al espacio de trabajo. Inténtalo de nuevo."
+  "99fc25130f093019": "No se pudo conectar al espacio de trabajo. Inténtalo de nuevo.",
+  "e771e345e8a77ed5": [
+    "Esperando la aprobación del dispositivo. Código de verificación: ",
+    ["code"]
+  ]
 }

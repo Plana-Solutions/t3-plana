@@ -7,7 +7,7 @@ import { useChatViewMode } from "../../plana/inspection";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
-import { STARTING_LOOK } from "../../plana/startingLook";
+import { STARTING_LOOK, planaDataUse } from "../../plana/startingLook";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -79,11 +79,7 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
-import {
-  PLANA_DATA_USE,
-  managedTelemetryOffMessage,
-  usePrimaryManagedPolicy,
-} from "../../state/managedPolicy";
+import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -2541,23 +2537,21 @@ export function AboutSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const messages = useMessages();
-  const primaryPolicy = usePrimaryManagedPolicy();
+  const policy = useAtomValue(globalManagedPolicyAtom);
   // The Welcome page sets up this computer, so it needs one.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
+  const telemetryOff = managedTelemetryOffMessage(policy, messages);
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={gt`App`}>
-        {primaryPolicy ? (
+        {policy ? (
           <SettingsRow
             title={gt`Organization`}
-            description={gt`This environment is managed by ${{ organization: primaryPolicy.organization }}. Some settings and features follow its policy.`}
+            description={gt`This environment is managed by ${{ organization: policy.organization }}. Some settings and features follow its policy.`}
             control={
-              primaryPolicy.supportUrl ? (
+              policy.supportUrl ? (
                 <Button
-                  render={
-                    <a href={primaryPolicy.supportUrl} target="_blank" rel="noreferrer noopener" />
-                  }
+                  render={<a href={policy.supportUrl} target="_blank" rel="noreferrer noopener" />}
                   size="sm"
                   variant="outline"
                 >
@@ -2596,7 +2590,7 @@ export function AboutSettingsPanel() {
         {STARTING_LOOK ? (
           <SettingsRow
             {...setting("privacy-policy")}
-            description={telemetryOff ?? messages(PLANA_DATA_USE)}
+            description={planaDataUse(messages, telemetryOff)}
           />
         ) : (
           <SettingsRow

@@ -806,7 +806,6 @@ function DeletedProperties({
   readonly properties: ReturnType<typeof usePropertyList>;
 }) {
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  if (properties.loading) return <LoadingRows />;
   if (properties.unavailable)
     return (
       <EmptyRow>

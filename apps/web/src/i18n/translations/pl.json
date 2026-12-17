@@ -25026,5 +25026,6 @@
   "48f888378b34b447": "W przypadku serwerów takich jak Google, które nie pozwalają na automatyczną rejestrację, użyj samodzielnie zarejestrowanego klienta.",
   "5e138dff6f6f63ba": "Zarejestruj klienta automatycznie, jeśli serwer OAuth na to pozwala.",
   "628bcdc42a428476": "Serwer o tej nazwie już istnieje.",
-  "6932c6ae82d6e73f": "W zależności od ustawień organizacji dane o użytkowaniu, polecenia i odpowiedzi agenta mogą być zapisywane. Pytania dotyczące prywatności kieruj do administratora."
+  "6932c6ae82d6e73f": "W zależności od ustawień organizacji dane o użytkowaniu, polecenia i odpowiedzi agenta mogą być zapisywane. Pytania dotyczące prywatności kieruj do administratora.",
+  "e771e345e8a77ed5": ["Oczekiwanie na zatwierdzenie urządzenia. Kod weryfikacyjny: ", ["code"]]
 }

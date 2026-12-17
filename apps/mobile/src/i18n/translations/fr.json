@@ -13759,5 +13759,9 @@
   "b00468fb9cdc79db": "Approbation de l’appareil en attente.",
   "a1da50e4eb167dd0": "Vérifiez la date et l’heure de cet appareil, puis réessayez.",
   "a6e73ac144820406": "Votre espace de travail est indisponible. Contactez votre administrateur.",
-  "99fc25130f093019": "Connexion impossible à votre espace de travail. Réessayez."
+  "99fc25130f093019": "Connexion impossible à votre espace de travail. Réessayez.",
+  "e771e345e8a77ed5": [
+    "En attente de l’approbation de l’appareil. Code de vérification : ",
+    ["code"]
+  ]
 }

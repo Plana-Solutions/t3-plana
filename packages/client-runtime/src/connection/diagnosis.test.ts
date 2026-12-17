@@ -84,7 +84,7 @@ describe("presentConnectionDiagnosis", () => {
       via: "relay",
       hideConnectionDetails: true,
     });
-    expect(diagnosis?.headline).toBe("Waiting for device approval. 123456");
+    expect(diagnosis?.headline).toBe("Waiting for device approval. Verification code: 123456");
   });
 
   it("tells a working tunnel apart from T3 Code not answering", () => {

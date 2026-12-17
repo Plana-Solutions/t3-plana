@@ -13752,5 +13752,6 @@
   "b00468fb9cdc79db": "Gerätefreigabe ausstehend.",
   "a1da50e4eb167dd0": "Prüfe Datum und Uhrzeit auf diesem Gerät und versuche es erneut.",
   "a6e73ac144820406": "Dein Arbeitsbereich ist nicht verfügbar. Kontaktiere den Administrator.",
-  "99fc25130f093019": "Verbindung zum Arbeitsbereich fehlgeschlagen. Versuche es erneut."
+  "99fc25130f093019": "Verbindung zum Arbeitsbereich fehlgeschlagen. Versuche es erneut.",
+  "e771e345e8a77ed5": ["Warten auf Gerätefreigabe. Bestätigungscode: ", ["code"]]
 }

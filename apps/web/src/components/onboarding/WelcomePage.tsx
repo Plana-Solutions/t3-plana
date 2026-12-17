@@ -52,7 +52,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
-import { STARTING_LOOK } from "../../plana/startingLook";
+import { STARTING_LOOK, planaDataUse } from "../../plana/startingLook";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { completeOnboarding } from "../../onboarding/firstRun";
@@ -91,7 +91,6 @@ import { readProjects, useProjects, waitForProject } from "../../state/entities"
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import {
   managedInstanceLocks,
-  PLANA_DATA_USE,
   managedTelemetryOffMessage,
   useManagedPolicy,
 } from "../../state/managedPolicy";
@@ -427,7 +426,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
       {STARTING_LOOK ? (
-        (telemetryOff ?? messages(PLANA_DATA_USE))
+        planaDataUse(messages, telemetryOff)
       ) : telemetryOff === undefined ? (
         <T>
           T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the{" "}

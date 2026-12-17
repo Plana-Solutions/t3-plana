@@ -369,8 +369,9 @@ function workspaceHeadline(
     case "approval_pending": {
       const code =
         failure?._tag === "ConnectionTransientError" ? failure.verificationCode : undefined;
-      const message = resolve(msg("Waiting for device approval."));
-      return code ? `${message} ${code}` : message;
+      return code
+        ? resolve(msg`Waiting for device approval. Verification code: ${{ code }}`)
+        : resolve(msg("Waiting for device approval."));
     }
     case "clock_skew":
       return resolve(msg("Check the date and time on this device and try again."));

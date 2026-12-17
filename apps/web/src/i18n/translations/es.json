@@ -23389,5 +23389,9 @@
   "48f888378b34b447": "En servidores como el de Google, que no permiten el registro automático, usa un cliente que hayas registrado.",
   "5e138dff6f6f63ba": "Registrar un cliente automáticamente si el servidor OAuth lo permite.",
   "628bcdc42a428476": "Ya existe un servidor con este nombre.",
-  "6932c6ae82d6e73f": "Según la configuración de tu organización, se pueden registrar datos de uso, instrucciones y respuestas del agente. Consulta al administrador si tienes dudas sobre privacidad."
+  "6932c6ae82d6e73f": "Según la configuración de tu organización, se pueden registrar datos de uso, instrucciones y respuestas del agente. Consulta al administrador si tienes dudas sobre privacidad.",
+  "e771e345e8a77ed5": [
+    "Esperando la aprobación del dispositivo. Código de verificación: ",
+    ["code"]
+  ]
 }

@@ -48,6 +48,10 @@ import {
   type ManagedSettingRef,
 } from "./companyPolicy.logic";
 import { ProjectTrash, usePlanaSidebar } from "./PlanaProjectSidebar";
+import { useAtomValue } from "@effect/atom-react";
+import { globalManagedPolicyAtom } from "../state/server";
+import { managedTelemetryOffMessage } from "../state/managedPolicy";
+import { planaDataUse } from "./startingLook";
 import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
 
 const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
@@ -258,6 +262,7 @@ function ProviderPinRow({
 export function CompanyPolicyPage(): ReactNode {
   const { session, update } = useCompanyPolicy();
   const target = usePlanaSidebar();
+  const policy = useAtomValue(globalManagedPolicyAtom);
   const gt = useGT();
   const messages = useMessages();
   const environmentThemes = useEnvironmentThemeDefinitions();
@@ -266,6 +271,9 @@ export function CompanyPolicyPage(): ReactNode {
   if (session === null) {
     return (
       <SettingsPageContainer>
+        <p className="text-sm text-muted-foreground">
+          {planaDataUse(messages, managedTelemetryOffMessage(policy, messages))}
+        </p>
         <PlanaOrganizationMembers />
         {target?.app && <ProjectTrash target={target} />}
         <p className="text-sm text-muted-foreground">
@@ -665,6 +673,9 @@ export function CompanyPolicyPage(): ReactNode {
           ))
         )}
       </SettingsSection>
+      <p className="text-sm text-muted-foreground">
+        {planaDataUse(messages, managedTelemetryOffMessage(policy, messages))}
+      </p>
       <PlanaOrganizationMembers />
       {target?.app && <ProjectTrash target={target} />}
     </SettingsPageContainer>

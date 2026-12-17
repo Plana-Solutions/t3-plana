@@ -1,9 +1,20 @@
+import { msg } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import type { ManagedPolicySummary } from "@t3tools/contracts";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 
 import { resolvePolicyApiUrl } from "./policyApiUrl";
+
+const PLANA_DATA_USE = msg(
+  "Depending on your organization’s settings, usage data, prompts and agent responses may be recorded. Ask your administrator about privacy.",
+);
+
+export function planaDataUse(messages: MessageResolver, telemetryOff: string | undefined) {
+  const notice = messages(PLANA_DATA_USE);
+  return telemetryOff ? `${telemetryOff} ${notice}` : notice;
+}
 
 const { organization, settings, clientSettings, ui } = STARTING_ORG_POLICY;
 const defaultTheme = settings.defaultTheme.value;

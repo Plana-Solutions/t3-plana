@@ -14769,5 +14769,6 @@
   "b00468fb9cdc79db": "Oczekiwanie na zatwierdzenie urządzenia.",
   "a1da50e4eb167dd0": "Sprawdź datę i godzinę urządzenia i spróbuj ponownie.",
   "a6e73ac144820406": "Obszar roboczy jest niedostępny. Skontaktuj się z administratorem.",
-  "99fc25130f093019": "Nie udało się połączyć z obszarem roboczym. Spróbuj ponownie."
+  "99fc25130f093019": "Nie udało się połączyć z obszarem roboczym. Spróbuj ponownie.",
+  "e771e345e8a77ed5": ["Oczekiwanie na zatwierdzenie urządzenia. Kod weryfikacyjny: ", ["code"]]
 }

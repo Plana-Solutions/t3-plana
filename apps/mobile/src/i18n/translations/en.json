@@ -13499,5 +13499,6 @@
   "b00468fb9cdc79db": "Waiting for device approval.",
   "a1da50e4eb167dd0": "Check the date and time on this device and try again.",
   "a6e73ac144820406": "Your workspace is unavailable. Contact your administrator.",
-  "99fc25130f093019": "Could not connect to your workspace. Try again."
+  "99fc25130f093019": "Could not connect to your workspace. Try again.",
+  "e771e345e8a77ed5": ["Waiting for device approval. Verification code: ", ["code"]]
 }

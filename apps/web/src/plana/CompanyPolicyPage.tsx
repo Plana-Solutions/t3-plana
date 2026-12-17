@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "../branding";
 import { withSettingsSection } from "../components/settings/managedPolicyEdit.logic";
 import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "../components/settings/settingsSearch";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
@@ -434,7 +435,7 @@ export function CompanyPolicyPage(): ReactNode {
           ui.appName ?? "",
           (appName) =>
             update((doc) => withUi(doc, { appName: appName.trim() ? appName : undefined })),
-          { placeholder: document.organization },
+          { placeholder: APP_BASE_NAME },
         )}
         {textRow(
           gt`Logo`,
@@ -533,7 +534,8 @@ export function CompanyPolicyPage(): ReactNode {
             (checked) => update((doc) => withSettingsSection(doc, sectionPaths, path, checked)),
             {
               ariaLabel: gt`Show ${{ section: label }}`,
-              disabled: visible && ui.settingsSections?.length === 1,
+              disabled:
+                visible && (path === "/settings/organization" || ui.settingsSections?.length === 1),
             },
           );
         })}

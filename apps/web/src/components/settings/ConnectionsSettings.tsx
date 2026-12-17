@@ -1,3 +1,4 @@
+import { useManagedPolicyEditor } from "./managedPolicyEdit";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
@@ -398,6 +399,7 @@ function ConnectionsSettingsContent({
     setAddPrefill(target);
   };
   // The map is the page's main view where there is room; the list is its equivalent everywhere.
+  const editingPolicy = useManagedPolicyEditor() !== null;
   const showConnect = usePrimaryUiSurfaces().visible("connect");
   const roomForMap = useMediaQuery("md") && showConnect;
   const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
@@ -790,7 +792,7 @@ function ConnectionsSettingsContent({
   const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
     useState<EnvironmentPresentation | null>(null);
   const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
-    if (environment.relayManaged && hasCloudPublicConfig()) {
+    if (showConnect && environment.relayManaged && hasCloudPublicConfig()) {
       setPendingT3ConnectRemoval(environment);
       return;
     }
@@ -1435,7 +1437,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
-            {showConnect && (canReadRelay || canManageRelay) ? (
+            {(showConnect || editingPolicy) && (canReadRelay || canManageRelay) ? (
               <CloudLinkRow
                 environmentId={accessEnvironmentId}
                 canReadRelay={canReadRelay}
@@ -1538,7 +1540,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               </ScrollArea>
             </FoldedSettingsSection>
           ) : null}
-          {canReadAccess &&
+          {showConnect &&
+          canReadAccess &&
           connectDevices !== null &&
           (connectDeviceRequests.length > 0 || connectDevices.length > 0) ? (
             <ConnectDeviceApprovalSettings
@@ -1963,7 +1966,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           </>
         )}
       </SettingsSection>
-      {hasCloudPublicConfig() ? (
+      {showConnect && hasCloudPublicConfig() ? (
         <RemoveT3ConnectEnvironmentDialog
           environmentLabel={pendingT3ConnectRemoval?.label ?? null}
           environmentId={pendingT3ConnectRemoval?.environmentId ?? null}

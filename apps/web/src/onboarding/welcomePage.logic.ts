@@ -11,6 +11,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 
+import { dashboardUi } from "../plana/startingLook";
 import { getOnboardingProviderState } from "./providerReadiness.logic";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
@@ -140,12 +141,13 @@ export function welcomeOffersPhone(input: {
   readonly canShare: boolean;
   readonly policy: ManagedPolicySummary | undefined;
 }) {
+  const ui = dashboardUi(input.policy);
   return (
     input.isPrimary &&
     input.cloud &&
     input.canShare &&
-    isUiSurfaceVisible(input.policy?.ui, "mobileClients") &&
-    isUiSurfaceVisible(input.policy?.ui, "connect") &&
+    isUiSurfaceVisible(ui, "mobileClients") &&
+    isUiSurfaceVisible(ui, "connect") &&
     managedCapabilityDenial(input.policy, "remoteClients") === undefined &&
     managedCapabilityDenial(input.policy, "connect") === undefined
   );

@@ -129,5 +129,12 @@ export function withSettingsSection(
   const [first, ...rest] = visible
     ? [...current, path]
     : current.filter((section) => section !== path);
-  return first ? withUi(document, { settingsSections: [first, ...rest] }) : document;
+  if (!first) return document;
+  const next = [first, ...rest] as const;
+  return withUi(document, {
+    settingsSections:
+      paths.length === next.length && paths.every((candidate) => next.includes(candidate))
+        ? undefined
+        : next,
+  });
 }

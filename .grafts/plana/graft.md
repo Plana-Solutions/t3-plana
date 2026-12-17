@@ -493,7 +493,8 @@ Some fork lists match upstream ids as plain strings: `COMMAND_PALETTE_SURFACES` 
 `apps/web/src/components/CommandPalette.logic.ts` and `KEYBINDING_SURFACE_PREFIXES` in
 `apps/web/src/uiSurfaces.logic.ts`. Upstream's ids are untyped strings, so a rename upstream
 doesn't fail typecheck, and the row or shortcut shows again while its surface is hidden. After a
-sync, check that those ids still exist.
+sync, check that those ids still exist, including the settings rows `mobile-app`, `t3-connect`,
+`connect-device-approval` and `mcp-url` in `resolveUiSurfaces`.
 
 Expect misses in shared lists that both sides append to. The translation catalogs are the
 usual case, because both sides add keys in the same place. Resolve them by keeping both sides'

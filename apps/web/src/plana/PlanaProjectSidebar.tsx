@@ -72,6 +72,7 @@ import { SidebarSection } from "../components/sidebar/SidebarSection";
 import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
@@ -275,7 +276,7 @@ function RowMenu({
 }) {
   return (
     <div className="shrink-0 pointer-fine:opacity-0 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 has-[[data-popup-open]]:opacity-100">
-      <Menu {...menu}>
+      <Menu {...menu} open={!disabled && menu.open}>
         <MenuTrigger
           render={<Button size="icon-xs" variant="ghost" />}
           aria-label={label}
@@ -646,15 +647,32 @@ function useOpenProject(
   };
 }
 
+function usePropertyList(target: PlanaSidebarTarget, includeArchived = false) {
+  const list = useAppItems(
+    target,
+    `${target.app.id}.properties.list`,
+    includeArchived ? { includeArchived: true } : {},
+    decodeProperties,
+  );
+  // Older property apps expose the archive state on records instead of a list flag.
+  const supportsUpdates =
+    list.page && typeof list.page === "object" && "supportsPropertyUpdates" in list.page
+      ? list.page.supportsPropertyUpdates === true
+      : list.items.some((item) => typeof item.archived === "boolean");
+  return { ...list, supportsUpdates };
+}
+
 export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }) {
   const { app } = target;
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const [expanded, setExpanded] = useState(false);
+  const properties = usePropertyList(target, true);
   const supportsProjects =
     cases.page &&
     typeof cases.page === "object" &&
     "supportsProjectDeletion" in cases.page &&
     cases.page.supportsProjectDeletion === true;
+  if (!supportsProjects && !properties.supportsUpdates) return null;
   return (
     <section className="rounded-lg border border-border bg-card p-4">
       <h2>
@@ -670,8 +688,17 @@ export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }
       </h2>
       {expanded && (
         <>
-          {supportsProjects ? <DeletedProjects target={target} /> : null}
-          <DeletedProperties target={target} />
+          {supportsProjects ? (
+            <>
+              <h3 className="mt-3 text-sm font-medium">
+                <T>Projects</T>
+              </h3>
+              <DeletedProjects target={target} />
+            </>
+          ) : null}
+          {(properties.supportsUpdates || properties.unavailable) && (
+            <DeletedProperties target={target} properties={properties} />
+          )}
         </>
       )}
     </section>
@@ -722,15 +749,14 @@ function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
   );
 }
 
-function DeletedProperties({ target }: { readonly target: PlanaSidebarTarget }) {
-  const { environmentId, app } = target;
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const properties = useAppItems(
-    target,
-    `${app.id}.properties.list`,
-    { includeArchived: true },
-    decodeProperties,
-  );
+function DeletedProperties({
+  target,
+  properties,
+}: {
+  readonly target: PlanaSidebarTarget;
+  readonly properties: ReturnType<typeof usePropertyList>;
+}) {
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   if (properties.loading) return <LoadingRows />;
   if (properties.unavailable)
     return (
@@ -744,14 +770,21 @@ function DeletedProperties({ target }: { readonly target: PlanaSidebarTarget }) 
       <h3 className="mt-3 text-sm font-medium">
         <T>Properties</T>
       </h3>
-      <ul className="divide-y divide-border">
-        {deleted.map((property) => (
-          <li key={property.id} className="flex items-center justify-between gap-2 py-1">
-            <span className="min-w-0 truncate text-sm">{property.title}</span>
-            {canOperate && <RestoreProperty target={target} property={property} />}
-          </li>
-        ))}
-      </ul>
+      {deleted.length > 0 && (
+        <ul className="divide-y divide-border">
+          {deleted.map((property) => (
+            <li key={property.id} className="flex items-center justify-between gap-2 py-1">
+              <span className="min-w-0 truncate text-sm">{property.title}</span>
+              {canOperate && <RestoreProperty target={target} property={property} />}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!deleted.length && properties.more && (
+        <EmptyRow>
+          <T>Load more to look for deleted properties.</T>
+        </EmptyRow>
+      )}
       {!deleted.length && !properties.more && (
         <EmptyRow>
           <T>No deleted properties.</T>
@@ -834,6 +867,7 @@ function propertyReference(
 }
 
 function PropertyRow({
+  supportsUpdates,
   target,
   property,
   project,
@@ -841,6 +875,7 @@ function PropertyRow({
 }: {
   target: PlanaSidebarTarget;
   project?: ProjectCase | undefined;
+  supportsUpdates: boolean;
   property: PropertySelection & { readonly subtitle?: string | null | undefined };
   onNavigate: () => void;
 }) {
@@ -868,7 +903,10 @@ function PropertyRow({
   const [dialog, setDialog] = useState<"rename" | "unlink" | null>(null);
   const { saving, toggleArchive } = usePropertyArchive(target, property, false);
   const editable = canOperate && !project?.deletedAt;
-  const showMenu = editable || (canOperate && draft !== null);
+  const canRestore = usePrimaryUiSurfaces().settingsSectionVisible("/settings/organization");
+  const showMenu =
+    (editable && (supportsUpdates || project?.supportsPropertyLinks)) ||
+    (canOperate && draft !== null);
   return (
     <>
       <PageRow
@@ -899,23 +937,29 @@ function PropertyRow({
               )}
               {editable && (
                 <>
-                  <MenuItem onClick={() => setDialog("rename")}>
-                    <T>Rename</T>
-                  </MenuItem>
+                  {supportsUpdates && (
+                    <MenuItem onClick={() => setDialog("rename")}>
+                      <T>Rename</T>
+                    </MenuItem>
+                  )}
                   {project?.supportsPropertyLinks && (
                     <MenuItem onClick={() => setDialog("unlink")}>{gt`Unlink property`}</MenuItem>
                   )}
-                  <MenuSeparator />
-                  <MenuItem variant="destructive" onClick={() => void toggleArchive()}>
-                    <T>Delete property</T>
-                  </MenuItem>
+                  {supportsUpdates && canRestore && (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem variant="destructive" onClick={() => void toggleArchive()}>
+                        <T>Delete property</T>
+                      </MenuItem>
+                    </>
+                  )}
                 </>
               )}
             </RowMenu>
           )
         }
       />
-      {editable && dialog === "rename" && (
+      {editable && supportsUpdates && dialog === "rename" && (
         <ItemDialog
           kind="property"
           property={property}
@@ -1158,7 +1202,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const [creating, setCreating] = useState<"project" | "property" | null>(null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
-  const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
+  const properties = usePropertyList(target);
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
   const showCaseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
   const prefetchProject = (project: ProjectCase) => {
@@ -1244,6 +1288,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
         <SidebarMenu>
           {properties.items.map((property) => (
             <PropertyRow
+              supportsUpdates={properties.supportsUpdates}
               key={property.id}
               target={target}
               property={property}
@@ -1299,6 +1344,7 @@ function ProjectActions({
   const gt = useGT();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
+  const canRestore = usePrimaryUiSurfaces().settingsSectionVisible("/settings/organization");
   const update = async (change: ProjectLifecycleChange) => {
     if (saving) return;
     const location = router.state.location;
@@ -1336,7 +1382,8 @@ function ProjectActions({
   }
   const open = project.state.category === "open";
   const next = nextProjectState(project);
-  if (!next && !project.supportsProjectDeletion) return null;
+  const canDelete = project.supportsProjectDeletion && canRestore;
+  if (!next && !canDelete) return null;
   return (
     <RowMenu menu={menu} label={gt`Project actions`} disabled={saving}>
       {next && (
@@ -1344,7 +1391,7 @@ function ProjectActions({
           {open ? <T>Close project</T> : <T>Reopen project</T>}
         </MenuItem>
       )}
-      {project.supportsProjectDeletion && (
+      {canDelete && (
         <>
           {next && <MenuSeparator />}
           <MenuItem variant="destructive" onClick={() => void update({ action: "delete" })}>
@@ -1401,6 +1448,7 @@ function ProjectView(props: {
             hidingAnywhere,
           ),
         });
+  const { supportsUpdates } = usePropertyList(target);
   const properties = project?.properties ?? [];
   const linkProperty =
     project?.supportsPropertyLinks && !project.deletedAt && canOperate ? (
@@ -1575,6 +1623,7 @@ function ProjectView(props: {
         <SidebarMenu>
           {properties.map((property) => (
             <PropertyRow
+              supportsUpdates={supportsUpdates}
               key={property.id}
               target={target}
               property={property}

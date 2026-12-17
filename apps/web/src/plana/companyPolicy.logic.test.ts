@@ -29,7 +29,7 @@ describe("editing the company policy from Settings rows", () => {
     expect(hidden.ui?.settingsSections).toEqual(["/settings/general"]);
     expect(withSettingsSection(hidden, paths, "/settings/general", false)).toBe(hidden);
     const restored = withSettingsSection(hidden, paths, "/settings/chat", true);
-    expect(restored.ui?.settingsSections).toEqual(paths);
+    expect(restored.ui?.settingsSections).toBeUndefined();
     const newer = withUi(start, { settingsSections: ["/settings/future", "/settings/chat"] });
     expect(withSettingsSection(newer, paths, "/settings/chat", false).ui?.settingsSections).toEqual(
       ["/settings/future"],

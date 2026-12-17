@@ -12572,11 +12572,11 @@
   "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "2f265aafcdfec00f": "Could not register your workspace.",
   "6beaa38a87b0ae29": "Workspace took too long to start.",
-  "32ddfdf92e06e6f8": "You are offline. Check your connection.",
-  "2267cff49e58c0e8": "Signing you in…",
-  "b19093971fff8d5e": "Preparing your workspace…",
-  "b00468fb9cdc79db": "Waiting for device approval.",
-  "a1da50e4eb167dd0": "Check the date and time on this device and try again.",
-  "a6e73ac144820406": "Your workspace is unavailable. Contact your administrator.",
-  "99fc25130f093019": "Could not connect to your workspace. Try again."
+  "32ddfdf92e06e6f8": "你已离线，请检查网络连接。",
+  "2267cff49e58c0e8": "正在登录…",
+  "b19093971fff8d5e": "正在准备工作区…",
+  "b00468fb9cdc79db": "正在等待设备批准。",
+  "a1da50e4eb167dd0": "请检查此设备的日期和时间后重试。",
+  "a6e73ac144820406": "工作区不可用，请联系管理员。",
+  "99fc25130f093019": "无法连接到工作区，请重试。"
 }

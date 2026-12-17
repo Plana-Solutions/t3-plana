@@ -12880,11 +12880,11 @@
   "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "2f265aafcdfec00f": "Could not register your workspace.",
   "6beaa38a87b0ae29": "Workspace took too long to start.",
-  "32ddfdf92e06e6f8": "You are offline. Check your connection.",
-  "2267cff49e58c0e8": "Signing you in…",
-  "b19093971fff8d5e": "Preparing your workspace…",
-  "b00468fb9cdc79db": "Waiting for device approval.",
-  "a1da50e4eb167dd0": "Check the date and time on this device and try again.",
-  "a6e73ac144820406": "Your workspace is unavailable. Contact your administrator.",
-  "99fc25130f093019": "Could not connect to your workspace. Try again."
+  "32ddfdf92e06e6f8": "오프라인입니다. 연결을 확인하세요.",
+  "2267cff49e58c0e8": "로그인 중…",
+  "b19093971fff8d5e": "작업 공간 준비 중…",
+  "b00468fb9cdc79db": "기기 승인 대기 중입니다.",
+  "a1da50e4eb167dd0": "이 기기의 날짜와 시간을 확인하고 다시 시도하세요.",
+  "a6e73ac144820406": "작업 공간을 사용할 수 없습니다. 관리자에게 문의하세요.",
+  "99fc25130f093019": "작업 공간에 연결하지 못했습니다. 다시 시도하세요."
 }

@@ -178,7 +178,7 @@ const closedCase = {
 };
 
 const properties = [
-  { id: "prop-gustavshem-6", title: "Gustavshem 6", subtitle: "Stockholm" },
+  { id: "prop-gustavshem-6", title: "Gustavshem 6", subtitle: "Stockholm", archived: false },
   { id: "prop-viby-19-3", title: "Viby 19:3", subtitle: "Örebro" },
   { id: "prop-viby-19-1", title: "Viby 19:1", subtitle: "Örebro" },
 ];

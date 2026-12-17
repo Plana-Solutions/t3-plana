@@ -437,7 +437,7 @@ function bootstrapTitlePlugin(): Plugin {
       if (isPlanaBuild) {
         next = next
           .replace('href="/manifest.webmanifest"', 'href="/plana.webmanifest"')
-          .replace('href="/apple-touch-icon.png"', `href="${logoUrl}"`)
+          .replace('<link rel="apple-touch-icon" href="/apple-touch-icon.png" />', "")
           .replace(/<link rel="icon" href="[^"]*"[^>]*\/>/, `<link rel="icon" href="${logoUrl}" />`)
           .replace(/aria-label="T3 Code splash screen"/, `aria-label="${baseName} splash screen"`)
           .replace(

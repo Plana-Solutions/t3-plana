@@ -14546,11 +14546,11 @@
   "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "2f265aafcdfec00f": "Could not register your workspace.",
   "6beaa38a87b0ae29": "Workspace took too long to start.",
-  "32ddfdf92e06e6f8": "You are offline. Check your connection.",
-  "2267cff49e58c0e8": "Signing you in…",
-  "b19093971fff8d5e": "Preparing your workspace…",
-  "b00468fb9cdc79db": "Waiting for device approval.",
-  "a1da50e4eb167dd0": "Check the date and time on this device and try again.",
-  "a6e73ac144820406": "Your workspace is unavailable. Contact your administrator.",
-  "99fc25130f093019": "Could not connect to your workspace. Try again."
+  "32ddfdf92e06e6f8": "Вы не в сети. Проверьте подключение.",
+  "2267cff49e58c0e8": "Вход в систему…",
+  "b19093971fff8d5e": "Подготовка рабочего пространства…",
+  "b00468fb9cdc79db": "Ожидание подтверждения устройства.",
+  "a1da50e4eb167dd0": "Проверьте дату и время устройства и повторите попытку.",
+  "a6e73ac144820406": "Рабочее пространство недоступно. Обратитесь к администратору.",
+  "99fc25130f093019": "Не удалось подключиться к рабочему пространству. Повторите попытку."
 }

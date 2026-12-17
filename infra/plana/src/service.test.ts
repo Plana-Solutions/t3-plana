@@ -1214,6 +1214,7 @@ it.effect(
       };
       const { layer } = makeTestLayer();
       let partial = false;
+      let nativeStatus = 204;
       const native: Request[] = [];
       const sent: Request[] = [];
       const live = { ...project, reader: Redacted.make("reader") };
@@ -1260,7 +1261,11 @@ it.effect(
           Effect.provide(layer),
           Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
             const outbound = new Request(input, init);
-            (outbound.url.includes("/project_logs/") ? native : sent).push(outbound);
+            if (outbound.url.includes("/project_logs/")) {
+              native.push(outbound);
+              return new Response(null, { status: nativeStatus });
+            }
+            sent.push(outbound);
             if (partial) return new Response(new Uint8Array([10, 2, 8, 1]));
             return new Response(null, { status: 204 });
           }),
@@ -1317,6 +1322,7 @@ it.effect(
           },
         ],
       });
+      assert.equal(native[0]!.redirect, "manual");
       assert.notInclude(encoded, "private instructions");
       const feedback = {
         revision,
@@ -1328,6 +1334,7 @@ it.effect(
       assert.equal(yield* send(token, feedback, false), 403);
       assert.equal(yield* send(token, feedback), 204);
       assert.isTrue(native[1]!.url.endsWith("/feedback"));
+      assert.equal(native[1]!.redirect, "manual");
       const traceId = agentTraceId(revision, hashTelemetryId(feedback.runId));
       assert.deepEqual(yield* Effect.promise(() => native[1]!.json()), {
         feedback: [
@@ -1396,6 +1403,9 @@ it.effect(
       );
       partial = true;
       assert.equal(yield* send(token, previous), 202);
+      assert.lengthOf(native, 2);
+      nativeStatus = 307;
+      assert.equal(yield* send(token, feedback), 503);
     }),
 );
 

@@ -169,7 +169,8 @@ const writeNative = Effect.fn("AgentTraces.writeNative")(function* (
     Request.bodyJson(body),
     Effect.flatMap(HttpClient.execute),
     Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    // Workers reject redirect: "error". Keep the bearer on this origin and reject 3xx above.
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     Effect.timeout("2 seconds"),
   );
 });

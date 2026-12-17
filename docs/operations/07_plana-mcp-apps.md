@@ -47,20 +47,42 @@ The dashboard and Executor apps ship separately. Deploy the host first and verif
 the capability on the target dashboard before switching an app to host rendering.
 An older dashboard will show the Markdown source, including link syntax.
 
-To try a dashboard change on [dev](https://dashboard-dev.planasolutions.ai), build
-from the repository root with the dev origins. Wrangler selects the Worker after
-the build, so changing its environment alone cannot switch the bundled endpoints.
+### Test a host change on the dev dashboard
+
+These commands update the existing `plana-dashboard-web-dev` Worker. Version uploads
+and deployments leave domain triggers unchanged. Cloudflare must route
+`dashboard-dev.planasolutions.ai/api/plana-auth/*` to `plana-policy-api-dev` ahead of
+the static site. This route is managed outside the repo. The dev policy Worker's
+`PLANA_AUTH_BASE_URL` must be `https://dashboard-dev.planasolutions.ai`.
+
+Start at the repo root in a clean checkout without local env files or inherited Vite overrides.
+Vite embeds service URLs at build time. Keep `--env dev` on both Wrangler commands
+because the default target is production. The first check rejects the static
+site's HTML fallback if the auth route is missing.
 
 ```sh
-export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
-export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
-export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
-export T3CODE_RELAY_URL=https://relay-dev.planasolutions.ai
-vp run --filter @t3tools/web build
-node scripts/apply-web-brand-assets.ts --channel latest
-cd apps/web
-vp dlx wrangler@4.165.0 versions upload --env dev --tag "$(git rev-parse --short=12 HEAD)"
-vp dlx wrangler@4.165.0 versions deploy "<uploaded-version-id>@100%" --env dev --yes
+(
+  set -e
+  export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
+  export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
+  export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
+  export T3CODE_RELAY_URL=https://relay-dev.planasolutions.ai
+  node --input-type=module -e '
+    const res = await fetch(process.env.VITE_PLANA_AUTH_URL + "/api/plana-auth/jwks")
+    const { keys } = await res.json()
+    if (!res.ok || !Array.isArray(keys) || !keys.length) throw Error("Check dev auth routing")
+  '
+  vp run --filter @t3tools/web build
+  node scripts/apply-web-brand-assets.ts --channel latest
+  cd apps/web
+  vp dlx wrangler@4.165.0 versions upload --env dev --tag "$(git rev-parse --short=12 HEAD)"
+)
+```
+
+After a successful upload, use the version ID it printed. Run from the repo root.
+
+```sh
+(cd apps/web && vp dlx wrangler@4.165.0 versions deploy "<uploaded-version-id>@100%" --env dev --yes)
 ```
 
 In a standalone app page, check that `**Status** [Report](https://example.org/)`

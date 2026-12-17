@@ -5,30 +5,45 @@ import { pageAppId } from "@t3tools/shared/mcpApp";
 import * as Equal from "effect/Equal";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
+import { legacyProjectLink } from "../plana/projectSidebar.logic";
 import type { TimelineEntry } from "../session-logic";
+import { orchestrationEnvironment } from "../state/orchestration";
 import { serverEnvironment } from "../state/server";
 import { mcpAppPages } from "./state";
 
 const isContextObject = Schema.is(McpAppContextObject);
 
+type AppEntry = Extract<TimelineEntry, { kind: "mcp-app" }>;
+
+const hasResult = Schema.is(
+  Schema.Struct({
+    result: Schema.Struct({
+      isError: Schema.optionalKey(Schema.Literal(false)),
+      structuredContent: Schema.Unknown,
+    }),
+  }),
+);
+
+const hasLink = Schema.is(
+  Schema.Struct({
+    pageLink: Schema.Struct({ title: Schema.NonEmptyString, arguments: McpAppContextObject }),
+  }),
+);
+
 // Keep each app's query mounted when a new tool appears. Hiding an existing frame loses form input.
-type Catalog = { environmentId: EnvironmentId; server: string; ids: string[] };
-const chatPages = Atom.family(({ environmentId, server, ids }: Catalog) =>
+type Catalog = { environmentId: EnvironmentId; server: string; ids: string[]; entries: AppEntry[] };
+const chatPages = Atom.family(({ environmentId, server, ids, entries }: Catalog) =>
   Atom.make((get) => {
     if (ids.length) get(mcpAppPages.pagesChangedListener(environmentId));
-    return ids.map((id) => {
+    const pages = ids.map((id) => {
       const result = get(mcpAppPages.pages({ environmentId, input: { rowApps: [id] } }));
       if (AsyncResult.isInitial(result) && result.waiting) return { id, app: null };
       const data = AsyncResult.getOrElse(result, () => null);
       const apps = data?._tag === "ready" && data.server === server ? data.apps : [];
       return { id, app: apps.find((entry) => entry.id === id) };
     });
-  }).pipe(
-    Atom.withEquality(Equal.equals),
-    Atom.map((pages) => {
-      if (!pages.length) return undefined;
-      return ({ mcpApp, toolInput }: Extract<TimelineEntry, { kind: "mcp-app" }>) => {
-        if (mcpApp.server !== server) return undefined;
+    return entries.map(({ id, mcpApp, toolInput, sourceThreadId, itemId, revision }) => {
+      const resolve = () => {
         const { tool, resourceUri } = mcpApp;
         const app = pages.find(({ id }) => id === pageAppId(tool))?.app;
         if (app === null) return null;
@@ -41,12 +56,42 @@ const chatPages = Atom.family(({ environmentId, server, ids }: Catalog) =>
         const match = app.rows.find(
           (row) => !row.action && row.pageTool === tool && Equal.equals(row.arguments, toolInput),
         );
-        if (!match || !isContextObject(match.arguments)) return undefined;
+        let target =
+          match && isContextObject(match.arguments)
+            ? { title: match.title, arguments: match.arguments }
+            : undefined;
+        if (!target) {
+          const result = get(
+            orchestrationEnvironment.turnItem({
+              environmentId,
+              input: { threadId: sourceThreadId, itemId, revision },
+            }),
+          );
+          if (AsyncResult.isInitial(result) && result.waiting) return null;
+          const item = AsyncResult.getOrElse(result, () => null)?.item;
+          if (item?.type !== "dynamic_tool" || item.status === "failed" || !hasResult(item.output))
+            return undefined;
+          const data = item.output.result.structuredContent;
+          target = hasLink(data)
+            ? data.pageLink
+            : server === "executor"
+              ? legacyProjectLink(tool, data)
+              : undefined;
+          if (!target) return undefined;
+        }
         return mcpAppResourceContextRecord(
-          { environmentId, appId: app.id, pageTool: tool, arguments: match.arguments },
-          match.title,
+          { environmentId, appId: app.id, pageTool: tool, arguments: target.arguments },
+          target.title,
         );
       };
+      return [id, resolve()] as const;
+    });
+  }).pipe(
+    Atom.withEquality(Equal.equals),
+    Atom.map((rows) => {
+      if (!rows.length) return undefined;
+      const records = new Map(rows);
+      return (entry: AppEntry) => records.get(entry.id);
     }),
   ),
 );
@@ -58,12 +103,15 @@ export function useMcpAppLinks(environmentId: EnvironmentId, entries: readonly T
   );
   const server = settings?.server ?? "";
   const ids = new Set<string>();
+  const apps: AppEntry[] = [];
   if (settings && server) {
     for (const entry of entries) {
       if (entry.kind !== "mcp-app" || entry.mcpApp.server !== server) continue;
       const id = pageAppId(entry.mcpApp.tool);
-      if (!settings.hidden.includes(id)) ids.add(id);
+      if (settings.hidden.includes(id)) continue;
+      ids.add(id);
+      apps.push(entry);
     }
   }
-  return useAtomValue(chatPages({ environmentId, server, ids: [...ids].sort() }));
+  return useAtomValue(chatPages({ environmentId, server, ids: [...ids].sort(), entries: apps }));
 }

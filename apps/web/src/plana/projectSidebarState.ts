@@ -542,6 +542,7 @@ export async function saveAnswer(
   if (
     !catalog?.app ||
     catalog.environmentId !== environmentId ||
+    (devDocumentAppId !== null && catalog.app.id !== devDocumentAppId) ||
     documentApp(catalog.shown)?.id !== app.id
   )
     return false;

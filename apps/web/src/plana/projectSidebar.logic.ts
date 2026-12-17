@@ -96,7 +96,7 @@ const isCasePage = Schema.is(
   Schema.Struct({
     view: Schema.Literal("case"),
     case: ProjectCase,
-    section: Schema.optionalKey(Schema.String),
+    section: Text,
   }),
 );
 

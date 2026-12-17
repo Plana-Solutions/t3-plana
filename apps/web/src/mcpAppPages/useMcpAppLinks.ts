@@ -31,7 +31,16 @@ const hasLink = Schema.is(
 );
 
 // Keep each app's query mounted when a new tool appears. Hiding an existing frame loses form input.
-type Catalog = { environmentId: EnvironmentId; server: string; ids: string[]; entries: AppEntry[] };
+type LinkEntry = Pick<
+  AppEntry,
+  "id" | "itemId" | "sourceThreadId" | "revision" | "toolInput" | "mcpApp"
+>;
+type Catalog = {
+  environmentId: EnvironmentId;
+  server: string;
+  ids: string[];
+  entries: LinkEntry[];
+};
 const chatPages = Atom.family(({ environmentId, server, ids, entries }: Catalog) =>
   Atom.make((get) => {
     if (ids.length) get(mcpAppPages.pagesChangedListener(environmentId));
@@ -47,27 +56,24 @@ const chatPages = Atom.family(({ environmentId, server, ids, entries }: Catalog)
         const { tool, resourceUri } = mcpApp;
         const app = pages.find(({ id }) => id === pageAppId(tool))?.app;
         if (app === null) return null;
-        if (
-          !app?.pages.some(
-            (p) => p.readOnly && p.pageTool === tool && p.resourceUri === resourceUri,
-          )
-        )
-          return undefined;
+        const page = app?.pages.find((p) => p.pageTool === tool && p.resourceUri === resourceUri);
+        if (!app || !page?.readOnly) return undefined;
         const match = app.rows.find(
-          (row) => !row.action && row.pageTool === tool && Equal.equals(row.arguments, toolInput),
+          (row) => row.pageTool === tool && Equal.equals(row.arguments, toolInput),
         );
+        if (match?.action) return undefined;
         let target =
           match && isContextObject(match.arguments)
             ? { title: match.title, arguments: match.arguments }
             : undefined;
         if (!target) {
+          if (revision === "live" || page.sidebar) return undefined;
           const result = get(
             orchestrationEnvironment.turnItem({
               environmentId,
               input: { threadId: sourceThreadId, itemId, revision },
             }),
           );
-          if (AsyncResult.isInitial(result) && result.waiting) return null;
           const item = AsyncResult.getOrElse(result, () => null)?.item;
           if (item?.type !== "dynamic_tool" || item.status === "failed" || !hasResult(item.output))
             return undefined;
@@ -103,14 +109,15 @@ export function useMcpAppLinks(environmentId: EnvironmentId, entries: readonly T
   );
   const server = settings?.server ?? "";
   const ids = new Set<string>();
-  const apps: AppEntry[] = [];
+  const apps: LinkEntry[] = [];
   if (settings && server) {
     for (const entry of entries) {
       if (entry.kind !== "mcp-app" || entry.mcpApp.server !== server) continue;
       const id = pageAppId(entry.mcpApp.tool);
       if (settings.hidden.includes(id)) continue;
       ids.add(id);
-      apps.push(entry);
+      const { itemId, sourceThreadId, revision, toolInput, mcpApp } = entry;
+      apps.push({ id: entry.id, itemId, sourceThreadId, revision, toolInput, mcpApp });
     }
   }
   return useAtomValue(chatPages({ environmentId, server, ids: [...ids].sort(), entries: apps }));

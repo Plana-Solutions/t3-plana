@@ -150,7 +150,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
       render={
         <Button
           type="button"
-          aria-label={label}
+          aria-label={devDocumentAppId ? undefined : label}
           size={html && !devDocumentAppId ? "icon-xs" : "xs"}
           variant={html ? "glass" : "ghost-muted"}
           disabled={saving || saved === id}

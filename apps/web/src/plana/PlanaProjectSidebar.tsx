@@ -114,6 +114,7 @@ import {
 } from "./projectSidebar.logic";
 import {
   appTool,
+  privateDocumentApp,
   showMoreItems,
   createBlankProject,
   createProperty,
@@ -426,8 +427,8 @@ function ActionRow(props: {
   );
 }
 
-function documentSlot(target: PlanaSidebarTarget, canOpen: boolean) {
-  if (!localDocumentsEnabled || !canOpen) return null;
+function browserDocuments(target: PlanaSidebarTarget, canOpen: boolean) {
+  if (!localDocumentsEnabled || !canOpen || privateDocumentApp(target.apps)) return null;
   const library = target.apps.find((app) =>
     app.pages.some((page) => page.sidebar && page.pageTool === app.id + ".artifacts.library"),
   );
@@ -449,7 +450,7 @@ function ProjectApps(props: {
     app.pages.filter((page) => page.pageTool === app.projectTool),
   );
   const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const documents = documentSlot(target, canOpenPages);
+  const documents = browserDocuments(target, canOpenPages);
   if (pages.length === 0 && !documents) return null;
   const project = { app: target.app.id, desk: props.desk, key: props.caseKey };
   return (
@@ -482,7 +483,7 @@ function AppsSection(props: {
 }) {
   const { environmentId } = props.target;
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const documents = documentSlot(props.target, canOpenPages);
+  const documents = browserDocuments(props.target, canOpenPages);
   return (
     <SidebarGroup>
       <SectionLabel
@@ -499,14 +500,18 @@ function AppsSection(props: {
       </SectionLabel>
       <AppPagesMenu
         environmentId={environmentId}
-        apps={props.target.sidebarApps}
-        pageOverride={
-          documents?.pageTool ? { pageTool: documents.pageTool, item: documents.item } : undefined
+        apps={
+          documents?.pageTool
+            ? props.target.sidebarApps.map((app) => ({
+                ...app,
+                pages: app.pages.filter((page) => page.pageTool !== documents.pageTool),
+              }))
+            : props.target.sidebarApps
         }
         onNavigate={props.onNavigate}
         layout="flat"
       >
-        {!documents?.pageTool && documents?.item}
+        {documents?.item}
         {canOpenPages && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
       </AppPagesMenu>
     </SidebarGroup>

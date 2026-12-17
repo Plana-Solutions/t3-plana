@@ -19,7 +19,8 @@ import { resolveAssetUrl } from "~/assets/assetUrls";
 import { assetEnvironment } from "~/state/assets";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
-import { planaCatalog } from "../projectSidebarState";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { planaCatalog, privateDocumentApp, saveAnswer } from "../projectSidebarState";
 import {
   attachments,
   documents,
@@ -49,18 +50,21 @@ export type Source =
 
 const Workspace = lazy(() => import("./Workspace"));
 
-function useDocumentScope(environmentId: EnvironmentId) {
+function useDocumentTarget(environmentId: EnvironmentId) {
   const { orgId, userId } = usePlanaAuth();
   const catalog = useAtomValue(planaCatalog);
-  return userId && orgId && catalog?.environmentId === environmentId && catalog.app
-    ? JSON.stringify([orgId, userId, environmentId, catalog.app.id])
-    : null;
+  if (!userId || !orgId || catalog?.environmentId !== environmentId || !catalog.app) return null;
+  const app = privateDocumentApp(catalog.shown);
+  if (!app && privateDocumentApp(catalog.pages.apps)) return null;
+  return { scope: JSON.stringify([orgId, userId, environmentId, catalog.app.id]), app };
 }
 
 export function LocalDocumentsButton({ source }: { source: Source }) {
   const gt = useGT();
   const { environmentId } = source;
-  const scope = useDocumentScope(environmentId);
+  const target = useDocumentTarget(environmentId);
+  const scope = target?.scope;
+  const app = target?.app;
   const connection = usePreparedConnection(environmentId);
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     refresh: true,
@@ -71,7 +75,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   const sourceId = JSON.stringify(
     source.kind === "answer" ? [source.thread?.threadId, source.messageId] : [source.attachmentId],
   );
-  const id = JSON.stringify([scope, sourceId]);
+  const id = app ? JSON.stringify([scope, sourceId, app.id]) : JSON.stringify([scope, sourceId]);
   const save = async () => {
     if (!scope || saving || saved === id) return;
     setSaving(true);
@@ -102,13 +106,24 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
         parts.push({ type: "html", title: ref.title, body: await response.text() });
       }
       const name = source.kind === "answer" ? titleFor(source.text) : source.title;
-      await documents(scope).saveDocument({
-        ...emptyDraft(name || gt`New document`, parts),
-        sourceId: Array.from(
-          new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id))),
-          (byte) => byte.toString(16).padStart(2, "0"),
-        ).join(""),
-      });
+      const title = name || gt`New document`;
+      const sourceKey = Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id))),
+        (byte) => byte.toString(16).padStart(2, "0"),
+      ).join("");
+      if (app) {
+        const ok = await saveAnswer(appAtomRegistry, environmentId, app, {
+          name: title,
+          source: sourceKey,
+          text: source.kind === "answer" ? source.text : "",
+          visualizations: parts.flatMap((p) =>
+            p.type === "html" ? [{ title: p.title, body: p.body }] : [],
+          ),
+        });
+        if (!ok) throw Error();
+      } else {
+        await documents(scope).saveDocument({ ...emptyDraft(title, parts), sourceId: sourceKey });
+      }
       setSaved(id);
     } catch (error) {
       toastManager.add({
@@ -147,7 +162,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
 }
 
 export function DocumentSidebar({ environmentId }: { environmentId: EnvironmentId }) {
-  const scope = useDocumentScope(environmentId);
+  const scope = useDocumentTarget(environmentId)?.scope;
   return scope ? <RecentDocuments scope={scope} key={scope} /> : null;
 }
 export function RecentDocuments({

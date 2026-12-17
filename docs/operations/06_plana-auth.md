@@ -144,6 +144,12 @@ The Worker samples month-to-date estimates every 15 minutes. Use the latest valu
 
 Each Axiom New Values monitor tracks the company and month together, sending one warning through Plana production Discord at $50 and another at $100. Neither affects requests. Changing the query, tracked column or schedule resets Axiom's learned values. Check the latest dataset timestamp and both monitor histories after deployment.
 
+## Depot CI logins
+
+The `PlanaCi` stack declares what Depot CI logs in with: its Infisical identity, the `INFISICAL_IDENTITY_ID` variable and the two task-cache secrets. An admin deploys it by hand with `alchemy deploy ci.run.ts --stage prod` from `infra/plana`; CI never does. Provide `DEPOT_TOKEN`, `DEPOT_ORG_ID` and Infisical EU access. The stack reads the tokens from `~/.config/t3-task-cache/ci-reader.json` and `ci-depot.json`.
+
+To rotate the reader, put the new token in `ci-reader.json`, follow [the task cache's reader rotation](../../infra/task-cache/README.md) for the digest and the GitHub secret, then deploy `PlanaCi`. To rotate the writer, run `node infra/task-cache/scripts/manage.ts add-writer ci-depot`, deploy `infra/task-cache`, then deploy `PlanaCi`. Add `--force` to the `PlanaCi` deploy after a Depot value was changed by hand: the plan compares against saved state, not the live value.
+
 ## Sandbox display name
 
 Sandbox Wake sets `T3CODE_ENVIRONMENT_LABEL=Plana` when it creates a Daytona sandbox. T3 uses this as the machine name when the effective `environmentName` is empty. The image stays generic. Resuming an older sandbox keeps its original environment variables.

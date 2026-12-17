@@ -180,6 +180,7 @@
         "aiSpend.run.ts!",
         "src/aiSpendWorker.ts!",
         "sandboxWake.run.ts!",
+        "ci.run.ts!",
         // Run by hand before a deploy, to pack the sandbox image's `t3`.
         "scripts/pack-sandbox-t3.ts",
         // Bundled into the sandbox image by `vp pack`, and run there as `plana-sandbox-files`.

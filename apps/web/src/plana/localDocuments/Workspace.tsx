@@ -131,18 +131,17 @@ export function LocalLibrary({
       await task();
     } catch (e) {
       setError(errorText(e));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   const leave = () => !dirty || window.confirm(gt`Leave without saving changes?`);
-  function show(value: Draft | null, top = value?.version ?? 0) {
+  function show(value: Draft | null, top?: number) {
     setDraft(value);
     setEdit(false);
     setShowExample(false);
     setDirty(false);
     onDirty?.(false);
-    setLatest(top);
+    setLatest(top ?? value?.version ?? 0);
     setHistory(false);
     setEpoch((n) => n + 1);
     setError("");

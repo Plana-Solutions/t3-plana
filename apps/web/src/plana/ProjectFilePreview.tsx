@@ -142,19 +142,11 @@ export default function ProjectFilePreview(props: {
     setLoading(true);
     try {
       const url = await resolveUrl("attachment");
-      if (!url) throw Error();
-      const response = await fetch(url, { referrerPolicy: "no-referrer", redirect: "error" });
-      if (!response.ok || Number(response.headers.get("content-length")) > 26 * 1024 * 1024)
-        throw Error();
-      const body = await response.text();
-      if (body.length > 26 * 1024 * 1024) throw Error();
-      const { htmlSource } = await import("./localDocuments/NativePreview");
-      setReport("data:text/html;charset=utf-8," + encodeURIComponent(htmlSource(body, "[]")));
+      setReport(await loadReport(url));
     } catch {
       toastManager.add({ type: "error", title: gt`Could not open file.` });
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   };
   return (
     <>
@@ -197,4 +189,15 @@ export default function ProjectFilePreview(props: {
       />
     </>
   );
+}
+
+async function loadReport(url: string | null | undefined) {
+  if (!url) throw Error();
+  const response = await fetch(url, { referrerPolicy: "no-referrer", redirect: "error" });
+  if (!response.ok || Number(response.headers.get("content-length")) > 26 * 1024 * 1024)
+    throw Error();
+  const body = await response.text();
+  if (body.length > 26 * 1024 * 1024) throw Error();
+  const { htmlSource } = await import("./localDocuments/NativePreview");
+  return "data:text/html;charset=utf-8," + encodeURIComponent(htmlSource(body, "[]"));
 }

@@ -71,54 +71,58 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
     source.kind === "answer" ? [source.thread?.threadId, source.messageId] : [source.attachmentId],
   );
   const id = app ? JSON.stringify([scope, sourceId, app.id]) : JSON.stringify([scope, sourceId]);
+  if (!scope) return null;
+  const persist = async () => {
+    const refs = attachments(source);
+    const parts: Part[] =
+      source.kind === "answer" ? [{ type: "md", title: gt`Answer`, body: source.text }] : [];
+    for (const ref of refs) {
+      if (connection._tag !== "Some") throw Error();
+      const result = await createUrl({
+        environmentId,
+        input: {
+          resource: {
+            _tag: "attachment",
+            attachmentId: ref.attachmentId,
+            fileName: htmlRenderFileName(ref.title),
+            mimeType: "text/html",
+            disposition: "inline",
+          },
+        },
+      });
+      if (result._tag !== "Success") throw Error();
+      const url = resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
+      if (!url) throw Error(gt`Wait for the visualization to load and try again.`);
+      const response = await fetch(url, { referrerPolicy: "no-referrer", redirect: "error" });
+      if (!response.ok || !response.headers.get("content-type")?.includes("text/html"))
+        throw Error(gt`Could not load the visualization.`);
+      parts.push({ type: "html", title: ref.title, body: await response.text() });
+    }
+    const name = source.kind === "answer" ? titleFor(source.text) : source.title;
+    const title = name || gt`New document`;
+    const sourceKey = Array.from(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id))),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join("");
+    if (app) {
+      const ok = await saveAnswer(appAtomRegistry, environmentId, app, {
+        name: title,
+        source: sourceKey,
+        text: source.kind === "answer" ? source.text : "",
+        visualizations: parts.flatMap((p) =>
+          p.type === "html" ? [{ title: p.title, body: p.body }] : [],
+        ),
+      });
+      if (!ok) throw Error();
+    } else {
+      await documents(scope).saveDocument({ ...emptyDraft(title, parts), sourceId: sourceKey });
+    }
+  };
   const save = async () => {
-    if (!scope || saving || saved === id) return;
+    if (saving || saved === id) return;
     setSaving(true);
     try {
-      const refs = attachments(source);
-      const parts: Part[] =
-        source.kind === "answer" ? [{ type: "md", title: gt`Answer`, body: source.text }] : [];
-      for (const ref of refs) {
-        if (connection._tag !== "Some") throw Error();
-        const result = await createUrl({
-          environmentId,
-          input: {
-            resource: {
-              _tag: "attachment",
-              attachmentId: ref.attachmentId,
-              fileName: htmlRenderFileName(ref.title),
-              mimeType: "text/html",
-              disposition: "inline",
-            },
-          },
-        });
-        if (result._tag !== "Success") throw Error();
-        const url = resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
-        if (!url) throw Error(gt`Wait for the visualization to load and try again.`);
-        const response = await fetch(url, { referrerPolicy: "no-referrer", redirect: "error" });
-        if (!response.ok || !response.headers.get("content-type")?.includes("text/html"))
-          throw Error(gt`Could not load the visualization.`);
-        parts.push({ type: "html", title: ref.title, body: await response.text() });
-      }
-      const name = source.kind === "answer" ? titleFor(source.text) : source.title;
-      const title = name || gt`New document`;
-      const sourceKey = Array.from(
-        new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id))),
-        (byte) => byte.toString(16).padStart(2, "0"),
-      ).join("");
-      if (app) {
-        const ok = await saveAnswer(appAtomRegistry, environmentId, app, {
-          name: title,
-          source: sourceKey,
-          text: source.kind === "answer" ? source.text : "",
-          visualizations: parts.flatMap((p) =>
-            p.type === "html" ? [{ title: p.title, body: p.body }] : [],
-          ),
-        });
-        if (!ok) throw Error();
-      } else {
-        await documents(scope).saveDocument({ ...emptyDraft(title, parts), sourceId: sourceKey });
-      }
+      await persist();
       setSaved(id);
     } catch (error) {
       toastManager.add({
@@ -126,11 +130,9 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
         title: gt`Could not save file`,
         description: error instanceof Error && error.message ? error.message : undefined,
       });
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
-  if (!scope) return null;
   const label = saving ? gt`Saving…` : saved === id ? gt`Saved` : gt`Save`;
   const html = source.kind === "html";
   return (

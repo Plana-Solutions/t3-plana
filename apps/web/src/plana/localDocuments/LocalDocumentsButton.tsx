@@ -2,10 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
-import { BookmarkIcon, CheckIcon, FileTextIcon, FilesIcon } from "lucide-react";
+import { BookmarkIcon, CheckIcon, FileTextIcon, AppWindowIcon } from "lucide-react";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { Button } from "~/components/ui/button";
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "~/components/ui/sidebar";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import {
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
+} from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
 import { usePlanaAuth } from "~/auth/planaAuthClient";
 import { resolveAssetUrl } from "~/assets/assetUrls";
@@ -114,17 +121,28 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
     }
   };
   if (!scope) return null;
+  const label = saving ? gt`Saving…` : saved === id ? gt`Saved` : gt`Save`;
+  const html = source.kind === "html";
   return (
-    <Button
-      type="button"
-      size="xs"
-      variant="ghost"
-      disabled={saving || saved === id}
-      onClick={() => void save()}
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          type="button"
+          aria-label={label}
+          size={html ? "icon-xs" : "xs"}
+          variant={html ? "glass" : "ghost-muted"}
+          disabled={saving || saved === id}
+          onClick={() => void save()}
+        />
+      }
     >
-      {saved === id ? <CheckIcon /> : <BookmarkIcon />}
-      {saving ? gt`Saving…` : saved === id ? gt`Saved` : gt`Save`}
-    </Button>
+      {saved === id ? (
+        <CheckIcon className="size-3 text-primary" />
+      ) : (
+        <BookmarkIcon className={html ? "size-3.5" : "size-3"} />
+      )}
+    </SharedTooltipTrigger>
   );
 }
 
@@ -175,22 +193,29 @@ export function RecentDocuments({
   };
   return (
     <>
-      <SidebarMenu>
-        <SidebarMenuItem>
-          <SidebarMenuButton onClick={() => pick(null)}>
-            <FilesIcon />
-            <span>{gt`Working documents`}</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-        {rows.map((entry) => (
-          <SidebarMenuItem key={entry.id}>
-            <SidebarMenuButton onClick={() => void open(entry)} title={entry.name}>
-              <FileTextIcon />
-              <span className="truncate">{entry.name}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ))}
-      </SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton size="sm" onClick={() => pick(null)}>
+          <AppWindowIcon className="size-4" />
+          <span className="min-w-0 flex-1 truncate">{gt`Working documents`}</span>
+        </SidebarMenuButton>
+        {rows.length > 0 && (
+          <SidebarMenuSub>
+            {rows.map((entry) => (
+              <SidebarMenuSubItem key={entry.id}>
+                <SidebarMenuSubButton
+                  render={<button type="button" />}
+                  size="sm"
+                  onClick={() => void open(entry)}
+                  title={entry.name}
+                >
+                  <FileTextIcon />
+                  <span className="truncate">{entry.name}</span>
+                </SidebarMenuSubButton>
+              </SidebarMenuSubItem>
+            ))}
+          </SidebarMenuSub>
+        )}
+      </SidebarMenuItem>
       {selected !== undefined && (
         <Suspense fallback={null}>
           <Workspace scope={scope} initial={selected} close={() => setSelected(undefined)} />

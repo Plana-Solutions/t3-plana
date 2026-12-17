@@ -275,6 +275,7 @@ export function AppPagesMenu({
   apps,
   onNavigate,
   layout,
+  pageOverride,
   children,
 }: {
   readonly environmentId: EnvironmentId;
@@ -282,6 +283,7 @@ export function AppPagesMenu({
   readonly onNavigate: () => void;
   readonly children?: ReactNode;
   readonly layout: "flat" | "grouped";
+  readonly pageOverride?: { pageTool: string; item: ReactNode } | undefined;
 }) {
   const link = useAppPageLink(environmentId);
   const flat = layout === "flat";
@@ -348,6 +350,9 @@ export function AppPagesMenu({
         return (
           <Fragment key={app.id}>
             {pages.map((page) => {
+              if (pageOverride?.pageTool === page.pageTool) {
+                return <Fragment key={page.pageTool}>{pageOverride.item}</Fragment>;
+              }
               const target = link(page.pageTool, onNavigate, flat ? {} : undefined);
               const prefetch = () => {
                 if (target.disabled || target.isActive) return;

@@ -2,7 +2,7 @@ import { it, expect, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
-import { SidebarProvider } from "~/components/ui/sidebar";
+import { SidebarProvider, SidebarMenu } from "~/components/ui/sidebar";
 import { SharedTooltipProvider } from "~/components/ui/shared-tooltip";
 import { ToastProvider, AnchoredToastProvider } from "~/components/ui/toast";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -48,7 +48,9 @@ it("saves directly into the sidebar with no dialog or Executor invocation", asyn
           <AnchoredToastProvider>
             <SharedTooltipProvider>
               <div style={{ width: 270 }}>
-                <DocumentSidebar environmentId={environmentId} />
+                <SidebarMenu>
+                  <DocumentSidebar environmentId={environmentId} />
+                </SidebarMenu>
               </div>
               <main>
                 <LocalDocumentsButton source={source} />

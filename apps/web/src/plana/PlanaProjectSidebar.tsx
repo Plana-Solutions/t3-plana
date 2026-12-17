@@ -426,6 +426,18 @@ function ActionRow(props: {
   );
 }
 
+function documentSlot(target: PlanaSidebarTarget, canOpen: boolean) {
+  if (!localDocumentsEnabled || !canOpen) return null;
+  const library = target.apps.find((app) =>
+    app.pages.some((page) => page.sidebar && page.pageTool === app.id + ".artifacts.library"),
+  );
+  if (library && target.hidden.includes(library.id)) return null;
+  return {
+    pageTool: library ? library.id + ".artifacts.library" : null,
+    item: <DocumentSidebar environmentId={target.environmentId} />,
+  };
+}
+
 function ProjectApps(props: {
   readonly target: PlanaSidebarTarget;
   readonly desk: string;
@@ -436,7 +448,9 @@ function ProjectApps(props: {
   const pages = target.sidebarApps.flatMap((app) =>
     app.pages.filter((page) => page.pageTool === app.projectTool),
   );
-  if (pages.length === 0) return null;
+  const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const documents = documentSlot(target, canOpenPages);
+  if (pages.length === 0 && !documents) return null;
   const project = { app: target.app.id, desk: props.desk, key: props.caseKey };
   return (
     <SidebarGroup>
@@ -456,6 +470,7 @@ function ProjectApps(props: {
             onClick={props.onNavigate}
           />
         ))}
+        {documents?.item}
       </SidebarMenu>
     </SidebarGroup>
   );
@@ -467,6 +482,7 @@ function AppsSection(props: {
 }) {
   const { environmentId } = props.target;
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const documents = documentSlot(props.target, canOpenPages);
   return (
     <SidebarGroup>
       <SectionLabel
@@ -484,9 +500,13 @@ function AppsSection(props: {
       <AppPagesMenu
         environmentId={environmentId}
         apps={props.target.sidebarApps}
+        pageOverride={
+          documents?.pageTool ? { pageTool: documents.pageTool, item: documents.item } : undefined
+        }
         onNavigate={props.onNavigate}
         layout="flat"
       >
+        {!documents?.pageTool && documents?.item}
         {canOpenPages && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
       </AppPagesMenu>
     </SidebarGroup>
@@ -1010,11 +1030,6 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
 
   return (
     <>
-      {localDocumentsEnabled && (
-        <SidebarGroup>
-          <DocumentSidebar environmentId={environmentId} />
-        </SidebarGroup>
-      )}
       {creating ? (
         <NewItemDialog
           kind={creating}
@@ -1339,7 +1354,6 @@ function ProjectView(props: {
             </Badge>
           )}
         </div>
-        {localDocumentsEnabled && <DocumentSidebar environmentId={environmentId} />}
         <SidebarMenu>
           <PageRow
             environmentId={environmentId}

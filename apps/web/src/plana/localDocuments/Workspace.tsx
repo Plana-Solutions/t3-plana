@@ -1,3 +1,4 @@
+import { SidebarMenu } from "~/components/ui/sidebar";
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -224,13 +225,15 @@ export function LocalLibrary({
     <div className="flex h-full min-h-0">
       {example && (
         <aside className="hidden w-56 shrink-0 border-r border-border bg-sidebar p-3 text-sidebar-foreground md:block">
-          <RecentDocuments
-            scope={scope}
-            onPick={(value) => {
-              if (!value) back();
-              else if (leave()) show(value);
-            }}
-          />
+          <SidebarMenu>
+            <RecentDocuments
+              scope={scope}
+              onPick={(value) => {
+                if (!value) back();
+                else if (leave()) show(value);
+              }}
+            />
+          </SidebarMenu>
         </aside>
       )}
       <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden text-sm">

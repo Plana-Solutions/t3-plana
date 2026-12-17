@@ -2,7 +2,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { PLANA_SHARED_CHATS, type ManagedPolicyDocument } from "@t3tools/contracts";
-import { tracePath } from "@t3tools/contracts/sandbox";
+import { sandboxReleasePath, tracePath } from "@t3tools/contracts/sandbox";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import { isPlainRecord } from "@t3tools/shared/managedPolicySettings";
 import * as Alchemy from "alchemy";
@@ -17,6 +17,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import { sharedChats } from "./sharedChats.ts";
+import * as SandboxReleases from "./sandboxReleases.ts";
 import * as AgentTraces from "./agentTraces.ts";
 import * as Braintrust from "./braintrust.ts";
 import * as PlanaAiGateway from "./aiGateway.ts";
@@ -35,9 +36,9 @@ import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
+import { POLICY_PROD_DOMAIN, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
-const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
 const DASHBOARD_ZONE = "planasolutions.ai";
 
 // Keep console/exception logs without recording per-request invocation URLs/headers.
@@ -208,6 +209,8 @@ export const layer = PolicyApi.make(
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
     const isProd = stage === "prod";
+    const feedUrl = new URL(sandboxReleasePath, yield* sandboxBackupCredentialsUrl(stage)).href;
+    const releases = yield* Cloudflare.R2.ReadBucket(yield* SandboxReleases.bucket);
     const orgPolicyObjects = yield* OrgPolicyObject.OrgPolicyObject;
     const configuredAuthBaseUrl = yield* nonEmptyStringConfig("PLANA_AUTH_BASE_URL");
     const configuredAuthAudience = yield* nonEmptyStringConfig("PLANA_AUTH_AUDIENCE");
@@ -460,6 +463,19 @@ export const layer = PolicyApi.make(
                 : executorConnections,
             });
       let document = input.document;
+      if (input.sandboxUser) {
+        document = {
+          ...document,
+          limits: {
+            ...document.limits,
+            updates: {
+              mode: document.limits?.updates?.mode ?? "auto",
+              feedUrl,
+              allowNightly: false,
+            },
+          },
+        };
+      }
       if (braintrust && input.orgScoped && input.agentTraces) {
         const view = Braintrust.applyBraintrustPolicy(
           document,
@@ -610,6 +626,15 @@ export const layer = PolicyApi.make(
           pathname.startsWith(PLANA_SHARED_CHATS + "/"))
       )
         return yield* chats;
+      if (pathname.startsWith(sandboxReleasePath + "/") && Option.isSome(filesKey)) {
+        return yield* SandboxReleases.serve(
+          request,
+          pathname,
+          filesKey.value,
+          resolveUserOrgRole,
+          releases,
+        ).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+      }
       if (pathname === tracePath && braintrust && Option.isSome(filesKey)) {
         return yield* AgentTraces.ingest(
           request,
@@ -638,6 +663,7 @@ export const layer = PolicyApi.make(
       Provisioning.layer,
       CloudflareD1(Provisioning.PlanaAuthDb),
       Cloudflare.Workers.RateLimitBinding,
+      Cloudflare.R2.ReadBucketBinding,
       Cloudflare.R2.WriteBucketBinding,
     ]),
   ),

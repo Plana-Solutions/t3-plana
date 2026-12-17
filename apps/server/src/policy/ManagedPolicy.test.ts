@@ -740,6 +740,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
 
   it.effect("keeps the last valid remote policy active on a mid-run 404 or outage", () =>
     Effect.gen(function* () {
+      let linked = true;
       let reply: "unreachable" | "missing" | ManagedPolicyDocument = {
         schemaVersion: 1,
         organization: "Acme",
@@ -763,9 +764,11 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             ManagedPolicy.PolicySource,
             ManagedPolicy.makeRemotePolicySource({
               url: "https://policy.example/v1/orgs/acme/policy",
+              resolveHeaders: () => Effect.succeed(linked ? {} : null),
             }),
           ),
         ),
+        Layer.provide(Layer.succeed(HostProcess.Environment, { T3CODE_SANDBOX_UPDATES: "1" })),
         Layer.provide(FetchHttpClient.layer),
         Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchStub)),
       );
@@ -774,6 +777,11 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         const policy = yield* ManagedPolicy.ManagedPolicy;
         assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
         assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+
+        linked = false;
+        yield* policy.reload.pipe(Effect.flip);
+        assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+        linked = true;
 
         // A mid-run 404 after a previously valid policy must fail as unavailable and keep
         // active locks, UI, and startup limits intact instead of dropping to unmanaged.

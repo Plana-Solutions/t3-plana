@@ -52,7 +52,10 @@ An older dashboard will show the Markdown source, including link syntax.
 These commands update the existing `plana-dashboard-web-dev` Worker. Version uploads
 and deployments leave domain triggers unchanged. Cloudflare must route
 `dashboard-dev.planasolutions.ai/api/plana-auth/*` to `plana-policy-api-dev` ahead of
-the static site. This route is managed outside the repo. The dev policy Worker's
+the static site. This route is managed outside the repo. If it disappears, add
+the pattern above as a Worker route for `plana-policy-api-dev` in the Cloudflare
+dashboard for the `planasolutions.ai` zone. Keep the dashboard's custom domain
+on the static Worker. The dev policy Worker's
 `PLANA_AUTH_BASE_URL` must be `https://dashboard-dev.planasolutions.ai`.
 
 Run this in Bash at the repo root in a clean checkout without local env files.
@@ -69,7 +72,8 @@ site's HTML fallback if the auth route is missing.
   for file in .env .env.local apps/web/.env apps/web/.env.local apps/web/.env.production apps/web/.env.production.local; do
     if [ -f "$file" ]; then echo "Use a clean checkout without $file" >&2; exit 1; fi
   done
-  unset "${!VITE_@}" "${!T3CODE_@}" "${!EXPO_PUBLIC_@}" "${!PLANA_@}"
+  unset APP_VERSION "${!VITE_@}" "${!T3CODE_@}" "${!EXPO_PUBLIC_@}" "${!PLANA_@}"
+  export NODE_ENV=production
   export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
   export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
   export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
@@ -82,7 +86,7 @@ site's HTML fallback if the auth route is missing.
   vp run --filter @t3tools/web build
   node scripts/apply-web-brand-assets.ts --channel latest
   cd apps/web
-  vp dlx wrangler@4.165.0 versions upload --env dev --tag "$tag"
+  vp dlx wrangler@4.165.0 versions upload --env dev --tag "$tag" --message "$tag"
 )
 ```
 

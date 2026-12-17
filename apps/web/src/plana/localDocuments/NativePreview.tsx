@@ -24,6 +24,18 @@ addEventListener('load',()=>{
 export function htmlSource(body: string, state: string) {
   const html = body.includes('id="t3-theme"') ? body : injectHtmlRenderBootstrap(body);
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">`;
+  if (body.startsWith(policy) && body.endsWith(bridge)) {
+    if (state === "[]") return body;
+    const marker = body.lastIndexOf('<script type="application/json" id="plana-state">');
+    if (marker >= 0)
+      return (
+        body.slice(0, marker) +
+        '<script type="application/json" id="plana-state">' +
+        state.replaceAll("<", "\\u003c") +
+        "</script>" +
+        bridge
+      );
+  }
   return (
     policy +
     html +

@@ -10,4 +10,10 @@
   "routes": [{ "pattern": "dashboard.planasolutions.ai", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
+  "env": {
+    "dev": {
+      "name": "plana-dashboard-web-dev",
+      "routes": [{ "pattern": "dashboard-dev.planasolutions.ai", "custom_domain": true }],
+    },
+  },
 }

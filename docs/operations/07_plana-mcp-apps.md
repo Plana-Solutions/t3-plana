@@ -43,6 +43,29 @@ omits raw HTML and replaces images with their alt text. Handle clicks on its HTT
 links with `ui/open-link`. Keep the original text for editing and show it as plain text
 if the capability is absent or the request fails. Discard replies for replaced views.
 
+The dashboard and Executor apps ship separately. Deploy the host first and verify
+the capability on the target dashboard before switching an app to host rendering.
+An older dashboard will show the Markdown source, including link syntax.
+
+To try a dashboard change on [dev](https://dashboard-dev.planasolutions.ai), build
+from the repository root with the dev origins. Wrangler selects the Worker after
+the build, so changing its environment alone cannot switch the bundled endpoints.
+
+```sh
+export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
+export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
+export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
+export T3CODE_RELAY_URL=https://relay-dev.planasolutions.ai
+vp run --filter @t3tools/web build
+node scripts/apply-web-brand-assets.ts --channel latest
+cd apps/web
+vp dlx wrangler@4.165.0 versions upload --env dev --tag "$(git rev-parse --short=12 HEAD)"
+vp dlx wrangler@4.165.0 versions deploy "<uploaded-version-id>@100%" --env dev --yes
+```
+
+In a standalone app page, check that `**Status** [Report](https://example.org/)`
+shows bold text and a clickable link. Reopen the editor to verify the source is intact.
+
 ### Attaching the current selection
 
 Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/blob/6b94a18563b3bece3f81e94ea87c6583a486217e/packages/apps-next/skills/app-authoring/SKILL.md) with their own authorized connection. Standalone pages publish a named JSON object through `ui/update-model-context`. Opening a chat snapshots that selection into a removable attachment. The chip reopens the page, while the agent receives the selection and the app slug. No property link is stored on the thread.

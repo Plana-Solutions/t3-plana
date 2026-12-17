@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { APP_BASE_NAME } from "../branding";
 import { withSettingsSection } from "../components/settings/managedPolicyEdit.logic";
 import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "../components/settings/settingsSearch";
@@ -48,7 +49,6 @@ import {
   type ManagedSettingRef,
 } from "./companyPolicy.logic";
 import { ProjectTrash, usePlanaSidebar } from "./PlanaProjectSidebar";
-import { useAtomValue } from "@effect/atom-react";
 import { globalManagedPolicyAtom } from "../state/server";
 import { managedTelemetryOffMessage } from "../state/managedPolicy";
 import { planaDataUse } from "./startingLook";
@@ -268,12 +268,18 @@ export function CompanyPolicyPage(): ReactNode {
   const environmentThemes = useEnvironmentThemeDefinitions();
   const customThemes = useCustomThemes();
 
+  const dataUse = (
+    <SettingsSection title={gt`Product analytics`}>
+      <p className="text-sm text-muted-foreground">
+        {planaDataUse(messages, managedTelemetryOffMessage(policy, messages))}
+      </p>
+    </SettingsSection>
+  );
+
   if (session === null) {
     return (
       <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">
-          {planaDataUse(messages, managedTelemetryOffMessage(policy, messages))}
-        </p>
+        {dataUse}
         <PlanaOrganizationMembers />
         {target?.app && <ProjectTrash target={target} />}
         <p className="text-sm text-muted-foreground">
@@ -419,6 +425,7 @@ export function CompanyPolicyPage(): ReactNode {
 
   return (
     <SettingsPageContainer>
+      {dataUse}
       <SettingsSection title={gt`Organization`}>
         {textRow(
           gt`Name`,
@@ -673,9 +680,6 @@ export function CompanyPolicyPage(): ReactNode {
           ))
         )}
       </SettingsSection>
-      <p className="text-sm text-muted-foreground">
-        {planaDataUse(messages, managedTelemetryOffMessage(policy, messages))}
-      </p>
       <PlanaOrganizationMembers />
       {target?.app && <ProjectTrash target={target} />}
     </SettingsPageContainer>

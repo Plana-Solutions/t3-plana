@@ -23462,5 +23462,9 @@
   "5e138dff6f6f63ba": "Client automatisch registrieren, wenn der OAuth-Server dies erlaubt.",
   "628bcdc42a428476": "Ein Server mit diesem Namen existiert bereits.",
   "6932c6ae82d6e73f": "Je nach den Einstellungen deiner Organisation können Nutzungsdaten, Eingaben und Antworten des Agenten aufgezeichnet werden. Bei Fragen zum Datenschutz wende dich an deine Administration.",
-  "e771e345e8a77ed5": ["Warten auf Gerätefreigabe. Bestätigungscode: ", ["code"]]
+  "e771e345e8a77ed5": ["Warten auf Gerätefreigabe. Bestätigungscode: ", ["code"]],
+  "bb3b672937484716": [
+    ["telemetryOff"],
+    " Bei Fragen zum Datenschutz wende dich an deine Administration."
+  ]
 }

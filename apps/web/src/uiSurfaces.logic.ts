@@ -23,6 +23,8 @@ export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
     hiddenRows.add("t3-connect");
     hiddenRows.add("connect-device-approval");
     hiddenRows.add("mcp-url");
+    hiddenRows.add("publish-agent-activity");
+    hiddenRows.add("hold-webhooks-while-offline");
   }
   return {
     visible: (surface) => isUiSurfaceVisible(ui, surface),

@@ -23504,5 +23504,9 @@
   "e771e345e8a77ed5": [
     "En attente de l’approbation de l’appareil. Code de vérification : ",
     ["code"]
+  ],
+  "bb3b672937484716": [
+    ["telemetryOff"],
+    " Pour toute question sur la confidentialité, contactez votre administrateur."
   ]
 }

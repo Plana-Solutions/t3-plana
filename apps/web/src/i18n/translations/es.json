@@ -23393,5 +23393,9 @@
   "e771e345e8a77ed5": [
     "Esperando la aprobación del dispositivo. Código de verificación: ",
     ["code"]
+  ],
+  "bb3b672937484716": [
+    ["telemetryOff"],
+    " Consulta al administrador si tienes dudas sobre privacidad."
   ]
 }

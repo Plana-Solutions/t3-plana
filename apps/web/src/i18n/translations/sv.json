@@ -23235,5 +23235,9 @@
   "5e138dff6f6f63ba": "Registrera en klient automatiskt om OAuth-servern tillåter det.",
   "628bcdc42a428476": "Det finns redan en server med det här namnet.",
   "6932c6ae82d6e73f": "Beroende på organisationens inställningar kan användningsdata, dina instruktioner och agentens svar sparas. Kontakta administratören om du har frågor om integritet.",
-  "e771e345e8a77ed5": ["Väntar på att enheten ska godkännas. Verifieringskod: ", ["code"]]
+  "e771e345e8a77ed5": ["Väntar på att enheten ska godkännas. Verifieringskod: ", ["code"]],
+  "bb3b672937484716": [
+    ["telemetryOff"],
+    " Kontakta administratören om du har frågor om integritet."
+  ]
 }

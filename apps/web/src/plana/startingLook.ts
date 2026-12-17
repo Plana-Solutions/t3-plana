@@ -12,8 +12,9 @@ const PLANA_DATA_USE = msg(
 );
 
 export function planaDataUse(messages: MessageResolver, telemetryOff: string | undefined) {
-  const notice = messages(PLANA_DATA_USE);
-  return telemetryOff ? `${telemetryOff} ${notice}` : notice;
+  return telemetryOff === undefined
+    ? messages(PLANA_DATA_USE)
+    : messages(msg`${{ telemetryOff }} Ask your administrator about privacy.`);
 }
 
 const { organization, settings, clientSettings, ui } = STARTING_ORG_POLICY;

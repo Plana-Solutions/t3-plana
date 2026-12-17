@@ -23089,5 +23089,6 @@
   "5e138dff6f6f63ba": "Register a client automatically if the OAuth server allows it.",
   "628bcdc42a428476": "A server with this name already exists.",
   "6932c6ae82d6e73f": "Depending on your organization’s settings, usage data, prompts and agent responses may be recorded. Ask your administrator about privacy.",
-  "e771e345e8a77ed5": ["Waiting for device approval. Verification code: ", ["code"]]
+  "e771e345e8a77ed5": ["Waiting for device approval. Verification code: ", ["code"]],
+  "bb3b672937484716": [["telemetryOff"], " Ask your administrator about privacy."]
 }

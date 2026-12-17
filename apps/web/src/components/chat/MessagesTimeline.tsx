@@ -160,6 +160,7 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import { useMcpAppLinks } from "../../mcpAppPages/useMcpAppLinks";
 import { useChatViewMode } from "../../plana/inspection";
 import { useClientSettings } from "../../hooks/useSettings";
 
@@ -734,6 +735,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
+    resolveAppLink: useMcpAppLinks(activeThreadEnvironmentId, timelineEntries),
     pendingApprovalRequestIds,
     latestRun,
     usageLimitRunId,

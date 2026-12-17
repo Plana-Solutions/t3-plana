@@ -14,7 +14,7 @@ import { assetEnvironment } from "~/state/assets";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { planaCatalog, privateDocumentApp, saveAnswer } from "../projectSidebarState";
+import { planaCatalog, devDocumentAppId, documentApp, saveAnswer } from "../projectSidebarState";
 import { attachments, documents, emptyDraft, titleFor, type Part } from "./files";
 
 export const localDocumentsEnabled =
@@ -22,6 +22,8 @@ export const localDocumentsEnabled =
   !!import.meta.env.VITE_HOSTED_APP_CHANNEL &&
   typeof location !== "undefined" &&
   ["localhost", "127.0.0.1"].includes(location.hostname);
+
+export const documentSaveEnabled = localDocumentsEnabled || devDocumentAppId !== null;
 
 export type Source =
   | {
@@ -40,7 +42,8 @@ function useDocumentTarget(environmentId: EnvironmentId) {
   const { orgId, userId } = usePlanaAuth();
   const catalog = useAtomValue(planaCatalog);
   if (!userId || !orgId || catalog?.environmentId !== environmentId || !catalog.app) return null;
-  const app = privateDocumentApp(catalog.shown);
+  const app = documentApp(catalog.shown);
+  if (devDocumentAppId && (!app || catalog.app.id !== devDocumentAppId)) return null;
   if (
     !app &&
     catalog.pages.apps.some(
@@ -133,7 +136,13 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
     }
     setSaving(false);
   };
-  const label = saving ? gt`Saving…` : saved === id ? gt`Saved` : gt`Save`;
+  const label = saving
+    ? gt`Saving…`
+    : saved === id
+      ? gt`Saved`
+      : devDocumentAppId
+        ? gt`Share with colleagues`
+        : gt`Save`;
   const html = source.kind === "html";
   return (
     <SharedTooltipTrigger
@@ -142,7 +151,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
         <Button
           type="button"
           aria-label={label}
-          size={html ? "icon-xs" : "xs"}
+          size={html && !devDocumentAppId ? "icon-xs" : "xs"}
           variant={html ? "glass" : "ghost-muted"}
           disabled={saving || saved === id}
           onClick={() => void save()}
@@ -153,6 +162,11 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
         <CheckIcon className="size-3 text-primary" />
       ) : (
         <BookmarkIcon className={html ? "size-3.5" : "size-3"} />
+      )}
+      {devDocumentAppId && (
+        <span>
+          {label} · {gt`Working documents`}
+        </span>
       )}
     </SharedTooltipTrigger>
   );

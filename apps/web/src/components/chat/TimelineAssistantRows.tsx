@@ -18,7 +18,7 @@ import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { AnswerFeedback } from "../../plana/PlanaFeedback";
 import {
-  localDocumentsEnabled,
+  documentSaveEnabled,
   LocalDocumentsButton,
 } from "../../plana/localDocuments/LocalDocumentsButton";
 import { Button } from "../ui/button";
@@ -279,7 +279,7 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
-      {localDocumentsEnabled && !copyStreaming && !message.streaming && message.text?.trim() && (
+      {documentSaveEnabled && !copyStreaming && !message.streaming && message.text?.trim() && (
         <LocalDocumentsButton
           source={{
             kind: "answer",

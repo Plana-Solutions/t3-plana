@@ -20,7 +20,7 @@ import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
-  localDocumentsEnabled,
+  documentSaveEnabled,
   LocalDocumentsButton,
 } from "../../plana/localDocuments/LocalDocumentsButton";
 
@@ -105,7 +105,7 @@ export function HtmlRenderFrame(props: {
             onFullscreenChange={onFullscreenChange}
           />
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
-            {localDocumentsEnabled && (
+            {documentSaveEnabled && (
               <LocalDocumentsButton
                 source={{ kind: "html", title, attachmentId, environmentId: props.environmentId }}
               />

@@ -501,11 +501,18 @@ export function showMoreItems(
   else registry.update(pageLimits(key), (count) => count + 1);
 }
 
-// Only the isolated copy has a per-user Executor session. Hosted bots share one identity.
-export function privateDocumentApp(apps: ReadonlyArray<McpAppPagesApp>) {
+const devOrigin = "https://dashboard-dev.planasolutions.ai";
+export const devDocumentAppId =
+  import.meta.env.VITE_HOSTED_APP_URL === devOrigin &&
+  typeof location !== "undefined" &&
+  location.origin === devOrigin
+    ? "cpamp-trial"
+    : null;
+
+export function documentApp(apps: ReadonlyArray<McpAppPagesApp>) {
   return apps.find(
     (app) =>
-      app.id === "arbetsdokument-local" &&
+      app.id === (devDocumentAppId ?? "arbetsdokument-local") &&
       app.pages.some((page) => page.pageTool === app.id + ".artifacts.library" && page.sidebar) &&
       app.pages.some((page) => page.pageTool === app.id + ".artifacts.open" && page.readOnly),
   );
@@ -535,7 +542,7 @@ export async function saveAnswer(
   if (
     !catalog?.app ||
     catalog.environmentId !== environmentId ||
-    privateDocumentApp(catalog.shown)?.id !== app.id
+    documentApp(catalog.shown)?.id !== app.id
   )
     return false;
   const result = await invoke(registry, {
@@ -543,7 +550,7 @@ export async function saveAnswer(
     input: {
       pageTool: app.id + ".artifacts.library",
       name: app.id + ".artifacts.save_answer",
-      arguments: answer,
+      arguments: app.id === devDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
     },
   });
   const doc = result?.structuredContent;

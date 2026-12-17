@@ -114,7 +114,7 @@ import {
 } from "./projectSidebar.logic";
 import {
   appTool,
-  privateDocumentApp,
+  documentApp,
   showMoreItems,
   createBlankProject,
   createProperty,
@@ -428,7 +428,7 @@ function ActionRow(props: {
 }
 
 function browserDocuments(target: PlanaSidebarTarget, canOpen: boolean) {
-  if (!localDocumentsEnabled || !canOpen || privateDocumentApp(target.apps)) return null;
+  if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
   const library = target.apps.find((app) =>
     app.pages.some((page) => page.sidebar && page.pageTool === app.id + ".artifacts.library"),
   );

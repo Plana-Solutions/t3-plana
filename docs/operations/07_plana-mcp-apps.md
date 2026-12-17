@@ -55,26 +55,28 @@ and deployments leave domain triggers unchanged. Cloudflare must route
 the static site. This route is managed outside the repo. The dev policy Worker's
 `PLANA_AUTH_BASE_URL` must be `https://dashboard-dev.planasolutions.ai`.
 
-Start at the repo root in a clean checkout without local env files or inherited Vite overrides.
+Run this in Bash at the repo root in a clean checkout without local env files.
 Vite embeds service URLs at build time. Keep `--env dev` on both Wrangler commands
 because the default target is production. The signing key check rejects the static
 site's HTML fallback if the auth route is missing.
 
-```sh
+```bash
 (
   set -e
   tag=$(git rev-parse --short=12 HEAD)
+  changes=$(git status --porcelain)
+  if [ -n "$changes" ]; then echo "Use a clean checkout before tagging the build" >&2; exit 1; fi
   for file in .env .env.local apps/web/.env apps/web/.env.local apps/web/.env.production apps/web/.env.production.local; do
     if [ -f "$file" ]; then echo "Use a clean checkout without $file" >&2; exit 1; fi
   done
-  unset VITE_WS_URL VITE_HTTP_URL VITE_HOSTED_APP_CHANNEL T3CODE_BUILT_DEV PLANA_LOCAL_PREVIEW
+  unset "${!VITE_@}" "${!T3CODE_@}" "${!EXPO_PUBLIC_@}" "${!PLANA_@}"
   export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
   export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
   export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
   export T3CODE_RELAY_URL=https://relay-dev.planasolutions.ai
   node --input-type=module -e '
     const res = await fetch(process.env.VITE_PLANA_AUTH_URL + "/api/plana-auth/jwks")
-    const { keys } = await res.json()
+    const { keys } = await res.json().catch(() => ({}))
     if (!res.ok || !Array.isArray(keys) || !keys.length) throw Error("Check dev auth routing")
   '
   vp run --filter @t3tools/web build

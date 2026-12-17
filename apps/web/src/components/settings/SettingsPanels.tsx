@@ -79,7 +79,11 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
-import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import {
+  PLANA_DATA_USE,
+  managedTelemetryOffMessage,
+  usePrimaryManagedPolicy,
+} from "../../state/managedPolicy";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -2589,7 +2593,12 @@ export function AboutSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="legal" title={gt`Legal`}>
-        {!STARTING_LOOK && (
+        {STARTING_LOOK ? (
+          <SettingsRow
+            {...setting("privacy-policy")}
+            description={telemetryOff ?? messages(PLANA_DATA_USE)}
+          />
+        ) : (
           <SettingsRow
             {...setting("privacy-policy")}
             description={

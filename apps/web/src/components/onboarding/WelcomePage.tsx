@@ -91,6 +91,7 @@ import { readProjects, useProjects, waitForProject } from "../../state/entities"
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import {
   managedInstanceLocks,
+  PLANA_DATA_USE,
   managedTelemetryOffMessage,
   useManagedPolicy,
 } from "../../state/managedPolicy";
@@ -371,7 +372,7 @@ export function WelcomePage({
                 </Button>
               </div>
             </div>
-            {!STARTING_LOOK && <TelemetryNotice environmentId={environmentId} />}
+            <TelemetryNotice environmentId={environmentId} />
           </div>
         </div>
       </div>
@@ -425,7 +426,9 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
   const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId), messages);
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
-      {telemetryOff === undefined ? (
+      {STARTING_LOOK ? (
+        (telemetryOff ?? messages(PLANA_DATA_USE))
+      ) : telemetryOff === undefined ? (
         <T>
           T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the{" "}
           <a

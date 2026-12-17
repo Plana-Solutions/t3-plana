@@ -678,7 +678,13 @@ export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }
     typeof cases.page === "object" &&
     "supportsProjectDeletion" in cases.page &&
     cases.page.supportsProjectDeletion === true;
-  if (!supportsProjects && !properties.supportsUpdates && !properties.unavailable) return null;
+  if (
+    !cases.unavailable &&
+    !supportsProjects &&
+    !properties.supportsUpdates &&
+    !properties.unavailable
+  )
+    return null;
   return (
     <section className="rounded-lg border border-border bg-card p-4">
       <h2>
@@ -694,16 +700,27 @@ export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }
       </h2>
       {expanded && (
         <>
-          {supportsProjects ? (
+          {supportsProjects || cases.unavailable ? (
             <>
               <h3 className="mt-3 text-sm font-medium">
                 <T>Projects</T>
               </h3>
-              <DeletedProjects target={target} />
+              {cases.unavailable ? (
+                <EmptyRow>
+                  <T>Could not load projects.</T>
+                </EmptyRow>
+              ) : (
+                <DeletedProjects target={target} />
+              )}
             </>
           ) : null}
           {(properties.supportsUpdates || properties.unavailable) && (
-            <DeletedProperties target={target} properties={properties} />
+            <>
+              <h3 className="mt-3 text-sm font-medium">
+                <T>Properties</T>
+              </h3>
+              <DeletedProperties target={target} properties={properties} />
+            </>
           )}
         </>
       )}
@@ -773,9 +790,6 @@ function DeletedProperties({
   const deleted = properties.items.filter((item) => item.archived);
   return (
     <>
-      <h3 className="mt-3 text-sm font-medium">
-        <T>Properties</T>
-      </h3>
       {deleted.length > 0 && (
         <ul className="divide-y divide-border">
           {deleted.map((property) => (

@@ -354,7 +354,11 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
   }
 }
 
-function workspaceHeadline(located: Located, resolve: M): string {
+function workspaceHeadline(
+  located: Located,
+  failure: ConnectionAttemptError | null,
+  resolve: M,
+): string {
   switch (located.cause) {
     case "offline":
       return resolve(msg("You are offline. Check your connection."));
@@ -362,8 +366,12 @@ function workspaceHeadline(located: Located, resolve: M): string {
       return resolve(msg("Signing you in…"));
     case "tunnel_pending":
       return resolve(msg("Preparing your workspace…"));
-    case "approval_pending":
-      return resolve(msg("Waiting for device approval."));
+    case "approval_pending": {
+      const code =
+        failure?._tag === "ConnectionTransientError" ? failure.verificationCode : undefined;
+      const message = resolve(msg("Waiting for device approval."));
+      return code ? `${message} ${code}` : message;
+    }
     case "clock_skew":
       return resolve(msg("Check the date and time on this device and try again."));
     case "not_linked":
@@ -387,7 +395,7 @@ export function presentConnectionDiagnosis(
   if (located === null) return null;
   if (input.hideConnectionDetails) {
     return {
-      headline: workspaceHeadline(located, resolve),
+      headline: workspaceHeadline(located, input.state.lastFailure, resolve),
       hops: [],
       steps: [],
       facts: [],

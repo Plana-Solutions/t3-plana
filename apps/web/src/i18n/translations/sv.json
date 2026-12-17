@@ -23182,5 +23182,6 @@
   "41afd7df5d417dd2": "Alla agenter kan använda servern utan att ändra sin egen konfiguration.",
   "48f888378b34b447": "Använd en klient som du själv registrerat för servrar som Googles där automatisk registrering inte tillåts.",
   "5e138dff6f6f63ba": "Registrera en klient automatiskt om OAuth-servern tillåter det.",
-  "628bcdc42a428476": "Det finns redan en server med det här namnet."
+  "628bcdc42a428476": "Det finns redan en server med det här namnet.",
+  "6932c6ae82d6e73f": "Beroende på organisationens inställningar kan användningsdata, dina instruktioner och agentens svar sparas. Kontakta administratören om du har frågor om integritet."
 }

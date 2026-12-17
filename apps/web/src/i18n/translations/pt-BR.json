@@ -23350,5 +23350,6 @@
   "41afd7df5d417dd2": "Todos os agentes podem usar este servidor sem alterar suas configurações.",
   "48f888378b34b447": "Para servidores como o do Google, que não permitem registro automático, use um cliente registrado por você.",
   "5e138dff6f6f63ba": "Registrar um cliente automaticamente se o servidor OAuth permitir.",
-  "628bcdc42a428476": "Já existe um servidor com esse nome."
+  "628bcdc42a428476": "Já existe um servidor com esse nome.",
+  "6932c6ae82d6e73f": "Dependendo das configurações da sua organização, os dados de uso, as instruções e as respostas do agente podem ser registrados. Em caso de dúvidas sobre privacidade, consulte o administrador."
 }

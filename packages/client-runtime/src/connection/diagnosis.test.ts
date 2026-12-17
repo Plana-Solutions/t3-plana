@@ -8,6 +8,7 @@ import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import { mapManagedRelayError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
@@ -64,6 +65,26 @@ describe("presentConnectionDiagnosis", () => {
       facts: [],
       moreInfoUrl: null,
     });
+  });
+
+  it("keeps the verification code available without exposing connection details", () => {
+    const diagnosis = presentConnectionDiagnosis({
+      hostLabel: "Private host",
+      state: backoff(
+        new ConnectionTransientError({
+          reason: "approval-pending",
+          detail: "Approve on Private host",
+          verificationCode: "123456",
+          traceId: "trace-1",
+          hop: "server",
+          via: "relay",
+          failureCause: "approval_pending",
+        }),
+      ),
+      via: "relay",
+      hideConnectionDetails: true,
+    });
+    expect(diagnosis?.headline).toBe("Waiting for device approval. 123456");
   });
 
   it("tells a working tunnel apart from T3 Code not answering", () => {

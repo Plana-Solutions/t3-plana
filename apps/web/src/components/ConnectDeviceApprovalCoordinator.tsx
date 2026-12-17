@@ -16,7 +16,7 @@ import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
-import { msg, plural, part } from "gt-react";
+import { msg, plural, part, useLocale } from "gt-react";
 
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
@@ -91,6 +91,7 @@ function useCanReviewDevices() {
 function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<ManagedHost> }) {
   const navigate = useNavigate();
   const canReview = useCanReviewDevices();
+  const locale = useLocale();
   const product = "T3 Connect";
   const access = useAtomValue(
     accessChangesAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
@@ -135,7 +136,11 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices;
     if (!firstHost || !firstDevice) return close();
-    const device = describeConnectDeviceClient(firstDevice);
+    const device = canReview
+      ? describeConnectDeviceClient(firstDevice)
+      : new Intl.ListFormat(locale).format(
+          notice.devices.map((item) => describeConnectDeviceClient(item)),
+        );
     // The watermark is part of the key: Dismiss and Review save the one they were built with.
     // So is the device text: a reconnect can change a known device's details.
     const renderedKey = [
@@ -161,7 +166,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
               )}`,
             ),
       description: !canReview
-        ? notice.devices.map((item) => describeConnectDeviceClient(item)).join(", ")
+        ? device
         : notice.devices.length === 1
           ? m(msg`${{ device }} connected through ${{ product }}. Not you? Review it.`)
           : m(
@@ -199,7 +204,8 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       },
     });
     if (shown.current) {
-      toastManager.update(shown.current.toastId, options);
+      // Base UI merges updates, so omitting the action would leave Review visible.
+      toastManager.update(shown.current.toastId, { ...options, actionProps: options.actionProps });
       shown.current = { toastId: shown.current.toastId, renderedKey };
     } else {
       shown.current = { toastId: toastManager.add(options), renderedKey };

@@ -1,5 +1,5 @@
 import appCss from "../index.css?inline";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
@@ -25,21 +25,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
 import { PlanaProjectSidebar, ProjectTrash } from "./PlanaProjectSidebar";
 import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.logic";
-import {
-  appTool,
-  changeProject,
-  createProperty,
-  caseLinks,
-  planaSidebarView,
-  type PendingCaseLink,
-} from "./projectSidebarState";
-
-const hoisted = vi.hoisted(() => ({
-  linkCase: vi.fn(),
-  newChatShell: null as null | Atom.Writable<{
-    readonly issues?: ReadonlyArray<ThreadIssueLink>;
-  } | null>,
-}));
+import { appTool, changeProject, createProperty, planaSidebarView } from "./projectSidebarState";
 
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/query", { spy: true });
@@ -55,21 +41,11 @@ vi.mock(import("../mcpAppPages/state"), async (original) => {
 });
 vi.mock(import("./projectSidebarState"), async (original) => {
   const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const shell = Atom.make<{ readonly issues?: ReadonlyArray<ThreadIssueLink> } | null>(null).pipe(
-    Atom.keepAlive,
-  );
-  hoisted.newChatShell = shell;
-  hoisted.linkCase.mockResolvedValue({ _tag: "Success" });
   return {
     ...actual,
     appTool: vi.fn(),
     changeProject: vi.fn(),
     createProperty: vi.fn(),
-    caseLinks: actual.createCaseLinkAtoms({
-      threadShellAtom: () => shell,
-      linkCase: hoisted.linkCase,
-    }),
   };
 });
 
@@ -454,24 +430,18 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ny chatt" }));
     expect(startThread).toHaveBeenCalledExactlyOnceWith(
       scopeProjectRef(environmentId, hiddenProjectId),
+      {
+        initialIssue: {
+          tracker: "executor",
+          host: "executor",
+          scope: `${APP_ID}/general`,
+          key: "1",
+          displayKey: "#1",
+          title: cases[0]!.title,
+          url: expect.stringContaining(`/${environmentId}/pages/${app.showCaseTool}`),
+        },
+      },
     );
-    await vi.waitFor(() => expect(appAtomRegistry.get(caseLinks.pending)).toHaveLength(1));
-    expect(hoisted.linkCase).not.toHaveBeenCalled();
-
-    appAtomRegistry.set(hoisted.newChatShell!, { issues: [] });
-    await vi.waitFor(() => expect(hoisted.linkCase).toHaveBeenCalledTimes(1));
-    const link = hoisted.linkCase.mock.calls[0]![1] as PendingCaseLink;
-    expect(link).toMatchObject({
-      threadRef: scopeThreadRef(environmentId, newThreadId),
-      projectId: hiddenProjectId,
-      key: { tracker: "executor", host: "executor", scope: `${APP_ID}/general`, key: "1" },
-      displayKey: "#1",
-      title: cases[0]!.title,
-    });
-    expect(link.url).toContain(`/${environmentId}/pages/${app.showCaseTool}`);
-    await vi.waitFor(() => expect(appAtomRegistry.get(caseLinks.pending)).toEqual([]));
-    appAtomRegistry.set(hoisted.newChatShell!, { issues: [] });
-    expect(hoisted.linkCase).toHaveBeenCalledTimes(1);
 
     await userEvent.click(screen.getByRole("button", { name: "Alla projekt" }));
 

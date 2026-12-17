@@ -33,7 +33,8 @@ import { workspacePath } from "@t3tools/shared/planaPolicyToken";
 import { workspaceMcp, workspaceToken } from "./provisioning/workspace.ts";
 import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
-import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
+import { loadExecutorConnections, nonEmptyRedactedConfig, nonEmptyStringConfig } from "./config.ts";
+import { executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
 import * as PolicyControlPlane from "./service.ts";
 
@@ -71,38 +72,9 @@ const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
   return decoded.value;
 });
 
-const parseExecutorConnections = Effect.fn("PolicyWorker.parseExecutorConnections")(function* (
-  raw: Option.Option<string>,
-) {
-  if (Option.isNone(raw)) return undefined;
-  const decoded = decodeExecutorConnections(raw.value);
-  if (Exit.isFailure(decoded)) {
-    return yield* Effect.die(
-      "PLANA_EXECUTOR_CONNECTIONS must map organization IDs to scoped connection IDs",
-    );
-  }
-  const ids = Object.values(decoded.value);
-  if (ids.some((id) => id.trim() !== id) || new Set(ids).size !== ids.length) {
-    return yield* Effect.die(
-      "Each organization needs a distinct Executor connection ID without surrounding whitespace",
-    );
-  }
-  return decoded.value;
-});
-
 const DEFAULT_EXECUTOR_MCP_URL = executorNextOrigin + "/mcp";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
-
-const nonEmptyStringConfig = (name: string) =>
-  Config.option(Config.String(name)).pipe(
-    Effect.map(Option.filter((value) => value.trim().length > 0)),
-  );
-
-const nonEmptyRedactedConfig = (name: string) =>
-  Config.option(Config.Redacted(name)).pipe(
-    Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
-  );
 
 function executorEndpoint(value: string) {
   const url = new URL(value);
@@ -270,9 +242,7 @@ export const layer = PolicyApi.make(
     const orgTokens = yield* parseOrgTokens(
       yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS")),
     );
-    const executorConnections = yield* parseExecutorConnections(
-      yield* Config.option(Config.String("PLANA_EXECUTOR_CONNECTIONS")),
-    );
+    const executorConnections = yield* loadExecutorConnections;
     const executorMcpUrl = executorEndpoint(
       Option.getOrElse(
         yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL"),
@@ -302,7 +272,7 @@ export const layer = PolicyApi.make(
     const parentToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
     const provisioningConfig = yield* Provisioning.loadProvisioningConfig;
     const provisioningEnabled = provisioningConfig !== null;
-    const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
+    const authDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
         .jurisdiction("eu")
@@ -580,7 +550,7 @@ export const layer = PolicyApi.make(
           sendAccountEvent,
           auth,
           key: filesKey.value,
-          db: yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb),
+          db: authDb,
           origin: authBaseUrl,
           stage,
           zone: yield* Config.String("RELAY_TUNNEL_ZONE_NAME").pipe(
@@ -600,7 +570,7 @@ export const layer = PolicyApi.make(
             .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
         ).pipe(Effect.provide(FetchHttpClient.layer));
       if (pathname === "/v1/app-files" && provisioningConfig)
-        return yield* fileApi(fileDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
+        return yield* fileApi(authDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
           Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
         );
       if (

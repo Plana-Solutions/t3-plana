@@ -1,4 +1,4 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { issueTrackerBindings } from "@t3tools/client-runtime/state/issue-trackers";
 import {
   AuthOrchestrationOperateScope,
@@ -12,7 +12,6 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import type { createScratchProjectActions } from "../hooks/useScratchProject";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { environmentProjects } from "../state/projects";
 import { environmentSession, sessionHasScope } from "../state/session";
@@ -24,13 +23,7 @@ import {
   type ProjectCase,
   type PropertyApp,
 } from "./projectSidebar.logic";
-import {
-  activeCaseResult,
-  appTool,
-  caseLinks,
-  planaCatalog,
-  planaSidebarView,
-} from "./projectSidebarState";
+import { activeCaseResult, appTool, planaCatalog, planaSidebarView } from "./projectSidebarState";
 import { readCachedSidebarTool, sidebarCacheKey } from "./sidebarCache";
 
 export const deskProjectsFor = Atom.family((environmentId: EnvironmentId) =>
@@ -154,26 +147,23 @@ export async function startProjectChat(
     workspace = scopeProjectRef(environmentId, scratch.id);
   }
   onNavigate?.();
-  const started = await handleNewThread(workspace);
-  if (!started) return;
-  caseLinks.request(appAtomRegistry, {
-    threadRef: scopeThreadRef(environmentId, started.threadId),
-    projectId: workspace.projectId,
-    key: caseIssueKey(app.id, project),
-    url:
-      project.url ??
-      new URL(
-        router.buildLocation({
-          to: "/$environmentId/pages/$pageTool",
-          params: { environmentId, pageTool: app.showCaseTool },
-          search: { args: { desk: project.desk, key: project.key } },
-        }).href,
-        window.location.origin,
-      ).href,
-    displayKey: caseDisplayKey(project),
-    title: project.title,
+  return handleNewThread(workspace, {
+    initialIssue: {
+      ...caseIssueKey(app.id, project),
+      url:
+        project.url ??
+        new URL(
+          router.buildLocation({
+            to: "/$environmentId/pages/$pageTool",
+            params: { environmentId, pageTool: app.showCaseTool },
+            search: { args: { desk: project.desk, key: project.key } },
+          }).href,
+          window.location.origin,
+        ).href,
+      displayKey: caseDisplayKey(project),
+      title: project.title,
+    },
   });
-  return started;
 }
 
 export async function startPlanaChat(

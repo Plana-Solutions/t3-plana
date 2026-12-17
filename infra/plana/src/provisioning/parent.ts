@@ -9,11 +9,10 @@ import * as Schema from "effect/Schema";
 import { sign } from "@distilled.cloud/aws4signer";
 import { R2 } from "@alchemy.run/cloudflare";
 import { companyFileId, projectFilesPrefix, projectOutputsPrefix } from "../projectFiles.ts";
-import { ParentSecret, projectId, type Runtime } from "./model.ts";
+import { ParentSecret, type Runtime } from "./model.ts";
+import { infisicalSecret } from "./storage.ts";
 
-const parentResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ secret: Schema.Struct({ secretValue: ParentSecret }) }),
-);
+const decodeParent = Schema.decodeUnknownEffect(ParentSecret);
 
 // The Worker identity can only read /plana-parents in its own stage.
 export const readParent = Effect.fn("Provisioning.readParent")(
@@ -23,23 +22,11 @@ export const readParent = Effect.fn("Provisioning.readParent")(
   ) {
     const name = `R2_${(yield* companyFileId(orgId)).toUpperCase()}`;
     if (name !== storage.secret) return yield* Effect.fail("Invalid credential reference");
-    const url = new URL(`https://eu.infisical.com/api/v4/secrets/${name}`);
-    url.search = new URLSearchParams({
-      projectId,
-      environment: stage,
-      secretPath: "/plana-parents",
-      expandSecretReferences: "false",
-    }).toString();
-    const response = yield* HttpClientRequest.get(url).pipe(
-      HttpClientRequest.bearerToken(Redacted.value(token)),
-      HttpClient.execute,
+    const raw = yield* infisicalSecret(token, stage, "/plana-parents", name).pipe(
       Effect.provide(FetchHttpClient.layer),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     );
-    if (response.status !== 200) return yield* Effect.fail("Parent unavailable");
-    const {
-      secret: { secretValue: value },
-    } = yield* parentResponse(yield* response.json);
+    const value = yield* decodeParent(raw);
     if (
       value.orgId !== orgId ||
       value.bucketName !== storage.bucket ||

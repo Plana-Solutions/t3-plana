@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
   type EnvironmentId,
+  type InitialThreadIssue,
   type ModelSelection,
   type RuntimeMode,
   type ThreadId,
@@ -22,7 +23,6 @@ import {
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
-import { initialCaseLink } from "../../plana/projectSidebarState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -92,6 +92,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
 
   return async ({
     threadId,
+    initialIssue,
     project,
     branch,
     selections,
@@ -106,6 +107,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     draftChangedDuringPreparation,
   }: {
     readonly threadId: ThreadId;
+    readonly initialIssue: InitialThreadIssue | undefined;
     readonly project: EnvironmentProject;
     readonly branch: string;
     readonly selections: ReadonlyArray<ModelSelection>;
@@ -192,11 +194,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   interactionMode: DEFAULT_INTERACTION_MODE,
                   bootstrap: {
                     createThread: {
-                      ...initialCaseLink(
-                        appAtomRegistry,
-                        scopeThreadRef(environmentId, threadId),
-                        project.id,
-                      ),
+                      ...(initialIssue ? { initialIssue } : {}),
                       projectId: project.id,
                       title,
                       modelSelection: target.selection,

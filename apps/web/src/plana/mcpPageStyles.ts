@@ -4,7 +4,6 @@ import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import { MCP_APP_HOST_CONTROLS_CSS } from "~/mcpAppPages/hostControls";
 import layout from "./pageLayout.css?inline";
 import property from "./mcpPage.css?inline";
-import documents from "./workingDocuments.css?inline";
 
 // Isolated app frames cannot inherit the shell's font faces or CSS variables.
 const base = `
@@ -43,7 +42,6 @@ ${base}
 }
 @scope ([data-plana-page]) { ${MCP_APP_HOST_CONTROLS_CSS} }
 @scope (:root:has(main > .property)) { ${property} }
-@scope (:root:has(#plana > .shell)) { ${documents} }
 `;
 
 export function planaPageStyles(theme: HtmlRenderTheme) {

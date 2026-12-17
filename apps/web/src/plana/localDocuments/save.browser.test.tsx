@@ -118,9 +118,9 @@ it("shares page sizing and theme across the property template, documents and new
   try {
     const doc = frame.contentDocument!;
     doc.body.innerHTML = `
-    <style>#plana {color-scheme:light; background:white;} [data-content] h1 {font-size:30px}</style>
+    <style>[data-content] h1 {font-size:30px}</style>
     <main><div class="property"><h1>Projekt</h1></div></main>
-    <div id="plana"><div class="shell"><main><div class="body"><h1>Arbetsdokument</h1><button class="doc">Fil</button><div data-content><h1>Rapport</h1></div></div></main></div></div>
+    <main><div class="property"><h1>Arbetsdokument</h1><button class="document">Fil</button><article data-content><h1>Rapport</h1></article></div></main>
     <main data-plana-page><h1>App</h1><button data-variant="primary">OK</button><div data-slot="row">Rad</div></main>
     `;
     const sheet = doc.createElement("style");
@@ -138,13 +138,15 @@ it("shares page sizing and theme across the property template, documents and new
           "--border": "gray",
         },
       });
-      expect(style("#plana").backgroundColor).toBe(style("body").backgroundColor);
-      expect(style("#plana").colorScheme).toBe(appearance);
-      expect(style(".doc").minHeight).toBe(style('[data-slot="row"]').minHeight);
+      expect(style("body").backgroundColor).toBe(
+        appearance === "light" ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)",
+      );
+      expect(style(".property").colorScheme).toBe(appearance);
+      expect(style(".document").minHeight).toBe(style('[data-slot="row"]').minHeight);
       expect(style('[data-variant="primary"]').display).toBe("inline-flex");
       for (const width of [960, 390]) {
         frame.style.width = width + "px";
-        for (const selector of ["#plana h1", "[data-plana-page] h1"]) {
+        for (const selector of ["main:has(.document) h1", "[data-plana-page] h1"]) {
           expect(style(selector).fontSize).toBe(style(".property h1").fontSize);
           expect(style(selector).fontFamily).toBe(style(".property h1").fontFamily);
         }

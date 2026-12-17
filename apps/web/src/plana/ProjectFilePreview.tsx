@@ -161,7 +161,7 @@ export default function ProjectFilePreview(props: {
       {localDocumentsEnabled &&
         canRead &&
         filePreviewKind({ name }) === "html" &&
-        key.includes("/Arbetsdokument/") && (
+        key.split("/").includes("Arbetsdokument") && (
           <div className="flex justify-end p-2">
             <Button
               size="compact"
@@ -178,7 +178,7 @@ export default function ProjectFilePreview(props: {
               >
                 <DialogPopup className="h-[85dvh] w-[92vw] max-w-5xl">
                   <DialogTitle>{name}</DialogTitle>
-                  <HtmlRenderDocument title={name} src={report} className="h-full w-full" />
+                  <HtmlRenderDocument title={name} src={report} className="min-h-0 w-full flex-1" />
                 </DialogPopup>
               </Dialog>
             )}

@@ -5,7 +5,7 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import { readThreadTurnItems } from "~/state/entities";
 import type { Source } from "./LocalDocumentsButton";
 
-export type Part = { type: "html" | "md" | "json"; title: string; body: string };
+export type Part = { type: "html" | "md"; title: string; body: string; controls?: string };
 export type Entry = {
   id: string;
   name: string;
@@ -13,7 +13,7 @@ export type Entry = {
   archived: boolean;
   time: number;
   links: string[];
-  files: { title: string; type: Part["type"] }[];
+  files: { title: string; type: Part["type"] | "json" }[];
 };
 export type Draft = Pick<Entry, "name" | "links" | "archived" | "version"> & {
   id?: string;
@@ -72,7 +72,22 @@ export function documents(scope: string) {
     getDocument: (id: string, version: number) =>
       transact<Entry & Draft>(scope, "readonly", (tx, done) => {
         const read = tx.objectStore("versions").get([id, version]);
-        read.onsuccess = () => (read.result ? done(read.result) : tx.abort());
+        read.onsuccess = () => {
+          if (!read.result) return tx.abort();
+          // Older local revisions stored controls in separate JSON entries by original array position.
+          const parts: (Part | { type: "json"; title: string; body: string })[] = read.result.parts;
+          const controls = new Map(
+            parts.filter((p) => p.type === "json").map((p) => [p.title, p.body]),
+          );
+          done({
+            ...read.result,
+            parts: parts.flatMap((p, i) => {
+              if (p.type === "json") return [];
+              const state = controls.get("controls-" + i);
+              return state && p.type === "html" ? [{ ...p, controls: state }] : [p];
+            }),
+          });
+        };
       }),
     saveDocument: (draft: Draft) =>
       transact<Entry>(scope, "readwrite", (tx, done) => {
@@ -80,7 +95,8 @@ export function documents(scope: string) {
         const index = tx.objectStore("latest");
         const read = index.get(id);
         read.onsuccess = () => {
-          if (draft.sourceId && !draft.id && read.result && !read.result.archived) {
+          if (draft.sourceId && !draft.id && read.result) {
+            if (read.result.archived) return tx.abort();
             done(read.result);
             return;
           }

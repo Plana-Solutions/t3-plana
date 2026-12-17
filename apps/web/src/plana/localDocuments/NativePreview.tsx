@@ -24,12 +24,16 @@ addEventListener('load',()=>{
 export function htmlSource(body: string, state: string) {
   const html = body.includes('id="t3-theme"') ? body : injectHtmlRenderBootstrap(body);
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">`;
-  if (body.startsWith(policy) && body.endsWith(bridge)) {
-    if (state === "[]") return body;
-    const marker = body.lastIndexOf('<script type="application/json" id="plana-state">');
+  const prefix = "<!doctype html>" + policy;
+  if ((body.startsWith(policy) || body.startsWith(prefix)) && body.endsWith(bridge)) {
+    const normalized = body.startsWith(policy)
+      ? prefix + body.slice(policy.length).replace(/^\s*<!doctype[^>]*>/i, "")
+      : body;
+    if (state === "[]") return normalized;
+    const marker = normalized.lastIndexOf('<script type="application/json" id="plana-state">');
     if (marker >= 0)
       return (
-        body.slice(0, marker) +
+        normalized.slice(0, marker) +
         '<script type="application/json" id="plana-state">' +
         state.replaceAll("<", "\\u003c") +
         "</script>" +
@@ -37,8 +41,8 @@ export function htmlSource(body: string, state: string) {
       );
   }
   return (
-    policy +
-    html +
+    prefix +
+    html.replace(/^\s*<!doctype[^>]*>/i, "") +
     '<script type="application/json" id="plana-state">' +
     state.replaceAll("<", "\\u003c") +
     "</script>" +
@@ -46,18 +50,14 @@ export function htmlSource(body: string, state: string) {
   );
 }
 
-function Visual({
-  part,
-  state,
-  change,
-}: {
-  part: Part;
-  state: string;
-  change: (state: string) => void;
-}) {
+export function exportBody(part: Part) {
+  return part.type === "html" ? htmlSource(part.body, part.controls ?? "[]") : part.body;
+}
+
+function Visual({ part, change }: { part: Part; change: (state: string) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [src] = useState(
-    () => "data:text/html;charset=utf-8," + encodeURIComponent(htmlSource(part.body, state)),
+    () => "data:text/html;charset=utf-8," + encodeURIComponent(exportBody(part)),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- receives form edits from this sandboxed document
   useEffect(() => {
@@ -101,7 +101,6 @@ export function NativePreview({
   return (
     <div className="space-y-5">
       {parts.map((p, index) => {
-        if (p.type === "json") return null;
         if (p.type === "md")
           return (
             <ChatMarkdown
@@ -122,15 +121,12 @@ export function NativePreview({
               }
             />
           );
-        const title = "controls-" + index;
-        const stored = parts.find((x) => x.type === "json" && x.title === title);
         return (
           <Visual
             key={partKey(parts, p)}
             part={p}
-            state={stored?.body ?? "[]"}
-            change={(body) =>
-              update([...parts.filter((x) => x !== stored), { type: "json", title, body }])
+            change={(controls) =>
+              update(parts.map((part, i) => (i === index ? { ...part, controls } : part)))
             }
           />
         );

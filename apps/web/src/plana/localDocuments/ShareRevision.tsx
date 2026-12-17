@@ -7,7 +7,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { mcpAppPages } from "~/mcpAppPages/state";
 import { uploadFolder } from "../FolderImport";
 import { resolvePolicyApiUrl } from "../policyApiUrl";
-import { htmlSource } from "./NativePreview";
+import { exportBody } from "./NativePreview";
 import type { Draft } from "./files";
 
 export function ShareRevision({
@@ -29,6 +29,7 @@ export function ShareRevision({
   if (!apiUrl || !draft.id) return null;
   const name =
     draft.name
+      .trim()
       .replace(/[\\/:*?"<>|\p{Cc}]/gu, "-")
       .replace(/^\.+/, "")
       .slice(0, 80)
@@ -52,10 +53,7 @@ export function ShareRevision({
       return;
     setStatus("saving");
     const files = draft.parts.flatMap((part, index) => {
-      if (part.type === "json") return [];
-      const state = draft.parts.find((p) => p.type === "json" && p.title === "controls-" + index);
-      const body = state ? htmlSource(part.body, state.body) : part.body;
-      const file = new File([body], name + "-" + (index + 1) + "." + part.type);
+      const file = new File([exportBody(part)], name + "-" + (index + 1) + "." + part.type);
       return targets.map((target) => ({ file, path: target + "/" + file.name }));
     });
     const result = await uploadFolder(
@@ -66,7 +64,7 @@ export function ShareRevision({
       () => {},
     );
     mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { app });
-    setStatus(typeof result === "number" ? "error" : "shared");
+    setStatus(typeof result === "number" || result.skipped > 0 ? "error" : "shared");
   };
   return status === "shared" ? (
     <span role="status">{gt`Copy available in shared files`}</span>

@@ -92,8 +92,7 @@ import {
 import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 import { MCP_APP_HOST_CONTROLS_CSS } from "./hostControls";
-import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
-import { PLANA_PROPERTY_CSS, planaPageStyles } from "~/plana/mcpPageStyles";
+import { PLANA_PAGE_CSS } from "~/plana/mcpPageStyles";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 
 const NO_ARGUMENTS = {};
@@ -222,7 +221,6 @@ function PooledPage({
   active,
   managedPropertyAppId,
   propertyAppId,
-  styles,
   state,
   hidden,
 }: {
@@ -231,7 +229,6 @@ function PooledPage({
   readonly active: boolean;
   readonly managedPropertyAppId: string | undefined;
   readonly propertyAppId: string | undefined;
-  readonly styles: string | null;
   readonly state: McpAppPagesState | null;
   readonly hidden: ReadonlyArray<string>;
 }) {
@@ -482,7 +479,9 @@ function PooledPage({
         documentCss={
           entry.document.server !== "executor" || state?._tag !== "ready"
             ? undefined
-            : (styles ?? (appId === propertyAppId ? PLANA_PROPERTY_CSS : ""))
+            : appId === propertyAppId
+              ? PLANA_PAGE_CSS
+              : ""
         }
       />
       {!active || !messageRequest ? null : (
@@ -570,8 +569,6 @@ export function McpAppPageView({
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const hosted =
     STARTING_LOOK !== null && (settings === null || settings.mcpAppPages.server === "executor");
-  const theme = useHtmlRenderTheme();
-  const styles = hosted ? planaPageStyles(theme) : null;
   const pagesQuery = useEnvironmentQuery(
     mcpAppPages.pages({
       environmentId,
@@ -852,7 +849,6 @@ export function McpAppPageView({
                 active={visible && !switchingInPlace}
                 managedPropertyAppId={managedPropertyAppId}
                 propertyAppId={propertyAppId}
-                styles={styles}
                 state={state}
                 hidden={hidden}
               />

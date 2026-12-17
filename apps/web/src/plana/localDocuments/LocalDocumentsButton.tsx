@@ -41,7 +41,16 @@ function useDocumentTarget(environmentId: EnvironmentId) {
   const catalog = useAtomValue(planaCatalog);
   if (!userId || !orgId || catalog?.environmentId !== environmentId || !catalog.app) return null;
   const app = privateDocumentApp(catalog.shown);
-  if (!app && privateDocumentApp(catalog.pages.apps)) return null;
+  if (
+    !app &&
+    catalog.pages.apps.some(
+      (candidate) =>
+        candidate.pages.some(
+          (page) => page.sidebar && page.pageTool === candidate.id + ".artifacts.library",
+        ) && !catalog.shown.some((shown) => shown.id === candidate.id),
+    )
+  )
+    return null;
   return { scope: JSON.stringify([orgId, userId, environmentId, catalog.app.id]), app };
 }
 
@@ -115,7 +124,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
       toastManager.add({
         type: "error",
         title: gt`Could not save file`,
-        description: error instanceof Error ? error.message : "",
+        description: error instanceof Error && error.message ? error.message : undefined,
       });
     } finally {
       setSaving(false);

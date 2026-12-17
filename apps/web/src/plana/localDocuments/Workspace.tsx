@@ -29,11 +29,13 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
-import { NativePreview } from "./NativePreview";
+import { NativePreview, exportBody } from "./NativePreview";
 import { emptyDraft, documents, type Draft, type Entry, type Part, partKey } from "./files";
 
 function download(part: Part) {
-  const url = URL.createObjectURL(new Blob([part.body], { type: "application/octet-stream" }));
+  const url = URL.createObjectURL(
+    new Blob([exportBody(part)], { type: "application/octet-stream" }),
+  );
   const a = document.createElement("a");
   a.href = url;
   a.download = part.title + "." + part.type;
@@ -146,7 +148,7 @@ export function LocalLibrary({
     setError("");
   }
   const back = () => {
-    if (!leave()) return;
+    if (busy || !leave()) return;
     show(null);
     void perform(async () => setCatalog(await library()));
   };
@@ -154,6 +156,7 @@ export function LocalLibrary({
     if (leave()) void perform(async () => show(await getDocument(id, v), top));
   };
   const change = (v: Draft) => {
+    if (busy) return;
     setDraft(v);
     setDirty(true);
     onDirty?.(true);
@@ -176,16 +179,14 @@ export function LocalLibrary({
   const controls = () =>
     draft && (
       <Button
-        disabled={
-          busy || !draft.name.trim() || !draft.parts.some((p) => p.type !== "json" && p.body.trim())
-        }
+        disabled={busy || !draft.name.trim() || !draft.parts.some((p) => p.body.trim())}
         onClick={() => void save(draft)}
       >
         <BookmarkIcon />
         {isOld ? gt`Restore as new version` : draft.id ? gt`Save changes` : gt`Save and open`}
       </Button>
     );
-  const files = draft?.parts.filter((p) => p.type !== "json") ?? [];
+  const files = draft?.parts ?? [];
   const docs = catalog?.filter(
     (d) =>
       d.archived === archive &&
@@ -223,7 +224,7 @@ export function LocalLibrary({
     );
   }
   return (
-    <div className="flex h-full min-h-0">
+    <div inert={busy} aria-busy={busy} className="flex h-full min-h-0">
       {example && (
         <aside className="hidden w-56 shrink-0 border-r border-border bg-sidebar p-3 text-sidebar-foreground md:block">
           <SidebarMenu>
@@ -367,38 +368,31 @@ export function LocalLibrary({
                       {gt`Saved in this browser. Links are used for local search.`}
                     </p>
                     <Links choices={choices} draft={draft} change={change} />
-                    {draft.parts.map((p, i) =>
-                      p.type === "json" ? null : (
-                        <details
-                          key={partKey(draft.parts, p)}
-                          open={Boolean(draft.id) || !showExample}
-                          className="space-y-2"
-                        >
-                          <summary className="cursor-pointer font-medium">
-                            {p.title} · {p.type.toUpperCase()}
-                          </summary>
-                          <Textarea
-                            aria-label={p.title}
-                            rows={p.type === "md" ? 8 : 4}
-                            value={p.body}
-                            onChange={(e) => {
-                              const body = e.currentTarget.value;
-                              change({
-                                ...draft,
-                                parts: draft.parts
-                                  .map((x, j) => (i === j ? { ...x, body } : x))
-                                  .filter(
-                                    (x) =>
-                                      p.type !== "html" ||
-                                      x.type !== "json" ||
-                                      x.title !== "controls-" + i,
-                                  ),
-                              });
-                            }}
-                          />
-                        </details>
-                      ),
-                    )}
+                    {draft.parts.map((p, i) => (
+                      <details
+                        key={partKey(draft.parts, p)}
+                        open={Boolean(draft.id) || !showExample}
+                        className="space-y-2"
+                      >
+                        <summary className="cursor-pointer font-medium">
+                          {p.title} · {p.type.toUpperCase()}
+                        </summary>
+                        <Textarea
+                          aria-label={p.title}
+                          rows={p.type === "md" ? 8 : 4}
+                          value={p.body}
+                          onChange={(e) => {
+                            const body = e.currentTarget.value;
+                            change({
+                              ...draft,
+                              parts: draft.parts.map((x, j) =>
+                                i === j ? { type: x.type, title: x.title, body } : x,
+                              ),
+                            });
+                          }}
+                        />
+                      </details>
+                    ))}
                     <label className="block space-y-2">
                       <span>{gt`Add a Markdown or HTML file`}</span>
                       <input
@@ -407,7 +401,8 @@ export function LocalLibrary({
                         accept=".md,.html,.htm"
                         onChange={(e) => {
                           const file = e.currentTarget.files?.[0];
-                          if (file)
+                          e.currentTarget.value = "";
+                          if (file && /\.(md|html?)$/i.test(file.name))
                             void perform(async () => {
                               if (file.size > 5000000)
                                 throw Error(gt`Choose a file smaller than 5 MB.`);
@@ -472,7 +467,7 @@ export function LocalLibrary({
                   {draft.id && !isOld && edit && (
                     <Button
                       variant="ghost"
-                      disabled={busy}
+                      disabled={busy || !draft.name.trim()}
                       onClick={() => void save({ ...draft, archived: !draft.archived })}
                     >
                       {draft.archived ? <Undo2Icon /> : <ArchiveIcon />}

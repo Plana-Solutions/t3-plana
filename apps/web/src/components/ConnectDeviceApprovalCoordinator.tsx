@@ -1,5 +1,4 @@
 import { usePrimaryUiSurfaces } from "../uiSurfaces";
-import { useAppName } from "../hooks/useAppName";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -80,14 +79,19 @@ export function ConnectDeviceApprovalCoordinator() {
 const CONNECT_DEVICES_SEEN_KEY = "t3code:connect-devices-seen-through";
 const ConnectDevicesSeenThrough = Schema.Record(Schema.String, Schema.Number);
 
+function useCanReviewDevices() {
+  const ui = usePrimaryUiSurfaces();
+  return ui.visible("connect") && ui.settingsSectionVisible("/settings/access");
+}
+
 /**
  * One toast for every new device, however many environments it signed in to. Devices approved
  * by hand are already known, so hosts that require approval only move their watermark.
  */
 function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<ManagedHost> }) {
   const navigate = useNavigate();
-  const appName = useAppName();
-  const product = usePrimaryUiSurfaces().visible("connect") ? "T3 Connect" : appName;
+  const canReview = useCanReviewDevices();
+  const product = "T3 Connect";
   const access = useAtomValue(
     accessChangesAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
   );
@@ -135,6 +139,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     // The watermark is part of the key: Dismiss and Review save the one they were built with.
     // So is the device text: a reconnect can change a known device's details.
     const renderedKey = [
+      canReview,
       product,
       ...notice.hosts.map((host) => `${host.environmentId}:${host.newest}`),
       ...notice.devices.map(({ proofKeyThumbprint }) => proofKeyThumbprint),
@@ -155,8 +160,9 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
                 },
               )}`,
             ),
-      description:
-        notice.devices.length === 1
+      description: !canReview
+        ? notice.devices.map((item) => describeConnectDeviceClient(item)).join(", ")
+        : notice.devices.length === 1
           ? m(msg`${{ device }} connected through ${{ product }}. Not you? Review it.`)
           : m(
               msg`${plural(
@@ -168,17 +174,21 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
               )} connected through ${{ product }}. Not you? Review them.`,
             ),
       timeout: 0,
-      actionProps: {
-        children: m(msg({ context: "verb, opens the device in settings" })`Review`),
-        onClick: () => {
-          markSeen(notice.hosts);
-          close();
-          void navigate({
-            to: "/settings/access",
-            search: { machine: firstHost.environmentId },
-          });
-        },
-      },
+      ...(canReview
+        ? {
+            actionProps: {
+              children: m(msg({ context: "verb, opens the device in settings" })`Review`),
+              onClick: () => {
+                markSeen(notice.hosts);
+                close();
+                void navigate({
+                  to: "/settings/access",
+                  search: { machine: firstHost.environmentId },
+                });
+              },
+            },
+          }
+        : {}),
       data: {
         hideCopyButton: true,
         onClose: () => {
@@ -235,6 +245,7 @@ function ConnectDeviceRequestToasts({
   readonly environmentLabel: string;
 }) {
   const navigate = useNavigate();
+  const canReview = useCanReviewDevices();
   const access = useEnvironmentQuery(authEnvironment.accessChanges({ environmentId, input: null }));
   const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
@@ -273,7 +284,7 @@ function ConnectDeviceRequestToasts({
     }
     for (const { id, request, remainingMs } of live) {
       const device = describeConnectDeviceClient(request);
-      const renderedKey = `${request.verificationCode}:${device}`;
+      const renderedKey = `${canReview}:${request.verificationCode}:${device}`;
       const tracked = toasts.current.get(id);
       if (tracked?.renderedKey === renderedKey) continue;
       const close = () => {
@@ -313,16 +324,18 @@ function ConnectDeviceRequestToasts({
               );
             },
           },
-          additionalActions: [
-            {
-              id: "review",
-              props: {
-                children: m(msg({ context: "verb, opens the device in settings" })`Review`),
-                onClick: () =>
-                  void navigate({ to: "/settings/access", search: { machine: environmentId } }),
-              },
-            },
-          ],
+          additionalActions: canReview
+            ? [
+                {
+                  id: "review",
+                  props: {
+                    children: m(msg({ context: "verb, opens the device in settings" })`Review`),
+                    onClick: () =>
+                      void navigate({ to: "/settings/access", search: { machine: environmentId } }),
+                  },
+                },
+              ]
+            : [],
         },
       });
       if (tracked) {

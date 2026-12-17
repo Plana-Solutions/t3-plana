@@ -1,3 +1,4 @@
+import { STARTING_LOOK } from "../../plana/startingLook";
 import { isPlanaAuthConfigured } from "../../auth/planaAuthConfig";
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
@@ -110,6 +111,7 @@ export function useAvailableSettingsSearchItems() {
     hasMcpGatewayEnvironment,
   }).filter(
     (item) =>
+      (!STARTING_LOOK || item.id !== "privacy-policy") &&
       (!isPlanaAuthConfigured() || item.id !== "tool-call-visibility") &&
       (policyEditing || (settingsSectionVisible(item.to) && settingRowVisible(item.id))),
   );

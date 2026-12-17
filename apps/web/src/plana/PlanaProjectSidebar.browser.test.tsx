@@ -17,6 +17,7 @@ import { render } from "../../test/render";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { DraftId } from "../composerDraftStore";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
@@ -76,6 +77,8 @@ vi.mock(import("./projectSidebarState"), async (original) => {
 
 const environmentId = EnvironmentId.make("env-spike");
 const hiddenProjectId = ProjectId.make("plana-hidden-t3-project");
+vi.mock("../auth/planaAuthConfig", { spy: true });
+vi.mock("../auth/planaAuthClient", () => ({ usePlanaAuth: () => ({ userId: null }) }));
 vi.mock("../hooks/useThreadRouteTarget", () => ({ useThreadRouteTarget: vi.fn(() => null) }));
 
 const APP_ID = "zz-property-spike";
@@ -537,6 +540,8 @@ describe("PlanaProjectSidebar in Chromium", () => {
     style.textContent = appCss;
     document.head.append(style);
     stack.defer(() => style.remove());
+    vi.mocked(isPlanaAuthConfigured).mockReturnValue(true);
+    stack.defer(() => vi.mocked(isPlanaAuthConfigured).mockReset());
     const states = [
       cases[0]!.state,
       { name: "Avbruten", category: "closed", closeReason: "canceled" },

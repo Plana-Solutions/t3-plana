@@ -257,6 +257,7 @@ function useRowMenu() {
   return {
     menu: { open, onOpenChange },
     onContextMenu(event: React.MouseEvent) {
+      if (!event.currentTarget.querySelector('button[aria-haspopup="menu"]:enabled')) return;
       event.preventDefault();
       onOpenChange(true);
     },
@@ -276,7 +277,7 @@ function RowMenu({
 }) {
   return (
     <div className="shrink-0 pointer-fine:opacity-0 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 has-[[data-popup-open]]:opacity-100">
-      <Menu {...menu} open={!disabled && menu.open}>
+      <Menu open={menu.open} onOpenChange={menu.onOpenChange}>
         <MenuTrigger
           render={<Button size="icon-xs" variant="ghost" />}
           aria-label={label}
@@ -647,6 +648,11 @@ function useOpenProject(
   };
 }
 
+function useCanRestore() {
+  const ui = usePrimaryUiSurfaces();
+  return isPlanaAuthConfigured() && ui.settingsSectionVisible("/settings/organization");
+}
+
 function usePropertyList(target: PlanaSidebarTarget, includeArchived = false) {
   const list = useAppItems(
     target,
@@ -672,7 +678,7 @@ export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }
     typeof cases.page === "object" &&
     "supportsProjectDeletion" in cases.page &&
     cases.page.supportsProjectDeletion === true;
-  if (!supportsProjects && !properties.supportsUpdates) return null;
+  if (!supportsProjects && !properties.supportsUpdates && !properties.unavailable) return null;
   return (
     <section className="rounded-lg border border-border bg-card p-4">
       <h2>
@@ -903,7 +909,7 @@ function PropertyRow({
   const [dialog, setDialog] = useState<"rename" | "unlink" | null>(null);
   const { saving, toggleArchive } = usePropertyArchive(target, property, false);
   const editable = canOperate && !project?.deletedAt;
-  const canRestore = usePrimaryUiSurfaces().settingsSectionVisible("/settings/organization");
+  const canRestore = useCanRestore();
   const showMenu =
     (editable && (supportsUpdates || project?.supportsPropertyLinks)) ||
     (canOperate && draft !== null);
@@ -1344,7 +1350,7 @@ function ProjectActions({
   const gt = useGT();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
-  const canRestore = usePrimaryUiSurfaces().settingsSectionVisible("/settings/organization");
+  const canRestore = useCanRestore();
   const update = async (change: ProjectLifecycleChange) => {
     if (saving) return;
     const location = router.state.location;
@@ -1507,14 +1513,7 @@ function ProjectView(props: {
         <div className="flex flex-col items-start gap-1 px-2 pt-1.5 pb-2">
           <div
             className="group/menu-item flex w-full items-start justify-between gap-1"
-            onContextMenu={
-              project &&
-              canOperate &&
-              !project.deletedAt &&
-              (project.supportsProjectDeletion || nextProjectState(project))
-                ? row.onContextMenu
-                : undefined
-            }
+            onContextMenu={row.onContextMenu}
           >
             <span className="wrap-anywhere min-w-0 font-semibold text-sm leading-tight">
               {project?.title ?? props.title}

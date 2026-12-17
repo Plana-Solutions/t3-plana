@@ -53,7 +53,6 @@ function transact<T>(
       tx.onabort = () =>
         reject(tx.error ?? Error(m(msg("The document has changed. Open the latest version."))));
       tx.oncomplete = () => {
-        if (mode === "readwrite") window.dispatchEvent(new Event("plana:documents-changed"));
         resolve(result);
       };
       work(tx, (v) => {

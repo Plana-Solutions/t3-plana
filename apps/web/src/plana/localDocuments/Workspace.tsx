@@ -8,7 +8,7 @@ import { authClient } from "~/auth/planaAuthClient";
 import { planaCatalog } from "../projectSidebarState";
 import { OPEN_PROJECTS } from "../projectChat";
 import { decodeProperties, decodeProjectCases } from "../projectSidebar.logic";
-import { RecentDocuments } from "./LocalDocumentsButton";
+import { DocumentLibraryButton } from "./LocalDocumentsButton";
 import { ShareRevision } from "./ShareRevision";
 import { useState, useEffect } from "react";
 import {
@@ -73,7 +73,6 @@ function Links({
 }
 
 export function LocalLibrary({
-  initial = null,
   onDirty,
   example,
   scope = "example",
@@ -81,7 +80,6 @@ export function LocalLibrary({
   share,
   close,
 }: {
-  initial?: Draft | null;
   onDirty?: (dirty: boolean) => void;
   example?: Draft;
   scope?: string;
@@ -95,7 +93,7 @@ export function LocalLibrary({
   const names = (ids: string[]) =>
     ids.map((id) => choices.find((c) => c.id === id)?.title ?? id).join(" · ");
   const gt = useGT();
-  const [draft, setDraft] = useState<Draft | null>(example ?? initial);
+  const [draft, setDraft] = useState<Draft | null>(example ?? null);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof library>>>();
   const [archive, setArchive] = useState(false),
     [query, setQuery] = useState(""),
@@ -104,7 +102,7 @@ export function LocalLibrary({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [history, setHistory] = useState(false),
-    [latest, setLatest] = useState(initial?.version ?? 0);
+    [latest, setLatest] = useState(example?.version ?? 0);
 
   const [epoch, setEpoch] = useState(0);
   const [showExample, setShowExample] = useState(!!example);
@@ -229,13 +227,7 @@ export function LocalLibrary({
       {example && (
         <aside className="hidden w-56 shrink-0 border-r border-border bg-sidebar p-3 text-sidebar-foreground md:block">
           <SidebarMenu>
-            <RecentDocuments
-              scope={scope}
-              onPick={(value) => {
-                if (!value) back();
-                else if (leave()) show(value);
-              }}
-            />
+            <DocumentLibraryButton onClick={back} />
           </SidebarMenu>
         </aside>
       )}
@@ -521,15 +513,7 @@ export function LocalLibrary({
     </div>
   );
 }
-export default function Workspace({
-  scope,
-  initial,
-  close,
-}: {
-  scope: string;
-  initial: Draft | null;
-  close: () => void;
-}) {
+export default function Workspace({ scope, close }: { scope: string; close: () => void }) {
   const gt = useGT();
   const [dirty, setDirty] = useState(false);
   const catalog = useAtomValue(planaCatalog);
@@ -567,7 +551,6 @@ export default function Workspace({
       <DialogPopup showCloseButton={false} className="h-[88dvh] w-[94vw] max-w-6xl">
         <DialogTitle className="sr-only">{gt`Working documents`}</DialogTitle>
         <LocalLibrary
-          initial={initial}
           onDirty={setDirty}
           close={close}
           scope={scope}

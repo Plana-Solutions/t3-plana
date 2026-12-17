@@ -102,10 +102,14 @@ it.each([false, true])(
       return;
     }
     expect(mocks.saveAnswer).not.toHaveBeenCalled();
-    await expect.element(button("Entréstudie")).toBeVisible();
+    expect(screen.getByText("Entréstudie").query()).toBeNull();
     const [item] = await documents(scope).library();
     expect((await documents(scope).getDocument(item!.id, 1)).parts[0]?.body).toBe(source.text);
-    await button("Entréstudie").click();
+    await button("Arbetsdokument").click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /Entréstudie/ })
+      .click();
     await expect.element(page.getByRole("heading", { name: "Entréstudie" }).first()).toBeVisible();
     expect(mocks.command).not.toHaveBeenCalled();
   },

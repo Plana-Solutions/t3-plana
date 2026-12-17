@@ -2,17 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
-import { BookmarkIcon, CheckIcon, FileTextIcon, AppWindowIcon } from "lucide-react";
-import { lazy, Suspense, useState, useEffect } from "react";
+import { BookmarkIcon, CheckIcon, AppWindowIcon } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import {
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarMenuSub,
-  SidebarMenuSubButton,
-  SidebarMenuSubItem,
-} from "~/components/ui/sidebar";
+import { SidebarMenuButton, SidebarMenuItem } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
 import { usePlanaAuth } from "~/auth/planaAuthClient";
 import { resolveAssetUrl } from "~/assets/assetUrls";
@@ -21,15 +15,7 @@ import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { planaCatalog, privateDocumentApp, saveAnswer } from "../projectSidebarState";
-import {
-  attachments,
-  documents,
-  emptyDraft,
-  titleFor,
-  type Entry,
-  type Draft,
-  type Part,
-} from "./files";
+import { attachments, documents, emptyDraft, titleFor, type Part } from "./files";
 
 export const localDocumentsEnabled =
   import.meta.env.DEV &&
@@ -163,79 +149,31 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
 
 export function DocumentSidebar({ environmentId }: { environmentId: EnvironmentId }) {
   const scope = useDocumentTarget(environmentId)?.scope;
-  return scope ? <RecentDocuments scope={scope} key={scope} /> : null;
+  return scope ? <LibraryLauncher scope={scope} key={scope} /> : null;
 }
-export function RecentDocuments({
-  scope,
-  onPick,
-}: {
-  scope: string;
-  onPick?: (draft: Draft | null) => void;
-}) {
-  const gt = useGT();
-  const [rows, setRows] = useState<Entry[]>([]);
-  const [selected, setSelected] = useState<Draft | null | undefined>();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the sidebar in sync with completed IndexedDB writes
-  useEffect(() => {
-    let generation = 0;
-    const refresh = () => {
-      const current = ++generation;
-      void documents(scope)
-        .library()
-        .then(
-          (entries) => {
-            if (generation === current) setRows(entries.filter((e) => !e.archived).slice(0, 4));
-          },
-          () => {
-            if (generation === current) setRows([]);
-          },
-        );
-    };
-    refresh();
-    window.addEventListener("plana:documents-changed", refresh);
-    return () => {
-      generation++;
-      window.removeEventListener("plana:documents-changed", refresh);
-    };
-  }, [scope]);
-  const pick = onPick ?? setSelected;
-  const open = async (entry: Entry) => {
-    try {
-      pick(await documents(scope).getDocument(entry.id, entry.version));
-    } catch {
-      toastManager.add({ type: "error", title: gt`Could not open file.` });
-    }
-  };
+
+function LibraryLauncher({ scope }: { scope: string }) {
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <SidebarMenuItem>
-        <SidebarMenuButton size="sm" onClick={() => pick(null)}>
-          <AppWindowIcon className="size-4" />
-          <span className="min-w-0 flex-1 truncate">{gt`Working documents`}</span>
-        </SidebarMenuButton>
-        {rows.length > 0 && (
-          <SidebarMenuSub>
-            {rows.map((entry) => (
-              <SidebarMenuSubItem key={entry.id}>
-                <SidebarMenuSubButton
-                  render={<button type="button" />}
-                  size="sm"
-                  onClick={() => void open(entry)}
-                  title={entry.name}
-                >
-                  <FileTextIcon />
-                  <span className="truncate">{entry.name}</span>
-                </SidebarMenuSubButton>
-              </SidebarMenuSubItem>
-            ))}
-          </SidebarMenuSub>
-        )}
-      </SidebarMenuItem>
-      {selected !== undefined && (
+      <DocumentLibraryButton onClick={() => setOpen(true)} />
+      {open && (
         <Suspense fallback={null}>
-          <Workspace scope={scope} initial={selected} close={() => setSelected(undefined)} />
+          <Workspace scope={scope} close={() => setOpen(false)} />
         </Suspense>
       )}
     </>
+  );
+}
+
+export function DocumentLibraryButton({ onClick }: { onClick: () => void }) {
+  const gt = useGT();
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton size="sm" onClick={onClick}>
+        <AppWindowIcon className="size-4" />
+        <span className="min-w-0 flex-1 truncate">{gt`Working documents`}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }

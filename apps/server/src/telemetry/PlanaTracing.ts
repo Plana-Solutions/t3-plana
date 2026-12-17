@@ -7,6 +7,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2ProviderTurn,
 } from "@t3tools/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   TraceDriver,
@@ -393,7 +394,7 @@ export const layer = Layer.effect(
     const roots = new WeakMap<TraceSpan, TracedRun>();
     const exporter = yield* OtlpExporter.make({
       url: endpoint.href,
-      headers: { authorization: "Bearer " + token },
+      headers: { authorization: "Bearer " + token, "x-t3-server-version": packageJson.version },
       label: "plana-agent",
       exportInterval: "1 second",
       maxBatchSize: traceBatchSize,

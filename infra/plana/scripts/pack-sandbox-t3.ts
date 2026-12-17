@@ -17,19 +17,44 @@ const tarball = NodePath.join(import.meta.dirname, "../sandbox-image/t3.tgz");
 const serverManifest = JSON.parse(
   NodeFS.readFileSync(NodePath.join(serverDir, "package.json"), "utf8"),
 ) as { version: string; engines?: unknown; dependencies: Record<string, string> };
-// No commit in the version, so an unchanged server packs to the same bytes and the image's
-// build hash stays put.
-const version = `${serverManifest.version}-plana`;
+// T3 compares exact semvers. The same source release must use the same number in both artifacts.
+const release =
+  process.env.PLANA_RELEASE_NUMBER ??
+  NodeChildProcess.execFileSync(
+    "git",
+    [
+      "log",
+      "-1",
+      "--format=%ct",
+      "--",
+      "apps/server",
+      "packages",
+      "patches",
+      "scripts/lib",
+      "vite.config.ts",
+      "infra/plana/scripts/pack-sandbox-t3.ts",
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      ":(exclude)**/*.md",
+    ],
+    {
+      cwd: repoRoot,
+      encoding: "utf8",
+    },
+  ).trim();
+if (!/^[1-9]\d{0,15}$/.test(release)) throw new Error("Invalid PLANA_RELEASE_NUMBER");
+const version = `${serverManifest.version}-plana.${release}`;
 
 NodeChildProcess.execFileSync("vp", ["pack"], {
   cwd: NodePath.join(repoRoot, "infra/plana"),
   stdio: "inherit",
 });
 
-NodeChildProcess.execFileSync("vp", ["run", "--filter", "t3", "build"], {
-  cwd: repoRoot,
+NodeChildProcess.execFileSync(process.execPath, ["--run", "build:bundle"], {
+  cwd: serverDir,
   stdio: "inherit",
-  env: { ...process.env, APP_VERSION: version },
+  env: { ...process.env, APP_VERSION: version, T3CODE_SANDBOX_BUILD: "1" },
 });
 
 // The bundle inlines everything but the runtime externals, which npm installs at their locked

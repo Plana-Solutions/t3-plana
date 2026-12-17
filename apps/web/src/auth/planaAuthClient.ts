@@ -79,11 +79,7 @@ export const authClient = createAuthClient({
 export async function getPlanaRelayToken(accountId: string): Promise<string | null> {
   const session: ReturnType<typeof authClient.useSession> | undefined =
     authClient.$store.atoms.session?.get();
-  if (
-    !session?.data?.session.activeOrganizationId ||
-    session.data.session.impersonatedBy ||
-    session.data.user.id !== accountId
-  )
+  if (!session?.data?.session.activeOrganizationId || session.data.user.id !== accountId)
     return null;
   const initial = sessionTokens.get(session.data);
   if (initial) {
@@ -97,7 +93,11 @@ export async function getPlanaRelayToken(accountId: string): Promise<string | nu
       return initial;
     }
   }
-  return getPlanaToken();
+  // Another tab can switch the cookie identity while this relay is still connected.
+  const refreshed = await getPlanaToken();
+  if (!refreshed) return null;
+  const claims = Effect.runSync(decodeRelayJwt(refreshed).pipe(Effect.orElseSucceed(() => null)));
+  return claims?.sub === accountId ? refreshed : null;
 }
 
 /** The Plana JWT (the relay and policy Worker bearer token) for the cookie session, or null when signed out. */
@@ -115,7 +115,7 @@ export function usePlanaAuth() {
     userId: data?.user.id ?? null,
     email: data?.user.email ?? null,
     platformRole: data?.user.role ?? "user",
-    impersonating: !!data?.session.impersonatedBy,
+    impersonationEndsAt: data?.session.impersonatedBy ? data.session.expiresAt.getTime() : null,
     orgId: data?.session.activeOrganizationId ?? null,
   };
 }
@@ -127,7 +127,13 @@ export async function signOutOfPlana(): Promise<void> {
 }
 
 // Reload to discard organization and sidebar state held under the previous identity.
-export function reloadPlatformAccount() {
+export async function reloadPlatformAccount(path: "/" | "/?platform") {
   clearCachedSidebar();
-  window.location.replace("/?platform");
+  try {
+    const relay = await import("../cloud/managedAuth");
+    relay.deactivateManagedRelayAuthentication();
+    await relay.cleanUpManagedRelayAccount();
+  } finally {
+    window.location.replace(path);
+  }
 }

@@ -242,7 +242,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   and `apps/server/src/serviceLauncher.test.ts` ("rolls back invalid trials with the startup environment").
 - **Company roles cannot grant inspection.** The relay asks Policy for the current
   Better Auth platform permission. Staff need no company for account administration.
-  Impersonation allows company member management without relay tokens. The internal endpoint denies unknown users
+  An audited admin switch opens the customer workspace with short-lived customer tokens.
+  The internal endpoint denies unknown users
   and fails closed on lookup errors. Invitations use verified email or
   a linked account to determine activation. `infra/plana/src/auth/planaAuth.test.ts` and
   `infra/plana/scripts/platform-role.test.ts` exercise these boundaries.

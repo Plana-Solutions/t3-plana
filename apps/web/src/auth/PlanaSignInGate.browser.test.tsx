@@ -21,7 +21,7 @@ vi.mock("./planaAuthClient", () => ({
     email: "staff@example.com",
     orgId: auth.orgId,
     platformRole: auth.role,
-    impersonating: auth.impersonating,
+    impersonationEndsAt: auth.impersonating ? Date.now() + 600000 : null,
   }),
   authClient: { admin: auth },
   reloadPlatformAccount: vi.fn(),
@@ -32,11 +32,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useLocation: () => auth.location,
 }));
 
-vi.mock("../plana/PlanaOrganizationMembers", () => ({
-  PlanaOrganizationMembers: () => <div>Company members</div>,
-}));
-
-it("keeps the workspace unmounted during staff lookup and native impersonation", async () => {
+it("opens the customer workspace only during native impersonation for companyless staff", async () => {
   const workspace = vi.fn(() => <div>workspace</div>);
   const Workspace = workspace;
   auth.listUsers.mockResolvedValue({
@@ -92,6 +88,7 @@ it("keeps the workspace unmounted during staff lookup and native impersonation",
   expect(auth.banUser).toHaveBeenCalledWith({ userId: "customer" });
   await screen.getByRole("button", { name: "Sign in as customer" }).click();
   expect(auth.impersonateUser).toHaveBeenCalledWith({ userId: "customer" });
+  expect(workspace).not.toHaveBeenCalled();
   auth.impersonating = true;
   auth.orgId = "customer";
   auth.role = "user";
@@ -100,7 +97,7 @@ it("keeps the workspace unmounted during staff lookup and native impersonation",
       <Workspace />
     </PlanaSignInGate>,
   );
-  await expect.element(screen.getByText("Company members")).toBeVisible();
+  await expect.element(screen.getByText("workspace")).toBeVisible();
   await screen.getByRole("button", { name: "Return to my account" }).click();
   expect(auth.stopImpersonating).toHaveBeenCalledOnce();
   auth.impersonating = false;
@@ -112,7 +109,7 @@ it("keeps the workspace unmounted during staff lookup and native impersonation",
     </PlanaSignInGate>,
   );
   await expect.element(screen.getByText(/Ask your administrator/)).toBeVisible();
-  expect(workspace).not.toHaveBeenCalled();
+  expect(screen.getByText("workspace").query()).toBeNull();
   auth.orgId = "customer";
   await screen.rerender(
     <PlanaSignInGate>

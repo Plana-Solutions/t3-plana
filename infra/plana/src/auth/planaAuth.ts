@@ -3,6 +3,7 @@ import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
 import { platformAdmin, platformGuard } from "./platform.ts";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -79,9 +80,19 @@ export const make = (settings: PlanaAuthSettings) => {
       issuer: baseURL,
       audience: settings.audience,
       definePayload: ({ user, session }) => {
-        if (session.impersonatedBy || typeof session.activeOrganizationId !== "string")
-          throw new APIError("FORBIDDEN");
+        if (typeof session.activeOrganizationId !== "string") throw new APIError("FORBIDDEN");
         return {
+          ...(session.impersonatedBy
+            ? {
+                act: { sub: session.impersonatedBy },
+                exp: Math.floor(
+                  Math.min(
+                    session.expiresAt.getTime(),
+                    DateTime.nowUnsafe().epochMilliseconds + 60_000,
+                  ) / 1000,
+                ),
+              }
+            : {}),
           email: user.email,
           org_id: session.activeOrganizationId,
           org_role: primaryRole(session.activeOrganizationRole),
@@ -210,8 +221,8 @@ export const make = (settings: PlanaAuthSettings) => {
           },
         },
       }),
-      workspaceJwt,
       platformGuard,
+      workspaceJwt,
       planaInvitePlugin(inviteDeps),
       planaProvisionPlugin({
         ...inviteDeps,

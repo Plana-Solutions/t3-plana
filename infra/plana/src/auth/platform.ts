@@ -22,13 +22,27 @@ export const platformAdmin = admin({
   impersonationSessionDuration: 600,
 });
 
-const memberRoutes = new Set([
-  "/organization/get-full-organization",
-  "/organization/get-active-member",
-  "/organization/update-member-role",
-  "/organization/remove-member",
-  "/plana/invite-member",
-]);
+const checkOperator = createAuthMiddleware(async (ctx) => {
+  const actor = ctx.context.session?.session.impersonatedBy;
+  if (!actor) return;
+  // Better Auth keeps the original login in this signed cookie until stopImpersonating.
+  const cookie = ctx.context.createAuthCookie("admin_session");
+  const original = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
+  const token = original && original.split(":")[0];
+  const login = token && (await ctx.context.internalAdapter.findSession(token));
+  if (
+    !login ||
+    login.session.expiresAt <= DateTime.toDate(DateTime.nowUnsafe()) ||
+    login.user.id !== actor ||
+    !login.user.emailVerified ||
+    !("role" in login.user) ||
+    login.user.role !== "admin"
+  )
+    throw new APIError("FORBIDDEN");
+});
+
+// Workspace actions use the customer's permissions. Keep credentials and recovery under their control.
+const customerRoutes = new Set(["/token", "/plana/invite-member"]);
 
 export const platformGuard = {
   id: "plana-platform",
@@ -43,6 +57,7 @@ export const platformGuard = {
     },
   },
   hooks: {
+    after: [{ matcher: (ctx) => ctx.path === "/get-session", handler: checkOperator }],
     before: [
       {
         matcher: (ctx) =>
@@ -57,7 +72,7 @@ export const platformGuard = {
           if (!current) {
             if (
               ctx.path.startsWith("/admin/") ||
-              memberRoutes.has(ctx.path) ||
+              customerRoutes.has(ctx.path) ||
               (await ctx.getSignedCookie(
                 ctx.context.authCookies.sessionToken.name,
                 ctx.context.secret,
@@ -68,21 +83,9 @@ export const platformGuard = {
           }
           const actor = current.session.impersonatedBy;
           if (actor) {
-            if (!memberRoutes.has(ctx.path)) throw new APIError("FORBIDDEN");
-            // Better Auth keeps the original login in this signed cookie until stopImpersonating.
-            const cookie = ctx.context.createAuthCookie("admin_session");
-            const original = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
-            const token = original && original.split(":")[0];
-            const login = token && (await ctx.context.internalAdapter.findSession(token));
-            if (
-              !login ||
-              login.session.expiresAt <= DateTime.toDate(DateTime.nowUnsafe()) ||
-              login.user.id !== actor ||
-              !login.user.emailVerified ||
-              !("role" in login.user) ||
-              login.user.role !== "admin"
-            )
+            if (!customerRoutes.has(ctx.path) && !ctx.path.startsWith("/organization/"))
               throw new APIError("FORBIDDEN");
+            await checkOperator(ctx);
             return;
           }
           if (ctx.path.startsWith("/admin/") && !current.user.emailVerified)

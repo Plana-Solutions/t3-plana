@@ -143,7 +143,7 @@ export const sharedChats = (config: {
     )
       return denied;
     const current = auth.getSession(source.headers).pipe(
-      Effect.map((current) => (current && !current.session.impersonatedBy ? current.user : null)),
+      Effect.map((current) => current?.user),
       Effect.orElseSucceed(() => null),
     );
     const viewer = (yield* current)?.id;

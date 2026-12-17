@@ -1365,7 +1365,13 @@ export const layerTokenApi = HttpApiBuilder.group(
           Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs),
         );
         const now = yield* DateTime.now;
-        const expiresAt = DateTime.addDuration(now, RelayTokens.RELAY_DPOP_ACCESS_TOKEN_TTL);
+        const issuedAtEpochSeconds = Math.floor(now.epochMilliseconds / 1_000);
+        const expiresAtEpochSeconds = Math.min(
+          issuedAtEpochSeconds + Duration.toSeconds(RelayTokens.RELAY_DPOP_ACCESS_TOKEN_TTL),
+          verified.impersonationExpiresAt ?? Infinity,
+        );
+        if (expiresAtEpochSeconds <= issuedAtEpochSeconds)
+          return yield* new HttpApiError.Unauthorized({});
         const jti = yield* random.uuidV4();
         return {
           access_token: yield* relayTokens
@@ -1373,15 +1379,15 @@ export const layerTokenApi = HttpApiBuilder.group(
               userId: verified.userId,
               proofKeyThumbprint,
               jti,
-              issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
-              expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
+              issuedAtEpochSeconds,
+              expiresAtEpochSeconds,
               clientId: args.payload.client_id,
               scopes: requestedScopes,
             })
             .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error"))),
           issued_token_type: RelayAccessTokenType,
           token_type: "DPoP" as const,
-          expires_in: Duration.toSeconds(RelayTokens.RELAY_DPOP_ACCESS_TOKEN_TTL),
+          expires_in: expiresAtEpochSeconds - issuedAtEpochSeconds,
           scope: encodeOAuthScope(requestedScopes),
         };
       }, mapRelayCommonApiErrors("invalid_dpop")),

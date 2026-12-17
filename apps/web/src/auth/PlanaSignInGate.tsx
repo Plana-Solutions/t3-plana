@@ -1,10 +1,11 @@
 import { isOrganizationShare } from "@t3tools/contracts";
 import { Navigate, useLocation } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { GUEST_PAGE_PATH } from "../guestPage";
-import { PlatformAdministration } from "./PlatformAdministration";
-import { usePlanaAuth } from "./planaAuthClient";
+import { useDeadlinePassed } from "../hooks/useDeadline";
+import { ImpersonationBar, PlatformAdministration } from "./PlatformAdministration";
+import { reloadPlatformAccount, usePlanaAuth } from "./planaAuthClient";
 import { isPlanaAuthConfigured } from "./planaAuthConfig";
 import { isAuthPagePath, SIGN_IN_PATH } from "./signInRedirect";
 
@@ -18,18 +19,37 @@ function ConfiguredSignInGate({ children }: { readonly children: ReactNode }) {
   const { pathname, href } = useLocation({
     select: (location) => ({ pathname: location.pathname, href: location.href }),
   });
-  const { isLoaded, isSignedIn, platformRole, impersonating, orgId, email, userId } =
+  const { isLoaded, isSignedIn, platformRole, impersonationEndsAt, orgId, email, userId } =
     usePlanaAuth();
+  const expired = useDeadlinePassed(impersonationEndsAt ?? null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Disconnect the customer workspace at Better Auth's session deadline.
+  useEffect(() => {
+    if (expired) void reloadPlatformAccount("/?platform");
+  }, [expired]);
+  if (expired) return null;
   const query = new URL(href, window.location.origin).searchParams;
   const publicGuest =
     pathname === GUEST_PAGE_PATH && !isOrganizationShare(query.get("share") ?? "");
+  if (isSignedIn && impersonationEndsAt != null) {
+    return (
+      <div className="flex h-full flex-col">
+        <ImpersonationBar email={email} />
+        <div className="min-h-0 flex-1 [contain:layout] [&_[data-slot=sidebar-wrapper]]:h-full! [&_[data-slot=sidebar-container]]:h-full">
+          {orgId || publicGuest || isAuthPagePath(pathname) ? (
+            children
+          ) : (
+            <PlatformAdministration role={platformRole} email={email} orgId={orgId} />
+          )}
+        </div>
+      </div>
+    );
+  }
   if (publicGuest || isAuthPagePath(pathname)) return children;
   const staffPage = platformRole !== "user" && query.has("platform");
-  if (isSignedIn && (impersonating || !orgId || staffPage)) {
+  if (isSignedIn && (!orgId || staffPage)) {
     return (
       <PlatformAdministration
-        key={`${userId}-${platformRole}-${impersonating}`}
-        impersonating={impersonating}
+        key={`${userId}-${platformRole}`}
         role={platformRole}
         email={email}
         orgId={orgId}

@@ -3,19 +3,17 @@ import { useState } from "react";
 
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { requestConfirmDialog } from "../confirmDialog";
-import { PlanaOrganizationMembers } from "../plana/PlanaOrganizationMembers";
+
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
 import { authClient, reloadPlatformAccount, signOutOfPlana } from "./planaAuthClient";
 
 export function PlatformAdministration({
-  impersonating,
   role,
   email,
   orgId,
 }: {
-  readonly impersonating: boolean;
   readonly role: string;
   readonly email: string | null;
   readonly orgId: string | null;
@@ -56,39 +54,21 @@ export function PlatformAdministration({
     if (user) setAccount(user);
     else setError(gt`Account not found.`);
   };
-  const switchAccount = async (userId?: string) => {
-    const result = userId
-      ? await authClient.admin.impersonateUser({ userId })
-      : await authClient.admin.stopImpersonating();
+  const switchAccount = async (userId: string) => {
+    const result = await authClient.admin.impersonateUser({ userId });
     if (result.error) throw result.error;
-    reloadPlatformAccount();
+    await reloadPlatformAccount("/");
   };
   return (
     <StandalonePage>
       <ConfirmDialogHost />
       <StandalonePageHeader
-        context={impersonating || role === "user" ? null : role}
-        title={
-          impersonating
-            ? gt`Managing company members`
-            : role === "user"
-              ? gt`No organization`
-              : gt`Platform administration`
-        }
+        context={role === "user" ? null : role}
+        title={role === "user" ? gt`No organization` : gt`Platform administration`}
         description={email}
       />
       <div className="mt-6 space-y-4">
-        {impersonating ? (
-          <>
-            <p className="text-sm">
-              <T>You are signed in as this customer for up to 10 minutes. Changes are live.</T>
-            </p>
-            <Button disabled={busy} onClick={() => void run(() => switchAccount())}>
-              <T>Return to my account</T>
-            </Button>
-            {orgId ? <PlanaOrganizationMembers /> : <p>{gt`No organization`}</p>}
-          </>
-        ) : role === "pending" ? (
+        {role === "pending" ? (
           <p>{gt`Waiting for an administrator to assign your role.`}</p>
         ) : (
           <>
@@ -222,5 +202,40 @@ function AccountAction({
     >
       {label}
     </Button>
+  );
+}
+
+export function ImpersonationBar({ email }: { email: string | null }) {
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const stop = async () => {
+    setBusy(true);
+    const result = await authClient.admin.stopImpersonating().catch(() => null);
+    if (!result || result.error) {
+      setFailed(true);
+      setBusy(false);
+      return;
+    }
+    await reloadPlatformAccount("/?platform");
+  };
+  return (
+    <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-accent px-3 py-1 text-sm text-accent-foreground">
+      <strong className="truncate">{email}</strong>
+      <span>
+        <T>You are signed in as this customer for up to 10 minutes. Changes are live.</T>
+      </span>
+      <Button size="sm" disabled={busy} onClick={() => void stop()}>
+        <T>Return to my account</T>
+      </Button>
+      {failed && (
+        <>
+          <span role="alert">{gt`Something went wrong. Please try again.`}</span>
+          <Button variant="outline" size="sm" onClick={() => void signOutOfPlana()}>
+            <T>Sign out</T>
+          </Button>
+        </>
+      )}
+    </div>
   );
 }

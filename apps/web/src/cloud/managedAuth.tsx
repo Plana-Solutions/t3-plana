@@ -31,7 +31,7 @@ export function activateManagedRelayAuthentication(
 }
 
 // A failed route removal fails the switch, so the next account never activates over the old routes.
-async function cleanUpManagedRelayAccount(): Promise<void> {
+export async function cleanUpManagedRelayAccount(): Promise<void> {
   const [removal, tokenReset] = await Promise.all([
     runAtomCommand(appAtomRegistry, environmentCatalog.removeRelayEnvironments, undefined, {
       reportFailure: false,
@@ -65,8 +65,7 @@ export function startManagedRelayAuthentication() {
         if (isPending || error) return;
         listener({
           client: { id: "plana" },
-          user:
-            data?.session.activeOrganizationId && !data.session.impersonatedBy ? data.user : null,
+          user: data?.session.activeOrganizationId ? data.user : null,
         });
       }),
   });

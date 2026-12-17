@@ -23,12 +23,18 @@ Platform `admin` is separate from company `admin`. Grant it only to trusted oper
 It includes Better Auth's role and password management permissions. Account deletion
 still goes through Plana so the relay and sandbox are cleaned up.
 
-Find a customer by email and select **Sign in as customer** to manage members with
-that customer's company permissions. Changes are live. Better Auth keeps the original
-login for **Return to my account**. The switch is logged in `platformAudit` and lasts
-at most ten minutes. If it expires, sign in again. Workspace tokens and shared chats
-are unavailable while impersonating. Banning or revoking Better Auth sessions does
-not immediately invalidate previously issued relay credentials.
+Find a customer by email and select **Sign in as customer**. You enter their actual
+workspace, including private chats, files, apps and organization settings, with their
+permissions. Changes and agent actions are live. The banner identifies the customer.
+Choose **Return to my account** before ten minutes elapse or sign in again after expiry.
+Plana records the switch in `platformAudit`. Credential changes and platform administration
+remain unavailable in the switched session.
+
+Deploy the relay before enabling impersonation in Policy. Impersonated bearer tokens
+and the relay access tokens exchanged from them expire within one minute and never
+later than the impersonation deadline. Switching back clears local routes and tokens.
+Already issued credentials can remain usable until expiry. Ending the session does
+not cancel agent work already submitted.
 
 ## Cutover and rollback
 

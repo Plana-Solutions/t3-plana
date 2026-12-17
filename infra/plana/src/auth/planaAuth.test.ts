@@ -359,6 +359,7 @@ const callPolicy = Effect.fn("test.callPolicy")(function* (
 
 const decodeKeySet = Schema.decodeUnknownEffect(Jwks.KeySet);
 const Claims = Schema.Struct({
+  act: Schema.optionalKey(Schema.Struct({ sub: Schema.String })),
   sub: Schema.String,
   email: Schema.String,
   org_id: Schema.NullOr(Schema.String),
@@ -896,7 +897,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
     }),
   );
 
-  it.effect("keeps native admin impersonation inside company membership management", () =>
+  it.effect("grants the customer workspace only while the original admin login is valid", () =>
     Effect.gen(function* () {
       const organizationId = yield* provision("preview", "customer@preview.test");
       const customer = yield* acceptInvitation("customer@preview.test");
@@ -992,7 +993,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
           .join("; ");
       const acting = cookies(switched);
       const active = yield* get("get-session", acting);
-      assert.equal(active.headers.get("set-auth-jwt"), null);
+      assert.isNull(active.headers.get("set-auth-jwt"));
       const data = (yield* readJson(active)) as {
         session: {
           impersonatedBy: string;
@@ -1007,11 +1008,31 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         Date.parse(data.session.expiresAt) - Date.parse(data.session.createdAt),
         601000,
       );
-      assert.equal((yield* get("token", acting)).status, 403);
+      const renewed = yield* verifyFromJwks(yield* tokenFor(acting), AUDIENCE);
+      assert.equal(renewed.claims.sub, targetId);
+      assert.equal(renewed.claims.act?.sub, actorId);
+      assert.equal(renewed.claims.org_id, organizationId);
+      assert.equal(renewed.claims.org_role, "owner");
+      assert.isAtMost(renewed.registeredClaims.exp! - renewed.registeredClaims.iat!, 60);
+      assert.isAtMost(renewed.registeredClaims.exp! * 1000, Date.parse(data.session.expiresAt));
+      const detached = acting
+        .split("; ")
+        .filter((cookie) => !cookie.includes("admin_session"))
+        .join("; ");
+      assert.equal((yield* get("token", detached)).status, 403);
+      const detachedSession = yield* get("get-session", detached);
+      assert.equal(detachedSession.status, 403);
+      assert.isNull(detachedSession.headers.get("set-auth-jwt"));
+      const auth = yield* PlanaAuth.PlanaAuth;
+      const viewer = auth.getSession(new Headers({ cookie: acting }));
+      assert.equal((yield* viewer)?.user.id, targetId);
       assert.equal((yield* get("admin/list-users", acting)).status, 403);
       assert.equal((yield* post("update-user", acting, { name: "Changed" })).status, 403);
       assert.equal((yield* get("organization/get-full-organization", acting)).status, 200);
       yield* role("support");
+      assert.equal((yield* get("token", acting)).status, 403);
+      assert.equal((yield* get("get-session", acting)).status, 403);
+      assert.isTrue(yield* Effect.isFailure(viewer));
       assert.equal((yield* get("organization/get-full-organization", acting)).status, 403);
       const stopped = yield* post("admin/stop-impersonating", acting, {});
       assert.equal(stopped.status, 200);

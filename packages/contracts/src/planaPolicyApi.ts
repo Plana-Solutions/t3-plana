@@ -118,6 +118,7 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
           "if-none-match": Schema.optional(Schema.String),
           "x-t3-agent-traces": Schema.optional(Schema.String),
           "x-t3-trace-history": Schema.optional(Schema.String),
+          "x-t3-locked-model": Schema.optional(Schema.String),
         },
         success: [
           HttpApiSchema.WithHeaders(ManagedPolicyDocument, {

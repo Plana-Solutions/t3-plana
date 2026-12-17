@@ -24,7 +24,7 @@ RUN curl -fsSL https://github.com/benbjohnson/litestream/releases/download/v0.5.
 # supervises. `R2_MOUNT_INSTALL` is Alchemy's install of the FUSE mount client it needs.
 RUN eval "$R2_MOUNT_INSTALL"
 # Pinned, so an image rebuild never moves a provider CLI; bump these on purpose.
-RUN npm install -g @anthropic-ai/claude-code@2.1.332 @openai/codex@0.174.0 \
+RUN npm install -g @anthropic-ai/claude-code@2.1.332 @openai/codex@0.178.0 \
   && rm -rf /root/.npm
 COPY sandbox-files /usr/local/lib/plana/sandbox-files
 RUN ln -s /usr/local/lib/plana/sandbox-files/sandboxFiles.main.mjs /usr/local/bin/plana-sandbox-files \

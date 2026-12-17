@@ -1,5 +1,5 @@
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
-import { jwtClient, organizationClient } from "better-auth/client/plugins";
+import { adminClient, jwtClient, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import * as Effect from "effect/Effect";
 
@@ -73,13 +73,14 @@ export const authClient = createAuthClient({
       }
     },
   },
-  plugins: [organizationClient(), jwtClient()],
+  plugins: [adminClient(), organizationClient(), jwtClient()],
 });
 
 export async function getPlanaRelayToken(accountId: string): Promise<string | null> {
   const session: ReturnType<typeof authClient.useSession> | undefined =
     authClient.$store.atoms.session?.get();
-  if (!session?.data || session.data.user.id !== accountId) return null;
+  if (!session?.data?.session.activeOrganizationId || session.data.user.id !== accountId)
+    return null;
   const initial = sessionTokens.get(session.data);
   if (initial) {
     sessionTokens.delete(session.data);
@@ -92,7 +93,11 @@ export async function getPlanaRelayToken(accountId: string): Promise<string | nu
       return initial;
     }
   }
-  return getPlanaToken();
+  // Another tab can switch the cookie identity while this relay is still connected.
+  const refreshed = await getPlanaToken();
+  if (!refreshed) return null;
+  const claims = Effect.runSync(decodeRelayJwt(refreshed).pipe(Effect.orElseSucceed(() => null)));
+  return claims?.sub === accountId ? refreshed : null;
 }
 
 /** The Plana JWT (the relay and policy Worker bearer token) for the cookie session, or null when signed out. */
@@ -109,6 +114,8 @@ export function usePlanaAuth() {
     isSignedIn: data !== null && data !== undefined,
     userId: data?.user.id ?? null,
     email: data?.user.email ?? null,
+    platformRole: data?.user.role ?? "user",
+    impersonationEndsAt: data?.session.impersonatedBy ? data.session.expiresAt.getTime() : null,
     orgId: data?.session.activeOrganizationId ?? null,
   };
 }
@@ -117,4 +124,16 @@ export async function signOutOfPlana(): Promise<void> {
   clearCachedSidebar();
   await authClient.signOut();
   window.location.assign(SIGN_IN_PATH);
+}
+
+// Reload to discard organization and sidebar state held under the previous identity.
+export async function reloadPlatformAccount(path: "/" | "/?platform") {
+  clearCachedSidebar();
+  try {
+    const relay = await import("../cloud/managedAuth");
+    relay.deactivateManagedRelayAuthentication();
+    await relay.cleanUpManagedRelayAccount();
+  } finally {
+    window.location.replace(path);
+  }
 }

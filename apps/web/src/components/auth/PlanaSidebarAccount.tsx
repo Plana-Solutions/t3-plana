@@ -11,11 +11,18 @@ export function PlanaSidebarAccount() {
 }
 
 function ConfiguredPlanaSidebarAccount() {
-  const { isSignedIn, email } = usePlanaAuth();
+  const { isSignedIn, email, platformRole } = usePlanaAuth();
   const gt = useGT();
   if (!isSignedIn) return null;
   return (
     <SidebarMenu>
+      {platformRole !== "user" && (
+        <SidebarMenuItem>
+          <SidebarMenuButton onClick={() => window.location.assign("/?platform")}>
+            <T>Platform administration</T>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      )}
       <SidebarMenuItem>
         <SidebarMenuButton title={email ?? undefined} onClick={() => void signOutOfPlana()}>
           <LogOutIcon aria-label={gt`Sign out`} />

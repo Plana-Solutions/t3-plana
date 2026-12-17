@@ -34,7 +34,7 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
 import type { PlanaTokenVerifier } from "./auth/planaToken.ts";
-import { hasDeveloperRole, isOrgAdminRole, primaryRole } from "@t3tools/shared/planaRoles";
+import { isOrgAdminRole, primaryRole } from "@t3tools/shared/planaRoles";
 import {
   orgProjectsPrefix,
   projectFilesPrefix,
@@ -55,6 +55,7 @@ type ReadPolicyOverlay = (input: {
   readonly sandboxUser?: string;
   readonly agentTraces: boolean;
   readonly traceHistory: boolean;
+  readonly supportsLockedModel: boolean;
 }) => Effect.Effect<{ readonly document: ManagedPolicyDocument; readonly reportingId?: string }>;
 
 export interface PolicyHttpR2Config {
@@ -78,7 +79,7 @@ export interface PolicyHttpAuthConfig {
       ) => Effect.Effect<ReadonlyArray<{ id: string; organizationId: string; joinedAt: number }>>)
     | undefined;
   readonly policySigningKey?: Redacted.Redacted<string> | undefined;
-  readonly internalOrgId?: string | undefined;
+  readonly canInspect?: (userId: string) => Effect.Effect<boolean>;
   readonly readToken?: Redacted.Redacted<string> | undefined;
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
   readonly overlayReadPolicy?: ReadPolicyOverlay | undefined;
@@ -276,6 +277,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
                     ...(user ? { sandboxUser: user } : {}),
                     agentTraces: headers["x-t3-agent-traces"] === "1",
                     traceHistory: headers["x-t3-trace-history"] === "1",
+                    supportsLockedModel: headers["x-t3-locked-model"] === "1",
                   })
                 : { document: stored.document, reportingId: undefined };
             const etag =
@@ -442,17 +444,8 @@ const layerUserInspectionRoute = (auth: PolicyHttpAuthConfig) =>
     Effect.gen(function* () {
       if (!(yield* fromRelay(auth))) return unauthorized;
       const { params } = yield* HttpRouter.RouteContext;
-      const role =
-        auth.internalOrgId && auth.resolveUserOrgRole
-          ? yield* auth.resolveUserOrgRole({
-              userId: params.userId ?? "",
-              orgId: auth.internalOrgId,
-            })
-          : null;
-      return HttpServerResponse.jsonUnsafe(
-        { inspect: hasDeveloperRole(role) },
-        { headers: NO_STORE },
-      );
+      const inspect = auth.canInspect ? yield* auth.canInspect(params.userId ?? "") : false;
+      return HttpServerResponse.jsonUnsafe({ inspect }, { headers: NO_STORE });
     }),
   );
 

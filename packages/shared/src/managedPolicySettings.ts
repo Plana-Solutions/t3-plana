@@ -285,6 +285,7 @@ export function validateManagedClientSettings(
 const PINNED_CONFIG_FIELDS = [
   "binaryPath",
   "launchArgs",
+  "lockedModel",
   "authMethod",
   "gcpProject",
   "gcpLocation",
@@ -329,6 +330,12 @@ export function validateProviderPins(
       return {
         _tag: "Invalid",
         reason: `the ${known.label} provider has no ${unsupported} setting`,
+      };
+    }
+    if (pin.lockedModel !== undefined && !pin.locked) {
+      return {
+        _tag: "Invalid",
+        reason: `instances.${driver}.lockedModel requires locked: true`,
       };
     }
     const names = (pin.environment ?? []).map((variable) => variableKey(variable.name));

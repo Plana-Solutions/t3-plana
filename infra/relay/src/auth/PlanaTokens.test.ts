@@ -21,6 +21,7 @@ const config = {
 
 const TokenClaims = Schema.Struct({
   ...Jwt.RegisteredClaims.fields,
+  act: Schema.optionalKey(Schema.Struct({ sub: Schema.String })),
   email: Schema.String,
   org_id: Schema.NullOr(Schema.String),
   org_role: Schema.NullOr(Schema.String),
@@ -81,6 +82,10 @@ describe("PlanaTokens", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_SECONDS * 1_000);
       const { trusted } = yield* makeKeys;
+      const acting = yield* mint(trusted, { act: { sub: "operator" }, exp: NOW_SECONDS + 60 });
+      expect((yield* verify(trusted.publicKey, acting)).impersonationExpiresAt).toBe(
+        NOW_SECONDS + 60,
+      );
       expect(yield* verify(trusted.publicKey, yield* mint(trusted))).toEqual({
         userId: "user_ba_1",
         orgId: "org_1",

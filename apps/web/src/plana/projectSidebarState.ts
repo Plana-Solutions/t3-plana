@@ -15,6 +15,7 @@ import {
   type EnvironmentId,
   type InitialThreadIssue,
   type McpAppCallToolInput,
+  type McpAppPagesApp,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -508,6 +509,66 @@ export function showMoreItems(
   else registry.update(pageLimits(key), (count) => count + 1);
 }
 
+const devOrigin = "https://dashboard-dev.planasolutions.ai";
+export const devDocumentAppId =
+  import.meta.env.VITE_HOSTED_APP_URL === devOrigin &&
+  typeof location !== "undefined" &&
+  location.origin === devOrigin
+    ? "cpamp-trial"
+    : null;
+
+export function documentApp(apps: ReadonlyArray<McpAppPagesApp>) {
+  return apps.find(
+    (app) =>
+      app.id === (devDocumentAppId ?? "arbetsdokument-local") &&
+      app.pages.some((page) => page.pageTool === app.id + ".artifacts.library" && page.sidebar) &&
+      app.pages.some((page) => page.pageTool === app.id + ".artifacts.open" && page.readOnly),
+  );
+}
+
+function refreshApp(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: string,
+) {
+  clearCachedSidebar(environmentId);
+  mcpAppPages.applyPagesChanged(registry, environmentId, { app });
+}
+
+export async function saveAnswer(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: McpAppPagesApp,
+  answer: {
+    name: string;
+    source: string;
+    text: string;
+    visualizations: ReadonlyArray<{ title: string; body: string }>;
+  },
+) {
+  const catalog = registry.get(planaCatalog);
+  if (
+    !catalog?.app ||
+    catalog.environmentId !== environmentId ||
+    (devDocumentAppId !== null && catalog.app.id !== devDocumentAppId) ||
+    documentApp(catalog.shown)?.id !== app.id
+  )
+    return false;
+  const result = await invoke(registry, {
+    environmentId,
+    input: {
+      pageTool: app.id + ".artifacts.library",
+      name: app.id + ".artifacts.save_answer",
+      arguments: app.id === devDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
+    },
+  });
+  const doc = result?.structuredContent;
+  if (!doc || typeof doc !== "object" || !("id" in doc) || typeof doc.id !== "string" || !doc.id)
+    return false;
+  refreshApp(registry, environmentId, app.id);
+  return true;
+}
+
 export async function saveProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
@@ -526,8 +587,7 @@ export async function saveProperty(
     },
   });
   if (!result) return false;
-  clearCachedSidebar(environmentId);
-  mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
+  refreshApp(registry, environmentId, app.id);
   return true;
 }
 
@@ -542,8 +602,7 @@ export async function createBlankProject(
     input: { pageTool: app.showCaseTool, name: `${app.id}.cases.create`, arguments: { title } },
   });
   if (!result) return null;
-  clearCachedSidebar(environmentId);
-  mcpAppPages.applyPagesChanged(registry, environmentId, { app: app.id });
+  refreshApp(registry, environmentId, app.id);
   return decodeProjectCase(result.structuredContent)[0] ?? null;
 }
 
@@ -574,8 +633,7 @@ export async function changeProject(
     },
   });
   if (!result) return false;
-  clearCachedSidebar(environmentId);
-  mcpAppPages.applyPagesChanged(registry, environmentId, { app: appId });
+  refreshApp(registry, environmentId, appId);
   return true;
 }
 

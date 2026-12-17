@@ -17,6 +17,7 @@ export class PlanaTokenRejected extends Schema.TaggedError<PlanaTokenRejected>()
 }
 
 export interface PlanaPrincipal {
+  readonly impersonationExpiresAt?: number;
   readonly userId: string;
   readonly orgId: string | null;
   readonly orgRole: string | null;
@@ -24,6 +25,7 @@ export interface PlanaPrincipal {
 }
 
 const Claims = Schema.Struct({
+  act: Schema.optionalKey(Schema.Struct({ sub: Schema.String })),
   email: Schema.optional(Schema.NullOr(Schema.String)),
   org_id: Schema.optional(Schema.NullOr(Schema.String)),
   org_role: Schema.optional(Schema.NullOr(Schema.String)),
@@ -57,6 +59,7 @@ export const make = Effect.gen(function* () {
       const userId = verified.registeredClaims.sub;
       if (!userId) return yield* new PlanaTokenRejected({ cause: "missing_subject" });
       return {
+        ...(verified.claims.act ? { impersonationExpiresAt: verified.registeredClaims.exp! } : {}),
         userId,
         orgId: verified.claims.org_id || null,
         orgRole: verified.claims.org_role || null,

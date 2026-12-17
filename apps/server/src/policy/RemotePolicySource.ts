@@ -135,6 +135,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
       // Older hosts reject unknown managed policy fields.
       HttpClientRequest.setHeader("x-t3-agent-traces", "1"),
       HttpClientRequest.setHeader("x-t3-trace-history", "1"),
+      HttpClientRequest.setHeader("x-t3-locked-model", "1"),
     );
     if (options.bearerToken) req = HttpClientRequest.bearerToken(req, options.bearerToken);
     if (options.resolveHeaders) {

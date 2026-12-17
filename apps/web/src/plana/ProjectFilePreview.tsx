@@ -9,6 +9,10 @@ import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextRefe
 import { filePreviewKind, isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
 import { SANDBOX_FILES_ROOT } from "@t3tools/shared/sandboxOutputs";
 import { useGT } from "gt-react";
+import { Button } from "../components/ui/button";
+import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
+import { HtmlRenderDocument } from "../components/files/BrowserDocumentFrame";
+import { localDocumentsEnabled } from "./localDocuments/LocalDocumentsButton";
 import { useState } from "react";
 
 import { resolveAssetUrl } from "../assets/assetUrls";
@@ -46,6 +50,8 @@ export default function ProjectFilePreview(props: {
     null,
   );
   const pageTool = `${appId}.show_case`;
+  const [report, setReport] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const [direct, setDirect] = useState(false);
   const sign = async () => {
     const access = await presignProjectFile(appAtomRegistry, {
@@ -132,17 +138,66 @@ export default function ProjectFilePreview(props: {
         catalog.pages?.server !== "executor"))
   )
     return <FileSurfaceFailure message={gt`Could not open file.`} />;
+  const openReport = async () => {
+    setLoading(true);
+    try {
+      const url = await resolveUrl("attachment");
+      setReport(await loadReport(url));
+    } catch {
+      toastManager.add({ type: "error", title: gt`Could not open file.` });
+    }
+    setLoading(false);
+  };
   return (
-    <AttachmentFilePreview
-      name={name}
-      mimeType="application/octet-stream"
-      origin={gt`Files`}
-      sizeBytes={0}
-      sourceOnly={filePreviewKind({ name }) === "html"}
-      resolveUrl={resolveUrl}
-      {...(direct ? { onSave: saveDirect } : {})}
-      onAttachFile={attach}
-      {...(props.onClose ? { onClose: props.onClose } : {})}
-    />
+    <>
+      {localDocumentsEnabled &&
+        canRead &&
+        filePreviewKind({ name }) === "html" &&
+        key.split("/").includes("Arbetsdokument") && (
+          <div className="flex justify-end p-2">
+            <Button
+              size="compact"
+              variant="outline"
+              disabled={loading}
+              onClick={() => void openReport()}
+            >{gt`Show rendered page`}</Button>
+            {report && (
+              <Dialog
+                open
+                onOpenChange={(open) => {
+                  if (!open) setReport(null);
+                }}
+              >
+                <DialogPopup className="h-[85dvh] w-[92vw] max-w-5xl">
+                  <DialogTitle>{name}</DialogTitle>
+                  <HtmlRenderDocument title={name} src={report} className="min-h-0 w-full flex-1" />
+                </DialogPopup>
+              </Dialog>
+            )}
+          </div>
+        )}
+      <AttachmentFilePreview
+        name={name}
+        mimeType="application/octet-stream"
+        origin={gt`Files`}
+        sizeBytes={0}
+        sourceOnly={filePreviewKind({ name }) === "html"}
+        resolveUrl={resolveUrl}
+        {...(direct ? { onSave: saveDirect } : {})}
+        onAttachFile={attach}
+        {...(props.onClose ? { onClose: props.onClose } : {})}
+      />
+    </>
   );
+}
+
+async function loadReport(url: string | null | undefined) {
+  if (!url) throw Error();
+  const response = await fetch(url, { referrerPolicy: "no-referrer", redirect: "error" });
+  if (!response.ok || Number(response.headers.get("content-length")) > 26 * 1024 * 1024)
+    throw Error();
+  const body = await response.text();
+  if (body.length > 26 * 1024 * 1024) throw Error();
+  const { htmlSource } = await import("./localDocuments/NativePreview");
+  return "data:text/html;charset=utf-8," + encodeURIComponent(htmlSource(body, "[]"));
 }

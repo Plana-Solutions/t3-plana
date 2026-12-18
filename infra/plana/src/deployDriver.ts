@@ -87,7 +87,8 @@ const STACK_TARGETS: Readonly<Record<StackTargetName, StackTargetSpec>> = {
     packageDir: "infra/relay",
     entrypoint: "infra/relay/alchemy.run.ts",
     defaultAllow: [],
-    autoRollbackWorkerIds: ["T3CodeRelay"],
+    // Relay's Worker is declared as Cloudflare.Worker<Api, {}>()("Api").
+    autoRollbackWorkerIds: ["Api"],
   },
 };
 
@@ -143,11 +144,21 @@ export const previewEnvironment = (stage: string) => {
   };
 };
 
-export const resolveStackTarget = (input: string): StackTargetSpec | undefined => {
+export const resolveStackTarget = (
+  input: string,
+  repoRoot?: string,
+): StackTargetSpec | undefined => {
   const trimmed = input.trim();
   const alias = TARGET_ALIASES[trimmed] ?? TARGET_ALIASES[trimmed.toLowerCase()];
   if (alias !== undefined) return STACK_TARGETS[alias];
-  const normalized = trimmed.replaceAll("\\", "/").replace(/^\.\//, "");
+  let normalized = trimmed.replaceAll("\\", "/");
+  if (repoRoot) {
+    const normalizedRoot = `${repoRoot.replaceAll("\\", "/").replace(/\/+$/, "")}/`;
+    if (normalized.startsWith(normalizedRoot)) {
+      normalized = normalized.slice(normalizedRoot.length);
+    }
+  }
+  normalized = normalized.replace(/^\.\//, "");
   return Object.values(STACK_TARGETS).find(
     (spec) => spec.entrypoint === normalized || spec.entrypoint.endsWith(`/${normalized}`),
   );
@@ -158,7 +169,6 @@ export type DriverMode = "deploy" | "rollback" | "preview" | "preview-destroy" |
 export interface ParsedDriverArgs {
   readonly mode: DriverMode;
   readonly target: StackTargetSpec | undefined;
-  readonly customEntrypoint: string | undefined;
   readonly stage: string;
   readonly dryRun: boolean;
   readonly force: boolean;
@@ -245,8 +255,11 @@ const ALLOWED_FLAGS_BY_MODE: Readonly<Record<DriverMode, ReadonlySet<string>>> =
   "preview-destroy": new Set(["--stage", "--dry-run"]),
 };
 
-/** Strictly parses CLI arguments for `safe-deploy.ts`, rejecting malformed flags and unsafe stage values. */
-export const parseDriverArgs = (argv: ReadonlyArray<string>): ParsedDriverArgs => {
+/** Strictly parses CLI arguments for `safe-deploy.ts`, rejecting malformed flags, unsafe stages, and unknown entrypoints. */
+export const parseDriverArgs = (
+  argv: ReadonlyArray<string>,
+  repoRoot?: string,
+): ParsedDriverArgs => {
   const first = argv[0];
   let mode: DriverMode = "deploy";
   let startIndex = 0;
@@ -374,7 +387,6 @@ export const parseDriverArgs = (argv: ReadonlyArray<string>): ParsedDriverArgs =
     return {
       mode,
       target: undefined,
-      customEntrypoint: undefined,
       stage,
       dryRun,
       force,
@@ -402,14 +414,13 @@ export const parseDriverArgs = (argv: ReadonlyArray<string>): ParsedDriverArgs =
         `Missing required target for '${mode}' (e.g. '${mode} policy --stage ${stage}').`,
       );
     }
-    const target = resolveStackTarget(rawTarget);
+    const target = resolveStackTarget(rawTarget, repoRoot);
     if (!target) {
       throw new Error(`Unknown stack target '${rawTarget}' for '${mode}'.`);
     }
     return {
       mode,
       target,
-      customEntrypoint: undefined,
       stage,
       dryRun,
       force,
@@ -427,14 +438,15 @@ export const parseDriverArgs = (argv: ReadonlyArray<string>): ParsedDriverArgs =
   }
 
   const targetInput = rawTarget ?? "policy";
-  const target = resolveStackTarget(targetInput);
-  if (!target && !targetInput.endsWith(".ts")) {
-    throw new Error(`Unknown stack target '${targetInput}'.`);
+  const target = resolveStackTarget(targetInput, repoRoot);
+  if (!target) {
+    throw new Error(
+      `Unknown stack target '${targetInput}'. Use a registered target (${STACK_TARGET_NAMES.join(", ")}) or its canonical entrypoint path.`,
+    );
   }
   return {
     mode,
     target,
-    customEntrypoint: target ? undefined : targetInput,
     stage,
     dryRun,
     force,
@@ -624,9 +636,22 @@ export const changedWorkers = (workers: ReadonlyArray<WorkerSnapshot>) =>
       worker.previousVersionId !== worker.deployedVersionId,
   );
 
-// A separate stack output survives ephemeral runners without replacing the service's public output.
+const stripWorkerVersionAttrs = (attr: Record<string, unknown> | undefined) => {
+  if (!attr) return attr;
+  const next = { ...attr };
+  delete next.hash;
+  delete next.versionId;
+  return next;
+};
+
+// Separate stack outputs survive ephemeral runners without replacing the service's public output.
+// Pending receipts stay isolated from confirmed receipts so an interrupted deploy never destroys
+// the last confirmed rollback target.
 export const rollbackStore = (state: StateService, stack: { name: string; stage: string }) => {
-  const key = { stack: stack.name + "WorkerRollback", stage: stack.stage };
+  const confirmedKey = { stack: stack.name + "WorkerRollback", stage: stack.stage };
+  const pendingKey = { stack: stack.name + "WorkerRollbackPending", stage: stack.stage };
+  const decodeOptional = (value: unknown) =>
+    value === undefined || value === null ? undefined : decodeApplyReceipt(value);
   const workerState = Effect.fn("Rollback.workerState")(function* (
     fqn: string,
     worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
@@ -637,44 +662,68 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
       !row ||
       row.kind === "action" ||
       row.resourceType !== "Cloudflare.Worker" ||
-      (row.status !== "created" && row.status !== "updated") ||
-      row.attr?.accountId !== worker.accountId ||
-      (row.attr.workerName ?? row.attr.scriptName) !== worker.scriptName
+      (row.status !== "created" && row.status !== "updated" && row.status !== "updating")
+    ) {
+      return undefined;
+    }
+    const identityAttr = row.attr ?? (row.status === "updating" ? row.old.attr : undefined);
+    if (
+      identityAttr?.accountId !== worker.accountId ||
+      (identityAttr.workerName ?? identityAttr.scriptName) !== worker.scriptName
     ) {
       return undefined;
     }
     return { resource, row };
   });
   return {
-    appliedVersion: (worker: PlannedWorkerRef) =>
-      Effect.map(
-        workerState(worker.fqn, worker),
-        (entry) => readAttrString(entry?.row.attr, "versionId") ?? null,
-      ),
     save: (receipt: ApplyReceipt) => {
       const workers =
-        receipt.status === "applying"
+        receipt.status === "rolled-back"
           ? receipt.workers.filter((worker) => worker.previousVersionId !== null)
           : changedWorkers(receipt.workers);
       return workers.length === 0
         ? Effect.void
         : state.setOutput({
-            ...key,
+            ...confirmedKey,
             value: encodeApplyReceipt({ ...receipt, workers }),
           });
     },
-    load: Effect.map(state.getOutput(key), (value) =>
-      value === undefined ? undefined : decodeApplyReceipt(value),
-    ),
+    savePending: (receipt: ApplyReceipt) => {
+      const workers = receipt.workers.filter((worker) => worker.previousVersionId !== null);
+      return workers.length === 0
+        ? Effect.void
+        : state.setOutput({
+            ...pendingKey,
+            value: encodeApplyReceipt({ ...receipt, status: "applying", workers }),
+          });
+    },
+    clearPending: () => state.setOutput({ ...pendingKey, value: null }),
+    load: Effect.map(state.getOutput(confirmedKey), decodeOptional),
+    loadPending: Effect.map(state.getOutput(pendingKey), decodeOptional),
     outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
+    readWorkerVersionId: (fqn: string, worker: Pick<WorkerSnapshot, "accountId" | "scriptName">) =>
+      Effect.map(
+        workerState(fqn, worker),
+        (entry) => readAttrString(entry?.row.attr, "versionId") ?? null,
+      ),
     invalidate: Effect.fn("Rollback.invalidate")(function* (fqn: string, worker: WorkerSnapshot) {
       const entry = yield* workerState(fqn, worker);
       if (!entry) throw new Error(`Worker state mismatch for ${worker.scriptName}`);
       const { resource, row } = entry;
       // Invalidate before changing traffic. Even an interrupted rollback must force a fresh diff.
-      const attr = { ...row.attr };
-      delete attr.hash;
-      delete attr.versionId;
+      if (row.status === "updating") {
+        const nextRow = {
+          ...row,
+          ...(row.attr ? { attr: stripWorkerVersionAttrs(row.attr) } : {}),
+          old: {
+            ...row.old,
+            attr: stripWorkerVersionAttrs(row.old.attr) ?? row.old.attr,
+          },
+        };
+        yield* state.set({ ...resource, value: nextRow });
+        return;
+      }
+      const attr = stripWorkerVersionAttrs(row.attr) ?? {};
       yield* state.set({ ...resource, value: { ...row, attr } });
     }),
   };
@@ -791,6 +840,24 @@ export const activeWorkerVersionId = (
   }>,
 ): string | null => inspectWorkerDeployment(deployments).primaryVersionId;
 
+/** Compares two Worker traffic allocations as normalized sorted (versionId, percentage) pairs. */
+export const allocationsEqual = (
+  left: ReadonlyArray<VersionAllocation>,
+  right: ReadonlyArray<VersionAllocation>,
+): boolean => {
+  if (left.length !== right.length) return false;
+  const sort = (items: ReadonlyArray<VersionAllocation>) =>
+    [...items].toSorted(
+      (a, b) => a.versionId.localeCompare(b.versionId) || a.percentage - b.percentage,
+    );
+  const a = sort(left);
+  const b = sort(right);
+  return a.every(
+    (entry, index) =>
+      entry.versionId === b[index]!.versionId && entry.percentage === b[index]!.percentage,
+  );
+};
+
 export interface PlannedWorkerRollback {
   readonly logicalId: string;
   readonly scriptName: string;
@@ -805,16 +872,16 @@ export type RollbackPlanResult =
   | { readonly ok: false; readonly reason: string };
 
 /**
- * Validates a receipt against live Cloudflare Worker deployment versions before rollback.
- * Prevents overwriting a newer concurrent deploy, rolling back an already-rolled-back receipt,
- * or collapsing a split deployment automatically.
+ * Validates a receipt against live Cloudflare Worker deployment allocations before rollback.
+ * Rejects concurrent deployments, unverified receipts, unexpected live split traffic, and
+ * already-rolled-back receipts unless explicitly overridden with `--force`.
  */
 export const planWorkerRollbacks = (input: {
   readonly receipt: ApplyReceipt;
   readonly expectedTarget: StackTargetName;
   readonly expectedStackName: string;
   readonly expectedStage: string;
-  readonly liveVersionsByLogicalId: ReadonlyMap<string, string | null>;
+  readonly liveDeploymentsByLogicalId: ReadonlyMap<string, ActiveWorkerDeployment | null>;
   readonly automatic: boolean;
   readonly force: boolean;
   readonly allowedLogicalIds?: ReadonlyArray<string> | undefined;
@@ -824,7 +891,7 @@ export const planWorkerRollbacks = (input: {
     expectedTarget,
     expectedStackName,
     expectedStage,
-    liveVersionsByLogicalId,
+    liveDeploymentsByLogicalId,
     automatic,
     force,
     allowedLogicalIds,
@@ -856,23 +923,11 @@ export const planWorkerRollbacks = (input: {
     if (worker.action === "noop") continue;
     if (worker.previousVersionId === null) continue;
 
-    const liveVersionId = liveVersionsByLogicalId.get(worker.logicalId) ?? null;
-    if (liveVersionId === null) {
+    const liveDeployment = liveDeploymentsByLogicalId.get(worker.logicalId) ?? null;
+    if (!liveDeployment || !liveDeployment.primaryVersionId) {
       return {
         ok: false,
-        reason: `Could not confirm live deployment version for Worker '${worker.scriptName}' before rollback.`,
-      };
-    }
-
-    // A previous interrupted attempt may have restored part of a multi-Worker release.
-    if (liveVersionId === worker.previousVersionId && !force) {
-      continue;
-    }
-
-    if (worker.deployedVersionId !== null && liveVersionId !== worker.deployedVersionId && !force) {
-      return {
-        ok: false,
-        reason: `Refusing rollback for '${worker.scriptName}': live version ${liveVersionId} does not match receipt's deployed version ${worker.deployedVersionId} (a newer deployment may have landed).`,
+        reason: `Could not confirm live deployment allocation for Worker '${worker.scriptName}' before rollback.`,
       };
     }
 
@@ -880,6 +935,33 @@ export const planWorkerRollbacks = (input: {
       worker.previousAllocation && worker.previousAllocation.length > 0
         ? worker.previousAllocation
         : [{ versionId: worker.previousVersionId, percentage: 100 }];
+
+    // A previous interrupted attempt may have restored part of a multi-Worker release.
+    if (allocationsEqual(liveDeployment.allocation, previousAllocation) && !force) {
+      continue;
+    }
+
+    if (worker.deployedVersionId === null && !force) {
+      return {
+        ok: false,
+        reason: `Refusing rollback for '${worker.scriptName}': receipt has no confirmed deployed version (interrupted or unverified apply). Inspect live traffic and pass --force only if you intentionally want to roll back ${liveDeployment.primaryVersionId} -> ${worker.previousVersionId}.`,
+      };
+    }
+
+    if (worker.deployedVersionId !== null && !force) {
+      const expectedLive: ReadonlyArray<VersionAllocation> = [
+        { versionId: worker.deployedVersionId, percentage: 100 },
+      ];
+      if (!allocationsEqual(liveDeployment.allocation, expectedLive)) {
+        const liveDesc = liveDeployment.allocation
+          .map((v) => `${v.versionId}@${v.percentage}%`)
+          .join(", ");
+        return {
+          ok: false,
+          reason: `Refusing rollback for '${worker.scriptName}': live allocation (${liveDesc}) does not match expected ${worker.deployedVersionId}@100% (a newer deployment or canary split is active).`,
+        };
+      }
+    }
 
     if (automatic && (previousAllocation.length > 1 || previousAllocation[0]!.percentage < 100)) {
       return {
@@ -892,7 +974,7 @@ export const planWorkerRollbacks = (input: {
       logicalId: worker.logicalId,
       scriptName: worker.scriptName,
       accountId: worker.accountId,
-      liveVersionId,
+      liveVersionId: liveDeployment.primaryVersionId,
       targetVersions: previousAllocation,
       snapshot: worker,
     });
@@ -925,7 +1007,8 @@ export interface WatchVerdict {
     | "http-error"
     | "persistent-transport-failure"
     | "cycle-unreachable"
-    | "transport-blip-ratio";
+    | "transport-blip-ratio"
+    | "no-healthy-observation";
   readonly detail: string;
   readonly totalObservations: number;
   readonly transportBlips: number;
@@ -935,7 +1018,7 @@ const MAX_TRANSPORT_BLIP_RATIO = 0.05;
 
 /**
  * Evaluates post-deploy watch cycles: HTTP errors fail immediately; transport blips allow up to
- * `max(1, floor(5% * total))` isolated hiccups and fail on 2 consecutive route/cycle failures.
+ * `max(1, floor(5% * total))` isolated hiccups while requiring ≥1 healthy observation per route.
  */
 export const evaluateWatchCycles = (
   cycles: ReadonlyArray<ReadonlyArray<WatchObservation>>,
@@ -944,12 +1027,14 @@ export const evaluateWatchCycles = (
   let transportBlips = 0;
   let unreachableStreak = 0;
   const routeBlipStreak = new Map<string, number>();
+  const okByRoute = new Map<string, number>();
 
   for (const cycle of cycles) {
     if (cycle.length === 0) continue;
     let cycleUnreachable = true;
     for (const obs of cycle) {
       totalObservations++;
+      if (!okByRoute.has(obs.route)) okByRoute.set(obs.route, 0);
       if (obs.kind === "http-error") {
         return {
           ok: false,
@@ -975,6 +1060,7 @@ export const evaluateWatchCycles = (
       } else {
         cycleUnreachable = false;
         routeBlipStreak.set(obs.route, 0);
+        okByRoute.set(obs.route, (okByRoute.get(obs.route) ?? 0) + 1);
       }
     }
     if (cycleUnreachable) {
@@ -990,6 +1076,18 @@ export const evaluateWatchCycles = (
       }
     } else {
       unreachableStreak = 0;
+    }
+  }
+
+  for (const [route, okCount] of okByRoute) {
+    if (okCount === 0) {
+      return {
+        ok: false,
+        reason: "no-healthy-observation",
+        detail: `${route} never produced a healthy 2xx response during watch`,
+        totalObservations,
+        transportBlips,
+      };
     }
   }
 

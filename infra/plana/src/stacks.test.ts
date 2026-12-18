@@ -277,6 +277,10 @@ const policyEnvFor = (stage: "prod" | "dev" | "pr-66", providers?: "anthropic" |
           PLANA_PROVISION_CF_ACCOUNT_ID: "00000000000000000000000000000000",
           PLANA_PROVISION_CF_TOKEN: "cf_dev_provision_token",
           PLANA_PROVISION_INFISICAL_TOKEN: "infisical_dev_provision_token",
+          PLANA_POLICY_SIGNING_KEY: "dev_policy_signing_key",
+          PLANA_POLICY_READ_TOKEN: "dev_policy_read_token",
+          PLANA_AUTH_SETUP_TOKEN: "dev_auth_setup_token",
+          PLANA_FILES_SIGNING_KEY: "dev_files_signing_key",
         }
       : {}),
   ...(providers === undefined ? {} : { PLANA_AI_GATEWAY_PROVIDERS: providers }),
@@ -371,6 +375,11 @@ it.effect(
               "PLANA_PARENT_READER",
               "PLANA_PROVISION_CF_TOKEN",
               "PLANA_PROVISION_INFISICAL_TOKEN",
+              "PLANA_POLICY_SIGNING_KEY",
+              "PLANA_POLICY_READ_TOKEN",
+              "PLANA_AUTH_SETUP_TOKEN",
+              "PLANA_FILES_SIGNING_KEY",
+              "PLANA_SANDBOX_BACKUP_KEY",
             ]) {
               assert.notInclude(envKeys, devOnly, `${label}: preview leaked dev ${devOnly}`);
             }
@@ -394,11 +403,14 @@ it.effect(
         const compiled = yield* withIsolatedEnv(
           {
             DAYTONA_SANDBOX_WAKE_API_KEY: "daytona-synthetic-test",
-            // Simulate dev Infisical config; pr-66 must ignore dev T3CODE_RELAY_URL.
+            // Simulate dev Infisical config; pr-66 must ignore dev relay URL, backup key, and hosted app URL.
             ...(stage === "pr-66"
               ? {
                   PLANA_SANDBOX_PROVISIONING: "on",
                   T3CODE_RELAY_URL: "https://relay-dev.planasolutions.ai",
+                  T3CODE_PREVIEW_RELAY_URL: "https://relay-pr-66.planasolutions.ai",
+                  PLANA_SANDBOX_BACKUP_KEY: "dev_sandbox_backup_key",
+                  T3CODE_HOSTED_APP_URL: "https://dev.planasolutions.ai",
                 }
               : {}),
           },
@@ -427,18 +439,33 @@ it.effect(
         const workerProps = yield* decodeWorkerProps(worker?.Props);
         assert.equal(workerProps.workersDev, false, `${label}: SandboxWake must remain private`);
         if (stage === "pr-66") {
-          assert.notInclude(
-            Object.keys(workerProps.env ?? {}),
+          const wakeEnv = Object.keys(workerProps.env ?? {});
+          for (const devOnly of [
             "T3CODE_RELAY_URL",
-            `${label}: preview SandboxWake must not inherit dev T3CODE_RELAY_URL`,
-          );
+            "PLANA_SANDBOX_BACKUP_KEY",
+            "T3CODE_HOSTED_APP_URL",
+          ]) {
+            assert.notInclude(wakeEnv, devOnly, `${label}: preview SandboxWake leaked ${devOnly}`);
+          }
         }
 
-        // Daytona refuses to delete images still referenced by running sandboxes in any stage.
+        // Durable stages retain Daytona images; preview stages destroy them after PreviewSandboxSweep.
         const image = Object.values(compiled.resources).find(
           (resource) => resource.LogicalId === "PlanaSandboxImage",
         );
-        assert.equal(image?.RemovalPolicy, "retain", `${label}: PlanaSandboxImage policy`);
+        assert.equal(
+          image?.RemovalPolicy,
+          stage === "pr-66" ? "destroy" : "retain",
+          `${label}: PlanaSandboxImage policy`,
+        );
+        const sweep = Object.values(compiled.resources).find(
+          (resource) => resource.LogicalId === "PreviewSandboxSweep",
+        );
+        assert.equal(
+          sweep !== undefined,
+          stage === "pr-66",
+          `${label}: PreviewSandboxSweep must exist on preview stages only`,
+        );
       }
     }),
 );

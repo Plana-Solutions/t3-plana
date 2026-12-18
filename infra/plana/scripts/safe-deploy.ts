@@ -19,6 +19,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 
 import {
+  allocationsEqual,
   assertProdGitState,
   buildSmokeChecks,
   changedWorkers,
@@ -260,22 +261,22 @@ const waitForDeployedWorkerVersion = Effect.fn("SafeDeploy.waitForWorkerVersion"
   worker: {
     readonly accountId: string;
     readonly scriptName: string;
-    readonly previousVersionId: string;
+    readonly expectedVersionId: string;
   },
 ) {
+  const expectedAllocation = [{ versionId: worker.expectedVersionId, percentage: 100 }] as const;
+  let lastObserved: ActiveWorkerDeployment | null = null;
   for (let attempt = 1; attempt <= 12; attempt++) {
-    // Only post-apply readback is best effort. A transient failure must not skip smoke checks.
     const lookup = yield* fetchWorkerDeployment(context, worker.accountId, worker.scriptName);
-    if (
-      lookup.ok &&
-      lookup.deployment.primaryVersionId &&
-      lookup.deployment.primaryVersionId !== worker.previousVersionId
-    ) {
-      return lookup.deployment.primaryVersionId;
+    if (lookup.ok) {
+      lastObserved = lookup.deployment;
+      if (allocationsEqual(lookup.deployment.allocation, expectedAllocation)) {
+        return { matched: true as const, observed: lookup.deployment };
+      }
     }
     if (attempt < 12) yield* Effect.sleep("2 seconds");
   }
-  return null;
+  return { matched: false as const, observed: lastObserved };
 });
 
 const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(function* (input: {
@@ -310,19 +311,20 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       annotations: { workersMessage: input.reason },
     }).pipe(Effect.provideContext(input.context as never));
 
-    // Confirm Cloudflare accepted and activated the rollback version.
+    // Confirm Cloudflare accepted and activated the exact target rollback allocation.
     const verified = yield* fetchWorkerDeployment(
       input.context,
       worker.accountId,
       worker.scriptName,
     );
-    const expectedPrimary = worker.targetVersions[0]?.versionId ?? null;
-    if (!verified.ok || verified.deployment.primaryVersionId !== expectedPrimary) {
+    if (!verified.ok || !allocationsEqual(verified.deployment.allocation, worker.targetVersions)) {
       const observed = verified.ok
-        ? (verified.deployment.primaryVersionId ?? "none")
+        ? verified.deployment.allocation
+            .map((entry) => `${entry.versionId}@${entry.percentage}%`)
+            .join(", ") || "none"
         : verified.error;
       return yield* new SafeDeployError({
-        message: `Rollback verification failed for ${worker.scriptName}: expected ${expectedPrimary}, observed ${observed}.`,
+        message: `Rollback verification failed for ${worker.scriptName}: expected ${targetSummary}, observed ${observed}.`,
       });
     }
     printLine(`Rolled back ${worker.scriptName} to ${targetSummary}.`);
@@ -413,16 +415,19 @@ const runPostDeployWatch = Effect.fn("SafeDeploy.watch")(function* (input: {
     process.exitCode = 1;
     return false;
   }
-  const totalCycles = Math.max(1, Math.ceil(input.durationSeconds / input.intervalSeconds));
+  // Observe at t=0 and at each interval up through durationSeconds so short watches wait the full window.
+  const totalCycles = Math.floor(input.durationSeconds / input.intervalSeconds) + 1;
   printLine(
     `Watching ${input.checks.length} route(s) for ${input.durationSeconds}s (${totalCycles} cycle(s), every ${input.intervalSeconds}s)...`,
   );
   const cycles: Array<ReadonlyArray<WatchObservation>> = [];
   const started = yield* Clock.currentTimeMillis;
   for (let index = 0; index < totalCycles; index++) {
-    const deadline =
-      started + Math.min(input.durationSeconds, (index + 1) * input.intervalSeconds) * 1000;
-    const remaining = Math.max(0, deadline - (yield* Clock.currentTimeMillis));
+    const nextCycleAt =
+      index + 1 < totalCycles
+        ? started + Math.min(input.durationSeconds, (index + 1) * input.intervalSeconds) * 1000
+        : started + input.durationSeconds * 1000 + 5_000;
+    const remaining = Math.max(1_000, nextCycleAt - (yield* Clock.currentTimeMillis));
     const observations = yield* Effect.forEach(
       input.checks,
       (check) =>
@@ -441,13 +446,17 @@ const runPostDeployWatch = Effect.fn("SafeDeploy.watch")(function* (input: {
     );
     cycles.push(observations);
     const interim = evaluateWatchCycles(cycles);
-    if (!interim.ok && interim.reason !== "transport-blip-ratio") {
+    if (
+      !interim.ok &&
+      interim.reason !== "transport-blip-ratio" &&
+      interim.reason !== "no-healthy-observation"
+    ) {
       printError(`Watch failed (${interim.reason}): ${interim.detail}`);
       process.exitCode = 1;
       return false;
     }
     if (index + 1 < totalCycles) {
-      const delay = deadline - (yield* Clock.currentTimeMillis);
+      const delay = nextCycleAt - (yield* Clock.currentTimeMillis);
       if (delay > 0) yield* Effect.sleep(delay);
     }
   }
@@ -497,9 +506,14 @@ const checkLiveWorkerVersionDrift = Effect.fn("SafeDeploy.workerVersionDrift")(f
       );
       continue;
     }
-    if (live.deployment.primaryVersionId !== recordedVersionId) {
+    const expectedAllocation = [{ versionId: recordedVersionId, percentage: 100 }] as const;
+    if (!allocationsEqual(live.deployment.allocation, expectedAllocation)) {
+      const liveDesc =
+        live.deployment.allocation
+          .map((entry) => `${entry.versionId}@${entry.percentage}%`)
+          .join(", ") || "none";
       mismatches.push(
-        `[${resource.logicalId}] live Cloudflare version (${live.deployment.primaryVersionId ?? "none"}) differs from Alchemy state (${recordedVersionId}) — likely rolled back; redeploy to reconcile`,
+        `[${resource.logicalId}] live Cloudflare deployment (${liveDesc}) differs from Alchemy state (${recordedVersionId}@100%) — likely rolled back or split; reconcile before deploying`,
       );
     }
   }
@@ -550,8 +564,7 @@ const scanTargetDrift = Effect.fn("SafeDeploy.drift")(function* (input: {
 });
 
 const deploySingleStack = (input: {
-  readonly target: StackTargetSpec | undefined;
-  readonly customEntrypoint: string | undefined;
+  readonly target: StackTargetSpec;
   readonly stage: string;
   readonly dryRun: boolean;
   readonly force: boolean;
@@ -565,22 +578,18 @@ const deploySingleStack = (input: {
   readonly allow: ReadonlyArray<string>;
   readonly previewDryRun?: boolean;
 }) => {
-  const entrypoint = input.target
-    ? NodePath.join(REPO_ROOT, input.target.entrypoint)
-    : input.customEntrypoint!;
-  const workingDir = input.target
-    ? NodePath.join(REPO_ROOT, input.target.packageDir)
-    : NodePath.dirname(entrypoint);
-  const mergedAllow = [...(input.target?.defaultAllow ?? []), ...input.allow];
+  const entrypoint = NodePath.join(REPO_ROOT, input.target.entrypoint);
+  const workingDir = NodePath.join(REPO_ROOT, input.target.packageDir);
+  const mergedAllow = [...input.target.defaultAllow, ...input.allow];
 
   // Pack sandbox tarball even on dry-run (build stamp makes up-to-date runs near-instant)
   // so Alchemy plans against the exact Docker build context that apply will ship.
-  if (!input.skipBuild && input.target?.name === "sandbox-wake") {
+  if (!input.skipBuild && input.target.name === "sandbox-wake") {
     packSandboxTarballIfNeeded(input.force);
   }
 
   return Effect.gen(function* () {
-    if (input.detectDrift && input.target) {
+    if (input.detectDrift) {
       const clean = yield* scanTargetDrift({ target: input.target, stage: input.stage });
       if (!clean) return false;
     }
@@ -608,7 +617,7 @@ const deploySingleStack = (input: {
                   String((error as { readonly _tag?: unknown })._tag) === "InvalidReferenceError",
                 (error) => {
                   printLine(
-                    `Preview dry-run: ${input.target?.stackName ?? entrypoint} (${input.stage}) is blocked pending prerequisite stack's first apply (${error instanceof Error ? error.message : String(error)}).`,
+                    `Preview dry-run: ${input.target.stackName} (${input.stage}) is blocked pending prerequisite stack's first apply (${error instanceof Error ? error.message : String(error)}).`,
                   );
                   return Effect.undefined;
                 },
@@ -634,9 +643,9 @@ const deploySingleStack = (input: {
         const startedAt = DateTime.formatIso(yield* DateTime.now);
         const store = yield* receiptsFor(snapshot.context, snapshot.stack);
 
-        // Persist an in-progress receipt before apply so a partial failure after Worker upload
-        // still preserves the real previous version. No-op deploys keep the last rollback target.
-        if (input.target && plannedWorkers.length > 0) {
+        // Save in-flight receipt under a separate pending key so an interrupted or unconfirmed
+        // deploy never overwrites the last confirmed rollback target.
+        if (plannedWorkers.length > 0) {
           const applyingReceipt: ApplyReceipt = {
             target: input.target.name,
             stackName: snapshot.stack.name,
@@ -656,26 +665,84 @@ const deploySingleStack = (input: {
               deployedVersionId: null,
             })),
           };
-          yield* store.save(applyingReceipt);
-          saveLocalReceipt(applyingReceipt);
+          yield* store.savePending(applyingReceipt);
         }
 
         const outputs = yield* Alchemist.apply(snapshot);
         printOutputs(outputs);
 
+        // Read the authoritative Worker versionId Alchemy persisted during apply and confirm live
+        // Cloudflare traffic converged to THAT exact version (so a concurrent deploy C is never
+        // mistaken for our deploy B).
         const snapshots: Array<WorkerSnapshot> = [];
+        let unconfirmedWorkers = false;
         for (const worker of plannedWorkers) {
-          const reported = yield* waitForDeployedWorkerVersion(snapshot.context, worker).pipe(
-            Effect.timeoutOrElse({ duration: "24 seconds", orElse: () => Effect.succeed(null) }),
-          );
-          const deployedVersionId =
-            reported ??
-            (yield* store.appliedVersion(worker).pipe(Effect.orElseSucceed(() => null)));
-          if (!deployedVersionId) {
+          const persistedVersionId = yield* store.readWorkerVersionId(worker.fqn, worker);
+          if (!persistedVersionId) {
             printError(
-              `Could not verify the deployed version of ${worker.scriptName}. Keeping the in-progress rollback receipt.`,
+              `Worker deployment verification incomplete for '${worker.scriptName}': Alchemy state recorded no versionId after apply.`,
             );
-            process.exitCode = 1;
+            unconfirmedWorkers = true;
+            snapshots.push({
+              logicalId: worker.logicalId,
+              scriptName: worker.scriptName,
+              accountId: worker.accountId,
+              action: worker.action,
+              previousVersionId: worker.previousVersionId,
+              ...(worker.previousAllocation.length > 0
+                ? { previousAllocation: [...worker.previousAllocation] }
+                : {}),
+              deployedVersionId: null,
+            });
+            continue;
+          }
+          if (persistedVersionId === worker.previousVersionId) {
+            // Worker code did not produce a new version; keep previous confirmed receipt intact.
+            snapshots.push({
+              logicalId: worker.logicalId,
+              scriptName: worker.scriptName,
+              accountId: worker.accountId,
+              action: worker.action,
+              previousVersionId: worker.previousVersionId,
+              ...(worker.previousAllocation.length > 0
+                ? { previousAllocation: [...worker.previousAllocation] }
+                : {}),
+              deployedVersionId: persistedVersionId,
+            });
+            continue;
+          }
+          const verification = yield* waitForDeployedWorkerVersion(snapshot.context, {
+            accountId: worker.accountId,
+            scriptName: worker.scriptName,
+            expectedVersionId: persistedVersionId,
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: "24 seconds",
+              orElse: () => Effect.succeed({ matched: false as const, observed: null }),
+            }),
+          );
+          if (!verification.matched) {
+            const observedDesc = verification.observed
+              ? verification.observed.allocation
+                  .map((entry) => `${entry.versionId}@${entry.percentage}%`)
+                  .join(", ") || "none"
+              : "unavailable";
+            printError(
+              `Worker deployment verification failed for '${worker.scriptName}': Alchemy deployed ${persistedVersionId}@100%, but Cloudflare reports ${observedDesc}. Preserving prior confirmed receipt and refusing automatic rollback.`,
+            );
+            unconfirmedWorkers = true;
+            snapshots.push({
+              logicalId: worker.logicalId,
+              scriptName: worker.scriptName,
+              accountId: worker.accountId,
+              action: worker.action,
+              previousVersionId: worker.previousVersionId,
+              ...(worker.previousAllocation.length > 0
+                ? { previousAllocation: [...worker.previousAllocation] }
+                : {}),
+              deployedVersionId: null,
+            });
+            continue;
           }
           snapshots.push({
             logicalId: worker.logicalId,
@@ -686,16 +753,14 @@ const deploySingleStack = (input: {
             ...(worker.previousAllocation.length > 0
               ? { previousAllocation: [...worker.previousAllocation] }
               : {}),
-            deployedVersionId,
+            deployedVersionId: persistedVersionId,
           });
         }
 
         const completedAt = DateTime.formatIso(yield* DateTime.now);
-        // A partial receipt would erase recovery targets for Workers still missing a version.
-        const verified = snapshots.every((worker) => worker.deployedVersionId !== null);
         const appliedWorkers = changedWorkers(snapshots);
         const appliedReceipt: ApplyReceipt | undefined =
-          input.target && verified && appliedWorkers.length > 0
+          !unconfirmedWorkers && appliedWorkers.length > 0
             ? {
                 target: input.target.name,
                 stackName: snapshot.stack.name,
@@ -708,20 +773,33 @@ const deploySingleStack = (input: {
             : undefined;
         if (appliedReceipt) {
           yield* store.save(appliedReceipt);
+          yield* store.clearPending();
           saveLocalReceipt(appliedReceipt);
+        } else if (!unconfirmedWorkers && plannedWorkers.length > 0) {
+          yield* store.clearPending();
         }
 
-        if (!input.skipSmoke && input.target) {
+        if (unconfirmedWorkers) {
+          process.exitCode = 1;
+          return false;
+        }
+
+        if (!input.skipSmoke) {
           const checks = buildSmokeChecks({
             target: input.target.name,
             stage: input.stage,
             outputs,
             urlOverride: input.urlOverride,
           });
-          const rollbackHint =
-            appliedReceipt !== undefined
-              ? `vp run --filter t3code-plana-policy deploy:rollback ${input.target.name} --stage ${input.stage}`
-              : undefined;
+          const eligibleAutoRollback = input.target.autoRollbackWorkerIds;
+          const hasEligibleRollbackWorkers =
+            appliedReceipt !== undefined &&
+            appliedReceipt.workers.some((worker) =>
+              eligibleAutoRollback.includes(worker.logicalId),
+            );
+          const rollbackHint = hasEligibleRollbackWorkers
+            ? `vp run --filter t3code-plana-policy deploy:rollback ${input.target.name} --stage ${input.stage}`
+            : undefined;
           let healthy = yield* runSmokeChecks(checks, rollbackHint).pipe(
             Effect.provide(FetchHttpClient.layer),
           );
@@ -736,30 +814,25 @@ const deploySingleStack = (input: {
               intervalSeconds: input.intervalSeconds,
             }).pipe(Effect.provide(FetchHttpClient.layer));
           }
-          if (
-            !healthy &&
-            input.autoRollback &&
-            appliedReceipt &&
-            input.target.autoRollbackWorkerIds.length > 0
-          ) {
-            const liveVersions = new Map<string, string | null>();
+          if (!healthy && input.autoRollback && appliedReceipt && hasEligibleRollbackWorkers) {
+            const liveDeployments = new Map<string, ActiveWorkerDeployment | null>();
             for (const entry of appliedReceipt.workers) {
               const live = yield* fetchWorkerDeployment(
                 snapshot.context,
                 entry.accountId,
                 entry.scriptName,
               );
-              liveVersions.set(entry.logicalId, live.ok ? live.deployment.primaryVersionId : null);
+              liveDeployments.set(entry.logicalId, live.ok ? live.deployment : null);
             }
             const rollbackPlan = planWorkerRollbacks({
               receipt: appliedReceipt,
               expectedTarget: input.target.name,
               expectedStackName: snapshot.stack.name,
               expectedStage: input.stage,
-              liveVersionsByLogicalId: liveVersions,
+              liveDeploymentsByLogicalId: liveDeployments,
               automatic: true,
               force: false,
-              allowedLogicalIds: input.target.autoRollbackWorkerIds,
+              allowedLogicalIds: eligibleAutoRollback,
             });
             if (!rollbackPlan.ok) {
               printError(`Automatic rollback skipped: ${rollbackPlan.reason}`);
@@ -787,10 +860,10 @@ const deploySingleStack = (input: {
             process.exitCode = 1;
             return false;
           }
-          return healthy && verified;
+          return healthy;
         }
 
-        return verified;
+        return true;
       }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
     );
   });
@@ -848,9 +921,47 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
         updateStateStore: false,
       });
       const receipts = yield* receiptsFor(scan.context, scan.stack);
-      const receipt = input.receiptPath
-        ? loadLegacyReceipt(input.target.name, input.stage, input.receiptPath)
-        : ((yield* receipts.load) ?? loadLegacyReceipt(input.target.name, input.stage));
+      let receiptSource: "confirmed" | "pending" | "file" = "file";
+      let receipt: ApplyReceipt;
+      if (input.receiptPath) {
+        receipt = loadLegacyReceipt(input.target.name, input.stage, input.receiptPath);
+        receiptSource = "file";
+      } else {
+        const pending = yield* receipts.loadPending;
+        const confirmed = yield* receipts.load;
+        let pendingChangedLive = false;
+        if (pending) {
+          for (const worker of pending.workers) {
+            if (!worker.previousVersionId) continue;
+            const live = yield* fetchWorkerDeployment(
+              scan.context,
+              worker.accountId,
+              worker.scriptName,
+            );
+            const prevAlloc =
+              worker.previousAllocation && worker.previousAllocation.length > 0
+                ? worker.previousAllocation
+                : [{ versionId: worker.previousVersionId, percentage: 100 }];
+            if (!live.ok || !allocationsEqual(live.deployment.allocation, prevAlloc)) {
+              pendingChangedLive = true;
+              break;
+            }
+          }
+        }
+        if (pending && pendingChangedLive) {
+          receipt = pending;
+          receiptSource = "pending";
+        } else if (confirmed) {
+          receipt = confirmed;
+          receiptSource = "confirmed";
+        } else if (pending) {
+          receipt = pending;
+          receiptSource = "pending";
+        } else {
+          receipt = loadLegacyReceipt(input.target.name, input.stage);
+          receiptSource = "file";
+        }
+      }
 
       const fqnByLogicalId = new Map<string, string>();
       for (const resource of scan.resources) {
@@ -859,14 +970,31 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
         }
       }
 
-      const liveVersions = new Map<string, string | null>();
+      // If recovering from a pending receipt, recover authoritative deployedVersionId from Alchemy
+      // state when available (and different from previousVersionId) so live checks stay strict.
+      if (receiptSource === "pending") {
+        const enrichedWorkers: Array<WorkerSnapshot> = [];
+        for (const worker of receipt.workers) {
+          const fqn = fqnByLogicalId.get(worker.logicalId);
+          const persisted = fqn ? yield* receipts.readWorkerVersionId(fqn, worker) : null;
+          enrichedWorkers.push({
+            ...worker,
+            deployedVersionId:
+              worker.deployedVersionId ??
+              (persisted && persisted !== worker.previousVersionId ? persisted : null),
+          });
+        }
+        receipt = { ...receipt, workers: enrichedWorkers };
+      }
+
+      const liveDeployments = new Map<string, ActiveWorkerDeployment | null>();
       for (const worker of receipt.workers) {
         const lookup = yield* fetchWorkerDeployment(
           scan.context,
           worker.accountId,
           worker.scriptName,
         );
-        liveVersions.set(worker.logicalId, lookup.ok ? lookup.deployment.primaryVersionId : null);
+        liveDeployments.set(worker.logicalId, lookup.ok ? lookup.deployment : null);
       }
 
       const rollbackPlan = planWorkerRollbacks({
@@ -874,7 +1002,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
         expectedTarget: input.target.name,
         expectedStackName: scan.stack.name,
         expectedStage: input.stage,
-        liveVersionsByLogicalId: liveVersions,
+        liveDeploymentsByLogicalId: liveDeployments,
         automatic: false,
         force: input.force,
       });
@@ -884,7 +1012,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
 
       if (input.dryRun) {
         printLine(
-          `Dry-run rollback for ${input.target.name}/${input.stage} (receipt from ${receipt.appliedAt}, commit ${receipt.commitSha.slice(0, 10)}):`,
+          `Dry-run rollback for ${input.target.name}/${input.stage} (${receiptSource} receipt from ${receipt.appliedAt}, commit ${receipt.commitSha.slice(0, 10)}):`,
         );
         for (const worker of rollbackPlan.workers) {
           const targetSummary = worker.targetVersions
@@ -927,8 +1055,12 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
         status: "rolled-back",
         rolledBack: true,
       };
-      yield* receipts.save(rolledBackReceipt);
-      if (!input.receiptPath) {
+      // Never let an explicit `--receipt <older file>` overwrite shared state's latest receipt.
+      if (receiptSource === "confirmed") {
+        yield* receipts.save(rolledBackReceipt);
+        saveLocalReceipt(rolledBackReceipt);
+      } else if (receiptSource === "pending") {
+        yield* receipts.clearPending();
         saveLocalReceipt(rolledBackReceipt);
       }
       if (checks.length > 0) {
@@ -944,7 +1076,7 @@ const run = Effect.gen(function* () {
     printLine(USAGE);
     return;
   }
-  const args: ParsedDriverArgs = parseDriverArgs(rawArgs);
+  const args: ParsedDriverArgs = parseDriverArgs(rawArgs, REPO_ROOT);
   // One stage per CLI process. Alchemy ranks the shell above each stack's shared dev secrets.
   if (isEphemeralPreviewStage(args.stage)) {
     Object.assign(process.env, previewEnvironment(args.stage));
@@ -962,27 +1094,34 @@ const run = Effect.gen(function* () {
   if (args.mode === "watch") {
     const target = args.target!;
     const stage = args.stage;
-    const defaults = buildSmokeChecks({
+    // Resolve explicit --url first, then deployed stack outputs from shared state, then fallback.
+    let outputs: unknown = undefined;
+    if (
+      !args.urlOverride &&
+      (target.name === "policy" || target.name === "relay" || target.name === "executor")
+    ) {
+      outputs = yield* withWorkingDir(
+        NodePath.join(REPO_ROOT, target.packageDir),
+        Effect.gen(function* () {
+          const state = yield* Alchemist.State.store({
+            type: "configured",
+            stage,
+            entrypoint: NodePath.join(REPO_ROOT, target.entrypoint),
+          });
+          return yield* state.getOutput({ stack: target.stackName, stage });
+        }).pipe(
+          Effect.provide([Alchemist.layer(), ReadOnlyStateAccess]),
+          Effect.scoped,
+          Effect.orElseSucceed(() => undefined),
+        ),
+      );
+    }
+    const checks = buildSmokeChecks({
       target: target.name,
       stage,
-      outputs: undefined,
+      outputs,
       urlOverride: args.urlOverride,
     });
-    const checks =
-      defaults.length > 0 || (target.name !== "policy" && target.name !== "relay")
-        ? defaults
-        : yield* withWorkingDir(
-            NodePath.join(REPO_ROOT, target.packageDir),
-            Effect.gen(function* () {
-              const state = yield* Alchemist.State.store({
-                type: "configured",
-                stage,
-                entrypoint: NodePath.join(REPO_ROOT, target.entrypoint),
-              });
-              const outputs = yield* state.getOutput({ stack: target.stackName, stage });
-              return buildSmokeChecks({ target: target.name, stage, outputs });
-            }).pipe(Effect.provide([Alchemist.layer(), ReadOnlyStateAccess]), Effect.scoped),
-          );
     yield* runPostDeployWatch({
       checks,
       durationSeconds: args.watchSeconds,
@@ -1010,7 +1149,6 @@ const run = Effect.gen(function* () {
       printLine(`\n=== Preview deploy: ${target.name} (${args.stage}) ===`);
       const ok = yield* deploySingleStack({
         target,
-        customEntrypoint: undefined,
         stage: args.stage,
         dryRun: args.dryRun,
         force: args.force,
@@ -1039,8 +1177,7 @@ const run = Effect.gen(function* () {
   }
 
   yield* deploySingleStack({
-    target: args.target,
-    customEntrypoint: args.customEntrypoint,
+    target: args.target!,
     stage: args.stage,
     dryRun: args.dryRun,
     force: args.force,

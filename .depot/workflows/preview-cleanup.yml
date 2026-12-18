@@ -130,9 +130,15 @@ jobs:
         if: steps.config.outputs.ready == 'true' && steps.confirm.outputs.proceed == 'true' && github.event.action == 'closed'
         run: gh pr edit "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --remove-label plana:preview
 
-      - name: Restore the teardown marker after a failed destroy
-        if: failure() && steps.config.outputs.ready == 'true' && steps.confirm.outputs.proceed == 'true' && github.event.action == 'unlabeled'
-        run: gh pr edit "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --add-label plana:preview
+      - name: Restore the teardown marker after a failed cleanup
+        if: failure() && steps.config.outputs.ready == 'true' && steps.confirm.outputs.proceed != 'false' && github.event.action == 'unlabeled'
+        run: |
+          set -euo pipefail
+          has_label=$(gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" \
+            --json labels --jq '.labels | map(.name) | index("plana:preview") != null')
+          if [[ "$has_label" != "true" ]]; then
+            gh pr edit "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --add-label plana:preview
+          fi
 
   list_previews:
     name: Resolve Plana preview stages to clean up
@@ -236,14 +242,36 @@ jobs:
         with:
           audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
 
-      - name: Destroy preview stage
+      - name: Confirm live PR state immediately before destroy
         if: steps.eligible.outputs.eligible == 'yes'
+        id: confirm
+        run: |
+          set -euo pipefail
+          if [[ -n "$EXPLICIT_PR" ]]; then
+            echo "proceed=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          state=$(gh pr view "${{ matrix.number }}" --repo "$GITHUB_REPOSITORY" \
+            --json state --jq 'if .state == "OPEN" then "no" else "yes" end') \
+            || { echo "Could not read PR ${{ matrix.number }}" >&2; exit 1; }
+          echo "proceed=$state" >> "$GITHUB_OUTPUT"
+          [ "$state" = yes ] || echo "PR ${{ matrix.number }} reopened before destroy; leaving $STAGE alone."
+
+      - name: Destroy preview stage
+        if: steps.eligible.outputs.eligible == 'yes' && steps.confirm.outputs.proceed == 'yes'
         run: vp run --filter t3code-plana-policy deploy:preview:destroy --stage "$STAGE"
 
       - name: Clear the teardown marker if present
-        if: steps.eligible.outputs.eligible == 'yes'
+        if: steps.eligible.outputs.eligible == 'yes' && steps.confirm.outputs.proceed == 'yes'
         run: |
           set -euo pipefail
+          if [[ -z "$EXPLICIT_PR" ]]; then
+            state=$(gh pr view "${{ matrix.number }}" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
+            if [[ "$state" == "OPEN" ]]; then
+              echo "PR ${{ matrix.number }} reopened after destroy; keeping plana:preview label."
+              exit 0
+            fi
+          fi
           has_label=$(gh pr view "${{ matrix.number }}" --repo "$GITHUB_REPOSITORY" \
             --json labels --jq '.labels | map(.name) | index("plana:preview") != null')
           if [[ "$has_label" == "true" ]]; then

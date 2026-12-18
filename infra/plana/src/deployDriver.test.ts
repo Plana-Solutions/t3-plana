@@ -1,7 +1,10 @@
 import { assert, it } from "@effect/vitest";
+import type { StateService } from "alchemy/State";
+import * as Effect from "effect/Effect";
 
 import {
   activeWorkerVersionId,
+  allocationsEqual,
   assertPreviewStage,
   assertProdGitState,
   buildSmokeChecks,
@@ -20,8 +23,10 @@ import {
   PREVIEW_DESTROY_ORDER,
   previewEnvironment,
   resolveStackTarget,
+  rollbackStore,
   verifySmokeBody,
 } from "./deployDriver.ts";
+import { matchesPreviewSandbox } from "./previewSandboxSweep.ts";
 
 it("resolves stack targets by short name, alias, or entrypoint path", () => {
   assert.equal(resolveStackTarget("policy")?.entrypoint, "infra/plana/alchemy.run.ts");
@@ -35,7 +40,8 @@ it("resolves stack targets by short name, alias, or entrypoint path", () => {
   // Executor's only Worker is its backup monitor; Hetzner failures must never roll it back.
   assert.deepEqual(resolveStackTarget("executor")?.autoRollbackWorkerIds, []);
   assert.equal(resolveStackTarget("relay")?.entrypoint, "infra/relay/alchemy.run.ts");
-  assert.deepEqual(resolveStackTarget("relay")?.autoRollbackWorkerIds, ["T3CodeRelay"]);
+  assert.deepEqual(resolveStackTarget("relay")?.autoRollbackWorkerIds, ["Api"]);
+  assert.equal(resolveStackTarget("/repo/infra/plana/alchemy.run.ts", "/repo")?.name, "policy");
   assert.isUndefined(resolveStackTarget("unknown-stack"));
 });
 
@@ -93,6 +99,17 @@ it("rejects malformed CLI flags that could turn dry-runs into live mutations or 
       parseDriverArgs(["watch", "policy", "--stage", "dev", "--url", "http://insecure.example"]),
     /must use https:\/\//,
   );
+  assert.throws(
+    () => parseDriverArgs(["/tmp/unregistered.run.ts", "--stage", "dev"], "/repo"),
+    /Unknown stack target/,
+  );
+
+  // Absolute paths inside repoRoot resolve to their canonical registered target (never bypassing safety checks).
+  const canonicalAbs = parseDriverArgs(
+    ["/repo/infra/plana/alchemy.run.ts", "--stage", "dev", "--dry-run"],
+    "/repo",
+  );
+  assert.equal(canonicalAbs.target?.name, "policy");
 
   const validRollback = parseDriverArgs([
     "rollback",
@@ -281,13 +298,19 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
   };
   assert.deepEqual(decodeApplyReceipt(encodeApplyReceipt(receipt)), receipt);
 
-  // Valid rollback when live version matches deployedVersionId.
+  const liveSingle = (versionId: string) => ({
+    primaryVersionId: versionId,
+    isSplit: false,
+    allocation: [{ versionId, percentage: 100 }],
+  });
+
+  // Valid rollback when live version matches deployedVersionId at 100%.
   const okPlan = planWorkerRollbacks({
     receipt,
     expectedTarget: "policy",
     expectedStackName: "PlanaPolicy",
     expectedStage: "dev",
-    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-next"]]),
+    liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-next")]]),
     automatic: false,
     force: false,
   });
@@ -304,11 +327,64 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
     expectedTarget: "policy",
     expectedStackName: "PlanaPolicy",
     expectedStage: "dev",
-    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-v3"]]),
+    liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-v3")]]),
     automatic: false,
     force: false,
   });
   assert.isFalse(stalePlan.ok);
+
+  // Unexpected live canary split (ver-next@80% / ver-canary@20%) blocks rollback without --force.
+  const liveSplitPlan = planWorkerRollbacks({
+    receipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "dev",
+    liveDeploymentsByLogicalId: new Map([
+      [
+        "PlanaPolicyApi",
+        {
+          primaryVersionId: "ver-next",
+          isSplit: true,
+          allocation: [
+            { versionId: "ver-next", percentage: 80 },
+            { versionId: "ver-canary", percentage: 20 },
+          ],
+        },
+      ],
+    ]),
+    automatic: true,
+    force: false,
+  });
+  assert.isFalse(liveSplitPlan.ok);
+
+  // Unverified `applying` receipt (deployedVersionId: null) refuses rollback without --force.
+  const applyingReceipt = {
+    ...receipt,
+    status: "applying" as const,
+    workers: [{ ...receipt.workers[0]!, deployedVersionId: null }],
+  };
+  assert.isFalse(
+    planWorkerRollbacks({
+      receipt: applyingReceipt,
+      expectedTarget: "policy",
+      expectedStackName: "PlanaPolicy",
+      expectedStage: "dev",
+      liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-v3")]]),
+      automatic: false,
+      force: false,
+    }).ok,
+  );
+  assert.isTrue(
+    planWorkerRollbacks({
+      receipt: applyingReceipt,
+      expectedTarget: "policy",
+      expectedStackName: "PlanaPolicy",
+      expectedStage: "dev",
+      liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-v3")]]),
+      automatic: false,
+      force: true,
+    }).ok,
+  );
 
   // Already rolled-back receipt blocks repeat rollback without --force.
   const repeatPlan = planWorkerRollbacks({
@@ -316,7 +392,7 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
     expectedTarget: "policy",
     expectedStackName: "PlanaPolicy",
     expectedStage: "dev",
-    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-next"]]),
+    liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-next")]]),
     automatic: false,
     force: false,
   });
@@ -340,7 +416,7 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
     expectedTarget: "policy",
     expectedStackName: "PlanaPolicy",
     expectedStage: "dev",
-    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-next"]]),
+    liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-next")]]),
     automatic: true,
     force: false,
   });
@@ -352,7 +428,7 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
     expectedTarget: "policy",
     expectedStackName: "PlanaPolicy",
     expectedStage: "dev",
-    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-next"]]),
+    liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-next")]]),
     automatic: false,
     force: false,
   });
@@ -360,6 +436,190 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
   if (manualSplitPlan.ok) {
     assert.equal(manualSplitPlan.workers[0]?.targetVersions.length, 2);
   }
+
+  assert.isTrue(
+    allocationsEqual(
+      [
+        { versionId: "b", percentage: 20 },
+        { versionId: "a", percentage: 80 },
+      ],
+      [
+        { versionId: "a", percentage: 80 },
+        { versionId: "b", percentage: 20 },
+      ],
+    ),
+  );
+  assert.isFalse(
+    allocationsEqual(
+      [
+        { versionId: "a", percentage: 80 },
+        { versionId: "b", percentage: 20 },
+      ],
+      [
+        { versionId: "a", percentage: 80 },
+        { versionId: "c", percentage: 20 },
+      ],
+    ),
+  );
+});
+
+it.effect(
+  "rollbackStore isolates pending from confirmed receipts and invalidates interrupted updating rows",
+  () =>
+    Effect.gen(function* () {
+      const outputs = new Map<string, unknown>();
+      const rows = new Map<string, Record<string, unknown>>();
+      const keyOf = (stack: string, stage: string, fqn?: string) =>
+        fqn ? `${stack}/${stage}/${fqn}` : `${stack}/${stage}`;
+      const fakeState = {
+        getOutput: ({ stack, stage }: { stack: string; stage: string }) =>
+          Effect.sync(() => outputs.get(keyOf(stack, stage))),
+        setOutput: ({ stack, stage, value }: { stack: string; stage: string; value: unknown }) =>
+          Effect.sync(() => {
+            outputs.set(keyOf(stack, stage), value);
+            return value;
+          }),
+        get: ({ stack, stage, fqn }: { stack: string; stage: string; fqn: string }) =>
+          Effect.sync(() => rows.get(keyOf(stack, stage, fqn))),
+        set: ({
+          stack,
+          stage,
+          fqn,
+          value,
+        }: {
+          stack: string;
+          stage: string;
+          fqn: string;
+          value: Record<string, unknown>;
+        }) =>
+          Effect.sync(() => {
+            rows.set(keyOf(stack, stage, fqn), value);
+            return value;
+          }),
+      } as unknown as StateService;
+
+      const store = rollbackStore(fakeState, { name: "PlanaPolicy", stage: "dev" });
+      const confirmedReceipt = {
+        target: "policy",
+        stackName: "PlanaPolicy",
+        stage: "dev",
+        commitSha: "aaa111",
+        appliedAt: "2026-12-18T17:00:00.000Z",
+        status: "applied" as const,
+        workers: [
+          {
+            logicalId: "PlanaPolicyApi",
+            scriptName: "plana-policy-api-dev",
+            accountId: "cf-acct-1",
+            previousVersionId: "ver-a",
+            deployedVersionId: "ver-b",
+          },
+        ],
+      };
+      yield* store.save(confirmedReceipt);
+      yield* store.savePending({
+        ...confirmedReceipt,
+        commitSha: "bbb222",
+        status: "applying",
+        workers: [
+          {
+            ...confirmedReceipt.workers[0]!,
+            previousVersionId: "ver-b",
+            deployedVersionId: null,
+          },
+        ],
+      });
+
+      // Pending receipt must not overwrite the last confirmed A->B rollback target.
+      assert.equal((yield* store.load)?.workers[0]?.previousVersionId, "ver-a");
+      assert.equal((yield* store.loadPending)?.workers[0]?.previousVersionId, "ver-b");
+
+      // Invalidate an interrupted `updating` Worker state row (stripping hash/versionId from both attr and old.attr).
+      rows.set(keyOf("PlanaPolicy", "dev", "PlanaPolicyApi"), {
+        resourceType: "Cloudflare.Worker",
+        status: "updating",
+        props: {},
+        attr: {
+          accountId: "cf-acct-1",
+          workerName: "plana-policy-api-dev",
+          hash: "new-hash",
+          versionId: "ver-c",
+        },
+        old: {
+          props: {},
+          bindings: [],
+          attr: {
+            accountId: "cf-acct-1",
+            workerName: "plana-policy-api-dev",
+            hash: "old-hash",
+            versionId: "ver-b",
+          },
+        },
+      });
+      yield* store.invalidate("PlanaPolicyApi", confirmedReceipt.workers[0]!);
+      const invalidated = rows.get(keyOf("PlanaPolicy", "dev", "PlanaPolicyApi")) as {
+        attr: Record<string, unknown>;
+        old: { attr: Record<string, unknown> };
+      };
+      assert.isUndefined(invalidated.attr.hash);
+      assert.isUndefined(invalidated.attr.versionId);
+      assert.isUndefined(invalidated.old.attr.hash);
+      assert.isUndefined(invalidated.old.attr.versionId);
+
+      // Rolled-back applying receipt (deployedVersionId: null) still persists rolled-back status.
+      yield* store.save({
+        ...confirmedReceipt,
+        status: "rolled-back",
+        rolledBack: true,
+        workers: [{ ...confirmedReceipt.workers[0]!, deployedVersionId: null }],
+      });
+      assert.equal((yield* store.load)?.status, "rolled-back");
+      yield* store.clearPending();
+      assert.isUndefined(yield* store.loadPending);
+    }),
+);
+
+it("matchesPreviewSandbox scopes Daytona cleanup strictly to pr-<n> prefix and Alchemy ownership labels", () => {
+  assert.isTrue(
+    matchesPreviewSandbox(
+      {
+        name: "pr-66-env-123",
+        status: "paused",
+        labels: { "alchemy.stack": "PlanaSandboxWake", "alchemy.stage": "pr-66" },
+      },
+      "pr-66",
+    ),
+  );
+  assert.isFalse(
+    matchesPreviewSandbox(
+      {
+        name: "pr-66-env-123",
+        status: "paused",
+        labels: { "alchemy.stack": "PlanaSandboxWake", "alchemy.stage": "dev" },
+      },
+      "pr-66",
+    ),
+  );
+  assert.isFalse(
+    matchesPreviewSandbox(
+      {
+        name: "env-123",
+        status: "running",
+        labels: { "alchemy.stack": "PlanaSandboxWake", "alchemy.stage": "pr-66" },
+      },
+      "pr-66",
+    ),
+  );
+  assert.isFalse(
+    matchesPreviewSandbox(
+      {
+        name: "pr-66-env-123",
+        status: "deleted",
+        labels: { "alchemy.stack": "PlanaSandboxWake", "alchemy.stage": "pr-66" },
+      },
+      "pr-66",
+    ),
+  );
 });
 
 it("matches content-hashed build stamps only when version, inputs, and both artifact digests match", () => {
@@ -443,4 +703,9 @@ it("evaluates post-deploy watch cycles tolerating one isolated transport blip wh
   ]);
   assert.isFalse(streakFail.ok);
   assert.equal(streakFail.reason, "persistent-transport-failure");
+
+  // A short watch with zero healthy observations for a route must fail even with only 1 blip.
+  const zeroOkFail = evaluateWatchCycles([[blipHealth]]);
+  assert.isFalse(zeroOkFail.ok);
+  assert.equal(zeroOkFail.reason, "no-healthy-observation");
 });

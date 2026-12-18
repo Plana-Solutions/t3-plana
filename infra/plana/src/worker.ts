@@ -282,11 +282,15 @@ export const layer = PolicyApi.make(
         ? "https://relay-staging.planasolutions.ai"
         : "https://relay-dev.planasolutions.ai";
     const authAudience = Option.getOrElse(configuredAuthAudience, () => defaultAuthAudience).trim();
-    const policySigningKey = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
-    const readToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_READ_TOKEN");
-    const orgTokens = yield* parseOrgTokens(
-      yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS")),
-    );
+    const policySigningKey = isPreview
+      ? yield* nonEmptyRedactedConfig("PLANA_PREVIEW_POLICY_SIGNING_KEY")
+      : yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
+    const readToken = isPreview
+      ? Option.none<Redacted.Redacted<string>>()
+      : yield* nonEmptyRedactedConfig("PLANA_POLICY_READ_TOKEN");
+    const orgTokens = isPreview
+      ? undefined
+      : yield* parseOrgTokens(yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS")));
     const executorConnections = isPreview
       ? undefined
       : yield* parseExecutorConnections(
@@ -333,8 +337,12 @@ export const layer = PolicyApi.make(
         .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
       return current?.orgId === orgId && current.stage === stage ? current : null;
     });
-    const filesTokenKey = yield* nonEmptyRedactedConfig("PLANA_FILES_SIGNING_KEY");
-    const sandboxTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
+    const filesTokenKey = isPreview
+      ? Option.none<Redacted.Redacted<string>>()
+      : yield* nonEmptyRedactedConfig("PLANA_FILES_SIGNING_KEY");
+    const sandboxTokenKey = isPreview
+      ? yield* nonEmptyRedactedConfig("PLANA_PREVIEW_SANDBOX_BACKUP_KEY")
+      : yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
     const bindCredentials = Effect.fn("PolicyWorker.bindCredentials")(function* (
       bucket: Cloudflare.R2.Bucket,
     ) {
@@ -424,7 +432,9 @@ export const layer = PolicyApi.make(
       audience: authAudience,
       sendEmail,
       sendAccountEvent,
-      setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
+      setupToken: isPreview
+        ? undefined
+        : Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
     const aiGatewayBindings =

@@ -47,8 +47,11 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
       `T3CODE_PREVIEW_RELAY_URL must target preview stage '${stage}' (got '${relayUrl.value}')`,
     );
   }
+  // Ephemeral preview stages must never inherit dev's backup signing key or hosted app URL.
   const backupKey = Option.filter(
-    yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY")),
+    yield* Config.option(
+      Config.Redacted(isPreview ? "PLANA_PREVIEW_SANDBOX_BACKUP_KEY" : "PLANA_SANDBOX_BACKUP_KEY"),
+    ),
     (v) => Redacted.value(v).trim().length > 0,
   );
   if (Option.isNone(backupKey)) {
@@ -64,9 +67,16 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
     // relay credential, so org switches and secret rotations apply live without frozen env vars.
     T3CODE_RELAY_POLICY: "1",
   };
-  for (const name of SANDBOX_ENV_NAMES) {
+  const envNames = isPreview ? (["IS_SANDBOX"] as const) : SANDBOX_ENV_NAMES;
+  for (const name of envNames) {
     const value = yield* Config.option(Config.Redacted(name));
     if (Option.isSome(value)) env[name] = Redacted.value(value.value);
+  }
+  if (isPreview) {
+    const previewHostedUrl = yield* Config.option(Config.Redacted("T3CODE_PREVIEW_HOSTED_APP_URL"));
+    if (Option.isSome(previewHostedUrl)) {
+      env.T3CODE_HOSTED_APP_URL = Redacted.value(previewHostedUrl.value);
+    }
   }
   return {
     relayUrl: relayUrl.value,

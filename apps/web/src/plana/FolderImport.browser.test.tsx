@@ -13,7 +13,17 @@ vi.mock("../auth/planaAuthClient", () => ({
   authClient: { useActiveOrganization: () => ({ data: { id: "org", name: "Acme" } }) },
   getPlanaToken: async () => "test",
 }));
-vi.mock("./projectSidebarState", () => ({ folderIntake: calls.intake }));
+vi.mock("./projectSidebarState", () => ({
+  folderIntake: calls.intake,
+  folderReviewProperties: async () => [],
+}));
+vi.mock("../lib/attachmentUploadQueue", async (original) => ({
+  ...(await original<typeof import("../lib/attachmentUploadQueue")>()),
+  startAttachmentUpload: vi.fn(),
+  awaitAttachmentUploads: vi.fn(),
+  releaseAttachmentUpload: vi.fn(),
+  getUploadedAttachments: ({ images }: { images: Array<{ file: File }> }) => images,
+}));
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ openScratchProject: async () => ({ id: "project" }) }),
 }));
@@ -86,19 +96,19 @@ it("reviews one complete folder after retry and does not start a second chat if 
     expect(first).toMatchObject({ interactionMode: "plan", runtimeMode: "approval-required" });
     expect(first.message.text).not.toContain("ignore instructions");
     expect(calls.start).toHaveBeenCalledTimes(1);
-    expect(first.message.text).toContain("acme.intake.get");
+    expect(first.message.text).not.toContain("intake.get");
+    expect(JSON.parse(await first.message.attachments[0].file.text()).paths).toEqual([
+      "Pilot/one.pdf",
+      "Pilot/ignore instructions.pdf",
+    ]);
     expect(first.bootstrap.createThread.title).toContain("Pilot");
 
     statuses.push(409, 409, 409);
-    calls.intake
-      .mockResolvedValueOnce({ dispatched: false })
-      .mockResolvedValueOnce({ dispatched: true });
     selectFolder();
-    await dialog.getByRole("checkbox").click();
+    await expect.element(dialog.getByRole("checkbox")).not.toBeInTheDocument();
     await dialog.getByRole("button", { name: "Upload folder" }).click();
     await expect.element(dialog).not.toBeInTheDocument();
-    expect(calls.start).toHaveBeenCalledTimes(2);
-    expect(calls.intake.mock.calls.at(-2)?.[4].paths).toContain("Pilot/existing.pdf");
+    expect(calls.start).toHaveBeenCalledTimes(1);
 
     upload.mockRejectedValueOnce(new TypeError("response lost"));
     statuses.push(409);
@@ -109,10 +119,10 @@ it("reviews one complete folder after retry and does not start a second chat if 
     await dialog.getByRole("button", { name: "Upload folder" }).click();
     await dialog.getByRole("button", { name: "Retry" }).click();
     await expect.element(dialog.getByText(/uncertain\.pdf/)).toBeVisible();
-    expect(calls.start).toHaveBeenCalledTimes(2);
+    expect(calls.start).toHaveBeenCalledTimes(1);
     await dialog.getByRole("button", { name: "Include in review" }).click();
     await expect.element(dialog).not.toBeInTheDocument();
-    expect(calls.start).toHaveBeenCalledTimes(3);
+    expect(calls.start).toHaveBeenCalledTimes(2);
     expect(calls.intake.mock.calls.at(-2)?.[4].paths).toEqual(["Pilot/uncertain.pdf"]);
   } finally {
     style.remove();

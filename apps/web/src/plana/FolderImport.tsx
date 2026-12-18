@@ -5,7 +5,6 @@ import { FolderUpIcon } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
 
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
-import { Checkbox } from "../components/ui/checkbox";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -149,7 +148,6 @@ function FolderPicker(
   const gt = useGT();
   const destination = props.destination;
   const navigate = useNavigate();
-  const [includeExisting, setIncludeExisting] = useState(false);
   const review = useFolderReview(props.environmentId, props.app, props.connection.orgId);
   const [reviewFailed, setReviewFailed] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -200,7 +198,7 @@ function FolderPicker(
       selection.review
         ? {
             paths: selection.review.paths,
-            retryPath: failure !== null && !includeExisting ? files[done]?.path : undefined,
+            retryPath: failure !== null ? files[done]?.path : undefined,
           }
         : undefined,
     );
@@ -213,8 +211,7 @@ function FolderPicker(
       return;
     }
     const batch = selection.review;
-    if (typeof result !== "number" && batch && (batch.paths.size > 0 || includeExisting)) {
-      if (includeExisting) for (const { path } of files) batch.paths.add(path);
+    if (typeof result !== "number" && batch && batch.paths.size > 0) {
       const accepted = await review(batch, controller.signal).catch(() => false);
       if (controller.signal.aborted) return;
       if (!accepted) {
@@ -265,7 +262,6 @@ function FolderPicker(
     setFailure(null);
     setReviewFailed(false);
     setUncertain(null);
-    setIncludeExisting(false);
     setSelection(batch);
   };
   const Container = props.header ? Fragment : SidebarMenuItem;
@@ -332,23 +328,6 @@ function FolderPicker(
                 </T>
               </p>
             )}
-            {selection?.review && (
-              <>
-                <p>
-                  <T>
-                    Plana will review new files in a private chat and ask before changing records.
-                  </T>
-                </p>
-                <label className="mt-2 flex items-center gap-2">
-                  <Checkbox
-                    checked={includeExisting}
-                    disabled={busy || reviewFailed || uncertain !== null}
-                    onCheckedChange={setIncludeExisting}
-                  />
-                  <T>Also review existing files at the selected paths</T>
-                </label>
-              </>
-            )}
             {destination && (
               <div
                 className="my-4 flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm"
@@ -393,7 +372,7 @@ function FolderPicker(
                 </ul>
               </div>
             )}
-            {files.length > 0 && (
+            {files.length > 0 && (busy || done > 0 || failure !== null) && (
               <div className="mt-3 text-muted-foreground text-sm">
                 {done} / {files.length}
                 {(busy || failure !== null) && <p className="break-all">{files[done]?.path}</p>}

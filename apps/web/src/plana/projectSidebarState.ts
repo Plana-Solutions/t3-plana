@@ -670,3 +670,46 @@ export async function folderIntake(
     ? { dispatched: data.dispatched }
     : null;
 }
+
+const reviewProperties = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      title: Schema.String,
+      subtitle: Schema.String,
+      archived: Schema.Boolean,
+      sourceFolder: Schema.String,
+    }),
+  ),
+  nextCursor: Schema.optionalKey(Schema.String),
+});
+
+export async function folderReviewProperties(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: string,
+  signal: AbortSignal,
+) {
+  const properties: Array<(typeof reviewProperties.Type.items)[number]> = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    signal.throwIfAborted();
+    if (cursor !== undefined) {
+      if (seen.has(cursor)) return null;
+      seen.add(cursor);
+    }
+    const result = await invoke(registry, {
+      environmentId,
+      input: {
+        pageTool: app + ".show_case",
+        name: app + ".properties.list",
+        arguments: { includeArchived: true, ...(cursor !== undefined && { cursor }) },
+      },
+    });
+    const page = Schema.decodeUnknownOption(reviewProperties)(result?.structuredContent);
+    if (Option.isNone(page)) return null;
+    properties.push(...page.value.items);
+    cursor = page.value.nextCursor;
+  } while (cursor !== undefined);
+  return properties;
+}

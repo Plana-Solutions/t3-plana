@@ -102,6 +102,7 @@ import {
   planaDeskProjects,
   projectChatTarget,
   selectedProject,
+  beginProjectNavigation,
   startProjectChat,
 } from "./projectChat";
 import {
@@ -648,16 +649,12 @@ function useOpenProject(
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject } = useScratchProject();
   return async (project: ProjectCase) => {
-    const view = planaSidebarView(environmentId, app.id);
-    const selected = openProjectView(project);
-    appAtomRegistry.set(view, selected);
+    appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
     if (!canOperate) return;
+    const isCurrent = beginProjectNavigation(router, environmentId, app.id);
     onNavigate?.();
     const chat = projectChatTarget(environmentId, app, project, deskProjects);
     if (chat) {
-      const location = router.state.location;
-      const isCurrent = () =>
-        router.state.location === location && appAtomRegistry.get(view) === selected;
       const started = await startProjectChat(chat, {
         router,
         handleNewThread,

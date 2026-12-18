@@ -665,12 +665,18 @@ const deploySingleStack = (input: {
 
         const snapshots: Array<WorkerSnapshot> = [];
         for (const worker of plannedWorkers) {
-          const deployedVersionId = yield* waitForDeployedWorkerVersion(
-            snapshot.context,
-            worker,
-          ).pipe(
+          const reported = yield* waitForDeployedWorkerVersion(snapshot.context, worker).pipe(
             Effect.timeoutOrElse({ duration: "24 seconds", orElse: () => Effect.succeed(null) }),
           );
+          const deployedVersionId =
+            reported ??
+            (yield* store.appliedVersion(worker).pipe(Effect.orElseSucceed(() => null)));
+          if (!deployedVersionId) {
+            printError(
+              `Could not verify the deployed version of ${worker.scriptName}. Keeping the in-progress rollback receipt.`,
+            );
+            process.exitCode = 1;
+          }
           snapshots.push({
             logicalId: worker.logicalId,
             scriptName: worker.scriptName,
@@ -685,9 +691,11 @@ const deploySingleStack = (input: {
         }
 
         const completedAt = DateTime.formatIso(yield* DateTime.now);
+        // A partial receipt would erase recovery targets for Workers still missing a version.
+        const verified = snapshots.every((worker) => worker.deployedVersionId !== null);
         const appliedWorkers = changedWorkers(snapshots);
         const appliedReceipt: ApplyReceipt | undefined =
-          input.target && appliedWorkers.length > 0
+          input.target && verified && appliedWorkers.length > 0
             ? {
                 target: input.target.name,
                 stackName: snapshot.stack.name,
@@ -779,10 +787,10 @@ const deploySingleStack = (input: {
             process.exitCode = 1;
             return false;
           }
-          return healthy;
+          return healthy && verified;
         }
 
-        return true;
+        return verified;
       }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
     );
   });

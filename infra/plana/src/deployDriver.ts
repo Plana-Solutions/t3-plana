@@ -627,7 +627,30 @@ export const changedWorkers = (workers: ReadonlyArray<WorkerSnapshot>) =>
 // A separate stack output survives ephemeral runners without replacing the service's public output.
 export const rollbackStore = (state: StateService, stack: { name: string; stage: string }) => {
   const key = { stack: stack.name + "WorkerRollback", stage: stack.stage };
+  const workerState = Effect.fn("Rollback.workerState")(function* (
+    fqn: string,
+    worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
+  ) {
+    const resource = { stack: stack.name, stage: stack.stage, fqn };
+    const row = yield* state.get(resource);
+    if (
+      !row ||
+      row.kind === "action" ||
+      row.resourceType !== "Cloudflare.Worker" ||
+      (row.status !== "created" && row.status !== "updated") ||
+      row.attr?.accountId !== worker.accountId ||
+      (row.attr.workerName ?? row.attr.scriptName) !== worker.scriptName
+    ) {
+      return undefined;
+    }
+    return { resource, row };
+  });
   return {
+    appliedVersion: (worker: PlannedWorkerRef) =>
+      Effect.map(
+        workerState(worker.fqn, worker),
+        (entry) => readAttrString(entry?.row.attr, "versionId") ?? null,
+      ),
     save: (receipt: ApplyReceipt) => {
       const workers =
         receipt.status === "applying"
@@ -645,18 +668,9 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
     ),
     outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
     invalidate: Effect.fn("Rollback.invalidate")(function* (fqn: string, worker: WorkerSnapshot) {
-      const resource = { stack: stack.name, stage: stack.stage, fqn };
-      const row = yield* state.get(resource);
-      if (
-        !row ||
-        row.kind === "action" ||
-        row.resourceType !== "Cloudflare.Worker" ||
-        (row.status !== "created" && row.status !== "updated") ||
-        row.attr?.accountId !== worker.accountId ||
-        (row.attr.workerName ?? row.attr.scriptName) !== worker.scriptName
-      ) {
-        throw new Error(`Worker state mismatch for ${worker.scriptName}`);
-      }
+      const entry = yield* workerState(fqn, worker);
+      if (!entry) throw new Error(`Worker state mismatch for ${worker.scriptName}`);
+      const { resource, row } = entry;
       // Invalidate before changing traffic. Even an interrupted rollback must force a fresh diff.
       const attr = { ...row.attr };
       delete attr.hash;

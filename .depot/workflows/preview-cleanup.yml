@@ -22,7 +22,6 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
-  id-token: write
 
 env:
   INFISICAL_API_URL: https://eu.infisical.com
@@ -131,7 +130,18 @@ jobs:
 
       - name: Clear the teardown marker
         if: steps.config.outputs.ready == 'true' && steps.confirm.outputs.proceed == 'true' && github.event.action == 'closed'
-        run: gh pr edit "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --remove-label plana:preview
+        run: |
+          set -euo pipefail
+          state=$(gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
+          if [[ "$state" == "OPEN" ]]; then
+            echo "PR #${{ github.event.pull_request.number }} reopened after destroy; keeping plana:preview label."
+            exit 0
+          fi
+          has_label=$(gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" \
+            --json labels --jq '.labels | map(.name) | index("plana:preview") != null')
+          if [[ "$has_label" == "true" ]]; then
+            gh pr edit "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --remove-label plana:preview
+          fi
 
       - name: Restore the teardown marker after a failed cleanup
         if: failure() && steps.config.outputs.canceled != 'true' && steps.confirm.outputs.proceed != 'false' && github.event.action == 'unlabeled'

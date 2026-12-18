@@ -24,7 +24,9 @@ import {
   previewEnvironment,
   resolveStackTarget,
   rollbackStore,
+  selectRollbackReceipt,
   verifySmokeBody,
+  verifyWorkerApplyProvenance,
 } from "./deployDriver.ts";
 import {
   matchesPreviewImage,
@@ -580,43 +582,179 @@ it.effect(
       assert.equal((yield* store.load)?.status, "rolled-back");
       yield* store.clearPending();
       assert.isUndefined(yield* store.loadPending);
-
-      // Mutation lease serializes concurrent runs per stack/stage and protects against stolen release.
-      const first = yield* store.acquireLease({
-        ownerId: "owner-1",
-        commitSha: "aaa111",
-        force: false,
-      });
-      assert.isTrue(first.acquired);
-      const contested = yield* store.acquireLease({
-        ownerId: "owner-2",
-        commitSha: "bbb222",
-        force: false,
-      });
-      assert.isFalse(contested.acquired);
-      if (!contested.acquired) {
-        assert.equal(contested.holder.ownerId, "owner-1");
-      }
-      assert.isTrue((yield* store.assertLeaseHeld("owner-1")).held);
-
-      // Explicit --force breaks the lease, and the previous owner's cleanup cannot clear the new lease.
-      const forced = yield* store.acquireLease({
-        ownerId: "owner-2",
-        commitSha: "bbb222",
-        force: true,
-      });
-      assert.isTrue(forced.acquired);
-      assert.isFalse((yield* store.assertLeaseHeld("owner-1")).held);
-      yield* store.releaseLease("owner-1");
-      assert.isTrue((yield* store.assertLeaseHeld("owner-2")).held);
-      yield* store.releaseLease("owner-2");
-      assert.isUndefined(yield* store.loadLease);
     }),
 );
 
-it("matchesPreviewImage scopes Daytona image cleanup strictly to stage-owned non-platform images", () => {
+it("parses --break-lease independently of --force across all mutating modes and rejects it on read-only modes", () => {
+  const deployArgs = parseDriverArgs(["policy", "--stage", "prod", "--force"]);
+  assert.isTrue(deployArgs.force);
+  assert.isFalse(deployArgs.breakLease);
+
+  const breakArgs = parseDriverArgs(["policy", "--stage", "prod", "--break-lease"]);
+  assert.isFalse(breakArgs.force);
+  assert.isTrue(breakArgs.breakLease);
+
+  const destroyArgs = parseDriverArgs(["preview-destroy", "--stage", "pr-66", "--break-lease"]);
+  assert.isTrue(destroyArgs.breakLease);
+
+  const rollbackArgs = parseDriverArgs(["rollback", "policy", "--stage", "prod", "--break-lease"]);
+  assert.isTrue(rollbackArgs.breakLease);
+  assert.isFalse(rollbackArgs.force);
+
+  assert.throws(
+    () => parseDriverArgs(["drift", "policy", "--stage", "dev", "--break-lease"]),
+    /not supported in 'drift' mode/,
+  );
+  assert.throws(
+    () => parseDriverArgs(["watch", "policy", "--stage", "dev", "--break-lease"]),
+    /not supported in 'watch' mode/,
+  );
+});
+
+it("verifyWorkerApplyProvenance accepts single API uploads (with optional secret cleanup) and rejects concurrent out-of-band deployments", () => {
+  const prevAlloc = [{ versionId: "ver-a", percentage: 100 }];
+
+  // Clean single API deployment A -> B passes.
+  const clean = verifyWorkerApplyProvenance({
+    previousDeploymentId: "dep-a",
+    previousVersionId: "ver-a",
+    previousAllocation: prevAlloc,
+    persistedVersionId: "ver-b",
+    persistedDeploymentId: "dep-b",
+    deployments: [
+      { id: "dep-b", source: "api", versions: [{ versionId: "ver-b", percentage: 100 }] },
+      { id: "dep-a", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
+    ],
+  });
+  assert.isTrue(clean.ok);
+
+  // Single API script upload followed by API secret deletion passes.
+  const withSecretDelete = verifyWorkerApplyProvenance({
+    previousDeploymentId: "dep-a",
+    previousVersionId: "ver-a",
+    previousAllocation: prevAlloc,
+    persistedVersionId: "ver-b2",
+    persistedDeploymentId: "dep-b2",
+    deployments: [
+      {
+        id: "dep-b2",
+        source: "api",
+        annotations: { workersTriggeredBy: "secret" },
+        versions: [{ versionId: "ver-b2", percentage: 100 }],
+      },
+      { id: "dep-b1", source: "api", versions: [{ versionId: "ver-b1", percentage: 100 }] },
+      { id: "dep-a", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
+    ],
+  });
+  assert.isTrue(withSecretDelete.ok);
+
+  // Concurrent out-of-band deployment C arriving during B's apply is rejected even when Alchemy
+  // read C from listScriptDeployments[0].
+  const concurrent = verifyWorkerApplyProvenance({
+    previousDeploymentId: "dep-a",
+    previousVersionId: "ver-a",
+    previousAllocation: prevAlloc,
+    persistedVersionId: "ver-c",
+    persistedDeploymentId: "dep-c",
+    deployments: [
+      { id: "dep-c", source: "api", versions: [{ versionId: "ver-c", percentage: 100 }] },
+      { id: "dep-b", source: "api", versions: [{ versionId: "ver-b", percentage: 100 }] },
+      { id: "dep-a", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
+    ],
+  });
+  assert.isFalse(concurrent.ok);
+  if (!concurrent.ok) {
+    assert.isFalse(concurrent.retryable);
+    assert.include(concurrent.reason, "concurrent out-of-band deployment");
+  }
+
+  // Non-API out-of-band deployment (wrangler/dash) is rejected.
+  const wrangler = verifyWorkerApplyProvenance({
+    previousDeploymentId: "dep-a",
+    previousVersionId: "ver-a",
+    previousAllocation: prevAlloc,
+    persistedVersionId: "ver-c",
+    persistedDeploymentId: "dep-c",
+    deployments: [
+      { id: "dep-c", source: "wrangler", versions: [{ versionId: "ver-c", percentage: 100 }] },
+      { id: "dep-a", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
+    ],
+  });
+  assert.isFalse(wrangler.ok);
+
+  // Unchanged persisted version rejects unexpected new deployments during apply.
+  const unchangedWithOutOfBand = verifyWorkerApplyProvenance({
+    previousDeploymentId: "dep-a",
+    previousVersionId: "ver-a",
+    previousAllocation: prevAlloc,
+    persistedVersionId: "ver-a",
+    persistedDeploymentId: "dep-a",
+    deployments: [
+      { id: "dep-c", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
+      { id: "dep-a", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
+    ],
+  });
+  assert.isFalse(unchangedWithOutOfBand.ok);
+});
+
+it("selectRollbackReceipt prefers confirmed over an already-promoted pending receipt sharing the same deploymentId", () => {
+  const base = {
+    target: "policy",
+    stackName: "PlanaPolicy",
+    stage: "prod",
+    commitSha: "aaa111",
+    appliedAt: "2026-12-18T18:00:00.000Z",
+    workers: [
+      {
+        logicalId: "PlanaPolicyApi",
+        scriptName: "plana-policy-api",
+        accountId: "cf-1",
+        previousVersionId: "ver-a",
+        deployedVersionId: "ver-b",
+      },
+    ],
+  };
+  const confirmed = { ...base, deploymentId: "run-2", status: "applied" as const };
+  const stalePending = {
+    ...base,
+    deploymentId: "run-2",
+    status: "applying" as const,
+    workers: [{ ...base.workers[0]!, deployedVersionId: null }],
+  };
+  // Crash between save(confirmed) and clearPending(): must not shadow confirmed receipt.
+  const promoted = selectRollbackReceipt({
+    pending: stalePending,
+    confirmed,
+    pendingChangedLive: true,
+  });
+  assert.equal(promoted?.source, "confirmed");
+
+  // Genuine newer interrupted deploy (different deploymentId) with changed live version selects pending.
+  const interrupted = selectRollbackReceipt({
+    pending: { ...stalePending, deploymentId: "run-3" },
+    confirmed,
+    pendingChangedLive: true,
+  });
+  assert.equal(interrupted?.source, "pending");
+});
+
+it("matchesPreviewImage matches only exact Alchemy 16-char base32 suffixes for non-truncated preview stages", () => {
   assert.equal(previewImageNamePrefix("pr-66"), "planasandboxwake-planasandboximage-pr-66-");
   assert.isTrue(
+    matchesPreviewImage(
+      { name: "planasandboxwake-planasandboximage-pr-66-ci2fm6asgrlhqeru", platform: false },
+      "pr-66",
+    ),
+  );
+  // A distinct durable stage like `pr-66-test` must never match `pr-66`.
+  assert.isFalse(
+    matchesPreviewImage(
+      { name: "planasandboxwake-planasandboximage-pr-66-test-ci2fm6asgrlhqeru", platform: false },
+      "pr-66",
+    ),
+  );
+  // Non-base32 digits (`0`, `1`, `8`, `9`) or wrong suffix lengths are rejected.
+  assert.isFalse(
     matchesPreviewImage(
       { name: "planasandboxwake-planasandboximage-pr-66-abcdef1234567890", platform: false },
       "pr-66",
@@ -624,22 +762,24 @@ it("matchesPreviewImage scopes Daytona image cleanup strictly to stage-owned non
   );
   assert.isFalse(
     matchesPreviewImage(
-      { name: "planasandboxwake-planasandboximage-pr-66-abcdef1234567890", platform: true },
+      { name: "planasandboxwake-planasandboximage-pr-66-ci2fm6asgrlhqeru", platform: true },
       "pr-66",
     ),
   );
   assert.isFalse(
     matchesPreviewImage(
-      { name: "planasandboxwake-planasandboximage-dev-abcdef1234567890", platform: false },
+      { name: "planasandboxwake-planasandboximage-dev-ci2fm6asgrlhqeru", platform: false },
       "pr-66",
     ),
   );
   assert.isFalse(
     matchesPreviewImage(
-      { name: "planasandboxwake-planasandboximage-dev-abcdef1234567890", platform: false },
+      { name: "planasandboxwake-planasandboximage-dev-ci2fm6asgrlhqeru", platform: false },
       "dev",
     ),
   );
+  // Preview stages > 8 digits are rejected so image names can never hit Daytona's 63-char truncation.
+  assert.isFalse(isEphemeralPreviewStage("pr-123456789"));
 });
 
 it("matchesPreviewSandbox scopes Daytona cleanup strictly to pr-<n> prefix and Alchemy ownership labels", () => {

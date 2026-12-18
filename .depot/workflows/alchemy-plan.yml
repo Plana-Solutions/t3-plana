@@ -1,11 +1,26 @@
 name: Alchemy Plan
 
-# Dry-run Alchemy deploy checks for PRs touching infrastructure or shared runtime packages.
-# Uses a dedicated read-only plan Infisical OIDC identity (`INFISICAL_PLAN_IDENTITY_ID`)
-# separate from both production deploy and destructive preview cleanup identities.
-# Skips cleanly until that read-only plan identity is configured.
+# Offline stack validation runs automatically on every PR with synthetic credentials only.
+# Live dev dry-run plans require a trusted boundary (`push` to `main` or maintainer
+# `workflow_dispatch` inside the `alchemy-plan` environment) and a dedicated read-only plan
+# Infisical OIDC identity (`INFISICAL_PLAN_IDENTITY_ID`). Never exposes credentials to PR code.
 on:
   pull_request:
+    paths:
+      - "apps/server/**"
+      - "infra/executor/**"
+      - "infra/plana/**"
+      - "infra/relay/**"
+      - "packages/client-runtime/**"
+      - "packages/contracts/**"
+      - "packages/shared/**"
+      - "packages/sandbox-core/**"
+      - "scripts/lib/cli-external-packages.ts"
+      - "pnpm-lock.yaml"
+      - ".depot/workflows/alchemy-plan.yml"
+  push:
+    branches:
+      - main
     paths:
       - "apps/server/**"
       - "infra/executor/**"
@@ -22,27 +37,53 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
-  group: alchemy-plan-${{ github.event.pull_request.number || github.sha }}
+  group: alchemy-plan-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   INFISICAL_API_URL: https://eu.infisical.com
   INFISICAL_OIDC_AUDIENCE: infisical
-  INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_PLAN_IDENTITY_ID || secrets.INFISICAL_PLAN_IDENTITY_ID }}
   ALCHEMY_TELEMETRY_DISABLED: "1"
 
 jobs:
+  compile_stacks:
+    name: Offline Alchemy stack validation
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=t3code-plana-policy...
+              - --filter=t3code-plana-executor...
+      - name: Validate stack compilation, isolation, and deploy policy offline
+        run: |
+          vp test run --config vite.config.ts --dir infra/plana src/stacks.test.ts src/deployDriver.test.ts src/deployLease.test.ts src/planPolicy.test.ts src/sandboxBackup.test.ts
+          vp test run --config vite.config.ts --dir infra/executor src/stack.test.ts
+
   detect:
     name: Detect affected dev Alchemy stacks
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' || (
-        github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: depot-ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       executor: ${{ steps.plan.outputs.executor }}
       plana_policy: ${{ steps.plan.outputs.plana_policy }}
@@ -52,7 +93,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           sparse-checkout: |
             /package.json
             /pnpm-lock.yaml
@@ -65,9 +106,9 @@ jobs:
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PLAN_IDENTITY_ID: ${{ env.INFISICAL_IDENTITY_ID }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          PLAN_IDENTITY_ID: ${{ vars.INFISICAL_PLAN_IDENTITY_ID || secrets.INFISICAL_PLAN_IDENTITY_ID }}
         run: |
           set -euo pipefail
           executor=false
@@ -76,15 +117,14 @@ jobs:
           sandbox_wake=false
 
           if [[ -z "$PLAN_IDENTITY_ID" ]]; then
-            echo "INFISICAL_PLAN_IDENTITY_ID is not configured; skipping live dev Alchemy dry-run plans (offline compilation tests still run in CI)."
-          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "INFISICAL_PLAN_IDENTITY_ID is not configured; skipping live dev Alchemy dry-run plans."
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" || -z "$BEFORE_SHA" || "$BEFORE_SHA" == "0000000000000000000000000000000000000000" ]]; then
             executor=true
             plana_policy=true
             relay=true
             sandbox_wake=true
           else
-            merge_base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
-            changed=$(git diff --name-only "$merge_base" "$HEAD_SHA")
+            changed=$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")
             if grep -Eq '^(pnpm-lock\.yaml|\.depot/workflows/alchemy-plan\.yml)' <<<"$changed"; then
               executor=true
               plana_policy=true
@@ -118,8 +158,14 @@ jobs:
     name: Alchemy Plan — Plana Executor (dev)
     needs: detect
     if: ${{ !cancelled() && needs.detect.outputs.executor == 'true' }}
+    environment: alchemy-plan
     runs-on: depot-ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_PLAN_IDENTITY_ID || secrets.INFISICAL_PLAN_IDENTITY_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -148,8 +194,14 @@ jobs:
     name: Alchemy Plan — Plana Policy (dev)
     needs: detect
     if: ${{ !cancelled() && needs.detect.outputs.plana_policy == 'true' }}
+    environment: alchemy-plan
     runs-on: depot-ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_PLAN_IDENTITY_ID || secrets.INFISICAL_PLAN_IDENTITY_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -177,8 +229,14 @@ jobs:
     name: Alchemy Plan — T3 Code Relay (dev)
     needs: detect
     if: ${{ !cancelled() && needs.detect.outputs.relay == 'true' }}
+    environment: alchemy-plan
     runs-on: depot-ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_PLAN_IDENTITY_ID || secrets.INFISICAL_PLAN_IDENTITY_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -207,8 +265,14 @@ jobs:
     name: Alchemy Plan — Plana Sandbox Wake (dev)
     needs: detect
     if: ${{ !cancelled() && needs.detect.outputs.sandbox_wake == 'true' }}
+    environment: alchemy-plan
     runs-on: depot-ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_PLAN_IDENTITY_ID || secrets.INFISICAL_PLAN_IDENTITY_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

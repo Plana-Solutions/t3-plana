@@ -1,6 +1,5 @@
 import type * as Plan from "alchemy/Plan";
 import type { StateService } from "alchemy/State";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -173,6 +172,7 @@ export interface ParsedDriverArgs {
   readonly stage: string;
   readonly dryRun: boolean;
   readonly force: boolean;
+  readonly breakLease: boolean;
   readonly detectDrift: boolean;
   readonly skipGitCheck: boolean;
   readonly skipSmoke: boolean;
@@ -228,6 +228,7 @@ const ALLOWED_FLAGS_BY_MODE: Readonly<Record<DriverMode, ReadonlySet<string>>> =
     "--stage",
     "--dry-run",
     "--force",
+    "--break-lease",
     "--detect-drift",
     "--skip-git-check",
     "--skip-smoke",
@@ -240,11 +241,20 @@ const ALLOWED_FLAGS_BY_MODE: Readonly<Record<DriverMode, ReadonlySet<string>>> =
   ]),
   drift: new Set(["--stage"]),
   watch: new Set(["--stage", "--duration", "--watch", "--interval", "--url"]),
-  rollback: new Set(["--stage", "--dry-run", "--force", "--skip-smoke", "--url", "--receipt"]),
+  rollback: new Set([
+    "--stage",
+    "--dry-run",
+    "--force",
+    "--break-lease",
+    "--skip-smoke",
+    "--url",
+    "--receipt",
+  ]),
   preview: new Set([
     "--stage",
     "--dry-run",
     "--force",
+    "--break-lease",
     "--detect-drift",
     "--skip-smoke",
     "--skip-build",
@@ -253,7 +263,7 @@ const ALLOWED_FLAGS_BY_MODE: Readonly<Record<DriverMode, ReadonlySet<string>>> =
     "--interval",
     "--allow",
   ]),
-  "preview-destroy": new Set(["--stage", "--dry-run"]),
+  "preview-destroy": new Set(["--stage", "--dry-run", "--break-lease"]),
 };
 
 /** Strictly parses CLI arguments for `safe-deploy.ts`, rejecting malformed flags, unsafe stages, and unknown entrypoints. */
@@ -274,6 +284,7 @@ export const parseDriverArgs = (
   let stage: string | undefined;
   let dryRun = false;
   let force = false;
+  let breakLease = false;
   let detectDrift = false;
   let skipGitCheck = false;
   let skipSmoke = false;
@@ -307,6 +318,10 @@ export const parseDriverArgs = (
       case "--force":
         if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
         force = true;
+        break;
+      case "--break-lease":
+        if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
+        breakLease = true;
         break;
       case "--detect-drift":
         if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
@@ -391,6 +406,7 @@ export const parseDriverArgs = (
       stage,
       dryRun,
       force,
+      breakLease,
       detectDrift,
       skipGitCheck,
       skipSmoke,
@@ -425,6 +441,7 @@ export const parseDriverArgs = (
       stage,
       dryRun,
       force,
+      breakLease,
       detectDrift,
       skipGitCheck,
       skipSmoke,
@@ -451,6 +468,7 @@ export const parseDriverArgs = (
     stage,
     dryRun,
     force,
+    breakLease,
     detectDrift,
     skipGitCheck,
     skipSmoke,
@@ -617,6 +635,7 @@ const ApplyReceiptSchema = Schema.Struct({
   stage: Schema.String,
   commitSha: Schema.String,
   appliedAt: Schema.String,
+  deploymentId: Schema.optionalKey(Schema.String),
   status: Schema.optionalKey(Schema.Literals(["applying", "applied", "rolled-back"])),
   rolledBack: Schema.optionalKey(Schema.Boolean),
   workers: Schema.Array(WorkerSnapshotSchema),
@@ -628,19 +647,6 @@ export const encodeApplyReceipt = Schema.encodeSync(Schema.fromJsonString(ApplyR
 export const decodeApplyReceipt = Schema.decodeUnknownSync(
   Schema.fromJsonString(ApplyReceiptSchema),
 );
-
-const MutationLeaseSchema = Schema.Struct({
-  ownerId: Schema.String,
-  commitSha: Schema.String,
-  acquiredAt: Schema.String,
-  expiresAt: Schema.String,
-});
-
-type MutationLease = typeof MutationLeaseSchema.Type;
-
-const encodeMutationLease = Schema.encodeSync(Schema.fromJsonString(MutationLeaseSchema));
-const decodeMutationLease = Schema.decodeUnknownSync(Schema.fromJsonString(MutationLeaseSchema));
-const MUTATION_LEASE_TTL_MS = 15 * 60 * 1000;
 
 export const changedWorkers = (workers: ReadonlyArray<WorkerSnapshot>) =>
   workers.filter(
@@ -655,6 +661,7 @@ const stripWorkerVersionAttrs = (attr: Record<string, unknown> | undefined) => {
   const next = { ...attr };
   delete next.hash;
   delete next.versionId;
+  delete next.deploymentId;
   return next;
 };
 
@@ -664,16 +671,8 @@ const stripWorkerVersionAttrs = (attr: Record<string, unknown> | undefined) => {
 export const rollbackStore = (state: StateService, stack: { name: string; stage: string }) => {
   const confirmedKey = { stack: stack.name + "WorkerRollback", stage: stack.stage };
   const pendingKey = { stack: stack.name + "WorkerRollbackPending", stage: stack.stage };
-  const leaseKey = { stack: stack.name + "MutationLease", stage: stack.stage };
   const decodeOptional = (value: unknown) =>
     value === undefined || value === null ? undefined : decodeApplyReceipt(value);
-  const decodeOptionalLease = (value: unknown) =>
-    value === undefined || value === null ? undefined : decodeMutationLease(value);
-  const loadLease = Effect.map(state.getOutput(leaseKey), decodeOptionalLease);
-  const isLeaseActive = (lease: MutationLease, nowMs: number) => {
-    const expiresAtMs = Date.parse(lease.expiresAt);
-    return !Number.isNaN(expiresAtMs) && expiresAtMs > nowMs;
-  };
   const workerState = Effect.fn("Rollback.workerState")(function* (
     fqn: string,
     worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
@@ -722,82 +721,15 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
     clearPending: () => state.setOutput({ ...pendingKey, value: null }),
     load: Effect.map(state.getOutput(confirmedKey), decodeOptional),
     loadPending: Effect.map(state.getOutput(pendingKey), decodeOptional),
-    loadLease,
-    acquireLease: Effect.fn("Rollback.acquireLease")(function* (input: {
-      readonly ownerId: string;
-      readonly commitSha: string;
-      readonly force: boolean;
-      readonly ttlMs?: number;
-    }) {
-      const now = yield* DateTime.now;
-      const nowMs = DateTime.toEpochMillis(now);
-      const existing = yield* loadLease;
-      if (
-        existing &&
-        existing.ownerId !== input.ownerId &&
-        isLeaseActive(existing, nowMs) &&
-        !input.force
-      ) {
-        return { acquired: false as const, holder: existing };
-      }
-      const ttlMs = input.ttlMs ?? MUTATION_LEASE_TTL_MS;
-      const lease: MutationLease = {
-        ownerId: input.ownerId,
-        commitSha: input.commitSha,
-        acquiredAt: DateTime.formatIso(now),
-        expiresAt: DateTime.formatIso(DateTime.add(now, { milliseconds: ttlMs })),
-      };
-      yield* state.setOutput({ ...leaseKey, value: encodeMutationLease(lease) });
-      // Re-read immediately to detect simultaneous writers on HTTP state backends without CAS.
-      const confirmed = yield* loadLease;
-      if (confirmed?.ownerId !== input.ownerId) {
-        return { acquired: false as const, holder: confirmed ?? lease };
-      }
-      return { acquired: true as const, lease: confirmed };
-    }),
-    assertLeaseHeld: Effect.fn("Rollback.assertLeaseHeld")(function* (ownerId: string) {
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      const current = yield* loadLease;
-      if (!current || current.ownerId !== ownerId) {
-        return { held: false as const, holder: current ?? null, expired: false };
-      }
-      if (!isLeaseActive(current, nowMs)) {
-        return { held: false as const, holder: current, expired: true };
-      }
-      return { held: true as const, lease: current };
-    }),
-    renewLease: Effect.fn("Rollback.renewLease")(function* (
-      ownerId: string,
-      ttlMs: number = MUTATION_LEASE_TTL_MS,
-    ) {
-      const now = yield* DateTime.now;
-      const current = yield* loadLease;
-      if (!current || current.ownerId !== ownerId) {
-        return { held: false as const, holder: current ?? null, expired: false };
-      }
-      const renewed: MutationLease = {
-        ...current,
-        expiresAt: DateTime.formatIso(DateTime.add(now, { milliseconds: ttlMs })),
-      };
-      yield* state.setOutput({ ...leaseKey, value: encodeMutationLease(renewed) });
-      const confirmed = yield* loadLease;
-      if (!confirmed || confirmed.ownerId !== ownerId) {
-        return { held: false as const, holder: confirmed ?? null, expired: false };
-      }
-      return { held: true as const, lease: confirmed };
-    }),
-    releaseLease: Effect.fn("Rollback.releaseLease")(function* (ownerId: string) {
-      const current = yield* loadLease;
-      if (current?.ownerId === ownerId) {
-        yield* state.setOutput({ ...leaseKey, value: null });
-      }
-    }),
     outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
-    readWorkerVersionId: (fqn: string, worker: Pick<WorkerSnapshot, "accountId" | "scriptName">) =>
-      Effect.map(
-        workerState(fqn, worker),
-        (entry) => readAttrString(entry?.row.attr, "versionId") ?? null,
-      ),
+    readWorkerDeploymentState: (
+      fqn: string,
+      worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
+    ) =>
+      Effect.map(workerState(fqn, worker), (entry) => ({
+        versionId: readAttrString(entry?.row.attr, "versionId") ?? null,
+        deploymentId: readAttrString(entry?.row.attr, "deploymentId") ?? null,
+      })),
     invalidate: Effect.fn("Rollback.invalidate")(function* (fqn: string, worker: WorkerSnapshot) {
       const entry = yield* workerState(fqn, worker);
       if (!entry) throw new Error(`Worker state mismatch for ${worker.scriptName}`);
@@ -948,6 +880,149 @@ export const allocationsEqual = (
     (entry, index) =>
       entry.versionId === b[index]!.versionId && entry.percentage === b[index]!.percentage,
   );
+};
+
+export interface WorkerDeploymentEntry {
+  readonly id: string;
+  readonly source?: string | null | undefined;
+  readonly annotations?:
+    | { readonly workersTriggeredBy?: string | null | undefined }
+    | null
+    | undefined;
+  readonly versions: ReadonlyArray<{ readonly versionId: string; readonly percentage: number }>;
+}
+
+export type WorkerProvenanceResult =
+  | { readonly ok: true; readonly changed: boolean; readonly versionId: string }
+  | { readonly ok: false; readonly retryable: boolean; readonly reason: string };
+
+/**
+ * Verifies post-apply Worker deployment provenance using Cloudflare's immutable deployment log
+ * since `previousDeploymentId`. Rejects concurrent out-of-band deployments (>1 non-secret script
+ * deployment, missing previous anchor, non-API source, or deployment ID mismatch).
+ */
+export const verifyWorkerApplyProvenance = (input: {
+  readonly previousDeploymentId: string;
+  readonly previousVersionId: string;
+  readonly previousAllocation: ReadonlyArray<VersionAllocation>;
+  readonly persistedVersionId: string | null;
+  readonly persistedDeploymentId: string | null;
+  readonly deployments: ReadonlyArray<WorkerDeploymentEntry>;
+}): WorkerProvenanceResult => {
+  if (!input.persistedVersionId) {
+    return {
+      ok: false,
+      retryable: false,
+      reason: "Alchemy state recorded no versionId after apply.",
+    };
+  }
+  const prevIndex = input.deployments.findIndex((entry) => entry.id === input.previousDeploymentId);
+  if (prevIndex === -1) {
+    return {
+      ok: false,
+      retryable: false,
+      reason: `Previous deployment '${input.previousDeploymentId}' is no longer in recent deployment history — concurrent out-of-band deployments occurred.`,
+    };
+  }
+  const newDeployments = input.deployments.slice(0, prevIndex);
+  const live = inspectWorkerDeployment(input.deployments);
+  if (!live.primaryVersionId) {
+    return { ok: false, retryable: true, reason: "Empty live Cloudflare deployment history." };
+  }
+
+  const prevAlloc =
+    input.previousAllocation.length > 0
+      ? input.previousAllocation
+      : [{ versionId: input.previousVersionId, percentage: 100 }];
+
+  if (input.persistedVersionId === input.previousVersionId) {
+    if (newDeployments.length > 0) {
+      return {
+        ok: false,
+        retryable: false,
+        reason: `Alchemy kept ${input.persistedVersionId}, but ${newDeployments.length} new Cloudflare deployment(s) appeared during apply.`,
+      };
+    }
+    if (!allocationsEqual(live.allocation, prevAlloc)) {
+      return {
+        ok: false,
+        retryable: false,
+        reason: `Alchemy kept ${input.persistedVersionId}, but live Cloudflare allocation diverged from the recorded previous allocation.`,
+      };
+    }
+    return { ok: true, changed: false, versionId: input.persistedVersionId };
+  }
+
+  const latest = input.deployments[0];
+  const expectedAllocation = [{ versionId: input.persistedVersionId, percentage: 100 }] as const;
+  if (!latest || !allocationsEqual(live.allocation, expectedAllocation)) {
+    const observedDesc =
+      live.allocation.map((entry) => `${entry.versionId}@${entry.percentage}%`).join(", ") ||
+      "none";
+    return {
+      ok: false,
+      retryable: true,
+      reason: `Alchemy deployed ${input.persistedVersionId}@100%, but Cloudflare reports ${observedDesc}.`,
+    };
+  }
+  if (input.persistedDeploymentId !== null && latest.id !== input.persistedDeploymentId) {
+    return {
+      ok: false,
+      retryable: false,
+      reason: `Latest Cloudflare deployment '${latest.id}' does not match Alchemy's recorded deployment '${input.persistedDeploymentId}'.`,
+    };
+  }
+  for (const entry of newDeployments) {
+    if (entry.source && entry.source !== "api") {
+      return {
+        ok: false,
+        retryable: false,
+        reason: `Out-of-band deployment '${entry.id}' with source '${entry.source}' appeared during apply.`,
+      };
+    }
+  }
+  const codeDeployments = newDeployments.filter(
+    (entry) => entry.annotations?.workersTriggeredBy !== "secret",
+  );
+  if (codeDeployments.length !== 1) {
+    return {
+      ok: false,
+      retryable: false,
+      reason: `Expected exactly 1 new script deployment after '${input.previousDeploymentId}', found ${codeDeployments.length} — concurrent out-of-band deployment detected.`,
+    };
+  }
+  return { ok: true, changed: true, versionId: input.persistedVersionId };
+};
+
+/**
+ * Selects the authoritative shared-state receipt for manual rollback.
+ * Recognizes a pending receipt whose `deploymentId` already matches the confirmed receipt
+ * (crash between saving confirmed and clearing pending) so it never shadows the verified receipt.
+ */
+export const selectRollbackReceipt = (input: {
+  readonly pending: ApplyReceipt | undefined;
+  readonly confirmed: ApplyReceipt | undefined;
+  readonly pendingChangedLive: boolean;
+}): { readonly source: "confirmed" | "pending"; readonly receipt: ApplyReceipt } | undefined => {
+  const { pending, confirmed, pendingChangedLive } = input;
+  const pendingAlreadyPromoted =
+    pending !== undefined &&
+    confirmed !== undefined &&
+    pending.deploymentId !== undefined &&
+    confirmed.deploymentId === pending.deploymentId;
+  if (pendingAlreadyPromoted) {
+    return { source: "confirmed", receipt: confirmed };
+  }
+  if (pending && pendingChangedLive) {
+    return { source: "pending", receipt: pending };
+  }
+  if (confirmed) {
+    return { source: "confirmed", receipt: confirmed };
+  }
+  if (pending) {
+    return { source: "pending", receipt: pending };
+  }
+  return undefined;
 };
 
 export interface PlannedWorkerRollback {

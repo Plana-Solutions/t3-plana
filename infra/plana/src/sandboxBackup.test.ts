@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
 import {
+  scopePreviewPolicySigningKey,
   scopeSandboxBackupKeyForStage,
   signSandboxBackupToken,
   verifySandboxBackupToken,
@@ -101,6 +102,14 @@ describe("sandbox backup token", () => {
       expect(yield* verifySandboxBackupToken(pr66Key, pr66Token)).toBe(environmentId);
       expect(yield* verifySandboxBackupToken(pr99Key, pr66Token)).toBe(undefined);
       expect(yield* verifySandboxBackupToken(devKey, pr66Token)).toBe(undefined);
+
+      const pr66Policy = yield* scopePreviewPolicySigningKey("pr-66", key);
+      const pr99Policy = yield* scopePreviewPolicySigningKey("pr-99", key);
+      const devPolicy = yield* scopePreviewPolicySigningKey("dev", key);
+      expect(Redacted.value(devPolicy)).toBe(Redacted.value(key));
+      expect(Redacted.value(pr66Policy)).not.toBe(Redacted.value(key));
+      expect(Redacted.value(pr66Policy)).not.toBe(Redacted.value(pr99Policy));
+      expect(Redacted.value(pr66Policy)).not.toBe(Redacted.value(pr66Key));
     }),
   );
 });

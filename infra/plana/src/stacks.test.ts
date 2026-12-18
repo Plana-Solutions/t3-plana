@@ -278,9 +278,11 @@ const policyEnvFor = (stage: "prod" | "dev" | "pr-66", providers?: "anthropic" |
           PLANA_PROVISION_CF_TOKEN: "cf_dev_provision_token",
           PLANA_PROVISION_INFISICAL_TOKEN: "infisical_dev_provision_token",
           PLANA_POLICY_SIGNING_KEY: "dev_policy_signing_key",
+          PLANA_PREVIEW_POLICY_SIGNING_KEY: "master_preview_policy_key",
           PLANA_POLICY_READ_TOKEN: "dev_policy_read_token",
           PLANA_AUTH_SETUP_TOKEN: "dev_auth_setup_token",
           PLANA_FILES_SIGNING_KEY: "dev_files_signing_key",
+          PLANA_PREVIEW_SANDBOX_BACKUP_KEY: "master_preview_backup_key",
         }
       : {}),
   ...(providers === undefined ? {} : { PLANA_AI_GATEWAY_PROVIDERS: providers }),
@@ -376,10 +378,12 @@ it.effect(
               "PLANA_PROVISION_CF_TOKEN",
               "PLANA_PROVISION_INFISICAL_TOKEN",
               "PLANA_POLICY_SIGNING_KEY",
+              "PLANA_PREVIEW_POLICY_SIGNING_KEY",
               "PLANA_POLICY_READ_TOKEN",
               "PLANA_AUTH_SETUP_TOKEN",
               "PLANA_FILES_SIGNING_KEY",
               "PLANA_SANDBOX_BACKUP_KEY",
+              "PLANA_PREVIEW_SANDBOX_BACKUP_KEY",
             ]) {
               assert.notInclude(envKeys, devOnly, `${label}: preview leaked dev ${devOnly}`);
             }
@@ -410,6 +414,7 @@ it.effect(
                   T3CODE_RELAY_URL: "https://relay-dev.planasolutions.ai",
                   T3CODE_PREVIEW_RELAY_URL: "https://relay-pr-66.planasolutions.ai",
                   PLANA_SANDBOX_BACKUP_KEY: "dev_sandbox_backup_key",
+                  PLANA_PREVIEW_SANDBOX_BACKUP_KEY: "master_preview_backup_key",
                   T3CODE_HOSTED_APP_URL: "https://dev.planasolutions.ai",
                 }
               : {}),
@@ -443,6 +448,7 @@ it.effect(
           for (const devOnly of [
             "T3CODE_RELAY_URL",
             "PLANA_SANDBOX_BACKUP_KEY",
+            "PLANA_PREVIEW_SANDBOX_BACKUP_KEY",
             "T3CODE_HOSTED_APP_URL",
           ]) {
             assert.notInclude(wakeEnv, devOnly, `${label}: preview SandboxWake leaked ${devOnly}`);

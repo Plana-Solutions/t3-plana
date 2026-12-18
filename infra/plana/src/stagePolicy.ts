@@ -1,9 +1,9 @@
 export const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
 const POLICY_WORKERS_DEV_SUBDOMAIN = "plana-marketing-site.workers.dev";
 
-// Matches upstream infra/relay/src/previewStages.ts (`pr-<n>`) so relay's PreviewTunnelSweep
-// tears down preview tunnels and DNS records cleanly alongside PlanaPolicy and PlanaSandboxWake.
-const PR_PREVIEW_STAGE_PATTERN = /^pr-[1-9][0-9]*$/u;
+// Matches upstream infra/relay/src/previewStages.ts (`pr-<n>`), capped at 8 digits so
+// `planasandboxwake-planasandboximage-pr-<n>-<16-base32>` never exceeds Daytona's 63-char limit.
+const PR_PREVIEW_STAGE_PATTERN = /^pr-[1-9][0-9]{0,7}$/u;
 const SAFE_STAGE_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/u;
 
 export const isEphemeralPreviewStage = (stage: string): boolean =>

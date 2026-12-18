@@ -37,7 +37,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 env:
   INFISICAL_API_URL: https://eu.infisical.com
@@ -150,6 +149,9 @@ jobs:
       cancel-in-progress: false
     runs-on: depot-ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -201,6 +203,9 @@ jobs:
       cancel-in-progress: false
     runs-on: depot-ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -252,6 +257,9 @@ jobs:
       cancel-in-progress: false
     runs-on: depot-ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -300,6 +308,9 @@ jobs:
       cancel-in-progress: false
     runs-on: depot-ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

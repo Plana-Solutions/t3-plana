@@ -91,6 +91,8 @@ export const matchesPreviewSandbox = (
   return labels["alchemy.stack"] === "PlanaSandboxWake" && labels["alchemy.stage"] === stage;
 };
 
+const ALCHEMY_BASE32_SUFFIX_PATTERN = /^[a-z2-7]{16}$/u;
+
 export const matchesPreviewImage = (
   image: {
     readonly name?: string | null | undefined;
@@ -99,7 +101,9 @@ export const matchesPreviewImage = (
   stage: string,
 ): boolean => {
   if (!isEphemeralPreviewStage(stage) || image.platform === true) return false;
-  return image.name?.startsWith(previewImageNamePrefix(stage)) === true;
+  const prefix = previewImageNamePrefix(stage);
+  if (!image.name?.startsWith(prefix)) return false;
+  return ALCHEMY_BASE32_SUFFIX_PATTERN.test(image.name.slice(prefix.length));
 };
 
 const deleteWithRetry = Effect.fn("PreviewSandboxSweep.deleteWithRetry")(function* (

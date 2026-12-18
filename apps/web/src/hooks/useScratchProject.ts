@@ -66,6 +66,7 @@ export function createScratchProjectActions(input: {
   const openScratchProject = async (
     environmentId: EnvironmentId,
     failureTitle = m(msg("Could not start without a project")),
+    isCurrent?: () => boolean,
   ): Promise<EnvironmentProject | null> => {
     const command = projectEnvironment.openScratch;
     const result = await runAtomCommand(
@@ -75,7 +76,7 @@ export function createScratchProjectActions(input: {
       { label: command.label, reportFailure: false, reportDefect: true },
     );
     if (result._tag === "Success") return result.value;
-    if (!isAtomCommandInterrupted(result)) {
+    if (!isAtomCommandInterrupted(result) && isCurrent?.() !== false) {
       reportScratchFailure(failureTitle, squashAtomCommandFailure(result));
     }
     return null;
@@ -98,13 +99,14 @@ export function createScratchProjectActions(input: {
     isCurrent?: () => boolean,
     onStarted?: () => void,
   ) => {
-    const project = await openScratchProject(environmentId);
+    const project = await openScratchProject(environmentId, undefined, isCurrent);
     if (project && isCurrent?.() !== false) {
       const started = await startUnlinkedThread(
         scopeProjectRef(project.environmentId, project.id),
-      ).catch((error: unknown) =>
-        reportScratchFailure(m(msg("Could not start without a project")), error),
-      );
+      ).catch((error: unknown) => {
+        if (isCurrent?.() !== false)
+          reportScratchFailure(m(msg("Could not start without a project")), error);
+      });
       if (started && isCurrent?.() !== false) onStarted?.();
     }
   };

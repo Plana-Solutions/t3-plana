@@ -238,7 +238,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   }, [background, environmentId, appId, canOperate, desk, key, title]);
   const app =
     scope && catalog?.app && scope.app !== catalog.app.id
-      ? findPropertyApp(catalog.shown.filter((entry) => entry.id === scope.app))
+      ? findPropertyApp(catalog.shown, scope.app)
       : catalog?.app;
   const projects = useEnvironmentQuery(
     project && app && scope && catalog && thread?.environmentId === catalog.environmentId

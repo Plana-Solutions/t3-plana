@@ -88,7 +88,7 @@ export function LocalLibrary({
   onDirty,
   example,
   scope = "example",
-  choices = [],
+  choices: available = [],
   initialProject = "",
   share,
   close,
@@ -104,8 +104,6 @@ export function LocalLibrary({
   close?: () => void;
 }) {
   const [{ library, saveDocument, getDocument }] = useState(() => documents(scope));
-  const names = (ids: string[]) =>
-    ids.map((id) => choices.find((c) => c.id === id)?.title ?? id).join(" · ");
   const gt = useGT();
   const [draft, setDraft] = useState<Draft | null>(example ?? null);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof library>>>();
@@ -119,14 +117,15 @@ export function LocalLibrary({
     [latest, setLatest] = useState(example?.version ?? 0);
 
   const [projectId, setProjectId] = useState(initialProject);
-  const projects = new Map(
-    choices.filter((c) => c.id.startsWith("c:")).map((c) => [c.id, c.title]),
-  );
+  const byId = new Map(available.map((choice) => [choice.id, choice]));
   for (const entry of catalog ?? []) {
     for (const id of entry.links) {
-      if (id.startsWith("c:") && !projects.has(id)) projects.set(id, id.slice(2));
+      if (id.startsWith("c:") && !byId.has(id)) byId.set(id, { id, title: id.slice(2) });
     }
   }
+  const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title ?? id).join(" · ");
+  const choices = Array.from(byId.values());
+  const projects = choices.filter((choice) => choice.id.startsWith("c:"));
   const [epoch, setEpoch] = useState(0);
   const [showExample, setShowExample] = useState(!!example);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the browser document index when the library opens
@@ -337,17 +336,17 @@ export function LocalLibrary({
                       onChange={(e) => setQuery(e.currentTarget.value)}
                     />
                   </div>
-                  {projects.size > 0 && (
+                  {projects.length > 0 && (
                     <div className="min-w-0 max-w-full">
                       <Select value={projectId} onValueChange={(id) => setProjectId(id ?? "")}>
                         <SelectTrigger aria-label={gt`Project`}>
                           <span className="max-w-48 truncate">
-                            {projects.get(projectId) ?? gt`All projects`}
+                            {byId.get(projectId)?.title ?? gt`All projects`}
                           </span>
                         </SelectTrigger>
                         <SelectPopup>
                           <SelectItem value="">{gt`All projects`}</SelectItem>
-                          {Array.from(projects, ([id, title]) => (
+                          {projects.map(({ id, title }) => (
                             <SelectItem key={id} value={id}>
                               {title}
                             </SelectItem>

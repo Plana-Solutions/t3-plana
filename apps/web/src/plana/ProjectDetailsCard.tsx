@@ -4,6 +4,7 @@ import { AppWindowIcon, Building2Icon, FilesIcon, LayoutDashboardIcon } from "lu
 import type { ComponentProps } from "react";
 
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { cn } from "../lib/utils";
 import { useEnvironmentScope } from "../state/session";
 import {
   LibraryLauncher,
@@ -91,7 +92,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 scope={documents.scope}
                 project={{ app: app.id, desk, key, title }}
                 render={(open) => (
-                  <button type="button" className={row + " w-full text-start"} onClick={open}>
+                  <button type="button" className={cn(row, "w-full text-start")} onClick={open}>
                     <AppWindowIcon />
                     {gt`Working documents`}
                   </button>

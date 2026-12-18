@@ -145,6 +145,7 @@ export class EnvironmentConnector extends Context.Service<
       readonly userId: string;
       readonly environmentId: string;
       readonly clientProofKeyThumbprint: string;
+      readonly impersonationExpiresAt?: number;
       readonly deviceId?: string;
     }) => Effect.Effect<RelayEnvironmentConnectResponse, EnvironmentConnectorError>;
     readonly status: (input: {
@@ -640,7 +641,12 @@ const make = Effect.gen(function* () {
         cnf: { jkt: input.clientProofKeyThumbprint },
         ...(input.deviceId ? { deviceId: input.deviceId } : {}),
         nonce,
-        scope: ["environment:connect"],
+        ...(input.impersonationExpiresAt === undefined
+          ? { scope: ["environment:connect"] }
+          : {
+              scope: ["environment:impersonate"],
+              impersonationExpiresAt: input.impersonationExpiresAt,
+            }),
         ...(inspect ? { inspect } : {}),
       } satisfies RelayCloudMintCredentialProofPayload;
       const proof = yield* mint

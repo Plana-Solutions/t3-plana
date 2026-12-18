@@ -427,6 +427,7 @@ export const layerDpopClientAuth = Layer.effect(
             token,
             proofKeyThumbprint: verified.cnf.jkt,
             dpopScopes: verified.scope,
+            ...(verified.impersonating ? { impersonationExpiresAt: verified.exp } : {}),
           }),
         );
       }),
@@ -1381,6 +1382,7 @@ export const layerTokenApi = HttpApiBuilder.group(
               jti,
               issuedAtEpochSeconds,
               expiresAtEpochSeconds,
+              impersonating: verified.impersonationExpiresAt !== undefined,
               clientId: args.payload.client_id,
               scopes: requestedScopes,
             })
@@ -1408,7 +1410,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
           function* (args) {
             const { params, payload } = args;
             yield* appendRelayCredentialResponseHeaders;
-            const { userId, token } = yield* RelayClientPrincipal;
+            const { userId, token, impersonationExpiresAt } = yield* RelayClientPrincipal;
             const proofKeyThumbprint = yield* requireDpopPrincipalScope("environment:connect");
             const requestedThumbprint = resolveConnectClientKeyThumbprint(payload);
             if (!requestedThumbprint || requestedThumbprint !== proofKeyThumbprint) {
@@ -1421,6 +1423,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
               userId,
               environmentId: params.environmentId,
               clientProofKeyThumbprint,
+              ...(impersonationExpiresAt !== undefined ? { impersonationExpiresAt } : {}),
               ...(payload.deviceId ? { deviceId: payload.deviceId } : {}),
             });
           },

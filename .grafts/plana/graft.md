@@ -414,6 +414,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/server/src/policy/ManagedPolicy.test.ts` ("starts unmanaged while remote policy is
   missing/unreachable and does not advertise recovered limits until restart", "keeps the last
   valid remote policy active on a mid-run 404 or outage", "serializes concurrent reload calls").
+- **Impersonation ends at the original deadline.** Redeeming a Connect credential late cannot
+  extend sandbox access. Older hosts reject the distinct impersonation mint scope.
+  `infra/relay/src/auth/RelayTokens.test.ts`, `apps/server/src/auth/EnvironmentAuth.test.ts`.
 - **Inspection is short-lived and only for your own sandbox.** `orchestration:inspect` comes only
   from T3 Connect: the relay signs it into a mint when the environment id is the account's own
   sandbox and the policy service says yes, and the host checks the id again. No pairing, MCP or

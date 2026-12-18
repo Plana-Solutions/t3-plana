@@ -689,6 +689,7 @@ export class RelayClientPrincipal extends Context.Service<
     /** The Plana session token's address; unset for other bearers. */
     readonly email?: string;
     readonly proofKeyThumbprint?: string;
+    readonly impersonationExpiresAt?: number;
     readonly dpopScopes?: ReadonlyArray<RelayDpopAccessTokenScope>;
   }
 >()("@t3tools/contracts/relay/RelayClientPrincipal") {}
@@ -894,7 +895,9 @@ export const RelayCloudMintCredentialProofPayload = Schema.Struct({
   }),
   deviceId: Schema.optional(TrimmedNonEmptyString),
   nonce: TrimmedNonEmptyString,
-  scope: Schema.Array(Schema.Literal("environment:connect")),
+  // Older hosts must reject a mint whose session deadline they cannot enforce.
+  scope: Schema.Array(Schema.Literals(["environment:connect", "environment:impersonate"])),
+  impersonationExpiresAt: Schema.optionalKey(Schema.Int),
   inspect: Schema.optionalKey(Schema.Literal(true)),
 });
 export type RelayCloudMintCredentialProofPayload = typeof RelayCloudMintCredentialProofPayload.Type;

@@ -453,6 +453,9 @@ const runSmokeChecks = Effect.fn("SafeDeploy.smokeChecks")(function* (
   return true;
 });
 
+const verifyRollback = (checks: ReadonlyArray<SmokeCheckSpec>) =>
+  runSmokeChecks(checks).pipe(Effect.provide(FetchHttpClient.layer));
+
 const runWatchProbe = Effect.fn("SafeDeploy.watchProbe")(function* (check: SmokeCheckSpec) {
   let result = yield* probe(check);
   for (const delay of ["250 millis", "500 millis"] as const) {
@@ -1194,6 +1197,8 @@ const deploySingleStack = (input: {
                 force: false,
                 lease,
               });
+              const restored = yield* verifyRollback(checks);
+              if (!restored) return false;
               if (lease) {
                 const leaseCheck = yield* lease.checkHeld();
                 if (!leaseCheck.held) {
@@ -1210,7 +1215,6 @@ const deploySingleStack = (input: {
               yield* store.save(rolledBackReceipt);
               yield* store.clearPending();
               saveLocalReceipt(rolledBackReceipt);
-              yield* runSmokeChecks(checks).pipe(Effect.provide(FetchHttpClient.layer));
               process.exitCode = 1;
               return false;
             }
@@ -1412,15 +1416,38 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             }
           }
 
+          const rollbackChecks = Effect.gen(function* () {
+            const checks = input.skipSmoke
+              ? []
+              : buildSmokeChecks({
+                  target: input.target.name,
+                  stage: input.stage,
+                  outputs: yield* receipts.outputs,
+                  urlOverride: input.urlOverride,
+                });
+            if (
+              !input.skipSmoke &&
+              (input.target.name === "policy" || input.target.name === "relay") &&
+              checks.length === 0
+            ) {
+              return yield* new SafeDeployError({
+                message: "Cannot verify rollback without a deployed service URL.",
+              });
+            }
+            return checks;
+          });
+
           // Finalize an interrupted rollback whose traffic shift already succeeded before touching
           // any older confirmed receipt (prevents accidentally walking back two releases).
           if (receiptSource === "rolling-back-complete") {
             if (input.dryRun) {
               printLine(
-                `Dry-run rollback for ${input.target.name}/${input.stage}: an interrupted rollback already restored live traffic to its target allocation and only needs state finalization (no older release will be rolled back).`,
+                `Dry-run rollback for ${input.target.name}/${input.stage}: an interrupted rollback already restored live traffic to its target allocation and needs verification and state finalization (no older release will be rolled back).`,
               );
               return;
             }
+            const checks = yield* rollbackChecks;
+            if (!(yield* verifyRollback(checks))) return;
             if (lease) {
               const leaseCheck = yield* lease.checkHeld();
               if (!leaseCheck.held) {
@@ -1485,23 +1512,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             return;
           }
 
-          const checks = input.skipSmoke
-            ? []
-            : buildSmokeChecks({
-                target: input.target.name,
-                stage: input.stage,
-                outputs: yield* receipts.outputs,
-                urlOverride: input.urlOverride,
-              });
-          if (
-            !input.skipSmoke &&
-            (input.target.name === "policy" || input.target.name === "relay") &&
-            checks.length === 0
-          ) {
-            return yield* new SafeDeployError({
-              message: "Cannot verify rollback without a deployed service URL.",
-            });
-          }
+          const checks = yield* rollbackChecks;
 
           if (lease) {
             const leaseCheck = yield* lease.checkHeld();
@@ -1530,6 +1541,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             lease,
           });
 
+          if (!(yield* verifyRollback(checks))) return;
           if (lease) {
             const leaseCheck = yield* lease.checkHeld();
             if (!leaseCheck.held) {
@@ -1553,9 +1565,6 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             yield* receipts.save(rolledBackReceipt);
             yield* receipts.clearPending();
             saveLocalReceipt(rolledBackReceipt);
-          }
-          if (checks.length > 0) {
-            yield* runSmokeChecks(checks).pipe(Effect.provide(FetchHttpClient.layer));
           }
         });
 

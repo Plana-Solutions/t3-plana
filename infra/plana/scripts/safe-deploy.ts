@@ -1236,6 +1236,7 @@ const verifyReplacementWithAnchor = Effect.fn("SafeDeploy.verifyReplacementWithA
     ) {
       return {
         ok: false as const,
+        lookupFailed: false,
         reason: `replacement Worker identity '${input.identity.accountId}/${input.identity.scriptName}' does not match recorded provenance anchor '${input.anchor.accountId}/${input.anchor.scriptName}'`,
       };
     }
@@ -1243,6 +1244,7 @@ const verifyReplacementWithAnchor = Effect.fn("SafeDeploy.verifyReplacementWithA
       if (input.anchor.previousDeploymentId === null || input.anchor.previousVersionId === null) {
         return {
           ok: false as const,
+          lookupFailed: false,
           reason: "cleanup-only replacement anchor is missing its verified deployment identity",
         };
       }

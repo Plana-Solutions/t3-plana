@@ -1721,6 +1721,7 @@ it.effect(
               kind: "resource",
               resourceType: "Cloudflare.Worker",
               status: "replacing",
+              instanceId: "deadbeef0123456789abcdef01234567",
               attr: {
                 accountId: "cf-1",
                 workerName: "plana-policy-api-replacing",
@@ -1736,6 +1737,7 @@ it.effect(
         yield* replacingStore.readReplacementCandidate("PlanaPolicy/prod/PlanaPolicyApi"),
         {
           status: "replacing",
+          instanceId: "deadbeef0123456789abcdef01234567",
           accountId: "cf-1",
           scriptName: "plana-policy-api-replacing",
           secretNames: ["API_KEY"],
@@ -1768,6 +1770,55 @@ it.effect(
         ],
       });
       assert.isFalse(splitMismatch.ok);
+
+      // Fresh-baseline provenance accepts Alchemy precreate + real API upload (<=2) and rejects
+      // dashboard deployments or extra script uploads.
+      const freshPrecreateOk = verifyWorkerApplyProvenance({
+        previousDeploymentId: null,
+        previousVersionId: null,
+        previousAllocation: [],
+        persistedVersionId: "ver-real",
+        persistedDeploymentId: "dep-real",
+        maxScriptDeployments: 2,
+        deployments: [
+          { id: "dep-real", source: "api", versions: [{ versionId: "ver-real", percentage: 100 }] },
+          { id: "dep-stub", source: "api", versions: [{ versionId: "ver-stub", percentage: 100 }] },
+        ],
+      });
+      assert.isTrue(freshPrecreateOk.ok);
+
+      const freshDashRejected = verifyWorkerApplyProvenance({
+        previousDeploymentId: null,
+        previousVersionId: null,
+        previousAllocation: [],
+        persistedVersionId: "ver-dash",
+        persistedDeploymentId: "dep-dash",
+        maxScriptDeployments: 2,
+        deployments: [
+          {
+            id: "dep-dash",
+            source: "dash",
+            versions: [{ versionId: "ver-dash", percentage: 100 }],
+          },
+          { id: "dep-real", source: "api", versions: [{ versionId: "ver-real", percentage: 100 }] },
+        ],
+      });
+      assert.isFalse(freshDashRejected.ok);
+
+      const freshThreeUploadsRejected = verifyWorkerApplyProvenance({
+        previousDeploymentId: null,
+        previousVersionId: null,
+        previousAllocation: [],
+        persistedVersionId: "ver-c",
+        persistedDeploymentId: "dep-c",
+        maxScriptDeployments: 2,
+        deployments: [
+          { id: "dep-c", source: "api", versions: [{ versionId: "ver-c", percentage: 100 }] },
+          { id: "dep-b", source: "api", versions: [{ versionId: "ver-b", percentage: 100 }] },
+          { id: "dep-stub", source: "api", versions: [{ versionId: "ver-stub", percentage: 100 }] },
+        ],
+      });
+      assert.isFalse(freshThreeUploadsRejected.ok);
 
       // readWorkerIdentity reads the new Worker identity after physical replacement without failing on old name.
       const fakeState = {

@@ -731,11 +731,12 @@ export const decodeApplyReceipt = Schema.decodeUnknownSync(
 const ReplacementAnchorSchema = Schema.Struct({
   accountId: Schema.String,
   scriptName: Schema.String,
-  previousDeploymentId: Schema.String,
-  previousVersionId: Schema.String,
+  previousDeploymentId: Schema.NullOr(Schema.String),
+  previousVersionId: Schema.NullOr(Schema.String),
   previousAllocation: Schema.Array(VersionAllocationSchema),
   previousSecretNames: Schema.Array(Schema.String),
   requireUnchanged: Schema.optionalKey(Schema.Boolean),
+  allowPrecreate: Schema.optionalKey(Schema.Boolean),
 });
 
 export type ReplacementAnchor = typeof ReplacementAnchorSchema.Type;
@@ -934,6 +935,8 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
       }
       return {
         status: row.status,
+        instanceId:
+          typeof row.instanceId === "string" && row.instanceId.length > 0 ? row.instanceId : null,
         accountId: readAttrString(row.attr, "accountId") ?? null,
         scriptName:
           readAttrString(row.attr, "workerName") ?? readAttrString(row.attr, "scriptName") ?? null,
@@ -1226,12 +1229,13 @@ export type WorkerProvenanceResult =
  * deployment, missing previous anchor, non-API source, or deployment ID mismatch).
  */
 export const verifyWorkerApplyProvenance = (input: {
-  readonly previousDeploymentId: string;
-  readonly previousVersionId: string;
+  readonly previousDeploymentId: string | null;
+  readonly previousVersionId: string | null;
   readonly previousAllocation: ReadonlyArray<VersionAllocation>;
   readonly persistedVersionId: string | null;
   readonly persistedDeploymentId: string | null;
   readonly expectedSecretRemovals?: number | undefined;
+  readonly maxScriptDeployments?: number | undefined;
   readonly deployments: ReadonlyArray<WorkerDeploymentEntry>;
 }): WorkerProvenanceResult => {
   if (!input.persistedVersionId) {
@@ -1241,56 +1245,65 @@ export const verifyWorkerApplyProvenance = (input: {
       reason: "Alchemy state recorded no versionId after apply.",
     };
   }
-  const prevIndex = input.deployments.findIndex((entry) => entry.id === input.previousDeploymentId);
-  if (prevIndex === -1) {
-    return {
-      ok: false,
-      retryable: false,
-      reason: `Previous deployment '${input.previousDeploymentId}' is no longer in recent deployment history — concurrent out-of-band deployments occurred.`,
-    };
+  let newDeployments: ReadonlyArray<WorkerDeploymentEntry>;
+  if (input.previousDeploymentId !== null) {
+    const prevIndex = input.deployments.findIndex(
+      (entry) => entry.id === input.previousDeploymentId,
+    );
+    if (prevIndex === -1) {
+      return {
+        ok: false,
+        retryable: false,
+        reason: `Previous deployment '${input.previousDeploymentId}' is no longer in recent deployment history — concurrent out-of-band deployments occurred.`,
+      };
+    }
+    newDeployments = input.deployments.slice(0, prevIndex);
+  } else {
+    newDeployments = input.deployments;
   }
-  const newDeployments = input.deployments.slice(0, prevIndex);
   const live = inspectWorkerDeployment(input.deployments);
   if (!live.primaryVersionId) {
     return { ok: false, retryable: true, reason: "Empty live Cloudflare deployment history." };
   }
 
-  const prevAlloc =
-    input.previousAllocation.length > 0
-      ? input.previousAllocation
-      : [{ versionId: input.previousVersionId, percentage: 100 }];
+  if (input.previousDeploymentId !== null && input.previousVersionId !== null) {
+    const prevAlloc =
+      input.previousAllocation.length > 0
+        ? input.previousAllocation
+        : [{ versionId: input.previousVersionId, percentage: 100 }];
 
-  if (input.persistedVersionId === input.previousVersionId) {
-    if (
-      input.persistedDeploymentId !== null &&
-      input.persistedDeploymentId !== input.previousDeploymentId
-    ) {
+    if (input.persistedVersionId === input.previousVersionId) {
+      if (
+        input.persistedDeploymentId !== null &&
+        input.persistedDeploymentId !== input.previousDeploymentId
+      ) {
+        return {
+          ok: false,
+          retryable: false,
+          reason: `Alchemy persisted deployment '${input.persistedDeploymentId}' for ${input.persistedVersionId}, which does not match live deployment '${input.previousDeploymentId}'.`,
+        };
+      }
+      if (newDeployments.length > 0) {
+        return {
+          ok: false,
+          retryable: false,
+          reason: `Alchemy kept ${input.persistedVersionId}, but ${newDeployments.length} new Cloudflare deployment(s) appeared during apply.`,
+        };
+      }
+      if (!allocationsEqual(live.allocation, prevAlloc)) {
+        return {
+          ok: false,
+          retryable: false,
+          reason: `Alchemy kept ${input.persistedVersionId}, but live Cloudflare allocation diverged from the recorded previous allocation.`,
+        };
+      }
       return {
-        ok: false,
-        retryable: false,
-        reason: `Alchemy persisted deployment '${input.persistedDeploymentId}' for ${input.persistedVersionId}, which does not match live deployment '${input.previousDeploymentId}'.`,
+        ok: true,
+        changed: false,
+        versionId: input.persistedVersionId,
+        deploymentId: input.previousDeploymentId,
       };
     }
-    if (newDeployments.length > 0) {
-      return {
-        ok: false,
-        retryable: false,
-        reason: `Alchemy kept ${input.persistedVersionId}, but ${newDeployments.length} new Cloudflare deployment(s) appeared during apply.`,
-      };
-    }
-    if (!allocationsEqual(live.allocation, prevAlloc)) {
-      return {
-        ok: false,
-        retryable: false,
-        reason: `Alchemy kept ${input.persistedVersionId}, but live Cloudflare allocation diverged from the recorded previous allocation.`,
-      };
-    }
-    return {
-      ok: true,
-      changed: false,
-      versionId: input.persistedVersionId,
-      deploymentId: input.previousDeploymentId,
-    };
   }
 
   if (input.persistedDeploymentId === null) {
@@ -1333,37 +1346,58 @@ export const verifyWorkerApplyProvenance = (input: {
     return {
       ok: false,
       retryable: false,
-      reason: `Expected a new script deployment after '${input.previousDeploymentId}', found none.`,
+      reason:
+        input.previousDeploymentId !== null
+          ? `Expected a new script deployment after '${input.previousDeploymentId}', found none.`
+          : "Expected a new script deployment on the fresh Worker, found none.",
     };
   }
-  // Alchemy's Cloudflare WorkerProvider always uploads the script first (`putScript`), then
-  // deletes obsolete secrets (`deleteScriptSecret`). In newest-first order, the oldest entry
-  // after previousDeploymentId must be the single script upload, and every newer entry (if any)
-  // must be a bounded secret-triggered deployment.
-  const oldestNew = newDeployments[newDeployments.length - 1]!;
-  if (oldestNew.annotations?.workersTriggeredBy === "secret") {
-    return {
-      ok: false,
-      retryable: false,
-      reason: `Secret-triggered deployment '${oldestNew.id}' preceded the script upload — concurrent out-of-band secret change detected.`,
-    };
-  }
-  const trailingAfterUpload = newDeployments.slice(0, -1);
+  // Alchemy's Cloudflare WorkerProvider uploads the script first (optionally preceded by a
+  // single `precreate` placeholder upload on fresh creation), then deletes obsolete secrets
+  // (`deleteScriptSecret`). Walking oldest-to-newest, all script uploads must precede any
+  // bounded secret-triggered deployments.
+  const maxScriptDeployments = Math.max(1, input.maxScriptDeployments ?? 1);
   const maxAllowedSecretDeployments = Math.max(0, input.expectedSecretRemovals ?? 0);
-  for (const entry of trailingAfterUpload) {
-    if (entry.annotations?.workersTriggeredBy !== "secret") {
+  const chronological = [...newDeployments].reverse();
+  let scriptDeployments = 0;
+  let secretDeployments = 0;
+  for (const entry of chronological) {
+    const isSecret = entry.annotations?.workersTriggeredBy === "secret";
+    if (isSecret) {
+      if (scriptDeployments === 0) {
+        return {
+          ok: false,
+          retryable: false,
+          reason: `Secret-triggered deployment '${entry.id}' preceded the script upload — concurrent out-of-band secret change detected.`,
+        };
+      }
+      secretDeployments++;
+      continue;
+    }
+    if (secretDeployments > 0) {
       return {
         ok: false,
         retryable: false,
-        reason: `Expected exactly 1 new script deployment after '${input.previousDeploymentId}', found extra script deployment '${entry.id}' — concurrent out-of-band deployment detected.`,
+        reason: `Script deployment '${entry.id}' appeared after secret-triggered deployment(s) — concurrent out-of-band deployment detected.`,
+      };
+    }
+    scriptDeployments++;
+    if (scriptDeployments > maxScriptDeployments) {
+      return {
+        ok: false,
+        retryable: false,
+        reason:
+          input.previousDeploymentId !== null
+            ? `Expected at most ${maxScriptDeployments} new script deployment(s) after '${input.previousDeploymentId}', found extra script deployment '${entry.id}' — concurrent out-of-band deployment detected.`
+            : `Expected at most ${maxScriptDeployments} script deployment(s) on fresh Worker, found extra script deployment '${entry.id}' — concurrent out-of-band deployment detected.`,
       };
     }
   }
-  if (trailingAfterUpload.length > maxAllowedSecretDeployments) {
+  if (secretDeployments > maxAllowedSecretDeployments) {
     return {
       ok: false,
       retryable: false,
-      reason: `Expected at most ${maxAllowedSecretDeployments} secret-triggered deployment(s), found ${trailingAfterUpload.length} — concurrent out-of-band secret change detected.`,
+      reason: `Expected at most ${maxAllowedSecretDeployments} secret-triggered deployment(s), found ${secretDeployments} — concurrent out-of-band secret change detected.`,
     };
   }
   return {

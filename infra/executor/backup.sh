@@ -117,19 +117,29 @@ upload_multipart() {
 
 # An unmounted disk would archive an empty directory that still looks like a fresh backup.
 mountpoint -q "$DATA_DIR" || { echo "$DATA_DIR is not mounted" >&2; exit 1; }
+EXECUTOR_STOPPED=0
 cleanup() {
+  local rc=$?
+  trap - EXIT
+  if [ "$EXECUTOR_STOPPED" -ne 0 ]; then
+    systemctl start "$EXECUTOR_UNIT" || true
+    EXECUTOR_STOPPED=0
+  fi
   if [ -n "$MULTIPART_UPLOAD_ID" ]; then
     r2_curl -X DELETE "$R2_URL/$name?uploadId=$MULTIPART_UPLOAD_ID" >/dev/null 2>&1 || true
+    MULTIPART_UPLOAD_ID=""
   fi
-  find "$stage" -mindepth 1 -delete
-  systemctl start "$EXECUTOR_UNIT"
+  find "$stage" -mindepth 1 -delete 2>/dev/null || true
+  exit "$rc"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 stopped=$(date +%s.%N)
+EXECUTOR_STOPPED=1
 systemctl stop "$EXECUTOR_UNIT"
 tar -C "$DATA_DIR" --exclude=./lost+found -cf - . | zstd -q -T0 | age -r "$AGE_RECIPIENT" >"$ARCHIVE"
 systemctl start "$EXECUTOR_UNIT"
+EXECUTOR_STOPPED=0
 echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }') s"
 
 if [ ! -s "$ARCHIVE" ]; then

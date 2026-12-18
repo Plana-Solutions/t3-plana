@@ -328,6 +328,9 @@ export const layer = PolicyApi.make(
     const parentToken = isPreview
       ? undefined
       : Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
+    const appFilesToken = isPreview
+      ? undefined
+      : Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PROVISION_INFISICAL_TOKEN"));
     const provisioningConfig = isPreview ? null : yield* Provisioning.loadProvisioningConfig;
     const provisioningEnabled = provisioningConfig !== null;
     const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
@@ -412,6 +415,7 @@ export const layer = PolicyApi.make(
       executorConnections,
       projectFilesConfig ? parentToken : undefined,
       new Set(projectFilesConfig?.buckets.keys()),
+      appFilesToken,
     );
     const runSetup = Effect.runPromiseWith(yield* Effect.context<never>());
     const sendAccountEvent = makeAccountWebhookSender({
@@ -658,8 +662,8 @@ export const layer = PolicyApi.make(
             .workspaceAccess(id, stage)
             .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
         ).pipe(Effect.provide(FetchHttpClient.layer));
-      if (pathname === "/v1/app-files" && provisioningConfig)
-        return yield* fileApi(fileDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
+      if (pathname === "/v1/app-files" && appFilesToken)
+        return yield* fileApi(fileDb, stage, appFilesToken, runtimeFor).pipe(
           Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
         );
       if (

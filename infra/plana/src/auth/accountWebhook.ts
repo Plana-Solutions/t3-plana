@@ -99,6 +99,7 @@ export const makeAccountWebhookSender = ({
         }),
         HttpClientRequest.bodyText(body, "application/json"),
         HttpClient.execute,
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
         Effect.flatMap(
           // Older relays acknowledge unknown events with 204, which cannot authorize membership changes or deletions.
           requiresRelayAcceptance(event)

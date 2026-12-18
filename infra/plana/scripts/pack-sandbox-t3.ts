@@ -25,6 +25,7 @@ const tarball = NodePath.join(import.meta.dirname, "../sandbox-image/t3.tgz");
 const sandboxFilesDir = NodePath.join(import.meta.dirname, "../sandbox-image/sandbox-files");
 const stampPath = NodePath.join(import.meta.dirname, "../.alchemy/stamps/sandbox-t3.json");
 const forceRebuild = process.argv.includes("--force");
+const verifyOnly = process.argv.includes("--verify-only");
 
 const BUILD_INPUT_PATHS = SANDBOX_BUILD_INPUT_PATHS;
 
@@ -124,7 +125,7 @@ if (!/^[1-9]\d{0,15}$/.test(release)) throw new Error("Invalid PLANA_RELEASE_NUM
 const version = `${serverManifest.version}-plana.${release}`;
 const inputsDigest = computeInputsDigest(version);
 
-if (!forceRebuild && NodeFS.existsSync(stampPath)) {
+if ((!forceRebuild || verifyOnly) && NodeFS.existsSync(stampPath)) {
   try {
     const existing = decodeBuildStamp(NodeFS.readFileSync(stampPath, "utf8"));
     if (
@@ -139,8 +140,14 @@ if (!forceRebuild && NodeFS.existsSync(stampPath)) {
       process.exit(0);
     }
   } catch {
-    // Corrupt or outdated stamp — rebuild cleanly.
+    // Corrupt or outdated stamp — rebuild cleanly (or fail in --verify-only mode).
   }
+}
+if (verifyOnly) {
+  console.error(
+    `Sandbox artifacts do not match the current checkout (expected t3@${version}, stamp ${NodePath.relative(repoRoot, stampPath)} missing or stale). Re-run without --skip-build.`,
+  );
+  process.exit(1);
 }
 
 NodeChildProcess.execFileSync("vp", ["pack"], {

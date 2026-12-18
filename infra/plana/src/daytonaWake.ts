@@ -345,13 +345,31 @@ export const makeDaytonaWakeHandlers = ({
         environmentId,
         "delete_failed",
         Effect.gen(function* () {
-          const initial = yield* findLiveMatches();
-          yield* Effect.forEach(initial.liveIds, (id) => client.delete(id), { discard: true });
-          const remaining = initial.liveIds.length > 0 ? yield* findLiveMatches() : undefined;
-          if (initial.truncated || remaining?.truncated || (remaining?.liveIds.length ?? 0) > 0) {
-            return yield* new SandboxEnsureRpcError({ environmentId, reason: "delete_pending" });
+          // Search can miss a newly created sandbox for several seconds; require stable absence
+          // across the settle window before deleting backups.
+          for (let poll = 0; poll < TRANSITIONAL_SETTLE_MAX_POLLS; poll += 1) {
+            const matches = yield* findLiveMatches();
+            if (matches.truncated) {
+              return yield* new SandboxEnsureRpcError({ environmentId, reason: "delete_pending" });
+            }
+            if (matches.liveIds.length > 0) {
+              yield* Effect.forEach(matches.liveIds, (id) => client.delete(id), { discard: true });
+              const remaining = yield* findLiveMatches();
+              if (remaining.truncated || remaining.liveIds.length > 0) {
+                return yield* new SandboxEnsureRpcError({
+                  environmentId,
+                  reason: "delete_pending",
+                });
+              }
+              yield* deleteBackup(environmentId);
+              return;
+            }
+            if (poll === TRANSITIONAL_SETTLE_MAX_POLLS - 1) {
+              yield* deleteBackup(environmentId);
+              return;
+            }
+            yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
           }
-          yield* deleteBackup(environmentId);
         }),
       );
     }),

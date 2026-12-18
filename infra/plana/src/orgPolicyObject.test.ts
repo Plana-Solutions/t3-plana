@@ -208,12 +208,18 @@ it.effect("activates only a newer runtime for the same company outside the edita
         ...grant,
         resource: `${loopbackOrigin}/mcp?connection=conn`,
       };
-      assert.isFalse(
-        yield* handler.activate(
-          { ...runtime, stage: "prod", version: 4, nextOrigin: loopbackOrigin },
-          loopbackGrant,
-        ),
-      );
+      const prodStorage = makeInMemoryOrgPolicyStorage();
+      try {
+        const prodHandler = yield* prodStorage.makeHandler;
+        assert.isFalse(
+          yield* prodHandler.activate(
+            { ...runtime, stage: "prod", version: 1, nextOrigin: loopbackOrigin },
+            loopbackGrant,
+          ),
+        );
+      } finally {
+        prodStorage.db.close();
+      }
       assert.isTrue(
         yield* handler.activate(
           { ...runtime, stage: "dev", version: 4, nextOrigin: loopbackOrigin },

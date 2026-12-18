@@ -65,6 +65,7 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
     found: "running" as string | undefined,
     foundSequence: [] as Array<string | undefined>,
     searchStatuses: new Map<string, string>(),
+    searchEmptyCount: 0,
     searchPageSize: undefined as number | undefined,
     searchCalls: 0,
     findFails: false,
@@ -155,6 +156,10 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
       Effect.gen(function* () {
         expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
         state.searchCalls += 1;
+        if (state.searchEmptyCount > 0) {
+          state.searchEmptyCount -= 1;
+          return { sandboxes: [] };
+        }
         const all = [...state.named]
           .filter(([, name]) => name === input.labels.name)
           .map(([id, name]) => ({
@@ -439,8 +444,30 @@ describe("daytonaWake", () => {
         state.searchStatuses.set("sbx_gone_2", "lost");
         // Keep the terminal rows in search results (simulating index lag) without blocking backup deletion.
         state.deletionPending = true;
-        yield* rpc.deleteSandbox({ userId: USER_ID });
+        const deleting = yield* rpc.deleteSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.seconds(10));
+        yield* Fiber.join(deleting);
         expect(state.deleted).toEqual([]);
+        expect(state.backupDeleteCalls).toBe(1);
+      }).pipe(Effect.provide(handlers), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "deleteSandbox waits across a transiently empty Daytona search before deleting backups",
+    () => {
+      const { state, handlers } = makeDaytona();
+      return Effect.gen(function* () {
+        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+        state.named = new Map([
+          ["sbx_lagging", ENVIRONMENT_ID],
+          ["sbx_other", "env-other"],
+        ]);
+        state.searchEmptyCount = 1;
+        const deleting = yield* rpc.deleteSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.seconds(2));
+        yield* Fiber.join(deleting);
+        expect(state.deleted).toEqual(["sbx_lagging"]);
         expect(state.backupDeleteCalls).toBe(1);
       }).pipe(Effect.provide(handlers), Effect.scoped);
     },

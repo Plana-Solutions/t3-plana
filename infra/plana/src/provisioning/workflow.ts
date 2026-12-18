@@ -475,6 +475,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
   legacy: Readonly<Record<string, string>> | undefined,
   parentToken: Redacted.Redacted<string> | undefined,
   legacyBuckets: ReadonlySet<string>,
+  appFilesToken?: Redacted.Redacted<string> | undefined,
 ) {
   const db = yield* Cloudflare.D1.QueryDatabase(yield* PlanaAuthDb);
   const client = yield* Workflows.RunWorkflow(Onboard);
@@ -585,7 +586,11 @@ export const make = Effect.fn("Provisioning.make")(function* (
       });
       if (
         row.step === "ready" &&
-        (!parentToken || !storage || !executor || legacyIds.has(executor.connection))
+        (!parentToken ||
+          !appFilesToken ||
+          !storage ||
+          !executor ||
+          legacyIds.has(executor.connection))
       ) {
         return {
           ...progress,

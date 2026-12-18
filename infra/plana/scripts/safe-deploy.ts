@@ -608,6 +608,14 @@ const packSandboxTarballIfNeeded = (force: boolean) => {
   });
 };
 
+const verifySandboxBuildStamp = () => {
+  const scriptPath = NodePath.join(REPO_ROOT, "infra/plana/scripts/pack-sandbox-t3.ts");
+  NodeChildProcess.execFileSync(process.execPath, [scriptPath, "--verify-only"], {
+    cwd: REPO_ROOT,
+    stdio: "inherit",
+  });
+};
+
 const probe = Effect.fn("SafeDeploy.probe")(function* (check: SmokeCheckSpec) {
   const client = yield* HttpClient.HttpClient;
   return yield* client.get(check.url).pipe(
@@ -1152,6 +1160,7 @@ const checkPendingMatchesBaseline = Effect.fn("SafeDeploy.checkPendingMatchesBas
   context: unknown,
   pending: ApplyReceipt,
   capturedAllocations?: ReadonlyMap<string, ActiveWorkerDeployment["allocation"]>,
+  trackedAbsentIdentities?: ReadonlySet<string>,
 ) {
   for (const worker of pending.workers) {
     if (!worker.previousVersionId) continue;
@@ -1159,7 +1168,8 @@ const checkPendingMatchesBaseline = Effect.fn("SafeDeploy.checkPendingMatchesBas
       worker.previousAllocation && worker.previousAllocation.length > 0
         ? worker.previousAllocation
         : [{ versionId: worker.previousVersionId, percentage: 100 }];
-    const captured = capturedAllocations?.get(`${worker.accountId}:${worker.scriptName}`);
+    const identityKey = `${worker.accountId}:${worker.scriptName}`;
+    const captured = capturedAllocations?.get(identityKey);
     if (captured !== undefined) {
       if (!allocationsEqual(captured, prevAlloc)) {
         return false;
@@ -1167,6 +1177,11 @@ const checkPendingMatchesBaseline = Effect.fn("SafeDeploy.checkPendingMatchesBas
       continue;
     }
     const live = yield* fetchWorkerDeployment(context, worker.accountId, worker.scriptName, 1);
+    if (trackedAbsentIdentities?.has(identityKey) && live.ok && live.deployments.length > 0) {
+      return yield* new SafeDeployError({
+        message: `Inconsistent Cloudflare deployment history for tracked Worker '${worker.logicalId}' (${worker.scriptName}): absent during pre-apply classification but live during receipt reconciliation. Re-run to preserve rollback coverage.`,
+      });
+    }
     if (!live.ok || !allocationsEqual(live.deployment.allocation, prevAlloc)) {
       return false;
     }
@@ -1526,8 +1541,12 @@ const deploySingleStack = (input: {
 
   // Pack sandbox tarball even on dry-run (build stamp makes up-to-date runs near-instant)
   // so Alchemy plans against the exact Docker build context that apply will ship.
-  if (!input.skipBuild && input.target.name === "sandbox-wake") {
-    packSandboxTarballIfNeeded(input.force);
+  if (input.target.name === "sandbox-wake") {
+    if (!input.skipBuild) {
+      packSandboxTarballIfNeeded(input.force);
+    } else if (input.stage === "prod") {
+      verifySandboxBuildStamp();
+    }
   }
 
   return withWorkingDir(
@@ -1535,16 +1554,27 @@ const deploySingleStack = (input: {
     Effect.gen(function* () {
       const commitSha = readGitHeadSha();
       const runDeploy = Effect.fnUntraced(function* (lease: ActiveMutationLease | undefined) {
-        // Re-verify prod clean-main state and optional drift INSIDE the mutation lease so
-        // concurrent pushes or out-of-band drift cannot slip in between setup and apply.
-        if (!input.dryRun && input.stage === "prod" && !input.skipGitCheck) {
-          yield* Effect.try({
-            try: () => verifyProdGitState(input.expectedProdHeadSha),
-            catch: (error) =>
-              new SafeDeployError({
-                message: error instanceof Error ? error.message : String(error),
-              }),
-          });
+        // Re-verify prod clean-main state, build stamp, and optional drift INSIDE the mutation
+        // lease so concurrent pushes or stale artifacts cannot slip in between setup and apply.
+        if (!input.dryRun && input.stage === "prod") {
+          if (!input.skipGitCheck) {
+            yield* Effect.try({
+              try: () => verifyProdGitState(input.expectedProdHeadSha),
+              catch: (error) =>
+                new SafeDeployError({
+                  message: error instanceof Error ? error.message : String(error),
+                }),
+            });
+          }
+          if (input.skipBuild && input.target.name === "sandbox-wake") {
+            yield* Effect.try({
+              try: () => verifySandboxBuildStamp(),
+              catch: (error) =>
+                new SafeDeployError({
+                  message: error instanceof Error ? error.message : String(error),
+                }),
+            });
+          }
         }
         if (input.detectDrift) {
           const clean = yield* scanTargetDrift({ target: input.target, stage: input.stage });
@@ -1705,6 +1735,7 @@ const deploySingleStack = (input: {
         // A failed lookup says nothing about replacement state. Misclassifying an in-place
         // update as a replacement would exclude it from rollback capture.
         const trackedAbsentReplacedFqns = new Set<string>();
+        const trackedAbsentIdentities = new Set<string>();
         if (input.force) {
           const preExistingPending = yield* store.loadPending;
           const preExistingConfirmed = yield* store.load;
@@ -1773,6 +1804,7 @@ const deploySingleStack = (input: {
                   continue;
                 }
                 trackedAbsentReplacedFqns.add(node.resource.FQN);
+                trackedAbsentIdentities.add(`${accountId}:${scriptName}`);
               }
             }
             replacedWorkersByFqn.set(node.resource.FQN, extractReplacedWorkerFromNode(node));
@@ -1992,6 +2024,7 @@ const deploySingleStack = (input: {
             snapshot.context,
             existingFileRecovery,
             capturedAllocationsByWorker,
+            trackedAbsentIdentities,
           );
           if (!recoveryMatchesBaseline) {
             printError(
@@ -2048,6 +2081,7 @@ const deploySingleStack = (input: {
             snapshot.context,
             existingPending,
             capturedAllocationsByWorker,
+            trackedAbsentIdentities,
           );
           const pendingCheck = classifyPendingBeforeDeploy({
             pending: existingPending,

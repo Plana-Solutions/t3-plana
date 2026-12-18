@@ -12,6 +12,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -727,31 +728,43 @@ it.effect(
   "PlanaPolicy honors PLANA_SKIP_PROMPT_FETCH=1 on prod so Braintrust outages never block recovery",
   () =>
     Effect.gen(function* () {
-      const promptSpec = JSON.stringify({
-        claudeAgent: { system: { slug: "test-prompt", version: "v1" } },
-      });
+      const id = "3e7dc540-4149-4dbb-8c2c-b0e42d75f563";
+      const projectId = "e35b8363-e865-4c94-b9e3-e448aee07e83";
       const baseProdEnv = {
         ...policyEnvFor("prod"),
         BRAINTRUST_API_KEY: "test-bt-key",
-        BRAINTRUST_PROMPTS: promptSpec,
+        BRAINTRUST_TRACE_TOKEN: "test-writer",
+        BRAINTRUST_PROJECT_ID: projectId,
+        BRAINTRUST_PROMPTS: JSON.stringify({ claudeAgent: [{ id, version: "1" }] }),
       };
-      const prodLayer = Layer.mergeAll(offlineServices, Layer.succeed(Stage, "prod"));
+      const requests: string[] = [];
+      const compile = policyStack.pipe(
+        Effect.provide(Layer.mergeAll(offlineServices, Layer.succeed(Stage, "prod"))),
+        Effect.provideService(FetchHttpClient.Fetch, async (input) => {
+          requests.push(new Request(input).url);
+          return Response.json({
+            id,
+            _xact_id: "1",
+            project_id: projectId,
+            org_id: id,
+            log_id: "p",
+            slug: "default",
+            name: "Default",
+            prompt_data: { prompt: { type: "completion", content: "Test instructions" } },
+          });
+        }),
+      );
 
-      // With PLANA_SKIP_PROMPT_FETCH=1, ProcessEnv is ranked before BraintrustPromptSecrets so
-      // remote Braintrust fetches are skipped even on prod.
-      const compiled = yield* withIsolatedEnv(
+      const recovery = yield* withIsolatedEnv(
         { ...baseProdEnv, PLANA_SKIP_PROMPT_FETCH: "1" },
-        policyStack.pipe(Effect.provide(prodLayer)),
+        compile,
       );
-      assert.isDefined(compiled.resources.PlanaPolicyApi);
+      assert.isDefined(recovery.resources.PlanaPolicyApi);
+      assert.isEmpty(requests);
 
-      // Without PLANA_SKIP_PROMPT_FETCH, the exact same prod config attempts the Braintrust HTTP call.
-      const exitWithoutSkip = yield* Effect.exit(
-        withIsolatedEnv(baseProdEnv, policyStack.pipe(Effect.provide(prodLayer))),
-      );
-      assert.isTrue(
-        Exit.isFailure(exitWithoutSkip),
-        "without PLANA_SKIP_PROMPT_FETCH, prod must still resolve Braintrust prompts",
-      );
+      const normal = yield* withIsolatedEnv(baseProdEnv, compile);
+      assert.isDefined(normal.resources.PlanaPolicyApi);
+      assert.lengthOf(requests, 1);
+      assert.include(requests[0]!, id);
     }),
 );

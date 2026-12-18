@@ -703,7 +703,11 @@ const deploySingleStack = (input: {
           let healthy = yield* runSmokeChecks(checks, rollbackHint).pipe(
             Effect.provide(FetchHttpClient.layer),
           );
-          if (healthy && input.watchSeconds > 0) {
+          const publicService =
+            input.target.name === "policy" ||
+            input.target.name === "relay" ||
+            input.target.name === "executor";
+          if (healthy && input.watchSeconds > 0 && publicService) {
             healthy = yield* runPostDeployWatch({
               checks,
               durationSeconds: input.watchSeconds,

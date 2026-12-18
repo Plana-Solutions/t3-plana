@@ -153,6 +153,14 @@ Each Axiom New Values monitor tracks the company and month together, sending one
 - **Overrides**: set `PLANA_AI_GATEWAY_PROVIDERS` (e.g. `anthropic,azure-openai`, `anthropic`, or `none`) to override auto-detection.
 - **Org rollout**: new organizations start on `claudeAgent` (`STARTING_ORG_POLICY`). Allowing `codex` in an organization's company policy automatically locks Codex onto `gpt-6.3-astra` through Cloudflare AI Gateway with per-organization `cf-aig-metadata` attribution and redacted `PLANA_AI_GATEWAY_AUTHORIZATION`.
 
+## AWS Bedrock on Cloudflare AI Gateway
+
+Deploy `alchemy deploy aiBedrock.run.ts --stage <stage>` from `infra/plana` after `PlanaPolicy` exists for that stage. Keeping `PlanaAiBedrock` separate keeps `@alchemy.run/aws` and AWS credentials out of `PlanaPolicy` and `PlanaPolicyApi`. The stack references `PlanaAiGateway` across stacks via `.ref(...)`, provisions a Bedrock invocation-only IAM user (`BedrockUser`, path `/plana/`) and access key (`BedrockAccessKey`) in the configured AWS profile/region (`AWS_REGION`), and registers `{ accessKeyId, secretAccessKey, region }` as the `aws-bedrock` BYOK provider key on `PlanaAiGateway` (`.../aws-bedrock/bedrock-runtime/{region}`). Claude Code remains on the gateway's Anthropic route, not Bedrock.
+
+Stack settings: set required `AWS_BEDROCK_MODELS` (comma-separated foundation model IDs or geographic inference profiles such as `eu.anthropic.claude-sonnet-4-6`; bare inference-profile ARNs without an accompanying foundation-model ARN are rejected so IAM always grants both required resources). Optionally set both `AWS_BEDROCK_MONTHLY_BUDGET_USD` and `AWS_BEDROCK_BUDGET_ALERTS` (up to 10 emails and 1 SNS topic ARN) to provision an account-wide monthly `AWS.Budgets.Budget` (`AwsAccountBudget`, account-wide so AWS Marketplace charges for third-party Bedrock models like Claude are included; use a dedicated AWS account to avoid unrelated spend noise).
+
+Scope AWS deploy credentials to `sts:GetCallerIdentity` plus IAM user/inline-policy/tag/access-key actions (`iam:*User*`, `iam:*AccessKey*`) on `arn:aws:iam::<account>:user/plana/*` (plus `budgets:*` when `AWS_BEDROCK_MONTHLY_BUDGET_USD` is set). The runtime user intentionally omits `aws-marketplace:*`, so enable Anthropic or other third-party serverless models once with an admin identity on a fresh AWS account. Replace `BedrockAccessKey` to rotate, and run `alchemy destroy aiBedrock.run.ts --stage <stage>` before replacing or destroying `PlanaPolicy`.
+
 ## Depot CI logins
 
 The `PlanaCi` stack declares what Depot CI logs in with: its Infisical identity, the `INFISICAL_IDENTITY_ID` variable and the two task-cache secrets. An admin deploys it by hand with `alchemy deploy ci.run.ts --stage prod` from `infra/plana`; CI never does. Provide `DEPOT_TOKEN`, `DEPOT_ORG_ID` and Infisical EU access. The stack reads the tokens from `~/.config/t3-task-cache/ci-reader.json` and `ci-depot.json`.

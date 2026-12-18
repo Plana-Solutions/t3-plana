@@ -1374,7 +1374,7 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
     assert.equal((yield* store.load)?.deploymentId, "run-1");
     assert.equal((yield* store.loadPending)?.deploymentId, "run-1");
 
-    // Replacement intent persists independently and is cleared on clearAll.
+    // Replacement intent persists independently (including optional anchor) and is cleared on clearAll.
     yield* store.saveReplacementIntent({
       target: "policy",
       stackName: "PlanaPolicy",
@@ -1386,10 +1386,22 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
           fqn: "PlanaPolicy/pr-66/PlanaPolicyApi",
           previousScriptName: "plana-policy-api-pr-66",
           previousAccountId: "cf-1",
+          anchor: {
+            accountId: "cf-1",
+            scriptName: "plana-policy-api-pr-66-new",
+            previousDeploymentId: "dep-1",
+            previousVersionId: "ver-1",
+            previousAllocation: [{ versionId: "ver-1", percentage: 100 }],
+            previousSecretNames: ["SECRET_A"],
+            requireUnchanged: true,
+          },
         },
       ],
     });
-    assert.equal((yield* store.loadReplacementIntent)?.workers[0]?.logicalId, "PlanaPolicyApi");
+    const loadedIntent = yield* store.loadReplacementIntent;
+    assert.equal(loadedIntent?.workers[0]?.logicalId, "PlanaPolicyApi");
+    assert.equal(loadedIntent?.workers[0]?.anchor?.previousDeploymentId, "dep-1");
+    assert.isTrue(loadedIntent?.workers[0]?.anchor?.requireUnchanged);
 
     // restorePending restores an explicit prior pending receipt or clears pending cleanly.
     const priorApplying = { ...receipt, status: "applying" as const, deploymentId: "run-0" };
@@ -1699,6 +1711,63 @@ it.effect(
         workerName: "plana-policy-api-new",
       });
       assert.deepEqual(writtenReplacedRow?.old, replacedRow.old);
+
+      // readReplacementCandidate surfaces precreated attributes from `replacing` rows for
+      // pre-apply anchoring while readWorkerIdentity still treats `replacing` as incomplete.
+      const replacingStore = rollbackStore(
+        {
+          get: () =>
+            Effect.succeed({
+              kind: "resource",
+              resourceType: "Cloudflare.Worker",
+              status: "replacing",
+              attr: {
+                accountId: "cf-1",
+                workerName: "plana-policy-api-replacing",
+                secretNames: ["API_KEY"],
+              },
+            }),
+          getOutput: () => Effect.undefined,
+          setOutput: () => Effect.void,
+        } as unknown as StateService,
+        { name: "PlanaPolicy", stage: "prod" },
+      );
+      assert.deepEqual(
+        yield* replacingStore.readReplacementCandidate("PlanaPolicy/prod/PlanaPolicyApi"),
+        {
+          status: "replacing",
+          accountId: "cf-1",
+          scriptName: "plana-policy-api-replacing",
+          secretNames: ["API_KEY"],
+        },
+      );
+      assert.deepEqual(
+        yield* replacingStore.readWorkerIdentity("PlanaPolicy/prod/PlanaPolicyApi"),
+        { accountId: null, scriptName: null, versionId: null, deploymentId: null },
+      );
+
+      // Unchanged-version provenance still rejects deploymentId mismatch (e.g. an intervening 80/20 split).
+      const splitMismatch = verifyWorkerApplyProvenance({
+        previousDeploymentId: "dep-split",
+        previousVersionId: "ver-b",
+        previousAllocation: [
+          { versionId: "ver-b", percentage: 80 },
+          { versionId: "ver-x", percentage: 20 },
+        ],
+        persistedVersionId: "ver-b",
+        persistedDeploymentId: "dep-b",
+        deployments: [
+          {
+            id: "dep-split",
+            source: "api",
+            versions: [
+              { versionId: "ver-b", percentage: 80 },
+              { versionId: "ver-x", percentage: 20 },
+            ],
+          },
+        ],
+      });
+      assert.isFalse(splitMismatch.ok);
 
       // readWorkerIdentity reads the new Worker identity after physical replacement without failing on old name.
       const fakeState = {

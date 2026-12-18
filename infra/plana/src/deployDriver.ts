@@ -728,6 +728,18 @@ export const decodeApplyReceipt = Schema.decodeUnknownSync(
   Schema.fromJsonString(ApplyReceiptSchema),
 );
 
+const ReplacementAnchorSchema = Schema.Struct({
+  accountId: Schema.String,
+  scriptName: Schema.String,
+  previousDeploymentId: Schema.String,
+  previousVersionId: Schema.String,
+  previousAllocation: Schema.Array(VersionAllocationSchema),
+  previousSecretNames: Schema.Array(Schema.String),
+  requireUnchanged: Schema.optionalKey(Schema.Boolean),
+});
+
+export type ReplacementAnchor = typeof ReplacementAnchorSchema.Type;
+
 const ReplacementIntentWorkerSchema = Schema.Struct({
   logicalId: Schema.String,
   fqn: Schema.String,
@@ -735,6 +747,7 @@ const ReplacementIntentWorkerSchema = Schema.Struct({
   previousAccountId: Schema.optionalKey(Schema.String),
   previousVersionId: Schema.optionalKey(Schema.String),
   previousDeploymentId: Schema.optionalKey(Schema.String),
+  anchor: Schema.optionalKey(ReplacementAnchorSchema),
 });
 
 const ReplacementIntentSchema = Schema.Struct({
@@ -903,6 +916,30 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
         versionId: readAttrString(entry?.row.attr, "versionId") ?? null,
         deploymentId: readAttrString(entry?.row.attr, "deploymentId") ?? null,
       })),
+    readReplacementCandidate: Effect.fn("Rollback.readReplacementCandidate")(function* (
+      fqn: string,
+    ) {
+      const row = yield* state.get({ stack: stack.name, stage: stack.stage, fqn });
+      if (
+        !row ||
+        row.kind === "action" ||
+        row.resourceType !== "Cloudflare.Worker" ||
+        (row.status !== "created" &&
+          row.status !== "updated" &&
+          row.status !== "updating" &&
+          row.status !== "replaced" &&
+          row.status !== "replacing")
+      ) {
+        return undefined;
+      }
+      return {
+        status: row.status,
+        accountId: readAttrString(row.attr, "accountId") ?? null,
+        scriptName:
+          readAttrString(row.attr, "workerName") ?? readAttrString(row.attr, "scriptName") ?? null,
+        secretNames: readAttrStringArray(row.attr, "secretNames"),
+      };
+    }),
     readWorkerDeploymentState: (
       fqn: string,
       worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
@@ -1224,6 +1261,16 @@ export const verifyWorkerApplyProvenance = (input: {
       : [{ versionId: input.previousVersionId, percentage: 100 }];
 
   if (input.persistedVersionId === input.previousVersionId) {
+    if (
+      input.persistedDeploymentId !== null &&
+      input.persistedDeploymentId !== input.previousDeploymentId
+    ) {
+      return {
+        ok: false,
+        retryable: false,
+        reason: `Alchemy persisted deployment '${input.persistedDeploymentId}' for ${input.persistedVersionId}, which does not match live deployment '${input.previousDeploymentId}'.`,
+      };
+    }
     if (newDeployments.length > 0) {
       return {
         ok: false,

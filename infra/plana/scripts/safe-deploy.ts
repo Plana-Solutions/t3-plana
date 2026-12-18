@@ -61,6 +61,7 @@ import {
   type PlannedWorkerRef,
   type PlannedWorkerRollback,
   type ReplacedWorkerRef,
+  type ReplacementAnchor,
   type ReplacementIntent,
   type SmokeCheckSpec,
   type StackTargetName,
@@ -241,7 +242,7 @@ type WorkerDeploymentLookup =
       readonly deployment: ActiveWorkerDeployment;
       readonly deployments: ReadonlyArray<WorkerDeploymentEntry>;
     }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: false; readonly notFound: boolean; readonly error: string };
 
 const fetchWorkerDeployment = (
   context: unknown,
@@ -260,6 +261,11 @@ const fetchWorkerDeployment = (
     Effect.catch((error) =>
       Effect.succeed<WorkerDeploymentLookup>({
         ok: false,
+        notFound:
+          typeof error === "object" &&
+          error !== null &&
+          "_tag" in error &&
+          (error as { readonly _tag?: unknown })._tag === "WorkerNotFound",
         error: error instanceof Error ? error.message : String(error),
       }),
     ),
@@ -1185,6 +1191,70 @@ const pruneObsoleteReplacedReceipts = Effect.fn("SafeDeploy.pruneObsoleteReplace
   },
 );
 
+const verifyReplacementWithAnchor = Effect.fn("SafeDeploy.verifyReplacementWithAnchor")(
+  function* (input: {
+    readonly context: unknown;
+    readonly store: ReturnType<typeof rollbackStore>;
+    readonly fqn: string;
+    readonly identity: {
+      readonly accountId: string;
+      readonly scriptName: string;
+      readonly versionId: string;
+      readonly deploymentId: string;
+    };
+    readonly anchor: ReplacementAnchor;
+    readonly timeout: "8 seconds" | "24 seconds";
+  }) {
+    if (input.anchor.requireUnchanged === true) {
+      const expectedFull = [
+        { versionId: input.anchor.previousVersionId, percentage: 100 },
+      ] as const;
+      if (
+        input.identity.versionId !== input.anchor.previousVersionId ||
+        input.identity.deploymentId !== input.anchor.previousDeploymentId ||
+        !allocationsEqual(input.anchor.previousAllocation, expectedFull)
+      ) {
+        return {
+          ok: false as const,
+          reason: `cleanup-only replacement expected unchanged ${input.anchor.previousDeploymentId} (${input.anchor.previousVersionId}@100%), observed ${input.identity.deploymentId} (${input.identity.versionId})`,
+        };
+      }
+    }
+    const postState = yield* input.store.readWorkerDeploymentState(input.fqn, {
+      accountId: input.identity.accountId,
+      scriptName: input.identity.scriptName,
+    });
+    const newSecretSet = new Set(postState.secretNames);
+    const expectedSecretRemovals = input.anchor.previousSecretNames.filter(
+      (name) => !newSecretSet.has(name),
+    ).length;
+    const provenance = yield* waitForVerifiedWorkerProvenance(input.context, {
+      accountId: input.identity.accountId,
+      scriptName: input.identity.scriptName,
+      previousDeploymentId: input.anchor.previousDeploymentId,
+      previousVersionId: input.anchor.previousVersionId,
+      previousAllocation: input.anchor.previousAllocation,
+      persistedVersionId: input.identity.versionId,
+      persistedDeploymentId: input.identity.deploymentId,
+      expectedSecretRemovals,
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: input.timeout,
+        orElse: () =>
+          Effect.succeed({
+            ok: false as const,
+            retryable: false,
+            reason: "timed out verifying Worker replacement provenance",
+          }),
+      }),
+    );
+    if (!provenance.ok) {
+      return { ok: false as const, reason: provenance.reason };
+    }
+    return { ok: true as const };
+  },
+);
+
 // Reconciles a persisted Worker replacement intent left by an interrupted deploy (including when a
 // retry plans `noop`), pruning obsolete receipts once the new Worker identity is verified live.
 const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorReplacementIntent")(
@@ -1245,16 +1315,33 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
           reason: `Interrupted Worker replacement for '${replaced.logicalId}' left incomplete state; inspect Cloudflare and re-apply (or pass --force on a forward update) before continuing.`,
         };
       }
-      const verified = yield* verifyReplacedWorkerLive(
-        input.context,
-        {
-          accountId: identity.accountId,
-          scriptName: identity.scriptName,
-          versionId: identity.versionId,
-          deploymentId: identity.deploymentId,
-        },
-        3,
-      );
+      const verified =
+        replaced.anchor &&
+        identity.accountId === replaced.anchor.accountId &&
+        identity.scriptName === replaced.anchor.scriptName
+          ? yield* verifyReplacementWithAnchor({
+              context: input.context,
+              store: input.store,
+              fqn: replaced.fqn,
+              identity: {
+                accountId: identity.accountId,
+                scriptName: identity.scriptName,
+                versionId: identity.versionId,
+                deploymentId: identity.deploymentId,
+              },
+              anchor: replaced.anchor,
+              timeout: "8 seconds",
+            })
+          : yield* verifyReplacedWorkerLive(
+              input.context,
+              {
+                accountId: identity.accountId,
+                scriptName: identity.scriptName,
+                versionId: identity.versionId,
+                deploymentId: identity.deploymentId,
+              },
+              3,
+            );
       if (!verified.ok) {
         if (canResumeViaPlan) {
           resumedReplacements.push({
@@ -1269,7 +1356,7 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
         }
         return {
           ok: false as const,
-          reason: `Interrupted Worker replacement for '${replaced.logicalId}' (${identity.scriptName}) is not yet verified live (${verified.reason}); inspect Cloudflare and re-apply (or pass --force on a forward update) before continuing.`,
+          reason: `Interrupted Worker replacement for '${replaced.logicalId}' (${identity.scriptName}) failed verification (${verified.reason}); inspect Cloudflare and re-apply (or pass --force on a forward update) before continuing.`,
         };
       }
       completedIds.add(replaced.logicalId);
@@ -1452,9 +1539,10 @@ const deploySingleStack = (input: {
           process.exitCode = 1;
           return false;
         }
+        const replacementAnchors = new Map<string, ReplacementAnchor>();
         // Cleanup-only `replace` nodes (`state.status === "replaced"`, `!restart`) only run
-        // Alchemy GC to delete the old Worker; verify the replacement Worker is live before
-        // apply even if an earlier run already cleared `replacementIntent`.
+        // Alchemy GC to delete the old Worker; verify the replacement Worker is live at 100%
+        // before apply and lock that exact verified deployment as its provenance anchor.
         for (const node of cleanupOnlyReplaceNodes) {
           const identity = yield* store.readWorkerIdentity(node.resource.FQN);
           if (
@@ -1486,6 +1574,19 @@ const deploySingleStack = (input: {
             process.exitCode = 1;
             return false;
           }
+          const preState = yield* store.readWorkerDeploymentState(node.resource.FQN, {
+            accountId: identity.accountId,
+            scriptName: identity.scriptName,
+          });
+          replacementAnchors.set(node.resource.FQN, {
+            accountId: identity.accountId,
+            scriptName: identity.scriptName,
+            previousDeploymentId: identity.deploymentId,
+            previousVersionId: identity.versionId,
+            previousAllocation: [{ versionId: identity.versionId, percentage: 100 }],
+            previousSecretNames: [...preState.secretNames],
+            requireUnchanged: true,
+          });
         }
         // Preserve original saved replacement intent fields over cleanup-only plan retries for
         // the same FQN so `previous*` never gets overwritten with the new Worker's attributes.
@@ -1536,41 +1637,75 @@ const deploySingleStack = (input: {
           a.logicalId.localeCompare(b.logicalId),
         );
         // Capture an independent pre-apply deployment anchor for any replacement Worker whose
-        // target script already exists in Cloudflare so forced recovery and cleanup-only retries
-        // still detect concurrent out-of-band deployments via full provenance verification.
-        const replacementAnchors = new Map<
-          string,
-          {
-            readonly accountId: string;
-            readonly scriptName: string;
-            readonly previousDeploymentId: string;
-            readonly previousVersionId: string;
-            readonly previousAllocation: ActiveWorkerDeployment["allocation"];
-            readonly previousSecretNames: ReadonlyArray<string>;
-          }
-        >();
+        // planned target script already exists in Cloudflare (including interrupted `replacing`
+        // rows). Only confirmed script absence (`WorkerNotFound`) or empty history skips anchoring;
+        // transient API errors fail closed before apply.
+        const contextAccountId = yield* Effect.serviceOption(
+          CloudflareEnvironment.CloudflareEnvironment,
+        ).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.undefined,
+              onSome: (env) => Effect.map(env, (creds) => creds.accountId),
+            }),
+          ),
+          Effect.provideContext(snapshot.context as never),
+        );
+        const planNodeByFqn = new Map(
+          Object.values(snapshot.native.resources).map((node) => [node.resource.FQN, node]),
+        );
         for (const replaced of replacedWorkers) {
-          const identity = yield* store.readWorkerIdentity(replaced.fqn);
-          if (!identity.accountId || !identity.scriptName) continue;
+          if (replacementAnchors.has(replaced.fqn)) continue;
+          const node = planNodeByFqn.get(replaced.fqn);
+          const candidate = yield* store.readReplacementCandidate(replaced.fqn);
+          const candidateAppliesToTarget =
+            candidate !== undefined &&
+            (candidate.status === "replaced" ||
+              candidate.status === "replacing" ||
+              node?.action === "update");
+          const nodeProps = node && "props" in node ? node.props : undefined;
+          const plannedName =
+            readRecordString(nodeProps, "name") ??
+            readRecordString(nodeProps, "workerName") ??
+            readRecordString(nodeProps, "scriptName");
+          const targetScriptName =
+            plannedName ??
+            (candidateAppliesToTarget ? (candidate.scriptName ?? undefined) : undefined);
+          const targetAccountId =
+            readRecordString(nodeProps, "accountId") ??
+            (candidateAppliesToTarget ? (candidate.accountId ?? undefined) : undefined) ??
+            contextAccountId ??
+            replaced.previousAccountId;
+          if (!targetAccountId || !targetScriptName) continue;
           const lookup = yield* fetchWorkerDeployment(
             snapshot.context,
-            identity.accountId,
-            identity.scriptName,
+            targetAccountId,
+            targetScriptName,
             1,
           );
-          const latestId = lookup.ok ? lookup.deployments[0]?.id : undefined;
-          if (!lookup.ok || !lookup.deployment.primaryVersionId || !latestId) continue;
-          const preState = yield* store.readWorkerDeploymentState(replaced.fqn, {
-            accountId: identity.accountId,
-            scriptName: identity.scriptName,
-          });
+          if (!lookup.ok) {
+            if (lookup.notFound) continue;
+            printError(
+              `Unable to inspect pre-apply Cloudflare deployment history for replacement Worker '${replaced.logicalId}' (${targetScriptName}): ${lookup.error}. Refusing to apply without provenance anchor.`,
+            );
+            process.exitCode = 1;
+            return false;
+          }
+          const latestId = lookup.deployments[0]?.id;
+          if (!lookup.deployment.primaryVersionId || !latestId) continue;
+          const previousSecretNames =
+            candidateAppliesToTarget &&
+            candidate.accountId === targetAccountId &&
+            candidate.scriptName === targetScriptName
+              ? [...candidate.secretNames]
+              : [];
           replacementAnchors.set(replaced.fqn, {
-            accountId: identity.accountId,
-            scriptName: identity.scriptName,
+            accountId: targetAccountId,
+            scriptName: targetScriptName,
             previousDeploymentId: latestId,
             previousVersionId: lookup.deployment.primaryVersionId,
-            previousAllocation: lookup.deployment.allocation,
-            previousSecretNames: preState.secretNames,
+            previousAllocation: [...lookup.deployment.allocation],
+            previousSecretNames,
           });
         }
         const plannedWorkers = yield* captureWorkerVersions(
@@ -1727,6 +1862,9 @@ const deploySingleStack = (input: {
               ...(worker.previousDeploymentId !== undefined
                 ? { previousDeploymentId: worker.previousDeploymentId }
                 : {}),
+              ...(replacementAnchors.has(worker.fqn)
+                ? { anchor: replacementAnchors.get(worker.fqn)! }
+                : {}),
             })),
           };
           yield* store.saveReplacementIntent(replacementIntent);
@@ -1872,37 +2010,22 @@ const deploySingleStack = (input: {
             identity.accountId === anchor.accountId &&
             identity.scriptName === anchor.scriptName
           ) {
-            const postState = yield* store.readWorkerDeploymentState(replaced.fqn, {
-              accountId: identity.accountId,
-              scriptName: identity.scriptName,
+            const anchored = yield* verifyReplacementWithAnchor({
+              context: snapshot.context,
+              store,
+              fqn: replaced.fqn,
+              identity: {
+                accountId: identity.accountId,
+                scriptName: identity.scriptName,
+                versionId: identity.versionId,
+                deploymentId: identity.deploymentId,
+              },
+              anchor,
+              timeout: "24 seconds",
             });
-            const newSecretSet = new Set(postState.secretNames);
-            const expectedSecretRemovals = anchor.previousSecretNames.filter(
-              (name) => !newSecretSet.has(name),
-            ).length;
-            const provenance = yield* waitForVerifiedWorkerProvenance(snapshot.context, {
-              accountId: identity.accountId,
-              scriptName: identity.scriptName,
-              previousDeploymentId: anchor.previousDeploymentId,
-              previousVersionId: anchor.previousVersionId,
-              previousAllocation: anchor.previousAllocation,
-              persistedVersionId: identity.versionId,
-              persistedDeploymentId: identity.deploymentId,
-              expectedSecretRemovals,
-            }).pipe(
-              Effect.timeoutOrElse({
-                duration: "24 seconds",
-                orElse: () =>
-                  Effect.succeed({
-                    ok: false as const,
-                    retryable: false,
-                    reason: "timed out verifying Worker replacement provenance",
-                  }),
-              }),
-            );
-            if (!provenance.ok) {
+            if (!anchored.ok) {
               printError(
-                `Worker replacement verification failed for '${replaced.logicalId}' (${identity.scriptName}): ${provenance.reason}.`,
+                `Worker replacement verification failed for '${replaced.logicalId}' (${identity.scriptName}): ${anchored.reason}.`,
               );
               unconfirmedWorkers = true;
             }

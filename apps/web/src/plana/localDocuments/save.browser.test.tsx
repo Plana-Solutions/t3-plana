@@ -22,7 +22,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock("~/state/entities", async (original) => ({
   ...(await original<typeof import("~/state/entities")>()),
   readThreadShell: () => ({
-    issues: [{ tracker: "executor", host: "executor", scope: "app/general", key: "7" }],
+    issues: [
+      {
+        tracker: "executor",
+        host: "executor",
+        scope: mocks.native ? "second/general" : "app/general",
+        key: "7",
+      },
+    ],
   }),
 }));
 vi.mock("~/auth/planaAuthClient", async (original) => ({
@@ -34,6 +41,10 @@ vi.mock("../projectSidebarState", async (original) => {
   const { Atom } = await import("effect/reactivity");
   const id = "arbetsdokument-local";
   const apps = [
+    {
+      id: "second",
+      pages: [{ pageTool: "second.show_case" }, { pageTool: "second.show_property" }],
+    },
     {
       id,
       projectTool: id + ".artifacts.library",
@@ -110,7 +121,7 @@ it.each([false, true])(
         expect.objectContaining({
           name: "Entréstudie",
           text: source.text,
-          project: { app: "app", desk: "general", key: "7" },
+          project: { app: "second", desk: "general", key: "7" },
           visualizations: [],
         }),
       );

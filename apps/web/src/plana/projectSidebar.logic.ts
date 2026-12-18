@@ -193,9 +193,10 @@ export const isExecutorAppLink = (
   link.host === EXECUTOR_HOST &&
   link.scope.startsWith(appId === null ? "" : `${appId}/`);
 
-export function linkedCase(thread: EnvironmentThreadShell, appId: string | null) {
-  const links = thread.issues?.filter((link) => isExecutorAppLink(link, appId));
-  return links?.length === 1 ? links[0] : undefined;
+export function linkedCase(links: EnvironmentThreadShell["issues"], appId: string | null) {
+  if (!links || links.length <= 1) return links?.[0];
+  const preferred = links.filter((link) => isExecutorAppLink(link, appId));
+  return preferred.length === 1 ? preferred[0] : undefined;
 }
 
 const isListedChat = (shell: EnvironmentThreadShell) =>

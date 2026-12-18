@@ -1,13 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off - Exercises real SQLite CAS semantics in tests.
 import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
   DeployLeaseError,
   makeAtomicLeaseStore,
   mutationLockKey,
+  withAcquiredLease,
   type LeaseSqlExecutor,
 } from "./deployLease.ts";
 
@@ -151,6 +154,55 @@ it.effect(
       assert.isTrue(yield* store.release(lockKey, "owner-c"));
       assert.isUndefined(yield* store.read(lockKey));
 
+      db.close();
+    }),
+);
+
+it.effect(
+  "withAcquiredLease releases the owner's row when interrupted after D1 commit but before response returns",
+  () =>
+    Effect.gen(function* () {
+      const db = new NodeSqlite.DatabaseSync(":memory:");
+      const baseStore = makeAtomicLeaseStore(makeSqliteExecutor(db));
+      yield* baseStore.init();
+
+      const lockKey = mutationLockKey("PlanaPolicy", "prod");
+      const committed = yield* Deferred.make<void>();
+      const holdResponse = yield* Deferred.make<void>();
+
+      const delayedAcquireStore = {
+        acquire: (input: Parameters<typeof baseStore.acquire>[0]) =>
+          Effect.gen(function* () {
+            const result = yield* baseStore.acquire(input);
+            yield* Deferred.succeed(committed, undefined);
+            yield* Deferred.await(holdResponse);
+            return result;
+          }),
+        release: baseStore.release,
+      };
+
+      const fiber = yield* Effect.forkChild(
+        withAcquiredLease(
+          delayedAcquireStore,
+          {
+            lockKey,
+            ownerId: "owner-interrupted",
+            commitSha: "aaa111",
+            breakLease: false,
+            ttlMs: 60_000,
+          },
+          () => Effect.void,
+          () => Effect.void,
+        ),
+      );
+
+      // Wait until SQLite has committed the row, then interrupt before the response arrives.
+      yield* Deferred.await(committed);
+      assert.equal((yield* baseStore.read(lockKey))?.ownerId, "owner-interrupted");
+      yield* Fiber.interrupt(fiber);
+
+      // Uninterruptible owner-conditional cleanup must have deleted the orphaned row.
+      assert.isUndefined(yield* baseStore.read(lockKey));
       db.close();
     }),
 );

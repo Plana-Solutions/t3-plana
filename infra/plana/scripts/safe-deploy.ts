@@ -66,6 +66,7 @@ import {
   MUTATION_LEASE_RENEW_INTERVAL_MS,
   mutationLockKey,
   openCloudflareLeaseStore,
+  withAcquiredLease,
 } from "../src/deployLease.ts";
 import { classifyPlan, formatPlanViolations } from "../src/planPolicy.ts";
 import { sweepPreviewSandboxes } from "../src/previewSandboxSweep.ts";
@@ -661,162 +662,164 @@ const withMutationLease = Effect.fn("SafeDeploy.withMutationLease")(function* <A
   });
   const lockKey = mutationLockKey(input.stackName, input.stage);
   const ownerId = NodeCrypto.randomUUID();
-  const acquireStartMs = monotonicNowMs();
-  const acquisition = yield* store.acquire({
-    lockKey,
-    ownerId,
-    commitSha: input.commitSha,
-    breakLease: input.breakLease,
-  });
-  if (!acquisition.acquired) {
-    const holderDesc = acquisition.holder
-      ? `owner ${acquisition.holder.ownerId}, commit ${acquisition.holder.commitSha.slice(0, 10)}, expires ${acquisition.holder.expiresAt}`
-      : "another active run";
-    return yield* new SafeDeployError({
-      message: `Another deploy or rollback holds the mutation lease '${lockKey}' (${holderDesc}). Wait for it to finish or pass --break-lease only after confirming no other run is active.`,
-    });
-  }
 
-  const computeSafeDeadlineMs = (
-    reqStartMs: number,
-    leaseRecord: { readonly expiresAtMs: number; readonly serverNowMs: number },
-  ) => {
-    const serverRemainingMs = Math.max(0, leaseRecord.expiresAtMs - leaseRecord.serverNowMs);
-    return reqStartMs + Math.max(0, serverRemainingMs - LEASE_EXPIRY_SAFETY_MARGIN_MS);
-  };
-
-  const lostReasonRef = yield* Ref.make<string | null>(null);
-  const lossDeferred = yield* Deferred.make<string>();
-  const safeDeadlineRef = yield* Ref.make(computeSafeDeadlineMs(acquireStartMs, acquisition.lease));
-  const signalLoss = Effect.fnUntraced(function* (reason: string) {
-    yield* Ref.set(lostReasonRef, reason);
-    yield* Deferred.succeed(lossDeferred, reason);
-  });
-
-  // Independent monotonic deadline watchdog fires even while a renewal HTTP call is hung.
-  const deadlineWatch = yield* Effect.forkScoped(
-    Effect.gen(function* () {
-      while (true) {
-        const deadlineMs = yield* Ref.get(safeDeadlineRef);
-        const remainingMs = deadlineMs - monotonicNowMs();
-        if (remainingMs <= 0) {
-          yield* signalLoss(
-            `Mutation lease '${lockKey}' reached its monotonic safety deadline without a confirmed renewal.`,
-          );
-          return;
-        }
-        yield* Effect.sleep(Math.min(remainingMs, 15_000));
-      }
-    }),
-  );
-
-  const heartbeat = yield* Effect.forkScoped(
-    Effect.gen(function* () {
-      let nextDelayMs = MUTATION_LEASE_RENEW_INTERVAL_MS;
-      while (true) {
-        const remainingSafeMs = (yield* Ref.get(safeDeadlineRef)) - monotonicNowMs();
-        if (remainingSafeMs <= 0) return;
-        yield* Effect.sleep(Math.max(1_000, Math.min(nextDelayMs, remainingSafeMs)));
-        const reqStartMs = monotonicNowMs();
-        const outcome = yield* store.renew(lockKey, ownerId).pipe(
-          Effect.map((result) => ({ ok: true as const, result })),
-          Effect.catch((error) =>
-            Effect.succeed({
-              ok: false as const,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          ),
-        );
-        if (outcome.ok) {
-          if (outcome.result.held) {
-            yield* Ref.set(
-              safeDeadlineRef,
-              computeSafeDeadlineMs(reqStartMs, outcome.result.lease),
-            );
-            nextDelayMs = MUTATION_LEASE_RENEW_INTERVAL_MS;
-            continue;
-          }
-          yield* signalLoss(formatLostLease(lockKey, outcome.result));
-          return;
-        }
-        const remainingAfterErrMs = (yield* Ref.get(safeDeadlineRef)) - monotonicNowMs();
-        if (remainingAfterErrMs <= 0) {
-          yield* signalLoss(
-            `Unable to renew mutation lease '${lockKey}' before safety deadline (${outcome.error}).`,
-          );
-          return;
-        }
+  return yield* withAcquiredLease(
+    store,
+    {
+      lockKey,
+      ownerId,
+      commitSha: input.commitSha,
+      breakLease: input.breakLease,
+    },
+    (error) =>
+      Effect.sync(() => {
         printError(
-          `Warning: transient mutation lease renewal error for '${lockKey}' (retrying in ${Math.min(30, Math.ceil(remainingAfterErrMs / 1000))}s): ${outcome.error}`,
+          `Warning: could not release mutation lease '${lockKey}': ${error instanceof Error ? error.message : String(error)}`,
         );
-        nextDelayMs = Math.min(LEASE_RENEW_RETRY_DELAY_MS, remainingAfterErrMs);
+      }),
+    Effect.fnUntraced(function* (acquisition) {
+      if (!acquisition.acquired) {
+        const holderDesc = acquisition.holder
+          ? `owner ${acquisition.holder.ownerId}, commit ${acquisition.holder.commitSha.slice(0, 10)}, expires ${acquisition.holder.expiresAt}`
+          : "another active run";
+        return yield* new SafeDeployError({
+          message: `Another deploy or rollback holds the mutation lease '${lockKey}' (${holderDesc}). Wait for it to finish or pass --break-lease only after confirming no other run is active.`,
+        });
       }
-    }),
-  );
 
-  const lease: ActiveMutationLease = {
-    lockKey,
-    ownerId,
-    checkHeld: Effect.fn("SafeDeploy.checkLeaseHeld")(function* () {
-      const priorLoss = yield* Ref.get(lostReasonRef);
-      if (priorLoss !== null) {
-        return { held: false, detail: priorLoss };
-      }
-      if (monotonicNowMs() >= (yield* Ref.get(safeDeadlineRef))) {
-        const detail = `Mutation lease '${lockKey}' reached its monotonic safety deadline without a confirmed renewal.`;
-        yield* signalLoss(detail);
-        return { held: false, detail };
-      }
-      const check = yield* store.checkHeld(lockKey, ownerId).pipe(
-        Effect.map((result) =>
-          result.held
-            ? { held: true, detail: "" }
-            : { held: false, detail: formatLostLease(lockKey, result) },
-        ),
-        Effect.catch((error) =>
-          Effect.succeed({
-            held: false,
-            detail: `Unable to verify mutation lease '${lockKey}': ${error instanceof Error ? error.message : String(error)}`,
-          }),
+      const computeSafeDeadlineMs = (
+        reqStartMs: number,
+        leaseRecord: { readonly expiresAtMs: number; readonly serverNowMs: number },
+      ) => {
+        const serverRemainingMs = Math.max(0, leaseRecord.expiresAtMs - leaseRecord.serverNowMs);
+        return reqStartMs + Math.max(0, serverRemainingMs - LEASE_EXPIRY_SAFETY_MARGIN_MS);
+      };
+
+      const lostReasonRef = yield* Ref.make<string | null>(null);
+      const lossDeferred = yield* Deferred.make<string>();
+      const safeDeadlineRef = yield* Ref.make(
+        computeSafeDeadlineMs(acquisition.acquireStartMs, acquisition.lease),
+      );
+      const signalLoss = Effect.fnUntraced(function* (reason: string) {
+        yield* Ref.set(lostReasonRef, reason);
+        yield* Deferred.succeed(lossDeferred, reason);
+      });
+
+      // Independent monotonic deadline watchdog fires even while a renewal HTTP call is hung.
+      const deadlineWatch = yield* Effect.forkScoped(
+        Effect.gen(function* () {
+          while (true) {
+            const deadlineMs = yield* Ref.get(safeDeadlineRef);
+            const remainingMs = deadlineMs - monotonicNowMs();
+            if (remainingMs <= 0) {
+              yield* signalLoss(
+                `Mutation lease '${lockKey}' reached its monotonic safety deadline without a confirmed renewal.`,
+              );
+              return;
+            }
+            yield* Effect.sleep(Math.min(remainingMs, 15_000));
+          }
+        }),
+      );
+
+      const heartbeat = yield* Effect.forkScoped(
+        Effect.gen(function* () {
+          let nextDelayMs = MUTATION_LEASE_RENEW_INTERVAL_MS;
+          while (true) {
+            const remainingSafeMs = (yield* Ref.get(safeDeadlineRef)) - monotonicNowMs();
+            if (remainingSafeMs <= 0) return;
+            yield* Effect.sleep(Math.max(1_000, Math.min(nextDelayMs, remainingSafeMs)));
+            const reqStartMs = monotonicNowMs();
+            const outcome = yield* store.renew(lockKey, ownerId).pipe(
+              Effect.map((result) => ({ ok: true as const, result })),
+              Effect.catch((error) =>
+                Effect.succeed({
+                  ok: false as const,
+                  error: error instanceof Error ? error.message : String(error),
+                }),
+              ),
+            );
+            if (outcome.ok) {
+              if (outcome.result.held) {
+                yield* Ref.set(
+                  safeDeadlineRef,
+                  computeSafeDeadlineMs(reqStartMs, outcome.result.lease),
+                );
+                nextDelayMs = MUTATION_LEASE_RENEW_INTERVAL_MS;
+                continue;
+              }
+              yield* signalLoss(formatLostLease(lockKey, outcome.result));
+              return;
+            }
+            const remainingAfterErrMs = (yield* Ref.get(safeDeadlineRef)) - monotonicNowMs();
+            if (remainingAfterErrMs <= 0) {
+              yield* signalLoss(
+                `Unable to renew mutation lease '${lockKey}' before safety deadline (${outcome.error}).`,
+              );
+              return;
+            }
+            printError(
+              `Warning: transient mutation lease renewal error for '${lockKey}' (retrying in ${Math.min(30, Math.ceil(remainingAfterErrMs / 1000))}s): ${outcome.error}`,
+            );
+            nextDelayMs = Math.min(LEASE_RENEW_RETRY_DELAY_MS, remainingAfterErrMs);
+          }
+        }),
+      );
+
+      const lease: ActiveMutationLease = {
+        lockKey,
+        ownerId,
+        checkHeld: Effect.fn("SafeDeploy.checkLeaseHeld")(function* () {
+          const priorLoss = yield* Ref.get(lostReasonRef);
+          if (priorLoss !== null) {
+            return { held: false, detail: priorLoss };
+          }
+          if (monotonicNowMs() >= (yield* Ref.get(safeDeadlineRef))) {
+            const detail = `Mutation lease '${lockKey}' reached its monotonic safety deadline without a confirmed renewal.`;
+            yield* signalLoss(detail);
+            return { held: false, detail };
+          }
+          const check = yield* store.checkHeld(lockKey, ownerId).pipe(
+            Effect.map((result) =>
+              result.held
+                ? { held: true, detail: "" }
+                : { held: false, detail: formatLostLease(lockKey, result) },
+            ),
+            Effect.catch((error) =>
+              Effect.succeed({
+                held: false,
+                detail: `Unable to verify mutation lease '${lockKey}': ${error instanceof Error ? error.message : String(error)}`,
+              }),
+            ),
+          );
+          if (!check.held) {
+            yield* signalLoss(check.detail);
+          }
+          return check;
+        }),
+      };
+
+      const watchLoss = Deferred.await(lossDeferred).pipe(
+        Effect.flatMap(
+          (detail) => new SafeDeployError({ message: `${detail} Aborted in-flight mutation.` }),
         ),
       );
-      if (!check.held) {
-        yield* signalLoss(check.detail);
-      }
-      return check;
+
+      // Fork work + loss watcher explicitly and await workFiber's interruption BEFORE the outer
+      // withAcquiredLease finalizer releases the D1 lease so no concurrent operator acquires early.
+      const workFiber = yield* Effect.forkChild(body(lease));
+      const lossFiber = yield* Effect.forkChild(watchLoss);
+
+      const stopFibers = Fiber.interrupt(workFiber).pipe(
+        Effect.andThen(Fiber.interrupt(lossFiber)),
+        Effect.andThen(Fiber.interrupt(heartbeat)),
+        Effect.andThen(Fiber.interrupt(deadlineWatch)),
+      );
+
+      return yield* Effect.raceFirst(Fiber.join(workFiber), Fiber.join(lossFiber)).pipe(
+        Effect.ensuring(stopFibers),
+      );
     }),
-  };
-
-  const watchLoss = Deferred.await(lossDeferred).pipe(
-    Effect.flatMap(
-      (detail) => new SafeDeployError({ message: `${detail} Aborted in-flight mutation.` }),
-    ),
-  );
-
-  // Fork work + loss watcher explicitly and await workFiber's interruption BEFORE releasing the
-  // D1 lease so no concurrent operator can acquire the lease while shutdown is still running.
-  const workFiber = yield* Effect.forkChild(body(lease));
-  const lossFiber = yield* Effect.forkChild(watchLoss);
-
-  const releaseAll = Fiber.interrupt(workFiber).pipe(
-    Effect.andThen(Fiber.interrupt(lossFiber)),
-    Effect.andThen(Fiber.interrupt(heartbeat)),
-    Effect.andThen(Fiber.interrupt(deadlineWatch)),
-    Effect.andThen(
-      store.release(lockKey, ownerId).pipe(
-        Effect.catch((error) =>
-          Effect.sync(() => {
-            printError(
-              `Warning: could not release mutation lease '${lockKey}': ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }),
-        ),
-      ),
-    ),
-  );
-
-  return yield* Effect.raceFirst(Fiber.join(workFiber), Fiber.join(lossFiber)).pipe(
-    Effect.ensuring(releaseAll),
   );
 });
 
@@ -1121,6 +1124,40 @@ const deploySingleStack = (input: {
             return false;
           }
           if (pendingCheck.action === "finalize-rollback") {
+            const rollbackChecks = buildSmokeChecks({
+              target: input.target.name,
+              stage: input.stage,
+              outputs: yield* store.outputs,
+              urlOverride: input.urlOverride,
+            });
+            if (
+              (input.target.name === "policy" || input.target.name === "relay") &&
+              rollbackChecks.length === 0
+            ) {
+              printError(
+                `Cannot verify interrupted rollback for ${input.target.name}/${input.stage} without a deployed service URL. Run \`deploy:rollback ${input.target.name} --stage ${input.stage}\` first.`,
+              );
+              process.exitCode = 1;
+              return false;
+            }
+            const restored = yield* verifyRollback(rollbackChecks);
+            if (!restored) {
+              printError(
+                `Interrupted rollback for ${input.target.name}/${input.stage} failed health verification — preserving rolling-back marker and aborting deploy.`,
+              );
+              process.exitCode = 1;
+              return false;
+            }
+            if (lease) {
+              const leaseCheck = yield* lease.checkHeld();
+              if (!leaseCheck.held) {
+                printError(
+                  `${leaseCheck.detail} Preserving rolling-back marker and aborting deploy.`,
+                );
+                process.exitCode = 1;
+                return false;
+              }
+            }
             const finalizedRollback: ApplyReceipt = {
               ...pendingCheck.receipt,
               status: "rolled-back",
@@ -1156,6 +1193,7 @@ const deploySingleStack = (input: {
                 ? { previousAllocation: [...worker.previousAllocation] }
                 : {}),
               deployedVersionId: null,
+              deployedDeploymentId: null,
             })),
           };
           yield* store.savePending(applyingReceipt);
@@ -1222,6 +1260,7 @@ const deploySingleStack = (input: {
                 ? { previousAllocation: [...worker.previousAllocation] }
                 : {}),
               deployedVersionId: null,
+              deployedDeploymentId: null,
             });
             continue;
           }
@@ -1235,6 +1274,7 @@ const deploySingleStack = (input: {
               ? { previousAllocation: [...worker.previousAllocation] }
               : {}),
             deployedVersionId: provenance.versionId,
+            deployedDeploymentId: provenance.deploymentId,
           });
         }
 
@@ -1467,16 +1507,39 @@ const destroyPreviewStack = (input: {
               }).pipe(Effect.provide(FetchHttpClient.layer));
             }
           }
-          if (!Alchemist.hasChanges(snapshot)) return;
+          if (Alchemist.hasChanges(snapshot)) {
+            if (lease) {
+              const leaseCheck = yield* lease.checkHeld();
+              if (!leaseCheck.held) {
+                return yield* new SafeDeployError({
+                  message: `${leaseCheck.detail} Aborting preview teardown apply.`,
+                });
+              }
+            }
+            yield* Alchemist.apply(snapshot);
+          }
+          // Delete both shared receipt stages (and any local preview artifacts) under the preview
+          // lease so recreating the same pr-<n> stage never hits stale rollback/pending markers.
           if (lease) {
             const leaseCheck = yield* lease.checkHeld();
             if (!leaseCheck.held) {
               return yield* new SafeDeployError({
-                message: `${leaseCheck.detail} Aborting preview teardown apply.`,
+                message: `${leaseCheck.detail} Refusing to clear preview receipts after losing lease.`,
               });
             }
           }
-          yield* Alchemist.apply(snapshot);
+          const receipts = yield* receiptsFor(snapshot.context, snapshot.stack);
+          yield* receipts.clearAll();
+          const localReceiptFile = receiptPathFor(input.target.name, input.stage);
+          if (NodeFS.existsSync(localReceiptFile)) {
+            NodeFS.rmSync(localReceiptFile, { force: true });
+          }
+          if (input.target.name === "relay") {
+            const previewEnvFile = NodePath.join(REPO_ROOT, `.env.preview-${input.stage}`);
+            if (NodeFS.existsSync(previewEnvFile)) {
+              NodeFS.rmSync(previewEnvFile, { force: true });
+            }
+          }
         });
 
         if (input.dryRun) {
@@ -1750,7 +1813,7 @@ const run = Effect.gen(function* () {
   const args: ParsedDriverArgs = parseDriverArgs(rawArgs, REPO_ROOT);
   // One stage per CLI process. Alchemy ranks the shell above each stack's shared dev secrets.
   if (isEphemeralPreviewStage(args.stage)) {
-    assignEnv(previewEnvironment(args.stage));
+    assignEnv(previewEnvironment(args.stage, REPO_ROOT));
     if (args.mode === "deploy" || args.mode === "preview") {
       const requirePolicySigningKey =
         args.mode === "preview" || args.target?.name === "policy" || args.target?.name === "relay";

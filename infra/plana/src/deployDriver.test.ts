@@ -76,9 +76,21 @@ it("enforces pr-<n> ephemeral preview stage naming aligned with upstream relay s
     PLANA_RELAY_URL: "https://relay-pr-66.planasolutions.ai",
     T3CODE_RELAY_URL: "https://relay-pr-66.planasolutions.ai",
     T3CODE_PREVIEW_RELAY_URL: "https://relay-pr-66.planasolutions.ai",
+    T3CODE_RELAY_CLIENT_CONFIG_ENV: ".env.preview-pr-66",
     PLANA_POLICY_URL: "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev",
     PLANA_BACKUP_CREDENTIALS_URL:
       "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev/v1/sandbox-backup-credentials",
+    PLANA_ACCOUNT_WEBHOOK_SECRET: "",
+    APNS_ENABLED: "false",
+    FCM_SERVICE_ACCOUNT: "",
+    CLERK_SECRET_KEY: "",
+    CLERK_PUBLISHABLE_KEY: "",
+    T3CHAT_LINK_SECRET: "",
+    PLANA_POSTHOG_PROJECT_TOKEN: "",
+    PLANA_POSTHOG_SURVEY_ID: "",
+    AXIOM_RELAY_WORKER_INGEST_TOKEN: "",
+    RELAY_ALERT_NOTIFIER_ID: "",
+    RELAY_WARNING_NOTIFIER_ID: "",
   });
 });
 
@@ -1102,3 +1114,146 @@ it("evaluates post-deploy watch cycles tolerating one isolated transport blip wh
   assert.isFalse(zeroOkFail.ok);
   assert.equal(zeroOkFail.reason, "no-healthy-observation");
 });
+
+it("previewEnvironment masks inherited dev Relay credentials and isolates client config env path", () => {
+  const env = previewEnvironment("pr-66", "/workspace/t3-plana");
+  assert.equal(env.T3CODE_RELAY_CLIENT_CONFIG_ENV, "/workspace/t3-plana/.env.preview-pr-66");
+  assert.equal(env.PLANA_ACCOUNT_WEBHOOK_SECRET, "");
+  assert.equal(env.APNS_ENABLED, "false");
+  assert.equal(env.FCM_SERVICE_ACCOUNT, "");
+  assert.equal(env.CLERK_SECRET_KEY, "");
+  assert.equal(env.CLERK_PUBLISHABLE_KEY, "");
+  assert.equal(env.T3CHAT_LINK_SECRET, "");
+  assert.equal(env.PLANA_POSTHOG_PROJECT_TOKEN, "");
+  assert.equal(env.PLANA_POSTHOG_SURVEY_ID, "");
+  assert.equal(env.AXIOM_RELAY_WORKER_INGEST_TOKEN, "");
+  assert.equal(env.RELAY_ALERT_NOTIFIER_ID, "");
+  assert.equal(env.RELAY_WARNING_NOTIFIER_ID, "");
+});
+
+it("planWorkerRollbacks rejects a newer deployment serving the same versionId unless forced", () => {
+  const receipt = {
+    target: "policy",
+    stackName: "PlanaPolicy",
+    stage: "prod",
+    commitSha: "bbb222",
+    appliedAt: "2026-12-18T19:00:00.000Z",
+    deploymentId: "run-2",
+    status: "applied" as const,
+    workers: [
+      {
+        logicalId: "PlanaPolicyApi",
+        scriptName: "plana-policy-api",
+        accountId: "cf-1",
+        action: "update",
+        previousVersionId: "ver-a",
+        deployedVersionId: "ver-b",
+        deployedDeploymentId: "dep-2",
+      },
+    ],
+  };
+
+  const liveDeployments = new Map([
+    [
+      "PlanaPolicyApi",
+      {
+        primaryVersionId: "ver-b",
+        isSplit: false,
+        allocation: [{ versionId: "ver-b", percentage: 100 }],
+      },
+    ],
+  ]);
+
+  // Same versionId (ver-b) served by a newer deployment (dep-4) must refuse automatic and non-forced rollback.
+  const newerDeployment = planWorkerRollbacks({
+    receipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "prod",
+    liveDeploymentsByLogicalId: liveDeployments,
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-4"]]),
+    automatic: true,
+    force: false,
+  });
+  assert.isFalse(newerDeployment.ok);
+  if (!newerDeployment.ok) {
+    assert.include(newerDeployment.reason, "does not match receipt deployment");
+  }
+
+  // Exact matching deployment ID (dep-2) proceeds cleanly.
+  const matchingDeployment = planWorkerRollbacks({
+    receipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "prod",
+    liveDeploymentsByLogicalId: liveDeployments,
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-2"]]),
+    automatic: true,
+    force: false,
+  });
+  assert.isTrue(matchingDeployment.ok);
+
+  // Explicit --force overrides deployment ID mismatch on manual rollback.
+  const forced = planWorkerRollbacks({
+    receipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "prod",
+    liveDeploymentsByLogicalId: liveDeployments,
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-4"]]),
+    automatic: false,
+    force: true,
+  });
+  assert.isTrue(forced.ok);
+});
+
+it.effect("rollbackStore.clearAll deletes both confirmed and pending preview receipt stages", () =>
+  Effect.gen(function* () {
+    const deleted: Array<{ readonly stack: string; readonly stage?: string }> = [];
+    const outputs = new Map<string, unknown>();
+    const fakeState = {
+      getOutput: ({ stack, stage }: { stack: string; stage: string }) =>
+        Effect.sync(() => outputs.get(`${stack}:${stage}`)),
+      setOutput: ({ stack, stage, value }: { stack: string; stage: string; value: unknown }) =>
+        Effect.sync(() => {
+          outputs.set(`${stack}:${stage}`, value);
+        }),
+      deleteStack: (request: { stack: string; stage?: string }) =>
+        Effect.sync(() => {
+          deleted.push(request);
+          outputs.delete(`${request.stack}:${request.stage}`);
+        }),
+    } as unknown as StateService;
+
+    const store = rollbackStore(fakeState, { name: "PlanaPolicy", stage: "pr-66" });
+    const receipt = {
+      target: "policy",
+      stackName: "PlanaPolicy",
+      stage: "pr-66",
+      commitSha: "aaa111",
+      appliedAt: "2026-12-18T19:00:00.000Z",
+      deploymentId: "run-1",
+      workers: [
+        {
+          logicalId: "PlanaPolicyApi",
+          scriptName: "plana-policy-api-pr-66",
+          accountId: "cf-1",
+          previousVersionId: "ver-a",
+          deployedVersionId: "ver-b",
+        },
+      ],
+    };
+    yield* store.save(receipt);
+    yield* store.saveRollingBack(receipt);
+    assert.isDefined(yield* store.load);
+    assert.isDefined(yield* store.loadPending);
+
+    yield* store.clearAll();
+    assert.isUndefined(yield* store.load);
+    assert.isUndefined(yield* store.loadPending);
+    assert.deepEqual(deleted, [
+      { stack: "PlanaPolicyWorkerRollbackPending", stage: "pr-66" },
+      { stack: "PlanaPolicyWorkerRollback", stage: "pr-66" },
+    ]);
+  }),
+);

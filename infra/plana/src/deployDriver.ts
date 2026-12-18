@@ -122,12 +122,18 @@ export const PREVIEW_DESTROY_ORDER: ReadonlyArray<StackTargetName> = [
   "sandbox-wake",
 ];
 
-/** Derives matched preview origins and stack references so preview stages never point at dev. */
-export const previewEnvironment = (stage: string) => {
+/**
+ * Derives matched preview origins, stack references, isolated Relay client config path, and masks
+ * inherited dev `/relay` credentials so preview stages never receive dev secrets or mutate `.env`.
+ */
+export const previewEnvironment = (stage: string, repoRoot?: string) => {
   assertPreviewStage(stage);
   const policy = policyWorkersDevOrigin(stage);
   const domain = relayPublicDomainForStage(stage, "planasolutions.ai");
   const relay = `https://${domain}`;
+  const previewEnvFile = repoRoot
+    ? `${repoRoot.replace(/\/+$/u, "")}/.env.preview-${stage}`
+    : `.env.preview-${stage}`;
   return {
     RELAY_DOMAIN: domain,
     RELAY_POLICY_STACK: STACK_TARGETS.policy.stackName,
@@ -139,8 +145,22 @@ export const previewEnvironment = (stage: string) => {
     PLANA_RELAY_URL: relay,
     T3CODE_RELAY_URL: relay,
     T3CODE_PREVIEW_RELAY_URL: relay,
+    T3CODE_RELAY_CLIENT_CONFIG_ENV: previewEnvFile,
     PLANA_POLICY_URL: policy,
     PLANA_BACKUP_CREDENTIALS_URL: `${policy}/v1/sandbox-backup-credentials`,
+    // Mask inherited dev `/relay` credentials so preview Relay cannot accept dev webhooks,
+    // send push notifications, verify dev Clerk/T3 Chat tokens, or emit dev telemetry/alerts.
+    PLANA_ACCOUNT_WEBHOOK_SECRET: "",
+    APNS_ENABLED: "false",
+    FCM_SERVICE_ACCOUNT: "",
+    CLERK_SECRET_KEY: "",
+    CLERK_PUBLISHABLE_KEY: "",
+    T3CHAT_LINK_SECRET: "",
+    PLANA_POSTHOG_PROJECT_TOKEN: "",
+    PLANA_POSTHOG_SURVEY_ID: "",
+    AXIOM_RELAY_WORKER_INGEST_TOKEN: "",
+    RELAY_ALERT_NOTIFIER_ID: "",
+    RELAY_WARNING_NOTIFIER_ID: "",
   };
 };
 
@@ -656,6 +676,7 @@ const WorkerSnapshotSchema = Schema.Struct({
   previousVersionId: Schema.NullOr(Schema.String),
   previousAllocation: Schema.optionalKey(Schema.Array(VersionAllocationSchema)),
   deployedVersionId: Schema.NullOr(Schema.String),
+  deployedDeploymentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
 export type WorkerSnapshot = typeof WorkerSnapshotSchema.Type;
@@ -761,6 +782,10 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
           });
     },
     clearPending: () => state.setOutput({ ...pendingKey, value: null }),
+    clearAll: Effect.fn("Rollback.clearAll")(function* () {
+      yield* state.deleteStack(pendingKey);
+      yield* state.deleteStack(confirmedKey);
+    }),
     load: Effect.map(state.getOutput(confirmedKey), decodeOptional),
     loadPending: Effect.map(state.getOutput(pendingKey), decodeOptional),
     outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
@@ -946,7 +971,12 @@ export interface WorkerDeploymentEntry {
 }
 
 export type WorkerProvenanceResult =
-  | { readonly ok: true; readonly changed: boolean; readonly versionId: string }
+  | {
+      readonly ok: true;
+      readonly changed: boolean;
+      readonly versionId: string;
+      readonly deploymentId: string;
+    }
   | { readonly ok: false; readonly retryable: boolean; readonly reason: string };
 
 /**
@@ -1004,7 +1034,12 @@ export const verifyWorkerApplyProvenance = (input: {
         reason: `Alchemy kept ${input.persistedVersionId}, but live Cloudflare allocation diverged from the recorded previous allocation.`,
       };
     }
-    return { ok: true, changed: false, versionId: input.persistedVersionId };
+    return {
+      ok: true,
+      changed: false,
+      versionId: input.persistedVersionId,
+      deploymentId: input.previousDeploymentId,
+    };
   }
 
   if (input.persistedDeploymentId === null) {
@@ -1080,7 +1115,12 @@ export const verifyWorkerApplyProvenance = (input: {
       reason: `Expected at most ${maxAllowedSecretDeployments} secret-triggered deployment(s), found ${trailingAfterUpload.length} — concurrent out-of-band secret change detected.`,
     };
   }
-  return { ok: true, changed: true, versionId: input.persistedVersionId };
+  return {
+    ok: true,
+    changed: true,
+    versionId: input.persistedVersionId,
+    deploymentId: latest.id,
+  };
 };
 
 export type PendingDeployCheck =
@@ -1276,6 +1316,15 @@ export const planWorkerRollbacks = (input: {
           ok: false,
           reason: `Refusing rollback for '${worker.scriptName}': live allocation (${liveDesc}) does not match expected ${worker.deployedVersionId}@100% (a newer deployment or canary split is active).`,
         };
+      }
+      if (worker.deployedDeploymentId) {
+        const liveDeploymentId = liveDeploymentIdsByLogicalId?.get(worker.logicalId) ?? null;
+        if (liveDeploymentId !== worker.deployedDeploymentId) {
+          return {
+            ok: false,
+            reason: `Refusing rollback for '${worker.scriptName}': live deployment '${liveDeploymentId ?? "unknown"}' does not match receipt deployment '${worker.deployedDeploymentId}' (a newer deployment serving the same version is active).`,
+          };
+        }
       }
     }
 

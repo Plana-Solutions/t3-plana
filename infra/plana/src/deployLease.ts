@@ -1,6 +1,7 @@
 import * as CloudflareD1 from "@distilled.cloud/cloudflare/d1";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { isEphemeralPreviewStage } from "./stagePolicy.ts";
@@ -197,6 +198,51 @@ RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} 
   });
 
   return { init, read, acquire, checkHeld, renew, release };
+};
+
+export type AcquiredLeaseResult =
+  | {
+      readonly acquired: true;
+      readonly lease: MutationLeaseRecord;
+      readonly acquireStartMs: number;
+    }
+  | { readonly acquired: false; readonly holder: MutationLeaseRecord | null };
+
+/**
+ * Brackets lease acquisition and usage inside one `Effect.acquireUseRelease`.
+ * If acquisition is interrupted or fails ambiguously after SQLite/D1 may have already committed
+ * the row, an uninterruptible owner-conditional release cleans up only this run's `ownerId`.
+ */
+export const withAcquiredLease = <A, E, R>(
+  store: Pick<ReturnType<typeof makeAtomicLeaseStore>, "acquire" | "release">,
+  input: {
+    readonly lockKey: string;
+    readonly ownerId: string;
+    readonly commitSha: string;
+    readonly breakLease: boolean;
+    readonly ttlMs?: number;
+  },
+  onReleaseError: (error: DeployLeaseError) => Effect.Effect<void>,
+  use: (acquisition: AcquiredLeaseResult) => Effect.Effect<A, E, R>,
+) => {
+  const releaseBestEffort = store
+    .release(input.lockKey, input.ownerId)
+    .pipe(Effect.asVoid, Effect.catch(onReleaseError));
+
+  return Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const acquireStartMs = Number(process.hrtime.bigint() / 1_000_000n);
+      const result = yield* restore(store.acquire(input)).pipe(
+        Effect.onExit((exit) => (Exit.isFailure(exit) ? releaseBestEffort : Effect.void)),
+      );
+      const acquisition: AcquiredLeaseResult = result.acquired
+        ? { acquired: true, lease: result.lease, acquireStartMs }
+        : { acquired: false, holder: result.holder };
+      return yield* restore(use(acquisition)).pipe(
+        Effect.ensuring(acquisition.acquired ? releaseBestEffort : Effect.void),
+      );
+    }),
+  );
 };
 
 /**

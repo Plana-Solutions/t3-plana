@@ -1,7 +1,9 @@
 // @effect-diagnostics anyUnknownInErrorContext:off - Alchemy Worker bindings expose framework-owned requirements.
 import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -13,7 +15,7 @@ export const spendDataset = Axiom.Dataset("CompanyAiSpend", {
   name: "plana-ai-spend",
   description:
     "Cloudflare AI Gateway estimated monthly USD per company. Each observation replaces the previous total.",
-});
+}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")));
 
 export class AiSpendWorker extends Cloudflare.Worker<AiSpendWorker, {}>()("AiSpendWorker") {}
 

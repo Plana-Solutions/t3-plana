@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { EnvironmentId } from "@t3tools/contracts";
+import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -30,7 +31,7 @@ export const sandboxBackupCredentialsUrl = Effect.fn("SandboxBackup.credentialsU
 
 export const PlanaSandboxBackups = Cloudflare.R2.Bucket("PlanaSandboxBackups", {
   jurisdiction: "eu",
-}).pipe(RemovalPolicy.retain());
+}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")));
 
 const TOKEN_DOMAIN = "sandbox-backup-v1:";
 const encoder = new TextEncoder();

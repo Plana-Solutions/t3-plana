@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { planaOrganizationId } from "@t3tools/shared/telemetryId";
 import * as Alchemy from "alchemy";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Workflows from "alchemy/Workflows";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -37,7 +38,7 @@ import { completeVerification, prepareConsent } from "./verify.ts";
 export const PlanaAuthDb = Cloudflare.D1.Database("PlanaAuthDb", {
   jurisdiction: "eu",
   migrations: "./migrations",
-});
+}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")));
 
 const Onboard = Workflow.make("PlanaOnboard", {
   payload: { orgId: OrgId, stage: Stage, generation: Schema.Int },

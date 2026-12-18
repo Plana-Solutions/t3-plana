@@ -35,7 +35,7 @@ export const companyFileBuckets = Effect.gen(function* () {
       const id = yield* companyFileId(orgId);
       const bucket = yield* Cloudflare.R2.Bucket(`CompanyFiles${id}`, {
         jurisdiction: "eu",
-      }).pipe(RemovalPolicy.protect());
+      }).pipe(RemovalPolicy.protect(stage === "prod"));
       return { id, orgId, bucket };
     }),
   );

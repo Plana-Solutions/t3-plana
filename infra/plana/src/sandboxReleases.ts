@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { sandboxReleasePath } from "@t3tools/contracts/sandbox";
+import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -9,7 +10,7 @@ import { verifyProjectFilesToken } from "./projectFiles.ts";
 
 export const bucket = Cloudflare.R2.Bucket("PlanaSandboxReleases", {
   jurisdiction: "eu",
-}).pipe(RemovalPolicy.retain());
+}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")));
 
 export const serve = Effect.fn("SandboxReleases.serve")(
   function* (

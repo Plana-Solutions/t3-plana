@@ -7,6 +7,7 @@ import {
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -271,7 +272,11 @@ export const applyAiGatewayPolicy = (
   };
 };
 
-const PlanaAiGatewayStore = Cloudflare.SecretsStore.Store("PlanaAiGatewaySecretsStore");
+const retainInProd = Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod");
+
+const PlanaAiGatewayStore = Cloudflare.SecretsStore.Store("PlanaAiGatewaySecretsStore").pipe(
+  RemovalPolicy.retain(retainInProd),
+);
 
 export const PlanaAiGateway = Effect.gen(function* () {
   const store = yield* PlanaAiGatewayStore;
@@ -281,7 +286,7 @@ export const PlanaAiGateway = Effect.gen(function* () {
     collectLogs: true,
     logManagement: 100_000,
     logManagementStrategy: "DELETE_OLDEST",
-  });
+  }).pipe(RemovalPolicy.retain(retainInProd));
 });
 
 export const PlanaAiGatewayRunToken = Effect.gen(function* () {

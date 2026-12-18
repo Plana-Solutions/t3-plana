@@ -18860,7 +18860,6 @@
   ],
   "e3f32bcf2e8f7f4e": "Logiska byte per åtgärd",
   "1f9cf5bf4b81c465": "Inbyggda räknare visar vilken process som läser eller skriver. De här räknarna på applikationsnivå identifierar kända T3-åtgärder så att processtoppar kan kopplas till specifika lagrings- och loggningsvägar.",
-  "e3349eb2353ee27c": "Godkännande för nya enheter är avstängt, så en återkallad enhet som är inloggad på ditt T3 Connect-konto kan ansluta igen på egen hand.",
   "080160002915c666": "Kräv godkännande för nya enheter",
   "73dd0f86f5363431": "Enheten måste godkännas här innan den kan ansluta igen.",
   "7df42b68a7c35187": ["Återansluter: ", ["error"]],
@@ -23241,5 +23240,6 @@
   "a0c3d808e99f3b1c": "Dataanvändning",
   "1e3318cb9f0eab81": "Aktuell information om dataanvändning för medlemmar",
   "a872018951d79cf6": "Appen slutar ge agenter tillgång till den här servern.",
-  "635784088bac0f18": "Appen loggar ut från den här servern och slutar ge agenter tillgång till den."
+  "635784088bac0f18": "Appen loggar ut från den här servern och slutar ge agenter tillgång till den.",
+  "ad1193edc2635290": "Godkännande av nya enheter är avstängt. En enhet som är inloggad på ditt konto kan därför återansluta automatiskt efter att åtkomsten har återkallats."
 }

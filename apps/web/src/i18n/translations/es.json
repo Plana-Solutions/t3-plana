@@ -18972,7 +18972,6 @@
   ],
   "e3f32bcf2e8f7f4e": "Bytes lógicos por operación",
   "1f9cf5bf4b81c465": "Los contadores nativos identifican qué proceso lee o escribe. Estos contadores de nivel de aplicación identifican operaciones conocidas de T3 para poder relacionar los picos de procesos con rutas concretas de persistencia y registro.",
-  "e3349eb2353ee27c": "La aprobación de nuevos dispositivos está desactivada, así que un dispositivo revocado con sesión iniciada en tu cuenta de T3 Connect puede volver a conectarse por sí solo.",
   "080160002915c666": "Requerir aprobación para dispositivos nuevos",
   "73dd0f86f5363431": "El dispositivo tiene que aprobarse aquí antes de poder volver a conectarse.",
   "7df42b68a7c35187": ["Reconectando: ", ["error"]],
@@ -23399,5 +23398,6 @@
   "a0c3d808e99f3b1c": "Uso de datos",
   "1e3318cb9f0eab81": "Aviso actual sobre el uso de datos para miembros",
   "a872018951d79cf6": "La aplicación deja de proporcionar este servidor a los agentes.",
-  "635784088bac0f18": "La aplicación cierra la sesión en este servidor y deja de proporcionarlo a los agentes."
+  "635784088bac0f18": "La aplicación cierra la sesión en este servidor y deja de proporcionarlo a los agentes.",
+  "ad1193edc2635290": "La aprobación de nuevos dispositivos está desactivada. Un dispositivo con sesión iniciada en tu cuenta puede volver a conectarse automáticamente después de revocar su acceso."
 }

@@ -297,6 +297,10 @@ export function CompanyPolicyPage(): ReactNode {
   const { document } = session;
   const ui = document.ui ?? {};
   const hidden = ui.hidden ?? [];
+  const availableSections = sectionPaths.filter((path) => settingsSectionAvailable(ui, path));
+  const visibleSections = availableSections.filter(
+    (path) => ui.settingsSections?.includes(path) ?? true,
+  );
   const limits = document.limits ?? {};
   const allowedDrivers = limits.providers?.allowedDrivers;
   const allDrivers = providerClients.definitions.map((d) => d.driverKind);
@@ -541,19 +545,19 @@ export function CompanyPolicyPage(): ReactNode {
         title={gt`Visible settings sections`}
         description={gt`Choose which sections members can open. You can always see all sections while editing the policy.`}
       >
-        {sectionPaths.map((path) => {
-          if (!settingsSectionAvailable(ui, path)) return null;
+        {availableSections.map((path) => {
           const label = messages(SETTINGS_SECTION_LABELS[path]);
-          const visible = ui.settingsSections?.includes(path) ?? true;
+          const visible = visibleSections.includes(path);
           return switchRow(
             path,
             label,
             visible,
-            (checked) => update((doc) => withSettingsSection(doc, sectionPaths, path, checked)),
+            (checked) =>
+              update((doc) => withSettingsSection(doc, availableSections, path, checked)),
             {
               ariaLabel: gt`Show ${{ section: label }}`,
               disabled:
-                visible && (path === "/settings/organization" || ui.settingsSections?.length === 1),
+                visible && (path === "/settings/organization" || visibleSections.length === 1),
             },
           );
         })}

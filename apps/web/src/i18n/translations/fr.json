@@ -19066,7 +19066,6 @@
   ],
   "e3f32bcf2e8f7f4e": "Octets logiques par opération",
   "1f9cf5bf4b81c465": "Les compteurs natifs indiquent quel processus lit ou écrit. Ces compteurs applicatifs identifient des opérations T3 connues, pour relier les pics des processus à des chemins de persistance et de journalisation précis.",
-  "e3349eb2353ee27c": "L’approbation des nouveaux appareils est désactivée : un appareil révoqué connecté à votre compte T3 Connect peut donc se reconnecter de lui-même.",
   "080160002915c666": "Exiger l’approbation des nouveaux appareils",
   "73dd0f86f5363431": "L’appareil doit être approuvé ici avant de pouvoir se reconnecter.",
   "7df42b68a7c35187": ["Reconnexion : ", ["error"]],
@@ -23510,5 +23509,6 @@
   "a0c3d808e99f3b1c": "Utilisation des données",
   "1e3318cb9f0eab81": "Avis actuel aux membres sur l’utilisation des données",
   "a872018951d79cf6": "L’application cesse de fournir ce serveur aux agents.",
-  "635784088bac0f18": "L’application se déconnecte de ce serveur et cesse de le fournir aux agents."
+  "635784088bac0f18": "L’application se déconnecte de ce serveur et cesse de le fournir aux agents.",
+  "ad1193edc2635290": "L’approbation des nouveaux appareils est désactivée. Un appareil connecté à votre compte peut donc se reconnecter automatiquement après la révocation de son accès."
 }

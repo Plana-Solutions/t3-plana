@@ -177,11 +177,13 @@ function SettingsContentLayout() {
   // An admin editing the policy sees every section, whatever the policy shows its users.
   const blocked =
     !policyEditing &&
-    allowedSections !== undefined &&
     navPathname.startsWith("/settings") &&
     !settingsSectionVisible(SETTINGS_DETAIL_PAGE_PARENTS[navPathname] ?? navPathname);
   const target = blocked
-    ? firstOpenableSettingsSection(allowedSections, hasSecretProvidersEnvironment)
+    ? firstOpenableSettingsSection(
+        (allowedSections ?? ["/settings/general"]).filter(settingsSectionVisible),
+        hasSecretProvidersEnvironment,
+      )
     : null;
   if (target !== null && target !== navPathname) return <Navigate replace to={target} />;
 

@@ -20405,7 +20405,6 @@
   ],
   "e3f32bcf2e8f7f4e": "Bajty logiczne według operacji",
   "1f9cf5bf4b81c465": "Natywne liczniki wskazują, który proces odczytuje lub zapisuje. Te liczniki na poziomie aplikacji wskazują znane operacje T3, dzięki czemu skoki procesów można powiązać z konkretnymi ścieżkami trwałości i logowania.",
-  "e3349eb2353ee27c": "Zatwierdzanie nowych urządzeń jest wyłączone, więc odwołane urządzenie zalogowane do Twojego konta T3 Connect może połączyć się ponownie samodzielnie.",
   "080160002915c666": "Wymagaj zatwierdzenia nowych urządzeń",
   "73dd0f86f5363431": "Urządzenie musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
   "7df42b68a7c35187": ["Ponowne łączenie: ", ["error"]],
@@ -25033,5 +25032,6 @@
   "a0c3d808e99f3b1c": "Wykorzystanie danych",
   "1e3318cb9f0eab81": "Aktualna informacja dla członków o wykorzystaniu danych",
   "a872018951d79cf6": "Aplikacja przestanie udostępniać ten serwer agentom.",
-  "635784088bac0f18": "Aplikacja wyloguje się z tego serwera i przestanie udostępniać go agentom."
+  "635784088bac0f18": "Aplikacja wyloguje się z tego serwera i przestanie udostępniać go agentom.",
+  "ad1193edc2635290": "Zatwierdzanie nowych urządzeń jest wyłączone. Urządzenie zalogowane na Twoje konto może więc automatycznie połączyć się ponownie po odebraniu dostępu."
 }

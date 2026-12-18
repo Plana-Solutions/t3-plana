@@ -19036,7 +19036,6 @@
   ],
   "e3f32bcf2e8f7f4e": "Logische Bytes nach Vorgang",
   "1f9cf5bf4b81c465": "Native Zähler zeigen, welcher Prozess liest oder schreibt. Diese Zähler auf Anwendungsebene identifizieren bekannte T3-Vorgänge, sodass sich Prozessspitzen bestimmten Persistenz- und Logging-Pfaden zuordnen lassen.",
-  "e3349eb2353ee27c": "Die Genehmigung neuer Geräte ist aus, daher kann sich ein widerrufenes Gerät, das bei deinem T3-Connect-Konto angemeldet ist, von selbst wieder verbinden.",
   "080160002915c666": "Genehmigung für neue Geräte verlangen",
   "73dd0f86f5363431": "Das Gerät muss hier genehmigt werden, bevor es sich erneut verbinden kann.",
   "7df42b68a7c35187": ["Verbindung wird wiederhergestellt: ", ["error"]],
@@ -23468,5 +23467,6 @@
   "a0c3d808e99f3b1c": "Datennutzung",
   "1e3318cb9f0eab81": "Aktueller Hinweis zur Datennutzung für Mitglieder",
   "a872018951d79cf6": "Die App stellt diesen Server für Agenten nicht mehr bereit.",
-  "635784088bac0f18": "Die App meldet sich von diesem Server ab und stellt ihn Agenten nicht mehr bereit."
+  "635784088bac0f18": "Die App meldet sich von diesem Server ab und stellt ihn Agenten nicht mehr bereit.",
+  "ad1193edc2635290": "Die Freigabe neuer Geräte ist deaktiviert. Ein bei deinem Konto angemeldetes Gerät kann sich deshalb nach dem Entzug des Zugriffs automatisch wieder verbinden."
 }

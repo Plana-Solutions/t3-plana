@@ -18743,7 +18743,6 @@
   ],
   "e3f32bcf2e8f7f4e": "Logical bytes by operation",
   "1f9cf5bf4b81c465": "Native counters identify which process is reading or writing. These application-level counters identify known T3 operations so process spikes can be correlated with specific persistence and logging paths.",
-  "e3349eb2353ee27c": "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
   "080160002915c666": "Require approval for new devices",
   "73dd0f86f5363431": "The device has to be approved here before it can connect again.",
   "7df42b68a7c35187": ["Reconnecting: ", ["error"]],
@@ -23092,5 +23091,6 @@
   "a0c3d808e99f3b1c": "Data use",
   "1e3318cb9f0eab81": "Current data use notice for members",
   "a872018951d79cf6": "The app stops providing this server to agents.",
-  "635784088bac0f18": "The app signs out of this server and stops providing it to agents."
+  "635784088bac0f18": "The app signs out of this server and stops providing it to agents.",
+  "ad1193edc2635290": "Approval for new devices is off, so a revoked device signed in to your account can reconnect automatically."
 }

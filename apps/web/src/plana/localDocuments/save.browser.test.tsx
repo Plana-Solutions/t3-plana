@@ -6,7 +6,7 @@ import { appAtomRegistry, AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { SidebarProvider, SidebarMenu } from "~/components/ui/sidebar";
 import { SharedTooltipProvider } from "~/components/ui/shared-tooltip";
 import { ToastProvider, AnchoredToastProvider } from "~/components/ui/toast";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { randomUUID } from "~/lib/utils";
 import { DocumentSidebar, LocalDocumentsButton } from "./LocalDocumentsButton";
 import { documents } from "./files";
@@ -17,6 +17,12 @@ const mocks = vi.hoisted(() => ({
   saveAnswer: vi.fn(async () => true),
   command: vi.fn(() => {
     throw Error("unexpected Executor tool");
+  }),
+}));
+vi.mock("~/state/entities", async (original) => ({
+  ...(await original<typeof import("~/state/entities")>()),
+  readThreadShell: () => ({
+    issues: [{ tracker: "executor", host: "executor", scope: "app/general", key: "7" }],
   }),
 }));
 vi.mock("~/auth/planaAuthClient", async (original) => ({
@@ -30,6 +36,7 @@ vi.mock("../projectSidebarState", async (original) => {
   const apps = [
     {
       id,
+      projectTool: id + ".artifacts.library",
       pages: [
         { pageTool: id + ".artifacts.library", sidebar: true },
         { pageTool: id + ".artifacts.open", readOnly: true },
@@ -60,7 +67,7 @@ it.each([false, true])(
     const source = {
       kind: "answer" as const,
       text: "## Entréstudie\n\n- [ ] Mät befintlig öppning",
-      thread: null,
+      thread: { environmentId, threadId: ThreadId.make("chat") },
       run: null,
       messageId: "msg",
       environmentId,
@@ -73,7 +80,12 @@ it.each([false, true])(
               <SharedTooltipProvider>
                 <div style={{ width: 270 }}>
                   <SidebarMenu>
-                    {!native && <DocumentSidebar environmentId={environmentId} />}
+                    {!native && (
+                      <DocumentSidebar
+                        environmentId={environmentId}
+                        project={{ desk: "general", key: "7", title: "Gustavsberg" }}
+                      />
+                    )}
                   </SidebarMenu>
                 </div>
                 <main>
@@ -95,7 +107,12 @@ it.each([false, true])(
         expect.anything(),
         environmentId,
         expect.objectContaining({ id: "arbetsdokument-local" }),
-        expect.objectContaining({ name: "Entréstudie", text: source.text, visualizations: [] }),
+        expect.objectContaining({
+          name: "Entréstudie",
+          text: source.text,
+          project: { app: "app", desk: "general", key: "7" },
+          visualizations: [],
+        }),
       );
       expect(await documents(scope).library()).toEqual([]);
       return;
@@ -104,7 +121,22 @@ it.each([false, true])(
     expect(screen.getByText("Entréstudie").query()).toBeNull();
     const [item] = await documents(scope).library();
     expect((await documents(scope).getDocument(item!.id, 1)).parts[0]?.body).toBe(source.text);
+    expect(item!.links).toEqual(["c:general:7"]);
+    await documents(scope).saveDocument({
+      name: "Other desk",
+      links: ["c:other:7"],
+      archived: false,
+      parts: [],
+      version: 0,
+    });
     await button("Arbetsdokument").click();
+    const filter = page.getByRole("combobox");
+    await expect.element(filter).toHaveTextContent("Gustavsberg");
+    await expect.element(page.getByText("Entréstudie", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Other desk")).not.toBeInTheDocument();
+    await filter.click();
+    await page.getByRole("option", { name: "Alla projekt" }).click();
+    await expect.element(page.getByText("Other desk")).toBeVisible();
     await page
       .getByRole("dialog")
       .getByRole("button", { name: /Entréstudie/ })

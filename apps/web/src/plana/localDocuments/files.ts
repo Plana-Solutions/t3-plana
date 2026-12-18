@@ -5,6 +5,10 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import { readThreadTurnItems } from "~/state/entities";
 import type { Source } from "./LocalDocumentsButton";
 
+export type DocumentProject = { desk: string; key: string; title: string };
+export const projectLink = ({ desk, key }: { desk: string; key: string }) =>
+  "c:" + desk + ":" + key;
+
 export type Part = { type: "html" | "md"; title: string; body: string; controls?: string };
 export type Entry = {
   id: string;

@@ -1,8 +1,16 @@
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { Building2Icon, FilesIcon, LayoutDashboardIcon } from "lucide-react";
+import { AppWindowIcon, Building2Icon, FilesIcon, LayoutDashboardIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { useEnvironmentScope } from "../state/session";
+import { Button } from "../components/ui/button";
+import {
+  LibraryLauncher,
+  useDocumentTarget,
+  localDocumentsEnabled,
+} from "./localDocuments/LocalDocumentsButton";
 import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
 import { useRightPanelStore } from "../rightPanelStore";
 import type { ProjectCase, PropertyApp } from "./projectSidebar.logic";
@@ -20,6 +28,9 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const { environmentId } = card.threadRef;
   const { desk, key, title, state, properties, sidebarSections } = project;
   const files = sidebarSections?.find((section) => section.id === "files");
+  const canOpen = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const documents = useDocumentTarget(environmentId);
+  const library = documents?.app && documents.app.id + ".artifacts.library";
   const params = { environmentId, pageTool: app.showCaseTool };
   const to = "/$environmentId/pages/$pageTool";
   const closePopover = () =>
@@ -63,6 +74,38 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 <span className="truncate">{files.label}</span>
               </Link>
             )}
+            {canOpen &&
+              documents?.appId === app.id &&
+              (library ? (
+                <Link
+                  className={row}
+                  to={to}
+                  onClick={closePopover}
+                  params={{ environmentId, pageTool: library }}
+                  search={
+                    documents.app?.projectTool === library
+                      ? { args: { project: { app: app.id, desk, key } } }
+                      : {}
+                  }
+                >
+                  <AppWindowIcon />
+                  {gt`Working documents`}
+                </Link>
+              ) : (
+                localDocumentsEnabled && (
+                  <LibraryLauncher
+                    key={documents.scope}
+                    scope={documents.scope}
+                    project={project}
+                    render={(open) => (
+                      <Button variant="ghost" size="compact" onClick={open}>
+                        <AppWindowIcon />
+                        {gt`Working documents`}
+                      </Button>
+                    )}
+                  />
+                )
+              ))}
             <Link
               className={row}
               to={to}

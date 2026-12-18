@@ -107,7 +107,13 @@ export function HtmlRenderFrame(props: {
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
             {documentSaveEnabled && (
               <LocalDocumentsButton
-                source={{ kind: "html", title, attachmentId, environmentId: props.environmentId }}
+                source={{
+                  kind: "html",
+                  thread: props.threadRef ?? null,
+                  title,
+                  attachmentId,
+                  environmentId: props.environmentId,
+                }}
               />
             )}
             <SharedTooltipTrigger

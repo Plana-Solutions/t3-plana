@@ -457,7 +457,11 @@ function ActionRow(props: {
   );
 }
 
-function browserDocuments(target: PlanaSidebarTarget, canOpen: boolean) {
+function browserDocuments(
+  target: PlanaSidebarTarget,
+  canOpen: boolean,
+  project?: Pick<ProjectCase, "desk" | "key" | "title">,
+) {
   if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
   const library = target.apps.find((app) =>
     app.pages.some((page) => page.sidebar && page.pageTool === app.id + ".artifacts.library"),
@@ -465,11 +469,12 @@ function browserDocuments(target: PlanaSidebarTarget, canOpen: boolean) {
   if (library && target.hidden.includes(library.id)) return null;
   return {
     pageTool: library ? library.id + ".artifacts.library" : null,
-    item: <DocumentSidebar environmentId={target.environmentId} />,
+    item: <DocumentSidebar environmentId={target.environmentId} project={project} />,
   };
 }
 
 function ProjectApps(props: {
+  readonly title: string;
   readonly target: PlanaSidebarTarget;
   readonly desk: string;
   readonly caseKey: string;
@@ -480,7 +485,11 @@ function ProjectApps(props: {
     app.pages.filter((page) => page.pageTool === app.projectTool),
   );
   const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const documents = browserDocuments(target, canOpenPages);
+  const documents = browserDocuments(target, canOpenPages, {
+    desk: props.desk,
+    key: props.caseKey,
+    title: props.title,
+  });
   if (pages.length === 0 && !documents) return null;
   const project = { app: target.app.id, desk: props.desk, key: props.caseKey };
   return (
@@ -1469,6 +1478,7 @@ function ProjectView(props: {
         </SidebarMenu>
       </SidebarGroup>
       <ProjectApps
+        title={project?.title ?? props.title}
         target={target}
         desk={props.desk}
         caseKey={props.caseKey}

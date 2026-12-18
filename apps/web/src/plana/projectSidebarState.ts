@@ -557,6 +557,7 @@ export async function saveAnswer(
   answer: {
     name: string;
     source: string;
+    project?: { app: string; desk: string; key: string };
     text: string;
     visualizations: ReadonlyArray<{ title: string; body: string }>;
   },

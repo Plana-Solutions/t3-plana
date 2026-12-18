@@ -26,11 +26,21 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
+import { Select, SelectItem, SelectPopup, SelectTrigger } from "~/components/ui/select";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { NativePreview, exportBody } from "./NativePreview";
-import { emptyDraft, documents, type Draft, type Entry, type Part, partKey } from "./files";
+import {
+  projectLink,
+  emptyDraft,
+  documents,
+  type DocumentProject,
+  type Draft,
+  type Entry,
+  type Part,
+  partKey,
+} from "./files";
 
 function download(part: Part) {
   const url = URL.createObjectURL(
@@ -79,6 +89,7 @@ export function LocalLibrary({
   example,
   scope = "example",
   choices = [],
+  initialProject = "",
   share,
   close,
 }: {
@@ -86,6 +97,7 @@ export function LocalLibrary({
   example?: Draft;
   scope?: string;
   choices?: Choice[];
+  initialProject?: string;
   share?:
     | { org: { name: string; id: string }; environmentId: EnvironmentId; app: string }
     | undefined;
@@ -106,6 +118,15 @@ export function LocalLibrary({
     [history, setHistory] = useState(false),
     [latest, setLatest] = useState(example?.version ?? 0);
 
+  const [projectId, setProjectId] = useState(initialProject);
+  const projects = new Map(
+    choices.filter((c) => c.id.startsWith("c:")).map((c) => [c.id, c.title]),
+  );
+  for (const entry of catalog ?? []) {
+    for (const id of entry.links) {
+      if (id.startsWith("c:") && !projects.has(id)) projects.set(id, id.slice(2));
+    }
+  }
   const [epoch, setEpoch] = useState(0);
   const [showExample, setShowExample] = useState(!!example);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the browser document index when the library opens
@@ -192,6 +213,7 @@ export function LocalLibrary({
   const docs = catalog?.filter(
     (d) =>
       d.archived === archive &&
+      (!projectId || d.links.includes(projectId)) &&
       [d.name, names(d.links)].join(" ").toLowerCase().includes(query.toLowerCase()),
   );
   function row(entry: Entry) {
@@ -292,7 +314,10 @@ export function LocalLibrary({
                     <h1>{archive ? gt`Archived documents` : gt`Working documents`}</h1>
                     <Button
                       onClick={() => {
-                        show(emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]));
+                        show({
+                          ...emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]),
+                          links: projectId ? [projectId] : [],
+                        });
                         setEdit(true);
                       }}
                     >
@@ -312,6 +337,25 @@ export function LocalLibrary({
                       onChange={(e) => setQuery(e.currentTarget.value)}
                     />
                   </div>
+                  {projects.size > 0 && (
+                    <div className="min-w-0 max-w-full">
+                      <Select value={projectId} onValueChange={(id) => setProjectId(id ?? "")}>
+                        <SelectTrigger aria-label={gt`Project`}>
+                          <span className="max-w-48 truncate">
+                            {projects.get(projectId) ?? gt`All projects`}
+                          </span>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="">{gt`All projects`}</SelectItem>
+                          {Array.from(projects, ([id, title]) => (
+                            <SelectItem key={id} value={id}>
+                              {title}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </div>
+                  )}
                   <Button variant="outline" onClick={() => setArchive(!archive)}>
                     <ArchiveIcon />
                     {archive ? gt`Show active` : gt`Archived documents`}
@@ -508,7 +552,15 @@ export function LocalLibrary({
     </div>
   );
 }
-export default function Workspace({ scope, close }: { scope: string; close: () => void }) {
+export default function Workspace({
+  scope,
+  project,
+  close,
+}: {
+  scope: string;
+  project: DocumentProject | undefined;
+  close: () => void;
+}) {
   const gt = useGT();
   const [dirty, setDirty] = useState(false);
   const catalog = useAtomValue(planaCatalog);
@@ -529,9 +581,11 @@ export default function Workspace({ scope, close }: { scope: string; close: () =
             readCachedSidebarTool(
               sidebarCacheKey(environmentId, app.id + ".cases.list", OPEN_PROJECTS),
             ),
-          ).map((c) => ({ id: "c:" + c.desk + ":" + c.key, title: c.title })),
+          ).map((c) => ({ id: projectLink(c), title: c.title })),
         ]
       : [];
+  if (project && !choices.some((c) => c.id === projectLink(project)))
+    choices.push({ id: projectLink(project), title: project.title });
   return (
     <Dialog
       open
@@ -549,6 +603,7 @@ export default function Workspace({ scope, close }: { scope: string; close: () =
           onDirty={setDirty}
           close={close}
           scope={scope}
+          initialProject={project ? projectLink(project) : ""}
           choices={choices}
           share={
             org && app?.filesTool && environmentId ? { org, environmentId, app: app.id } : undefined

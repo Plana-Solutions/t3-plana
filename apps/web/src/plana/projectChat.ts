@@ -184,22 +184,25 @@ type ChatActions = {
   readonly isCurrent?: () => boolean;
 };
 
-const latestNavigation = new WeakMap<ReturnType<typeof planaSidebarView>, symbol>();
+const latestNavigation = new WeakMap<AnyRouter, symbol>();
+
+export function captureProjectNavigation(router: AnyRouter) {
+  const location = router.state.location;
+  const request = latestNavigation.get(router);
+  return () => router.state.location === location && latestNavigation.get(router) === request;
+}
 
 export function beginProjectNavigation(
   router: AnyRouter,
   environmentId: EnvironmentId,
-  appId: string,
+  appId?: string,
 ) {
+  latestNavigation.set(router, Symbol());
+  const current = captureProjectNavigation(router);
+  if (!appId) return current;
   const view = planaSidebarView(environmentId, appId);
   const selection = appAtomRegistry.get(view);
-  const location = router.state.location;
-  const request = Symbol();
-  latestNavigation.set(view, request);
-  return () =>
-    latestNavigation.get(view) === request &&
-    router.state.location === location &&
-    appAtomRegistry.get(view) === selection;
+  return () => current() && appAtomRegistry.get(view) === selection;
 }
 
 export async function startProjectChat(
@@ -215,8 +218,9 @@ export async function startProjectChat(
     workspace = scopeProjectRef(environmentId, scratch.id);
   }
   onNavigate?.();
+  const request = latestNavigation.get(router);
   const started = await handleNewThread(workspace);
-  if (!started) return;
+  if (!started || latestNavigation.get(router) !== request) return;
   caseLinks.request(appAtomRegistry, {
     threadRef: scopeThreadRef(environmentId, started.threadId),
     projectId: workspace.projectId,
@@ -246,10 +250,11 @@ export async function startPlanaChat(
     return;
   }
   const catalog = appAtomRegistry.get(planaCatalog);
-  const isCurrent =
-    catalog?.environmentId === target.environmentId && catalog.app
-      ? beginProjectNavigation(actions.router, target.environmentId, catalog.app.id)
-      : undefined;
+  const isCurrent = beginProjectNavigation(
+    actions.router,
+    target.environmentId,
+    catalog?.environmentId === target.environmentId ? catalog.app?.id : undefined,
+  );
   actions.onNavigate?.();
   return actions.startScratchThread(target.environmentId, isCurrent);
 }

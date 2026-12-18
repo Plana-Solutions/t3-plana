@@ -37,6 +37,7 @@ const request = Effect.fn("PlanaShare.request")(function* (
     HttpClient.execute,
     Effect.provide(FetchHttpClient.layer),
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.timeout("10 seconds"),
     Effect.mapError(() => membershipError),
   );
   if (response.status !== 204) return yield* membershipError;

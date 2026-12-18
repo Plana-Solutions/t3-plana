@@ -1423,6 +1423,16 @@ export type PendingDeployCheck =
   | { readonly action: "finalize-rollback"; readonly receipt: ApplyReceipt }
   | { readonly action: "block"; readonly reason: string };
 
+/** Returns true only when `pending` and `confirmed` share a concrete (non-legacy) `deploymentId`. */
+export const isPendingAlreadyPromoted = (
+  pending: ApplyReceipt | undefined,
+  confirmed: ApplyReceipt | undefined,
+): boolean =>
+  pending !== undefined &&
+  confirmed !== undefined &&
+  pending.deploymentId !== undefined &&
+  confirmed.deploymentId === pending.deploymentId;
+
 /**
  * Reconciles any existing pending receipt under the mutation lease BEFORE a new deploy writes a
  * fresh `applying` receipt, preventing a subsequent deploy from erasing an interrupted rollback
@@ -1446,11 +1456,7 @@ export const classifyPendingBeforeDeploy = (input: {
         "An interrupted rollback is still in progress and live traffic has not returned to its rollback target. Finish recovery with `deploy:rollback` before starting a new deploy.",
     };
   }
-  const alreadyPromoted =
-    confirmed !== undefined &&
-    pending.deploymentId !== undefined &&
-    confirmed.deploymentId === pending.deploymentId;
-  if (alreadyPromoted) {
+  if (isPendingAlreadyPromoted(pending, confirmed)) {
     return { action: "proceed" };
   }
   if (!pendingMatchesBaseline && !force) {
@@ -1485,12 +1491,7 @@ export const selectRollbackReceipt = (input: {
       ? { source: "rolling-back-complete", receipt: pending }
       : { source: "rolling-back", receipt: pending };
   }
-  const pendingAlreadyPromoted =
-    pending !== undefined &&
-    confirmed !== undefined &&
-    pending.deploymentId !== undefined &&
-    confirmed.deploymentId === pending.deploymentId;
-  if (pendingAlreadyPromoted) {
+  if (isPendingAlreadyPromoted(pending, confirmed) && confirmed) {
     return { source: "confirmed", receipt: confirmed };
   }
   if (pending && pendingChangedLive) {

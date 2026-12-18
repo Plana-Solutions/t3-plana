@@ -47,6 +47,7 @@ import {
   inspectWorkerDeployment,
   isCleanupOnlyWorkerReplace,
   isEphemeralPreviewStage,
+  isPendingAlreadyPromoted,
   parseDriverArgs,
   planWorkerRollbacks,
   PREVIEW_DEPLOY_ORDER,
@@ -1680,6 +1681,13 @@ const deploySingleStack = (input: {
         // A failed lookup says nothing about replacement state. Misclassifying an in-place
         // update as a replacement would exclude it from rollback capture.
         if (input.force) {
+          const preExistingPending = yield* store.loadPending;
+          const preExistingConfirmed = yield* store.load;
+          const unresolvedApplying =
+            preExistingPending?.status === "applying" &&
+            !isPendingAlreadyPromoted(preExistingPending, preExistingConfirmed)
+              ? preExistingPending
+              : undefined;
           for (const node of Object.values(snapshot.native.resources)) {
             if (
               node.resource.Type !== "Cloudflare.Worker" ||
@@ -1702,6 +1710,30 @@ const deploySingleStack = (input: {
                 return yield* new SafeDeployError({
                   message: `Cannot verify replacement Worker '${scriptName}': ${verified.reason}`,
                 });
+              }
+              // When an unresolved pending receipt already tracks this physical Worker, keep it on
+              // the ordinary update path so B stays the provenance anchor and A stays the rollback target.
+              const matchesUnresolvedUpdate = unresolvedApplying?.workers.some(
+                (worker) =>
+                  worker.logicalId === node.resource.LogicalId &&
+                  worker.accountId === accountId &&
+                  worker.scriptName === scriptName,
+              );
+              if (matchesUnresolvedUpdate) {
+                const liveCheck = yield* fetchWorkerDeployment(
+                  snapshot.context,
+                  accountId,
+                  scriptName,
+                  1,
+                );
+                if (!liveCheck.ok && !liveCheck.notFound) {
+                  return yield* new SafeDeployError({
+                    message: `Cannot verify replacement Worker '${scriptName}': ${liveCheck.error}`,
+                  });
+                }
+                if (liveCheck.ok && liveCheck.deployment.primaryVersionId !== null) {
+                  continue;
+                }
               }
             }
             replacedWorkersByFqn.set(node.resource.FQN, extractReplacedWorkerFromNode(node));
@@ -1982,11 +2014,9 @@ const deploySingleStack = (input: {
             process.exitCode = 1;
             return false;
           }
-          // Exclude stale pending receipts whose deploymentId was already promoted to confirmed
-          // (e.g. crash between save and clearPending) so new updates still write a fresh receipt.
-          const alreadyPromoted =
-            existingConfirmed !== undefined &&
-            existingConfirmed.deploymentId === existingPending.deploymentId;
+          // Exclude stale pending receipts whose concrete deploymentId was already promoted to
+          // confirmed (never equating missing legacy IDs) so new updates write a fresh receipt.
+          const alreadyPromoted = isPendingAlreadyPromoted(existingPending, existingConfirmed);
           if (pendingCheck.action === "proceed" && !pendingMatchesBaseline && !alreadyPromoted) {
             unresolvedPending = existingPending;
           }
@@ -2094,7 +2124,22 @@ const deploySingleStack = (input: {
             const extraWorkers = plannedSnapshots.filter(
               (worker) => !preservedIds.has(worker.logicalId),
             );
-            if (extraWorkers.length > 0) {
+            const coveredIds = new Set([
+              ...plannedWorkers.map((worker) => worker.logicalId),
+              ...replacedWorkers.map((worker) => worker.logicalId),
+            ]);
+            const coversAllUnresolved = unresolvedPending.workers.every((worker) =>
+              coveredIds.has(worker.logicalId),
+            );
+            if (coversAllUnresolved) {
+              yield* store.savePending({
+                ...unresolvedPending,
+                commitSha,
+                appliedAt: startedAt,
+                deploymentId,
+                workers: [...unresolvedPending.workers, ...extraWorkers],
+              });
+            } else if (extraWorkers.length > 0) {
               yield* store.savePending({
                 ...unresolvedPending,
                 workers: [...unresolvedPending.workers, ...extraWorkers],
@@ -2325,7 +2370,6 @@ const deploySingleStack = (input: {
         let hasRemainingUnresolvedPending = false;
         if (appliedReceipt) {
           yield* store.save(appliedReceipt);
-          saveLocalReceipt(appliedReceipt);
           if (unresolvedPending) {
             const resolvedIds = new Set([
               ...appliedReceipt.workers.map((worker) => worker.logicalId),
@@ -2346,6 +2390,7 @@ const deploySingleStack = (input: {
           } else {
             yield* store.clearPending();
           }
+          saveLocalReceipt(appliedReceipt);
         } else if (!unconfirmedWorkers && plannedWorkers.length > 0 && !unresolvedPending) {
           yield* store.clearPending();
         }

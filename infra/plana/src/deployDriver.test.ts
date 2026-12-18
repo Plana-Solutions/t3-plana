@@ -31,6 +31,7 @@ import {
   isCleanupOnlyWorkerReplace,
   isDefinitiveCloudflareRejection,
   isEphemeralPreviewStage,
+  isPendingAlreadyPromoted,
   parseDriverArgs,
   planWorkerRollbacks,
   PREVIEW_DEPLOY_ORDER,
@@ -922,6 +923,27 @@ it("classifyPendingBeforeDeploy blocks unresolved rollbacks and diverged pending
     force: true,
   });
   assert.equal(blockRollback.action, "block");
+
+  // Legacy receipts without deploymentId must never compare equal as already-promoted.
+  const { deploymentId: _omitted, ...legacyBase } = base;
+  assert.isFalse(
+    isPendingAlreadyPromoted(
+      { ...legacyBase, status: "applying" },
+      { ...legacyBase, status: "applied" },
+    ),
+  );
+  assert.isTrue(
+    isPendingAlreadyPromoted(
+      { ...base, deploymentId: "run-9", status: "applying" },
+      { ...base, deploymentId: "run-9", status: "applied" },
+    ),
+  );
+  assert.isFalse(
+    isPendingAlreadyPromoted(
+      { ...base, deploymentId: "run-9", status: "applying" },
+      { ...base, deploymentId: "run-8", status: "applied" },
+    ),
+  );
 
   const blockDivergedApply = classifyPendingBeforeDeploy({
     pending: {

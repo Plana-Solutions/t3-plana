@@ -1,0 +1,314 @@
+import type * as Plan from "alchemy/Plan";
+import * as Schema from "effect/Schema";
+
+const STACK_TARGET_NAMES = [
+  "policy",
+  "sandbox-wake",
+  "bedrock",
+  "ai-spend",
+  "executor",
+  "relay",
+] as const;
+
+export type StackTargetName = (typeof STACK_TARGET_NAMES)[number];
+
+export interface StackTargetSpec {
+  readonly name: StackTargetName;
+  readonly stackName: string;
+  readonly packageDir: string;
+  readonly entrypoint: string;
+  readonly defaultAllow: ReadonlyArray<string>;
+}
+
+// Entrypoints are repo-root relative so fork-owned tooling can drive upstream stacks
+// (like infra/relay) without modifying upstream files.
+const STACK_TARGETS: Readonly<Record<StackTargetName, StackTargetSpec>> = {
+  policy: {
+    name: "policy",
+    stackName: "PlanaPolicy",
+    packageDir: "infra/plana",
+    entrypoint: "infra/plana/alchemy.run.ts",
+    defaultAllow: [],
+  },
+  "sandbox-wake": {
+    name: "sandbox-wake",
+    stackName: "PlanaSandboxWake",
+    packageDir: "infra/plana",
+    entrypoint: "infra/plana/sandboxWake.run.ts",
+    // PlanaSandboxImage is replaced whenever sandbox t3.tgz changes (and retained in Daytona).
+    defaultAllow: ["replace:PlanaSandboxImage"],
+  },
+  bedrock: {
+    name: "bedrock",
+    stackName: "PlanaAiBedrock",
+    packageDir: "infra/plana",
+    entrypoint: "infra/plana/aiBedrock.run.ts",
+    defaultAllow: [],
+  },
+  "ai-spend": {
+    name: "ai-spend",
+    stackName: "PlanaAiSpend",
+    packageDir: "infra/plana",
+    entrypoint: "infra/plana/aiSpend.run.ts",
+    defaultAllow: [],
+  },
+  executor: {
+    name: "executor",
+    stackName: "PlanaExecutor",
+    packageDir: "infra/executor",
+    entrypoint: "infra/executor/alchemy.run.ts",
+    defaultAllow: [],
+  },
+  relay: {
+    name: "relay",
+    stackName: "T3CodeRelay",
+    packageDir: "infra/relay",
+    entrypoint: "infra/relay/alchemy.run.ts",
+    defaultAllow: [],
+  },
+};
+
+const TARGET_ALIASES: Readonly<Record<string, StackTargetName>> = {
+  policy: "policy",
+  "plana-policy": "policy",
+  "alchemy.run.ts": "policy",
+  "sandbox-wake": "sandbox-wake",
+  sandboxwake: "sandbox-wake",
+  "sandboxWake.run.ts": "sandbox-wake",
+  bedrock: "bedrock",
+  "ai-bedrock": "bedrock",
+  "aiBedrock.run.ts": "bedrock",
+  "ai-spend": "ai-spend",
+  "aiSpend.run.ts": "ai-spend",
+  executor: "executor",
+  "plana-executor": "executor",
+  relay: "relay",
+  "t3code-relay": "relay",
+};
+
+export const PREVIEW_DEPLOY_ORDER: ReadonlyArray<StackTargetName> = [
+  "sandbox-wake",
+  "policy",
+  "relay",
+];
+
+export const PREVIEW_DESTROY_ORDER: ReadonlyArray<StackTargetName> = [
+  "relay",
+  "policy",
+  "sandbox-wake",
+];
+
+// Matches upstream infra/relay/src/previewStages.ts (`pr-<n>`) plus personal `dev_<user>` stages.
+const PR_PREVIEW_STAGE_PATTERN = /^pr-[1-9][0-9]*$/u;
+const PERSONAL_DEV_STAGE_PATTERN = /^dev_[a-z0-9][a-z0-9_-]{0,31}$/u;
+
+export const isEphemeralPreviewStage = (stage: string): boolean =>
+  PR_PREVIEW_STAGE_PATTERN.test(stage) || PERSONAL_DEV_STAGE_PATTERN.test(stage);
+
+export const assertPreviewStage = (stage: string): void => {
+  if (!isEphemeralPreviewStage(stage)) {
+    throw new Error(
+      `Stage '${stage}' is not an ephemeral preview stage. Use 'pr-<n>' (matches relay PreviewTunnelSweep) or 'dev_<user>'.`,
+    );
+  }
+};
+
+export const resolveStackTarget = (input: string): StackTargetSpec | undefined => {
+  const trimmed = input.trim();
+  const alias = TARGET_ALIASES[trimmed] ?? TARGET_ALIASES[trimmed.toLowerCase()];
+  if (alias !== undefined) return STACK_TARGETS[alias];
+  const normalized = trimmed.replaceAll("\\", "/").replace(/^\.\//, "");
+  return Object.values(STACK_TARGETS).find(
+    (spec) => spec.entrypoint === normalized || spec.entrypoint.endsWith(`/${normalized}`),
+  );
+};
+
+export interface ProdGitState {
+  readonly branch: string;
+  readonly headSha: string;
+  readonly originMainSha: string;
+  readonly dirty: boolean;
+}
+
+export const assertProdGitState = (state: ProdGitState): void => {
+  const problems: Array<string> = [];
+  if (state.dirty) {
+    problems.push("working tree has uncommitted changes");
+  }
+  if (state.branch !== "main") {
+    problems.push(`checked out branch is '${state.branch}', expected 'main'`);
+  }
+  if (state.headSha !== state.originMainSha) {
+    problems.push(
+      `HEAD (${state.headSha.slice(0, 10)}) does not match origin/main (${state.originMainSha.slice(0, 10)})`,
+    );
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `Refusing prod deploy: ${problems.join("; ")}. Push and check out origin/main (or pass --skip-git-check for an intentional emergency override).`,
+    );
+  }
+};
+
+export interface SmokeCheckSpec {
+  readonly label: string;
+  readonly url: string;
+  readonly expect: "health-ok" | "jwks-keys" | "json-object";
+}
+
+const stripTrailingSlash = (url: string) => url.replace(/\/+$/, "");
+
+const outputUrl = (outputs: unknown): string | undefined => {
+  if (outputs === null || typeof outputs !== "object" || !("url" in outputs)) return undefined;
+  const url = (outputs as { readonly url?: unknown }).url;
+  return typeof url === "string" && url.startsWith("https://")
+    ? stripTrailingSlash(url)
+    : undefined;
+};
+
+export const buildSmokeChecks = (input: {
+  readonly target: StackTargetName;
+  readonly stage: string;
+  readonly outputs: unknown;
+}): ReadonlyArray<SmokeCheckSpec> => {
+  const { target, stage, outputs } = input;
+  const resolvedUrl = outputUrl(outputs);
+
+  if (target === "policy") {
+    const policyUrl = stage === "prod" ? "https://policy.planasolutions.ai" : resolvedUrl;
+    if (!policyUrl) return [];
+    const jwksUrl =
+      stage === "prod"
+        ? "https://dashboard.planasolutions.ai/api/plana-auth/jwks"
+        : `${policyUrl}/api/plana-auth/jwks`;
+    return [
+      { label: "Plana Policy /health", url: `${policyUrl}/health`, expect: "health-ok" },
+      { label: "Plana Policy JWKS", url: jwksUrl, expect: "jwks-keys" },
+    ];
+  }
+
+  if (target === "relay") {
+    const relayUrl =
+      stage === "prod"
+        ? "https://relay.planasolutions.ai"
+        : stage === "dev"
+          ? "https://relay-dev.planasolutions.ai"
+          : resolvedUrl;
+    if (!relayUrl) return [];
+    return [{ label: "T3 Code Relay /health", url: `${relayUrl}/health`, expect: "health-ok" }];
+  }
+
+  if (target === "executor") {
+    const slug = stage
+      .toLowerCase()
+      .replaceAll(/[^a-z0-9]+/g, "-")
+      .replaceAll(/^-|-$/g, "");
+    const executorUrl =
+      stage === "prod"
+        ? "https://executor-next.planasolutions.ai"
+        : (resolvedUrl ?? `https://executor-${slug}-dev.planasolutions.ai`);
+    return [
+      {
+        label: "Plana Executor OAuth metadata",
+        url: `${executorUrl}/oauth/client-metadata.json`,
+        expect: "json-object",
+      },
+    ];
+  }
+
+  return [];
+};
+
+export const verifySmokeBody = (expect: SmokeCheckSpec["expect"], body: string): boolean => {
+  if (expect === "health-ok") {
+    return body.includes('"ok"');
+  }
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (expect === "json-object") {
+      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+    }
+    if (expect === "jwks-keys") {
+      if (parsed === null || typeof parsed !== "object" || !("keys" in parsed)) return false;
+      const keys = (parsed as { readonly keys?: unknown }).keys;
+      return Array.isArray(keys) && keys.length > 0;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+};
+
+const WorkerSnapshotSchema = Schema.Struct({
+  logicalId: Schema.String,
+  scriptName: Schema.String,
+  accountId: Schema.String,
+  previousVersionId: Schema.NullOr(Schema.String),
+  deployedVersionId: Schema.NullOr(Schema.String),
+});
+
+export type WorkerSnapshot = typeof WorkerSnapshotSchema.Type;
+
+const ApplyReceiptSchema = Schema.Struct({
+  target: Schema.String,
+  stackName: Schema.String,
+  stage: Schema.String,
+  commitSha: Schema.String,
+  appliedAt: Schema.String,
+  workers: Schema.Array(WorkerSnapshotSchema),
+});
+
+export type ApplyReceipt = typeof ApplyReceiptSchema.Type;
+
+export const encodeApplyReceipt = Schema.encodeSync(Schema.fromJsonString(ApplyReceiptSchema));
+export const decodeApplyReceipt = Schema.decodeUnknownSync(
+  Schema.fromJsonString(ApplyReceiptSchema),
+);
+
+export interface PlannedWorkerRef {
+  readonly logicalId: string;
+  readonly scriptName: string;
+  readonly accountId: string;
+}
+
+const readAttrString = (attr: unknown, key: string): string | undefined => {
+  if (attr === null || typeof attr !== "object" || !(key in attr)) return undefined;
+  const value = (attr as Record<string, unknown>)[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+};
+
+/** Extracts existing Cloudflare Workers from a native Alchemy plan so live versions can be snapshotted before apply. */
+export const extractPlannedWorkers = (
+  plan: Pick<Plan.Plan, "resources">,
+): ReadonlyArray<PlannedWorkerRef> => {
+  const workers: Array<PlannedWorkerRef> = [];
+  for (const node of Object.values(plan.resources)) {
+    if (node.resource.Type !== "Cloudflare.Worker") continue;
+    const state = "state" in node ? node.state : undefined;
+    const attr = state && "attr" in state ? state.attr : undefined;
+    const scriptName = readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName");
+    const accountId = readAttrString(attr, "accountId");
+    if (scriptName && accountId) {
+      workers.push({
+        logicalId: node.resource.LogicalId,
+        scriptName,
+        accountId,
+      });
+    }
+  }
+  return workers.toSorted((left, right) => left.logicalId.localeCompare(right.logicalId));
+};
+
+/** Selects the primary active version ID (100% or highest-weight entry) from Cloudflare's deployment history. */
+export const activeWorkerVersionId = (
+  deployments: ReadonlyArray<{
+    readonly versions: ReadonlyArray<{ readonly versionId: string; readonly percentage: number }>;
+  }>,
+): string | null => {
+  const latest = deployments[0];
+  if (!latest || latest.versions.length === 0) return null;
+  const primary = [...latest.versions].toSorted(
+    (left, right) => right.percentage - left.percentage,
+  )[0];
+  return primary?.versionId ?? null;
+};

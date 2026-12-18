@@ -1,15 +1,10 @@
 name: Deploy
 
-# Auto-deploys affected stacks after CI passes on main:
-# - executor -> prod (single Hetzner VM; no separate dev server)
-# - plana-policy -> dev (prod requires manual workflow_dispatch from main)
-# - relay -> dev (prod requires manual workflow_dispatch from main)
-# - sandbox-wake -> dev (prod requires manual workflow_dispatch from main)
+# Manual workflow_dispatch fallback for Plana stacks.
+# CI (ci.yml + alchemy-plan.yml) is the verification fence; operators deploy locally or via
+# manual dispatch here through infra/plana/scripts/safe-deploy.ts (which enforces clean-main
+# on prod, blocks unapproved destructive plans, records Worker receipts, and runs smoke checks).
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       target:
@@ -52,13 +47,7 @@ env:
 
 jobs:
   detect:
-    name: Detect affected deploys
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' || (
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_sha != '') }}
+    name: Decide deploy targets and stages
     runs-on: depot-ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -74,7 +63,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 2
           sparse-checkout: |
             /*
@@ -84,10 +72,8 @@ jobs:
       - name: Decide deploy targets and stages
         id: plan
         env:
-          EVENT_NAME: ${{ github.event_name }}
           TARGET_INPUT: ${{ inputs.target || 'all' }}
           STAGE_INPUT: ${{ inputs.stage || 'default' }}
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
           GITHUB_REF_FULL: ${{ github.ref }}
         run: |
           set -euo pipefail
@@ -109,49 +95,33 @@ jobs:
             sandbox_wake_stage="$STAGE_INPUT"
           fi
 
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            case "$TARGET_INPUT" in
-              all)
-                executor=true
-                plana_policy=true
-                relay=true
-                sandbox_wake=true
-                ;;
-              executor) executor=true ;;
-              plana-policy) plana_policy=true ;;
-              relay) relay=true ;;
-              sandbox-wake) sandbox_wake=true ;;
-            esac
-
-            needs_prod=false
-            [[ "$executor" == "true" && "$executor_stage" == "prod" ]] && needs_prod=true
-            [[ "$plana_policy" == "true" && "$plana_policy_stage" == "prod" ]] && needs_prod=true
-            [[ "$relay" == "true" && "$relay_stage" == "prod" ]] && needs_prod=true
-            [[ "$sandbox_wake" == "true" && "$sandbox_wake_stage" == "prod" ]] && needs_prod=true
-
-            # `depot ci run` can apply local changes while reporting main, and a rerun of an older
-            # push would roll production back: deploy only main's current tip, unmodified.
-            if [[ "$needs_prod" == "true" ]]; then
-              head=$(git rev-parse HEAD)
-              main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
-              if [[ "$GITHUB_REF_FULL" != "refs/heads/main" || "$head" != "$GITHUB_SHA" || "$main" != "$GITHUB_SHA" || -n "$(git status --porcelain)" ]]; then
-                echo "The tree is not main's pushed tip $main; not deploying to prod." >&2
-                exit 1
-              fi
-            fi
-          else
-            # CI runs for consecutive pushes can finish out of order; an older commit must not
-            # replace a newer deploy. The newer commit's own CI run deploys it.
-            latest=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
-            if [[ "$latest" != "$TESTED_SHA" ]]; then
-              echo "main is at $latest, newer than the tested $TESTED_SHA; skipping deploys."
-            else
-              # Let Alchemy diff each stack so multi-commit pushes and shared dependency/patch
-              # changes are never silently skipped by a single-commit path regex.
+          case "$TARGET_INPUT" in
+            all)
               executor=true
               plana_policy=true
               relay=true
               sandbox_wake=true
+              ;;
+            executor) executor=true ;;
+            plana-policy) plana_policy=true ;;
+            relay) relay=true ;;
+            sandbox-wake) sandbox_wake=true ;;
+          esac
+
+          needs_prod=false
+          [[ "$executor" == "true" && "$executor_stage" == "prod" ]] && needs_prod=true
+          [[ "$plana_policy" == "true" && "$plana_policy_stage" == "prod" ]] && needs_prod=true
+          [[ "$relay" == "true" && "$relay_stage" == "prod" ]] && needs_prod=true
+          [[ "$sandbox_wake" == "true" && "$sandbox_wake_stage" == "prod" ]] && needs_prod=true
+
+          # `depot ci run` can apply local changes while reporting main, and a rerun of an older
+          # push would roll production back: deploy only main's current tip, unmodified.
+          if [[ "$needs_prod" == "true" ]]; then
+            head=$(git rev-parse HEAD)
+            main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+            if [[ "$GITHUB_REF_FULL" != "refs/heads/main" || "$head" != "$GITHUB_SHA" || "$main" != "$GITHUB_SHA" || -n "$(git status --porcelain)" ]]; then
+              echo "The tree is not main's pushed tip $main; not deploying to prod." >&2
+              exit 1
             fi
           fi
 
@@ -179,7 +149,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -192,25 +161,20 @@ jobs:
           run-install: |
             args:
               - --filter=t3code-plana-executor...
+              - --filter=t3code-plana-policy...
       - name: Mint Depot OIDC token for Infisical
         uses: ./.depot/actions/infisical-oidc-login
         with:
           audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
       - name: Deploy Plana Executor stack
-        run: vp run --filter t3code-plana-executor deploy --stage ${{ needs.detect.outputs.executor_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
-      - name: Smoke check Executor OAuth metadata
         env:
-          STAGE: ${{ needs.detect.outputs.executor_stage }}
+          ALLOW_DESTRUCTIVE: ${{ inputs.allow_destructive || '' }}
         run: |
           set -euo pipefail
-          if [[ "$STAGE" == "prod" ]]; then
-            url="https://executor-next.planasolutions.ai/oauth/client-metadata.json"
-          else
-            slug=$(echo "$STAGE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
-            url="https://executor-${slug}-dev.planasolutions.ai/oauth/client-metadata.json"
-          fi
-          curl -fsS --retry 5 --retry-delay 2 "$url" | jq -e 'type == "object"' >/dev/null
-          echo "Executor smoke check passed at $url"
+          args=(--stage "${{ needs.detect.outputs.executor_stage }}")
+          ${{ inputs.force && 'args+=(--force)' || 'true' }}
+          [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
+          vp run --filter t3code-plana-policy deploy:safe executor "${args[@]}"
 
   deploy_plana_policy:
     name: Deploy Plana Policy (${{ needs.detect.outputs.plana_policy_stage }})
@@ -226,7 +190,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -251,34 +214,7 @@ jobs:
           args=(--stage "${{ needs.detect.outputs.plana_policy_stage }}")
           ${{ inputs.force && 'args+=(--force)' || 'true' }}
           [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
-          vp run --filter t3code-plana-policy deploy:safe alchemy.run.ts "${args[@]}" | tee "$RUNNER_TEMP/plana-policy-deploy.log"
-      - name: Smoke check Plana Policy /health and BetterAuth JWKS
-        env:
-          STAGE: ${{ needs.detect.outputs.plana_policy_stage }}
-        run: |
-          set -euo pipefail
-          if [[ "$STAGE" == "prod" ]]; then
-            policy_url="https://policy.planasolutions.ai"
-            jwks_url="https://dashboard.planasolutions.ai/api/plana-auth/jwks"
-          else
-            policy_url=$(sed -nE "s/.*[[:space:]\"']url[[:space:]\"']*:?[[:space:]]*[\"']?(https:\/\/[^[:space:]\"',}]+)[\"']?.*/\1/p" "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
-            if [[ -z "$policy_url" ]]; then
-              policy_url=$(grep -Eo "https://[^[:space:]\"',}]+workers\.dev" "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
-            fi
-            if [[ -z "$policy_url" ]]; then
-              echo "Could not determine Plana Policy Worker URL from Alchemy output for stage $STAGE." >&2
-              exit 1
-            fi
-            expected_nonprod_url="https://plana-policy-api-${STAGE}.planasolutions.workers.dev"
-            if [[ "${policy_url%/}" != "$expected_nonprod_url" ]]; then
-              echo "Deployed Plana Policy URL (${policy_url%/}) does not match default non-prod issuer ($expected_nonprod_url)." >&2
-              exit 1
-            fi
-            jwks_url="${policy_url%/}/api/plana-auth/jwks"
-          fi
-          curl -fsS --retry 5 --retry-delay 2 "${policy_url%/}/health" | grep -q '"ok"'
-          curl -fsS --retry 5 --retry-delay 2 "$jwks_url" | jq -e '.keys | type == "array" and length > 0' >/dev/null
-          echo "Plana Policy smoke checks passed at ${policy_url%/}/health and $jwks_url"
+          vp run --filter t3code-plana-policy deploy:safe policy "${args[@]}"
 
   deploy_relay:
     name: Deploy T3 Code Relay (${{ needs.detect.outputs.relay_stage }})
@@ -293,7 +229,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -306,24 +241,20 @@ jobs:
           run-install: |
             args:
               - --filter=t3code-relay...
+              - --filter=t3code-plana-policy...
       - name: Mint Depot OIDC token for Infisical
         uses: ./.depot/actions/infisical-oidc-login
         with:
           audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
       - name: Deploy Relay stack
-        run: vp run --filter t3code-relay deploy --stage ${{ needs.detect.outputs.relay_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
-      - name: Smoke check Relay /health
         env:
-          STAGE: ${{ needs.detect.outputs.relay_stage }}
+          ALLOW_DESTRUCTIVE: ${{ inputs.allow_destructive || '' }}
         run: |
           set -euo pipefail
-          case "$STAGE" in
-            prod) url="https://relay.planasolutions.ai/health" ;;
-            dev) url="https://relay-dev.planasolutions.ai/health" ;;
-            *) echo "No smoke check URL for stage $STAGE"; exit 0 ;;
-          esac
-          curl -fsS --retry 5 --retry-delay 2 "$url" | grep -q '"ok"'
-          echo "Relay health check passed at $url"
+          args=(--stage "${{ needs.detect.outputs.relay_stage }}")
+          ${{ inputs.force && 'args+=(--force)' || 'true' }}
+          [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
+          vp run --filter t3code-plana-policy deploy:safe relay "${args[@]}"
 
   deploy_sandbox_wake:
     name: Deploy Plana Sandbox Wake (${{ needs.detect.outputs.sandbox_wake_stage }})
@@ -338,7 +269,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           # Version the server from the last change to its build inputs.
           fetch-depth: 0
           sparse-checkout: |
@@ -362,13 +292,11 @@ jobs:
       - name: Pack sandbox t3 tarball
         run: node infra/plana/scripts/pack-sandbox-t3.ts
       - name: Deploy PlanaSandboxWake stack
-        # SandboxWakeWorker sets workersDev: false (private RPC service binding only), so it has no public /health URL to curl.
-        # PlanaSandboxImage is replaced whenever sandbox t3.tgz changes (and retained in Daytona).
         env:
           ALLOW_DESTRUCTIVE: ${{ inputs.allow_destructive || '' }}
         run: |
           set -euo pipefail
-          args=(--stage "${{ needs.detect.outputs.sandbox_wake_stage }}" --allow replace:PlanaSandboxImage)
+          args=(--stage "${{ needs.detect.outputs.sandbox_wake_stage }}")
           ${{ inputs.force && 'args+=(--force)' || 'true' }}
           [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
-          vp run --filter t3code-plana-policy deploy:safe sandboxWake.run.ts "${args[@]}"
+          vp run --filter t3code-plana-policy deploy:safe sandbox-wake "${args[@]}"

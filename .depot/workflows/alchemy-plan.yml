@@ -72,10 +72,11 @@ jobs:
             args:
               - --filter=t3code-plana-policy...
               - --filter=t3code-plana-executor...
+              - --filter=t3code-relay...
       - name: Validate stack compilation, isolation, and deploy policy offline
         run: |
-          vp test run --config vite.config.ts --dir infra/plana src/stacks.test.ts src/deployDriver.test.ts src/deployLease.test.ts src/planPolicy.test.ts src/sandboxBackup.test.ts
-          vp test run --config vite.config.ts --dir infra/executor src/stack.test.ts
+          (cd infra/plana && vp run test src/stacks.test.ts src/deployDriver.test.ts src/deployLease.test.ts src/planPolicy.test.ts src/sandboxBackup.test.ts)
+          (cd infra/executor && vp run test src/stack.test.ts)
 
   detect:
     name: Detect affected dev Alchemy stacks

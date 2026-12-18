@@ -325,9 +325,11 @@ const waitForVerifiedWorkerProvenance = Effect.fn("SafeDeploy.waitForWorkerProve
     readonly expectedSecretRemovals: number;
   },
 ) {
+  let lookupFailed = false;
   let lastReason = "unavailable";
   for (let attempt = 1; attempt <= 12; attempt++) {
     const lookup = yield* fetchWorkerDeployment(context, input.accountId, input.scriptName, 20);
+    lookupFailed = !lookup.ok && !lookup.notFound;
     if (!lookup.ok) {
       lastReason = lookup.error;
     } else {
@@ -346,7 +348,7 @@ const waitForVerifiedWorkerProvenance = Effect.fn("SafeDeploy.waitForWorkerProve
     }
     if (attempt < 12) yield* Effect.sleep("2 seconds");
   }
-  return { ok: false as const, retryable: false, reason: lastReason };
+  return { ok: false as const, retryable: false, reason: lastReason, lookupFailed };
 });
 
 const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(function* (input: {
@@ -1122,7 +1124,7 @@ const verifyReplacedWorkerLive = Effect.fn("SafeDeploy.verifyReplacedWorkerLive"
   },
   maxAttempts = 12,
 ) {
-  let lastReason = "unavailable";
+  let failure = { lookupFailed: true, reason: "unavailable" };
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const live = yield* fetchWorkerDeployment(context, identity.accountId, identity.scriptName, 1);
     const liveId = live.ok ? live.deployments[0]?.id : undefined;
@@ -1134,12 +1136,15 @@ const verifyReplacedWorkerLive = Effect.fn("SafeDeploy.verifyReplacedWorkerLive"
     ) {
       return { ok: true as const };
     }
-    lastReason = live.ok
-      ? `expected ${identity.deploymentId} (${identity.versionId}@100%), observed ${liveId ?? "none"}`
-      : live.error;
+    failure = {
+      lookupFailed: !live.ok && !live.notFound,
+      reason: live.ok
+        ? `expected ${identity.deploymentId} (${identity.versionId}@100%), observed ${liveId ?? "none"}`
+        : live.error,
+    };
     if (attempt < maxAttempts) yield* Effect.sleep("2 seconds");
   }
-  return { ok: false as const, reason: lastReason };
+  return { ok: false as const, ...failure };
 });
 
 const pruneObsoleteReplacedReceipts = Effect.fn("SafeDeploy.pruneObsoleteReplacedReceipts")(
@@ -1216,6 +1221,7 @@ const verifyReplacementWithAnchor = Effect.fn("SafeDeploy.verifyReplacementWithA
       ) {
         return {
           ok: false as const,
+          lookupFailed: false,
           reason: `cleanup-only replacement expected unchanged ${input.anchor.previousDeploymentId} (${input.anchor.previousVersionId}@100%), observed ${input.identity.deploymentId} (${input.identity.versionId})`,
         };
       }
@@ -1244,12 +1250,17 @@ const verifyReplacementWithAnchor = Effect.fn("SafeDeploy.verifyReplacementWithA
           Effect.succeed({
             ok: false as const,
             retryable: false,
+            lookupFailed: true,
             reason: "timed out verifying Worker replacement provenance",
           }),
       }),
     );
     if (!provenance.ok) {
-      return { ok: false as const, reason: provenance.reason };
+      return {
+        ok: false as const,
+        lookupFailed: "lookupFailed" in provenance && provenance.lookupFailed,
+        reason: provenance.reason,
+      };
     }
     return { ok: true as const };
   },
@@ -1343,6 +1354,12 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
               3,
             );
       if (!verified.ok) {
+        if (verified.lookupFailed) {
+          return {
+            ok: false as const,
+            reason: `Cannot verify replacement Worker '${identity.scriptName}': ${verified.reason}`,
+          };
+        }
         if (canResumeViaPlan) {
           resumedReplacements.push({
             logicalId: replaced.logicalId,
@@ -1597,9 +1614,8 @@ const deploySingleStack = (input: {
         for (const worker of priorReplacement.resumedReplacements) {
           replacedWorkersByFqn.set(worker.fqn, worker);
         }
-        // When --force updates a Worker whose Alchemy row is still `replaced` (even if no saved
-        // replacementIntent remains), route incomplete or unverified replacements through forced
-        // replacement recovery instead of failing pre-apply baseline extraction.
+        // A failed lookup says nothing about replacement state. Misclassifying an in-place
+        // update as a replacement would exclude it from rollback capture.
         if (input.force) {
           for (const node of Object.values(snapshot.native.resources)) {
             if (
@@ -1611,26 +1627,21 @@ const deploySingleStack = (input: {
               continue;
             }
             const identity = yield* store.readWorkerIdentity(node.resource.FQN);
-            const incomplete =
-              !identity.accountId ||
-              !identity.scriptName ||
-              !identity.versionId ||
-              !identity.deploymentId;
-            const liveOk = incomplete
-              ? false
-              : (yield* verifyReplacedWorkerLive(
-                  snapshot.context,
-                  {
-                    accountId: identity.accountId!,
-                    scriptName: identity.scriptName!,
-                    versionId: identity.versionId!,
-                    deploymentId: identity.deploymentId!,
-                  },
-                  1,
-                )).ok;
-            if (incomplete || !liveOk) {
-              replacedWorkersByFqn.set(node.resource.FQN, extractReplacedWorkerFromNode(node));
+            const { accountId, scriptName, versionId, deploymentId } = identity;
+            if (accountId && scriptName && versionId && deploymentId) {
+              const verified = yield* verifyReplacedWorkerLive(
+                snapshot.context,
+                { accountId, scriptName, versionId, deploymentId },
+                3,
+              );
+              if (verified.ok) continue;
+              if (verified.lookupFailed) {
+                return yield* new SafeDeployError({
+                  message: `Cannot verify replacement Worker '${scriptName}': ${verified.reason}`,
+                });
+              }
             }
+            replacedWorkersByFqn.set(node.resource.FQN, extractReplacedWorkerFromNode(node));
           }
         }
         const replacedWorkers = [...replacedWorkersByFqn.values()].toSorted((a, b) =>

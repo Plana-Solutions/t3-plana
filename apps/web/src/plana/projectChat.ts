@@ -184,16 +184,34 @@ type ChatActions = {
   readonly isCurrent?: () => boolean;
 };
 
+const latestNavigation = new WeakMap<ReturnType<typeof planaSidebarView>, symbol>();
+
+export function beginProjectNavigation(
+  router: AnyRouter,
+  environmentId: EnvironmentId,
+  appId: string,
+) {
+  const view = planaSidebarView(environmentId, appId);
+  const selection = appAtomRegistry.get(view);
+  const location = router.state.location;
+  const request = Symbol();
+  latestNavigation.set(view, request);
+  return () =>
+    latestNavigation.get(view) === request &&
+    router.state.location === location &&
+    appAtomRegistry.get(view) === selection;
+}
+
 export async function startProjectChat(
   { environmentId, app, project, deskProject }: ProjectChat,
   { router, handleNewThread, openScratchProject, onNavigate, isCurrent }: ChatActions,
 ) {
   if (project.deletedAt) return;
+  const current = isCurrent ?? beginProjectNavigation(router, environmentId, app.id);
   let workspace = deskProject;
   if (!workspace) {
-    const location = router.state.location;
     const scratch = await openScratchProject(environmentId);
-    if (!scratch || router.state.location !== location || isCurrent?.() === false) return;
+    if (!scratch || !current()) return;
     workspace = scopeProjectRef(environmentId, scratch.id);
   }
   onNavigate?.();

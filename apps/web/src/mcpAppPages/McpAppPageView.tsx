@@ -58,7 +58,6 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { FolderImport } from "../plana/FolderImport";
 import {
   enterPlanaPage,
-  planaSidebarView,
   caseResultForPage,
   projectFilesRead,
   projectPageFile,
@@ -73,6 +72,7 @@ import {
   deskProjectsFor,
   projectChatTarget,
   resolveProjectChatLink,
+  beginProjectNavigation,
   startProjectChat,
 } from "../plana/projectChat";
 import {
@@ -257,7 +257,6 @@ function PooledPage({
   const [messageRequest, setMessageRequest] = useState<PageMessageRequest | null>(null);
   const pendingAnswerRef = useRef<((target: PageMessageTarget | null) => void) | null>(null);
   const readScope = useStableCallback(() => ({ active, rowId, toolCall }));
-  const linkRequest = useRef(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes any portaled message dialog when a pooled page moves to the background or unmounts
   useEffect(() => {
@@ -388,16 +387,15 @@ function PooledPage({
       }
     },
     openAppLink: async (url) => {
-      const request = ++linkRequest.current;
-      const location = router.state.location;
-      const view = planaSidebarView(environmentId, appId);
-      const selectionAtClick = appAtomRegistry.get(view);
+      const navigationCurrent = beginProjectNavigation(
+        router,
+        environmentId,
+        propertyAppId ?? appId,
+      );
       const isCurrent = () => {
         const scope = readScope();
         return (
-          request === linkRequest.current &&
-          appAtomRegistry.get(view) === selectionAtClick &&
-          router.state.location === location &&
+          navigationCurrent() &&
           scope.active &&
           scope.toolCall === toolCall &&
           scope.rowId === rowId

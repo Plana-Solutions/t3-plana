@@ -1,9 +1,16 @@
+import * as CloudflareCredentials from "@distilled.cloud/cloudflare/Credentials";
+import * as CloudflareRetry from "@distilled.cloud/cloudflare/Retry";
+import * as CloudflareWorkers from "@distilled.cloud/cloudflare/workers";
 import { NodeServices } from "@effect/platform-node";
 import { assert, it } from "@effect/vitest";
 import type { StateService } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 
 import {
   activeWorkerVersionId,
@@ -1343,6 +1350,11 @@ it.effect(
         "../../../.depot/workflows/alchemy-plan.yml",
       );
       const workflow = yield* fs.readFileString(workflowPath);
+      assert.include(
+        workflow,
+        'git diff --no-renames --name-only "$BEFORE_SHA" "$HEAD_SHA"',
+        "alchemy-plan.yml must pass --no-renames so files moved out of sandbox inputs still trigger sandbox_wake",
+      );
       const allStacksMatch = workflow.match(/if grep -Eq '([^']+)' <<<"\$changed"/);
       assert.isNotNull(allStacksMatch, "expected global detect regex in alchemy-plan.yml");
       const globalRegex = new RegExp(allStacksMatch![1]!);
@@ -1384,5 +1396,65 @@ it.effect(
           `alchemy-plan.yml detect job missed sandbox build input '${input}' (sample '${sampleFile}')`,
         );
       }
+
+      // Cross-directory rename out of a monitored directory (e.g. apps/server -> evals):
+      // `--no-renames` emits both the deleted source and added destination; verify source matches
+      // while destination alone would not.
+      const renamedOut = [
+        "apps/server/scripts/threadTitleEvaluationCases.ts",
+        "evals/thread-titles/cases.ts",
+      ];
+      assert.isFalse(sandboxRegexes.some((regex) => regex.test(renamedOut[1]!)));
+      assert.isTrue(
+        renamedOut.some((file) => sandboxRegexes.some((regex) => regex.test(file))),
+        "detect job must trigger sandbox_wake on the deleted source path of a cross-directory rename",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "CloudflareRetry.none prevents automatic retries on createScriptDeployment even when outer context enables transient retries",
+  () =>
+    Effect.gen(function* () {
+      let postCount = 0;
+      const mockHttp = HttpClient.make((request) =>
+        Effect.sync(() => {
+          postCount += 1;
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              JSON.stringify({
+                success: false,
+                errors: [{ code: 10000, message: "transient 503" }],
+                messages: [],
+                result: null,
+              }),
+              { status: 503, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }),
+      );
+      const outerContext = yield* Layer.build(
+        Layer.mergeAll(
+          Layer.succeed(HttpClient.HttpClient, mockHttp),
+          Layer.succeed(
+            CloudflareCredentials.Credentials,
+            Effect.succeed(
+              CloudflareCredentials.apiTokenCredentials({ apiToken: Redacted.make("test-token") }),
+            ),
+          ),
+          Layer.succeed(CloudflareRetry.Retry, CloudflareRetry.transientFactory),
+        ),
+      );
+      const exit = yield* Effect.exit(
+        CloudflareWorkers.createScriptDeployment({
+          accountId: "cf-acct-1",
+          scriptName: "plana-policy-api",
+          strategy: "percentage",
+          versions: [{ versionId: "ver-a", percentage: 100 }],
+        }).pipe(CloudflareRetry.none, Effect.provideContext(outerContext)),
+      );
+      assert.equal(exit._tag, "Failure");
+      assert.equal(postCount, 1, "mutating deployment POST must execute strictly once");
+    }),
 );

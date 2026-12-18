@@ -9,6 +9,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as CloudflareEnvironment from "@alchemy.run/cloudflare/CloudflareEnvironment";
+import * as CloudflareRetry from "@distilled.cloud/cloudflare/Retry";
 import * as CloudflareWorkers from "@distilled.cloud/cloudflare/workers";
 import * as Alchemist from "alchemy/Alchemist";
 import { buildWithoutProgram } from "alchemy/Alchemist/Operations";
@@ -376,12 +377,31 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
   });
 
   const previousPending = input.markRollingBack ? yield* receipts.loadPending : undefined;
-  const restorePendingIfLeaseHeld = Effect.fnUntraced(function* () {
-    if (input.lease) {
-      const held = yield* input.lease.checkHeld();
-      if (!held.held) return;
+  const restorePendingIfLeaseHeld = Effect.fnUntraced(function* (): Effect.fn.Return<
+    { readonly ok: true } | { readonly ok: false; readonly reason: string }
+  > {
+    let lastError = "unknown error";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (input.lease) {
+        const held = yield* input.lease.checkHeld();
+        if (!held.held) {
+          return { ok: false, reason: held.detail };
+        }
+      }
+      const write = yield* receipts.restorePending(previousPending).pipe(
+        Effect.as({ ok: true as const }),
+        Effect.catch((error) =>
+          Effect.succeed({
+            ok: false as const,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        ),
+      );
+      if (write.ok) return { ok: true };
+      lastError = write.error;
+      if (attempt < 3) yield* Effect.sleep("500 millis");
     }
-    yield* receipts.restorePending(previousPending).pipe(Effect.ignore);
+    return { ok: false, reason: lastError };
   });
 
   let markedRollingBack = false;
@@ -434,9 +454,12 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       }
       const postMarkerCheck = yield* checkLiveUnchanged(worker);
       if (!postMarkerCheck.ok) {
-        yield* restorePendingIfLeaseHeld();
+        const restored = yield* restorePendingIfLeaseHeld();
+        const pendingNote = restored.ok
+          ? "Restored prior pending state; re-inspect live traffic and retry."
+          : `Failed to restore prior pending state (${restored.reason}); shared state still holds 'rolling-back' — resolve with \`deploy:rollback\` after inspecting live traffic.`;
         return yield* new SafeDeployError({
-          message: `Refusing to shift '${worker.scriptName}': live Cloudflare deployment changed while persisting rollback marker (observed ${postMarkerCheck.observed}). Restored prior pending state; re-inspect live traffic and retry.`,
+          message: `Refusing to shift '${worker.scriptName}': live Cloudflare deployment changed while persisting rollback marker (observed ${postMarkerCheck.observed}). ${pendingNote}`,
         });
       }
     }
@@ -445,6 +468,9 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       .map((entry) => `${entry.versionId}@${entry.percentage}%`)
       .join(", ");
     printLine(`Rolling back ${worker.scriptName} (${worker.liveVersionId} -> ${targetSummary})...`);
+    // Disable SDK automatic retries on the mutating deployment POST so a transient error (e.g.
+    // 503/408) can never fire a second unguarded POST without lease/provenance checks or mask an
+    // ambiguous first request behind a later 4xx rejection.
     yield* CloudflareWorkers.createScriptDeployment({
       accountId: worker.accountId,
       scriptName: worker.scriptName,
@@ -453,20 +479,27 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       versions: [...worker.targetVersions],
       annotations: { workersMessage: input.reason },
     }).pipe(
+      CloudflareRetry.none,
       Effect.provideContext(input.context as never),
-      Effect.onError((cause) => {
-        if (index !== 0 || !markedRollingBack) return Effect.void;
-        const failure = cause.reasons.find((reason) => reason._tag === "Fail")?.error;
-        if (!isDefinitiveCloudflareRejection(failure)) return Effect.void;
-        // On a definitive first-request rejection (e.g. DurableObjectExportNotInCode), restore the
-        // prior pending state only after verifying the lease is held and live traffic is unchanged.
-        return Effect.gen(function* () {
-          const unchanged = yield* checkLiveUnchanged(worker);
-          if (unchanged.ok) {
-            yield* restorePendingIfLeaseHeld();
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          if (index === 0 && markedRollingBack && isDefinitiveCloudflareRejection(error)) {
+            // On a definitive first-request rejection (e.g. DurableObjectExportNotInCode), restore
+            // the prior pending state only after verifying live traffic is unchanged and lease held.
+            const unchanged = yield* checkLiveUnchanged(worker);
+            if (unchanged.ok) {
+              const restored = yield* restorePendingIfLeaseHeld();
+              if (!restored.ok) {
+                const original = error instanceof Error ? error.message : String(error);
+                return yield* new SafeDeployError({
+                  message: `Cloudflare rejected rollback of '${worker.scriptName}' (${original}), and restoring prior pending state failed (${restored.reason}); shared state still holds 'rolling-back'.`,
+                });
+              }
+            }
           }
-        }).pipe(Effect.ignore);
-      }),
+          return yield* error;
+        }),
+      ),
     );
 
     // Confirm Cloudflare accepted and activated the exact target rollback allocation.

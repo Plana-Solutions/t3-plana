@@ -170,12 +170,22 @@ export const buildSmokeChecks = (input: {
   readonly target: StackTargetName;
   readonly stage: string;
   readonly outputs: unknown;
+  readonly urlOverride?: string | undefined;
 }): ReadonlyArray<SmokeCheckSpec> => {
-  const { target, stage, outputs } = input;
-  const resolvedUrl = outputUrl(outputs);
+  const { target, stage, outputs, urlOverride } = input;
+  const resolvedUrl =
+    urlOverride && urlOverride.startsWith("https://")
+      ? stripTrailingSlash(urlOverride)
+      : outputUrl(outputs);
 
   if (target === "policy") {
-    const policyUrl = stage === "prod" ? "https://policy.planasolutions.ai" : resolvedUrl;
+    const policyUrl =
+      stage === "prod"
+        ? "https://policy.planasolutions.ai"
+        : (resolvedUrl ??
+          (stage === "dev"
+            ? "https://plana-policy-api-dev.plana-marketing-site.workers.dev"
+            : undefined));
     if (!policyUrl) return [];
     const jwksUrl =
       stage === "prod"
@@ -343,4 +353,111 @@ export const activeWorkerVersionId = (
     (left, right) => right.percentage - left.percentage,
   )[0];
   return primary?.versionId ?? null;
+};
+
+export type WatchObservation =
+  | { readonly route: string; readonly kind: "ok"; readonly status: number }
+  | {
+      readonly route: string;
+      readonly kind: "http-error";
+      readonly status: number;
+      readonly detail: string;
+    }
+  | { readonly route: string; readonly kind: "transport-blip"; readonly detail: string };
+
+export interface WatchVerdict {
+  readonly ok: boolean;
+  readonly reason:
+    | "healthy"
+    | "http-error"
+    | "persistent-transport-failure"
+    | "cycle-unreachable"
+    | "transport-blip-ratio";
+  readonly detail: string;
+  readonly totalObservations: number;
+  readonly transportBlips: number;
+}
+
+const MAX_TRANSPORT_BLIP_RATIO = 0.05;
+
+/**
+ * Evaluates a sequence of post-deploy watch cycles.
+ * Real non-2xx / invalid-body HTTP responses fail immediately on the first observed cycle;
+ * transient transport blips tolerate isolated hiccups up to 5% total observations, but fail on
+ * two consecutive unreachable cycles or two consecutive transport failures on the same route.
+ */
+export const evaluateWatchCycles = (
+  cycles: ReadonlyArray<ReadonlyArray<WatchObservation>>,
+): WatchVerdict => {
+  let totalObservations = 0;
+  let transportBlips = 0;
+  let unreachableStreak = 0;
+  const routeBlipStreak = new Map<string, number>();
+
+  for (const cycle of cycles) {
+    if (cycle.length === 0) continue;
+    let cycleUnreachable = true;
+    for (const obs of cycle) {
+      totalObservations++;
+      if (obs.kind === "http-error") {
+        return {
+          ok: false,
+          reason: "http-error",
+          detail: `${obs.route} returned HTTP ${obs.status}: ${obs.detail}`,
+          totalObservations,
+          transportBlips,
+        };
+      }
+      if (obs.kind === "transport-blip") {
+        transportBlips++;
+        const nextStreak = (routeBlipStreak.get(obs.route) ?? 0) + 1;
+        routeBlipStreak.set(obs.route, nextStreak);
+        if (nextStreak >= 2) {
+          return {
+            ok: false,
+            reason: "persistent-transport-failure",
+            detail: `${obs.route} failed transport on ${nextStreak} consecutive cycles (${obs.detail})`,
+            totalObservations,
+            transportBlips,
+          };
+        }
+      } else {
+        cycleUnreachable = false;
+        routeBlipStreak.set(obs.route, 0);
+      }
+    }
+    if (cycleUnreachable) {
+      unreachableStreak++;
+      if (unreachableStreak >= 2) {
+        return {
+          ok: false,
+          reason: "cycle-unreachable",
+          detail: `${unreachableStreak} consecutive watch cycles were completely unreachable`,
+          totalObservations,
+          transportBlips,
+        };
+      }
+    } else {
+      unreachableStreak = 0;
+    }
+  }
+
+  const ratio = totalObservations === 0 ? 0 : transportBlips / totalObservations;
+  if (ratio > MAX_TRANSPORT_BLIP_RATIO) {
+    return {
+      ok: false,
+      reason: "transport-blip-ratio",
+      detail: `transport blip ratio ${(ratio * 100).toFixed(1)}% (${transportBlips}/${totalObservations}) exceeded 5.0% limit`,
+      totalObservations,
+      transportBlips,
+    };
+  }
+
+  return {
+    ok: true,
+    reason: "healthy",
+    detail: `${totalObservations} observation(s), ${transportBlips} transport blip(s)`,
+    totalObservations,
+    transportBlips,
+  };
 };

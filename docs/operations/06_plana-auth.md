@@ -98,13 +98,13 @@ Test with two controlled inbox aliases. Open the owner's invitation, set a passw
 
 ## Deploy order
 
-Deploy from a clean `origin/main` checkout via the unified deploy driver (`vp run --filter t3code-plana-policy deploy:safe`, or dry-run first with `deploy:plan`). It enforces clean `origin/main` on `prod`, blocks unapproved destructive plan operations, snapshots Cloudflare Worker versions before apply into `.alchemy/receipts/`, runs post-deploy smoke checks, and automatically rolls Workers back on failed smoke checks (manual rollback: `vp run --filter t3code-plana-policy deploy:rollback <target> --stage <stage>`).
+Deploy from a clean `origin/main` checkout via the unified deploy driver (`vp run --filter t3code-plana-policy deploy:safe`, or dry-run first with `deploy:plan`). It enforces clean `origin/main` on `prod`, blocks unapproved destructive plan operations, snapshots Cloudflare Worker versions before apply into `.alchemy/receipts/`, runs post-deploy smoke checks (and optional `--watch <seconds>` observation / `deploy:watch`), supports read-only drift scans (`deploy:drift` / `--detect-drift`), and automatically rolls Workers back on failed smoke or watch checks (manual rollback: `vp run --filter t3code-plana-policy deploy:rollback <target> --stage <stage>`).
 
 1. Deploy Sandbox Wake with `vp run --filter t3code-plana-policy deploy:safe sandbox-wake --stage prod` (runs [pack-sandbox-t3.ts](../../infra/plana/scripts/pack-sandbox-t3.ts) automatically and skips rebuilding when its content-hashed build stamp matches). This creates the sandbox backup bucket the policy Worker binds.
 2. Deploy the policy Worker with `vp run --filter t3code-plana-policy deploy:safe policy --stage prod`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
 3. Deploy the relay with `vp run --filter t3code-plana-policy deploy:safe relay --stage prod` (with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups use the `PlanaPolicyApi` service binding).
 4. Verify a BetterAuth token against both the prod policy Worker and the prod relay's sandbox path, then promote the staged web build via `Deploy Web` (`workflow_dispatch` with `promote_betterauth: true`).
-5. For isolated testing, use `vp run --filter t3code-plana-policy deploy:preview --stage <pr-N|dev_user>` and `deploy:preview:destroy --stage <pr-N|dev_user>` (reuses `pr-<n>` so `infra/relay`'s `PreviewTunnelSweep` cleans up tunnels and DNS on teardown).
+5. For isolated testing, use `vp run --filter t3code-plana-policy deploy:preview --stage <pr-N|dev_user>` and `deploy:preview:destroy --stage <pr-N|dev_user>` (reuses `pr-<n>` so `infra/relay`'s `PreviewTunnelSweep` cleans up tunnels and DNS on teardown; PRs labeled `plana:preview` are also torn down automatically on close/unlabel by `.depot/workflows/preview-cleanup.yml`).
 
 > Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
 

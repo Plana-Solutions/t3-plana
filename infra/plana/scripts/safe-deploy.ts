@@ -20,6 +20,7 @@ import {
   buildSmokeChecks,
   decodeApplyReceipt,
   encodeApplyReceipt,
+  evaluateWatchCycles,
   extractPlannedWorkers,
   PREVIEW_DEPLOY_ORDER,
   PREVIEW_DESTROY_ORDER,
@@ -29,6 +30,7 @@ import {
   type SmokeCheckSpec,
   type StackTargetName,
   type StackTargetSpec,
+  type WatchObservation,
   type WorkerSnapshot,
 } from "../src/deployDriver.ts";
 import { classifyPlan, formatPlanViolations } from "../src/planPolicy.ts";
@@ -36,7 +38,7 @@ import { classifyPlan, formatPlanViolations } from "../src/planPolicy.ts";
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../../..");
 const RECEIPTS_ROOT = NodePath.join(REPO_ROOT, "infra/plana/.alchemy/receipts");
 
-type DriverMode = "deploy" | "rollback" | "preview" | "preview-destroy";
+type DriverMode = "deploy" | "rollback" | "preview" | "preview-destroy" | "drift" | "watch";
 
 interface CliArgs {
   readonly mode: DriverMode;
@@ -45,16 +47,22 @@ interface CliArgs {
   readonly stage: string;
   readonly dryRun: boolean;
   readonly force: boolean;
+  readonly detectDrift: boolean;
   readonly skipGitCheck: boolean;
   readonly skipSmoke: boolean;
   readonly skipBuild: boolean;
   readonly autoRollback: boolean;
+  readonly watchSeconds: number;
+  readonly intervalSeconds: number;
+  readonly urlOverride: string | undefined;
   readonly allow: ReadonlyArray<string>;
 }
 
 const USAGE = [
   "Usage:",
-  "  safe-deploy.ts <target|entrypoint> --stage <stage> [--dry-run] [--force] [--allow <kind:target>] [--skip-git-check] [--skip-smoke] [--skip-build] [--no-auto-rollback]",
+  "  safe-deploy.ts <target|entrypoint> --stage <stage> [--dry-run] [--force] [--detect-drift] [--watch <sec>] [--allow <kind:target>] [--skip-git-check] [--skip-smoke] [--skip-build] [--no-auto-rollback]",
+  "  safe-deploy.ts drift <target> --stage <stage>",
+  "  safe-deploy.ts watch <target> --stage <stage> [--duration <sec>] [--interval <sec>] [--url <https://...>]",
   "  safe-deploy.ts rollback <target> --stage <stage> [--dry-run] [--skip-smoke]",
   "  safe-deploy.ts preview --stage <pr-N|dev_user> [--dry-run] [--force] [--allow <kind:target>] [--skip-smoke] [--skip-build]",
   "  safe-deploy.ts preview-destroy --stage <pr-N|dev_user> [--dry-run]",
@@ -69,16 +77,28 @@ const printError = (message: string) => {
   console.error(message);
 };
 
+const parsePositiveInt = (raw: string | undefined, flag: string): number => {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${flag} must be a positive integer (got '${raw ?? ""}').`);
+  }
+  return value;
+};
+
 const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
   let mode: DriverMode = "deploy";
   const positional: Array<string> = [];
   let stage: string | undefined;
   let dryRun = false;
   let force = false;
+  let detectDrift = false;
   let skipGitCheck = false;
   let skipSmoke = false;
   let skipBuild = false;
   let autoRollback = true;
+  let watchSeconds = 0;
+  let intervalSeconds = 5;
+  let urlOverride: string | undefined;
   const allow: Array<string> = [];
 
   for (let index = 0; index < argv.length; index++) {
@@ -91,6 +111,8 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
       dryRun = true;
     } else if (token === "--force") {
       force = true;
+    } else if (token === "--detect-drift") {
+      detectDrift = true;
     } else if (token === "--skip-git-check") {
       skipGitCheck = true;
     } else if (token === "--skip-smoke") {
@@ -99,6 +121,20 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
       skipBuild = true;
     } else if (token === "--no-auto-rollback") {
       autoRollback = false;
+    } else if (token === "--watch" || token === "--duration") {
+      watchSeconds = parsePositiveInt(argv[++index], token);
+    } else if (token.startsWith("--watch=")) {
+      watchSeconds = parsePositiveInt(token.slice("--watch=".length), "--watch");
+    } else if (token.startsWith("--duration=")) {
+      watchSeconds = parsePositiveInt(token.slice("--duration=".length), "--duration");
+    } else if (token === "--interval") {
+      intervalSeconds = parsePositiveInt(argv[++index], "--interval");
+    } else if (token.startsWith("--interval=")) {
+      intervalSeconds = parsePositiveInt(token.slice("--interval=".length), "--interval");
+    } else if (token === "--url") {
+      urlOverride = argv[++index];
+    } else if (token.startsWith("--url=")) {
+      urlOverride = token.slice("--url=".length);
     } else if (token === "--allow") {
       const value = argv[++index];
       if (value) {
@@ -126,7 +162,13 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
 
   let targetInput: string | undefined;
   const first = positional[0];
-  if (first === "rollback" || first === "preview" || first === "preview-destroy") {
+  if (
+    first === "rollback" ||
+    first === "preview" ||
+    first === "preview-destroy" ||
+    first === "drift" ||
+    first === "watch"
+  ) {
     mode = first;
     targetInput = positional[1];
   } else if (first === "deploy" || first === "plan") {
@@ -141,6 +183,10 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
     throw new Error(`Missing --stage.\n${USAGE}`);
   }
 
+  if (mode === "watch" && watchSeconds === 0) {
+    watchSeconds = 60;
+  }
+
   if (mode === "preview" || mode === "preview-destroy") {
     return {
       mode,
@@ -149,18 +195,22 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
       stage: stage.trim(),
       dryRun,
       force,
+      detectDrift,
       skipGitCheck,
       skipSmoke,
       skipBuild,
       autoRollback,
+      watchSeconds,
+      intervalSeconds,
+      urlOverride,
       allow,
     };
   }
 
   const resolvedInput = targetInput ?? "policy";
   const target = resolveStackTarget(resolvedInput);
-  if (mode === "rollback" && target === undefined) {
-    throw new Error(`Unknown rollback target '${resolvedInput}'.\n${USAGE}`);
+  if ((mode === "rollback" || mode === "drift" || mode === "watch") && target === undefined) {
+    throw new Error(`Unknown ${mode} target '${resolvedInput}'.\n${USAGE}`);
   }
 
   return {
@@ -171,10 +221,14 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
     stage: stage.trim(),
     dryRun,
     force,
+    detectDrift,
     skipGitCheck,
     skipSmoke,
     skipBuild,
     autoRollback,
+    watchSeconds,
+    intervalSeconds,
+    urlOverride,
     allow,
   };
 };
@@ -385,6 +439,136 @@ const runSmokeChecks = Effect.fn("SafeDeploy.smokeChecks")(function* (
   return true;
 });
 
+const runWatchProbe = Effect.fn("SafeDeploy.watchProbe")(function* (check: SmokeCheckSpec) {
+  const client = yield* HttpClient.HttpClient;
+  const backoffs = ["250 millis", "500 millis"] as const;
+  let lastTransportError = "unknown transport error";
+  for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+    const result = yield* client.get(check.url).pipe(
+      Effect.flatMap((response) =>
+        response.text.pipe(
+          Effect.map((body): WatchObservation => {
+            if (response.status < 200 || response.status >= 300) {
+              return {
+                route: check.label,
+                kind: "http-error",
+                status: response.status,
+                detail: `HTTP ${response.status}`,
+              };
+            }
+            if (!verifySmokeBody(check.expect, body)) {
+              return {
+                route: check.label,
+                kind: "http-error",
+                status: response.status,
+                detail: `unexpected body (${body.slice(0, 120)})`,
+              };
+            }
+            return { route: check.label, kind: "ok", status: response.status };
+          }),
+        ),
+      ),
+      Effect.catch((error) =>
+        Effect.succeed({
+          route: check.label,
+          kind: "transport-blip" as const,
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
+    // Real HTTP responses are never retried; only transport errors retry with bounded backoff.
+    if (result.kind !== "transport-blip") return result;
+    lastTransportError = result.detail;
+    if (attempt < backoffs.length) {
+      yield* Effect.sleep(backoffs[attempt]!);
+    }
+  }
+  return {
+    route: check.label,
+    kind: "transport-blip",
+    detail: lastTransportError,
+  } satisfies WatchObservation;
+});
+
+const runPostDeployWatch = Effect.fn("SafeDeploy.watch")(function* (input: {
+  readonly checks: ReadonlyArray<SmokeCheckSpec>;
+  readonly durationSeconds: number;
+  readonly intervalSeconds: number;
+}) {
+  if (input.checks.length === 0) {
+    printLine("No public watch routes defined for this stack; skipping watch.");
+    return true;
+  }
+  const totalCycles = Math.max(1, Math.ceil(input.durationSeconds / input.intervalSeconds));
+  printLine(
+    `Watching ${input.checks.length} route(s) for ${input.durationSeconds}s (${totalCycles} cycle(s), every ${input.intervalSeconds}s)...`,
+  );
+  const cycles: Array<ReadonlyArray<WatchObservation>> = [];
+  for (let index = 0; index < totalCycles; index++) {
+    const observations: Array<WatchObservation> = [];
+    for (const check of input.checks) {
+      observations.push(yield* runWatchProbe(check));
+    }
+    cycles.push(observations);
+    const interim = evaluateWatchCycles(cycles);
+    if (!interim.ok && interim.reason !== "transport-blip-ratio") {
+      printError(`Watch failed (${interim.reason}): ${interim.detail}`);
+      process.exitCode = 1;
+      return false;
+    }
+    if (index + 1 < totalCycles) {
+      yield* Effect.sleep(`${input.intervalSeconds} seconds`);
+    }
+  }
+  const finalVerdict = evaluateWatchCycles(cycles);
+  if (!finalVerdict.ok) {
+    printError(`Watch failed (${finalVerdict.reason}): ${finalVerdict.detail}`);
+    process.exitCode = 1;
+    return false;
+  }
+  printLine(`Watch passed: ${finalVerdict.detail}`);
+  return true;
+});
+
+const scanTargetDrift = Effect.fn("SafeDeploy.drift")(function* (input: {
+  readonly target: StackTargetSpec;
+  readonly stage: string;
+}) {
+  const entrypoint = NodePath.join(REPO_ROOT, input.target.entrypoint);
+  const workingDir = NodePath.join(REPO_ROOT, input.target.packageDir);
+
+  return yield* withWorkingDir(
+    workingDir,
+    Effect.gen(function* () {
+      const stack = yield* Alchemist.importStack(entrypoint);
+      const scan = yield* Alchemist.Drift.scan({
+        stack,
+        stage: input.stage,
+        stateAccess: "read-only",
+        updateStateStore: false,
+      });
+      printLine(
+        `Drift scan (${scan.stack.name}/${scan.stack.stage}): ${scan.resources.length} resource(s) checked`,
+      );
+      for (const resource of scan.resources) {
+        const note = resource.reason ? ` — ${resource.reason}` : "";
+        printLine(`  [${resource.logicalId}] ${resource.status} (${resource.resourceType})${note}`);
+      }
+      const drifted = Alchemist.Drift.hasDrift(scan);
+      const unchecked = Alchemist.Drift.hasUnchecked(scan);
+      if (drifted || unchecked) {
+        printError(
+          `Drift detected on ${scan.stack.name}/${scan.stack.stage}: drifted=${drifted}, unstable=${unchecked}.`,
+        );
+        process.exitCode = 1;
+        return false;
+      }
+      printLine(`Drift scan clean: ${scan.stack.name}/${scan.stack.stage} is in sync.`);
+      return true;
+    }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
+  );
+});
+
 const withWorkingDir = <A, E, R>(
   dir: string,
   effect: Effect.Effect<A, E, R>,
@@ -405,9 +589,12 @@ const deploySingleStack = (input: {
   readonly stage: string;
   readonly dryRun: boolean;
   readonly force: boolean;
+  readonly detectDrift: boolean;
   readonly skipSmoke: boolean;
   readonly skipBuild: boolean;
   readonly autoRollback: boolean;
+  readonly watchSeconds: number;
+  readonly intervalSeconds: number;
   readonly allow: ReadonlyArray<string>;
 }) => {
   const entrypoint = input.target
@@ -422,109 +609,123 @@ const deploySingleStack = (input: {
     packSandboxTarballIfNeeded(input.force);
   }
 
-  return withWorkingDir(
-    workingDir,
-    Effect.gen(function* () {
-      const stack = yield* Alchemist.importStack(entrypoint);
-      const snapshot = yield* Alchemist.plan({
-        stack,
-        stage: input.stage,
-        operation: "deploy",
-        force: input.force,
-        stateAccess: input.dryRun ? "read-only" : "read-write",
-        updateStateStore: !input.dryRun,
-      });
+  return Effect.gen(function* () {
+    if (input.detectDrift && input.target) {
+      const clean = yield* scanTargetDrift({ target: input.target, stage: input.stage });
+      if (!clean) return false;
+    }
 
-      printSummary(snapshot, input.stage);
-
-      const shouldApply = printClassification(
-        classifyPlan(snapshot.native, mergedAllow),
-        input.dryRun,
-      );
-      if (!shouldApply) return process.exitCode !== 1;
-
-      const plannedWorkers = extractPlannedWorkers(snapshot.native);
-      const previousVersions = new Map<string, string | null>();
-      for (const worker of plannedWorkers) {
-        previousVersions.set(
-          worker.logicalId,
-          yield* fetchActiveWorkerVersion(snapshot, worker.accountId, worker.scriptName),
-        );
-      }
-
-      const outputs = yield* Alchemist.apply(snapshot);
-      printOutputs(outputs);
-
-      const snapshots: Array<WorkerSnapshot> = [];
-      for (const worker of plannedWorkers) {
-        const previousVersionId = previousVersions.get(worker.logicalId) ?? null;
-        const deployedVersionId = yield* waitForDeployedWorkerVersion(
-          snapshot,
-          worker,
-          previousVersionId,
-        );
-        snapshots.push({
-          logicalId: worker.logicalId,
-          scriptName: worker.scriptName,
-          accountId: worker.accountId,
-          previousVersionId,
-          deployedVersionId,
-        });
-      }
-
-      const now = yield* DateTime.now;
-      const commitSha = readGitHeadSha();
-      const baseReceipt: ApplyReceipt | undefined = input.target
-        ? {
-            target: input.target.name,
-            stackName: snapshot.stack.name,
-            stage: input.stage,
-            commitSha,
-            appliedAt: DateTime.formatIso(now),
-            workers: snapshots,
-          }
-        : undefined;
-      if (baseReceipt) {
-        saveReceipt(baseReceipt);
-      }
-
-      if (!input.skipSmoke && input.target) {
-        const checks = buildSmokeChecks({
-          target: input.target.name,
+    return yield* withWorkingDir(
+      workingDir,
+      Effect.gen(function* () {
+        const stack = yield* Alchemist.importStack(entrypoint);
+        const snapshot = yield* Alchemist.plan({
+          stack,
           stage: input.stage,
-          outputs,
+          operation: "deploy",
+          force: input.force,
+          stateAccess: input.dryRun ? "read-only" : "read-write",
+          updateStateStore: !input.dryRun,
         });
-        const rollbackWorkers = snapshots.filter(
-          (entry): entry is WorkerSnapshot & { readonly previousVersionId: string } =>
-            entry.previousVersionId !== null,
-        );
-        const rollbackHint =
-          rollbackWorkers.length > 0
-            ? `vp run --filter t3code-plana-policy deploy:rollback ${input.target.name} --stage ${input.stage}`
-            : undefined;
-        const healthy = yield* runSmokeChecks(checks, rollbackHint).pipe(
-          Effect.provide(FetchHttpClient.layer),
-        );
-        if (!healthy && input.autoRollback && rollbackWorkers.length > 0) {
-          printError("Post-deploy smoke check failed — triggering automatic Worker rollback...");
-          yield* applyWorkerRollbacks(
-            snapshot,
-            rollbackWorkers,
-            `Auto-rollback ${input.target.name}/${input.stage} after failed smoke check (${commitSha.slice(0, 10)})`,
-          );
-          if (baseReceipt) {
-            saveReceipt({ ...baseReceipt, rolledBack: true });
-          }
-          yield* runSmokeChecks(checks).pipe(Effect.provide(FetchHttpClient.layer));
-          process.exitCode = 1;
-          return false;
-        }
-        return healthy;
-      }
 
-      return true;
-    }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
-  );
+        printSummary(snapshot, input.stage);
+
+        const shouldApply = printClassification(
+          classifyPlan(snapshot.native, mergedAllow),
+          input.dryRun,
+        );
+        if (!shouldApply) return process.exitCode !== 1;
+
+        const plannedWorkers = extractPlannedWorkers(snapshot.native);
+        const previousVersions = new Map<string, string | null>();
+        for (const worker of plannedWorkers) {
+          previousVersions.set(
+            worker.logicalId,
+            yield* fetchActiveWorkerVersion(snapshot, worker.accountId, worker.scriptName),
+          );
+        }
+
+        const outputs = yield* Alchemist.apply(snapshot);
+        printOutputs(outputs);
+
+        const snapshots: Array<WorkerSnapshot> = [];
+        for (const worker of plannedWorkers) {
+          const previousVersionId = previousVersions.get(worker.logicalId) ?? null;
+          const deployedVersionId = yield* waitForDeployedWorkerVersion(
+            snapshot,
+            worker,
+            previousVersionId,
+          );
+          snapshots.push({
+            logicalId: worker.logicalId,
+            scriptName: worker.scriptName,
+            accountId: worker.accountId,
+            previousVersionId,
+            deployedVersionId,
+          });
+        }
+
+        const now = yield* DateTime.now;
+        const commitSha = readGitHeadSha();
+        const baseReceipt: ApplyReceipt | undefined = input.target
+          ? {
+              target: input.target.name,
+              stackName: snapshot.stack.name,
+              stage: input.stage,
+              commitSha,
+              appliedAt: DateTime.formatIso(now),
+              workers: snapshots,
+            }
+          : undefined;
+        if (baseReceipt) {
+          saveReceipt(baseReceipt);
+        }
+
+        if (!input.skipSmoke && input.target) {
+          const checks = buildSmokeChecks({
+            target: input.target.name,
+            stage: input.stage,
+            outputs,
+          });
+          const rollbackWorkers = snapshots.filter(
+            (entry): entry is WorkerSnapshot & { readonly previousVersionId: string } =>
+              entry.previousVersionId !== null,
+          );
+          const rollbackHint =
+            rollbackWorkers.length > 0
+              ? `vp run --filter t3code-plana-policy deploy:rollback ${input.target.name} --stage ${input.stage}`
+              : undefined;
+          let healthy = yield* runSmokeChecks(checks, rollbackHint).pipe(
+            Effect.provide(FetchHttpClient.layer),
+          );
+          if (healthy && input.watchSeconds > 0) {
+            healthy = yield* runPostDeployWatch({
+              checks,
+              durationSeconds: input.watchSeconds,
+              intervalSeconds: input.intervalSeconds,
+            }).pipe(Effect.provide(FetchHttpClient.layer));
+          }
+          if (!healthy && input.autoRollback && rollbackWorkers.length > 0) {
+            printError("Post-deploy verification failed — triggering automatic Worker rollback...");
+            yield* applyWorkerRollbacks(
+              snapshot,
+              rollbackWorkers,
+              `Auto-rollback ${input.target.name}/${input.stage} after failed verification (${commitSha.slice(0, 10)})`,
+            );
+            if (baseReceipt) {
+              saveReceipt({ ...baseReceipt, rolledBack: true });
+            }
+            yield* runSmokeChecks(checks).pipe(Effect.provide(FetchHttpClient.layer));
+            process.exitCode = 1;
+            return false;
+          }
+          return healthy;
+        }
+
+        return true;
+      }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
+    );
+  });
 };
 
 const destroyPreviewStack = (input: {
@@ -621,6 +822,26 @@ const run = Effect.gen(function* () {
     verifyProdGitState();
   }
 
+  if (args.mode === "drift") {
+    yield* scanTargetDrift({ target: args.target!, stage: args.stage });
+    return;
+  }
+
+  if (args.mode === "watch") {
+    const checks = buildSmokeChecks({
+      target: args.target!.name,
+      stage: args.stage,
+      outputs: undefined,
+      urlOverride: args.urlOverride,
+    });
+    yield* runPostDeployWatch({
+      checks,
+      durationSeconds: args.watchSeconds,
+      intervalSeconds: args.intervalSeconds,
+    }).pipe(Effect.provide(FetchHttpClient.layer));
+    return;
+  }
+
   if (args.mode === "rollback") {
     yield* rollbackTarget({
       target: args.target!,
@@ -642,9 +863,12 @@ const run = Effect.gen(function* () {
         stage: args.stage,
         dryRun: args.dryRun,
         force: args.force,
+        detectDrift: args.detectDrift,
         skipSmoke: args.skipSmoke,
         skipBuild: args.skipBuild,
         autoRollback: args.autoRollback,
+        watchSeconds: args.watchSeconds,
+        intervalSeconds: args.intervalSeconds,
         allow: args.allow,
       });
       if (!ok) return;
@@ -668,9 +892,12 @@ const run = Effect.gen(function* () {
     stage: args.stage,
     dryRun: args.dryRun,
     force: args.force,
+    detectDrift: args.detectDrift,
     skipSmoke: args.skipSmoke,
     skipBuild: args.skipBuild,
     autoRollback: args.autoRollback,
+    watchSeconds: args.watchSeconds,
+    intervalSeconds: args.intervalSeconds,
     allow: args.allow,
   });
 });

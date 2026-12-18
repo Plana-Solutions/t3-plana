@@ -9,6 +9,7 @@ import {
   decodeBuildStamp,
   encodeApplyReceipt,
   encodeBuildStamp,
+  evaluateWatchCycles,
   extractPlannedWorkers,
   isBuildStampMatch,
   isEphemeralPreviewStage,
@@ -239,4 +240,39 @@ it("matches content-hashed build stamps only when version, inputs, and both arti
       sandboxFilesSha256: "tampered-bundle",
     }),
   );
+});
+
+it("evaluates post-deploy watch cycles for HTTP errors, consecutive transport failures, and blip ratio", () => {
+  const okHealth = { route: "/health", kind: "ok" as const, status: 200 };
+  const okJwks = { route: "/jwks", kind: "ok" as const, status: 200 };
+  const blipHealth = { route: "/health", kind: "transport-blip" as const, detail: "ETIMEDOUT" };
+
+  // Isolated transport blip in a long healthy run (<5%) passes.
+  const mostlyHealthy = Array.from({ length: 12 }, (_, index) =>
+    index === 3 ? [blipHealth, okJwks] : [okHealth, okJwks],
+  );
+  const healthyVerdict = evaluateWatchCycles(mostlyHealthy);
+  assert.isTrue(healthyVerdict.ok);
+  assert.equal(healthyVerdict.reason, "healthy");
+  assert.equal(healthyVerdict.transportBlips, 1);
+
+  // Real HTTP error fails immediately on first observed cycle.
+  const httpFail = evaluateWatchCycles([
+    [okHealth, { route: "/jwks", kind: "http-error", status: 500, detail: "HTTP 500" }],
+  ]);
+  assert.isFalse(httpFail.ok);
+  assert.equal(httpFail.reason, "http-error");
+
+  // Two consecutive transport blips on the same route fail.
+  const streakFail = evaluateWatchCycles([
+    [blipHealth, okJwks],
+    [blipHealth, okJwks],
+  ]);
+  assert.isFalse(streakFail.ok);
+  assert.equal(streakFail.reason, "persistent-transport-failure");
+
+  // Single blip in a tiny 2-observation run exceeds 5% ratio.
+  const ratioFail = evaluateWatchCycles([[blipHealth, okJwks]]);
+  assert.isFalse(ratioFail.ok);
+  assert.equal(ratioFail.reason, "transport-blip-ratio");
 });

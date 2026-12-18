@@ -121,4 +121,11 @@ it("permits only exact allowlisted destructive changes and keeps others blocked"
     wrongKind.violations.map((entry) => `${entry.kind}:${entry.target}`),
     ["replace:PlanaSandboxImage"],
   );
+
+  // Unqualified resource names and unknown action kinds must be rejected rather than broadening approval.
+  assert.throws(() => classifyPlan(plan, ["PlanaSandboxImage"]), /qualified '<kind>:<target>'/);
+  assert.throws(
+    () => classifyPlan(plan, ["nuke:PlanaSandboxImage"]),
+    /qualified '<kind>:<target>'/,
+  );
 });

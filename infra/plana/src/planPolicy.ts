@@ -1,6 +1,9 @@
 import type * as Plan from "alchemy/Plan";
 
-export type DestructiveActionKind = "delete" | "orphaned" | "replace" | "sub-delete" | "unbind";
+const DESTRUCTIVE_ACTION_KINDS = ["delete", "orphaned", "replace", "sub-delete", "unbind"] as const;
+export type DestructiveActionKind = (typeof DESTRUCTIVE_ACTION_KINDS)[number];
+
+const QUALIFIED_ALLOW_PATTERN = new RegExp(`^(?:${DESTRUCTIVE_ACTION_KINDS.join("|")}):\\S+$`, "u");
 
 export interface PlanViolation {
   readonly kind: DestructiveActionKind;
@@ -16,19 +19,35 @@ export interface PlanClassification {
 
 type PlanShape = Pick<Plan.Plan, "resources" | "deletions">;
 
+const parseAllowlist = (allowEntries: ReadonlyArray<string>): ReadonlySet<string> => {
+  const allow = new Set<string>();
+  for (const raw of allowEntries) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (!QUALIFIED_ALLOW_PATTERN.test(trimmed)) {
+      throw new Error(
+        `Invalid --allow entry '${trimmed}'. Must use qualified '<kind>:<target>' syntax where <kind> is one of ${DESTRUCTIVE_ACTION_KINDS.join(", ")}.`,
+      );
+    }
+    allow.add(trimmed);
+  }
+  return allow;
+};
+
 const isAllowlisted = (violation: PlanViolation, allow: ReadonlySet<string>): boolean =>
-  allow.has(`${violation.kind}:${violation.target}`) || allow.has(violation.target);
+  allow.has(`${violation.kind}:${violation.target}`);
 
 /**
  * Classifies an Alchemy native plan before apply.
  * Creates, updates, adoptions and noops pass automatically; deletions, orphans,
- * replacements, nested sub-deletes and binding removals fail unless explicitly allowlisted.
+ * replacements, nested sub-deletes and binding removals fail unless explicitly allowlisted
+ * using exact `<kind>:<target>` approvals.
  */
 export const classifyPlan = (
   plan: PlanShape,
   allowEntries: ReadonlyArray<string> = [],
 ): PlanClassification => {
-  const allow = new Set(allowEntries.map((entry) => entry.trim()).filter(Boolean));
+  const allow = parseAllowlist(allowEntries);
   const destructive: Array<PlanViolation> = [];
 
   for (const deletion of Object.values(plan.deletions)) {

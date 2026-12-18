@@ -115,11 +115,16 @@ jobs:
           [[ "$sandbox_wake" == "true" && "$sandbox_wake_stage" == "prod" ]] && needs_prod=true
 
           # `depot ci run` can apply local changes while reporting main, and a rerun of an older
-          # push would roll production back: deploy only main's current tip, unmodified.
+          # push would roll production back: never mint the production-capable Infisical identity
+          # from a dirty or non-pushed tree, and require main's exact tip for any prod deploy.
+          head=$(git rev-parse HEAD)
+          if [[ "$head" != "$GITHUB_SHA" || -n "$(git status --porcelain)" ]]; then
+            echo "Working tree does not match pushed commit $GITHUB_SHA; refusing credentialed deploy." >&2
+            exit 1
+          fi
           if [[ "$needs_prod" == "true" ]]; then
-            head=$(git rev-parse HEAD)
             main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
-            if [[ "$GITHUB_REF_FULL" != "refs/heads/main" || "$head" != "$GITHUB_SHA" || "$main" != "$GITHUB_SHA" || -n "$(git status --porcelain)" ]]; then
+            if [[ "$GITHUB_REF_FULL" != "refs/heads/main" || "$main" != "$GITHUB_SHA" ]]; then
               echo "The tree is not main's pushed tip $main; not deploying to prod." >&2
               exit 1
             fi
@@ -175,12 +180,22 @@ jobs:
           ${{ inputs.force && 'args+=(--force)' || 'true' }}
           [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
           vp run --filter t3code-plana-policy deploy:safe executor "${args[@]}"
+      - name: Upload deploy receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-receipt-executor-${{ needs.detect.outputs.executor_stage }}-${{ github.run_id }}
+          path: infra/plana/.alchemy/receipts/executor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   deploy_plana_policy:
     name: Deploy Plana Policy (${{ needs.detect.outputs.plana_policy_stage }})
     # PlanaPolicyApi references the PlanaSandboxBackups bucket from the PlanaSandboxWake stack.
     needs: [detect, deploy_sandbox_wake]
-    if: ${{ !cancelled() && needs.detect.outputs.plana_policy == 'true' && needs.deploy_sandbox_wake.result != 'failure' }}
+    if: >-
+      ${{ !cancelled() && needs.detect.outputs.plana_policy == 'true' &&
+        (needs.detect.outputs.sandbox_wake != 'true' || needs.deploy_sandbox_wake.result == 'success') }}
     concurrency:
       group: plana-policy-${{ needs.detect.outputs.plana_policy_stage }}
       cancel-in-progress: false
@@ -215,11 +230,23 @@ jobs:
           ${{ inputs.force && 'args+=(--force)' || 'true' }}
           [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
           vp run --filter t3code-plana-policy deploy:safe policy "${args[@]}"
+      - name: Upload deploy receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-receipt-policy-${{ needs.detect.outputs.plana_policy_stage }}-${{ github.run_id }}
+          path: infra/plana/.alchemy/receipts/policy/
+          if-no-files-found: ignore
+          retention-days: 30
 
   deploy_relay:
     name: Deploy T3 Code Relay (${{ needs.detect.outputs.relay_stage }})
-    needs: detect
-    if: ${{ !cancelled() && needs.detect.outputs.relay == 'true' }}
+    # Relay binds SandboxWake and PlanaPolicyApi via cross-stack Worker.ref; enforce Sandbox Wake -> Policy -> Relay.
+    needs: [detect, deploy_sandbox_wake, deploy_plana_policy]
+    if: >-
+      ${{ !cancelled() && needs.detect.outputs.relay == 'true' &&
+        (needs.detect.outputs.sandbox_wake != 'true' || needs.deploy_sandbox_wake.result == 'success') &&
+        (needs.detect.outputs.plana_policy != 'true' || needs.deploy_plana_policy.result == 'success') }}
     concurrency:
       group: t3code-relay-${{ needs.detect.outputs.relay_stage }}
       cancel-in-progress: false
@@ -255,6 +282,14 @@ jobs:
           ${{ inputs.force && 'args+=(--force)' || 'true' }}
           [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
           vp run --filter t3code-plana-policy deploy:safe relay "${args[@]}"
+      - name: Upload deploy receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-receipt-relay-${{ needs.detect.outputs.relay_stage }}-${{ github.run_id }}
+          path: infra/plana/.alchemy/receipts/relay/
+          if-no-files-found: ignore
+          retention-days: 30
 
   deploy_sandbox_wake:
     name: Deploy Plana Sandbox Wake (${{ needs.detect.outputs.sandbox_wake_stage }})
@@ -296,7 +331,15 @@ jobs:
           ALLOW_DESTRUCTIVE: ${{ inputs.allow_destructive || '' }}
         run: |
           set -euo pipefail
-          args=(--stage "${{ needs.detect.outputs.sandbox_wake_stage }}")
+          args=(--stage "${{ needs.detect.outputs.sandbox_wake_stage }}" --skip-build)
           ${{ inputs.force && 'args+=(--force)' || 'true' }}
           [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
           vp run --filter t3code-plana-policy deploy:safe sandbox-wake "${args[@]}"
+      - name: Upload deploy receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-receipt-sandbox-wake-${{ needs.detect.outputs.sandbox_wake_stage }}-${{ github.run_id }}
+          path: infra/plana/.alchemy/receipts/sandbox-wake/
+          if-no-files-found: ignore
+          retention-days: 30

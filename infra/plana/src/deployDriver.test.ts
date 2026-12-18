@@ -11,37 +11,102 @@ import {
   encodeBuildStamp,
   evaluateWatchCycles,
   extractPlannedWorkers,
+  inspectWorkerDeployment,
   isBuildStampMatch,
   isEphemeralPreviewStage,
+  parseDriverArgs,
+  planWorkerRollbacks,
   PREVIEW_DEPLOY_ORDER,
   PREVIEW_DESTROY_ORDER,
+  previewEnvironment,
   resolveStackTarget,
   verifySmokeBody,
 } from "./deployDriver.ts";
 
 it("resolves stack targets by short name, alias, or entrypoint path", () => {
   assert.equal(resolveStackTarget("policy")?.entrypoint, "infra/plana/alchemy.run.ts");
+  assert.deepEqual(resolveStackTarget("policy")?.autoRollbackWorkerIds, ["PlanaPolicyApi"]);
   assert.equal(resolveStackTarget("plana-policy")?.name, "policy");
   assert.equal(resolveStackTarget("alchemy.run.ts")?.name, "policy");
   assert.equal(resolveStackTarget("sandbox-wake")?.entrypoint, "infra/plana/sandboxWake.run.ts");
   assert.deepEqual(resolveStackTarget("sandbox-wake")?.defaultAllow, ["replace:PlanaSandboxImage"]);
   assert.equal(resolveStackTarget("bedrock")?.entrypoint, "infra/plana/aiBedrock.run.ts");
   assert.equal(resolveStackTarget("executor")?.entrypoint, "infra/executor/alchemy.run.ts");
+  // Executor's only Worker is its backup monitor; Hetzner failures must never roll it back.
+  assert.deepEqual(resolveStackTarget("executor")?.autoRollbackWorkerIds, []);
   assert.equal(resolveStackTarget("relay")?.entrypoint, "infra/relay/alchemy.run.ts");
+  assert.deepEqual(resolveStackTarget("relay")?.autoRollbackWorkerIds, ["T3CodeRelay"]);
   assert.isUndefined(resolveStackTarget("unknown-stack"));
 });
 
-it("enforces ephemeral preview stage naming aligned with upstream relay sweepers", () => {
+it("enforces pr-<n> ephemeral preview stage naming aligned with upstream relay sweepers", () => {
   assert.isTrue(isEphemeralPreviewStage("pr-66"));
   assert.isTrue(isEphemeralPreviewStage("pr-1"));
-  assert.isTrue(isEphemeralPreviewStage("dev_minoo"));
+  assert.isFalse(isEphemeralPreviewStage("dev_minoo"));
   assert.isFalse(isEphemeralPreviewStage("prod"));
   assert.isFalse(isEphemeralPreviewStage("staging"));
   assert.isFalse(isEphemeralPreviewStage("dev"));
   assert.isFalse(isEphemeralPreviewStage("pr-0"));
   assert.throws(() => assertPreviewStage("prod"));
   assert.throws(() => assertPreviewStage("dev"));
+  assert.throws(() => assertPreviewStage("dev_alice"));
   assert.deepEqual(PREVIEW_DESTROY_ORDER, [...PREVIEW_DEPLOY_ORDER].toReversed());
+  assert.deepEqual(previewEnvironment("pr-66"), {
+    RELAY_DOMAIN: "relay-pr-66.planasolutions.ai",
+    RELAY_POLICY_STACK: "PlanaPolicy",
+    RELAY_SANDBOX_WAKE_STACK: "PlanaSandboxWake",
+    PLANA_AUTH_BASE_URL: "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev",
+    PLANA_AUTH_ISSUER: "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev",
+    PLANA_AUTH_JWKS_URL:
+      "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev/api/plana-auth/jwks",
+    PLANA_AUTH_AUDIENCE: "https://relay-pr-66.planasolutions.ai",
+    PLANA_RELAY_URL: "https://relay-pr-66.planasolutions.ai",
+    T3CODE_RELAY_URL: "https://relay-pr-66.planasolutions.ai",
+    T3CODE_PREVIEW_RELAY_URL: "https://relay-pr-66.planasolutions.ai",
+    PLANA_POLICY_URL: "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev",
+    PLANA_BACKUP_CREDENTIALS_URL:
+      "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev/v1/sandbox-backup-credentials",
+  });
+});
+
+it("rejects malformed CLI flags that could turn dry-runs into live mutations or traverse receipt paths", () => {
+  assert.throws(
+    () => parseDriverArgs(["policy", "--stage", "prod", "--allow", "--dry-run"]),
+    /requires a non-option value/,
+  );
+  assert.throws(
+    () => parseDriverArgs(["preview-destroy", "--stage", "pr-123", "--url", "--dry-run"]),
+    /not supported in 'preview-destroy' mode/,
+  );
+  assert.throws(() => parseDriverArgs(["rollback", "--stage", "prod"]), /Missing required target/);
+  assert.throws(
+    () => parseDriverArgs(["relay", "--stage", "--dry-run"]),
+    /requires a non-option value/,
+  );
+  assert.throws(() => parseDriverArgs(["policy", "--stage", "../../etc"]), /Invalid stage/);
+  assert.throws(
+    () => parseDriverArgs(["policy", "extra", "--stage", "dev"]),
+    /Unexpected extra positional/,
+  );
+  assert.throws(
+    () =>
+      parseDriverArgs(["watch", "policy", "--stage", "dev", "--url", "http://insecure.example"]),
+    /must use https:\/\//,
+  );
+
+  const validRollback = parseDriverArgs([
+    "rollback",
+    "policy",
+    "--stage",
+    "prod",
+    "--receipt",
+    "/tmp/prod.json",
+    "--dry-run",
+  ]);
+  assert.equal(validRollback.mode, "rollback");
+  assert.equal(validRollback.target?.name, "policy");
+  assert.equal(validRollback.receiptPath, "/tmp/prod.json");
+  assert.isTrue(validRollback.dryRun);
 });
 
 it("enforces clean origin/main tip for prod deploys", () => {
@@ -75,7 +140,7 @@ it("enforces clean origin/main tip for prod deploys", () => {
   );
 });
 
-it("builds stack-specific smoke checks and validates response payloads", () => {
+it("builds stack-specific smoke checks and strictly validates response payloads", () => {
   assert.deepEqual(buildSmokeChecks({ target: "policy", stage: "prod", outputs: {} }), [
     {
       label: "Plana Policy /health",
@@ -93,17 +158,17 @@ it("builds stack-specific smoke checks and validates response payloads", () => {
     buildSmokeChecks({
       target: "policy",
       stage: "pr-66",
-      outputs: { url: "https://plana-policy-api-pr-66.workers.dev/" },
+      outputs: { url: "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev/" },
     }),
     [
       {
         label: "Plana Policy /health",
-        url: "https://plana-policy-api-pr-66.workers.dev/health",
+        url: "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev/health",
         expect: "health-ok",
       },
       {
         label: "Plana Policy JWKS",
-        url: "https://plana-policy-api-pr-66.workers.dev/api/plana-auth/jwks",
+        url: "https://plana-policy-api-pr-66.plana-marketing-site.workers.dev/api/plana-auth/jwks",
         expect: "jwks-keys",
       },
     ],
@@ -128,6 +193,8 @@ it("builds stack-specific smoke checks and validates response payloads", () => {
   assert.deepEqual(buildSmokeChecks({ target: "sandbox-wake", stage: "prod", outputs: {} }), []);
 
   assert.isTrue(verifySmokeBody("health-ok", '{"ok":true}'));
+  assert.isFalse(verifySmokeBody("health-ok", '{"ok":false}'));
+  assert.isFalse(verifySmokeBody("health-ok", '{"ok":"true"}'));
   assert.isFalse(verifySmokeBody("health-ok", '{"status":"down"}'));
   assert.isTrue(verifySmokeBody("jwks-keys", '{"keys":[{"kty":"OKP"}]}'));
   assert.isFalse(verifySmokeBody("jwks-keys", '{"keys":[]}'));
@@ -135,14 +202,18 @@ it("builds stack-specific smoke checks and validates response payloads", () => {
   assert.isFalse(verifySmokeBody("json-object", "[]"));
 });
 
-it("extracts planned Cloudflare Workers, selects primary active version, and round-trips receipts", () => {
+it("extracts planned Cloudflare Workers, inspects split deployments, and validates rollback plans", () => {
   const workers = extractPlannedWorkers({
     resources: {
       PlanaPolicyApi: {
         action: "update",
         resource: { FQN: "PlanaPolicyApi", LogicalId: "PlanaPolicyApi", Type: "Cloudflare.Worker" },
         state: {
-          attr: { workerName: "plana-policy-api-dev", accountId: "cf-acct-1" },
+          attr: {
+            workerName: "plana-policy-api-dev",
+            accountId: "cf-acct-1",
+            versionId: "ver-persisted",
+          },
         },
         bindings: [],
       },
@@ -158,12 +229,24 @@ it("extracts planned Cloudflare Workers, selects primary active version, and rou
   assert.deepEqual(workers, [
     {
       logicalId: "PlanaPolicyApi",
+      fqn: "PlanaPolicyApi",
       scriptName: "plana-policy-api-dev",
       accountId: "cf-acct-1",
       action: "update",
+      persistedVersionId: "ver-persisted",
     },
   ]);
 
+  const split = inspectWorkerDeployment([
+    {
+      versions: [
+        { versionId: "ver-canary", percentage: 10 },
+        { versionId: "ver-main", percentage: 90 },
+      ],
+    },
+  ]);
+  assert.equal(split.primaryVersionId, "ver-main");
+  assert.isTrue(split.isSplit);
   assert.equal(
     activeWorkerVersionId([
       {
@@ -183,18 +266,100 @@ it("extracts planned Cloudflare Workers, selects primary active version, and rou
     stage: "dev",
     commitSha: "13cffd20ba",
     appliedAt: "2026-12-18T17:00:00.000Z",
-    rolledBack: false,
+    status: "applied" as const,
     workers: [
       {
         logicalId: "PlanaPolicyApi",
         scriptName: "plana-policy-api-dev",
         accountId: "cf-acct-1",
+        action: "update",
         previousVersionId: "ver-prev",
+        previousAllocation: [{ versionId: "ver-prev", percentage: 100 }],
         deployedVersionId: "ver-next",
       },
     ],
   };
   assert.deepEqual(decodeApplyReceipt(encodeApplyReceipt(receipt)), receipt);
+
+  // Valid rollback when live version matches deployedVersionId.
+  const okPlan = planWorkerRollbacks({
+    receipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "dev",
+    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-next"]]),
+    automatic: false,
+    force: false,
+  });
+  assert.isTrue(okPlan.ok);
+  if (okPlan.ok) {
+    assert.deepEqual(okPlan.workers[0]?.targetVersions, [
+      { versionId: "ver-prev", percentage: 100 },
+    ]);
+  }
+
+  // Concurrent newer deploy (ver-v3) blocks rollback without --force.
+  const stalePlan = planWorkerRollbacks({
+    receipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "dev",
+    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-v3"]]),
+    automatic: false,
+    force: false,
+  });
+  assert.isFalse(stalePlan.ok);
+
+  // Already rolled-back receipt blocks repeat rollback without --force.
+  const repeatPlan = planWorkerRollbacks({
+    receipt: { ...receipt, status: "rolled-back", rolledBack: true },
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "dev",
+    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-next"]]),
+    automatic: false,
+    force: false,
+  });
+  assert.isFalse(repeatPlan.ok);
+
+  // Split pre-deploy traffic blocks automatic rollback so a canary split is not collapsed silently.
+  const splitReceipt = {
+    ...receipt,
+    workers: [
+      {
+        ...receipt.workers[0]!,
+        previousAllocation: [
+          { versionId: "ver-prev", percentage: 90 },
+          { versionId: "ver-canary", percentage: 10 },
+        ],
+      },
+    ],
+  };
+  const autoSplitPlan = planWorkerRollbacks({
+    receipt: splitReceipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "dev",
+    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-next"]]),
+    automatic: true,
+    force: false,
+  });
+  assert.isFalse(autoSplitPlan.ok);
+
+  // Manual rollback preserves the recorded split allocation.
+  const manualSplitPlan = planWorkerRollbacks({
+    receipt: splitReceipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "dev",
+    liveVersionsByLogicalId: new Map([["PlanaPolicyApi", "ver-next"]]),
+    automatic: false,
+    force: false,
+  });
+  assert.isTrue(manualSplitPlan.ok);
+  if (manualSplitPlan.ok) {
+    assert.equal(manualSplitPlan.workers[0]?.targetVersions.length, 2);
+  }
 });
 
 it("matches content-hashed build stamps only when version, inputs, and both artifact digests match", () => {
@@ -242,19 +407,27 @@ it("matches content-hashed build stamps only when version, inputs, and both arti
   );
 });
 
-it("evaluates post-deploy watch cycles for HTTP errors, consecutive transport failures, and blip ratio", () => {
+it("evaluates post-deploy watch cycles tolerating one isolated transport blip while failing on HTTP errors or persistent blips", () => {
   const okHealth = { route: "/health", kind: "ok" as const, status: 200 };
   const okJwks = { route: "/jwks", kind: "ok" as const, status: 200 };
   const blipHealth = { route: "/health", kind: "transport-blip" as const, detail: "ETIMEDOUT" };
 
-  // Isolated transport blip in a long healthy run (<5%) passes.
-  const mostlyHealthy = Array.from({ length: 12 }, (_, index) =>
-    index === 3 ? [blipHealth, okJwks] : [okHealth, okJwks],
+  // A single isolated transport blip in a 12-observation single-route watch (60s @ 5s) must NOT trigger rollback.
+  const singleRouteWatch = Array.from({ length: 12 }, (_, index) =>
+    index === 4 ? [blipHealth] : [okHealth],
   );
-  const healthyVerdict = evaluateWatchCycles(mostlyHealthy);
-  assert.isTrue(healthyVerdict.ok);
-  assert.equal(healthyVerdict.reason, "healthy");
-  assert.equal(healthyVerdict.transportBlips, 1);
+  const isolatedVerdict = evaluateWatchCycles(singleRouteWatch);
+  assert.isTrue(isolatedVerdict.ok);
+  assert.equal(isolatedVerdict.reason, "healthy");
+  assert.equal(isolatedVerdict.transportBlips, 1);
+
+  // Two non-consecutive transport blips in 12 observations (> max(1, floor(5% * 12))) fail on ratio.
+  const noisyWatch = Array.from({ length: 12 }, (_, index) =>
+    index === 2 || index === 8 ? [blipHealth] : [okHealth],
+  );
+  const ratioFail = evaluateWatchCycles(noisyWatch);
+  assert.isFalse(ratioFail.ok);
+  assert.equal(ratioFail.reason, "transport-blip-ratio");
 
   // Real HTTP error fails immediately on first observed cycle.
   const httpFail = evaluateWatchCycles([
@@ -263,16 +436,11 @@ it("evaluates post-deploy watch cycles for HTTP errors, consecutive transport fa
   assert.isFalse(httpFail.ok);
   assert.equal(httpFail.reason, "http-error");
 
-  // Two consecutive transport blips on the same route fail.
+  // Two consecutive transport blips on the same route fail immediately.
   const streakFail = evaluateWatchCycles([
     [blipHealth, okJwks],
     [blipHealth, okJwks],
   ]);
   assert.isFalse(streakFail.ok);
   assert.equal(streakFail.reason, "persistent-transport-failure");
-
-  // Single blip in a tiny 2-observation run exceeds 5% ratio.
-  const ratioFail = evaluateWatchCycles([[blipHealth, okJwks]]);
-  assert.isFalse(ratioFail.ok);
-  assert.equal(ratioFail.reason, "transport-blip-ratio");
 });

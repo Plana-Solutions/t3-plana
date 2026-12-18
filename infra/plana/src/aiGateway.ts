@@ -13,6 +13,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { isDurableStage } from "./stagePolicy.ts";
+
 const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic", "azure-openai"] as const;
 export type ManagedAiGatewayProvider = (typeof MANAGED_AI_GATEWAY_PROVIDERS)[number];
 
@@ -272,10 +274,10 @@ export const applyAiGatewayPolicy = (
   };
 };
 
-const retainInProd = Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod");
+const retainInDurableStage = Effect.map(Alchemy.Stack, ({ stage }) => isDurableStage(stage));
 
 const PlanaAiGatewayStore = Cloudflare.SecretsStore.Store("PlanaAiGatewaySecretsStore").pipe(
-  RemovalPolicy.retain(retainInProd),
+  RemovalPolicy.retain(retainInDurableStage),
 );
 
 export const PlanaAiGateway = Effect.gen(function* () {
@@ -286,7 +288,7 @@ export const PlanaAiGateway = Effect.gen(function* () {
     collectLogs: true,
     logManagement: 100_000,
     logManagementStrategy: "DELETE_OLDEST",
-  }).pipe(RemovalPolicy.retain(retainInProd));
+  }).pipe(RemovalPolicy.retain(retainInDurableStage));
 });
 
 export const PlanaAiGatewayRunToken = Effect.gen(function* () {

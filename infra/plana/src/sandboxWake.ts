@@ -16,12 +16,14 @@ import {
 import { PlanaSandboxBackups, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
 import { makeDeleteBackup } from "./sandboxBackupDeletion.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
+import { isEphemeralPreviewStage } from "./stagePolicy.ts";
 
 // The sandbox runs as root; Claude Code allows full-access mode there only with IS_SANDBOX set.
 const SANDBOX_ENV_NAMES = ["T3CODE_HOSTED_APP_URL", "IS_SANDBOX"] as const;
 
 const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(function* () {
   const { stage } = yield* Alchemy.Stack;
+  const isPreview = isEphemeralPreviewStage(stage);
   const mode = Option.getOrElse(
     yield* Config.option(
       Config.schema(Schema.Literals(["on", "off"]), "PLANA_SANDBOX_PROVISIONING"),
@@ -30,10 +32,19 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
   );
   if (mode !== "on") return undefined;
 
-  const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
+  // Ephemeral preview stages must never inherit dev's T3CODE_RELAY_URL and link sandboxes into dev.
+  const relayUrl = isPreview
+    ? yield* Config.option(Config.NonEmptyString("T3CODE_PREVIEW_RELAY_URL"))
+    : yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
   if (Option.isNone(relayUrl)) {
+    if (isPreview) return undefined;
     return yield* Effect.die(
       "PLANA_SANDBOX_PROVISIONING is on, so set T3CODE_RELAY_URL (the relay URL new sandboxes link to)",
+    );
+  }
+  if (isPreview && !relayUrl.value.includes(stage)) {
+    return yield* Effect.die(
+      `T3CODE_PREVIEW_RELAY_URL must target preview stage '${stage}' (got '${relayUrl.value}')`,
     );
   }
   const backupKey = Option.filter(
@@ -79,17 +90,23 @@ export const layer = SandboxWakeWorker.make(
     workersDev: false,
   },
   Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
+    const previewPrefix = isEphemeralPreviewStage(stage) ? `${stage}-` : undefined;
     const apiKey = yield* Config.schema(
       Schema.RedactedFromValue(Schema.NonEmptyString),
       "DAYTONA_SANDBOX_WAKE_API_KEY",
     );
-    const client = yield* Daytona.CreateSandbox(PlanaSandboxImage, { apiKey });
+    const client = yield* Daytona.CreateSandbox(PlanaSandboxImage, {
+      apiKey,
+      ...(previewPrefix ? { prefix: previewPrefix } : {}),
+    });
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
-    const bucket = yield* Cloudflare.R2.ReadWriteBucket(PlanaSandboxBackups);
+    const bucket = yield* Cloudflare.R2.ReadWriteBucket(yield* PlanaSandboxBackups);
     const handlers = makeDaytonaWakeHandlers({
       client,
       runtimeContext,
       deleteBackup: makeDeleteBackup(bucket),
+      ...(previewPrefix ? { sandboxNamePrefix: previewPrefix } : {}),
       provisioning: yield* readProvisioningConfig(),
     });
     return makeSandboxWakeHttpEffect.pipe(Effect.provide(handlers));

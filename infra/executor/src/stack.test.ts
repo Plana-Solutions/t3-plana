@@ -79,7 +79,16 @@ const decodeFirewallProps = Schema.decodeUnknownEffect(
 const decodeBackupBucketProps = Schema.decodeUnknownEffect(
   Schema.Struct({
     jurisdiction: Schema.String,
-    locks: Schema.Array(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean })),
+    locks: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        enabled: Schema.Boolean,
+        condition: Schema.Struct({
+          type: Schema.String,
+          maxAgeSeconds: Schema.Number,
+        }),
+      }),
+    ),
   }),
 );
 
@@ -144,11 +153,17 @@ it.effect(
         const backups = resources.find((entry) => entry.LogicalId === "ExecutorBackups");
         const backupsProps = yield* decodeBackupBucketProps(backups?.Props);
         assert.equal(backupsProps.jurisdiction, "eu");
-        assert.equal(
-          backupsProps.locks.length,
-          stage === "prod" ? 1 : 0,
-          `${label}: R2 backup object lock`,
-        );
+        if (stage === "prod") {
+          assert.deepEqual(backupsProps.locks, [
+            {
+              id: "retain",
+              enabled: true,
+              condition: { type: "Age", maxAgeSeconds: 30 * 86_400 },
+            },
+          ]);
+        } else {
+          assert.deepEqual(backupsProps.locks, []);
+        }
 
         const firewall = resources.find((entry) => entry.LogicalId === "ExecutorFirewall");
         const firewallProps = yield* decodeFirewallProps(firewall?.Props);

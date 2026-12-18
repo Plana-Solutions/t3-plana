@@ -15,6 +15,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Activity, DurableDeferred, Workflow } from "effect/workflow";
 
 import { companyFileId } from "../projectFiles.ts";
+import { isDurableStage, isEphemeralPreviewStage } from "../stagePolicy.ts";
 import * as OrgPolicyObject from "../orgPolicyObject.ts";
 import { reconcileExecutor } from "./executor.ts";
 import {
@@ -38,7 +39,7 @@ import { completeVerification, prepareConsent } from "./verify.ts";
 export const PlanaAuthDb = Cloudflare.D1.Database("PlanaAuthDb", {
   jurisdiction: "eu",
   migrations: "./migrations",
-}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")));
+}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => isDurableStage(stage))));
 
 const Onboard = Workflow.make("PlanaOnboard", {
   payload: { orgId: OrgId, stage: Stage, generation: Schema.Int },
@@ -159,11 +160,16 @@ const setBlocked = (
 const implementation = Workflows.layer(
   Onboard,
   Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
+    const isPreview = isEphemeralPreviewStage(stage);
     const db = yield* Cloudflare.D1.QueryDatabase(yield* PlanaAuthDb);
     const objects = yield* OrgPolicyObject.OrgPolicyObject;
-    const config = yield* loadProvisioningConfig;
-    const parentToken = Option.getOrUndefined(yield* nonEmptyRedacted("PLANA_PARENT_READER"));
-    const legacyIds = yield* loadLegacyConnectionIds;
+    // Preview stages inherit dev Infisical secrets; never bind customer provisioning credentials onto them.
+    const config = isPreview ? null : yield* loadProvisioningConfig;
+    const parentToken = isPreview
+      ? undefined
+      : Option.getOrUndefined(yield* nonEmptyRedacted("PLANA_PARENT_READER"));
+    const legacyIds = isPreview ? new Set<string>() : yield* loadLegacyConnectionIds;
 
     return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }, execution) {
       if (!config || !parentToken) {

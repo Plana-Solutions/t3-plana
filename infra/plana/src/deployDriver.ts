@@ -4,6 +4,16 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { relayPublicDomainForStage } from "../../relay/src/deploymentConfig.ts";
+import {
+  assertPreviewStage,
+  assertValidStageName,
+  isEphemeralPreviewStage,
+  policyStageOrigin,
+  policyWorkersDevOrigin,
+  relayPreviewOrigin,
+} from "./stagePolicy.ts";
+
+export { assertPreviewStage, isEphemeralPreviewStage };
 
 const STACK_TARGET_NAMES = [
   "policy",
@@ -22,6 +32,8 @@ export interface StackTargetSpec {
   readonly packageDir: string;
   readonly entrypoint: string;
   readonly defaultAllow: ReadonlyArray<string>;
+  /** Worker logical IDs eligible for automatic rollback when this target's HTTP checks fail. */
+  readonly autoRollbackWorkerIds: ReadonlyArray<string>;
 }
 
 // Entrypoints are repo-root relative so fork-owned tooling can drive upstream stacks
@@ -33,6 +45,7 @@ const STACK_TARGETS: Readonly<Record<StackTargetName, StackTargetSpec>> = {
     packageDir: "infra/plana",
     entrypoint: "infra/plana/alchemy.run.ts",
     defaultAllow: [],
+    autoRollbackWorkerIds: ["PlanaPolicyApi"],
   },
   "sandbox-wake": {
     name: "sandbox-wake",
@@ -41,6 +54,7 @@ const STACK_TARGETS: Readonly<Record<StackTargetName, StackTargetSpec>> = {
     entrypoint: "infra/plana/sandboxWake.run.ts",
     // PlanaSandboxImage is replaced whenever sandbox t3.tgz changes (and retained in Daytona).
     defaultAllow: ["replace:PlanaSandboxImage"],
+    autoRollbackWorkerIds: [],
   },
   bedrock: {
     name: "bedrock",
@@ -48,6 +62,7 @@ const STACK_TARGETS: Readonly<Record<StackTargetName, StackTargetSpec>> = {
     packageDir: "infra/plana",
     entrypoint: "infra/plana/aiBedrock.run.ts",
     defaultAllow: [],
+    autoRollbackWorkerIds: [],
   },
   "ai-spend": {
     name: "ai-spend",
@@ -55,6 +70,7 @@ const STACK_TARGETS: Readonly<Record<StackTargetName, StackTargetSpec>> = {
     packageDir: "infra/plana",
     entrypoint: "infra/plana/aiSpend.run.ts",
     defaultAllow: [],
+    autoRollbackWorkerIds: [],
   },
   executor: {
     name: "executor",
@@ -62,6 +78,8 @@ const STACK_TARGETS: Readonly<Record<StackTargetName, StackTargetSpec>> = {
     packageDir: "infra/executor",
     entrypoint: "infra/executor/alchemy.run.ts",
     defaultAllow: [],
+    // Executor's only Worker is ExecutorBackupMonitor; OAuth/service smoke failures belong to Hetzner.
+    autoRollbackWorkerIds: [],
   },
   relay: {
     name: "relay",
@@ -69,6 +87,7 @@ const STACK_TARGETS: Readonly<Record<StackTargetName, StackTargetSpec>> = {
     packageDir: "infra/relay",
     entrypoint: "infra/relay/alchemy.run.ts",
     defaultAllow: [],
+    autoRollbackWorkerIds: ["T3CodeRelay"],
   },
 };
 
@@ -102,24 +121,10 @@ export const PREVIEW_DESTROY_ORDER: ReadonlyArray<StackTargetName> = [
   "sandbox-wake",
 ];
 
-// Matches upstream infra/relay/src/previewStages.ts (`pr-<n>`) plus personal `dev_<user>` stages.
-const PR_PREVIEW_STAGE_PATTERN = /^pr-[1-9][0-9]*$/u;
-const PERSONAL_DEV_STAGE_PATTERN = /^dev_[a-z0-9][a-z0-9_-]{0,31}$/u;
-
-export const isEphemeralPreviewStage = (stage: string): boolean =>
-  PR_PREVIEW_STAGE_PATTERN.test(stage) || PERSONAL_DEV_STAGE_PATTERN.test(stage);
-
-export const assertPreviewStage = (stage: string): void => {
-  if (!isEphemeralPreviewStage(stage)) {
-    throw new Error(
-      `Stage '${stage}' is not an ephemeral preview stage. Use 'pr-<n>' (matches relay PreviewTunnelSweep) or 'dev_<user>'.`,
-    );
-  }
-};
-
+/** Derives matched preview origins and stack references so preview stages never point at dev. */
 export const previewEnvironment = (stage: string) => {
   assertPreviewStage(stage);
-  const policy = `https://plana-policy-api-${stage}.plana-marketing-site.workers.dev`;
+  const policy = policyWorkersDevOrigin(stage);
   const domain = relayPublicDomainForStage(stage, "planasolutions.ai");
   const relay = `https://${domain}`;
   return {
@@ -132,6 +137,7 @@ export const previewEnvironment = (stage: string) => {
     PLANA_AUTH_AUDIENCE: relay,
     PLANA_RELAY_URL: relay,
     T3CODE_RELAY_URL: relay,
+    T3CODE_PREVIEW_RELAY_URL: relay,
     PLANA_POLICY_URL: policy,
     PLANA_BACKUP_CREDENTIALS_URL: `${policy}/v1/sandbox-backup-credentials`,
   };
@@ -145,6 +151,304 @@ export const resolveStackTarget = (input: string): StackTargetSpec | undefined =
   return Object.values(STACK_TARGETS).find(
     (spec) => spec.entrypoint === normalized || spec.entrypoint.endsWith(`/${normalized}`),
   );
+};
+
+export type DriverMode = "deploy" | "rollback" | "preview" | "preview-destroy" | "drift" | "watch";
+
+export interface ParsedDriverArgs {
+  readonly mode: DriverMode;
+  readonly target: StackTargetSpec | undefined;
+  readonly customEntrypoint: string | undefined;
+  readonly stage: string;
+  readonly dryRun: boolean;
+  readonly force: boolean;
+  readonly detectDrift: boolean;
+  readonly skipGitCheck: boolean;
+  readonly skipSmoke: boolean;
+  readonly skipBuild: boolean;
+  readonly autoRollback: boolean;
+  readonly watchSeconds: number;
+  readonly intervalSeconds: number;
+  readonly urlOverride: string | undefined;
+  readonly receiptPath: string | undefined;
+  readonly allow: ReadonlyArray<string>;
+}
+
+const MODE_NAMES = new Set<string>(["rollback", "preview", "preview-destroy", "drift", "watch"]);
+
+const parseOptionValue = (
+  argv: ReadonlyArray<string>,
+  index: number,
+  flag: string,
+  inlineValue: string | undefined,
+): { readonly value: string; readonly nextIndex: number } => {
+  const value = inlineValue ?? argv[index + 1];
+  if (value === undefined || value.trim().length === 0 || value.startsWith("-")) {
+    throw new Error(`Flag '${flag}' requires a non-option value.`);
+  }
+  return {
+    value: value.trim(),
+    nextIndex: inlineValue !== undefined ? index : index + 1,
+  };
+};
+
+const parsePositiveInt = (raw: string, flag: string): number => {
+  if (!/^[1-9][0-9]*$/u.test(raw)) {
+    throw new Error(`${flag} must be a positive integer (got '${raw}').`);
+  }
+  return Number(raw);
+};
+
+const parseHttpsUrl = (raw: string, flag: string): string => {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`${flag} must be a valid https:// URL (got '${raw}').`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`${flag} must use https:// (got '${raw}').`);
+  }
+  return stripTrailingSlash(parsed.href);
+};
+
+const ALLOWED_FLAGS_BY_MODE: Readonly<Record<DriverMode, ReadonlySet<string>>> = {
+  deploy: new Set([
+    "--stage",
+    "--dry-run",
+    "--force",
+    "--detect-drift",
+    "--skip-git-check",
+    "--skip-smoke",
+    "--skip-build",
+    "--no-auto-rollback",
+    "--watch",
+    "--interval",
+    "--url",
+    "--allow",
+  ]),
+  drift: new Set(["--stage"]),
+  watch: new Set(["--stage", "--duration", "--watch", "--interval", "--url"]),
+  rollback: new Set(["--stage", "--dry-run", "--force", "--skip-smoke", "--url", "--receipt"]),
+  preview: new Set([
+    "--stage",
+    "--dry-run",
+    "--force",
+    "--detect-drift",
+    "--skip-smoke",
+    "--skip-build",
+    "--no-auto-rollback",
+    "--watch",
+    "--interval",
+    "--allow",
+  ]),
+  "preview-destroy": new Set(["--stage", "--dry-run"]),
+};
+
+/** Strictly parses CLI arguments for `safe-deploy.ts`, rejecting malformed flags and unsafe stage values. */
+export const parseDriverArgs = (argv: ReadonlyArray<string>): ParsedDriverArgs => {
+  const first = argv[0];
+  let mode: DriverMode = "deploy";
+  let startIndex = 0;
+  if (first !== undefined && MODE_NAMES.has(first)) {
+    mode = first as DriverMode;
+    startIndex = 1;
+  }
+
+  const allowedFlags = ALLOWED_FLAGS_BY_MODE[mode];
+  const positional: Array<string> = [];
+  let stage: string | undefined;
+  let dryRun = false;
+  let force = false;
+  let detectDrift = false;
+  let skipGitCheck = false;
+  let skipSmoke = false;
+  let skipBuild = false;
+  let autoRollback = true;
+  let watchSeconds = 0;
+  let intervalSeconds = 5;
+  let urlOverride: string | undefined;
+  let receiptPath: string | undefined;
+  const allow: Array<string> = [];
+
+  for (let index = startIndex; index < argv.length; index++) {
+    const token = argv[index]!;
+    if (!token.startsWith("-")) {
+      positional.push(token);
+      continue;
+    }
+    const eqIndex = token.indexOf("=");
+    const flag = eqIndex === -1 ? token : token.slice(0, eqIndex);
+    const inlineValue = eqIndex === -1 ? undefined : token.slice(eqIndex + 1);
+
+    if (!allowedFlags.has(flag)) {
+      throw new Error(`Flag '${flag}' is not supported in '${mode}' mode.`);
+    }
+
+    switch (flag) {
+      case "--dry-run":
+        if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
+        dryRun = true;
+        break;
+      case "--force":
+        if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
+        force = true;
+        break;
+      case "--detect-drift":
+        if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
+        detectDrift = true;
+        break;
+      case "--skip-git-check":
+        if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
+        skipGitCheck = true;
+        break;
+      case "--skip-smoke":
+        if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
+        skipSmoke = true;
+        break;
+      case "--skip-build":
+        if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
+        skipBuild = true;
+        break;
+      case "--no-auto-rollback":
+        if (inlineValue !== undefined) throw new Error(`Flag '${flag}' does not take a value.`);
+        autoRollback = false;
+        break;
+      case "--stage": {
+        const parsed = parseOptionValue(argv, index, flag, inlineValue);
+        stage = parsed.value;
+        index = parsed.nextIndex;
+        break;
+      }
+      case "--watch":
+      case "--duration": {
+        const parsed = parseOptionValue(argv, index, flag, inlineValue);
+        watchSeconds = parsePositiveInt(parsed.value, flag);
+        index = parsed.nextIndex;
+        break;
+      }
+      case "--interval": {
+        const parsed = parseOptionValue(argv, index, flag, inlineValue);
+        intervalSeconds = parsePositiveInt(parsed.value, flag);
+        index = parsed.nextIndex;
+        break;
+      }
+      case "--url": {
+        const parsed = parseOptionValue(argv, index, flag, inlineValue);
+        urlOverride = parseHttpsUrl(parsed.value, flag);
+        index = parsed.nextIndex;
+        break;
+      }
+      case "--receipt": {
+        const parsed = parseOptionValue(argv, index, flag, inlineValue);
+        receiptPath = parsed.value;
+        index = parsed.nextIndex;
+        break;
+      }
+      case "--allow": {
+        const parsed = parseOptionValue(argv, index, flag, inlineValue);
+        allow.push(
+          ...parsed.value
+            .split(",")
+            .map((item) => item.trim())
+            .filter(Boolean),
+        );
+        index = parsed.nextIndex;
+        break;
+      }
+      default:
+        throw new Error(`Unknown flag '${flag}'.`);
+    }
+  }
+
+  if (!stage) {
+    throw new Error("Missing required --stage <stage>.");
+  }
+  assertValidStageName(stage);
+
+  if (mode === "preview" || mode === "preview-destroy") {
+    if (positional.length > 0) {
+      throw new Error(`Unexpected positional argument(s) for '${mode}': ${positional.join(", ")}`);
+    }
+    assertPreviewStage(stage);
+    return {
+      mode,
+      target: undefined,
+      customEntrypoint: undefined,
+      stage,
+      dryRun,
+      force,
+      detectDrift,
+      skipGitCheck,
+      skipSmoke,
+      skipBuild,
+      autoRollback,
+      watchSeconds,
+      intervalSeconds,
+      urlOverride,
+      receiptPath,
+      allow,
+    };
+  }
+
+  if (positional.length > 1) {
+    throw new Error(`Unexpected extra positional argument(s): ${positional.slice(1).join(", ")}`);
+  }
+
+  const rawTarget = positional[0];
+  if (mode === "rollback" || mode === "drift" || mode === "watch") {
+    if (!rawTarget) {
+      throw new Error(
+        `Missing required target for '${mode}' (e.g. '${mode} policy --stage ${stage}').`,
+      );
+    }
+    const target = resolveStackTarget(rawTarget);
+    if (!target) {
+      throw new Error(`Unknown stack target '${rawTarget}' for '${mode}'.`);
+    }
+    return {
+      mode,
+      target,
+      customEntrypoint: undefined,
+      stage,
+      dryRun,
+      force,
+      detectDrift,
+      skipGitCheck,
+      skipSmoke,
+      skipBuild,
+      autoRollback,
+      watchSeconds: mode === "watch" ? (watchSeconds > 0 ? watchSeconds : 30) : watchSeconds,
+      intervalSeconds,
+      urlOverride,
+      receiptPath,
+      allow,
+    };
+  }
+
+  const targetInput = rawTarget ?? "policy";
+  const target = resolveStackTarget(targetInput);
+  if (!target && !targetInput.endsWith(".ts")) {
+    throw new Error(`Unknown stack target '${targetInput}'.`);
+  }
+  return {
+    mode,
+    target,
+    customEntrypoint: target ? undefined : targetInput,
+    stage,
+    dryRun,
+    force,
+    detectDrift,
+    skipGitCheck,
+    skipSmoke,
+    skipBuild,
+    autoRollback,
+    watchSeconds,
+    intervalSeconds,
+    urlOverride,
+    receiptPath,
+    allow,
+  };
 };
 
 export interface ProdGitState {
@@ -180,12 +484,14 @@ export interface SmokeCheckSpec {
   readonly expect: "health-ok" | "jwks-keys" | "json-object";
 }
 
-const serviceUrl = (value: unknown) => {
-  if (typeof value !== "string") return undefined;
-  const url = URL.parse(value);
-  if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
-    return undefined;
-  return url.href.replace(/\/+$/, "");
+const stripTrailingSlash = (url: string) => url.replace(/\/+$/, "");
+
+const outputUrl = (outputs: unknown): string | undefined => {
+  if (outputs === null || typeof outputs !== "object" || !("url" in outputs)) return undefined;
+  const url = (outputs as { readonly url?: unknown }).url;
+  return typeof url === "string" && url.startsWith("https://")
+    ? stripTrailingSlash(url)
+    : undefined;
 };
 
 export const buildSmokeChecks = (input: {
@@ -195,26 +501,16 @@ export const buildSmokeChecks = (input: {
   readonly urlOverride?: string | undefined;
 }): ReadonlyArray<SmokeCheckSpec> => {
   const { target, stage, outputs, urlOverride } = input;
-  const override = serviceUrl(urlOverride);
-  if (urlOverride !== undefined && !override)
-    throw new Error("--url requires an HTTPS service URL");
-  const resolvedUrl = serviceUrl(
-    outputs && typeof outputs === "object" && "url" in outputs ? outputs.url : undefined,
-  );
-  const production = stage === "prod" && override === undefined;
+  const override =
+    urlOverride && urlOverride.startsWith("https://") ? stripTrailingSlash(urlOverride) : undefined;
+  const fromOutputs = outputUrl(outputs);
 
   if (target === "policy") {
-    const policyUrl = production
-      ? "https://policy.planasolutions.ai"
-      : (override ??
-        resolvedUrl ??
-        (stage === "dev"
-          ? "https://plana-policy-api-dev.plana-marketing-site.workers.dev"
-          : undefined));
-    if (!policyUrl) return [];
-    const jwksUrl = production
-      ? "https://dashboard.planasolutions.ai/api/plana-auth/jwks"
-      : `${policyUrl}/api/plana-auth/jwks`;
+    const policyUrl = override ?? fromOutputs ?? policyStageOrigin(stage);
+    const jwksUrl =
+      override === undefined && stage === "prod"
+        ? "https://dashboard.planasolutions.ai/api/plana-auth/jwks"
+        : `${policyUrl}/api/plana-auth/jwks`;
     return [
       { label: "Plana Policy /health", url: `${policyUrl}/health`, expect: "health-ok" },
       { label: "Plana Policy JWKS", url: jwksUrl, expect: "jwks-keys" },
@@ -222,9 +518,18 @@ export const buildSmokeChecks = (input: {
   }
 
   if (target === "relay") {
-    const relayUrl = production
-      ? "https://relay.planasolutions.ai"
-      : (override ?? (stage === "dev" ? "https://relay-dev.planasolutions.ai" : resolvedUrl));
+    const relayUrl =
+      override ??
+      fromOutputs ??
+      (stage === "prod"
+        ? "https://relay.planasolutions.ai"
+        : stage === "staging"
+          ? "https://relay-staging.planasolutions.ai"
+          : stage === "dev"
+            ? "https://relay-dev.planasolutions.ai"
+            : isEphemeralPreviewStage(stage)
+              ? relayPreviewOrigin(stage)
+              : undefined);
     if (!relayUrl) return [];
     return [{ label: "T3 Code Relay /health", url: `${relayUrl}/health`, expect: "health-ok" }];
   }
@@ -234,9 +539,12 @@ export const buildSmokeChecks = (input: {
       .toLowerCase()
       .replaceAll(/[^a-z0-9]+/g, "-")
       .replaceAll(/^-|-$/g, "");
-    const executorUrl = production
-      ? "https://executor-next.planasolutions.ai"
-      : (override ?? resolvedUrl ?? `https://executor-${slug}-dev.planasolutions.ai`);
+    const executorUrl =
+      override ??
+      fromOutputs ??
+      (stage === "prod"
+        ? "https://executor-next.planasolutions.ai"
+        : `https://executor-${slug}-dev.planasolutions.ai`);
     return [
       {
         label: "Plana Executor OAuth metadata",
@@ -250,16 +558,18 @@ export const buildSmokeChecks = (input: {
 };
 
 export const verifySmokeBody = (expect: SmokeCheckSpec["expect"], body: string): boolean => {
-  if (expect === "health-ok") {
-    return body.includes('"ok"');
-  }
   try {
     const parsed: unknown = JSON.parse(body);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return false;
+    }
+    if (expect === "health-ok") {
+      return (parsed as { readonly ok?: unknown }).ok === true;
+    }
     if (expect === "json-object") {
-      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+      return true;
     }
     if (expect === "jwks-keys") {
-      if (parsed === null || typeof parsed !== "object" || !("keys" in parsed)) return false;
       const keys = (parsed as { readonly keys?: unknown }).keys;
       return Array.isArray(keys) && keys.length > 0;
     }
@@ -269,11 +579,20 @@ export const verifySmokeBody = (expect: SmokeCheckSpec["expect"], body: string):
   return false;
 };
 
+const VersionAllocationSchema = Schema.Struct({
+  versionId: Schema.String,
+  percentage: Schema.Number,
+});
+
+export type VersionAllocation = typeof VersionAllocationSchema.Type;
+
 const WorkerSnapshotSchema = Schema.Struct({
   logicalId: Schema.String,
   scriptName: Schema.String,
   accountId: Schema.String,
+  action: Schema.optionalKey(Schema.String),
   previousVersionId: Schema.NullOr(Schema.String),
+  previousAllocation: Schema.optionalKey(Schema.Array(VersionAllocationSchema)),
   deployedVersionId: Schema.NullOr(Schema.String),
 });
 
@@ -285,6 +604,7 @@ const ApplyReceiptSchema = Schema.Struct({
   stage: Schema.String,
   commitSha: Schema.String,
   appliedAt: Schema.String,
+  status: Schema.optionalKey(Schema.Literals(["applying", "applied", "rolled-back"])),
   rolledBack: Schema.optionalKey(Schema.Boolean),
   workers: Schema.Array(WorkerSnapshotSchema),
 });
@@ -309,7 +629,10 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
   const key = { stack: stack.name + "WorkerRollback", stage: stack.stage };
   return {
     save: (receipt: ApplyReceipt) => {
-      const workers = changedWorkers(receipt.workers);
+      const workers =
+        receipt.status === "applying"
+          ? receipt.workers.filter((worker) => worker.previousVersionId !== null)
+          : changedWorkers(receipt.workers);
       return workers.length === 0
         ? Effect.void
         : state.setOutput({
@@ -374,9 +697,11 @@ export const isBuildStampMatch = (
 
 export interface PlannedWorkerRef {
   readonly logicalId: string;
+  readonly fqn: string;
   readonly scriptName: string;
   readonly accountId: string;
   readonly action: string;
+  readonly persistedVersionId: string | null;
 }
 
 const readAttrString = (attr: unknown, key: string): string | undefined => {
@@ -385,7 +710,7 @@ const readAttrString = (attr: unknown, key: string): string | undefined => {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 };
 
-/** Extracts existing Cloudflare Workers from a native Alchemy plan so live versions can be snapshotted before apply. */
+/** Extracts existing Cloudflare Workers being modified by a native Alchemy plan for rollback tracking. */
 export const extractPlannedWorkers = (
   plan: Pick<Plan.Plan, "resources">,
 ): ReadonlyArray<PlannedWorkerRef> => {
@@ -395,23 +720,54 @@ export const extractPlannedWorkers = (
       node.resource.Type !== "Cloudflare.Worker" ||
       node.action === "create" ||
       node.action === "noop"
-    )
+    ) {
       continue;
+    }
     const state = "state" in node ? node.state : undefined;
     const attr = state && "attr" in state ? state.attr : undefined;
     const scriptName = readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName");
     const accountId = readAttrString(attr, "accountId");
+    const persistedVersionId = readAttrString(attr, "versionId") ?? null;
     if (!scriptName || !accountId) {
       throw new Error(`Cannot identify existing Worker ${node.resource.LogicalId} for rollback`);
     }
     workers.push({
       logicalId: node.resource.LogicalId,
+      fqn: node.resource.FQN,
       scriptName,
       accountId,
       action: node.action,
+      persistedVersionId,
     });
   }
   return workers.toSorted((left, right) => left.logicalId.localeCompare(right.logicalId));
+};
+
+export interface ActiveWorkerDeployment {
+  readonly primaryVersionId: string | null;
+  readonly isSplit: boolean;
+  readonly allocation: ReadonlyArray<VersionAllocation>;
+}
+
+/** Extracts the active version allocation from Cloudflare's deployment history. */
+export const inspectWorkerDeployment = (
+  deployments: ReadonlyArray<{
+    readonly versions: ReadonlyArray<{ readonly versionId: string; readonly percentage: number }>;
+  }>,
+): ActiveWorkerDeployment => {
+  const latest = deployments[0];
+  if (!latest || latest.versions.length === 0) {
+    return { primaryVersionId: null, isSplit: false, allocation: [] };
+  }
+  const allocation = [...latest.versions]
+    .toSorted((left, right) => right.percentage - left.percentage)
+    .map((entry) => ({ versionId: entry.versionId, percentage: entry.percentage }));
+  const primary = allocation[0]!;
+  return {
+    primaryVersionId: primary.versionId,
+    isSplit: allocation.length > 1 || primary.percentage < 100,
+    allocation,
+  };
 };
 
 /** Selects the primary active version ID (100% or highest-weight entry) from Cloudflare's deployment history. */
@@ -419,13 +775,123 @@ export const activeWorkerVersionId = (
   deployments: ReadonlyArray<{
     readonly versions: ReadonlyArray<{ readonly versionId: string; readonly percentage: number }>;
   }>,
-): string | null => {
-  const latest = deployments[0];
-  if (!latest || latest.versions.length === 0) return null;
-  const primary = [...latest.versions].toSorted(
-    (left, right) => right.percentage - left.percentage,
-  )[0];
-  return primary?.versionId ?? null;
+): string | null => inspectWorkerDeployment(deployments).primaryVersionId;
+
+export interface PlannedWorkerRollback {
+  readonly logicalId: string;
+  readonly scriptName: string;
+  readonly accountId: string;
+  readonly liveVersionId: string;
+  readonly targetVersions: ReadonlyArray<VersionAllocation>;
+  readonly snapshot: WorkerSnapshot;
+}
+
+export type RollbackPlanResult =
+  | { readonly ok: true; readonly workers: ReadonlyArray<PlannedWorkerRollback> }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Validates a receipt against live Cloudflare Worker deployment versions before rollback.
+ * Prevents overwriting a newer concurrent deploy, rolling back an already-rolled-back receipt,
+ * or collapsing a split deployment automatically.
+ */
+export const planWorkerRollbacks = (input: {
+  readonly receipt: ApplyReceipt;
+  readonly expectedTarget: StackTargetName;
+  readonly expectedStackName: string;
+  readonly expectedStage: string;
+  readonly liveVersionsByLogicalId: ReadonlyMap<string, string | null>;
+  readonly automatic: boolean;
+  readonly force: boolean;
+  readonly allowedLogicalIds?: ReadonlyArray<string> | undefined;
+}): RollbackPlanResult => {
+  const {
+    receipt,
+    expectedTarget,
+    expectedStackName,
+    expectedStage,
+    liveVersionsByLogicalId,
+    automatic,
+    force,
+    allowedLogicalIds,
+  } = input;
+
+  if (
+    receipt.target !== expectedTarget ||
+    receipt.stackName !== expectedStackName ||
+    receipt.stage !== expectedStage
+  ) {
+    return {
+      ok: false,
+      reason: `Receipt mismatch: file is for ${receipt.target}/${receipt.stackName}/${receipt.stage}, expected ${expectedTarget}/${expectedStackName}/${expectedStage}.`,
+    };
+  }
+
+  if ((receipt.rolledBack === true || receipt.status === "rolled-back") && !force) {
+    return {
+      ok: false,
+      reason: `Receipt for ${expectedTarget}/${expectedStage} was already rolled back. Pass --force only if you intentionally want to re-apply its rollback targets.`,
+    };
+  }
+
+  const allowedSet = allowedLogicalIds ? new Set(allowedLogicalIds) : undefined;
+  const planned: Array<PlannedWorkerRollback> = [];
+
+  for (const worker of receipt.workers) {
+    if (allowedSet && !allowedSet.has(worker.logicalId)) continue;
+    if (worker.action === "noop") continue;
+    if (worker.previousVersionId === null) continue;
+
+    const liveVersionId = liveVersionsByLogicalId.get(worker.logicalId) ?? null;
+    if (liveVersionId === null) {
+      return {
+        ok: false,
+        reason: `Could not confirm live deployment version for Worker '${worker.scriptName}' before rollback.`,
+      };
+    }
+
+    // A previous interrupted attempt may have restored part of a multi-Worker release.
+    if (liveVersionId === worker.previousVersionId && !force) {
+      continue;
+    }
+
+    if (worker.deployedVersionId !== null && liveVersionId !== worker.deployedVersionId && !force) {
+      return {
+        ok: false,
+        reason: `Refusing rollback for '${worker.scriptName}': live version ${liveVersionId} does not match receipt's deployed version ${worker.deployedVersionId} (a newer deployment may have landed).`,
+      };
+    }
+
+    const previousAllocation =
+      worker.previousAllocation && worker.previousAllocation.length > 0
+        ? worker.previousAllocation
+        : [{ versionId: worker.previousVersionId, percentage: 100 }];
+
+    if (automatic && (previousAllocation.length > 1 || previousAllocation[0]!.percentage < 100)) {
+      return {
+        ok: false,
+        reason: `Refusing automatic rollback for '${worker.scriptName}': pre-deploy deployment was a split traffic allocation (${previousAllocation.map((v) => `${v.versionId}@${v.percentage}%`).join(", ")}).`,
+      };
+    }
+
+    planned.push({
+      logicalId: worker.logicalId,
+      scriptName: worker.scriptName,
+      accountId: worker.accountId,
+      liveVersionId,
+      targetVersions: previousAllocation,
+      snapshot: worker,
+    });
+  }
+
+  if (planned.length === 0) {
+    return {
+      ok: false,
+      reason: `Receipt for ${expectedTarget}/${expectedStage} has no pending changed Workers to roll back (all Workers may already be at the rollback target).`,
+    };
+  }
+
+  return { ok: true, workers: planned };
 };
 
 export type WatchObservation =
@@ -454,10 +920,8 @@ export interface WatchVerdict {
 const MAX_TRANSPORT_BLIP_RATIO = 0.05;
 
 /**
- * Evaluates a sequence of post-deploy watch cycles.
- * Real non-2xx / invalid-body HTTP responses fail immediately on the first observed cycle;
- * transient transport blips tolerate isolated hiccups up to 5% total observations, but fail on
- * two consecutive unreachable cycles or two consecutive transport failures on the same route.
+ * Evaluates post-deploy watch cycles: HTTP errors fail immediately; transport blips allow up to
+ * `max(1, floor(5% * total))` isolated hiccups and fail on 2 consecutive route/cycle failures.
  */
 export const evaluateWatchCycles = (
   cycles: ReadonlyArray<ReadonlyArray<WatchObservation>>,
@@ -515,12 +979,16 @@ export const evaluateWatchCycles = (
     }
   }
 
-  const ratio = totalObservations === 0 ? 0 : transportBlips / totalObservations;
-  if (ratio > MAX_TRANSPORT_BLIP_RATIO) {
+  const maxAllowedBlips =
+    totalObservations === 0
+      ? 0
+      : Math.max(1, Math.floor(totalObservations * MAX_TRANSPORT_BLIP_RATIO));
+  if (transportBlips > maxAllowedBlips) {
+    const ratio = (transportBlips / totalObservations) * 100;
     return {
       ok: false,
       reason: "transport-blip-ratio",
-      detail: `transport blip ratio ${(ratio * 100).toFixed(1)}% (${transportBlips}/${totalObservations}) exceeded 5.0% limit`,
+      detail: `transport blips ${transportBlips}/${totalObservations} (${ratio.toFixed(1)}%) exceeded limit of ${maxAllowedBlips}`,
       totalObservations,
       transportBlips,
     };

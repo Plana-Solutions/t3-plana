@@ -49,24 +49,22 @@ jobs:
           sparse-checkout-cone-mode: false
 
       # `depot ci run` applies local, unpushed changes on top of the checkout while GITHUB_SHA
-      # stays the pushed commit. Record before anything else writes to the tree whether it is
-      # exactly the target commit; only such a tree may go live.
+      # stays the pushed commit. Verify before any repository-local action or credentialed OIDC
+      # exchange that the checkout is an unmodified pushed commit.
       - id: tree
-        name: Check the tree is the pushed commit
+        name: Check the tree is an unmodified pushed commit
         shell: bash
         env:
           TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # Assigned first so a failing git command fails the step instead of reading as clean.
           head=$(git rev-parse HEAD)
           changes=$(git status --porcelain)
-          if [[ "$head" == "$TARGET_SHA" && -z "$changes" ]]; then
-            echo "pristine=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "The tree differs from $TARGET_SHA; this run will only stage."
-            echo "pristine=false" >> "$GITHUB_OUTPUT"
+          if [[ "$head" != "$TARGET_SHA" || -n "$changes" ]]; then
+            echo "Working tree differs from pushed commit $TARGET_SHA; refusing to mint prod credentials." >&2
+            exit 1
           fi
+          echo "pristine=true" >> "$GITHUB_OUTPUT"
 
       - name: Setup dependencies
         uses: ./.depot/actions/setup-ci-deps

@@ -4,7 +4,8 @@ name: Clean up Plana preview
 # is removed or the PR closes, and retries teardown for closed labeled PRs on a schedule.
 #
 # Runs under pull_request_target using the default branch checkout, so no PR code runs
-# with deploy credentials. Skips cleanly until `INFISICAL_DEV_IDENTITY_ID` is configured.
+# with deploy credentials. Uses a dedicated cleanup identity (`INFISICAL_PREVIEW_CLEANUP_IDENTITY_ID`)
+# separate from PR dry-run planning, and skips cleanly until configured.
 on:
   pull_request_target:
     types: [unlabeled, closed]
@@ -26,7 +27,7 @@ permissions:
 env:
   INFISICAL_API_URL: https://eu.infisical.com
   INFISICAL_OIDC_AUDIENCE: infisical
-  INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_DEV_IDENTITY_ID || secrets.INFISICAL_DEV_IDENTITY_ID }}
+  INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_PREVIEW_CLEANUP_IDENTITY_ID || secrets.INFISICAL_PREVIEW_CLEANUP_IDENTITY_ID }}
   ALCHEMY_TELEMETRY_DISABLED: "1"
 
 jobs:
@@ -52,15 +53,31 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       STAGE: pr-${{ github.event.pull_request.number }}
     steps:
-      - name: Check dev OIDC identity configuration
+      - name: Check cleanup identity and live PR eligibility
         id: config
         run: |
+          set -euo pipefail
           if [[ -z "${INFISICAL_IDENTITY_ID:-}" ]]; then
-            echo "INFISICAL_DEV_IDENTITY_ID is not configured; skipping preview teardown for $STAGE."
+            echo "INFISICAL_PREVIEW_CLEANUP_IDENTITY_ID is not configured; skipping preview teardown for $STAGE."
+            if [[ "${{ github.event.action }}" == "unlabeled" ]]; then
+              echo "Restoring plana:preview label so cleanup is not silently lost."
+              gh pr edit "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --add-label plana:preview
+            fi
             echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          # Re-read live PR state & labels so a quick relabel or reopen cancels teardown safely.
+          live=$(gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" \
+            --json state,labels --jq '{state: .state, hasLabel: (.labels | map(.name) | index("plana:preview") != null)}')
+          state=$(jq -r .state <<<"$live")
+          has_label=$(jq -r .hasLabel <<<"$live")
+          if [[ "$state" == "OPEN" && "$has_label" == "true" ]]; then
+            echo "PR #${{ github.event.pull_request.number }} is open and labeled plana:preview; skipping teardown."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Checkout default branch
         if: steps.config.outputs.ready == 'true'
@@ -83,22 +100,38 @@ jobs:
               - --filter=t3code-plana-policy...
               - --filter=t3code-relay...
 
-      - name: Mint Depot OIDC token for Infisical (dev)
+      - name: Mint Depot OIDC token for Infisical (preview cleanup)
         if: steps.config.outputs.ready == 'true'
         uses: ./.depot/actions/infisical-oidc-login
         with:
           audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
 
-      - name: Destroy preview stage
+      - name: Confirm live PR state immediately before destroy
         if: steps.config.outputs.ready == 'true'
+        id: confirm
+        run: |
+          set -euo pipefail
+          live=$(gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" \
+            --json state,labels --jq '{state: .state, hasLabel: (.labels | map(.name) | index("plana:preview") != null)}')
+          state=$(jq -r .state <<<"$live")
+          has_label=$(jq -r .hasLabel <<<"$live")
+          if [[ "$state" == "OPEN" && "$has_label" == "true" ]]; then
+            echo "PR #${{ github.event.pull_request.number }} became active again; aborting teardown."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Destroy preview stage
+        if: steps.config.outputs.ready == 'true' && steps.confirm.outputs.proceed == 'true'
         run: vp run --filter t3code-plana-policy deploy:preview:destroy --stage "$STAGE"
 
       - name: Clear the teardown marker
-        if: steps.config.outputs.ready == 'true' && github.event.action == 'closed'
+        if: steps.config.outputs.ready == 'true' && steps.confirm.outputs.proceed == 'true' && github.event.action == 'closed'
         run: gh pr edit "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --remove-label plana:preview
 
       - name: Restore the teardown marker after a failed destroy
-        if: failure() && steps.config.outputs.ready == 'true' && github.event.action == 'unlabeled'
+        if: failure() && steps.config.outputs.ready == 'true' && steps.confirm.outputs.proceed == 'true' && github.event.action == 'unlabeled'
         run: gh pr edit "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --add-label plana:preview
 
   list_previews:
@@ -117,7 +150,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${INFISICAL_IDENTITY_ID:-}" ]]; then
-            echo "INFISICAL_DEV_IDENTITY_ID is not configured; skipping preview cleanup sweep."
+            echo "INFISICAL_PREVIEW_CLEANUP_IDENTITY_ID is not configured; skipping preview cleanup sweep."
             echo "numbers=[]" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -197,7 +230,7 @@ jobs:
               - --filter=t3code-plana-policy...
               - --filter=t3code-relay...
 
-      - name: Mint Depot OIDC token for Infisical (dev)
+      - name: Mint Depot OIDC token for Infisical (preview cleanup)
         if: steps.eligible.outputs.eligible == 'yes'
         uses: ./.depot/actions/infisical-oidc-login
         with:
@@ -207,6 +240,12 @@ jobs:
         if: steps.eligible.outputs.eligible == 'yes'
         run: vp run --filter t3code-plana-policy deploy:preview:destroy --stage "$STAGE"
 
-      - name: Clear the teardown marker
+      - name: Clear the teardown marker if present
         if: steps.eligible.outputs.eligible == 'yes'
-        run: gh pr edit "${{ matrix.number }}" --repo "$GITHUB_REPOSITORY" --remove-label plana:preview || true
+        run: |
+          set -euo pipefail
+          has_label=$(gh pr view "${{ matrix.number }}" --repo "$GITHUB_REPOSITORY" \
+            --json labels --jq '.labels | map(.name) | index("plana:preview") != null')
+          if [[ "$has_label" == "true" ]]; then
+            gh pr edit "${{ matrix.number }}" --repo "$GITHUB_REPOSITORY" --remove-label plana:preview
+          fi

@@ -176,16 +176,20 @@ const assertProvidersAndActions = (compiled: CompiledStack, label: string) =>
     }
   });
 
-const assertDurableRetention = (compiled: CompiledStack, stage: "prod" | "dev", label: string) => {
+const assertDurableRetention = (
+  compiled: CompiledStack,
+  stage: "prod" | "dev" | "pr-66",
+  label: string,
+) => {
   const durable = Object.values(compiled.resources).filter((resource) =>
     DURABLE_RESOURCE_TYPES.has(resource.Type),
   );
   assert.isAbove(durable.length, 0, `${label}: expected durable resources`);
   for (const resource of durable) {
     const expected =
-      stage !== "prod"
+      stage === "pr-66"
         ? "destroy"
-        : resource.LogicalId.startsWith("CompanyFiles")
+        : stage === "prod" && resource.LogicalId.startsWith("CompanyFiles")
           ? "protect"
           : "retain";
     assert.equal(
@@ -198,12 +202,20 @@ const assertDurableRetention = (compiled: CompiledStack, stage: "prod" | "dev", 
 
 const decodeWorkerProps = Schema.decodeUnknownEffect(
   Schema.Struct({
+    name: Schema.optionalKey(Schema.String),
     domain: Schema.optionalKey(Schema.Unknown),
     workersDev: Schema.optionalKey(Schema.Boolean),
     routes: Schema.optionalKey(
       Schema.Array(Schema.Struct({ pattern: Schema.String, zoneName: Schema.String })),
     ),
     env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  }),
+);
+
+const decodeBucketProps = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    jurisdiction: Schema.optionalKey(Schema.String),
+    forceDestroy: Schema.optionalKey(Schema.Boolean),
   }),
 );
 
@@ -230,13 +242,14 @@ const decodeCiIdentityProps = Schema.decodeUnknownEffect(
       boundClaims: Schema.Struct({
         repository: Schema.String,
         ref: Schema.String,
+        event_name: Schema.String,
         workflow: Schema.String,
       }),
     }),
   }),
 );
 
-const policyEnvFor = (stage: "prod" | "dev", providers?: "anthropic" | "none") => ({
+const policyEnvFor = (stage: "prod" | "dev" | "pr-66", providers?: "anthropic" | "none") => ({
   CLOUDFLARE_ACCOUNT_ID: "00000000000000000000000000000000",
   CLOUDFLARE_API_TOKEN: "cf-synthetic-test",
   ANTHROPIC_API_KEY: "sk-ant-synthetic-test",
@@ -250,15 +263,30 @@ const policyEnvFor = (stage: "prod" | "dev", providers?: "anthropic" | "none") =
         RESEND_API_KEY: "re_synthetic_test",
         AUTH_EMAIL_FROM: "Plana <auth@planasolutions.ai>",
       }
-    : {}),
+    : stage === "pr-66"
+      ? {
+          // Simulate inherited Infisical dev secrets; preview must ignore all of them.
+          PLANA_AUTH_BASE_URL: "https://plana-policy-api-dev.plana-marketing-site.workers.dev",
+          PLANA_AUTH_AUDIENCE: "https://relay-dev.planasolutions.ai",
+          PLANA_RELAY_URL: "https://relay-dev.planasolutions.ai",
+          PLANA_ACCOUNT_WEBHOOK_SECRET: "whsec_dev_synthetic",
+          RESEND_API_KEY: "re_dev_synthetic",
+          AUTH_EMAIL_FROM: "Plana Dev <dev@planasolutions.ai>",
+          AUTH_EMAIL_RECIPIENTS: "dev@planasolutions.ai",
+          PLANA_PARENT_READER: "infisical_dev_parent",
+          PLANA_PROVISION_CF_ACCOUNT_ID: "00000000000000000000000000000000",
+          PLANA_PROVISION_CF_TOKEN: "cf_dev_provision_token",
+          PLANA_PROVISION_INFISICAL_TOKEN: "infisical_dev_provision_token",
+        }
+      : {}),
   ...(providers === undefined ? {} : { PLANA_AI_GATEWAY_PROVIDERS: providers }),
 });
 
 it.effect(
-  "PlanaPolicy compiles offline with every provider registered, stage-aware retention, and clean Worker bindings",
+  "PlanaPolicy compiles offline with every provider registered, stage-aware retention, preview isolation, and clean Worker bindings",
   () =>
     Effect.gen(function* () {
-      for (const stage of ["prod", "dev"] as const) {
+      for (const stage of ["prod", "dev", "pr-66"] as const) {
         for (const providers of [undefined, "anthropic", "none"] as const) {
           const label = `PlanaPolicy(${stage}, providers=${providers ?? "default"})`;
           const compiled = yield* withIsolatedEnv(
@@ -295,10 +323,21 @@ it.effect(
             `${label}: Azure OpenAI BYOK key`,
           );
 
+          const releases = resources.find(
+            (resource) => resource.LogicalId === "PlanaSandboxReleases",
+          );
+          const releasesProps = yield* decodeBucketProps(releases?.Props);
+          assert.equal(
+            releasesProps.forceDestroy === true,
+            stage === "pr-66",
+            `${label}: PlanaSandboxReleases forceDestroy must be preview-only`,
+          );
+
           const worker = resources.find((resource) => resource.LogicalId === "PlanaPolicyApi");
           assert.isDefined(worker, `${label}: missing PlanaPolicyApi`);
           const workerProps = yield* decodeWorkerProps(worker?.Props);
           if (stage === "prod") {
+            assert.equal(workerProps.name, "plana-policy-api");
             assert.equal(workerProps.domain, POLICY_PROD_DOMAIN, `${label}: prod domain`);
             assert.equal(workerProps.workersDev, false, `${label}: prod workersDev must be false`);
             assert.deepEqual(workerProps.routes, [
@@ -308,6 +347,7 @@ it.effect(
               },
             ]);
           } else {
+            assert.equal(workerProps.name, `plana-policy-api-${stage}`);
             assert.isUndefined(workerProps.domain, `${label}: non-prod must not claim prod domain`);
           }
 
@@ -321,6 +361,20 @@ it.effect(
           ]) {
             assert.notInclude(envKeys, forbidden, `${label}: Worker leaked ${forbidden}`);
           }
+          if (stage === "pr-66") {
+            for (const devOnly of [
+              "PLANA_AUTH_BASE_URL",
+              "PLANA_AUTH_AUDIENCE",
+              "PLANA_RELAY_URL",
+              "PLANA_ACCOUNT_WEBHOOK_SECRET",
+              "RESEND_API_KEY",
+              "PLANA_PARENT_READER",
+              "PLANA_PROVISION_CF_TOKEN",
+              "PLANA_PROVISION_INFISICAL_TOKEN",
+            ]) {
+              assert.notInclude(envKeys, devOnly, `${label}: preview leaked dev ${devOnly}`);
+            }
+          }
           assert.deepEqual(
             envKeys.filter((key) => key.startsWith("AWS_")),
             [],
@@ -332,13 +386,22 @@ it.effect(
 );
 
 it.effect(
-  "PlanaSandboxWake compiles offline with provider coverage, private RPC worker, and stage-aware retention",
+  "PlanaSandboxWake compiles offline with provider coverage, private RPC worker, preview isolation, and stage-aware retention",
   () =>
     Effect.gen(function* () {
-      for (const stage of ["prod", "dev"] as const) {
+      for (const stage of ["prod", "dev", "pr-66"] as const) {
         const label = `PlanaSandboxWake(${stage})`;
         const compiled = yield* withIsolatedEnv(
-          { DAYTONA_SANDBOX_WAKE_API_KEY: "daytona-synthetic-test" },
+          {
+            DAYTONA_SANDBOX_WAKE_API_KEY: "daytona-synthetic-test",
+            // Simulate dev Infisical config; pr-66 must ignore dev T3CODE_RELAY_URL.
+            ...(stage === "pr-66"
+              ? {
+                  PLANA_SANDBOX_PROVISIONING: "on",
+                  T3CODE_RELAY_URL: "https://relay-dev.planasolutions.ai",
+                }
+              : {}),
+          },
           sandboxWakeStack.pipe(
             Effect.provide(offlineServices),
             Effect.provideService(Stage, stage),
@@ -348,11 +411,28 @@ it.effect(
         yield* assertProvidersAndActions(compiled, label);
         assertDurableRetention(compiled, stage, label);
 
+        const backups = Object.values(compiled.resources).find(
+          (resource) => resource.LogicalId === "PlanaSandboxBackups",
+        );
+        const backupsProps = yield* decodeBucketProps(backups?.Props);
+        assert.equal(
+          backupsProps.forceDestroy === true,
+          stage === "pr-66",
+          `${label}: PlanaSandboxBackups forceDestroy must be preview-only`,
+        );
+
         const worker = Object.values(compiled.resources).find(
           (resource) => resource.LogicalId === "SandboxWake",
         );
         const workerProps = yield* decodeWorkerProps(worker?.Props);
         assert.equal(workerProps.workersDev, false, `${label}: SandboxWake must remain private`);
+        if (stage === "pr-66") {
+          assert.notInclude(
+            Object.keys(workerProps.env ?? {}),
+            "T3CODE_RELAY_URL",
+            `${label}: preview SandboxWake must not inherit dev T3CODE_RELAY_URL`,
+          );
+        }
 
         // Daytona refuses to delete images still referenced by running sandboxes in any stage.
         const image = Object.values(compiled.resources).find(
@@ -472,6 +552,7 @@ it.effect(
       const identityProps = yield* decodeCiIdentityProps(identity?.Props);
       assert.equal(identityProps.oidcAuth.boundClaims.repository, "Plana-Solutions/t3-plana");
       assert.equal(identityProps.oidcAuth.boundClaims.ref, "refs/heads/main");
+      assert.equal(identityProps.oidcAuth.boundClaims.event_name, "workflow_dispatch");
       assert.equal(
         identityProps.oidcAuth.boundClaims.workflow,
         ".depot/workflows/deploy.yml,.depot/workflows/deploy-web.yml",

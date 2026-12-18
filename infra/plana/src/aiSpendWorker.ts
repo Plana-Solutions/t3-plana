@@ -10,12 +10,13 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import { recordSpend } from "./aiSpend.ts";
+import { isDurableStage } from "./stagePolicy.ts";
 
 export const spendDataset = Axiom.Dataset("CompanyAiSpend", {
   name: "plana-ai-spend",
   description:
     "Cloudflare AI Gateway estimated monthly USD per company. Each observation replaces the previous total.",
-}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")));
+}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => isDurableStage(stage))));
 
 export class AiSpendWorker extends Cloudflare.Worker<AiSpendWorker, {}>()("AiSpendWorker") {}
 

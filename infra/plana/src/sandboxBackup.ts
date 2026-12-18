@@ -10,28 +10,38 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-export const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
+import {
+  isDurableStage,
+  isEphemeralPreviewStage,
+  POLICY_PROD_DOMAIN,
+  policyStageOrigin,
+} from "./stagePolicy.ts";
+
+export { POLICY_PROD_DOMAIN };
 
 // Both stacks must pin the same Worker origin without a circular Worker.ref.
 export const sandboxBackupCredentialsUrl = Effect.fn("SandboxBackup.credentialsUrl")(function* (
   stage: string,
 ) {
+  if (isEphemeralPreviewStage(stage)) {
+    return new URL("/v1/sandbox-backup-credentials", policyStageOrigin(stage)).href;
+  }
   const configured = yield* Config.String("PLANA_BACKUP_CREDENTIALS_URL").pipe(
     Config.withDefault(""),
   );
   if (configured.trim()) return configured.trim();
   const policy = yield* Config.String("PLANA_POLICY_URL").pipe(Config.withDefault(""));
-  const origin =
-    policy.trim() ||
-    (stage === "prod"
-      ? "https://" + POLICY_PROD_DOMAIN
-      : `https://plana-policy-api-${stage}.planasolutions.workers.dev`);
+  const origin = policy.trim() || policyStageOrigin(stage);
   return new URL("/v1/sandbox-backup-credentials", origin).href;
 });
 
-export const PlanaSandboxBackups = Cloudflare.R2.Bucket("PlanaSandboxBackups", {
-  jurisdiction: "eu",
-}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")));
+export const PlanaSandboxBackups = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
+  return yield* Cloudflare.R2.Bucket("PlanaSandboxBackups", {
+    jurisdiction: "eu",
+    ...(isEphemeralPreviewStage(stage) ? { forceDestroy: true } : {}),
+  }).pipe(RemovalPolicy.retain(isDurableStage(stage)));
+});
 
 const TOKEN_DOMAIN = "sandbox-backup-v1:";
 const encoder = new TextEncoder();

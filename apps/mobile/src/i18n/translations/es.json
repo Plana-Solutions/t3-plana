@@ -13707,16 +13707,5 @@
   "7f477b6675bbf1c2": "Could not prepare your workspace:",
   "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "2f265aafcdfec00f": "Could not register your workspace.",
-  "6beaa38a87b0ae29": "Workspace took too long to start.",
-  "32ddfdf92e06e6f8": "Estás sin conexión. Comprueba tu conexión.",
-  "2267cff49e58c0e8": "Iniciando sesión…",
-  "b19093971fff8d5e": "Preparando tu espacio de trabajo…",
-  "b00468fb9cdc79db": "Esperando la aprobación del dispositivo.",
-  "a1da50e4eb167dd0": "Comprueba la fecha y la hora del dispositivo e inténtalo de nuevo.",
-  "a6e73ac144820406": "Tu espacio de trabajo no está disponible. Contacta con el administrador.",
-  "99fc25130f093019": "No se pudo conectar al espacio de trabajo. Inténtalo de nuevo.",
-  "e771e345e8a77ed5": [
-    "Esperando la aprobación del dispositivo. Código de verificación: ",
-    ["code"]
-  ]
+  "6beaa38a87b0ae29": "Workspace took too long to start."
 }

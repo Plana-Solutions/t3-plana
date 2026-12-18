@@ -6319,6 +6319,7 @@
   "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"],
   "33097b99f6ffff3b": "Die Datei ist auf diesem Computer nicht verfügbar.",
   "5e082ee6394012c0": "Datei kann nicht gezogen werden",
+  "e053282fe38fdc95": "Versionskonflikt. Bringe Client und Server auf dieselbe T3-Code-Version.",
   "5a9071da109c45cb": "Diese Design-Datei ist kein gültiges JSON.",
   "891e0ec4c7b45484": "VS-Code-Design",
   "a7bcc4ed3e4e3383": "Dieses VS-Code-Design hat keine Farbe „editor.background“, daher lässt sich keine Palette daraus erstellen.",
@@ -18561,6 +18562,7 @@
   "49c842ce00271970": "Pfad zur Kiro-CLI-Binärdatei.",
   "8c50f508a32ef536": "Pfad zur Muse-Code-Binärdatei in dieser Umgebung. Melde dich auf diesem Host mit muse login an.",
   "55c5e772a15a272b": "Pfad zur OpenCode-Binärdatei.",
+  "a52641d13d0ce376": "Leer lassen, damit T3 Code den Server bei Bedarf startet.",
   "85ed7d87f9d82e97": "Wird separat auf dem Host gespeichert.",
   "05100e67460b0231": "Pfad zur Binärdatei des Pi-Coding-Agenten.",
   "0cd1d572e8d4d0de": "Zusätzliche CLI-Argumente, die beim Sitzungsstart an pi --mode rpc übergeben werden.",
@@ -19683,7 +19685,9 @@
   ],
   "f21837892a7c1322": "Sieh deine Agenten, importiere Projekte und richte dein Smartphone ein.",
   "4caaafb5bd6e5556": "Rechtliches",
+  "3f03f3e80b3c8c28": "Wie wir mit deinen Daten umgehen, einschließlich der pseudonymen Produktnutzungsdaten, die T3 Code erfasst.",
   "839480a750be0623": ["Wie wir mit deinen Daten umgehen. ", ["telemetryOff"]],
+  "54519fa37a8ba2b2": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die T3 Code verwendet.",
   "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -23367,14 +23371,7 @@
   "5dab0c42dd3a2389": "Vorherige Version",
   "94eb97dc771600c7": "Dokument archivieren",
   "91eea67ad057b7e0": "Arbeitsdokumente schließen und ungespeicherte Änderungen verwerfen?",
-  "32ddfdf92e06e6f8": "Du bist offline. Prüfe deine Verbindung.",
-  "2267cff49e58c0e8": "Anmeldung läuft…",
-  "b19093971fff8d5e": "Arbeitsbereich wird vorbereitet…",
   "b00468fb9cdc79db": "Gerätefreigabe ausstehend.",
-  "a1da50e4eb167dd0": "Prüfe Datum und Uhrzeit auf diesem Gerät und versuche es erneut.",
-  "a6e73ac144820406": "Dein Arbeitsbereich ist nicht verfügbar. Kontaktiere den Administrator.",
-  "99fc25130f093019": "Verbindung zum Arbeitsbereich fehlgeschlagen. Versuche es erneut.",
-  "5ac04103d1a7880b": "Versionskonflikt. Aktualisiere Client und Server auf dieselbe Version.",
   "cee77bf216e366f3": "Aktualisiere den Server, um Nebenchats zu verwenden.",
   "f33418d1acd8ecb5": "Melde dich an, um dich mit deinem Arbeitsbereich zu verbinden.",
   "45c73a81490e7ce6": "Deine Sitzung ist nicht verfügbar. Melde dich erneut an.",
@@ -23417,7 +23414,6 @@
   "480f99b68579e7ff": "Arbeitsbereich nicht verfügbar",
   "6b0f5b79306c7cde": "Diese Bedingung ist noch unbekannt. Du kannst sie speichern, aber sie greift möglicherweise nur, wenn die Laufzeitumgebung sie bereitstellt.",
   "c7b127ec3724d0af": "Systemmeldungen auf diesem Gerät, wenn ein Thread endet, fehlschlägt oder Eingaben bzw. Freigaben erfordert. Gilt bei geöffneter App.",
-  "1cf52a9f396d0fb3": "Leer lassen, um den Server bei Bedarf zu starten.",
   "32d318dcd3db25c4": "Aktualisiere den Server, um diese Einstellung zu nutzen.",
   "9c042269f1e3c497": [
     "Hier ist ",
@@ -23432,16 +23428,6 @@
       "v": "v"
     },
     ", um die Anbieter für Geheimnisse zu verwalten."
-  ],
-  "2868b79717e9fee4": [
-    "Wie wir deine Daten verarbeiten, einschließlich der pseudonymen Nutzungsdaten, die ",
-    ["appName"],
-    " erfasst."
-  ],
-  "99c700648a053a4c": [
-    "Hinweise zu Abhängigkeiten, Ressourcen und optionalen Tools, die ",
-    ["appName"],
-    " verwendet."
   ],
   "ff46b792a3bd84c7": "Bereits hinzugefügt.",
   "fff34739a41a66ff": "Verwendet das nicht unterstützte SSE.",

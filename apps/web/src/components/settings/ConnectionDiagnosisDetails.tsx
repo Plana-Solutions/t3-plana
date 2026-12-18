@@ -1,4 +1,3 @@
-import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -19,6 +18,7 @@ import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/st
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -28,10 +28,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
  * or has not failed. Reads the supervisor state itself so callers that only need
  * the headline do not re-render on every attempt.
  */
-export function useConnectionDiagnosis(
-  environment: EnvironmentPresentation,
-  hideConnectionDetails = false,
-) {
+export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
   const m = useMessages();
   const environmentId = environment.environmentId;
   const state = AsyncResult.getOrElse(
@@ -49,7 +46,6 @@ export function useConnectionDiagnosis(
     !environment.connection.wakingSandbox
       ? presentConnectionDiagnosis(
           {
-            hideConnectionDetails,
             hostLabel: environment.label,
             state,
             via: relayOnly ? "relay" : "direct",
@@ -70,8 +66,15 @@ export function ConnectionDiagnosisHeadline({
 }: {
   readonly environment: EnvironmentPresentation;
 }) {
-  const showConnect = usePrimaryUiSurfaces().visible("connect");
-  return useConnectionDiagnosis(environment, !showConnect).diagnosis?.headline ?? null;
+  const { diagnosis, state } = useConnectionDiagnosis(environment);
+  const gt = useGT();
+  if (usePrimaryUiSurfaces().visible("connect")) return diagnosis?.headline ?? null;
+  if (!environment.connection.awaitingApproval) return null;
+  const failure = state.lastFailure;
+  const code = failure?._tag === "ConnectionTransientError" ? failure.verificationCode : undefined;
+  return code
+    ? gt`Waiting for device approval. Verification code: ${{ code }}`
+    : gt`Waiting for device approval.`;
 }
 
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;

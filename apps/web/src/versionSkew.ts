@@ -76,7 +76,9 @@ export function resolveVersionMismatch(
   return {
     clientVersion: normalizedClientVersion,
     serverVersion: normalizedServerVersion,
-    hint: resolve(msg("Version mismatch. Update the client and server to the same version.")),
+    hint: resolve(
+      msg("Version mismatch. Try syncing the client and server to the same T3 Code version."),
+    ),
   };
 }
 

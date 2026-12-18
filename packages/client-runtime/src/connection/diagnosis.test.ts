@@ -8,7 +8,6 @@ import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import { mapManagedRelayError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
-  ConnectionTransientError,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
@@ -51,42 +50,6 @@ const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
 
 describe("presentConnectionDiagnosis", () => {
-  it("keeps host details and troubleshooting links out of hidden connection surfaces", () => {
-    const diagnosis = presentConnectionDiagnosis({
-      hostLabel: "Private host",
-      state: backoff(unavailable("origin_unreachable")),
-      via: "relay",
-      hideConnectionDetails: true,
-    });
-    expect(diagnosis).toEqual({
-      headline: "Could not connect to your workspace. Try again.",
-      hops: [],
-      steps: [],
-      facts: [],
-      moreInfoUrl: null,
-    });
-  });
-
-  it("keeps the verification code available without exposing connection details", () => {
-    const diagnosis = presentConnectionDiagnosis({
-      hostLabel: "Private host",
-      state: backoff(
-        new ConnectionTransientError({
-          reason: "approval-pending",
-          detail: "Approve on Private host",
-          verificationCode: "123456",
-          traceId: "trace-1",
-          hop: "server",
-          via: "relay",
-          failureCause: "approval_pending",
-        }),
-      ),
-      via: "relay",
-      hideConnectionDetails: true,
-    });
-    expect(diagnosis?.headline).toBe("Waiting for device approval. Verification code: 123456");
-  });
-
   it("tells a working tunnel apart from T3 Code not answering", () => {
     expect(diagnose(backoff(unavailable("origin_unreachable")))?.headline).toBe(
       "Tunnel works, but T3 Code on Mac mini did not answer",

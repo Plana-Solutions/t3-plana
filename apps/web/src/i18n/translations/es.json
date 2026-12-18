@@ -6256,6 +6256,7 @@
   "6d29eb163aa86dc7": ["Caduca en ", ["duration"]],
   "33097b99f6ffff3b": "El archivo no está disponible en este equipo.",
   "5e082ee6394012c0": "No se puede arrastrar el archivo",
+  "e053282fe38fdc95": "Las versiones no coinciden. Prueba a sincronizar el cliente y el servidor a la misma versión de T3 Code.",
   "5a9071da109c45cb": "Ese archivo de tema no es un JSON válido.",
   "891e0ec4c7b45484": "Tema de VS Code",
   "a7bcc4ed3e4e3383": "Ese tema de VS Code no tiene el color \"editor.background\", así que no hay nada a partir de lo que crear una paleta.",
@@ -18473,6 +18474,7 @@
   "49c842ce00271970": "Ruta al binario de la CLI de Kiro.",
   "8c50f508a32ef536": "Ruta al binario de Muse Code en este entorno. Inicia sesión con muse login en ese host.",
   "55c5e772a15a272b": "Ruta al binario de OpenCode.",
+  "a52641d13d0ce376": "Déjalo en blanco para que T3 Code inicie el servidor cuando haga falta.",
   "85ed7d87f9d82e97": "Se guarda por separado en el host.",
   "05100e67460b0231": "Ruta al binario del agente de programación Pi.",
   "0cd1d572e8d4d0de": "Argumentos de CLI adicionales que se pasan a pi --mode rpc al iniciar la sesión.",
@@ -19617,7 +19619,9 @@
   ],
   "f21837892a7c1322": "Consulta tus agentes, importa proyectos y configura tu teléfono.",
   "4caaafb5bd6e5556": "Legal",
+  "3f03f3e80b3c8c28": "Cómo tratamos tus datos, incluidos los datos de uso del producto seudonimizados que recopila T3 Code.",
   "839480a750be0623": ["Cómo tratamos tus datos. ", ["telemetryOff"]],
+  "54519fa37a8ba2b2": "Avisos de las dependencias, recursos y herramientas opcionales que usa T3 Code.",
   "e39a57514be028e9": "Revisar",
   "7c0512387c3a42ea": "Estable",
   "3476687eaa175b32": "Nightly",
@@ -23295,14 +23299,7 @@
   "5dab0c42dd3a2389": "Versión anterior",
   "94eb97dc771600c7": "Archivar documento",
   "91eea67ad057b7e0": "¿Cerrar los documentos de trabajo y descartar los cambios sin guardar?",
-  "32ddfdf92e06e6f8": "Estás sin conexión. Comprueba tu conexión.",
-  "2267cff49e58c0e8": "Iniciando sesión…",
-  "b19093971fff8d5e": "Preparando tu espacio de trabajo…",
   "b00468fb9cdc79db": "Esperando la aprobación del dispositivo.",
-  "a1da50e4eb167dd0": "Comprueba la fecha y la hora del dispositivo e inténtalo de nuevo.",
-  "a6e73ac144820406": "Tu espacio de trabajo no está disponible. Contacta con el administrador.",
-  "99fc25130f093019": "No se pudo conectar al espacio de trabajo. Inténtalo de nuevo.",
-  "5ac04103d1a7880b": "Las versiones no coinciden. Actualiza el cliente y el servidor a la misma versión.",
   "cee77bf216e366f3": "Actualiza el servidor para usar chats secundarios.",
   "f33418d1acd8ecb5": "Inicia sesión para conectarte a tu espacio de trabajo.",
   "45c73a81490e7ce6": "Tu sesión no está disponible. Vuelve a iniciar sesión.",
@@ -23345,7 +23342,6 @@
   "480f99b68579e7ff": "Espacio de trabajo no disponible",
   "6b0f5b79306c7cde": "Esta condición aún no se reconoce. Puedes guardarla, pero es posible que no se cumpla si el entorno de ejecución no la proporciona.",
   "c7b127ec3724d0af": "Alertas del sistema en este dispositivo cuando un hilo termina, falla o requiere intervención o aprobación, mientras la aplicación está abierta.",
-  "1cf52a9f396d0fb3": "Déjalo en blanco para iniciar el servidor cuando sea necesario.",
   "32d318dcd3db25c4": "Actualiza el servidor para usar este ajuste.",
   "9c042269f1e3c497": [
     "Te habla ",
@@ -23360,16 +23356,6 @@
       "v": "v"
     },
     " para gestionar sus proveedores de secretos."
-  ],
-  "2868b79717e9fee4": [
-    "Cómo tratamos tus datos, incluidos los datos seudónimos de uso que recopila ",
-    ["appName"],
-    "."
-  ],
-  "99c700648a053a4c": [
-    "Avisos de dependencias, recursos y herramientas opcionales que utiliza ",
-    ["appName"],
-    "."
   ],
   "ff46b792a3bd84c7": "Ya se añadió.",
   "fff34739a41a66ff": "Usa SSE, que no es compatible.",

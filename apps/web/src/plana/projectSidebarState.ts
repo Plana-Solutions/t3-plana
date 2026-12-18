@@ -400,6 +400,18 @@ const appToolResult = Atom.family((request: PageRequest) =>
   }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),
 );
 
+export function projectCaseRead(
+  environmentId: EnvironmentId,
+  app: { id: string; showCaseTool: string },
+  desk: string,
+  key: string,
+) {
+  return appToolResult({
+    environmentId,
+    input: { pageTool: app.showCaseTool, name: app.id + ".cases.get", arguments: { desk, key } },
+  });
+}
+
 export function projectFilesRead(
   environmentId: EnvironmentId,
   pageTool: string,

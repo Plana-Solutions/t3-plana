@@ -45,6 +45,9 @@ vi.mock("../state/entities", { spy: true });
 vi.mock("../state/query", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useScratchProject", () => ({
+  useScratchProject: () => ({ openScratchProject: async () => null }),
+}));
 vi.mock(import("../mcpAppPages/state"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -167,7 +170,7 @@ const closedCase = {
   key: "9",
   displayKey: "#9",
   title: "#9 Hagby – rivningslov",
-  desk: "general",
+  desk: "unbound",
   url: null,
   state: { name: "Avslutad", category: "closed" },
   supportsPropertyLinks: true,
@@ -492,7 +495,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
 
     expect(screen.getByText(closedCase.title).elements()).toHaveLength(0);
     await userEvent.click(screen.getByRole("button", { name: "Avslutade" }));
-    startThread.mockResolvedValueOnce(undefined);
     await userEvent.click(screen.getByText(closedCase.title));
     await vi.waitFor(() => {
       expect(screen.router!.state.location.pathname).toBe(
@@ -512,7 +514,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
       appAtomRegistry,
       environmentId,
       APP_ID,
-      expect.objectContaining({ desk: "general", key: "9" }),
+      expect.objectContaining({ desk: closedCase.desk, key: "9" }),
       { action: "linkProperties", properties: [], create: { title: "Fålhagen 12:3" } },
     );
     await expect.element(screen.getByRole("button", { name: "Ny chatt" })).toBeEnabled();

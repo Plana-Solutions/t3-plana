@@ -58,6 +58,7 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { FolderImport } from "../plana/FolderImport";
 import {
   enterPlanaPage,
+  planaSidebarView,
   caseResultForPage,
   projectFilesRead,
   projectPageFile,
@@ -389,10 +390,13 @@ function PooledPage({
     openAppLink: async (url) => {
       const request = ++linkRequest.current;
       const location = router.state.location;
+      const view = planaSidebarView(environmentId, appId);
+      const selectionAtClick = appAtomRegistry.get(view);
       const isCurrent = () => {
         const scope = readScope();
         return (
           request === linkRequest.current &&
+          appAtomRegistry.get(view) === selectionAtClick &&
           router.state.location === location &&
           scope.active &&
           scope.toolCall === toolCall &&

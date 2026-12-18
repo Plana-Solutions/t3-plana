@@ -30,12 +30,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const files = sidebarSections?.find((section) => section.id === "files");
   const canOpen = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const documents = useDocumentTarget(environmentId);
-  const library =
-    canOpen &&
-    documents?.app &&
-    documents.app.projectTool === documents.app.id + ".artifacts.library"
-      ? documents.app.projectTool
-      : null;
+  const library = canOpen && documents?.projectTool;
   const params = { environmentId, pageTool: app.showCaseTool };
   const to = "/$environmentId/pages/$pageTool";
   const closePopover = () =>

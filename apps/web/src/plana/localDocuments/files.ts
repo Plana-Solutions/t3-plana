@@ -38,18 +38,6 @@ export type Draft = Pick<Entry, "name" | "links" | "archived" | "version"> & {
   parts: Part[];
 };
 
-export function originatingThread(source: Source) {
-  const { thread, environmentId } = source;
-  if (!thread || thread.environmentId !== environmentId) return null;
-  const origin = readThreadTurnItems(thread).find(({ item }) =>
-    source.kind === "answer"
-      ? item.type === "assistant_message" && item.messageId === source.messageId
-      : item.type === "dynamic_tool" &&
-        htmlRenderFromToolItem(item)?.attachmentId === source.attachmentId,
-  );
-  return origin ? { environmentId, threadId: origin.sourceThreadId } : null;
-}
-
 export function attachments(source: Source) {
   if (source.kind === "html") return [source];
   if (source.kind !== "answer" || !source.thread || !source.run) return [];

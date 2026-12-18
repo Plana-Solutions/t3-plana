@@ -21,9 +21,6 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("~/state/entities", async (original) => ({
   ...(await original<typeof import("~/state/entities")>()),
-  readThreadTurnItems: () => [
-    { sourceThreadId: "original", item: { type: "assistant_message", messageId: "msg" } },
-  ],
   readThreadShell: ({ threadId }: { threadId: string }) => ({
     issues: [
       {
@@ -80,6 +77,7 @@ it.each([false, true])(
     const scope = JSON.stringify(["org", mocks.userId, environmentId, "app"]);
     const source = {
       kind: "answer" as const,
+      sourceThreadId: ThreadId.make("original"),
       text: "## Entréstudie\n\n- [ ] Mät befintlig öppning",
       thread: { environmentId, threadId: ThreadId.make("chat") },
       run: null,

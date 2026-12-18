@@ -1,10 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import {
-  parseExecutorDeskScope,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ThreadId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { BookmarkIcon, CheckIcon, AppWindowIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
@@ -18,14 +14,16 @@ import { assetEnvironment } from "~/state/assets";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { planaCatalog, devDocumentAppId, documentApp, saveAnswer } from "../projectSidebarState";
-import { orchestrationEnvironment } from "~/state/orchestration";
-import { readThreadShell } from "~/state/entities";
-import { findPropertyApp, isExecutorAppLink, linkedCase } from "../projectSidebar.logic";
+import {
+  planaCatalog,
+  devDocumentAppId,
+  documentApp,
+  readThreadProject,
+  saveAnswer,
+} from "../projectSidebarState";
 import {
   projectLink,
   attachments,
-  originatingThread,
   documents,
   emptyDraft,
   titleFor,
@@ -41,22 +39,14 @@ export const localDocumentsEnabled =
 
 export const documentSaveEnabled = localDocumentsEnabled || devDocumentAppId !== null;
 
-export type Source =
-  | {
-      kind: "answer";
-      text: string;
-      thread: ScopedThreadRef | null;
-      run: string | null;
-      environmentId: EnvironmentId;
-      messageId: string;
-    }
-  | {
-      kind: "html";
-      thread: ScopedThreadRef | null;
-      title: string;
-      environmentId: EnvironmentId;
-      attachmentId: string;
-    };
+export type Source = {
+  environmentId: EnvironmentId;
+  thread: ScopedThreadRef | null;
+  sourceThreadId: ThreadId | undefined;
+} & (
+  | { kind: "answer"; text: string; run: string | null; messageId: string }
+  | { kind: "html"; title: string; attachmentId: string }
+);
 
 const Workspace = lazy(() => import("./Workspace"));
 
@@ -79,6 +69,7 @@ export function useDocumentTarget(environmentId: EnvironmentId) {
   return {
     appId: catalog.app.id,
     shown: catalog.shown,
+    projectTool: app && app.projectTool === app.id + ".artifacts.library" ? app.projectTool : null,
     scope: JSON.stringify([orgId, userId, environmentId, catalog.app.id]),
     app,
   };
@@ -91,13 +82,6 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   const scope = target?.scope;
   const app = target?.app;
   const connection = usePreparedConnection(environmentId);
-  const loadFamily = useAtomQueryRunner(orchestrationEnvironment.threadFamily, {
-    reportFailure: false,
-  });
-  const loadArchive = useAtomQueryRunner(orchestrationEnvironment.archivedShellSnapshot, {
-    refresh: true,
-    reportFailure: false,
-  });
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     refresh: true,
     reportFailure: false,
@@ -110,29 +94,15 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   const id = app ? JSON.stringify([scope, sourceId, app.id]) : JSON.stringify([scope, sourceId]);
   if (!scope || !target) return null;
   const persist = async () => {
-    const supportsProjects = !app || app.projectTool === app.id + ".artifacts.library";
-    const origin = supportsProjects ? originatingThread(source) : null;
-    const thread = origin && readThreadShell(origin);
-    let issues = thread?.issues;
-    if (origin && !thread) {
-      const result = await loadFamily({ environmentId, input: { threadId: origin.threadId } });
-      if (result._tag !== "Success") throw Error();
-      let parent = result.value.threads.find((entry) => entry.id === origin.threadId);
-      if (!parent) {
-        // Family reads exclude archived chats. Only the archive snapshot includes their issue links.
-        const archive = await loadArchive({ environmentId, input: {} });
-        if (archive._tag !== "Success") throw Error();
-        parent = archive.value.threads.find((entry) => entry.id === origin.threadId);
-      }
-      // A deleted original can still have visible answers in a fork. Never borrow the fork's links.
-      issues = parent?.issues;
-    }
-    const links = issues?.filter((issue) => isExecutorAppLink(issue, null));
-    const link = linkedCase(links, target.appId);
-    const desk = link && parseExecutorDeskScope(link.scope);
     const project =
-      desk && link && (desk.app === target.appId || findPropertyApp(target.shown, desk.app))
-        ? { ...desk, key: link.key }
+      source.thread?.environmentId === environmentId &&
+      source.sourceThreadId &&
+      (!app || target.projectTool)
+        ? await readThreadProject(
+            appAtomRegistry,
+            { environmentId, threadId: source.sourceThreadId },
+            target,
+          )
         : null;
     const refs = attachments(source);
     const parts: Part[] =

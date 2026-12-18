@@ -476,15 +476,17 @@ function ProjectApps(props: {
   readonly onNavigate: () => void;
 }) {
   const { target } = props;
-  const pages = target.sidebarApps.flatMap((app) =>
-    app.pages.filter((page) => page.pageTool === app.projectTool),
-  );
   const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const documents = browserDocuments(target, canOpenPages, {
     desk: props.desk,
     key: props.caseKey,
     title: props.title,
   });
+  const pages = target.sidebarApps.flatMap((app) =>
+    app.pages.filter(
+      (page) => page.pageTool === app.projectTool && page.pageTool !== documents?.pageTool,
+    ),
+  );
   if (pages.length === 0 && !documents) return null;
   const project = { app: target.app.id, desk: props.desk, key: props.caseKey };
   return (

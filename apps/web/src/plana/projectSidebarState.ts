@@ -108,11 +108,15 @@ export function createCaseLinkAtoms(options: {
     },
   ).pipe(Atom.keepAlive, Atom.withLabel("plana:case-links:pending"));
 
-  const clear = (registry: AtomRegistry.AtomRegistry, threadRef: ScopedThreadRef) => {
+  const clear = (
+    registry: AtomRegistry.AtomRegistry,
+    threadRef: ScopedThreadRef,
+    before?: StoredCaseLinks,
+  ) => {
     const id = scopedThreadKey(threadRef);
-    failures.delete(id);
     const current = registry.get(pending);
-    if (current.some((entry) => linkId(entry.link) === id)) {
+    if (current.some((entry) => linkId(entry.link) === id && (!before || before.includes(entry)))) {
+      failures.delete(id);
       registry.set(
         pending,
         current.filter((entry) => linkId(entry.link) !== id),

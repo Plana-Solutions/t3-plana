@@ -73,8 +73,9 @@ function IndexDraftLanding() {
       const isCurrent = captureProjectNavigation(router);
       void openScratchProject(plana)
         .then(async (project) => {
-          if (!isCurrent()) return;
+          if (!isStillOnIndex()) return;
           const opened =
+            isCurrent() &&
             project &&
             (await startUnlinkedThread(scopeProjectRef(plana, project.id), { replace: true }));
           if (!opened) setStartState((state) => ({ ...state, failed: true }));

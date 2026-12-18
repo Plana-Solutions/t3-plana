@@ -88,9 +88,9 @@ export function createScratchProjectActions(input: {
     return started;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId) => {
+  const startScratchThread = async (environmentId: EnvironmentId, isCurrent?: () => boolean) => {
     const project = await openScratchProject(environmentId);
-    if (project) {
+    if (project && isCurrent?.() !== false) {
       await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id)).catch(
         (error: unknown) =>
           reportScratchFailure(m(msg("Could not start without a project")), error),

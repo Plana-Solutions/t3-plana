@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
+import * as Alchemy from "alchemy";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -7,10 +8,12 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import {
   scopePreviewPolicySigningKey,
   scopeSandboxBackupKeyForStage,
   signSandboxBackupToken,
+  verifyBackupEnvironmentActive,
   verifySandboxBackupToken,
 } from "./sandboxBackup.ts";
 
@@ -111,5 +114,47 @@ describe("sandbox backup token", () => {
       expect(Redacted.value(pr66Policy)).not.toBe(Redacted.value(pr99Policy));
       expect(Redacted.value(pr66Policy)).not.toBe(Redacted.value(pr66Key));
     }),
+  );
+
+  it.effect(
+    "verifyBackupEnvironmentActive grants active members, revokes removed/deleted accounts, and fails closed on DB error",
+    () =>
+      Effect.gen(function* () {
+        let rows: Array<{ readonly userId: string }> = [
+          { userId: "user_active" },
+          { userId: "user_other" },
+        ];
+        let failQuery = false;
+        const db = {
+          prepare: () => ({
+            bind: () => ({
+              all: () =>
+                failQuery
+                  ? Effect.die("d1 down")
+                  : Effect.succeed({ results: rows, success: true, meta: {} }),
+            }),
+          }),
+        } as unknown as Parameters<typeof verifyBackupEnvironmentActive>[0];
+
+        const activeEnv = sandboxEnvironmentIdForUser("user_active");
+        const removedEnv = sandboxEnvironmentIdForUser("user_removed");
+
+        expect(yield* verifyBackupEnvironmentActive(db, activeEnv)).toBe("active");
+        expect(yield* verifyBackupEnvironmentActive(db, removedEnv)).toBe("revoked");
+
+        rows = [{ userId: "user_other" }];
+        expect(yield* verifyBackupEnvironmentActive(db, activeEnv)).toBe("revoked");
+
+        failQuery = true;
+        expect(yield* verifyBackupEnvironmentActive(db, activeEnv)).toBe("unavailable");
+      }).pipe(
+        Effect.provideService(Alchemy.RuntimeContext, {
+          Type: "test",
+          id: "test",
+          env: {},
+          get: () => Effect.undefined,
+          set: (key) => Effect.succeed(key),
+        }),
+      ),
   );
 });

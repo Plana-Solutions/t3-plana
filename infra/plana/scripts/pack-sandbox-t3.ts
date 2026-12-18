@@ -21,8 +21,13 @@ import {
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
 const serverDir = NodePath.join(repoRoot, "apps/server");
-const tarball = NodePath.join(import.meta.dirname, "../sandbox-image/t3.tgz");
-const sandboxFilesDir = NodePath.join(import.meta.dirname, "../sandbox-image/sandbox-files");
+const contextArgIndex = process.argv.indexOf("--context");
+const contextDir =
+  contextArgIndex !== -1 && process.argv[contextArgIndex + 1]
+    ? NodePath.resolve(process.argv[contextArgIndex + 1]!)
+    : NodePath.join(import.meta.dirname, "../sandbox-image");
+const tarball = NodePath.join(contextDir, "t3.tgz");
+const sandboxFilesDir = NodePath.join(contextDir, "sandbox-files");
 const stampPath = NodePath.join(import.meta.dirname, "../.alchemy/stamps/sandbox-t3.json");
 const forceRebuild = process.argv.includes("--force");
 const verifyOnly = process.argv.includes("--verify-only");

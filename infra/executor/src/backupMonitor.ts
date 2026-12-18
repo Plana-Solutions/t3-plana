@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
@@ -130,10 +131,12 @@ export const checkBackups = Effect.fn("ExecutorBackupMonitor.check")(function* <
     HttpClient.filterStatusOk,
     HttpClient.retryTransient({ schedule: Schedule.exponential("500 millis"), times: 2 }),
   );
-  yield* client.execute(
-    HttpClientRequest.post(Redacted.value(input.webhookUrl).trim()).pipe(
-      HttpClientRequest.bodyJsonUnsafe({ text: message, content: message }),
-    ),
-  );
+  yield* client
+    .execute(
+      HttpClientRequest.post(Redacted.value(input.webhookUrl).trim()).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ text: message, content: message }),
+      ),
+    )
+    .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
   return check;
 });

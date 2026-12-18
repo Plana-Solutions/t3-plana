@@ -1,6 +1,6 @@
 import * as Context from "effect/Context";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { EnvironmentId, ManagedPolicyDocument } from "@t3tools/contracts";
 import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import {
   isTemporaryPlanaUpload,
@@ -42,7 +42,11 @@ import {
   projectOutputsPrefix,
   verifyProjectFilesToken,
 } from "./projectFiles.ts";
-import { tokensEqual, verifySandboxBackupToken } from "./sandboxBackup.ts";
+import {
+  type BackupEnvironmentStatus,
+  tokensEqual,
+  verifySandboxBackupToken,
+} from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 const SandboxUser = Context.Reference<string | null>("Plana/SandboxUser", {
@@ -61,6 +65,9 @@ type ReadPolicyOverlay = (input: {
 export interface PolicyHttpR2Config {
   readonly tokenKey: Redacted.Redacted<string>;
   readonly getParentCredentials: Effect.Effect<Cloudflare.R2.S3CredentialsValue>;
+  readonly verifyEnvironmentActive: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<BackupEnvironmentStatus>;
 }
 
 export interface OrgScopedTokens {
@@ -377,6 +384,16 @@ const backupRoute = (config: PolicyHttpAuthConfig["backup"]) =>
         request.headers.authorization ?? "",
       );
       if (!id) return HttpServerResponse.text("unknown sandbox", { status: 403 });
+      if (typeof config.verifyEnvironmentActive !== "function") {
+        return HttpServerResponse.text("backup authorization is not configured", { status: 503 });
+      }
+      const status = yield* config.verifyEnvironmentActive(id);
+      if (status === "revoked") {
+        return HttpServerResponse.text("sandbox backup access revoked", { status: 403 });
+      }
+      if (status === "unavailable") {
+        return HttpServerResponse.text("backup authorization unavailable", { status: 503 });
+      }
       return yield* issueGrant(yield* config.getParentCredentials, {
         prefix: `${id}/`,
         scope: "object-read-write",

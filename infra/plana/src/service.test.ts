@@ -211,6 +211,14 @@ it.effect(
             accessKeyId: "r2-key-id",
             secretAccessKey: "r2-secret",
           }),
+          verifyEnvironmentActive: (environmentId) =>
+            Effect.succeed(
+              environmentId === EnvironmentId.make("env-0123456789abcdef01234567")
+                ? "active"
+                : environmentId === EnvironmentId.make("env-222222222222222222222222")
+                  ? "unavailable"
+                  : "revoked",
+            ),
         },
       };
       const { handler } = yield* Effect.acquireRelease(
@@ -538,6 +546,24 @@ it.effect(
       assert.equal(creds.AccessKeyId, "r2-key-id");
       assert.isString(creds.Token);
       assert.isString(creds.SecretAccessKey);
+
+      const revokedEnvId = EnvironmentId.make("env-111111111111111111111111");
+      const revokedToken = yield* signSandboxBackupToken(backupKey, revokedEnvId);
+      const backupRevoked = yield* runRequest({
+        method: "GET",
+        url: "/v1/sandbox-backup-credentials",
+        headers: { authorization: revokedToken },
+      });
+      assert.equal(backupRevoked.status, 403);
+
+      const unavailableEnvId = EnvironmentId.make("env-222222222222222222222222");
+      const unavailableToken = yield* signSandboxBackupToken(backupKey, unavailableEnvId);
+      const backupUnavailable = yield* runRequest({
+        method: "GET",
+        url: "/v1/sandbox-backup-credentials",
+        headers: { authorization: unavailableToken },
+      });
+      assert.equal(backupUnavailable.status, 503);
     }),
 );
 

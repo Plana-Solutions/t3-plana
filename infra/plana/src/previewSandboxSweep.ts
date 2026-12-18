@@ -44,6 +44,7 @@ const DELETE_MAX_RETRIES = 10;
 const DELETE_RETRY_DELAY = "5 seconds";
 const VERIFY_POLLS = 60;
 const VERIFY_POLL_DELAY = "5 seconds";
+const STABLE_ABSENCE_POLLS = 3;
 
 const SandboxSearchPage = Schema.Struct({
   sandboxes: Schema.Array(
@@ -171,26 +172,41 @@ export const sweepPreviewSandboxes = Effect.fn("PreviewSandboxSweep.sweep")(func
     return { ids, truncated: true };
   });
 
-  const initial = yield* listMatchingSandboxes();
-  if (initial.ids.length > 0 || initial.truncated) {
-    yield* Effect.forEach(
-      initial.ids,
-      (sandboxId) =>
-        deleteWithRetry(`${baseUrl}/sandboxes/${encodeURIComponent(sandboxId)}`, input.apiKey),
-      { concurrency: 4, discard: true },
-    );
-
-    for (let poll = 0; poll < VERIFY_POLLS; poll++) {
-      const remaining = yield* listMatchingSandboxes();
-      if (!remaining.truncated && remaining.ids.length === 0) break;
-      if (poll + 1 < VERIFY_POLLS) {
-        yield* Effect.sleep(VERIFY_POLL_DELAY);
-      } else {
-        return yield* Effect.die(
-          `Preview Daytona sandbox sweep for '${input.stage}' left ${remaining.ids.length} sandbox(es) behind (truncated=${remaining.truncated}).`,
+  // Require consecutive complete empty searches (even when initially empty) so Daytona's
+  // search-index lag cannot skip orphaned preview sandboxes before image cleanup runs.
+  const deletedIds = new Set<string>();
+  let consecutiveEmpty = 0;
+  let lastResult: { readonly ids: ReadonlyArray<string>; readonly truncated: boolean } = {
+    ids: [],
+    truncated: false,
+  };
+  for (let poll = 0; poll < VERIFY_POLLS; poll++) {
+    const current = yield* listMatchingSandboxes();
+    lastResult = current;
+    if (!current.truncated && current.ids.length === 0) {
+      consecutiveEmpty += 1;
+      if (consecutiveEmpty >= STABLE_ABSENCE_POLLS) break;
+    } else {
+      consecutiveEmpty = 0;
+      const toDelete = current.ids.filter((id) => !deletedIds.has(id));
+      if (toDelete.length > 0) {
+        yield* Effect.forEach(
+          toDelete,
+          (sandboxId) =>
+            deleteWithRetry(`${baseUrl}/sandboxes/${encodeURIComponent(sandboxId)}`, input.apiKey),
+          { concurrency: 4, discard: true },
         );
+        for (const id of toDelete) deletedIds.add(id);
       }
     }
+    if (poll + 1 < VERIFY_POLLS) {
+      yield* Effect.sleep(VERIFY_POLL_DELAY);
+    }
+  }
+  if (consecutiveEmpty < STABLE_ABSENCE_POLLS) {
+    return yield* Effect.die(
+      `Preview Daytona sandbox sweep for '${input.stage}' left ${lastResult.ids.length} sandbox(es) behind (truncated=${lastResult.truncated}, consecutiveEmpty=${consecutiveEmpty}/${STABLE_ABSENCE_POLLS}).`,
+    );
   }
 
   // Once all stage-owned sandboxes are gone, remove all retained preview image generations.

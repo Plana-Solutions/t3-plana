@@ -36,7 +36,11 @@ import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
-import { POLICY_PROD_DOMAIN, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
+import {
+  POLICY_PROD_DOMAIN,
+  sandboxBackupCredentialsUrl,
+  verifyBackupEnvironmentActive,
+} from "./sandboxBackup.ts";
 import {
   isEphemeralPreviewStage,
   policyStageOrigin,
@@ -364,6 +368,10 @@ export const layer = PolicyApi.make(
         getParentCredentials: yield* bindCredentials(
           yield* Cloudflare.R2.Bucket.ref("PlanaSandboxBackups", { stack: "PlanaSandboxWake" }),
         ),
+        verifyEnvironmentActive: (environmentId) =>
+          verifyBackupEnvironmentActive(fileDb, environmentId).pipe(
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+          ),
       };
     }
     const braintrust = yield* Braintrust.projectForStage(stage);

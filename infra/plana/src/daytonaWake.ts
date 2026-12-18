@@ -33,6 +33,7 @@ import {
 const LINK_TIMEOUT = Duration.seconds(45);
 const SERVER_ANSWER_TIMEOUT = Duration.seconds(20);
 const MAX_DELETE_SEARCH_PAGES = 20;
+const DELETE_STABLE_ABSENCE_POLLS = 4;
 const TRANSITIONAL_SETTLE_MAX_POLLS = 20;
 const TRANSITIONAL_SETTLE_DELAY = Duration.millis(500);
 
@@ -296,20 +297,27 @@ export const makeDaytonaWakeHandlers = ({
         "stop_failed",
         Effect.gen(function* () {
           let stopping = false;
+          let observed = false;
           for (let poll = 0; poll < TRANSITIONAL_SETTLE_MAX_POLLS; poll++) {
             const found = yield* client.find(sandboxNameFor(environmentId));
-            // Search can miss a newly created sandbox for several seconds.
+            // Search can miss a newly created sandbox for several seconds; only treat absence as
+            // settled when no live sandbox was ever observed across the full settle window.
             if (!found) {
-              if (!stopping && poll === TRANSITIONAL_SETTLE_MAX_POLLS - 1) return;
-              yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
+              if (!observed && !stopping && poll === TRANSITIONAL_SETTLE_MAX_POLLS - 1) return;
+              if (poll < TRANSITIONAL_SETTLE_MAX_POLLS - 1) {
+                yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
+              }
               continue;
             }
             if (isGoneStatus(found.status) || found.status === "stopped") return;
+            observed = true;
             if (!stopping && (found.status === "running" || found.status === "paused")) {
               yield* found.sandbox.stopSandbox();
               stopping = true;
             }
-            yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
+            if (poll < TRANSITIONAL_SETTLE_MAX_POLLS - 1) {
+              yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
+            }
           }
           return yield* new SandboxEnsureRpcError({ environmentId, reason: "stop_failed" });
         }),
@@ -345,31 +353,34 @@ export const makeDaytonaWakeHandlers = ({
         environmentId,
         "delete_failed",
         Effect.gen(function* () {
-          // Search can miss a newly created sandbox for several seconds; require stable absence
-          // across the settle window before deleting backups.
+          // Require consecutive complete empty searches (including after any deletion) so Daytona
+          // search-index lag cannot drop an undiscovered sandbox before backups are removed.
+          const deletedIds = new Set<string>();
+          let consecutiveEmpty = 0;
           for (let poll = 0; poll < TRANSITIONAL_SETTLE_MAX_POLLS; poll += 1) {
             const matches = yield* findLiveMatches();
             if (matches.truncated) {
               return yield* new SandboxEnsureRpcError({ environmentId, reason: "delete_pending" });
             }
             if (matches.liveIds.length > 0) {
-              yield* Effect.forEach(matches.liveIds, (id) => client.delete(id), { discard: true });
-              const remaining = yield* findLiveMatches();
-              if (remaining.truncated || remaining.liveIds.length > 0) {
-                return yield* new SandboxEnsureRpcError({
-                  environmentId,
-                  reason: "delete_pending",
-                });
+              consecutiveEmpty = 0;
+              const toDelete = matches.liveIds.filter((id) => !deletedIds.has(id));
+              if (toDelete.length > 0) {
+                yield* Effect.forEach(toDelete, (id) => client.delete(id), { discard: true });
+                for (const id of toDelete) deletedIds.add(id);
               }
-              yield* deleteBackup(environmentId);
-              return;
+            } else {
+              consecutiveEmpty += 1;
+              if (consecutiveEmpty >= DELETE_STABLE_ABSENCE_POLLS) {
+                yield* deleteBackup(environmentId);
+                return;
+              }
             }
-            if (poll === TRANSITIONAL_SETTLE_MAX_POLLS - 1) {
-              yield* deleteBackup(environmentId);
-              return;
+            if (poll < TRANSITIONAL_SETTLE_MAX_POLLS - 1) {
+              yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
             }
-            yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
           }
+          return yield* new SandboxEnsureRpcError({ environmentId, reason: "delete_pending" });
         }),
       );
     }),

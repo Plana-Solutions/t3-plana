@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
@@ -34,10 +35,13 @@ const fakeHttpClient = (
   respond: (attempt: number) => Response = () => new Response("", { status: 200 }),
 ) => {
   const bodies: Array<unknown> = [];
+  const requestInits: Array<RequestInit | undefined> = [];
   const layer = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
+        requestInits.push(init._tag === "Some" ? init.value : undefined);
         bodies.push(
           request.body._tag === "Uint8Array"
             ? JSON.parse(new TextDecoder().decode(request.body.body))
@@ -47,7 +51,7 @@ const fakeHttpClient = (
       }),
     ),
   );
-  return { bodies, layer };
+  return { bodies, requestInits, layer };
 };
 
 const check = <E>(bucket: BackupBucket<E>) => checkBackups({ bucket, stage: "prod", webhookUrl });
@@ -185,6 +189,24 @@ describe("checkBackups", () => {
       expect(error.reason._tag).toBe("StatusCodeError");
       if (error.reason._tag === "StatusCodeError") {
         expect(error.reason.response.status).toBe(400);
+      }
+    }),
+  );
+
+  it.effect("rejects 3xx webhook redirects using manual redirect handling", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const http = fakeHttpClient(
+        () => new Response("", { status: 302, headers: { location: "https://login.example.com" } }),
+      );
+
+      const error = yield* check(bucketOf([])).pipe(Effect.provide(http.layer), Effect.flip);
+
+      expect(http.requestInits).toEqual([{ redirect: "manual" }]);
+      expect(http.bodies).toHaveLength(1);
+      expect(error.reason._tag).toBe("StatusCodeError");
+      if (error.reason._tag === "StatusCodeError") {
+        expect(error.reason.response.status).toBe(302);
       }
     }),
   );

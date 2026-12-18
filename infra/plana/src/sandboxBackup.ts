@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { EnvironmentId } from "@t3tools/contracts";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
@@ -140,3 +141,41 @@ export const verifySandboxBackupToken = Effect.fn("SandboxBackup.verifyToken")(f
     (yield* hmacVerify(secret, tag.success, envId.value));
   return valid ? envId.value : undefined;
 });
+
+export type BackupEnvironmentStatus = "active" | "revoked" | "unavailable";
+
+const BACKUP_MEMBER_PAGE_SIZE = 1_000;
+
+// Enforce live account + org membership for sandbox backup credential renewals, including
+// legacy environmentId-only tokens that predate any separate mapping table.
+export const verifyBackupEnvironmentActive = Effect.fn("SandboxBackup.verifyEnvironmentActive")(
+  function* (db: Pick<Cloudflare.D1.QueryDatabaseClient, "prepare">, environmentId: EnvironmentId) {
+    let lastUserId: string | undefined;
+    for (;;) {
+      const statement =
+        lastUserId === undefined
+          ? db.prepare(
+              "SELECT DISTINCT m.userId AS userId FROM member m INNER JOIN user u ON u.id = m.userId ORDER BY m.userId ASC LIMIT ?",
+            )
+          : db.prepare(
+              "SELECT DISTINCT m.userId AS userId FROM member m INNER JOIN user u ON u.id = m.userId WHERE m.userId > ? ORDER BY m.userId ASC LIMIT ?",
+            );
+      const page = yield* (
+        lastUserId === undefined
+          ? statement.bind(BACKUP_MEMBER_PAGE_SIZE)
+          : statement.bind(lastUserId, BACKUP_MEMBER_PAGE_SIZE)
+      ).all<{ readonly userId: string }>();
+      const rows = page.results ?? [];
+      for (const row of rows) {
+        if (sandboxEnvironmentIdForUser(row.userId) === environmentId) {
+          return "active" as const;
+        }
+      }
+      if (rows.length < BACKUP_MEMBER_PAGE_SIZE) {
+        return "revoked" as const;
+      }
+      lastUserId = rows.at(-1)!.userId;
+    }
+  },
+  Effect.catchCause(() => Effect.succeed<BackupEnvironmentStatus>("unavailable")),
+);

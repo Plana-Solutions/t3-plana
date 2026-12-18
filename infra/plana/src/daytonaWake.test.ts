@@ -66,6 +66,7 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
     foundSequence: [] as Array<string | undefined>,
     searchStatuses: new Map<string, string>(),
     searchEmptyCount: 0,
+    searchSequence: [] as Array<ReadonlyArray<{ readonly id: string; readonly status?: string }>>,
     searchPageSize: undefined as number | undefined,
     searchCalls: 0,
     findFails: false,
@@ -156,6 +157,16 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
       Effect.gen(function* () {
         expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
         state.searchCalls += 1;
+        if (state.searchSequence.length > 0) {
+          const next = state.searchSequence.shift()!;
+          return {
+            sandboxes: next.map((row) => ({
+              id: row.id,
+              name: input.labels.name ?? ENVIRONMENT_ID,
+              ...(row.status ? { status: row.status } : {}),
+            })),
+          };
+        }
         if (state.searchEmptyCount > 0) {
           state.searchEmptyCount -= 1;
           return { sandboxes: [] };
@@ -374,6 +385,19 @@ describe("daytonaWake", () => {
       yield* rpc.stopSandbox({ userId: USER_ID });
       expect(state.deleted).toEqual([]);
       expect(state.backupDeleteCalls).toBe(0);
+
+      // A transitioning sandbox followed by a final transient search miss must fail closed.
+      state.found = undefined;
+      state.foundSequence = [...Array.from({ length: 19 }, () => "starting" as const), undefined];
+      const unresolvedStop = yield* Effect.result(rpc.stopSandbox({ userId: USER_ID })).pipe(
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust(Duration.seconds(12));
+      const unresolvedResult = yield* Fiber.join(unresolvedStop);
+      expect(Result.isFailure(unresolvedResult) && unresolvedResult.failure).toMatchObject({
+        _tag: "SandboxEnsureRpcError",
+        reason: "stop_failed",
+      });
     }).pipe(Effect.provide(handlers), Effect.scoped);
   });
 
@@ -454,20 +478,18 @@ describe("daytonaWake", () => {
   );
 
   it.effect(
-    "deleteSandbox waits across a transiently empty Daytona search before deleting backups",
+    "deleteSandbox waits across transiently empty searches before and after deletions",
     () => {
       const { state, handlers } = makeDaytona();
       return Effect.gen(function* () {
         const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
-        state.named = new Map([
-          ["sbx_lagging", ENVIRONMENT_ID],
-          ["sbx_other", "env-other"],
-        ]);
-        state.searchEmptyCount = 1;
+        state.named = new Map([["sbx_other", "env-other"]]);
+        // [A] -> [] -> [B] -> stable empty searches must delete both A and B before backups.
+        state.searchSequence = [[], [{ id: "sbx_a" }], [], [{ id: "sbx_b" }]];
         const deleting = yield* rpc.deleteSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.seconds(2));
+        yield* TestClock.adjust(Duration.seconds(6));
         yield* Fiber.join(deleting);
-        expect(state.deleted).toEqual(["sbx_lagging"]);
+        expect(state.deleted).toEqual(["sbx_a", "sbx_b"]);
         expect(state.backupDeleteCalls).toBe(1);
       }).pipe(Effect.provide(handlers), Effect.scoped);
     },
@@ -479,6 +501,14 @@ describe("daytonaWake", () => {
       const { state, handlers } = makeDaytona();
       return Effect.gen(function* () {
         const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+        const runDelete = () =>
+          Effect.gen(function* () {
+            const fiber = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID })).pipe(
+              Effect.forkChild,
+            );
+            yield* TestClock.adjust(Duration.seconds(12));
+            return yield* Fiber.join(fiber);
+          });
         state.searchPageSize = 1;
         state.named = new Map([
           ["sbx_gone_1", ENVIRONMENT_ID],
@@ -489,7 +519,7 @@ describe("daytonaWake", () => {
 
         // Page 1 is terminal and page 2 is live; post-delete check still sees page 2 as live.
         state.deletionPending = true;
-        const pending = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID }));
+        const pending = yield* runDelete();
         expect(Result.isFailure(pending) && pending.failure).toMatchObject({
           _tag: "SandboxEnsureRpcError",
           reason: "delete_pending",
@@ -499,7 +529,7 @@ describe("daytonaWake", () => {
 
         // Once the live row disappears on page 2, backups are deleted.
         state.deletionPending = false;
-        yield* rpc.deleteSandbox({ userId: USER_ID });
+        expect(Result.isSuccess(yield* runDelete())).toBe(true);
         expect(state.deleted).toEqual(["sbx_live_2", "sbx_live_2"]);
         expect(state.backupDeleteCalls).toBe(1);
 
@@ -512,7 +542,7 @@ describe("daytonaWake", () => {
           state.searchStatuses.set(`sbx_gone_${i}`, "deleted");
         }
         state.searchCalls = 0;
-        const capped = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID }));
+        const capped = yield* runDelete();
         expect(Result.isFailure(capped) && capped.failure).toMatchObject({
           _tag: "SandboxEnsureRpcError",
           reason: "delete_pending",

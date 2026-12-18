@@ -608,12 +608,90 @@ const packSandboxTarballIfNeeded = (force: boolean) => {
   });
 };
 
-const verifySandboxBuildStamp = () => {
+const verifySandboxBuildStamp = (contextDir?: string) => {
   const scriptPath = NodePath.join(REPO_ROOT, "infra/plana/scripts/pack-sandbox-t3.ts");
-  NodeChildProcess.execFileSync(process.execPath, [scriptPath, "--verify-only"], {
+  const args = contextDir
+    ? [scriptPath, "--verify-only", "--context", contextDir]
+    : [scriptPath, "--verify-only"];
+  NodeChildProcess.execFileSync(process.execPath, args, {
     cwd: REPO_ROOT,
     stdio: "inherit",
   });
+};
+
+const hashDirectory = (dirPath: string): string => {
+  const files: Array<string> = [];
+  const walk = (current: string) => {
+    for (const entry of NodeFS.readdirSync(current, { withFileTypes: true })) {
+      const full = NodePath.join(current, entry.name);
+      if (entry.isSymbolicLink()) {
+        throw new Error(`Unexpected symlink in sandbox build context: ${full}`);
+      }
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) files.push(full);
+    }
+  };
+  walk(dirPath);
+  files.sort();
+  const hash = NodeCrypto.createHash("sha256");
+  for (const file of files) {
+    hash.update(NodePath.relative(dirPath, file));
+    hash.update("\0");
+    hash.update(NodeFS.readFileSync(file));
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+};
+
+const getSandboxImageContextEnv = (): string | undefined => process.env.PLANA_SANDBOX_IMAGE_CONTEXT;
+
+const setSandboxImageContextEnv = (value: string | undefined) => {
+  if (value === undefined) {
+    delete process.env.PLANA_SANDBOX_IMAGE_CONTEXT;
+  } else {
+    process.env.PLANA_SANDBOX_IMAGE_CONTEXT = value;
+  }
+};
+
+// Copy the sandbox build context into a content-addressed snapshot and verify the checkout
+// build stamp against the copied artifacts so concurrent packs cannot mutate prod inputs.
+const snapshotVerifiedSandboxContext = (): string => {
+  const sourceDir = NodePath.join(REPO_ROOT, "infra/plana/sandbox-image");
+  const contextsRoot = NodePath.join(REPO_ROOT, "infra/plana/.alchemy/contexts");
+  NodeFS.mkdirSync(contextsRoot, { recursive: true });
+  const stagingDir = NodePath.join(
+    contextsRoot,
+    `.tmp-${process.pid}-${NodeCrypto.randomBytes(6).toString("hex")}`,
+  );
+  let promoted = false;
+  try {
+    NodeFS.cpSync(sourceDir, stagingDir, { recursive: true });
+    verifySandboxBuildStamp(stagingDir);
+    const contextHash = hashDirectory(stagingDir);
+    const targetDir = NodePath.join(contextsRoot, contextHash);
+    if (NodeFS.existsSync(targetDir)) {
+      if (hashDirectory(targetDir) !== contextHash) {
+        throw new Error(
+          `Existing sandbox context snapshot '${targetDir}' failed integrity verification.`,
+        );
+      }
+      return targetDir;
+    }
+    try {
+      NodeFS.renameSync(stagingDir, targetDir);
+      promoted = true;
+    } catch (error) {
+      if (NodeFS.existsSync(targetDir) && hashDirectory(targetDir) === contextHash) {
+        return targetDir;
+      }
+      throw error;
+    }
+    return targetDir;
+  } finally {
+    if (!promoted) {
+      NodeFS.rmSync(stagingDir, { recursive: true, force: true });
+    }
+  }
 };
 
 const probe = Effect.fn("SafeDeploy.probe")(function* (check: SmokeCheckSpec) {
@@ -1541,12 +1619,8 @@ const deploySingleStack = (input: {
 
   // Pack sandbox tarball even on dry-run (build stamp makes up-to-date runs near-instant)
   // so Alchemy plans against the exact Docker build context that apply will ship.
-  if (input.target.name === "sandbox-wake") {
-    if (!input.skipBuild) {
-      packSandboxTarballIfNeeded(input.force);
-    } else if (input.stage === "prod") {
-      verifySandboxBuildStamp();
-    }
+  if (input.target.name === "sandbox-wake" && !input.skipBuild) {
+    packSandboxTarballIfNeeded(input.force);
   }
 
   return withWorkingDir(
@@ -1554,28 +1628,31 @@ const deploySingleStack = (input: {
     Effect.gen(function* () {
       const commitSha = readGitHeadSha();
       const runDeploy = Effect.fnUntraced(function* (lease: ActiveMutationLease | undefined) {
-        // Re-verify prod clean-main state, build stamp, and optional drift INSIDE the mutation
-        // lease so concurrent pushes or stale artifacts cannot slip in between setup and apply.
-        if (!input.dryRun && input.stage === "prod") {
-          if (!input.skipGitCheck) {
-            yield* Effect.try({
-              try: () => verifyProdGitState(input.expectedProdHeadSha),
-              catch: (error) =>
-                new SafeDeployError({
-                  message: error instanceof Error ? error.message : String(error),
-                }),
-            });
-          }
-          if (input.skipBuild && input.target.name === "sandbox-wake") {
-            yield* Effect.try({
-              try: () => verifySandboxBuildStamp(),
-              catch: (error) =>
-                new SafeDeployError({
-                  message: error instanceof Error ? error.message : String(error),
-                }),
-            });
-          }
+        // Re-verify prod clean-main state and snapshot the verified sandbox build context INSIDE
+        // the mutation lease so concurrent pushes or packs cannot mutate artifacts before apply.
+        if (!input.dryRun && input.stage === "prod" && !input.skipGitCheck) {
+          yield* Effect.try({
+            try: () => verifyProdGitState(input.expectedProdHeadSha),
+            catch: (error) =>
+              new SafeDeployError({
+                message: error instanceof Error ? error.message : String(error),
+              }),
+          });
         }
+        const previousSandboxContext = getSandboxImageContextEnv();
+        if (input.stage === "prod" && input.target.name === "sandbox-wake") {
+          const snapshotDir = yield* Effect.try({
+            try: () => snapshotVerifiedSandboxContext(),
+            catch: (error) =>
+              new SafeDeployError({
+                message: error instanceof Error ? error.message : String(error),
+              }),
+          });
+          setSandboxImageContextEnv(snapshotDir);
+        }
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => setSandboxImageContextEnv(previousSandboxContext)),
+        );
         if (input.detectDrift) {
           const clean = yield* scanTargetDrift({ target: input.target, stage: input.stage });
           if (!clean) return false;

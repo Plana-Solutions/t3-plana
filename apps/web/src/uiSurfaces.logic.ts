@@ -29,6 +29,8 @@ export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
     hiddenRows.add("mcp-url");
     hiddenRows.add("publish-agent-activity");
     hiddenRows.add("hold-webhooks-while-offline");
+    hiddenRows.add("guest-links");
+    hiddenRows.add("linked-environments-beta");
   }
   return {
     visible: (surface) => isUiSurfaceVisible(ui, surface),

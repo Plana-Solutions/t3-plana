@@ -69,6 +69,8 @@ describe("resolveUiSurfaces", () => {
       "mcp-url",
       "publish-agent-activity",
       "hold-webhooks-while-offline",
+      "guest-links",
+      "linked-environments-beta",
       "mobile-app",
     ]) {
       expect(hidden.settingRowVisible(id)).toBe(false);

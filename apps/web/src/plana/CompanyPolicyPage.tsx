@@ -552,8 +552,7 @@ export function CompanyPolicyPage(): ReactNode {
             path,
             label,
             visible,
-            (checked) =>
-              update((doc) => withSettingsSection(doc, availableSections, path, checked)),
+            (checked) => update((doc) => withSettingsSection(doc, sectionPaths, path, checked)),
             {
               ariaLabel: gt`Show ${{ section: label }}`,
               disabled:

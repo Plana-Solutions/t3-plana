@@ -28,15 +28,20 @@ export class RelayPolicyProxyError extends Schema.TaggedError<RelayPolicyProxyEr
   { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
+interface HostPolicyRequest {
+  readonly userId: string;
+  readonly ifNoneMatch?: string | undefined;
+  readonly agentTraces?: boolean;
+  readonly traceHistory?: boolean;
+  readonly supportsLockedModel?: boolean;
+}
+
 export class RelayPolicyProxy extends Context.Service<
   RelayPolicyProxy,
   {
-    readonly getForUser: (input: {
-      readonly userId: string;
-      readonly ifNoneMatch?: string | undefined;
-      readonly agentTraces?: boolean;
-      readonly traceHistory?: boolean;
-    }) => Effect.Effect<RelayHostPolicyResult, RelayPolicyProxyError>;
+    readonly getForUser: (
+      input: HostPolicyRequest,
+    ) => Effect.Effect<RelayHostPolicyResult, RelayPolicyProxyError>;
     readonly invalidate: (userId: string) => Effect.Effect<void>;
     readonly canInspect: (userId: string) => Effect.Effect<boolean>;
   }
@@ -78,15 +83,14 @@ const decodeInspection = Schema.decodeUnknownExit(
 const ORG_CACHE_TTL_MS = 30_000;
 const INSPECTION_LOOKUP_TIMEOUT = "2 seconds";
 
-const executePolicyGet = (
+const executePolicyGet = Effect.fn("RelayPolicyProxy.executePolicyGet")((
   client: HttpClient.HttpClient,
   url: string,
   bearer: string,
   failLabel: string,
-  ifNoneMatch?: string,
-  agentTraces = false,
-  traceHistory = false,
+  host: Omit<HostPolicyRequest, "userId"> = {},
 ) => {
+  const { ifNoneMatch, agentTraces, traceHistory, supportsLockedModel } = host;
   let req = HttpClientRequest.get(url).pipe(
     HttpClientRequest.setHeader("accept", "application/json"),
     HttpClientRequest.bearerToken(bearer),
@@ -94,11 +98,12 @@ const executePolicyGet = (
   if (agentTraces) req = HttpClientRequest.setHeader(req, "x-t3-agent-traces", "1");
   if (agentTraces && traceHistory)
     req = HttpClientRequest.setHeader(req, "x-t3-trace-history", "1");
+  if (supportsLockedModel) req = HttpClientRequest.setHeader(req, "x-t3-locked-model", "1");
   if (ifNoneMatch?.trim()) req = HttpClientRequest.setHeader(req, "if-none-match", ifNoneMatch);
   return client
     .execute(req)
     .pipe(Effect.mapError((cause) => new RelayPolicyProxyError({ reason: failLabel, cause })));
-};
+});
 
 export const makeLive = (options: {
   readonly surveyId?: string | undefined;
@@ -121,12 +126,8 @@ export const makeLive = (options: {
   });
 
   return RelayPolicyProxy.of({
-    getForUser: Effect.fn("RelayPolicyProxy.getForUser")(function* ({
-      userId,
-      ifNoneMatch,
-      agentTraces,
-      traceHistory,
-    }) {
+    getForUser: Effect.fn("RelayPolicyProxy.getForUser")(function* (input) {
+      const { userId } = input;
       const orgId = yield* cachedOrgId(userId);
       if (orgId === null) return { _tag: "NotFound" };
       const token = yield* signPolicyReadToken(options.policySigningKey, { orgId, userId });
@@ -135,9 +136,7 @@ export const makeLive = (options: {
         new URL(orgPolicyPath(orgId), options.policyBaseUrl).href,
         token,
         "policy service request failed",
-        ifNoneMatch,
-        agentTraces,
-        traceHistory,
+        input,
       );
       const etag = response.headers.etag ?? undefined;
       const reportingId = response.headers[PLANA_REPORTING_HEADER];

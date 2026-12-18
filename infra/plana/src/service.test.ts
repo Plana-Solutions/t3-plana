@@ -783,7 +783,7 @@ it.effect(
           "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "admin" },
         }),
         policySigningKey,
-        overlayReadPolicy: ({ orgId, document }) =>
+        overlayReadPolicy: ({ orgId, document, supportsLockedModel }) =>
           Effect.sync(() => ({
             reportingId: "a".repeat(64),
             document: applyAiGatewayPolicy(document, {
@@ -791,6 +791,8 @@ it.effect(
               gatewayId: "plana",
               gatewayToken,
               orgId,
+              anthropic: true,
+              supportsLockedModel,
             }),
           })),
       };

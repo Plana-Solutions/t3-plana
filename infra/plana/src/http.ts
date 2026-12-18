@@ -55,6 +55,7 @@ type ReadPolicyOverlay = (input: {
   readonly sandboxUser?: string;
   readonly agentTraces: boolean;
   readonly traceHistory: boolean;
+  readonly supportsLockedModel: boolean;
 }) => Effect.Effect<{ readonly document: ManagedPolicyDocument; readonly reportingId?: string }>;
 
 export interface PolicyHttpR2Config {
@@ -276,6 +277,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
                     ...(user ? { sandboxUser: user } : {}),
                     agentTraces: headers["x-t3-agent-traces"] === "1",
                     traceHistory: headers["x-t3-trace-history"] === "1",
+                    supportsLockedModel: headers["x-t3-locked-model"] === "1",
                   })
                 : { document: stored.document, reportingId: undefined };
             const etag =

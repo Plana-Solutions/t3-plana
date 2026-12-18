@@ -402,17 +402,23 @@ export const layer = PolicyApi.make(
       setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
-    const aiGatewayBindings = enabledAiGatewayProviders.includes("anthropic")
-      ? yield* Effect.gen(function* () {
-          const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
-          const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
-          return {
-            accountId: yield* aiGateway.accountId,
-            gatewayId: yield* aiGateway.gatewayId,
-            token: yield* aiGatewayRunToken.value,
-          };
-        })
-      : undefined;
+    const aiGatewayBindings =
+      enabledAiGatewayProviders.length > 0
+        ? yield* Effect.gen(function* () {
+            const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
+            const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
+            const azureOpenAi = enabledAiGatewayProviders.includes("azure-openai")
+              ? yield* PlanaAiGateway.PlanaAzureOpenAiConfig
+              : undefined;
+            return {
+              accountId: yield* aiGateway.accountId,
+              gatewayId: yield* aiGateway.gatewayId,
+              token: yield* aiGatewayRunToken.value,
+              anthropic: enabledAiGatewayProviders.includes("anthropic"),
+              azureOpenAi,
+            };
+          })
+        : undefined;
 
     const appLayer = PolicyControlPlane.layer.pipe(
       Layer.provide(OrgPolicyObject.layerPolicyStorage(orgPolicyObjects, runtimeContext)),
@@ -427,6 +433,7 @@ export const layer = PolicyApi.make(
       readonly sandboxUser?: string;
       readonly agentTraces: boolean;
       readonly traceHistory: boolean;
+      readonly supportsLockedModel: boolean;
     }) {
       const runtime =
         input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
@@ -519,6 +526,11 @@ export const layer = PolicyApi.make(
           gatewayId,
           gatewayToken: Redacted.value(token),
           orgId: input.orgId,
+          anthropic: aiGatewayBindings.anthropic,
+          supportsLockedModel: input.supportsLockedModel,
+          ...(aiGatewayBindings.azureOpenAi === undefined
+            ? {}
+            : { azureOpenAi: aiGatewayBindings.azureOpenAi }),
         }),
       };
     });

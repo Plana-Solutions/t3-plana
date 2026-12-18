@@ -144,6 +144,23 @@ The Worker samples month-to-date estimates every 15 minutes. Use the latest valu
 
 Each Axiom New Values monitor tracks the company and month together, sending one warning through Plana production Discord at $50 and another at $100. Neither affects requests. Changing the query, tracked column or schedule resets Axiom's learned values. Check the latest dataset timestamp and both monitor histories after deployment.
 
+## Managed AI Gateway (Anthropic & Azure OpenAI)
+
+`PlanaPolicy` (`infra/plana`) provisions `PlanaAiGateway` (Cloudflare AI Gateway with authentication, logs and Secrets Store BYOK) and overlays locked gateway routing onto every organization's policy read.
+
+- **Anthropic (`claudeAgent`)**: enabled by default and fed from `ANTHROPIC_API_KEY` in the stage's Infisical `/` folder.
+- **Azure OpenAI (`codex`, `gpt-6.3-astra`)**: enabled automatically when `AZURE_OPENAI_RESOURCE_NAME` is set in the stage's Infisical `/` folder (`AZURE_OPENAI_API_KEY` is required whenever enabled; optional `AZURE_OPENAI_DEPLOYMENT_NAME`, defaults to `gpt-6.3-astra`). Alchemy stores `AZURE_OPENAI_API_KEY` in Cloudflare Secrets Store as a BYOK provider key (`azure-openai`) and routes Codex to Cloudflare AI Gateway's Azure OpenAI v1 Responses endpoint (`.../azure-openai/{resource}/openai/v1`).
+- **Overrides**: set `PLANA_AI_GATEWAY_PROVIDERS` (e.g. `anthropic,azure-openai`, `anthropic`, or `none`) to override auto-detection.
+- **Org rollout**: new organizations start on `claudeAgent` (`STARTING_ORG_POLICY`). Upgrade the policy Worker before enabling Azure. Until both the host and relay support `x-t3-locked-model: 1`, the host keeps its previous Codex routing so it can reload policy and update. Once both support it, allowing `codex` with Azure enabled locks Codex onto the configured deployment through Cloudflare AI Gateway with per-organization `cf-aig-metadata` attribution and redacted `PLANA_AI_GATEWAY_AUTHORIZATION`.
+
+## AWS Bedrock on Cloudflare AI Gateway
+
+Deploy `alchemy deploy aiBedrock.run.ts --stage <stage>` from `infra/plana` after `PlanaPolicy` exists for that stage. Keeping `PlanaAiBedrock` separate keeps `@alchemy.run/aws` and AWS credentials out of `PlanaPolicy` and `PlanaPolicyApi`. The stack references `PlanaAiGateway` across stacks via `.ref(...)`, provisions a Bedrock invocation-only IAM user (`BedrockUser`, path `/plana/`) and access key (`BedrockAccessKey`) in the configured AWS profile/region (`AWS_REGION`), and registers `{ accessKeyId, secretAccessKey, region }` as the `aws-bedrock` BYOK provider key on `PlanaAiGateway` (`.../aws-bedrock/bedrock-runtime/{region}`). Claude Code remains on the gateway's Anthropic route, not Bedrock.
+
+Stack settings: set required `AWS_BEDROCK_MODELS` (comma-separated foundation model IDs or geographic inference profiles such as `eu.anthropic.claude-sonnet-4-6`; bare inference-profile ARNs without an accompanying foundation-model ARN are rejected so IAM always grants both required resources). Optionally set both `AWS_BEDROCK_MONTHLY_BUDGET_USD` and `AWS_BEDROCK_BUDGET_ALERTS` (up to 10 emails and 1 SNS topic ARN) to provision an account-wide monthly `AWS.Budgets.Budget` (`AwsAccountBudget`, account-wide so AWS Marketplace charges for third-party Bedrock models like Claude are included; use a dedicated AWS account to avoid unrelated spend noise).
+
+Scope AWS deploy credentials to `sts:GetCallerIdentity` plus IAM user/inline-policy/tag/access-key actions (`iam:*User*`, `iam:*AccessKey*`) on `arn:aws:iam::<account>:user/plana/*` (plus `budgets:*` when `AWS_BEDROCK_MONTHLY_BUDGET_USD` is set). The runtime user intentionally omits `aws-marketplace:*`, so enable Anthropic or other third-party serverless models once with an admin identity on a fresh AWS account. Replace `BedrockAccessKey` to rotate, and run `alchemy destroy aiBedrock.run.ts --stage <stage>` before replacing or destroying `PlanaPolicy`.
+
 ## Depot CI logins
 
 The `PlanaCi` stack declares what Depot CI logs in with: its Infisical identity, the `INFISICAL_IDENTITY_ID` variable and the two task-cache secrets. An admin deploys it by hand with `alchemy deploy ci.run.ts --stage prod` from `infra/plana`; CI never does. Provide `DEPOT_TOKEN`, `DEPOT_ORG_ID` and Infisical EU access. The stack reads the tokens from `~/.config/t3-task-cache/ci-reader.json` and `ci-depot.json`.

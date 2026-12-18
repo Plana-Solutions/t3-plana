@@ -140,3 +140,24 @@ export interface ProvisioningConfig {
   readonly propertyBase: string;
   readonly propertyCommit: string;
 }
+
+export const DevAssignment = Schema.Struct({
+  orgId: OrgId,
+  storage: Storage,
+  executor: Schema.Struct({ ...Executor.fields, fileKey: FileKey }),
+  assessment: Schema.Struct({ app: Id, deployment: Id, profile: OutcomeProfile }),
+});
+
+export type ExistingDevConfig = Pick<
+  ProvisioningConfig,
+  | "accountId"
+  | "cloudflareToken"
+  | "infisicalToken"
+  | "nextOrg"
+  | "nextDevelopers"
+  | "propertyBase"
+  | "propertyCommit"
+> & {
+  readonly assignment: typeof DevAssignment.Type;
+  readonly nextOrigin: typeof executorNextOrigin;
+};

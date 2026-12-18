@@ -4,6 +4,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Hex from "effect/encoding/Hex";
 import type * as Cookies from "effect/http/Cookies";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
@@ -12,6 +13,7 @@ import { readFileCredential } from "./storage.ts";
 import { ensureCopy } from "./copy.ts";
 import {
   Executor,
+  executorNextOrigin,
   isAllowedNextOrigin,
   projectId,
   type Block,
@@ -76,6 +78,9 @@ const decodeSettings = Schema.decodeUnknownEffect(
   }),
 );
 const settingsPath = (app: string) => "/dashboard/api/apps-host/apps/" + app + "/settings";
+const isSettingsPath = (path: string) =>
+  path.startsWith("/dashboard/api/apps-host/apps/") &&
+  (path.endsWith("/settings") || path.includes("/settings/"));
 const connections = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
@@ -100,6 +105,8 @@ export type ExecutorConfig = Pick<
   | "nextDevelopers"
   | "nextMaintainer"
   | "nextPassword"
+  | "nextAccessClientId"
+  | "nextAccessClientSecret"
   | "propertyBase"
   | "propertyCommit"
 >;
@@ -140,7 +147,16 @@ const vault = (token: Redacted.Redacted<string>, stage: Stage) =>
     return (yield* secretResponse(yield* response.json)).secret.secretValue;
   });
 
-const session = Effect.fn("Provisioning.session")(function* (origin: string, org: string) {
+interface AccessServiceTokenCredentials {
+  readonly clientId: string;
+  readonly clientSecret: Redacted.Redacted<string>;
+}
+
+const session = Effect.fn("Provisioning.session")(function* (
+  origin: string,
+  org: string,
+  access?: AccessServiceTokenCredentials,
+) {
   const cookies = yield* Ref.make<ReadonlyArray<Cookies.Cookie>>([]);
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.withCookiesRef(cookies));
   return Effect.fn("Provisioning.request")(function* (
@@ -148,10 +164,26 @@ const session = Effect.fn("Provisioning.session")(function* (origin: string, org
     body?: unknown,
     method: "POST" | "GET" | "PATCH" | "PUT" = body ? "POST" : "GET",
   ) {
+    const needsAccess = isSettingsPath(path);
+    if (needsAccess && origin === executorNextOrigin && !access) {
+      return yield* Effect.fail("Executor Access credentials unavailable");
+    }
+    const headers: Record<string, string> = {
+      origin,
+      "x-executor-organization": org,
+      ...(needsAccess && access
+        ? {
+            "CF-Access-Client-Id": access.clientId,
+            "CF-Access-Client-Secret": Redacted.value(access.clientSecret),
+          }
+        : {}),
+    };
     const request = HttpClientRequest.make(method)(origin + path).pipe(
-      HttpClientRequest.setHeaders({ origin, "x-executor-organization": org }),
+      HttpClientRequest.setHeaders(headers),
     );
-    const send = client.execute(body ? HttpClientRequest.bodyJsonUnsafe(request, body) : request);
+    const send = client
+      .execute(body ? HttpClientRequest.bodyJsonUnsafe(request, body) : request)
+      .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
     let res = yield* send;
     // Better Auth rate-limits successive logins from the same host. Only
     // retry an explicitly refused sign-in, never a provisioning mutation.
@@ -247,7 +279,14 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const email = key + "@bots.plana.invalid";
   const api = "/api/organizations/" + encodeURIComponent(org);
   const secret = vault(config.infisicalToken, stage);
-  const admin = yield* session(origin, org);
+  const adminAccess =
+    config.nextAccessClientId && config.nextAccessClientSecret
+      ? {
+          clientId: config.nextAccessClientId,
+          clientSecret: config.nextAccessClientSecret,
+        }
+      : undefined;
+  const admin = yield* session(origin, org, adminAccess);
   const owner = yield* login(admin, config.nextMaintainer, Redacted.value(config.nextPassword));
   const bot = yield* session(origin, org);
   const groups = () => admin(api + "/groups").pipe(Effect.flatMap(directory));

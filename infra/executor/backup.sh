@@ -254,10 +254,16 @@ attempt_upload() {
     set -e
     EXECUTOR_STOPPED=0
     trap cleanup EXIT
+    trap 'exit 1' INT TERM
     upload_archive "$1" "$2"
   )
   upload_rc=$?
   set -e
+}
+
+has_executor_data_files() {
+  local root="${DATA_DIR%/}"
+  find "$root" -path "$root/lost+found" -prune -o -type f -size +0c -print -quit | grep -q .
 }
 
 # Reconcile legacy root-level archives left by earlier script revisions (which could be partial
@@ -306,11 +312,19 @@ while IFS= read -r -d '' old_archive; do
   fi
 done < <(find "$pending" -maxdepth 1 -type f -name 'executor-*.tar.zst.age' -print0 | sort -z)
 
-# An unmounted disk would archive an empty directory that still looks like a fresh backup.
+# An unmounted or empty disk would archive a directory-only tarball that still looks fresh.
 mountpoint -q "$DATA_DIR" || { echo "$DATA_DIR is not mounted" >&2; exit 1; }
+if ! has_executor_data_files; then
+  echo "Refusing to back up $DATA_DIR: no non-empty Executor data files found" >&2
+  exit 1
+fi
 stopped=$(date +%s.%N)
 EXECUTOR_STOPPED=1
 systemctl stop "$EXECUTOR_UNIT"
+if ! has_executor_data_files; then
+  echo "Refusing to back up $DATA_DIR after stopping $EXECUTOR_UNIT: no non-empty Executor data files found" >&2
+  exit 1
+fi
 tar -C "$DATA_DIR" --exclude=./lost+found -cf - . | zstd -q -T0 | age -r "$AGE_RECIPIENT" >"$TMP_ARCHIVE"
 if [ ! -s "$TMP_ARCHIVE" ]; then
   echo "Refusing to upload an empty Executor backup" >&2

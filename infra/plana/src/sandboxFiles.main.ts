@@ -15,10 +15,12 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import {
+  finalizeWritableCacheDir,
   projectOutputsMount,
   fetchSandboxFilesCredentials,
   runSandboxFiles,
   sandboxFilesConfigFromEnv,
+  waitForWritableCacheClean,
 } from "./sandboxFiles.ts";
 
 const decodeProjectSlug = Schema.decodeUnknownEffect(ProjectSlug);
@@ -65,10 +67,25 @@ const program = Effect.gen(function* () {
       fs.makeTempDirectory({ directory, prefix: ".outputs-" }),
       (dir) => fs.remove(dir).pipe(Effect.ignore),
     );
-    const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "plana-cache-" });
+    const cacheDir = yield* Effect.acquireRelease(
+      fs.makeTempDirectory({ directory, prefix: ".cache-" }),
+      (dir) =>
+        finalizeWritableCacheDir(dir, path, directory).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, paths),
+          Effect.asVoid,
+        ),
+    );
     yield* mount({ ...options, path: target, cacheDir });
-    // rclone buffers random-access writes for five seconds after close.
-    yield* Effect.addFinalizer(() => Effect.sleep("7 seconds"));
+    // Wait for rclone's VFS writeback to finish while the mount is still alive; any still-dirty
+    // cache after unmount is preserved by finalizeWritableCacheDir rather than deleted.
+    yield* Effect.addFinalizer(() =>
+      waitForWritableCacheClean(cacheDir, path).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, paths),
+        Effect.asVoid,
+      ),
+    );
     yield* publishOutputs(path, target).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, paths),

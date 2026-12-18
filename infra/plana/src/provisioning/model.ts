@@ -140,6 +140,8 @@ export interface ProvisioningConfig {
   readonly nextDevelopers: string;
   readonly nextMaintainer: string;
   readonly nextPassword: Redacted.Redacted<string>;
+  readonly nextAccessClientId?: string;
+  readonly nextAccessClientSecret?: Redacted.Redacted<string>;
   readonly propertyBase: string;
   readonly propertyCommit: string;
 }

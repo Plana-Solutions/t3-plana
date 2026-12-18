@@ -128,6 +128,41 @@ export default Alchemy.Stack(
       proxied: true,
     });
 
+    const provisioningAccessToken = yield* Cloudflare.Access.ServiceToken(
+      "ExecutorProvisioningAccessToken",
+      {
+        name: `${name}-provisioning`,
+      },
+    );
+    for (const [id, key, value] of [
+      [
+        "ProvisioningAccessClientIdCopy",
+        "PLANA_NEXT_ACCESS_CLIENT_ID",
+        provisioningAccessToken.clientId.pipe(Output.map(Redacted.make)),
+      ],
+      [
+        "ProvisioningAccessClientSecretCopy",
+        "PLANA_NEXT_ACCESS_CLIENT_SECRET",
+        provisioningAccessToken.clientSecret.pipe(
+          Output.mapEffect((secret) =>
+            secret === undefined
+              ? Effect.die(
+                  "ExecutorProvisioningAccessToken clientSecret unavailable; rotate clientSecretVersion to issue a new secret",
+                )
+              : Effect.succeed(secret),
+          ),
+        ),
+      ],
+    ] as const) {
+      yield* Infisical.Secret(id, {
+        project: INFISICAL_PROJECT_ID,
+        environment: prod ? "prod" : "dev",
+        path: INFISICAL_PATH,
+        name: prod ? key : `${key}_${stage.toUpperCase().replaceAll(/[^A-Z0-9]/g, "_")}`,
+        value,
+      });
+    }
+
     // People need a Plana email to reach the hostname. Agents, the CLI, webhooks and OAuth
     // providers reach the paths Executor's own sign-in guards, and the more specific path wins.
     // Upstream routes: apps/hosted/self-host/src/implementation/routes.ts.
@@ -136,6 +171,21 @@ export default Alchemy.Stack(
       name: `${name} (Plana only)`,
       domain: hostname,
       policies: [{ decision: "allow", include: [{ emailDomain: "planasolutions.ai" }] }],
+    });
+    yield* Cloudflare.Access.Application("ExecutorAccessProvisioningSettings", {
+      type: "self_hosted",
+      name: `${name} (app settings)`,
+      destinations: [
+        "/dashboard/api/apps-host/apps/*/settings",
+        "/dashboard/api/apps-host/apps/*/settings/*",
+      ].map((path) => ({ type: "public", uri: `${hostname}${path}` })),
+      policies: [
+        {
+          decision: "non_identity",
+          include: [{ serviceToken: { tokenId: provisioningAccessToken.serviceTokenId } }],
+        },
+        { decision: "allow", include: [{ emailDomain: "planasolutions.ai" }] },
+      ],
     });
     yield* Cloudflare.Access.Application("ExecutorAccessOpenPaths", {
       type: "self_hosted",
@@ -225,6 +275,7 @@ export default Alchemy.Stack(
     return {
       url,
       serverAddress: server.ipv4,
+      provisioningAccessClientId: provisioningAccessToken.clientId,
       backupBucket: backups.bucketName,
       backupMonitorWorker: backupMonitor.workerName,
     };

@@ -79,10 +79,11 @@ describe("evaluateBackups", () => {
     expect(evaluateBackups([archive(key, BACKUP_MAX_AGE_MS + 1)], NOW_MS).status).toBe("stale");
   });
 
-  it("ignores empty objects and other keys", () => {
+  it("ignores empty, undersized directory-only archives, and other keys", () => {
     const result = evaluateBackups(
       [
         archive("executor-20261208T020000Z.tar.zst.age", HOUR_MS, 0),
+        archive("executor-20261208T020000Z.tar.zst.age", HOUR_MS, 541),
         archive("executor-20261208T020000Z.tmp", HOUR_MS),
         archive("executor-20261399T020000Z.tar.zst.age", HOUR_MS),
         archive("notes.txt", HOUR_MS),

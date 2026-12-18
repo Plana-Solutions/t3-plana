@@ -105,6 +105,18 @@ const decodeDnsProps = Schema.decodeUnknownEffect(
   }),
 );
 
+const decodeAccessApplicationProps = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    destinations: Schema.Array(Schema.Struct({ type: Schema.String, uri: Schema.String })),
+    policies: Schema.Array(
+      Schema.Struct({
+        decision: Schema.String,
+        include: Schema.Array(Schema.Unknown),
+      }),
+    ),
+  }),
+);
+
 const PROTECTED_IN_PROD = [
   "AuthSecret",
   "EncryptionKey",
@@ -186,6 +198,28 @@ it.effect(
             : "executor-dev-dev.planasolutions.ai",
         );
         assert.isTrue(dnsProps.proxied);
+
+        const serviceToken = resources.find(
+          (entry) => entry.LogicalId === "ExecutorProvisioningAccessToken",
+        );
+        assert.isDefined(serviceToken, `${label}: missing ExecutorProvisioningAccessToken`);
+        const settingsAccess = resources.find(
+          (entry) => entry.LogicalId === "ExecutorAccessProvisioningSettings",
+        );
+        const settingsAccessProps = yield* decodeAccessApplicationProps(settingsAccess?.Props);
+        assert.deepEqual(
+          settingsAccessProps.destinations,
+          [
+            { type: "public", uri: `${dnsProps.name}/dashboard/api/apps-host/apps/*/settings` },
+            { type: "public", uri: `${dnsProps.name}/dashboard/api/apps-host/apps/*/settings/*` },
+          ],
+          `${label}: app settings Access policy must cover settings and settings subpaths`,
+        );
+        assert.deepEqual(
+          settingsAccessProps.policies.map((policy) => policy.decision),
+          ["non_identity", "allow"],
+          `${label}: app settings Access policy must allow both provisioning service token and Plana humans`,
+        );
       }
     }),
 );

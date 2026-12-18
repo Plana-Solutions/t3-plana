@@ -12,6 +12,9 @@ const ARCHIVE_PREFIX = "executor-";
 const ARCHIVE_SUFFIX = ".tar.zst.age";
 export const BACKUP_MAX_AGE_MS = 26 * 60 * 60 * 1000;
 export const MAX_CAPTURE_CLOCK_SKEW_MS = 5 * 60 * 1000;
+// A directory-only tar.zst.age archive is ~541 bytes; require at least 1 KiB so empty-volume
+// archives cannot suppress stale-backup alerts.
+export const BACKUP_MIN_ARCHIVE_BYTES = 1024;
 
 export const HttpsWebhookUrl = Schema.Trim.check(
   Schema.isNonEmpty(),
@@ -100,7 +103,7 @@ export const evaluateBackups = (
   let newest: BackupObject | undefined;
   let newestCapturedMs = -Infinity;
   for (const obj of objects) {
-    if (obj.size <= 0) continue;
+    if (obj.size < BACKUP_MIN_ARCHIVE_BYTES) continue;
     const parsedMs = parseArchiveCapturedAtMs(obj.key);
     if (parsedMs === undefined) continue;
     const uploadedMs = obj.uploaded.getTime();

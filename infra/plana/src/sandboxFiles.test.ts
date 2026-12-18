@@ -8,6 +8,7 @@ import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -15,7 +16,11 @@ import {
   SANDBOX_FILES_MOUNTS,
   SandboxFilesCredentialsError,
   type SandboxFilesDeps,
+  type WritableCacheState,
+  finalizeWritableCacheDir,
+  inspectWritableCacheDir,
   superviseSandboxFilesMount,
+  waitForWritableCacheClean,
 } from "./sandboxFiles.ts";
 
 const HOUR = 3_600_000;
@@ -167,5 +172,108 @@ describe("superviseSandboxFilesMount", () => {
       expect(harness.events.slice(1)).toEqual(["unmount c0"]);
       yield* Fiber.interrupt(fiber);
     }),
+  );
+
+  it.effect("waits for dirty VFS writeback to complete before deleting the cache dir", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const cacheDir = yield* fs.makeTempDirectory({ directory: root, prefix: ".cache-" });
+      const dataFile = `${cacheDir}/vfs/r2/bucket/orgs/org-1/outputs/report.pdf`;
+      const metaFile = `${cacheDir}/vfsMeta/r2/bucket/orgs/org-1/outputs/report.pdf`;
+      yield* fs.makeDirectory(`${cacheDir}/vfs/r2/bucket/orgs/org-1/outputs`, { recursive: true });
+      yield* fs.makeDirectory(`${cacheDir}/vfsMeta/r2/bucket/orgs/org-1/outputs`, {
+        recursive: true,
+      });
+      yield* fs.writeFileString(dataFile, "pdf-bytes");
+      yield* fs.writeFileString(metaFile, JSON.stringify({ Name: "report.pdf", Dirty: true }));
+
+      expect(yield* inspectWritableCacheDir(cacheDir)).toEqual({
+        clean: false,
+        dirtyFiles: ["r2/bucket/orgs/org-1/outputs/report.pdf"],
+      });
+
+      const polls = yield* Queue.unbounded<WritableCacheState>();
+      const waiting = yield* waitForWritableCacheClean(cacheDir, "/mnt/plana/outputs", {
+        onPoll: (state) => Queue.offer(polls, state).pipe(Effect.asVoid),
+      }).pipe(Effect.forkChild);
+      expect(yield* Queue.take(polls)).toEqual({
+        clean: false,
+        dirtyFiles: ["r2/bucket/orgs/org-1/outputs/report.pdf"],
+      });
+      // Still uploading 10 seconds later (past the old 7-second sleep).
+      for (let i = 0; i < 20; i += 1) {
+        yield* TestClock.adjust(500);
+        expect((yield* Queue.take(polls)).clean).toBe(false);
+      }
+      yield* fs.writeFileString(metaFile, JSON.stringify({ Name: "report.pdf", Dirty: false }));
+      yield* TestClock.adjust(500);
+      expect(yield* Queue.take(polls)).toEqual({ clean: true });
+      yield* TestClock.adjust(500);
+      expect(yield* Queue.take(polls)).toEqual({ clean: true });
+      expect(yield* Fiber.join(waiting)).toEqual({ clean: true });
+
+      const finalized = yield* finalizeWritableCacheDir(cacheDir, "/mnt/plana/outputs", root);
+      expect(finalized).toEqual({ preserved: false });
+      expect(yield* fs.exists(cacheDir)).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "preserves dirty or unconfirmed VFS cache dirs for recovery instead of deleting them",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+
+        // Case 1: writeback times out with Dirty: true still set.
+        const dirtyCache = yield* fs.makeTempDirectory({ directory: root, prefix: ".cache-" });
+        const dirtyData = `${dirtyCache}/vfs/r2/bucket/outputs/unsaved.txt`;
+        const dirtyMeta = `${dirtyCache}/vfsMeta/r2/bucket/outputs/unsaved.txt`;
+        yield* fs.makeDirectory(`${dirtyCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${dirtyCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(dirtyData, "important-output");
+        yield* fs.writeFileString(dirtyMeta, JSON.stringify({ Name: "unsaved.txt", Dirty: true }));
+
+        const polls = yield* Queue.unbounded<WritableCacheState>();
+        const waiting = yield* waitForWritableCacheClean(dirtyCache, "/mnt/plana/outputs", {
+          pollInterval: "500 millis",
+          timeout: "2 seconds",
+          onPoll: (state) => Queue.offer(polls, state).pipe(Effect.asVoid),
+        }).pipe(Effect.forkChild);
+        expect((yield* Queue.take(polls)).clean).toBe(false);
+        for (let i = 0; i < 4; i += 1) {
+          yield* TestClock.adjust(500);
+          expect((yield* Queue.take(polls)).clean).toBe(false);
+        }
+        expect(yield* Fiber.join(waiting)).toEqual({
+          clean: false,
+          dirtyFiles: ["r2/bucket/outputs/unsaved.txt"],
+        });
+
+        const preserved = yield* finalizeWritableCacheDir(dirtyCache, "/mnt/plana/outputs", root);
+        expect(preserved.preserved).toBe(true);
+        if (preserved.preserved) {
+          expect(
+            yield* fs.readFileString(`${preserved.recovery}/vfs/r2/bucket/outputs/unsaved.txt`),
+          ).toBe("important-output");
+        }
+
+        // Case 2: cached data file without matching vfsMeta record fails closed and is preserved.
+        const orphanCache = yield* fs.makeTempDirectory({ directory: root, prefix: ".cache-" });
+        yield* fs.makeDirectory(`${orphanCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(`${orphanCache}/vfs/r2/bucket/outputs/orphan.bin`, "bytes");
+        const orphanResult = yield* finalizeWritableCacheDir(
+          orphanCache,
+          "/mnt/plana/outputs",
+          root,
+        );
+        expect(orphanResult.preserved).toBe(true);
+        if (orphanResult.preserved) {
+          expect(
+            yield* fs.readFileString(`${orphanResult.recovery}/vfs/r2/bucket/outputs/orphan.bin`),
+          ).toBe("bytes");
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

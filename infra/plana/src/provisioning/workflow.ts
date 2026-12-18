@@ -80,12 +80,22 @@ export const loadProvisioningConfig = Effect.gen(function* () {
   const nextDevelopers = yield* nonEmptyString("PLANA_NEXT_DEVELOPERS");
   const nextMaintainer = yield* nonEmptyString("PLANA_NEXT_MAINTAINER");
   const nextPassword = yield* nonEmptyRedacted("PLANA_NEXT_PASSWORD");
+  const nextAccessClientId = yield* nonEmptyString("PLANA_NEXT_ACCESS_CLIENT_ID");
+  const nextAccessClientSecret = yield* nonEmptyRedacted("PLANA_NEXT_ACCESS_CLIENT_SECRET");
   const propertyBase = yield* nonEmptyString("PLANA_PROPERTY_BASE");
   const propertyCommit = yield* nonEmptyString("PLANA_PROPERTY_COMMIT");
   const nextOrigin = Option.getOrElse(
     yield* nonEmptyString("PLANA_NEXT_ORIGIN"),
     () => executorNextOrigin,
   );
+  const hasAccessId = Option.isSome(nextAccessClientId);
+  const hasAccessSecret = Option.isSome(nextAccessClientSecret);
+  if (hasAccessId !== hasAccessSecret) {
+    return null;
+  }
+  if (nextOrigin === executorNextOrigin && !hasAccessId) {
+    return null;
+  }
   if (
     Option.isNone(accountId) ||
     Option.isNone(cloudflareToken) ||
@@ -108,6 +118,12 @@ export const loadProvisioningConfig = Effect.gen(function* () {
     nextDevelopers: nextDevelopers.value,
     nextMaintainer: nextMaintainer.value,
     nextPassword: nextPassword.value,
+    ...(hasAccessId && hasAccessSecret
+      ? {
+          nextAccessClientId: nextAccessClientId.value,
+          nextAccessClientSecret: nextAccessClientSecret.value,
+        }
+      : {}),
     propertyBase: propertyBase.value,
     propertyCommit: propertyCommit.value,
   } satisfies ProvisioningConfig;

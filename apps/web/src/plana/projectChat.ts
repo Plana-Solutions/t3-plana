@@ -258,6 +258,7 @@ export async function startPlanaChat(
     catalog?.environmentId === target.environmentId ? catalog.app?.id : undefined,
   );
   actions.onNavigate?.();
+  // Reusing the open draft leaves the route unchanged, so usePlanaChat may not reset the sidebar.
   return actions.startScratchThread(target.environmentId, isCurrent, () => {
     if (catalog?.environmentId === target.environmentId && catalog.app) {
       appAtomRegistry.set(planaSidebarView(target.environmentId, catalog.app.id), ROOT_VIEW);

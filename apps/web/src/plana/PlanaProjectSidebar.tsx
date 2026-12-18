@@ -259,10 +259,17 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       (item) => item.key === project.key && executorDeskScope(app.id, item.desk) === project.scope,
     );
   const loading = app ? projects.isPending : catalog.loading;
+  const sendBlock = loading ? gt`Loading…` : current && !current.deletedAt ? null : gt`Unavailable`;
   return {
     title: `${project.displayKey} ${current?.title ?? project.title}`,
-    sendBlock: loading ? gt`Loading…` : current && !current.deletedAt ? null : gt`Unavailable`,
-    retry: !current && !loading && app && scope?.app === app.id ? projects.refresh : null,
+    sendBlock,
+    retryRow:
+      !current && !loading && app && scope?.app === app.id ? (
+        <div className="flex items-center justify-center gap-2 py-2 text-sm">
+          {sendBlock}
+          <Button variant="outline" size="compact" onClick={projects.refresh}>{gt`Retry`}</Button>
+        </div>
+      ) : null,
     details: canOperate && app && current && !current.deletedAt ? { app, project: current } : null,
   };
 }

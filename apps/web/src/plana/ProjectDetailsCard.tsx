@@ -5,7 +5,6 @@ import type { ComponentProps } from "react";
 
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useEnvironmentScope } from "../state/session";
-import { Button } from "../components/ui/button";
 import {
   LibraryLauncher,
   useDocumentTarget,
@@ -74,38 +73,31 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 <span className="truncate">{files.label}</span>
               </Link>
             )}
-            {canOpen &&
-              documents?.appId === app.id &&
-              (library ? (
-                <Link
-                  className={row}
-                  to={to}
-                  onClick={closePopover}
-                  params={{ environmentId, pageTool: library }}
-                  search={
-                    documents.app?.projectTool === library
-                      ? { args: { project: { app: app.id, desk, key } } }
-                      : {}
-                  }
-                >
-                  <AppWindowIcon />
-                  {gt`Working documents`}
-                </Link>
-              ) : (
-                localDocumentsEnabled && (
-                  <LibraryLauncher
-                    key={documents.scope}
-                    scope={documents.scope}
-                    project={project}
-                    render={(open) => (
-                      <Button variant="ghost" size="compact" onClick={open}>
-                        <AppWindowIcon />
-                        {gt`Working documents`}
-                      </Button>
-                    )}
-                  />
-                )
-              ))}
+            {canOpen && documents && library && documents.app?.projectTool === library && (
+              <Link
+                className={row}
+                to={to}
+                onClick={closePopover}
+                params={{ environmentId, pageTool: library }}
+                search={{ args: { project: { app: app.id, desk, key } } }}
+              >
+                <AppWindowIcon />
+                {gt`Working documents`}
+              </Link>
+            )}
+            {canOpen && documents && !documents.app && localDocumentsEnabled && (
+              <LibraryLauncher
+                key={documents.scope}
+                scope={documents.scope}
+                project={{ app: app.id, desk, key, title }}
+                render={(open) => (
+                  <button type="button" className={row + " w-full text-start"} onClick={open}>
+                    <AppWindowIcon />
+                    {gt`Working documents`}
+                  </button>
+                )}
+              />
+            )}
             <Link
               className={row}
               to={to}

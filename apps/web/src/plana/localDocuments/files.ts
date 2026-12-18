@@ -5,9 +5,12 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import { readThreadTurnItems } from "~/state/entities";
 import type { Source } from "./LocalDocumentsButton";
 
-export type DocumentProject = { desk: string; key: string; title: string };
-export const projectLink = ({ desk, key }: { desk: string; key: string }) =>
-  "c:" + desk + ":" + key;
+export type DocumentProject = { app?: string; desk: string; key: string; title: string };
+// The browser library already scopes legacy desk:key links to its primary app.
+export const projectLink = ({ app, desk, key }: Omit<DocumentProject, "title">, primary?: string) =>
+  app && app !== primary
+    ? "c:" + [app, desk, key].map(encodeURIComponent).join("/")
+    : "c:" + desk + ":" + key;
 
 export type Part = { type: "html" | "md"; title: string; body: string; controls?: string };
 export type Entry = {

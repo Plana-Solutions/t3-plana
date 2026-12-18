@@ -20,7 +20,7 @@ import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { planaCatalog, devDocumentAppId, documentApp, saveAnswer } from "../projectSidebarState";
 import { readThreadShell } from "~/state/entities";
-import { linkedCase } from "../projectSidebar.logic";
+import { findPropertyApp, isExecutorAppLink, linkedCase } from "../projectSidebar.logic";
 import {
   projectLink,
   attachments,
@@ -76,6 +76,7 @@ export function useDocumentTarget(environmentId: EnvironmentId) {
     return null;
   return {
     appId: catalog.app.id,
+    shown: catalog.shown,
     scope: JSON.stringify([orgId, userId, environmentId, catalog.app.id]),
     app,
   };
@@ -102,9 +103,16 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   const persist = async () => {
     const thread =
       source.thread?.environmentId === environmentId ? readThreadShell(source.thread) : null;
-    const link = thread && linkedCase(thread, target.appId);
+    const links = thread?.issues?.filter((issue) => isExecutorAppLink(issue, null));
+    const link = linkedCase(links, target.appId);
     const desk = link && parseExecutorDeskScope(link.scope);
-    const project = desk && link ? { ...desk, key: link.key } : null;
+    const project =
+      desk &&
+      link &&
+      (desk.app === target.appId ||
+        findPropertyApp(target.shown.filter((entry) => entry.id === desk.app)))
+        ? { ...desk, key: link.key }
+        : null;
     const refs = attachments(source);
     const parts: Part[] =
       source.kind === "answer" ? [{ type: "md", title: gt`Answer`, body: source.text }] : [];
@@ -151,7 +159,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
       await documents(scope).saveDocument({
         ...emptyDraft(title, parts),
         sourceId: sourceKey,
-        links: project ? [projectLink(project)] : [],
+        links: project ? [projectLink(project, target.appId)] : [],
       });
     }
   };

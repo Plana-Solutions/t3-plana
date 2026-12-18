@@ -109,6 +109,7 @@ import {
 } from "./projectChat";
 import {
   isExecutorAppLink,
+  linkedCase,
   caseIssueKey,
   decodeProjectCase,
   decodeProjectCases,
@@ -190,12 +191,6 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
     server: pages.server,
     deskProjects,
   };
-}
-
-function linkedCase(links: EnvironmentThreadShell["issues"], appId: string | null) {
-  if (!links || links.length <= 1) return links?.[0];
-  const preferred = links.filter((link) => isExecutorAppLink(link, appId));
-  return preferred.length === 1 ? preferred[0] : undefined;
 }
 
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {

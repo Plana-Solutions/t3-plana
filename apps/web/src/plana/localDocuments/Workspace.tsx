@@ -584,8 +584,8 @@ export default function Workspace({
           ).map((c) => ({ id: projectLink(c), title: c.title })),
         ]
       : [];
-  if (project && !choices.some((c) => c.id === projectLink(project)))
-    choices.push({ id: projectLink(project), title: project.title });
+  if (project && !choices.some((c) => c.id === projectLink(project, app?.id)))
+    choices.push({ id: projectLink(project, app?.id), title: project.title });
   return (
     <Dialog
       open
@@ -603,7 +603,7 @@ export default function Workspace({
           onDirty={setDirty}
           close={close}
           scope={scope}
-          initialProject={project ? projectLink(project) : ""}
+          initialProject={project ? projectLink(project, app?.id) : ""}
           choices={choices}
           share={
             org && app?.filesTool && environmentId ? { org, environmentId, app: app.id } : undefined

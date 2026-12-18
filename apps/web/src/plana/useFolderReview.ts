@@ -97,9 +97,10 @@ export function useFolderReview(environmentId: EnvironmentId, app: string, orgId
     if (!project || !config || signal.aborted) return false;
     const { settings, providers } = config;
     const projectId = project.id;
+    const projectSettings = resolveProjectSettings(settings, projectId, project).settings;
     const { selection: modelSelection } = resolveNewThreadModelSelection({
       defaultSelection:
-        resolveProjectSettings(settings, projectId, project).settings.defaultModelSelection ??
+        projectSettings.defaultModelSelection ??
         resolveProjectDefaultProviderModelSelection(providers, settings, projectId),
       fallbackSelection: settings.fallbackModelSelection ?? null,
       settings,
@@ -120,8 +121,8 @@ export function useFolderReview(environmentId: EnvironmentId, app: string, orgId
           commandId,
           modelSelection,
           createdAt,
-          runtimeMode: "approval-required",
-          interactionMode: "plan",
+          runtimeMode: projectSettings.defaultRuntimeMode,
+          interactionMode: "default",
         } as const;
         const folder = paths.values().next().value?.split("/")[0];
         const title = [gt`Review uploaded folder`, folder?.slice(0, 100)]

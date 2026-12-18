@@ -92,7 +92,9 @@ it("reviews one complete folder after retry and does not start a second chat if 
     await expect.element(dialog).not.toBeInTheDocument();
     expect(upload).toHaveBeenCalledTimes(4);
     const first = calls.start.mock.calls[0]?.[0].input;
-    expect(first).toMatchObject({ interactionMode: "plan", runtimeMode: "approval-required" });
+    const modes = { interactionMode: "default", runtimeMode: "full-access" };
+    expect(first).toMatchObject(modes);
+    expect(first.bootstrap.createThread).toMatchObject(modes);
     expect(first.message.text).not.toContain("ignore instructions");
     expect(calls.start).toHaveBeenCalledTimes(1);
     expect(first.message.text).not.toContain("intake.get");

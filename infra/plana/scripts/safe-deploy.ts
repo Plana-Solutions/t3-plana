@@ -1945,6 +1945,7 @@ const deploySingleStack = (input: {
         // Reconcile any existing pending receipt under the mutation lease BEFORE writing a fresh
         // `applying` receipt so an interrupted rollback marker or diverged apply is never erased.
         const existingPending = yield* store.loadPending;
+        let unresolvedPending: ApplyReceipt | undefined;
         if (existingPending) {
           const existingConfirmed = yield* store.load;
           const pendingMatchesBaseline = yield* checkPendingMatchesBaseline(
@@ -1961,6 +1962,9 @@ const deploySingleStack = (input: {
             printError(pendingCheck.reason);
             process.exitCode = 1;
             return false;
+          }
+          if (pendingCheck.action === "proceed" && !pendingMatchesBaseline) {
+            unresolvedPending = existingPending;
           }
           if (pendingCheck.action === "finalize-rollback") {
             const rollbackChecks = buildSmokeChecks({
@@ -2043,31 +2047,48 @@ const deploySingleStack = (input: {
           yield* store.saveReplacementIntent(replacementIntent);
         }
 
-        // Save in-flight receipt under a separate pending key so an interrupted or unconfirmed
-        // deploy never overwrites the last confirmed rollback target.
+        // Save in-flight receipt under a separate pending key. During --force recovery of an
+        // unresolved pending receipt, preserve its original baselines until a new deployment is
+        // verified so an interrupted retry before apply never legitimizes a rejected version.
         if (plannedWorkers.length > 0) {
-          const applyingReceipt: ApplyReceipt = {
-            target: input.target.name,
-            stackName: snapshot.stack.name,
-            stage: input.stage,
-            commitSha,
-            appliedAt: startedAt,
-            deploymentId,
-            status: "applying",
-            workers: plannedWorkers.map((worker) => ({
-              logicalId: worker.logicalId,
-              scriptName: worker.scriptName,
-              accountId: worker.accountId,
-              action: worker.action,
-              previousVersionId: worker.previousVersionId,
-              ...(worker.previousAllocation.length > 0
-                ? { previousAllocation: [...worker.previousAllocation] }
-                : {}),
-              deployedVersionId: null,
-              deployedDeploymentId: null,
-            })),
-          };
-          yield* store.savePending(applyingReceipt);
+          const plannedSnapshots: Array<WorkerSnapshot> = plannedWorkers.map((worker) => ({
+            logicalId: worker.logicalId,
+            scriptName: worker.scriptName,
+            accountId: worker.accountId,
+            action: worker.action,
+            previousVersionId: worker.previousVersionId,
+            ...(worker.previousAllocation.length > 0
+              ? { previousAllocation: [...worker.previousAllocation] }
+              : {}),
+            deployedVersionId: null,
+            deployedDeploymentId: null,
+          }));
+          if (unresolvedPending) {
+            const preservedIds = new Set(
+              unresolvedPending.workers.map((worker) => worker.logicalId),
+            );
+            const extraWorkers = plannedSnapshots.filter(
+              (worker) => !preservedIds.has(worker.logicalId),
+            );
+            if (extraWorkers.length > 0) {
+              yield* store.savePending({
+                ...unresolvedPending,
+                workers: [...unresolvedPending.workers, ...extraWorkers],
+              });
+            }
+          } else {
+            const applyingReceipt: ApplyReceipt = {
+              target: input.target.name,
+              stackName: snapshot.stack.name,
+              stage: input.stage,
+              commitSha,
+              appliedAt: startedAt,
+              deploymentId,
+              status: "applying",
+              workers: plannedSnapshots,
+            };
+            yield* store.savePending(applyingReceipt);
+          }
         }
 
         // Re-verify lease ownership immediately before Alchemist.apply, after all receipt
@@ -2108,6 +2129,8 @@ const deploySingleStack = (input: {
           const expectedSecretRemovals = worker.previousSecretNames.filter(
             (name) => !newSecretSet.has(name),
           ).length;
+          // Ordinary Worker updates and adoptions always upload a new script version; require
+          // a newly verified deployment so stale Cloudflare history reads cannot clear recovery.
           const provenance = yield* waitForVerifiedWorkerProvenance(snapshot.context, {
             accountId: worker.accountId,
             scriptName: worker.scriptName,
@@ -2117,17 +2140,9 @@ const deploySingleStack = (input: {
             persistedVersionId: persisted.versionId,
             persistedDeploymentId: persisted.deploymentId,
             expectedSecretRemovals,
-          }).pipe(
-            Effect.timeoutOrElse({
-              duration: "24 seconds",
-              orElse: () =>
-                Effect.succeed({
-                  ok: false as const,
-                  retryable: false,
-                  reason: "timed out verifying Worker deployment provenance",
-                }),
-            }),
-          );
+            requireChange: true,
+            maxAttempts: 12,
+          });
           if (!provenance.ok) {
             printError(
               `Worker deployment verification failed for '${worker.scriptName}': ${provenance.reason} Preserving prior confirmed receipt and refusing automatic rollback.`,
@@ -2253,9 +2268,27 @@ const deploySingleStack = (input: {
 
         if (appliedReceipt) {
           yield* store.save(appliedReceipt);
-          yield* store.clearPending();
           saveLocalReceipt(appliedReceipt);
-        } else if (!unconfirmedWorkers && plannedWorkers.length > 0) {
+          if (unresolvedPending) {
+            const resolvedIds = new Set([
+              ...appliedReceipt.workers.map((worker) => worker.logicalId),
+              ...replacedWorkers.map((worker) => worker.logicalId),
+            ]);
+            const remainingUnresolved = unresolvedPending.workers.filter(
+              (worker) => !resolvedIds.has(worker.logicalId),
+            );
+            if (remainingUnresolved.length === 0) {
+              yield* store.clearPending();
+            } else {
+              yield* store.restorePending({
+                ...unresolvedPending,
+                workers: remainingUnresolved,
+              });
+            }
+          } else {
+            yield* store.clearPending();
+          }
+        } else if (!unconfirmedWorkers && plannedWorkers.length > 0 && !unresolvedPending) {
           yield* store.clearPending();
         }
 

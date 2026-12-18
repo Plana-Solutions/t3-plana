@@ -34,6 +34,52 @@ export function newFolderReview() {
   };
 }
 
+async function withReviewAttachment(
+  environmentId: EnvironmentId,
+  app: string,
+  { id, paths }: ReturnType<typeof newFolderReview>,
+  signal: AbortSignal,
+  launch: (attachments: NonNullable<ReturnType<typeof getUploadedAttachments>>) => Promise<boolean>,
+) {
+  const properties = await folderReviewProperties(appAtomRegistry, environmentId, app, signal);
+  if (!properties || signal.aborted) return false;
+  const folderCounts = new Map<string, number>();
+  for (const path of paths) {
+    const parts = path.split("/");
+    const folder = parts.slice(0, Math.min(2, parts.length - 1)).join("/");
+    folderCounts.set(folder, (folderCounts.get(folder) ?? 0) + 1);
+  }
+  const file = new File(
+    [
+      JSON.stringify({
+        total: paths.size,
+        folderCounts: Object.fromEntries(folderCounts),
+        paths: [...paths],
+        properties,
+      }),
+    ],
+    "folder-review.json",
+    { type: "application/json" },
+  );
+  const image = {
+    type: "file" as const,
+    id,
+    name: file.name,
+    mimeType: file.type,
+    sizeBytes: file.size,
+    file,
+  };
+  startAttachmentUpload({ environmentId, image });
+  try {
+    await awaitAttachmentUploads([id]);
+    const attachments = getUploadedAttachments({ environmentId, images: [image] });
+    if (!attachments || signal.aborted) return false;
+    return await launch(attachments);
+  } finally {
+    releaseAttachmentUpload(id);
+  }
+}
+
 export function useFolderReview(environmentId: EnvironmentId, app: string, orgId: string) {
   const { openScratchProject } = useScratchProject();
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
@@ -70,39 +116,7 @@ export function useFolderReview(environmentId: EnvironmentId, app: string, orgId
       now: Date.now(),
     });
     if (!modelSelection) return false;
-    const properties = await folderReviewProperties(appAtomRegistry, environmentId, app, signal);
-    if (!properties || signal.aborted) return false;
-    const folderCounts = new Map<string, number>();
-    for (const path of paths) {
-      const parts = path.split("/");
-      const folder = parts.slice(0, Math.min(2, parts.length - 1)).join("/");
-      folderCounts.set(folder, (folderCounts.get(folder) ?? 0) + 1);
-    }
-    const file = new File(
-      [
-        JSON.stringify({
-          total: paths.size,
-          folderCounts: Object.fromEntries(folderCounts),
-          paths: [...paths],
-          properties,
-        }),
-      ],
-      "folder-review.json",
-      { type: "application/json" },
-    );
-    const image = {
-      type: "file" as const,
-      id,
-      name: file.name,
-      mimeType: file.type,
-      sizeBytes: file.size,
-      file,
-    };
-    startAttachmentUpload({ environmentId, image });
-    try {
-      await awaitAttachmentUploads([id]);
-      const attachments = getUploadedAttachments({ environmentId, images: [image] });
-      if (!attachments || signal.aborted) return false;
+    return withReviewAttachment(environmentId, app, batch, signal, async (attachments) => {
       const createdAt = new Date().toISOString();
       const turn = {
         threadId,
@@ -141,8 +155,6 @@ export function useFolderReview(environmentId: EnvironmentId, app: string, orgId
       if (result._tag !== "Success") return false;
       launched.current = id;
       return acknowledge();
-    } finally {
-      releaseAttachmentUpload(id);
-    }
+    });
   };
 }

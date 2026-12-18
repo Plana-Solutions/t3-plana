@@ -31,6 +31,7 @@ class DaytonaUnavailable extends Schema.TaggedError<DaytonaUnavailable>()(
   "DaytonaUnavailable",
   {},
 ) {}
+class Conflict extends Schema.TaggedError<Conflict>()("Conflict", {}) {}
 
 const FAKE_RUNTIME_CONTEXT = {
   Type: "test",
@@ -58,6 +59,7 @@ const makeDaytona = (options?: {
     resumes: 0,
     restarts: 0,
     stoppedIds: [] as Array<string>,
+    stopConflictRemaining: new Map<string, number>(),
     waitedRunning: [] as Array<string>,
     linkFails: false,
     execs: [] as Array<ReadonlyArray<string>>,
@@ -203,7 +205,12 @@ const makeDaytona = (options?: {
           ...sandbox,
           sandboxId,
           stopSandbox: () =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
+              const conflicts = state.stopConflictRemaining.get(sandboxId) ?? 0;
+              if (conflicts > 0) {
+                state.stopConflictRemaining.set(sandboxId, conflicts - 1);
+                return yield* new Conflict();
+              }
               state.stoppedIds.push(sandboxId);
               state.searchStatuses.set(sandboxId, "stopped");
               state.found = "stopped";
@@ -448,6 +455,22 @@ describe("daytonaWake", () => {
         yield* TestClock.adjust(Duration.seconds(12));
         yield* Fiber.join(multiStop);
         expect(state.stoppedIds).toEqual(["sbx_a", "sbx_a", "sbx_b"]);
+
+        // A transient Conflict from stopSandbox must leave the sandbox eligible for retry.
+        state.stoppedIds = [];
+        state.stopConflictRemaining = new Map([["sbx_conflict", 1]]);
+        state.named = new Map([["sbx_conflict", ENVIRONMENT_ID]]);
+        state.searchStatuses.set("sbx_conflict", "running");
+        state.searchSequence = [
+          [{ id: "sbx_conflict", status: "running" }],
+          [{ id: "sbx_conflict", status: "starting" }],
+          [{ id: "sbx_conflict", status: "running" }],
+        ];
+        const conflictStop = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.seconds(12));
+        yield* Fiber.join(conflictStop);
+        expect(state.stoppedIds).toEqual(["sbx_conflict"]);
+        expect(state.searchStatuses.get("sbx_conflict")).toBe("stopped");
 
         // A transitioning sandbox followed by a final transient search miss must fail closed.
         state.named = new Map();

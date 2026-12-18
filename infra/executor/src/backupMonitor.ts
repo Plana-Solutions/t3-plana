@@ -11,6 +11,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 const ARCHIVE_PREFIX = "executor-";
 const ARCHIVE_SUFFIX = ".tar.zst.age";
 export const BACKUP_MAX_AGE_MS = 26 * 60 * 60 * 1000;
+export const MAX_CAPTURE_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export const HttpsWebhookUrl = Schema.Trim.check(
   Schema.isNonEmpty(),
@@ -102,9 +103,12 @@ export const evaluateBackups = (
     if (obj.size <= 0) continue;
     const parsedMs = parseArchiveCapturedAtMs(obj.key);
     if (parsedMs === undefined) continue;
-    // Cap at upload time so a retried older archive ages by its capture time and a
-    // future-dated filename can never mask a stale backup.
-    const effectiveMs = Math.min(parsedMs, obj.uploaded.getTime());
+    const uploadedMs = obj.uploaded.getTime();
+    if (!Number.isFinite(uploadedMs)) continue;
+    // Reject archives whose capture timestamp is ahead of R2's upload timestamp beyond small
+    // clock skew so a forward-skewed host clock or future-dated key cannot mask a stale backup.
+    if (parsedMs > uploadedMs + MAX_CAPTURE_CLOCK_SKEW_MS) continue;
+    const effectiveMs = Math.min(parsedMs, uploadedMs);
     if (effectiveMs > newestCapturedMs) {
       newest = obj;
       newestCapturedMs = effectiveMs;

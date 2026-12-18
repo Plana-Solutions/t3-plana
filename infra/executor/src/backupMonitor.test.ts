@@ -102,6 +102,25 @@ describe("evaluateBackups", () => {
       ageMs: 28 * HOUR_MS,
     });
   });
+
+  it("rejects future-dated archives beyond small capture clock skew while allowing benign skew", () => {
+    const futureDated = archive("executor-20261209T020000Z.tar.zst.age", 4 * HOUR_MS);
+    expect(evaluateBackups([futureDated], NOW_MS)).toEqual({ status: "missing" });
+
+    const staleReal = archive("executor-20261206T020000Z.tar.zst.age", 52 * HOUR_MS);
+    expect(evaluateBackups([futureDated, staleReal], NOW_MS)).toMatchObject({
+      status: "stale",
+      newest: { key: "executor-20261206T020000Z.tar.zst.age" },
+    });
+
+    // Capture timestamp 2 minutes ahead of R2 upload time is within the 5-minute skew allowance.
+    const smallSkew = archive("executor-20261208T020200Z.tar.zst.age", 4 * HOUR_MS);
+    expect(evaluateBackups([smallSkew], NOW_MS)).toMatchObject({
+      status: "fresh",
+      newest: { key: "executor-20261208T020200Z.tar.zst.age" },
+      ageMs: 4 * HOUR_MS,
+    });
+  });
 });
 
 describe("checkBackups", () => {

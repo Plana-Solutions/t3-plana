@@ -362,10 +362,15 @@ export const makeDaytonaWakeHandlers = ({
               if (!stopRequestedIds.has(id) && stoppable) {
                 const handle = yield* client.get(id);
                 if (handle !== undefined) {
-                  yield* handle
+                  const accepted = yield* handle
                     .stopSandbox()
-                    .pipe(Effect.catchTags({ Conflict: () => Effect.void }));
-                  stopRequestedIds.add(id);
+                    .pipe(
+                      Effect.as(true),
+                      Effect.catchTags({ Conflict: () => Effect.succeed(false) }),
+                    );
+                  if (accepted) {
+                    stopRequestedIds.add(id);
+                  }
                 }
               }
             }

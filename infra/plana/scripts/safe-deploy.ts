@@ -1704,15 +1704,18 @@ const deploySingleStack = (input: {
         }
         // A failed lookup says nothing about replacement state. Misclassifying an in-place
         // update as a replacement would exclude it from rollback capture.
+        const trackedAbsentReplacedFqns = new Set<string>();
         if (input.force) {
           const preExistingPending = yield* store.loadPending;
           const preExistingConfirmed = yield* store.load;
+          const preExistingFileRecovery = yield* store.loadFileRecovery;
           const trackedReceipts = [
             preExistingPending &&
             !isPendingAlreadyPromoted(preExistingPending, preExistingConfirmed)
               ? preExistingPending
               : undefined,
             preExistingConfirmed,
+            preExistingFileRecovery,
           ].filter((receipt): receipt is ApplyReceipt => receipt !== undefined);
           for (const node of Object.values(snapshot.native.resources)) {
             if (
@@ -1769,6 +1772,7 @@ const deploySingleStack = (input: {
                   }
                   continue;
                 }
+                trackedAbsentReplacedFqns.add(node.resource.FQN);
               }
             }
             replacedWorkersByFqn.set(node.resource.FQN, extractReplacedWorkerFromNode(node));
@@ -1931,6 +1935,13 @@ const deploySingleStack = (input: {
               precreatePolicyVersion: 2,
             });
             continue;
+          }
+          if (trackedAbsentReplacedFqns.has(replaced.fqn)) {
+            printError(
+              `Inconsistent Cloudflare deployment history for tracked Worker '${replaced.logicalId}' (${targetScriptName}): absent during pre-apply classification but live during anchor lookup. Re-run to preserve rollback coverage.`,
+            );
+            process.exitCode = 1;
+            return false;
           }
           const latestId = lookup.deployments[0]?.id;
           if (!lookup.deployment.primaryVersionId || !latestId) {

@@ -433,6 +433,9 @@ const implementation = Workflows.layer(
                 version: generation,
                 storage: row.storage,
                 ...(current.reportingId && { reportingId: current.reportingId }),
+                ...(challenge.origin !== executorNextOrigin
+                  ? { nextOrigin: challenge.origin }
+                  : {}),
                 executor: current.executor,
                 verifiedAt,
               },

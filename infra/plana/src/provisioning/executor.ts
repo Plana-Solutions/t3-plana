@@ -12,7 +12,7 @@ import { readFileCredential } from "./storage.ts";
 import { ensureCopy } from "./copy.ts";
 import {
   Executor,
-  executorNextOrigin,
+  isAllowedNextOrigin,
   projectId,
   type Block,
   type ProvisioningConfig,
@@ -108,10 +108,7 @@ export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function*
   stage: Stage,
   origin: string,
 ) {
-  if (
-    origin !== executorNextOrigin &&
-    !(stage === "dev" && /^http:\/\/127\.0\.0\.1:\d+$/.test(origin))
-  ) {
+  if (!isAllowedNextOrigin(stage, origin)) {
     return yield* Effect.fail("Invalid Executor Next origin");
   }
   return origin;

@@ -494,7 +494,7 @@ export const layer = PolicyApi.make(
           : executorOverlayForOrg({
               orgId: input.orgId,
               orgScoped: input.orgScoped,
-              url: runtime ? DEFAULT_EXECUTOR_MCP_URL : executorMcpUrl,
+              url: runtime ? (runtime.nextOrigin ?? executorNextOrigin) + "/mcp" : executorMcpUrl,
               connections: runtime
                 ? { [input.orgId]: runtime.executor.connection }
                 : executorConnections,

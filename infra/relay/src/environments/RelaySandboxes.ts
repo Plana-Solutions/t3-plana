@@ -222,6 +222,9 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
         }
         return result;
       }),
+      canJoin: Effect.fn("SandboxWake.canJoin")((userId, orgId) =>
+        callObj(userId, (o) => o.canJoin(orgId), "Sandbox membership check failed", null),
+      ),
       changeMembership: Effect.fn("SandboxWake.changeMembership")((change) =>
         callObj(
           change.userId,

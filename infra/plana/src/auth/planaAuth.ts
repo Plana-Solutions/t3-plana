@@ -67,12 +67,7 @@ export const make = (settings: PlanaAuthSettings) => {
   const inviteDeps: InviteDeps = {
     sendEmail: settings.sendEmail,
     setPasswordLink: (token) => setPasswordLink(baseURL, token),
-    onMemberAdded: ({ userId, organizationId }) =>
-      Effect.runPromise(
-        settings
-          .sendAccountEvent({ type: "user.created", data: { id: userId, orgId: organizationId } })
-          .pipe(Effect.ignore),
-      ),
+    sendAccountEvent: settings.sendAccountEvent,
   };
   const workspaceJwt = jwt({
     jwks: { keyPairConfig: { alg: "EdDSA", crv: "Ed25519" } },

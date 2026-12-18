@@ -56,10 +56,24 @@ const settings: PlanaAuth.PlanaAuthSettings = {
     }),
   },
   sendEmail: (email) => Effect.sync(() => void sentEmails.push(email)),
-  sendAccountEvent: (event) =>
-    relayDown
+  sendAccountEvent: (event) => {
+    if (
+      event.type === "member.check" &&
+      accountEvents.some(
+        (past) =>
+          past.type === "member.removed" &&
+          past.data.id === event.data.id &&
+          past.data.orgId !== event.data.orgId,
+      )
+    ) {
+      return Effect.fail(
+        new AccountEventNotDelivered({ type: event.type, status: 409, cause: "company mismatch" }),
+      );
+    }
+    return relayDown
       ? Effect.fail(new AccountEventNotDelivered({ type: event.type, cause: "relay down" }))
-      : Effect.sync(() => void accountEvents.push(event)),
+      : Effect.sync(() => void accountEvents.push(event));
+  },
   setupToken: Redacted.make(SETUP_TOKEN),
   secret: Redacted.make("plana-auth-test-secret-with-enough-entropy"),
 };
@@ -588,6 +602,22 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         headers: { cookie: temp.cookie, "cf-connecting-ip": clientIp, "x-forwarded-for": clientIp },
       });
       assert.equal(afterRemoval.status, 401);
+      yield* provision("otherumbrella", "owner@otherumbrella.test");
+      const other = yield* acceptInvitation("owner@otherumbrella.test");
+      const invite = { email: "temp@umbrella.test", role: "member" } as const;
+      const before = sentEmails.length;
+      assert.equal((yield* inviteMemberAs(other.cookie, invite)).status, 409);
+      relayDown = true;
+      const unavailable = yield* inviteMemberAs(owner.cookie, invite).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            relayDown = false;
+          }),
+        ),
+      );
+      assert.equal(unavailable.status, 503);
+      assert.equal(sentEmails.length, before);
+      assert.equal((yield* inviteMemberAs(owner.cookie, invite)).status, 200);
     }),
   );
 
@@ -727,6 +757,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
           context,
           {
             sendEmail: settings.sendEmail,
+            sendAccountEvent: settings.sendAccountEvent,
             setPasswordLink: (token) => PlanaAuth.setPasswordLink(AUTH_URL, token),
           },
           {
@@ -818,6 +849,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
             racingContext,
             {
               sendEmail: settings.sendEmail,
+              sendAccountEvent: settings.sendAccountEvent,
               setPasswordLink: (token) => PlanaAuth.setPasswordLink(AUTH_URL, token),
             },
             {

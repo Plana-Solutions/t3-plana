@@ -57,6 +57,8 @@ export const makeSandboxAccess = <R>(storage: {
 }) => {
   const exclusive = Semaphore.makeUnsafe(1).withPermits(1);
   return {
+    canJoin: (orgId: string) =>
+      exclusive(storage.read.pipe(Effect.map((previous) => !previous || previous.orgId === orgId))),
     whenActive: <A>(
       call: Effect.Effect<A, EnvironmentWakeClient.SandboxEnsureError>,
       orgId?: string,
@@ -126,6 +128,7 @@ export class SandboxWake extends Context.Service<
       readonly orgId: string;
       readonly linkGrant: string;
     }) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError>;
+    readonly canJoin: (userId: string, orgId: string) => Effect.Effect<boolean | null>;
     readonly changeMembership: (change: MembershipChange) => Effect.Effect<boolean>;
     readonly setSelectedOrgId?: (userId: string, orgId: string) => Effect.Effect<void>;
     readonly clear: (userId: string) => Effect.Effect<void>;
@@ -169,6 +172,7 @@ export const layerNoop = Layer.succeed(
     ensureUnlinked: Effect.fn("SandboxWake.ensureUnlinked")(() =>
       Effect.succeed<SandboxEnsureResult>({ status: "unavailable" }),
     ),
+    canJoin: Effect.fn("SandboxWake.canJoin")(() => Effect.succeed(null)),
     changeMembership: Effect.fn("SandboxWake.changeMembership")(({ removed }) =>
       Effect.succeed(!removed),
     ),

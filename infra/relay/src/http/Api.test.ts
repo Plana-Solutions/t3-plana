@@ -250,6 +250,7 @@ describe("sandbox ensure", () => {
             ensureUnlinked:
               input.sandboxWake?.ensureUnlinked ??
               (() => Effect.succeed({ status: "unavailable" as const })),
+            canJoin: () => Effect.succeed(true),
             changeMembership: () => Effect.succeed(true),
             clear: input.sandboxWake?.clear ?? (() => Effect.void),
           }),

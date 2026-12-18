@@ -102,6 +102,10 @@ describe("Plana account webhook", () => {
       expect(revoked).toEqual([]);
       stopped = true;
       expect(yield* respond(webhookRequest(removal))).toBe(200);
+      const check = (orgId: string) =>
+        respond(webhookRequest({ type: "member.check", data: { id: "user_2", orgId } }));
+      expect(yield* check("org_2")).toBe(409);
+      expect(yield* check("org_1")).toBe(200);
       expect(revoked).toEqual(["user_2"]);
       expect(requested).toEqual([]);
       expect(yield* respond(webhookRequest(userDeleted))).toBe(200);
@@ -128,6 +132,7 @@ describe("Plana account webhook", () => {
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
           Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
           Layer.mock(SandboxWake.SandboxWake, {
+            canJoin: (_, orgId) => Effect.succeed(orgId === "org_1"),
             changeMembership: ({ removed }) => Effect.succeed(!removed || stopped),
           }),
           SecureRandom.layerWebCrypto,

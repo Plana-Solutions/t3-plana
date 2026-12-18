@@ -283,8 +283,15 @@ export function enterPlanaPage(
 
 const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
-export const planaCatalog = Atom.make((get) => {
-  const environmentId = get(globalEnvironmentIdAtom);
+export const planaCatalogFor = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) => readPlanaCatalog(get, environmentId)),
+);
+
+export const planaCatalog = Atom.make((get) =>
+  get(planaCatalogFor(get(globalEnvironmentIdAtom))),
+).pipe(Atom.withLabel("plana:catalog"));
+
+function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | null) {
   if (environmentId === null) {
     if (!STARTING_LOOK) return null;
     const [only, other] = enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom));
@@ -351,7 +358,7 @@ export const planaCatalog = Atom.make((get) => {
         )
       : visible;
   return { environmentId, pages, hidden, shown, app, livePages };
-}).pipe(Atom.withLabel("plana:catalog"));
+}
 
 export const planaChatEnvironment = Atom.map(
   planaCatalog,

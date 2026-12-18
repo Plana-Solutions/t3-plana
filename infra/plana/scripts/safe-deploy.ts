@@ -8,7 +8,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as CloudflareWorkers from "@distilled.cloud/cloudflare/workers";
 import * as Alchemist from "alchemy/Alchemist";
-import { State } from "alchemy/State";
+import { ReadOnlyStateAccess, State } from "alchemy/State";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -136,7 +137,7 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
     } else if (token.startsWith("--interval=")) {
       intervalSeconds = parsePositiveInt(token.slice("--interval=".length), "--interval");
     } else if (token === "--url") {
-      urlOverride = argv[++index];
+      urlOverride = argv[++index] ?? "";
     } else if (token.startsWith("--url=")) {
       urlOverride = token.slice("--url=".length);
     } else if (token === "--allow") {
@@ -415,21 +416,30 @@ const packSandboxTarballIfNeeded = (force: boolean) => {
   });
 };
 
-const runSmokeCheckOnce = Effect.fn("SafeDeploy.smokeCheckOnce")(function* (check: SmokeCheckSpec) {
+const probe = Effect.fn("SafeDeploy.probe")(function* (check: SmokeCheckSpec) {
   const client = yield* HttpClient.HttpClient;
   return yield* client.get(check.url).pipe(
     Effect.flatMap((response) =>
       response.text.pipe(
-        Effect.map((body) => {
-          if (response.status < 200 || response.status >= 300) return `HTTP ${response.status}`;
-          if (!verifySmokeBody(check.expect, body)) {
-            return `unexpected response body (${body.slice(0, 120)})`;
-          }
-          return null;
+        Effect.map((body): WatchObservation => {
+          const status = response.status;
+          const route = check.label;
+          if (status < 200 || status >= 300)
+            return { route, kind: "http-error", status, detail: `HTTP ${status}` };
+          if (!verifySmokeBody(check.expect, body))
+            return { route, kind: "http-error", status, detail: "unexpected response body" };
+          return { route, kind: "ok", status };
         }),
       ),
     ),
-    Effect.catch((error) => Effect.succeed(error instanceof Error ? error.message : String(error))),
+    Effect.timeout("5 seconds"),
+    Effect.catch((error) =>
+      Effect.succeed({
+        route: check.label,
+        kind: "transport-blip" as const,
+        detail: error.message,
+      }),
+    ),
   );
 });
 
@@ -440,7 +450,8 @@ const runSmokeChecks = Effect.fn("SafeDeploy.smokeChecks")(function* (
   for (const check of checks) {
     let lastError: string | null = "not attempted";
     for (let attempt = 1; attempt <= 5; attempt++) {
-      lastError = yield* runSmokeCheckOnce(check);
+      const result = yield* probe(check);
+      lastError = result.kind === "ok" ? null : result.detail;
       if (lastError === null) break;
       if (attempt < 5) {
         yield* Effect.sleep("2 seconds");
@@ -460,54 +471,13 @@ const runSmokeChecks = Effect.fn("SafeDeploy.smokeChecks")(function* (
 });
 
 const runWatchProbe = Effect.fn("SafeDeploy.watchProbe")(function* (check: SmokeCheckSpec) {
-  const client = yield* HttpClient.HttpClient;
-  const backoffs = ["250 millis", "500 millis"] as const;
-  let lastTransportError = "unknown transport error";
-  for (let attempt = 0; attempt <= backoffs.length; attempt++) {
-    const result = yield* client.get(check.url).pipe(
-      Effect.flatMap((response) =>
-        response.text.pipe(
-          Effect.map((body): WatchObservation => {
-            if (response.status < 200 || response.status >= 300) {
-              return {
-                route: check.label,
-                kind: "http-error",
-                status: response.status,
-                detail: `HTTP ${response.status}`,
-              };
-            }
-            if (!verifySmokeBody(check.expect, body)) {
-              return {
-                route: check.label,
-                kind: "http-error",
-                status: response.status,
-                detail: `unexpected body (${body.slice(0, 120)})`,
-              };
-            }
-            return { route: check.label, kind: "ok", status: response.status };
-          }),
-        ),
-      ),
-      Effect.catch((error) =>
-        Effect.succeed({
-          route: check.label,
-          kind: "transport-blip" as const,
-          detail: error instanceof Error ? error.message : String(error),
-        }),
-      ),
-    );
-    // Real HTTP responses are never retried; only transport errors retry with bounded backoff.
-    if (result.kind !== "transport-blip") return result;
-    lastTransportError = result.detail;
-    if (attempt < backoffs.length) {
-      yield* Effect.sleep(backoffs[attempt]!);
-    }
+  let result = yield* probe(check);
+  for (const delay of ["250 millis", "500 millis"] as const) {
+    if (result.kind !== "transport-blip") break;
+    yield* Effect.sleep(delay);
+    result = yield* probe(check);
   }
-  return {
-    route: check.label,
-    kind: "transport-blip",
-    detail: lastTransportError,
-  } satisfies WatchObservation;
+  return result;
 });
 
 const runPostDeployWatch = Effect.fn("SafeDeploy.watch")(function* (input: {
@@ -516,19 +486,36 @@ const runPostDeployWatch = Effect.fn("SafeDeploy.watch")(function* (input: {
   readonly intervalSeconds: number;
 }) {
   if (input.checks.length === 0) {
-    printLine("No public watch routes defined for this stack; skipping watch.");
-    return true;
+    printError("No public watch routes available. Check the stage and deployed service URL.");
+    process.exitCode = 1;
+    return false;
   }
   const totalCycles = Math.max(1, Math.ceil(input.durationSeconds / input.intervalSeconds));
   printLine(
     `Watching ${input.checks.length} route(s) for ${input.durationSeconds}s (${totalCycles} cycle(s), every ${input.intervalSeconds}s)...`,
   );
   const cycles: Array<ReadonlyArray<WatchObservation>> = [];
+  const started = yield* Clock.currentTimeMillis;
   for (let index = 0; index < totalCycles; index++) {
-    const observations: Array<WatchObservation> = [];
-    for (const check of input.checks) {
-      observations.push(yield* runWatchProbe(check));
-    }
+    const deadline =
+      started + Math.min(input.durationSeconds, (index + 1) * input.intervalSeconds) * 1000;
+    const remaining = Math.max(0, deadline - (yield* Clock.currentTimeMillis));
+    const observations = yield* Effect.forEach(
+      input.checks,
+      (check) =>
+        runWatchProbe(check).pipe(
+          Effect.timeoutOrElse({
+            duration: remaining,
+            orElse: () =>
+              Effect.succeed({
+                route: check.label,
+                kind: "transport-blip" as const,
+                detail: "watch interval expired",
+              }),
+          }),
+        ),
+      { concurrency: 2 },
+    );
     cycles.push(observations);
     const interim = evaluateWatchCycles(cycles);
     if (!interim.ok && interim.reason !== "transport-blip-ratio") {
@@ -537,7 +524,8 @@ const runPostDeployWatch = Effect.fn("SafeDeploy.watch")(function* (input: {
       return false;
     }
     if (index + 1 < totalCycles) {
-      yield* Effect.sleep(`${input.intervalSeconds} seconds`);
+      const delay = deadline - (yield* Clock.currentTimeMillis);
+      if (delay > 0) yield* Effect.sleep(delay);
     }
   }
   const finalVerdict = evaluateWatchCycles(cycles);
@@ -858,12 +846,30 @@ const run = Effect.gen(function* () {
   }
 
   if (args.mode === "watch") {
-    const checks = buildSmokeChecks({
-      target: args.target!.name,
-      stage: args.stage,
+    const target = args.target!;
+    const stage = args.stage;
+    const urlOverride = args.urlOverride;
+    const defaults = buildSmokeChecks({
+      target: target.name,
+      stage,
       outputs: undefined,
-      urlOverride: args.urlOverride,
+      urlOverride,
     });
+    const checks =
+      defaults.length || (target.name !== "policy" && target.name !== "relay")
+        ? defaults
+        : yield* withWorkingDir(
+            NodePath.join(REPO_ROOT, target.packageDir),
+            Effect.gen(function* () {
+              const state = yield* Alchemist.State.store({
+                type: "configured",
+                stage,
+                entrypoint: NodePath.join(REPO_ROOT, target.entrypoint),
+              });
+              const outputs = yield* state.getOutput({ stack: target.stackName, stage });
+              return buildSmokeChecks({ target: target.name, stage, outputs });
+            }).pipe(Effect.provide([Alchemist.layer(), ReadOnlyStateAccess]), Effect.scoped),
+          );
     yield* runPostDeployWatch({
       checks,
       durationSeconds: args.watchSeconds,

@@ -180,14 +180,12 @@ export interface SmokeCheckSpec {
   readonly expect: "health-ok" | "jwks-keys" | "json-object";
 }
 
-const stripTrailingSlash = (url: string) => url.replace(/\/+$/, "");
-
-const outputUrl = (outputs: unknown): string | undefined => {
-  if (outputs === null || typeof outputs !== "object" || !("url" in outputs)) return undefined;
-  const url = (outputs as { readonly url?: unknown }).url;
-  return typeof url === "string" && url.startsWith("https://")
-    ? stripTrailingSlash(url)
-    : undefined;
+const serviceUrl = (value: unknown) => {
+  if (typeof value !== "string") return undefined;
+  const url = URL.parse(value);
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+    return undefined;
+  return url.href.replace(/\/+$/, "");
 };
 
 export const buildSmokeChecks = (input: {
@@ -197,24 +195,26 @@ export const buildSmokeChecks = (input: {
   readonly urlOverride?: string | undefined;
 }): ReadonlyArray<SmokeCheckSpec> => {
   const { target, stage, outputs, urlOverride } = input;
-  const resolvedUrl =
-    urlOverride && urlOverride.startsWith("https://")
-      ? stripTrailingSlash(urlOverride)
-      : outputUrl(outputs);
+  const override = serviceUrl(urlOverride);
+  if (urlOverride !== undefined && !override)
+    throw new Error("--url requires an HTTPS service URL");
+  const resolvedUrl = serviceUrl(
+    outputs && typeof outputs === "object" && "url" in outputs ? outputs.url : undefined,
+  );
+  const production = stage === "prod" && override === undefined;
 
   if (target === "policy") {
-    const policyUrl =
-      stage === "prod"
-        ? "https://policy.planasolutions.ai"
-        : (resolvedUrl ??
-          (stage === "dev"
-            ? "https://plana-policy-api-dev.plana-marketing-site.workers.dev"
-            : undefined));
+    const policyUrl = production
+      ? "https://policy.planasolutions.ai"
+      : (override ??
+        resolvedUrl ??
+        (stage === "dev"
+          ? "https://plana-policy-api-dev.plana-marketing-site.workers.dev"
+          : undefined));
     if (!policyUrl) return [];
-    const jwksUrl =
-      stage === "prod"
-        ? "https://dashboard.planasolutions.ai/api/plana-auth/jwks"
-        : `${policyUrl}/api/plana-auth/jwks`;
+    const jwksUrl = production
+      ? "https://dashboard.planasolutions.ai/api/plana-auth/jwks"
+      : `${policyUrl}/api/plana-auth/jwks`;
     return [
       { label: "Plana Policy /health", url: `${policyUrl}/health`, expect: "health-ok" },
       { label: "Plana Policy JWKS", url: jwksUrl, expect: "jwks-keys" },
@@ -222,12 +222,9 @@ export const buildSmokeChecks = (input: {
   }
 
   if (target === "relay") {
-    const relayUrl =
-      stage === "prod"
-        ? "https://relay.planasolutions.ai"
-        : stage === "dev"
-          ? "https://relay-dev.planasolutions.ai"
-          : resolvedUrl;
+    const relayUrl = production
+      ? "https://relay.planasolutions.ai"
+      : (override ?? (stage === "dev" ? "https://relay-dev.planasolutions.ai" : resolvedUrl));
     if (!relayUrl) return [];
     return [{ label: "T3 Code Relay /health", url: `${relayUrl}/health`, expect: "health-ok" }];
   }
@@ -237,10 +234,9 @@ export const buildSmokeChecks = (input: {
       .toLowerCase()
       .replaceAll(/[^a-z0-9]+/g, "-")
       .replaceAll(/^-|-$/g, "");
-    const executorUrl =
-      stage === "prod"
-        ? "https://executor-next.planasolutions.ai"
-        : (resolvedUrl ?? `https://executor-${slug}-dev.planasolutions.ai`);
+    const executorUrl = production
+      ? "https://executor-next.planasolutions.ai"
+      : (override ?? resolvedUrl ?? `https://executor-${slug}-dev.planasolutions.ai`);
     return [
       {
         label: "Plana Executor OAuth metadata",

@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - Sandbox files daemon runs under Node 22+ in the Daytona sandbox.
+import * as NodeSqlite from "node:sqlite";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { type ProjectSlug, SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import { SANDBOX_FILES_ROOT, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
@@ -59,9 +61,83 @@ const decodeVfsMeta = Schema.decodeUnknownExit(
   ),
 );
 
+const encodeRecoveryMarker = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      mount: Schema.String,
+      recovery: Schema.String,
+      dirtyFiles: Schema.Array(Schema.String),
+      recordedAtMs: Schema.Number,
+    }),
+  ),
+);
+
 export type WritableCacheState =
-  | { readonly clean: true }
-  | { readonly clean: false; readonly dirtyFiles: ReadonlyArray<string> };
+  | { readonly status: "clean"; readonly clean: true }
+  | { readonly status: "dirty"; readonly clean: false; readonly dirtyFiles: ReadonlyArray<string> }
+  | {
+      readonly status: "corrupt";
+      readonly clean: false;
+      readonly dirtyFiles: ReadonlyArray<string>;
+    };
+
+export const writableMountLockPath = (paths: Path.Path, mountPath: string): string =>
+  paths.join(paths.dirname(mountPath), `.lock-${paths.basename(mountPath)}.sqlite`);
+
+export const writableCacheDirFor = (paths: Path.Path, mountPath: string): string =>
+  paths.join(paths.dirname(mountPath), `.cache-${paths.basename(mountPath)}`);
+
+export const writableRecoveryMarkerFor = (paths: Path.Path, mountPath: string): string =>
+  paths.join(paths.dirname(mountPath), `.recovery-required-${paths.basename(mountPath)}.json`);
+
+const openExclusiveLockDb = (lockPath: string): NodeSqlite.DatabaseSync => {
+  const db = new NodeSqlite.DatabaseSync(lockPath);
+  try {
+    db.exec("PRAGMA busy_timeout = 0");
+    db.exec("BEGIN EXCLUSIVE");
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+};
+
+const closeExclusiveLockDb = (db: NodeSqlite.DatabaseSync): void => {
+  try {
+    db.exec("ROLLBACK");
+  } catch {
+    // Closing the connection releases the OS lock regardless.
+  } finally {
+    db.close();
+  }
+};
+
+// OS-backed POSIX advisory lock via SQLite EXCLUSIVE transaction: serializes concurrent helpers
+// targeting the same output path across processes and releases automatically if the holder crashes.
+export const acquireWritableMountLock = Effect.fn("SandboxFiles.acquireWritableMountLock")(
+  function* (mountPath: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const paths = yield* Path.Path;
+    const directory = paths.dirname(mountPath);
+    yield* fs.makeDirectory(directory, { recursive: true });
+    const lockPath = writableMountLockPath(paths, mountPath);
+    yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => openExclusiveLockDb(lockPath),
+        catch: (cause) =>
+          new SandboxFilesMountLockError({
+            path: mountPath,
+            detail:
+              cause instanceof Error
+                ? `mount lock busy or unavailable (${lockPath}): ${cause.message}`
+                : `mount lock busy or unavailable (${lockPath})`,
+          }),
+      }),
+      (db) => Effect.sync(() => closeExclusiveLockDb(db)),
+    );
+    return lockPath;
+  },
+);
 
 const collectRelativeFiles = Effect.fn("SandboxFiles.collectRelativeFiles")(function* (
   root: string,
@@ -103,7 +179,7 @@ const collectRelativeFiles = Effect.fn("SandboxFiles.collectRelativeFiles")(func
 
 // rclone's VFS full cache writes data under `<cacheDir>/vfs/...` and JSON metadata with
 // `Dirty: true` under `<cacheDir>/vfsMeta/...` until upload completes (`Dirty: false`).
-// Fail closed on missing, unreadable, or dirty metadata so unuploaded writes are never deleted.
+// Distinguish recoverable valid `Dirty: true` entries from corrupt/orphan cache files.
 export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCacheDir")(function* (
   cacheDir: string,
 ): Effect.fn.Return<WritableCacheState, never, FileSystem.FileSystem | Path.Path> {
@@ -114,35 +190,51 @@ export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCa
     const dataRoot = paths.join(cacheDir, "vfs");
     const metaFiles = yield* collectRelativeFiles(metaRoot);
     const dataFiles = yield* collectRelativeFiles(dataRoot);
-    const dirty = new Set<string>();
-    const cleanMeta = new Set<string>();
+    const validDirty = new Set<string>();
+    const validMeta = new Set<string>();
+    const corrupt = new Set<string>();
     for (const rel of metaFiles) {
       const raw = yield* fs
         .readFileString(paths.join(metaRoot, rel))
         .pipe(Effect.catch(() => Effect.undefined));
       if (raw === undefined) {
-        dirty.add(rel);
+        corrupt.add(rel);
         continue;
       }
       const parsed = decodeVfsMeta(raw);
-      if (Exit.isFailure(parsed) || parsed.value.Dirty !== false) {
-        dirty.add(rel);
+      if (Exit.isFailure(parsed)) {
+        corrupt.add(rel);
       } else {
-        cleanMeta.add(rel);
+        validMeta.add(rel);
+        if (parsed.value.Dirty) {
+          validDirty.add(rel);
+        }
       }
     }
     for (const rel of dataFiles) {
-      if (!cleanMeta.has(rel)) {
-        dirty.add(rel);
+      if (!validMeta.has(rel)) {
+        corrupt.add(rel);
       }
     }
-    if (dirty.size > 0) {
-      return { clean: false, dirtyFiles: [...dirty].toSorted() } satisfies WritableCacheState;
+    if (corrupt.size > 0) {
+      return {
+        status: "corrupt",
+        clean: false,
+        dirtyFiles: [...new Set([...corrupt, ...validDirty])].toSorted(),
+      } satisfies WritableCacheState;
     }
-    return { clean: true } satisfies WritableCacheState;
+    if (validDirty.size > 0) {
+      return {
+        status: "dirty",
+        clean: false,
+        dirtyFiles: [...validDirty].toSorted(),
+      } satisfies WritableCacheState;
+    }
+    return { status: "clean", clean: true } satisfies WritableCacheState;
   }).pipe(
     Effect.catchCause(() =>
       Effect.succeed({
+        status: "corrupt",
         clean: false,
         dirtyFiles: ["<unreadable-cache>"],
       } satisfies WritableCacheState),
@@ -189,6 +281,7 @@ export const waitForWritableCacheClean = Effect.fn("SandboxFiles.waitForWritable
           yield* Effect.logWarning("Timed out waiting for sandbox output writeback to finish", {
             mount: mountPath,
             cacheDir,
+            status: state.status,
             dirtyFiles: state.dirtyFiles,
           });
         }
@@ -199,36 +292,163 @@ export const waitForWritableCacheClean = Effect.fn("SandboxFiles.waitForWritable
   },
 );
 
-export const finalizeWritableCacheDir = Effect.fn("SandboxFiles.finalizeWritableCacheDir")(
-  function* (cacheDir: string, mountPath: string, recoveryParentDir: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const paths = yield* Path.Path;
-    const state = yield* inspectWritableCacheDir(cacheDir);
-    if (state.clean) {
-      yield* fs.remove(cacheDir, { recursive: true }).pipe(Effect.ignore);
-      return { preserved: false as const };
-    }
-    const now = yield* Clock.currentTimeMillis;
-    const recovery = paths.join(
-      recoveryParentDir,
-      `.dirty-cache-recovery-${now}-${paths.basename(cacheDir)}`,
-    );
-    const preservedPath = yield* fs.rename(cacheDir, recovery).pipe(
-      Effect.as(recovery),
-      Effect.orElseSucceed(() => cacheDir),
-    );
-    yield* Effect.logError("Preserved unflushed sandbox output cache for recovery", {
-      mount: mountPath,
-      recovery: preservedPath,
-      dirtyFiles: state.dirtyFiles,
+const quarantineCorruptCacheDir = Effect.fn("SandboxFiles.quarantineCorruptCacheDir")(function* (
+  cacheDir: string,
+  mountPath: string,
+  recoveryParentDir: string,
+  dirtyFiles: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const now = yield* Clock.currentTimeMillis;
+  const recovery = paths.join(
+    recoveryParentDir,
+    `.dirty-cache-recovery-${now}-${paths.basename(cacheDir)}`,
+  );
+  const preservedPath = yield* fs.rename(cacheDir, recovery).pipe(
+    Effect.as(recovery),
+    Effect.orElseSucceed(() => cacheDir),
+  );
+  const marker = writableRecoveryMarkerFor(paths, mountPath);
+  const markerPayload = yield* encodeRecoveryMarker({
+    mount: mountPath,
+    recovery: preservedPath,
+    dirtyFiles,
+    recordedAtMs: now,
+  }).pipe(Effect.orElseSucceed(() => ""));
+  yield* fs.writeFileString(marker, markerPayload).pipe(Effect.ignore);
+  yield* Effect.logError("Quarantined unreadable or unconfirmed sandbox output cache", {
+    mount: mountPath,
+    recovery: preservedPath,
+    marker,
+    dirtyFiles,
+  });
+  return { preservedPath, marker };
+});
+
+export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCacheDir")(function* (
+  cacheDir: string,
+  mountPath: string,
+  recoveryParentDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const marker = writableRecoveryMarkerFor(paths, mountPath);
+  if (yield* fs.exists(marker)) {
+    return yield* new SandboxFilesRecoveryError({
+      path: mountPath,
+      detail: `Unreconciled recovery marker exists at ${marker}; reconcile preserved files before remounting`,
+      fatal: true,
     });
-    return { preserved: true as const, recovery: preservedPath, dirtyFiles: state.dirtyFiles };
+  }
+  const state = yield* inspectWritableCacheDir(cacheDir);
+  if (state.status === "corrupt") {
+    const { preservedPath } = yield* quarantineCorruptCacheDir(
+      cacheDir,
+      mountPath,
+      recoveryParentDir,
+      state.dirtyFiles,
+    );
+    return yield* new SandboxFilesRecoveryError({
+      path: mountPath,
+      detail: `Quarantined unconfirmed cache at ${preservedPath}; reconcile before remounting`,
+      fatal: true,
+    });
+  }
+  yield* fs.makeDirectory(cacheDir, { recursive: true });
+  return { hadPendingDirty: state.status === "dirty" } as const;
+});
+
+export type FinalizeWritableCacheResult =
+  | { readonly status: "clean"; readonly preserved: false }
+  | {
+      readonly status: "dirty";
+      readonly preserved: true;
+      readonly recovery: string;
+      readonly dirtyFiles: ReadonlyArray<string>;
+    }
+  | {
+      readonly status: "corrupt";
+      readonly preserved: true;
+      readonly recovery: string;
+      readonly marker: string;
+      readonly dirtyFiles: ReadonlyArray<string>;
+    };
+
+export const finalizeWritableCacheDir = Effect.fn("SandboxFiles.finalizeWritableCacheDir")(
+  function* (
+    cacheDir: string,
+    mountPath: string,
+    recoveryParentDir: string,
+  ): Effect.fn.Return<FinalizeWritableCacheResult, never, FileSystem.FileSystem | Path.Path> {
+    const fs = yield* FileSystem.FileSystem;
+    const state = yield* inspectWritableCacheDir(cacheDir);
+    if (state.status === "clean") {
+      yield* fs.remove(cacheDir, { recursive: true }).pipe(Effect.ignore);
+      return { status: "clean", preserved: false };
+    }
+    if (state.status === "dirty") {
+      // Keep the deterministic cache directory in place so the next rclone instance (on renewal
+      // or restart) resumes uploading valid Dirty: true items directly and never serves stale reads.
+      yield* Effect.logWarning(
+        "Preserved dirty rclone VFS cache in place for automatic writeback resumption",
+        { mount: mountPath, cacheDir, dirtyFiles: state.dirtyFiles },
+      );
+      return {
+        status: "dirty",
+        preserved: true,
+        recovery: cacheDir,
+        dirtyFiles: state.dirtyFiles,
+      };
+    }
+    const { preservedPath, marker } = yield* quarantineCorruptCacheDir(
+      cacheDir,
+      mountPath,
+      recoveryParentDir,
+      state.dirtyFiles,
+    );
+    return {
+      status: "corrupt",
+      preserved: true,
+      recovery: preservedPath,
+      marker,
+      dirtyFiles: state.dirtyFiles,
+    };
   },
 );
+
+export const parseFuseMountedFromProcMounts = (contents: string, mountPath: string): boolean => {
+  const normalized = mountPath.length > 1 ? mountPath.replace(/\/+$/, "") : mountPath;
+  for (const line of contents.split("\n")) {
+    if (line.length === 0) continue;
+    const parts = line.split(" ");
+    if (parts.length < 3) continue;
+    const candidate = parts[1]!
+      .replaceAll("\\040", " ")
+      .replaceAll("\\011", "\t")
+      .replaceAll("\\012", "\n")
+      .replaceAll("\\134", "\\");
+    const normalizedCandidate = candidate.length > 1 ? candidate.replace(/\/+$/, "") : candidate;
+    if (normalizedCandidate === normalized && parts[2]!.startsWith("fuse")) {
+      return true;
+    }
+  }
+  return false;
+};
 
 export class SandboxFilesCredentialsError extends Schema.TaggedError<SandboxFilesCredentialsError>()(
   "SandboxFilesCredentialsError",
   { detail: Schema.String, denied: Schema.Boolean },
+) {}
+
+export class SandboxFilesMountLockError extends Schema.TaggedError<SandboxFilesMountLockError>()(
+  "SandboxFilesMountLockError",
+  { path: Schema.String, detail: Schema.String },
+) {}
+
+export class SandboxFilesRecoveryError extends Schema.TaggedError<SandboxFilesRecoveryError>()(
+  "SandboxFilesRecoveryError",
+  { path: Schema.String, detail: Schema.String, fatal: Schema.Boolean },
 ) {}
 
 export interface SandboxFilesConfig {
@@ -295,9 +515,13 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
   );
 });
 
+export type MountReleaseStatus = "clean" | "dirty" | "corrupt";
+
 export interface SandboxFilesMountHandle {
   readonly path: string;
-  readonly wasReleasedClean?: () => Effect.Effect<boolean>;
+  readonly releaseStatus?: () => Effect.Effect<MountReleaseStatus>;
+  readonly isHealthy?: () => Effect.Effect<boolean>;
+  readonly awaitUnhealthy?: Effect.Effect<void>;
 }
 
 export interface SandboxFilesDeps {
@@ -305,12 +529,16 @@ export interface SandboxFilesDeps {
     options: Cloudflare.R2.MountAnyBucketOptions,
   ) => Effect.Effect<
     string | SandboxFilesMountHandle,
-    Cloudflare.R2.MountError | PlatformError,
+    Cloudflare.R2.MountError | SandboxFilesRecoveryError | PlatformError,
     Scope.Scope
   >;
   readonly fetchCredentials: (
     mount: SandboxFilesMount,
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>;
+  readonly onUnflushedExit?: (
+    mount: SandboxFilesMount,
+    status: Exclude<MountReleaseStatus, "clean">,
+  ) => Effect.Effect<void>;
 }
 
 export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount")(function* (
@@ -322,21 +550,52 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
         readonly scope: Scope.Closeable;
         readonly renewAt: number;
         readonly expiresAt: number;
-        readonly wasReleasedClean?: () => Effect.Effect<boolean>;
+        readonly releaseStatus?: () => Effect.Effect<MountReleaseStatus>;
+        readonly isHealthy?: () => Effect.Effect<boolean>;
+        readonly awaitUnhealthy?: Effect.Effect<void>;
       }
     | undefined;
   const release = Effect.suspend(() => {
     const current = held;
     held = undefined;
-    if (!current) return Effect.succeed(true);
+    if (!current) return Effect.succeed<MountReleaseStatus>("clean");
     return Scope.close(current.scope, Exit.void).pipe(
-      Effect.andThen(current.wasReleasedClean ? current.wasReleasedClean() : Effect.succeed(true)),
+      Effect.andThen(
+        current.releaseStatus
+          ? current.releaseStatus()
+          : Effect.succeed<MountReleaseStatus>("clean"),
+      ),
     );
   }).pipe(Effect.uninterruptible);
-  yield* Effect.addFinalizer(() => release.pipe(Effect.asVoid));
+  yield* Effect.addFinalizer(() =>
+    release.pipe(
+      Effect.flatMap((status) =>
+        status !== "clean" && deps.onUnflushedExit
+          ? deps.onUnflushedExit(mount, status)
+          : Effect.void,
+      ),
+    ),
+  );
 
   for (;;) {
     const now = yield* Clock.currentTimeMillis;
+    const unhealthy = held?.isHealthy ? !(yield* held.isHealthy()) : false;
+    if (unhealthy) {
+      yield* Effect.logWarning(
+        "Sandbox mount became unmounted unexpectedly; releasing to remount",
+        {
+          mount: mount.path,
+        },
+      );
+      const status = yield* release;
+      if (status === "corrupt") {
+        return yield* new SandboxFilesRecoveryError({
+          path: mount.path,
+          detail: "Writable mount ended with corrupt or unconfirmed cache state",
+          fatal: true,
+        });
+      }
+    }
     if (!held || now >= held.renewAt) {
       const fetched = yield* deps.fetchCredentials(mount).pipe(Effect.result);
       if (fetched._tag === "Failure") {
@@ -347,25 +606,26 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
           detail,
         });
         if (denied || (held && now >= held.expiresAt)) {
-          const clean = yield* release;
-          if (!clean) {
-            yield* Effect.logError(
-              "Stopping sandbox mount supervision after unflushed writeback; preserved dirty cache for recovery",
-              { mount: mount.path },
-            );
-            return;
+          const status = yield* release;
+          if (status === "corrupt") {
+            return yield* new SandboxFilesRecoveryError({
+              path: mount.path,
+              detail: "Writable mount ended with corrupt or unconfirmed cache state",
+              fatal: true,
+            });
           }
         }
       } else {
-        // Always drain and confirm writeback on the previous mount before publishing a replacement,
-        // so sequential writes never observe stale R2 state through a second independent cache.
-        const clean = yield* release;
-        if (!clean) {
-          yield* Effect.logError(
-            "Stopping sandbox mount supervision after unflushed writeback; preserved dirty cache for recovery",
-            { mount: mount.path },
-          );
-          return;
+        // Always drain and release the previous mount before mounting a replacement, so sequential
+        // writes never race across two independent caches. Recoverable dirty caches stay in place
+        // and are resumed by the replacement rclone instance before publication.
+        const status = yield* release;
+        if (status === "corrupt") {
+          return yield* new SandboxFilesRecoveryError({
+            path: mount.path,
+            detail: "Writable mount ended with corrupt or unconfirmed cache state",
+            fatal: true,
+          });
         }
         const scope = yield* Scope.make();
         const mounted = yield* deps.mount(toMountOptions(mount, fetched.success)).pipe(
@@ -374,9 +634,13 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
           Effect.result,
         );
         if (mounted._tag === "Failure") {
+          const error = mounted.failure;
+          if (error._tag === "SandboxFilesRecoveryError" && error.fatal) {
+            return yield* error;
+          }
           yield* Effect.logWarning("Sandbox files mount failed", {
             mount: mount.path,
-            error: mounted.failure._tag,
+            error: error._tag,
           });
         } else {
           const handle =
@@ -385,12 +649,19 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
             scope,
             renewAt: renewAtMs(fetched.success),
             expiresAt: Date.parse(fetched.success.Expiration),
-            ...(handle.wasReleasedClean ? { wasReleasedClean: handle.wasReleasedClean } : {}),
+            ...(handle.releaseStatus ? { releaseStatus: handle.releaseStatus } : {}),
+            ...(handle.isHealthy ? { isHealthy: handle.isHealthy } : {}),
+            ...(handle.awaitUnhealthy ? { awaitUnhealthy: handle.awaitUnhealthy } : {}),
           };
         }
       }
     }
-    yield* Effect.sleep(TICK);
+    const tickSleep = Effect.sleep(TICK);
+    if (held?.awaitUnhealthy) {
+      yield* Effect.raceFirst(tickSleep, held.awaitUnhealthy);
+    } else {
+      yield* tickSleep;
+    }
   }
 });
 

@@ -522,7 +522,16 @@ describe("PlanaProjectSidebar in Chromium", () => {
 
     expect(screen.getByText(closedCase.title).elements()).toHaveLength(0);
     await userEvent.click(screen.getByRole("button", { name: "Avslutade" }));
+    startThread.mockResolvedValueOnce(undefined);
     await userEvent.click(screen.getByText(closedCase.title));
+    await vi.waitFor(() => {
+      expect(screen.router!.state.location.pathname).toBe(
+        `/${environmentId}/pages/${app.showCaseTool}`,
+      );
+      expect(screen.router!.state.location.search).toMatchObject({
+        args: { desk: closedCase.desk, key: closedCase.key },
+      });
+    });
     await expect.element(screen.getByText("Alla projekt")).toBeVisible();
     await expect.element(screen.getByText("Avslutad", { exact: true })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Koppla fastighet" }));

@@ -666,21 +666,17 @@ function useOpenProject(
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject } = useScratchProject();
-  return (project: ProjectCase) => {
+  return async (project: ProjectCase) => {
     appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
     if (!canOperate) return;
+    onNavigate?.();
     const chat = projectChatTarget(environmentId, app, project, deskProjects);
     if (chat) {
-      void startProjectChat(chat, {
-        router,
-        handleNewThread,
-        openScratchProject,
-        ...(onNavigate ? { onNavigate } : {}),
-      });
-      return;
+      const location = router.state.location;
+      const started = await startProjectChat(chat, { router, handleNewThread, openScratchProject });
+      if (started || router.state.location !== location) return;
     }
-    onNavigate?.();
-    void router.navigate({
+    await router.navigate({
       to: "/$environmentId/pages/$pageTool",
       params: { environmentId, pageTool: app.showCaseTool },
       search: { args: { desk: project.desk, key: project.key } },

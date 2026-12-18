@@ -386,6 +386,12 @@ function PooledPage({
       }
     },
     openAppLink: async (url) => {
+      const assertActive = () => {
+        const scope = readScope();
+        if (!scope.active || scope.toolCall !== toolCall || scope.rowId !== rowId) {
+          throw new McpAppHostRefusal({ message: "The app is in the background." });
+        }
+      };
       if (property && url === "ui://plana/upload/" + encodeURIComponent(property.id)) {
         setUpload({ id: property.id, folder: property.sourceFolder, title: property.title });
         return;
@@ -399,10 +405,7 @@ function PooledPage({
             { suspendOnWaiting: true },
           ).pipe(Effect.orElseSucceed(() => null)),
         );
-        const scope = readScope();
-        if (!scope.active || scope.toolCall !== toolCall || scope.rowId !== rowId) {
-          throw new McpAppHostRefusal({ message: "The app is in the background." });
-        }
+        assertActive();
         target = resolveMcpAppPageLink(nextState, url, pageTool, hidden);
       }
       if (!target || "rowApps" in target) {
@@ -445,13 +448,15 @@ function PooledPage({
         const app = findPropertyApp([found.app]);
         const { desk, key } = target.args;
         const chat = app && (await resolveProjectChatLink(environmentId, app, desk, key));
-        const scope = readScope();
-        if (!scope.active || scope.toolCall !== toolCall || scope.rowId !== rowId) {
-          throw new McpAppHostRefusal({ message: "The app is in the background." });
-        }
+        assertActive();
         if (chat) {
-          await startProjectChat(chat, { router, handleNewThread, openScratchProject });
-          return;
+          const started = await startProjectChat(chat, {
+            router,
+            handleNewThread,
+            openScratchProject,
+          });
+          if (started) return;
+          assertActive();
         }
       }
       await navigate({

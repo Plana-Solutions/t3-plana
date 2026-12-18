@@ -47,14 +47,16 @@ interface CliArgs {
   readonly force: boolean;
   readonly skipGitCheck: boolean;
   readonly skipSmoke: boolean;
+  readonly skipBuild: boolean;
+  readonly autoRollback: boolean;
   readonly allow: ReadonlyArray<string>;
 }
 
 const USAGE = [
   "Usage:",
-  "  safe-deploy.ts <target|entrypoint> --stage <stage> [--dry-run] [--force] [--allow <kind:target>] [--skip-git-check] [--skip-smoke]",
+  "  safe-deploy.ts <target|entrypoint> --stage <stage> [--dry-run] [--force] [--allow <kind:target>] [--skip-git-check] [--skip-smoke] [--skip-build] [--no-auto-rollback]",
   "  safe-deploy.ts rollback <target> --stage <stage> [--dry-run] [--skip-smoke]",
-  "  safe-deploy.ts preview --stage <pr-N|dev_user> [--dry-run] [--force] [--allow <kind:target>] [--skip-smoke]",
+  "  safe-deploy.ts preview --stage <pr-N|dev_user> [--dry-run] [--force] [--allow <kind:target>] [--skip-smoke] [--skip-build]",
   "  safe-deploy.ts preview-destroy --stage <pr-N|dev_user> [--dry-run]",
   "Targets: policy | sandbox-wake | bedrock | ai-spend | executor | relay",
 ].join("\n");
@@ -75,6 +77,8 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
   let force = false;
   let skipGitCheck = false;
   let skipSmoke = false;
+  let skipBuild = false;
+  let autoRollback = true;
   const allow: Array<string> = [];
 
   for (let index = 0; index < argv.length; index++) {
@@ -91,6 +95,10 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
       skipGitCheck = true;
     } else if (token === "--skip-smoke") {
       skipSmoke = true;
+    } else if (token === "--skip-build") {
+      skipBuild = true;
+    } else if (token === "--no-auto-rollback") {
+      autoRollback = false;
     } else if (token === "--allow") {
       const value = argv[++index];
       if (value) {
@@ -143,6 +151,8 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
       force,
       skipGitCheck,
       skipSmoke,
+      skipBuild,
+      autoRollback,
       allow,
     };
   }
@@ -163,6 +173,8 @@ const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
     force,
     skipGitCheck,
     skipSmoke,
+    skipBuild,
+    autoRollback,
     allow,
   };
 };
@@ -275,6 +287,60 @@ const fetchActiveWorkerVersion = (
     Effect.orElseSucceed(() => null),
   );
 
+// Poll Cloudflare deployment history until an updated Worker reports a live version distinct
+// from the pre-apply version (bounded backoff, max 24s).
+const waitForDeployedWorkerVersion = Effect.fn("SafeDeploy.waitForWorkerVersion")(function* (
+  snapshot: Alchemist.StackPlan,
+  worker: {
+    readonly accountId: string;
+    readonly scriptName: string;
+    readonly action: string;
+  },
+  previousVersionId: string | null,
+) {
+  const expectsNewVersion =
+    (worker.action === "update" || worker.action === "create") && previousVersionId !== null;
+  const maxAttempts = expectsNewVersion ? 12 : 1;
+  let latest: string | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    latest = yield* fetchActiveWorkerVersion(snapshot, worker.accountId, worker.scriptName);
+    if (!expectsNewVersion || (latest !== null && latest !== previousVersionId)) {
+      return latest;
+    }
+    if (attempt < maxAttempts) {
+      yield* Effect.sleep("2 seconds");
+    }
+  }
+  return latest;
+});
+
+const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(function* (
+  snapshot: Alchemist.StackPlan,
+  workers: ReadonlyArray<WorkerSnapshot & { readonly previousVersionId: string }>,
+  reason: string,
+) {
+  for (const worker of workers) {
+    printLine(`Rolling back ${worker.scriptName} to version ${worker.previousVersionId}...`);
+    yield* CloudflareWorkers.createScriptDeployment({
+      accountId: worker.accountId,
+      scriptName: worker.scriptName,
+      strategy: "percentage",
+      force: true,
+      versions: [{ versionId: worker.previousVersionId, percentage: 100 }],
+      annotations: { workersMessage: reason },
+    }).pipe(Effect.provideContext(snapshot.context as never));
+    printLine(`Rolled back ${worker.scriptName} to ${worker.previousVersionId}.`);
+  }
+});
+
+const packSandboxTarballIfNeeded = (force: boolean) => {
+  const scriptPath = NodePath.join(REPO_ROOT, "infra/plana/scripts/pack-sandbox-t3.ts");
+  NodeChildProcess.execFileSync(process.execPath, force ? [scriptPath, "--force"] : [scriptPath], {
+    cwd: REPO_ROOT,
+    stdio: "inherit",
+  });
+};
+
 const runSmokeCheckOnce = Effect.fn("SafeDeploy.smokeCheckOnce")(function* (check: SmokeCheckSpec) {
   const client = yield* HttpClient.HttpClient;
   return yield* client.get(check.url).pipe(
@@ -340,6 +406,8 @@ const deploySingleStack = (input: {
   readonly dryRun: boolean;
   readonly force: boolean;
   readonly skipSmoke: boolean;
+  readonly skipBuild: boolean;
+  readonly autoRollback: boolean;
   readonly allow: ReadonlyArray<string>;
 }) => {
   const entrypoint = input.target
@@ -349,6 +417,10 @@ const deploySingleStack = (input: {
     ? NodePath.join(REPO_ROOT, input.target.packageDir)
     : NodePath.dirname(entrypoint);
   const mergedAllow = [...(input.target?.defaultAllow ?? []), ...input.allow];
+
+  if (!input.dryRun && !input.skipBuild && input.target?.name === "sandbox-wake") {
+    packSandboxTarballIfNeeded(input.force);
+  }
 
   return withWorkingDir(
     workingDir,
@@ -385,30 +457,35 @@ const deploySingleStack = (input: {
 
       const snapshots: Array<WorkerSnapshot> = [];
       for (const worker of plannedWorkers) {
-        const deployedVersionId = yield* fetchActiveWorkerVersion(
+        const previousVersionId = previousVersions.get(worker.logicalId) ?? null;
+        const deployedVersionId = yield* waitForDeployedWorkerVersion(
           snapshot,
-          worker.accountId,
-          worker.scriptName,
+          worker,
+          previousVersionId,
         );
         snapshots.push({
           logicalId: worker.logicalId,
           scriptName: worker.scriptName,
           accountId: worker.accountId,
-          previousVersionId: previousVersions.get(worker.logicalId) ?? null,
+          previousVersionId,
           deployedVersionId,
         });
       }
 
-      if (input.target) {
-        const now = yield* DateTime.now;
-        saveReceipt({
-          target: input.target.name,
-          stackName: snapshot.stack.name,
-          stage: input.stage,
-          commitSha: readGitHeadSha(),
-          appliedAt: DateTime.formatIso(now),
-          workers: snapshots,
-        });
+      const now = yield* DateTime.now;
+      const commitSha = readGitHeadSha();
+      const baseReceipt: ApplyReceipt | undefined = input.target
+        ? {
+            target: input.target.name,
+            stackName: snapshot.stack.name,
+            stage: input.stage,
+            commitSha,
+            appliedAt: DateTime.formatIso(now),
+            workers: snapshots,
+          }
+        : undefined;
+      if (baseReceipt) {
+        saveReceipt(baseReceipt);
       }
 
       if (!input.skipSmoke && input.target) {
@@ -417,13 +494,32 @@ const deploySingleStack = (input: {
           stage: input.stage,
           outputs,
         });
-        const hasRollbackVersion = snapshots.some((entry) => entry.previousVersionId !== null);
-        const rollbackHint = hasRollbackVersion
-          ? `vp run --filter t3code-plana-policy deploy:rollback ${input.target.name} --stage ${input.stage}`
-          : undefined;
-        return yield* runSmokeChecks(checks, rollbackHint).pipe(
+        const rollbackWorkers = snapshots.filter(
+          (entry): entry is WorkerSnapshot & { readonly previousVersionId: string } =>
+            entry.previousVersionId !== null,
+        );
+        const rollbackHint =
+          rollbackWorkers.length > 0
+            ? `vp run --filter t3code-plana-policy deploy:rollback ${input.target.name} --stage ${input.stage}`
+            : undefined;
+        const healthy = yield* runSmokeChecks(checks, rollbackHint).pipe(
           Effect.provide(FetchHttpClient.layer),
         );
+        if (!healthy && input.autoRollback && rollbackWorkers.length > 0) {
+          printError("Post-deploy smoke check failed — triggering automatic Worker rollback...");
+          yield* applyWorkerRollbacks(
+            snapshot,
+            rollbackWorkers,
+            `Auto-rollback ${input.target.name}/${input.stage} after failed smoke check (${commitSha.slice(0, 10)})`,
+          );
+          if (baseReceipt) {
+            saveReceipt({ ...baseReceipt, rolledBack: true });
+          }
+          yield* runSmokeChecks(checks).pipe(Effect.provide(FetchHttpClient.layer));
+          process.exitCode = 1;
+          return false;
+        }
+        return healthy;
       }
 
       return true;
@@ -500,20 +596,11 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
         stateAccess: "read-only",
         updateStateStore: false,
       });
-      for (const worker of rollbackWorkers) {
-        printLine(`Rolling back ${worker.scriptName} to version ${worker.previousVersionId}...`);
-        yield* CloudflareWorkers.createScriptDeployment({
-          accountId: worker.accountId,
-          scriptName: worker.scriptName,
-          strategy: "percentage",
-          force: true,
-          versions: [{ versionId: worker.previousVersionId, percentage: 100 }],
-          annotations: {
-            workersMessage: `Rollback ${input.target.name}/${input.stage} from ${receipt.commitSha.slice(0, 10)} to ${worker.previousVersionId}`,
-          },
-        }).pipe(Effect.provideContext(snapshot.context as never));
-        printLine(`Rolled back ${worker.scriptName} to ${worker.previousVersionId}.`);
-      }
+      yield* applyWorkerRollbacks(
+        snapshot,
+        rollbackWorkers,
+        `Rollback ${input.target.name}/${input.stage} from ${receipt.commitSha.slice(0, 10)}`,
+      );
 
       if (!input.skipSmoke) {
         const checks = buildSmokeChecks({
@@ -556,6 +643,8 @@ const run = Effect.gen(function* () {
         dryRun: args.dryRun,
         force: args.force,
         skipSmoke: args.skipSmoke,
+        skipBuild: args.skipBuild,
+        autoRollback: args.autoRollback,
         allow: args.allow,
       });
       if (!ok) return;
@@ -580,6 +669,8 @@ const run = Effect.gen(function* () {
     dryRun: args.dryRun,
     force: args.force,
     skipSmoke: args.skipSmoke,
+    skipBuild: args.skipBuild,
+    autoRollback: args.autoRollback,
     allow: args.allow,
   });
 });

@@ -6,8 +6,11 @@ import {
   assertProdGitState,
   buildSmokeChecks,
   decodeApplyReceipt,
+  decodeBuildStamp,
   encodeApplyReceipt,
+  encodeBuildStamp,
   extractPlannedWorkers,
+  isBuildStampMatch,
   isEphemeralPreviewStage,
   PREVIEW_DEPLOY_ORDER,
   PREVIEW_DESTROY_ORDER,
@@ -152,7 +155,12 @@ it("extracts planned Cloudflare Workers, selects primary active version, and rou
   } as unknown as Parameters<typeof extractPlannedWorkers>[0]);
 
   assert.deepEqual(workers, [
-    { logicalId: "PlanaPolicyApi", scriptName: "plana-policy-api-dev", accountId: "cf-acct-1" },
+    {
+      logicalId: "PlanaPolicyApi",
+      scriptName: "plana-policy-api-dev",
+      accountId: "cf-acct-1",
+      action: "update",
+    },
   ]);
 
   assert.equal(
@@ -174,6 +182,7 @@ it("extracts planned Cloudflare Workers, selects primary active version, and rou
     stage: "dev",
     commitSha: "13cffd20ba",
     appliedAt: "2026-12-18T17:00:00.000Z",
+    rolledBack: false,
     workers: [
       {
         logicalId: "PlanaPolicyApi",
@@ -185,4 +194,49 @@ it("extracts planned Cloudflare Workers, selects primary active version, and rou
     ],
   };
   assert.deepEqual(decodeApplyReceipt(encodeApplyReceipt(receipt)), receipt);
+});
+
+it("matches content-hashed build stamps only when version, inputs, and both artifact digests match", () => {
+  const stamp = {
+    version: "0.0.51-plana.1797600000",
+    inputsDigest: "aaa111",
+    tarballSha256: "bbb222",
+    sandboxFilesSha256: "ccc333",
+    builtAt: "2026-12-18T17:00:00.000Z",
+  };
+  const decoded = decodeBuildStamp(encodeBuildStamp(stamp));
+  assert.deepEqual(decoded, stamp);
+
+  assert.isTrue(
+    isBuildStampMatch(decoded, {
+      version: stamp.version,
+      inputsDigest: stamp.inputsDigest,
+      tarballSha256: stamp.tarballSha256,
+      sandboxFilesSha256: stamp.sandboxFilesSha256,
+    }),
+  );
+  assert.isFalse(
+    isBuildStampMatch(decoded, {
+      version: stamp.version,
+      inputsDigest: "changed-input",
+      tarballSha256: stamp.tarballSha256,
+      sandboxFilesSha256: stamp.sandboxFilesSha256,
+    }),
+  );
+  assert.isFalse(
+    isBuildStampMatch(decoded, {
+      version: stamp.version,
+      inputsDigest: stamp.inputsDigest,
+      tarballSha256: null,
+      sandboxFilesSha256: stamp.sandboxFilesSha256,
+    }),
+  );
+  assert.isFalse(
+    isBuildStampMatch(decoded, {
+      version: stamp.version,
+      inputsDigest: stamp.inputsDigest,
+      tarballSha256: stamp.tarballSha256,
+      sandboxFilesSha256: "tampered-bundle",
+    }),
+  );
 });

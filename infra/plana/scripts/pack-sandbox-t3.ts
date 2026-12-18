@@ -2,17 +2,94 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Standalone operational script.
 // Builds this checkout's `t3` server and packs it as sandbox-image/t3.tgz, the npm package the
 // PlanaSandboxImage build installs, and bundles the organization-files mounts as
-// sandbox-image/sandbox-files. Run before deploying or planning PlanaSandboxWake.
+// sandbox-image/sandbox-files. Skips rebuilding when the content-hashed build stamp matches
+// (pass --force to rebuild unconditionally).
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as DateTime from "effect/DateTime";
 
 import { isRuntimeExternalCliDependency } from "../../../scripts/lib/cli-external-packages.ts";
+import { decodeBuildStamp, encodeBuildStamp, isBuildStampMatch } from "../src/deployDriver.ts";
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
 const serverDir = NodePath.join(repoRoot, "apps/server");
 const tarball = NodePath.join(import.meta.dirname, "../sandbox-image/t3.tgz");
+const sandboxFilesDir = NodePath.join(import.meta.dirname, "../sandbox-image/sandbox-files");
+const stampPath = NodePath.join(import.meta.dirname, "../.alchemy/stamps/sandbox-t3.json");
+const forceRebuild = process.argv.includes("--force");
+
+const BUILD_INPUT_PATHS = [
+  "apps/server",
+  "packages",
+  "patches",
+  "scripts/lib",
+  "vite.config.ts",
+  "infra/plana/vite.config.ts",
+  "infra/plana/scripts/pack-sandbox-t3.ts",
+  "infra/plana/src/sandboxFiles.ts",
+  "infra/plana/src/sandboxFiles.main.ts",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+] as const;
+
+const sha256File = (filePath: string): string | null => {
+  if (!NodeFS.existsSync(filePath)) return null;
+  const hash = NodeCrypto.createHash("sha256");
+  hash.update(NodeFS.readFileSync(filePath));
+  return hash.digest("hex");
+};
+
+const sha256Dir = (dirPath: string): string | null => {
+  if (!NodeFS.existsSync(dirPath)) return null;
+  const files: Array<string> = [];
+  const walk = (current: string) => {
+    for (const entry of NodeFS.readdirSync(current, { withFileTypes: true })) {
+      const full = NodePath.join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) files.push(full);
+    }
+  };
+  walk(dirPath);
+  if (files.length === 0) return null;
+  files.sort();
+  const hash = NodeCrypto.createHash("sha256");
+  for (const file of files) {
+    hash.update(NodePath.relative(dirPath, file));
+    hash.update("\0");
+    hash.update(NodeFS.readFileSync(file));
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+};
+
+const computeInputsDigest = (version: string): string => {
+  const hash = NodeCrypto.createHash("sha256");
+  hash.update(`version:${version}\n`);
+  const head = NodeChildProcess.execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  }).trim();
+  hash.update(`head:${head}\n`);
+  const status = NodeChildProcess.execFileSync(
+    "git",
+    ["status", "--porcelain", "--", ...BUILD_INPUT_PATHS],
+    { cwd: repoRoot, encoding: "utf8" },
+  );
+  hash.update(`status:${status}\n`);
+  for (const line of status.split("\n")) {
+    const relative = line.slice(3).trim();
+    if (!relative) continue;
+    const full = NodePath.join(repoRoot, relative);
+    if (NodeFS.existsSync(full) && NodeFS.statSync(full).isFile()) {
+      hash.update(`dirty:${relative}:${sha256File(full)}\n`);
+    }
+  }
+  return hash.digest("hex");
+};
 
 const serverManifest = JSON.parse(
   NodeFS.readFileSync(NodePath.join(serverDir, "package.json"), "utf8"),
@@ -45,6 +122,26 @@ const release =
   ).trim();
 if (!/^[1-9]\d{0,15}$/.test(release)) throw new Error("Invalid PLANA_RELEASE_NUMBER");
 const version = `${serverManifest.version}-plana.${release}`;
+const inputsDigest = computeInputsDigest(version);
+
+if (!forceRebuild && NodeFS.existsSync(stampPath)) {
+  try {
+    const existing = decodeBuildStamp(NodeFS.readFileSync(stampPath, "utf8"));
+    if (
+      isBuildStampMatch(existing, {
+        version,
+        inputsDigest,
+        tarballSha256: sha256File(tarball),
+        sandboxFilesSha256: sha256Dir(sandboxFilesDir),
+      })
+    ) {
+      console.log(`Sandbox t3@${version} up to date (build stamp matched; skipped rebuild).`);
+      process.exit(0);
+    }
+  } catch {
+    // Corrupt or outdated stamp — rebuild cleanly.
+  }
+}
 
 NodeChildProcess.execFileSync("vp", ["pack"], {
   cwd: NodePath.join(repoRoot, "infra/plana"),
@@ -103,5 +200,21 @@ try {
   NodeFS.copyFileSync(NodePath.join(stageDir, filename), tarball);
 } finally {
   NodeFS.rmSync(stageDir, { recursive: true, force: true });
+}
+
+const tarballSha256 = sha256File(tarball);
+const sandboxFilesSha256 = sha256Dir(sandboxFilesDir);
+if (tarballSha256 && sandboxFilesSha256) {
+  NodeFS.mkdirSync(NodePath.dirname(stampPath), { recursive: true });
+  NodeFS.writeFileSync(
+    stampPath,
+    `${encodeBuildStamp({
+      version,
+      inputsDigest,
+      tarballSha256,
+      sandboxFilesSha256,
+      builtAt: DateTime.formatIso(DateTime.nowUnsafe()),
+    })}\n`,
+  );
 }
 console.log(`Packed t3@${version} to ${NodePath.relative(process.cwd(), tarball)}`);

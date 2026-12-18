@@ -255,6 +255,7 @@ const ApplyReceiptSchema = Schema.Struct({
   stage: Schema.String,
   commitSha: Schema.String,
   appliedAt: Schema.String,
+  rolledBack: Schema.optionalKey(Schema.Boolean),
   workers: Schema.Array(WorkerSnapshotSchema),
 });
 
@@ -265,10 +266,40 @@ export const decodeApplyReceipt = Schema.decodeUnknownSync(
   Schema.fromJsonString(ApplyReceiptSchema),
 );
 
+const BuildStampSchema = Schema.Struct({
+  version: Schema.String,
+  inputsDigest: Schema.String,
+  tarballSha256: Schema.String,
+  sandboxFilesSha256: Schema.String,
+  builtAt: Schema.String,
+});
+
+export type BuildStamp = typeof BuildStampSchema.Type;
+
+export const encodeBuildStamp = Schema.encodeSync(Schema.fromJsonString(BuildStampSchema));
+export const decodeBuildStamp = Schema.decodeUnknownSync(Schema.fromJsonString(BuildStampSchema));
+
+export const isBuildStampMatch = (
+  stamp: BuildStamp,
+  current: {
+    readonly version: string;
+    readonly inputsDigest: string;
+    readonly tarballSha256: string | null;
+    readonly sandboxFilesSha256: string | null;
+  },
+): boolean =>
+  current.tarballSha256 !== null &&
+  current.sandboxFilesSha256 !== null &&
+  stamp.version === current.version &&
+  stamp.inputsDigest === current.inputsDigest &&
+  stamp.tarballSha256 === current.tarballSha256 &&
+  stamp.sandboxFilesSha256 === current.sandboxFilesSha256;
+
 export interface PlannedWorkerRef {
   readonly logicalId: string;
   readonly scriptName: string;
   readonly accountId: string;
+  readonly action: string;
 }
 
 const readAttrString = (attr: unknown, key: string): string | undefined => {
@@ -293,6 +324,7 @@ export const extractPlannedWorkers = (
         logicalId: node.resource.LogicalId,
         scriptName,
         accountId,
+        action: node.action,
       });
     }
   }

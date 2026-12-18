@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
@@ -550,4 +551,48 @@ it.effect(
         "PlanaPolicy->PlanaSandboxWake/PlanaSandboxBackups",
       ]);
     }),
+);
+
+// Architecture fence: app and shared package code must never import cloud IaC under infra/.
+const INFRA_IMPORT_PATTERN = /(?:from|import)\s*\(?\s*["'][^"']*(?:^|\/)infra\/[^"']*["']/u;
+
+it.effect("application and shared packages do not import from infra/", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const repoRoot = `${import.meta.dirname}/../../..`;
+    const violations: Array<string> = [];
+
+    const scanDir = (dir: string): Effect.Effect<void, PlatformError.PlatformError> =>
+      Effect.gen(function* () {
+        if (!(yield* fs.exists(dir))) return;
+        const entries = yield* fs.readDirectory(dir);
+        for (const name of entries) {
+          if (name === "node_modules" || name === "dist" || name.startsWith(".")) continue;
+          const full = `${dir}/${name}`;
+          const info = yield* fs.stat(full);
+          if (info.type === "Directory") {
+            yield* scanDir(full);
+          } else if (
+            info.type === "File" &&
+            /\.(?:ts|tsx|mts|cts)$/u.test(name) &&
+            !/\.test\./u.test(name)
+          ) {
+            const content = yield* fs.readFileString(full);
+            if (INFRA_IMPORT_PATTERN.test(content)) {
+              violations.push(full.slice(repoRoot.length + 1));
+            }
+          }
+        }
+      });
+
+    for (const root of ["apps", "packages"]) {
+      const rootPath = `${repoRoot}/${root}`;
+      if (!(yield* fs.exists(rootPath))) continue;
+      for (const workspace of yield* fs.readDirectory(rootPath)) {
+        yield* scanDir(`${rootPath}/${workspace}/src`);
+      }
+    }
+
+    assert.deepEqual(violations, [], "apps/* and packages/* must never import from infra/");
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -788,7 +788,10 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
       !row ||
       row.kind === "action" ||
       row.resourceType !== "Cloudflare.Worker" ||
-      (row.status !== "created" && row.status !== "updated" && row.status !== "updating")
+      (row.status !== "created" &&
+        row.status !== "updated" &&
+        row.status !== "updating" &&
+        row.status !== "replaced")
     ) {
       return undefined;
     }
@@ -890,26 +893,16 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
     loadFileRecovery: Effect.map(state.getOutput(fileRecoveryKey), decodeOptional),
     loadReplacementIntent: Effect.map(state.getOutput(replacementKey), decodeOptionalReplacement),
     outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
-    readWorkerIdentity: Effect.fn("Rollback.readWorkerIdentity")(function* (fqn: string) {
-      const row = yield* state.get({ stack: stack.name, stage: stack.stage, fqn });
-      const attr =
-        row &&
-        row.kind !== "action" &&
-        row.resourceType === "Cloudflare.Worker" &&
-        (row.status === "created" ||
-          row.status === "updated" ||
-          row.status === "updating" ||
-          row.status === "replaced")
-          ? row.attr
-          : undefined;
-      return {
-        accountId: readAttrString(attr, "accountId") ?? null,
+    readWorkerIdentity: (fqn: string) =>
+      Effect.map(workerRow(fqn), (entry) => ({
+        accountId: readAttrString(entry?.row.attr, "accountId") ?? null,
         scriptName:
-          readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName") ?? null,
-        versionId: readAttrString(attr, "versionId") ?? null,
-        deploymentId: readAttrString(attr, "deploymentId") ?? null,
-      };
-    }),
+          readAttrString(entry?.row.attr, "workerName") ??
+          readAttrString(entry?.row.attr, "scriptName") ??
+          null,
+        versionId: readAttrString(entry?.row.attr, "versionId") ?? null,
+        deploymentId: readAttrString(entry?.row.attr, "deploymentId") ?? null,
+      })),
     readWorkerDeploymentState: (
       fqn: string,
       worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
@@ -1047,9 +1040,8 @@ export interface ReplacedWorkerRef {
 
 const readPreReplacementAttr = (state: unknown): unknown => {
   let current: unknown = state;
-  let depth = 0;
+  const visited = new Set<object>();
   while (
-    depth < 8 &&
     current !== null &&
     typeof current === "object" &&
     "status" in current &&
@@ -1058,12 +1050,29 @@ const readPreReplacementAttr = (state: unknown): unknown => {
     "old" in current &&
     (current as { readonly old?: unknown }).old !== undefined
   ) {
+    if (visited.has(current)) {
+      throw new Error("Cyclic Alchemy replacement state chain detected");
+    }
+    visited.add(current);
     current = (current as { readonly old?: unknown }).old;
-    depth++;
   }
   return current !== null && typeof current === "object" && "attr" in current
     ? (current as { readonly attr?: unknown }).attr
     : undefined;
+};
+
+/** Builds a `ReplacedWorkerRef` from a Worker plan node by reading its pre-replacement attributes. */
+export const extractReplacedWorkerFromNode = (node: Plan.Apply): ReplacedWorkerRef => {
+  const state = "state" in node ? node.state : undefined;
+  const attr = readPreReplacementAttr(state);
+  return {
+    logicalId: node.resource.LogicalId,
+    fqn: node.resource.FQN,
+    previousScriptName: readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName"),
+    previousAccountId: readAttrString(attr, "accountId"),
+    previousVersionId: readAttrString(attr, "versionId"),
+    previousDeploymentId: readAttrString(attr, "deploymentId"),
+  };
 };
 
 /**
@@ -1089,16 +1098,7 @@ export const extractReplacedWorkers = (
     if (node.resource.Type !== "Cloudflare.Worker" || node.action !== "replace") {
       continue;
     }
-    const state = "state" in node ? node.state : undefined;
-    const attr = readPreReplacementAttr(state);
-    workers.push({
-      logicalId: node.resource.LogicalId,
-      fqn: node.resource.FQN,
-      previousScriptName: readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName"),
-      previousAccountId: readAttrString(attr, "accountId"),
-      previousVersionId: readAttrString(attr, "versionId"),
-      previousDeploymentId: readAttrString(attr, "deploymentId"),
-    });
+    workers.push(extractReplacedWorkerFromNode(node));
   }
   return workers.toSorted((left, right) => left.logicalId.localeCompare(right.logicalId));
 };

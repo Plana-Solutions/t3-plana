@@ -215,4 +215,62 @@ it("unbypassably blocks Worker replace restarts that collide with a generation a
     },
   });
   assert.isTrue(classifyPlan(freshRestart, ["replace:PlanaPolicyApi"]).allowed);
+
+  // Deep (>16) replacement chains must still catch collisions with the oldest generation.
+  let deepState: Record<string, unknown> = {
+    status: "created",
+    attr: { accountId: "cf-1", workerName: "plana-policy-gen-0" },
+  };
+  for (let gen = 1; gen <= 18; gen++) {
+    deepState = {
+      status: "replaced",
+      attr: { accountId: "cf-1", workerName: `plana-policy-gen-${gen}` },
+      old: deepState,
+    };
+  }
+  const deepCollision = classifyPlan(
+    planInput({
+      resources: {
+        PlanaPolicyApi: {
+          action: "replace",
+          restart: true,
+          props: { name: "plana-policy-gen-0" },
+          state: deepState,
+          resource: makeResource("PlanaPolicyApi", "Cloudflare.Worker"),
+          bindings: [],
+        },
+      },
+    }),
+    ["replace:PlanaPolicyApi"],
+  );
+  assert.isFalse(deepCollision.allowed);
+  assert.equal(deepCollision.violations[0]?.kind, "unsafe-replace-restart");
+
+  // Forward updates carrying `replaced` state still delete old generations during GC and must
+  // require `--allow replace:<FQN>` alongside any nested sub-delete approvals.
+  const replacedUpdate = planInput({
+    resources: {
+      PlanaPolicyApi: {
+        action: "update",
+        state: {
+          status: "replaced",
+          attr: { accountId: "cf-1", workerName: "plana-policy-b" },
+          old: { status: "created", attr: { accountId: "cf-1", workerName: "plana-policy-a" } },
+        },
+        deletes: [{ name: "OldDo", type: "DurableObject" }],
+        resource: makeResource("PlanaPolicyApi", "Cloudflare.Worker"),
+        bindings: [],
+      },
+    },
+  });
+  const unapprovedUpdate = classifyPlan(replacedUpdate);
+  assert.isFalse(unapprovedUpdate.allowed);
+  assert.deepEqual(
+    unapprovedUpdate.violations.map((entry) => `${entry.kind}:${entry.target}`),
+    ["replace:PlanaPolicyApi", "sub-delete:PlanaPolicyApi/OldDo"],
+  );
+  assert.isTrue(
+    classifyPlan(replacedUpdate, ["replace:PlanaPolicyApi", "sub-delete:PlanaPolicyApi/OldDo"])
+      .allowed,
+  );
 });

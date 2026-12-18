@@ -38,6 +38,7 @@ import {
   encodeApplyReceipt,
   evaluateWatchCycles,
   extractPlannedWorkers,
+  extractReplacedWorkerFromNode,
   extractReplacedWorkers,
   inspectWorkerDeployment,
   isCleanupOnlyWorkerReplace,
@@ -1480,7 +1481,7 @@ const deploySingleStack = (input: {
           );
           if (!verified.ok) {
             printError(
-              `Refusing cleanup-only replacement of '${node.resource.LogicalId}' (${identity.scriptName}): replacement Worker is not verified live (${verified.reason}). Refusing to delete the previous generation.`,
+              `Refusing cleanup-only replacement of '${node.resource.LogicalId}' (${identity.scriptName}): replacement Worker is not verified live (${verified.reason}). Refusing to delete the previous generation; push a forward update with --force first.`,
             );
             process.exitCode = 1;
             return false;
@@ -1494,6 +1495,42 @@ const deploySingleStack = (input: {
         }
         for (const worker of priorReplacement.resumedReplacements) {
           replacedWorkersByFqn.set(worker.fqn, worker);
+        }
+        // When --force updates a Worker whose Alchemy row is still `replaced` (even if no saved
+        // replacementIntent remains), route incomplete or unverified replacements through forced
+        // replacement recovery instead of failing pre-apply baseline extraction.
+        if (input.force) {
+          for (const node of Object.values(snapshot.native.resources)) {
+            if (
+              node.resource.Type !== "Cloudflare.Worker" ||
+              node.action !== "update" ||
+              node.state.status !== "replaced" ||
+              replacedWorkersByFqn.has(node.resource.FQN)
+            ) {
+              continue;
+            }
+            const identity = yield* store.readWorkerIdentity(node.resource.FQN);
+            const incomplete =
+              !identity.accountId ||
+              !identity.scriptName ||
+              !identity.versionId ||
+              !identity.deploymentId;
+            const liveOk = incomplete
+              ? false
+              : (yield* verifyReplacedWorkerLive(
+                  snapshot.context,
+                  {
+                    accountId: identity.accountId!,
+                    scriptName: identity.scriptName!,
+                    versionId: identity.versionId!,
+                    deploymentId: identity.deploymentId!,
+                  },
+                  1,
+                )).ok;
+            if (incomplete || !liveOk) {
+              replacedWorkersByFqn.set(node.resource.FQN, extractReplacedWorkerFromNode(node));
+            }
+          }
         }
         const replacedWorkers = [...replacedWorkersByFqn.values()].toSorted((a, b) =>
           a.logicalId.localeCompare(b.logicalId),

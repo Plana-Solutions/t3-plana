@@ -29,7 +29,14 @@ const hasUnresolvedWorkerName = (props: unknown): boolean => {
   return false;
 };
 
-// Detects `replace` restarts whose desired Cloudflare Worker name collides with a generation
+const hasPendingReplacementCleanup = (node: Plan.Apply): boolean =>
+  "state" in node &&
+  node.state !== undefined &&
+  typeof node.state === "object" &&
+  "status" in node.state &&
+  (node.state.status === "replaced" || node.state.status === "replacing");
+
+// Detects `replace` restarts whose desired Cloudflare Worker name collides with any generation
 // awaiting post-create cleanup (which would cause Alchemy GC to delete the newly created Worker).
 const findConflictingReplaceRestartDetail = (node: Plan.Apply): string | undefined => {
   if (
@@ -46,8 +53,12 @@ const findConflictingReplaceRestartDetail = (node: Plan.Apply): string | undefin
   if (!desiredName) return undefined;
   const desiredAccountId = readNonEmptyString(node.props, "accountId");
   let current: unknown = "state" in node ? node.state : undefined;
-  let depth = 0;
-  while (depth < 16 && current !== null && typeof current === "object") {
+  const visited = new Set<object>();
+  while (current !== null && typeof current === "object") {
+    if (visited.has(current)) {
+      return `replace restart of ${node.resource.Type} (${node.resource.FQN}) has a cyclic replacement state chain`;
+    }
+    visited.add(current);
     const genAttr = "attr" in current ? (current as { readonly attr?: unknown }).attr : undefined;
     const genProps =
       "props" in current ? (current as { readonly props?: unknown }).props : undefined;
@@ -63,7 +74,6 @@ const findConflictingReplaceRestartDetail = (node: Plan.Apply): string | undefin
       return `replace restart of ${node.resource.Type} (${node.resource.FQN}) targets Worker '${desiredName}', which matches a generation awaiting cleanup and would be deleted by Alchemy GC`;
     }
     current = "old" in current ? (current as { readonly old?: unknown }).old : undefined;
-    depth++;
   }
   return undefined;
 };
@@ -158,14 +168,23 @@ export const classifyPlan = (
         target: node.resource.FQN,
         detail: `replace ${node.resource.Type} (${node.resource.FQN})`,
       });
-    } else if ((node.action === "update" || node.action === "adopted") && node.deletes?.length) {
-      for (const deleted of node.deletes) {
-        const target = `${node.resource.FQN}/${deleted.name}`;
+    } else if (node.action === "update" || node.action === "adopted") {
+      if (hasPendingReplacementCleanup(node)) {
         destructive.push({
-          kind: "sub-delete",
-          target,
-          detail: `delete nested ${deleted.type} '${deleted.name}' inside ${node.resource.FQN}`,
+          kind: "replace",
+          target: node.resource.FQN,
+          detail: `finish pending replacement cleanup on ${node.resource.Type} (${node.resource.FQN}) during ${node.action}`,
         });
+      }
+      if (node.deletes?.length) {
+        for (const deleted of node.deletes) {
+          const target = `${node.resource.FQN}/${deleted.name}`;
+          destructive.push({
+            kind: "sub-delete",
+            target,
+            detail: `delete nested ${deleted.type} '${deleted.name}' inside ${node.resource.FQN}`,
+          });
+        }
       }
     }
 

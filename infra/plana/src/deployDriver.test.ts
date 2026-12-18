@@ -1583,29 +1583,83 @@ it.effect(
         ["AuxWorker"],
       );
 
-      // readWorkerIdentity reads the new Worker identity from both `created` and Alchemy's
-      // `replaced` row (while readWorkerDeploymentState still ignores `replaced` rows).
-      const replacedState = {
-        get: () =>
-          Effect.succeed({
-            kind: "resource",
-            resourceType: "Cloudflare.Worker",
-            status: "replaced",
-            attr: {
-              accountId: "cf-1",
-              workerName: "plana-policy-api-new",
-              versionId: "ver-new",
-              deploymentId: "dep-new",
-            },
-            old: {
-              status: "created",
-              attr: {
-                accountId: "cf-1",
-                workerName: "plana-policy-api-old",
-                versionId: "ver-old",
-                deploymentId: "dep-old",
+      // Deep (>8) replacement chains still resolve the original gen-0 Worker attributes.
+      let deepReplacementState: Record<string, unknown> = {
+        status: "created",
+        attr: {
+          accountId: "cf-1",
+          workerName: "plana-policy-gen-0",
+          versionId: "ver-0",
+          deploymentId: "dep-0",
+        },
+      };
+      for (let gen = 1; gen <= 12; gen++) {
+        deepReplacementState = {
+          status: "replaced",
+          attr: {
+            accountId: "cf-1",
+            workerName: `plana-policy-gen-${gen}`,
+            versionId: `ver-${gen}`,
+            deploymentId: `dep-${gen}`,
+          },
+          old: deepReplacementState,
+        };
+      }
+      assert.deepEqual(
+        extractReplacedWorkers({
+          resources: {
+            deep: {
+              action: "replace",
+              resource: {
+                Type: "Cloudflare.Worker",
+                LogicalId: "PlanaPolicyApi",
+                FQN: "PlanaPolicy/prod/PlanaPolicyApi",
               },
+              state: deepReplacementState,
             },
+          },
+        } as never),
+        [
+          {
+            logicalId: "PlanaPolicyApi",
+            fqn: "PlanaPolicy/prod/PlanaPolicyApi",
+            previousScriptName: "plana-policy-gen-0",
+            previousAccountId: "cf-1",
+            previousVersionId: "ver-0",
+            previousDeploymentId: "dep-0",
+          },
+        ],
+      );
+
+      // On Alchemy's `replaced` row, readWorkerIdentity, readWorkerDeploymentState, and invalidate
+      // operate against the live replacement's top-level attrs while preserving the `old` chain.
+      let writtenReplacedRow: Record<string, unknown> | undefined;
+      const replacedRow = {
+        kind: "resource",
+        resourceType: "Cloudflare.Worker",
+        status: "replaced",
+        attr: {
+          accountId: "cf-1",
+          workerName: "plana-policy-api-new",
+          versionId: "ver-new",
+          deploymentId: "dep-new",
+          hash: { sha256: "abc" },
+        },
+        old: {
+          status: "created",
+          attr: {
+            accountId: "cf-1",
+            workerName: "plana-policy-api-old",
+            versionId: "ver-old",
+            deploymentId: "dep-old",
+          },
+        },
+      };
+      const replacedState = {
+        get: () => Effect.succeed(replacedRow),
+        set: ({ value }: { value: Record<string, unknown> }) =>
+          Effect.sync(() => {
+            writtenReplacedRow = value;
           }),
         getOutput: () => Effect.undefined,
         setOutput: () => Effect.void,
@@ -1622,8 +1676,29 @@ it.effect(
           accountId: "cf-1",
           scriptName: "plana-policy-api-new",
         }),
+        { versionId: "ver-new", deploymentId: "dep-new", secretNames: [] },
+      );
+      assert.deepEqual(
+        yield* replacedStore.readWorkerDeploymentState("PlanaPolicy/prod/PlanaPolicyApi", {
+          accountId: "cf-1",
+          scriptName: "plana-policy-api-old",
+        }),
         { versionId: null, deploymentId: null, secretNames: [] },
       );
+      yield* replacedStore.invalidate("PlanaPolicy/prod/PlanaPolicyApi", {
+        logicalId: "PlanaPolicyApi",
+        scriptName: "plana-policy-api-new",
+        accountId: "cf-1",
+        previousVersionId: "ver-0",
+        deployedVersionId: "ver-new",
+        deployedDeploymentId: "dep-new",
+      });
+      assert.equal(writtenReplacedRow?.status, "replaced");
+      assert.deepEqual(writtenReplacedRow?.attr, {
+        accountId: "cf-1",
+        workerName: "plana-policy-api-new",
+      });
+      assert.deepEqual(writtenReplacedRow?.old, replacedRow.old);
 
       // readWorkerIdentity reads the new Worker identity after physical replacement without failing on old name.
       const fakeState = {

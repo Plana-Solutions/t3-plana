@@ -337,39 +337,49 @@ const fetchActiveWorkerVersion = (
   snapshot: Alchemist.StackPlan,
   accountId: string,
   scriptName: string,
-): Effect.Effect<string | null> =>
+) =>
   CloudflareWorkers.listScriptDeployments({ accountId, scriptName, perPage: 1 }).pipe(
     Effect.map((response) => activeWorkerVersionId(response.deployments)),
     // Provide the built stack context so Cloudflare credentials & HttpClient match the stack.
     Effect.provideContext(snapshot.context as never),
-    Effect.orElseSucceed(() => null),
+    Effect.timeout("10 seconds"),
   );
 
-// Poll Cloudflare deployment history until an updated Worker reports a live version distinct
-// from the pre-apply version (bounded backoff, max 24s).
+const captureWorkerVersions = Effect.fn("SafeDeploy.captureWorkerVersions")(function* (
+  snapshot: Alchemist.StackPlan,
+) {
+  const workers = [];
+  for (const worker of extractPlannedWorkers(snapshot.native)) {
+    const previousVersionId = yield* fetchActiveWorkerVersion(
+      snapshot,
+      worker.accountId,
+      worker.scriptName,
+    );
+    if (!previousVersionId) throw new Error(`No active rollback version for ${worker.scriptName}`);
+    workers.push({ ...worker, previousVersionId });
+  }
+  return workers;
+});
+
 const waitForDeployedWorkerVersion = Effect.fn("SafeDeploy.waitForWorkerVersion")(function* (
   snapshot: Alchemist.StackPlan,
   worker: {
     readonly accountId: string;
     readonly scriptName: string;
-    readonly action: string;
+    readonly previousVersionId: string;
   },
-  previousVersionId: string | null,
 ) {
-  const expectsNewVersion =
-    (worker.action === "update" || worker.action === "create") && previousVersionId !== null;
-  const maxAttempts = expectsNewVersion ? 12 : 1;
-  let latest: string | null = null;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    latest = yield* fetchActiveWorkerVersion(snapshot, worker.accountId, worker.scriptName);
-    if (!expectsNewVersion || (latest !== null && latest !== previousVersionId)) {
-      return latest;
-    }
-    if (attempt < maxAttempts) {
-      yield* Effect.sleep("2 seconds");
-    }
+  for (let attempt = 1; attempt <= 12; attempt++) {
+    // Only post-apply readback is best effort. A transient failure must not skip smoke checks.
+    const latest = yield* fetchActiveWorkerVersion(
+      snapshot,
+      worker.accountId,
+      worker.scriptName,
+    ).pipe(Effect.orElseSucceed(() => null));
+    if (latest && latest !== worker.previousVersionId) return latest;
+    if (attempt < 12) yield* Effect.sleep("2 seconds");
   }
-  return latest;
+  return null;
 });
 
 const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(function* (
@@ -644,31 +654,21 @@ const deploySingleStack = (input: {
         );
         if (!shouldApply) return process.exitCode !== 1;
 
-        const plannedWorkers = extractPlannedWorkers(snapshot.native);
-        const previousVersions = new Map<string, string | null>();
-        for (const worker of plannedWorkers) {
-          previousVersions.set(
-            worker.logicalId,
-            yield* fetchActiveWorkerVersion(snapshot, worker.accountId, worker.scriptName),
-          );
-        }
+        const plannedWorkers = yield* captureWorkerVersions(snapshot);
 
         const outputs = yield* Alchemist.apply(snapshot);
         printOutputs(outputs);
 
         const snapshots: Array<WorkerSnapshot> = [];
         for (const worker of plannedWorkers) {
-          const previousVersionId = previousVersions.get(worker.logicalId) ?? null;
-          const deployedVersionId = yield* waitForDeployedWorkerVersion(
-            snapshot,
-            worker,
-            previousVersionId,
+          const deployedVersionId = yield* waitForDeployedWorkerVersion(snapshot, worker).pipe(
+            Effect.timeoutOrElse({ duration: "24 seconds", orElse: () => Effect.succeed(null) }),
           );
           snapshots.push({
             logicalId: worker.logicalId,
             scriptName: worker.scriptName,
             accountId: worker.accountId,
-            previousVersionId,
+            previousVersionId: worker.previousVersionId,
             deployedVersionId,
           });
         }

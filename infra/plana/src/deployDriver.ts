@@ -391,19 +391,25 @@ export const extractPlannedWorkers = (
 ): ReadonlyArray<PlannedWorkerRef> => {
   const workers: Array<PlannedWorkerRef> = [];
   for (const node of Object.values(plan.resources)) {
-    if (node.resource.Type !== "Cloudflare.Worker") continue;
+    if (
+      node.resource.Type !== "Cloudflare.Worker" ||
+      node.action === "create" ||
+      node.action === "noop"
+    )
+      continue;
     const state = "state" in node ? node.state : undefined;
     const attr = state && "attr" in state ? state.attr : undefined;
     const scriptName = readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName");
     const accountId = readAttrString(attr, "accountId");
-    if (scriptName && accountId) {
-      workers.push({
-        logicalId: node.resource.LogicalId,
-        scriptName,
-        accountId,
-        action: node.action,
-      });
+    if (!scriptName || !accountId) {
+      throw new Error(`Cannot identify existing Worker ${node.resource.LogicalId} for rollback`);
     }
+    workers.push({
+      logicalId: node.resource.LogicalId,
+      scriptName,
+      accountId,
+      action: node.action,
+    });
   }
   return workers.toSorted((left, right) => left.logicalId.localeCompare(right.logicalId));
 };

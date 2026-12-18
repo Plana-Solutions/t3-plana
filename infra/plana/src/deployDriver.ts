@@ -1,5 +1,6 @@
 import type * as Plan from "alchemy/Plan";
 import type { StateService } from "alchemy/State";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -628,6 +629,19 @@ export const decodeApplyReceipt = Schema.decodeUnknownSync(
   Schema.fromJsonString(ApplyReceiptSchema),
 );
 
+const MutationLeaseSchema = Schema.Struct({
+  ownerId: Schema.String,
+  commitSha: Schema.String,
+  acquiredAt: Schema.String,
+  expiresAt: Schema.String,
+});
+
+type MutationLease = typeof MutationLeaseSchema.Type;
+
+const encodeMutationLease = Schema.encodeSync(Schema.fromJsonString(MutationLeaseSchema));
+const decodeMutationLease = Schema.decodeUnknownSync(Schema.fromJsonString(MutationLeaseSchema));
+const MUTATION_LEASE_TTL_MS = 15 * 60 * 1000;
+
 export const changedWorkers = (workers: ReadonlyArray<WorkerSnapshot>) =>
   workers.filter(
     (worker): worker is WorkerSnapshot & { previousVersionId: string; deployedVersionId: string } =>
@@ -650,8 +664,16 @@ const stripWorkerVersionAttrs = (attr: Record<string, unknown> | undefined) => {
 export const rollbackStore = (state: StateService, stack: { name: string; stage: string }) => {
   const confirmedKey = { stack: stack.name + "WorkerRollback", stage: stack.stage };
   const pendingKey = { stack: stack.name + "WorkerRollbackPending", stage: stack.stage };
+  const leaseKey = { stack: stack.name + "MutationLease", stage: stack.stage };
   const decodeOptional = (value: unknown) =>
     value === undefined || value === null ? undefined : decodeApplyReceipt(value);
+  const decodeOptionalLease = (value: unknown) =>
+    value === undefined || value === null ? undefined : decodeMutationLease(value);
+  const loadLease = Effect.map(state.getOutput(leaseKey), decodeOptionalLease);
+  const isLeaseActive = (lease: MutationLease, nowMs: number) => {
+    const expiresAtMs = Date.parse(lease.expiresAt);
+    return !Number.isNaN(expiresAtMs) && expiresAtMs > nowMs;
+  };
   const workerState = Effect.fn("Rollback.workerState")(function* (
     fqn: string,
     worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
@@ -700,6 +722,76 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
     clearPending: () => state.setOutput({ ...pendingKey, value: null }),
     load: Effect.map(state.getOutput(confirmedKey), decodeOptional),
     loadPending: Effect.map(state.getOutput(pendingKey), decodeOptional),
+    loadLease,
+    acquireLease: Effect.fn("Rollback.acquireLease")(function* (input: {
+      readonly ownerId: string;
+      readonly commitSha: string;
+      readonly force: boolean;
+      readonly ttlMs?: number;
+    }) {
+      const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
+      const existing = yield* loadLease;
+      if (
+        existing &&
+        existing.ownerId !== input.ownerId &&
+        isLeaseActive(existing, nowMs) &&
+        !input.force
+      ) {
+        return { acquired: false as const, holder: existing };
+      }
+      const ttlMs = input.ttlMs ?? MUTATION_LEASE_TTL_MS;
+      const lease: MutationLease = {
+        ownerId: input.ownerId,
+        commitSha: input.commitSha,
+        acquiredAt: DateTime.formatIso(now),
+        expiresAt: DateTime.formatIso(DateTime.add(now, { milliseconds: ttlMs })),
+      };
+      yield* state.setOutput({ ...leaseKey, value: encodeMutationLease(lease) });
+      // Re-read immediately to detect simultaneous writers on HTTP state backends without CAS.
+      const confirmed = yield* loadLease;
+      if (confirmed?.ownerId !== input.ownerId) {
+        return { acquired: false as const, holder: confirmed ?? lease };
+      }
+      return { acquired: true as const, lease: confirmed };
+    }),
+    assertLeaseHeld: Effect.fn("Rollback.assertLeaseHeld")(function* (ownerId: string) {
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const current = yield* loadLease;
+      if (!current || current.ownerId !== ownerId) {
+        return { held: false as const, holder: current ?? null, expired: false };
+      }
+      if (!isLeaseActive(current, nowMs)) {
+        return { held: false as const, holder: current, expired: true };
+      }
+      return { held: true as const, lease: current };
+    }),
+    renewLease: Effect.fn("Rollback.renewLease")(function* (
+      ownerId: string,
+      ttlMs: number = MUTATION_LEASE_TTL_MS,
+    ) {
+      const now = yield* DateTime.now;
+      const current = yield* loadLease;
+      if (!current || current.ownerId !== ownerId) {
+        return { held: false as const, holder: current ?? null, expired: false };
+      }
+      const renewed: MutationLease = {
+        ...current,
+        expiresAt: DateTime.formatIso(DateTime.add(now, { milliseconds: ttlMs })),
+      };
+      yield* state.setOutput({ ...leaseKey, value: encodeMutationLease(renewed) });
+      const confirmed = yield* loadLease;
+      if (!confirmed || confirmed.ownerId !== ownerId) {
+        return { held: false as const, holder: confirmed ?? null, expired: false };
+      }
+      return { held: true as const, lease: confirmed };
+    }),
+    releaseLease: Effect.fn("Rollback.releaseLease")(function* (ownerId: string) {
+      const current = yield* loadLease;
+      if (current?.ownerId === ownerId) {
+        yield* state.setOutput({ ...leaseKey, value: null });
+      }
+    }),
     outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
     readWorkerVersionId: (fqn: string, worker: Pick<WorkerSnapshot, "accountId" | "scriptName">) =>
       Effect.map(

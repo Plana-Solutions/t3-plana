@@ -11,9 +11,9 @@ import * as Schema from "effect/Schema";
 
 import { isEphemeralPreviewStage } from "./stagePolicy.ts";
 
-// Runtime Daytona sandboxes created by SandboxWake are persistent and outside Alchemy's resource
-// graph. This resource exists so `destroy` on a `pr-<n>` stage sweeps matching sandboxes before
-// deleting PlanaSandboxImage and SandboxWake.
+// Runtime Daytona sandboxes and retained superseded preview images live outside Alchemy's delete
+// graph. This resource's delete handler sweeps stage-owned preview sandboxes first and then removes
+// all stage-owned preview image generations on `pr-<n>` teardown.
 
 export interface PreviewSandboxSweepProps {
   readonly stage: string;
@@ -40,7 +40,10 @@ export const PreviewSandboxSweep = Resource<PreviewSandboxSweep>(
 const DAYTONA_API_BASE = "https://api.daytona.com";
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
-const VERIFY_POLLS = 10;
+const DELETE_MAX_RETRIES = 10;
+const DELETE_RETRY_DELAY = "5 seconds";
+const VERIFY_POLLS = 60;
+const VERIFY_POLL_DELAY = "5 seconds";
 
 const SandboxSearchPage = Schema.Struct({
   sandboxes: Schema.Array(
@@ -54,10 +57,24 @@ const SandboxSearchPage = Schema.Struct({
   next_cursor: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
+const ImageListPage = Schema.Struct({
+  images: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.optional(Schema.NullOr(Schema.String)),
+      platform: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  next_cursor: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
 const isGoneStatus = (status: string) => status === "deleted" || status === "lost";
 const encodeLabelsJson = Schema.encodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
 );
+
+export const previewImageNamePrefix = (stage: string): string =>
+  `planasandboxwake-planasandboximage-${stage}-`;
 
 export const matchesPreviewSandbox = (
   sandbox: {
@@ -74,7 +91,41 @@ export const matchesPreviewSandbox = (
   return labels["alchemy.stack"] === "PlanaSandboxWake" && labels["alchemy.stage"] === stage;
 };
 
-const sweepPreviewSandboxes = Effect.fn("PreviewSandboxSweep.sweep")(function* (input: {
+export const matchesPreviewImage = (
+  image: {
+    readonly name?: string | null | undefined;
+    readonly platform?: boolean | undefined;
+  },
+  stage: string,
+): boolean => {
+  if (!isEphemeralPreviewStage(stage) || image.platform === true) return false;
+  return image.name?.startsWith(previewImageNamePrefix(stage)) === true;
+};
+
+const deleteWithRetry = Effect.fn("PreviewSandboxSweep.deleteWithRetry")(function* (
+  url: string,
+  apiKey: Redacted.Redacted<string>,
+) {
+  const client = yield* HttpClient.HttpClient;
+  for (let attempt = 1; attempt <= DELETE_MAX_RETRIES; attempt++) {
+    const response = yield* HttpClientRequest.make("DELETE")(url).pipe(
+      HttpClientRequest.bearerToken(Redacted.value(apiKey)),
+      client.execute,
+    );
+    if (response.status === 404 || (response.status >= 200 && response.status < 300)) {
+      return;
+    }
+    if ((response.status === 409 || response.status === 429) && attempt < DELETE_MAX_RETRIES) {
+      yield* Effect.sleep(DELETE_RETRY_DELAY);
+      continue;
+    }
+    yield* HttpClientResponse.filterStatusOk(response);
+    return;
+  }
+});
+
+/** Sweeps `pr-<n>-*` Daytona sandboxes (waiting up to ~5 min) and then deletes stage-owned preview images. */
+export const sweepPreviewSandboxes = Effect.fn("PreviewSandboxSweep.sweep")(function* (input: {
   readonly stage: string;
   readonly apiKey: Redacted.Redacted<string>;
   readonly apiBaseUrl?: string;
@@ -88,7 +139,7 @@ const sweepPreviewSandboxes = Effect.fn("PreviewSandboxSweep.sweep")(function* (
     "alchemy.stage": input.stage,
   });
 
-  const listMatches = Effect.fnUntraced(function* () {
+  const listMatchingSandboxes = Effect.fnUntraced(function* () {
     const ids: Array<string> = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
@@ -116,32 +167,66 @@ const sweepPreviewSandboxes = Effect.fn("PreviewSandboxSweep.sweep")(function* (
     return { ids, truncated: true };
   });
 
-  const remove = (sandboxId: string) =>
-    HttpClientRequest.make("DELETE")(`${baseUrl}/sandboxes/${encodeURIComponent(sandboxId)}`).pipe(
-      HttpClientRequest.bearerToken(Redacted.value(input.apiKey)),
-      client.execute,
-      Effect.flatMap((response) =>
-        response.status === 404
-          ? Effect.void
-          : HttpClientResponse.filterStatusOk(response).pipe(Effect.asVoid),
-      ),
+  const initial = yield* listMatchingSandboxes();
+  if (initial.ids.length > 0 || initial.truncated) {
+    yield* Effect.forEach(
+      initial.ids,
+      (sandboxId) =>
+        deleteWithRetry(`${baseUrl}/sandboxes/${encodeURIComponent(sandboxId)}`, input.apiKey),
+      { concurrency: 4, discard: true },
     );
 
-  const initial = yield* listMatches();
-  if (initial.ids.length === 0 && !initial.truncated) return;
-
-  yield* Effect.forEach(initial.ids, remove, { concurrency: 4, discard: true });
-
-  for (let poll = 0; poll < VERIFY_POLLS; poll++) {
-    const remaining = yield* listMatches();
-    if (!remaining.truncated && remaining.ids.length === 0) return;
-    if (poll + 1 < VERIFY_POLLS) {
-      yield* Effect.sleep("2 seconds");
-    } else {
-      return yield* Effect.die(
-        `Preview Daytona sandbox sweep for '${input.stage}' left ${remaining.ids.length} sandbox(es) behind (truncated=${remaining.truncated}).`,
-      );
+    for (let poll = 0; poll < VERIFY_POLLS; poll++) {
+      const remaining = yield* listMatchingSandboxes();
+      if (!remaining.truncated && remaining.ids.length === 0) break;
+      if (poll + 1 < VERIFY_POLLS) {
+        yield* Effect.sleep(VERIFY_POLL_DELAY);
+      } else {
+        return yield* Effect.die(
+          `Preview Daytona sandbox sweep for '${input.stage}' left ${remaining.ids.length} sandbox(es) behind (truncated=${remaining.truncated}).`,
+        );
+      }
     }
+  }
+
+  // Once all stage-owned sandboxes are gone, remove all retained preview image generations.
+  const imageIds: Array<string> = [];
+  let imageCursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const response = yield* HttpClientRequest.get(`${baseUrl}/images`, {
+      urlParams: {
+        anonymous: "false",
+        platform: "false",
+        limit: String(PAGE_LIMIT),
+        ...(imageCursor ? { cursor: imageCursor } : {}),
+      },
+    }).pipe(
+      HttpClientRequest.bearerToken(Redacted.value(input.apiKey)),
+      client.execute,
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(ImageListPage)),
+    );
+    for (const image of response.images) {
+      if (matchesPreviewImage(image, input.stage)) {
+        imageIds.push(image.id);
+      }
+    }
+    imageCursor = response.next_cursor ?? undefined;
+    if (!imageCursor) break;
+  }
+
+  if (imageIds.length > 0) {
+    yield* Effect.forEach(
+      imageIds,
+      (imageId) =>
+        deleteWithRetry(`${baseUrl}/images/${encodeURIComponent(imageId)}`, input.apiKey),
+      { concurrency: 4, discard: true },
+    );
+  }
+  if (imageCursor) {
+    return yield* Effect.die(
+      `Preview Daytona image sweep for '${input.stage}' exceeded ${MAX_PAGES} pages; re-run teardown to finish cleanup.`,
+    );
   }
 });
 

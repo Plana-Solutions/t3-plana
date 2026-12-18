@@ -13,7 +13,11 @@ import {
   makeDaytonaWakeHandlers,
   makeSandboxWakeHttpEffect,
 } from "./daytonaWake.ts";
-import { PlanaSandboxBackups, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
+import {
+  PlanaSandboxBackups,
+  sandboxBackupCredentialsUrl,
+  scopeSandboxBackupKeyForStage,
+} from "./sandboxBackup.ts";
 import { makeDeleteBackup } from "./sandboxBackupDeletion.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
 import { isEphemeralPreviewStage } from "./stagePolicy.ts";
@@ -48,12 +52,15 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
     );
   }
   // Ephemeral preview stages must never inherit dev's backup signing key or hosted app URL.
-  const backupKey = Option.filter(
+  const rawBackupKey = Option.filter(
     yield* Config.option(
       Config.Redacted(isPreview ? "PLANA_PREVIEW_SANDBOX_BACKUP_KEY" : "PLANA_SANDBOX_BACKUP_KEY"),
     ),
     (v) => Redacted.value(v).trim().length > 0,
   );
+  const backupKey = Option.isSome(rawBackupKey)
+    ? Option.some(yield* scopeSandboxBackupKeyForStage(stage, rawBackupKey.value))
+    : Option.none<Redacted.Redacted<string>>();
   if (Option.isNone(backupKey)) {
     yield* Effect.logWarning(
       "PLANA_SANDBOX_BACKUP_KEY is not set, so new sandboxes are not backed up",

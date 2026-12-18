@@ -7,7 +7,11 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
-import { signSandboxBackupToken, verifySandboxBackupToken } from "./sandboxBackup.ts";
+import {
+  scopeSandboxBackupKeyForStage,
+  signSandboxBackupToken,
+  verifySandboxBackupToken,
+} from "./sandboxBackup.ts";
 
 describe("sandbox backup token", () => {
   const key = Redacted.make("backup-key");
@@ -81,5 +85,22 @@ describe("sandbox backup token", () => {
         undefined,
       );
     }).pipe(Effect.provide(layerMac)),
+  );
+
+  it.effect("derives distinct per-stage backup signing keys for pr-<n> previews", () =>
+    Effect.gen(function* () {
+      const pr66Key = yield* scopeSandboxBackupKeyForStage("pr-66", key);
+      const pr99Key = yield* scopeSandboxBackupKeyForStage("pr-99", key);
+      const devKey = yield* scopeSandboxBackupKeyForStage("dev", key);
+
+      expect(Redacted.value(devKey)).toBe(Redacted.value(key));
+      expect(Redacted.value(pr66Key)).not.toBe(Redacted.value(key));
+      expect(Redacted.value(pr66Key)).not.toBe(Redacted.value(pr99Key));
+
+      const pr66Token = yield* signSandboxBackupToken(pr66Key, environmentId);
+      expect(yield* verifySandboxBackupToken(pr66Key, pr66Token)).toBe(environmentId);
+      expect(yield* verifySandboxBackupToken(pr99Key, pr66Token)).toBe(undefined);
+      expect(yield* verifySandboxBackupToken(devKey, pr66Token)).toBe(undefined);
+    }),
   );
 });

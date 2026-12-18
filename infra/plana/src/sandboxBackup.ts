@@ -44,8 +44,22 @@ export const PlanaSandboxBackups = Effect.gen(function* () {
 });
 
 const TOKEN_DOMAIN = "sandbox-backup-v1:";
+const STAGE_KEY_DOMAIN = "plana-preview-stage-key-v1:";
 const encoder = new TextEncoder();
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+
+/**
+ * Derives an isolated per-stage signing key for ephemeral previews so tokens issued for one PR
+ * preview can never verify on another PR or durable stage, while keeping durable stages unchanged.
+ */
+export const scopeSandboxBackupKeyForStage = Effect.fn("SandboxBackup.scopeKeyForStage")(function* (
+  stage: string,
+  key: Redacted.Redacted<string>,
+) {
+  if (!isEphemeralPreviewStage(stage)) return key;
+  const derived = yield* hmacSign(Redacted.value(key), `${STAGE_KEY_DOMAIN}${stage}`);
+  return Redacted.make(Hex.encode(derived));
+});
 
 const importHmacKey = (secret: string | Uint8Array, usage: KeyUsage) =>
   Effect.promise(() =>

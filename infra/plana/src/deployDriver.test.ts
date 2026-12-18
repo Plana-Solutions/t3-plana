@@ -26,7 +26,11 @@ import {
   rollbackStore,
   verifySmokeBody,
 } from "./deployDriver.ts";
-import { matchesPreviewSandbox } from "./previewSandboxSweep.ts";
+import {
+  matchesPreviewImage,
+  matchesPreviewSandbox,
+  previewImageNamePrefix,
+} from "./previewSandboxSweep.ts";
 
 it("resolves stack targets by short name, alias, or entrypoint path", () => {
   assert.equal(resolveStackTarget("policy")?.entrypoint, "infra/plana/alchemy.run.ts");
@@ -576,8 +580,67 @@ it.effect(
       assert.equal((yield* store.load)?.status, "rolled-back");
       yield* store.clearPending();
       assert.isUndefined(yield* store.loadPending);
+
+      // Mutation lease serializes concurrent runs per stack/stage and protects against stolen release.
+      const first = yield* store.acquireLease({
+        ownerId: "owner-1",
+        commitSha: "aaa111",
+        force: false,
+      });
+      assert.isTrue(first.acquired);
+      const contested = yield* store.acquireLease({
+        ownerId: "owner-2",
+        commitSha: "bbb222",
+        force: false,
+      });
+      assert.isFalse(contested.acquired);
+      if (!contested.acquired) {
+        assert.equal(contested.holder.ownerId, "owner-1");
+      }
+      assert.isTrue((yield* store.assertLeaseHeld("owner-1")).held);
+
+      // Explicit --force breaks the lease, and the previous owner's cleanup cannot clear the new lease.
+      const forced = yield* store.acquireLease({
+        ownerId: "owner-2",
+        commitSha: "bbb222",
+        force: true,
+      });
+      assert.isTrue(forced.acquired);
+      assert.isFalse((yield* store.assertLeaseHeld("owner-1")).held);
+      yield* store.releaseLease("owner-1");
+      assert.isTrue((yield* store.assertLeaseHeld("owner-2")).held);
+      yield* store.releaseLease("owner-2");
+      assert.isUndefined(yield* store.loadLease);
     }),
 );
+
+it("matchesPreviewImage scopes Daytona image cleanup strictly to stage-owned non-platform images", () => {
+  assert.equal(previewImageNamePrefix("pr-66"), "planasandboxwake-planasandboximage-pr-66-");
+  assert.isTrue(
+    matchesPreviewImage(
+      { name: "planasandboxwake-planasandboximage-pr-66-abcdef1234567890", platform: false },
+      "pr-66",
+    ),
+  );
+  assert.isFalse(
+    matchesPreviewImage(
+      { name: "planasandboxwake-planasandboximage-pr-66-abcdef1234567890", platform: true },
+      "pr-66",
+    ),
+  );
+  assert.isFalse(
+    matchesPreviewImage(
+      { name: "planasandboxwake-planasandboximage-dev-abcdef1234567890", platform: false },
+      "pr-66",
+    ),
+  );
+  assert.isFalse(
+    matchesPreviewImage(
+      { name: "planasandboxwake-planasandboximage-dev-abcdef1234567890", platform: false },
+      "dev",
+    ),
+  );
+});
 
 it("matchesPreviewSandbox scopes Daytona cleanup strictly to pr-<n> prefix and Alchemy ownership labels", () => {
   assert.isTrue(

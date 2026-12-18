@@ -449,15 +449,12 @@ it.effect(
           }
         }
 
-        // Durable stages retain Daytona images; preview stages destroy them after PreviewSandboxSweep.
+        // Daytona images stay retained across replacements on all stages so active sandboxes never
+        // break during image updates; PreviewSandboxSweep deletes stage-owned images on pr-<n> teardown.
         const image = Object.values(compiled.resources).find(
           (resource) => resource.LogicalId === "PlanaSandboxImage",
         );
-        assert.equal(
-          image?.RemovalPolicy,
-          stage === "pr-66" ? "destroy" : "retain",
-          `${label}: PlanaSandboxImage policy`,
-        );
+        assert.equal(image?.RemovalPolicy, "retain", `${label}: PlanaSandboxImage policy`);
         const sweep = Object.values(compiled.resources).find(
           (resource) => resource.LogicalId === "PreviewSandboxSweep",
         );

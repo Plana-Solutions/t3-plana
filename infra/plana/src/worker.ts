@@ -36,7 +36,11 @@ import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
-import { POLICY_PROD_DOMAIN, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
+import {
+  POLICY_PROD_DOMAIN,
+  sandboxBackupCredentialsUrl,
+  scopeSandboxBackupKeyForStage,
+} from "./sandboxBackup.ts";
 import {
   isEphemeralPreviewStage,
   policyStageOrigin,
@@ -340,9 +344,12 @@ export const layer = PolicyApi.make(
     const filesTokenKey = isPreview
       ? Option.none<Redacted.Redacted<string>>()
       : yield* nonEmptyRedactedConfig("PLANA_FILES_SIGNING_KEY");
-    const sandboxTokenKey = isPreview
+    const rawSandboxTokenKey = isPreview
       ? yield* nonEmptyRedactedConfig("PLANA_PREVIEW_SANDBOX_BACKUP_KEY")
       : yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
+    const sandboxTokenKey = Option.isSome(rawSandboxTokenKey)
+      ? Option.some(yield* scopeSandboxBackupKeyForStage(stage, rawSandboxTokenKey.value))
+      : Option.none<Redacted.Redacted<string>>();
     const bindCredentials = Effect.fn("PolicyWorker.bindCredentials")(function* (
       bucket: Cloudflare.R2.Bucket,
     ) {

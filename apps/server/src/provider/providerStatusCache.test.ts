@@ -7,6 +7,7 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 
+import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 import { hydrateCachedProvider } from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
@@ -89,6 +90,49 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         skills: cachedCodex.skills,
         message: cachedCodex.message,
       },
+    );
+  });
+
+  it("narrows hydrated and warning-merged catalogs to lockedModel", () => {
+    const previousCodex = makeProvider(CODEX_DRIVER, {
+      status: "ready",
+      models: [
+        {
+          slug: "gpt-5.6-sol",
+          name: "GPT-5.6 Sol",
+          isCustom: false,
+          isDefault: true,
+          capabilities: emptyCapabilities,
+        },
+      ],
+    });
+    const lockedFallback = makeProvider(CODEX_DRIVER, {
+      status: "warning",
+      lockedModel: "gpt-6.3-astra",
+      models: [
+        {
+          slug: "gpt-6.3-astra",
+          name: "gpt-6.3-astra",
+          isCustom: true,
+          isDefault: true,
+          capabilities: null,
+        },
+      ],
+    });
+
+    const hydrated = hydrateCachedProvider({
+      cachedProvider: previousCodex,
+      fallbackProvider: lockedFallback,
+    });
+    assert.deepStrictEqual(
+      hydrated.models.map((model) => ({ slug: model.slug, isDefault: model.isDefault })),
+      [{ slug: "gpt-6.3-astra", isDefault: true }],
+    );
+
+    const merged = mergeProviderSnapshot(previousCodex, lockedFallback);
+    assert.deepStrictEqual(
+      merged.models.map((model) => ({ slug: model.slug, isDefault: model.isDefault })),
+      [{ slug: "gpt-6.3-astra", isDefault: true }],
     );
   });
 });

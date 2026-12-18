@@ -15,6 +15,20 @@ const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
 );
 
+export const applyLockedProviderModel = (
+  models: ReadonlyArray<ServerProvider["models"][number]>,
+  lockedModel: string | undefined,
+): ReadonlyArray<ServerProvider["models"][number]> => {
+  if (!lockedModel) return models;
+  const matched = models.find((model) => model.slug === lockedModel);
+  if (matched) {
+    return [matched.isDefault ? matched : { ...matched, isDefault: true }];
+  }
+  return [
+    { slug: lockedModel, name: lockedModel, isCustom: true, isDefault: true, capabilities: null },
+  ];
+};
+
 const mergeProviderModels = (
   fallbackModels: ReadonlyArray<ServerProvider["models"][number]>,
   cachedModels: ReadonlyArray<ServerProvider["models"][number]>,
@@ -78,7 +92,10 @@ export const hydrateCachedProvider = (input: {
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
-    models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+    models: applyLockedProviderModel(
+      mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+      input.fallbackProvider.lockedModel,
+    ),
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,

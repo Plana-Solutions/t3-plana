@@ -57,6 +57,7 @@ import {
   type CodexRateLimitSnapshot,
   type CodexResetCreditsSummary,
 } from "./codexUsageLimits.ts";
+import { applyLockedProviderModel } from "./providerStatusCache.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import packageJson from "../../package.json" with { type: "json" };
 const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
@@ -357,19 +358,7 @@ function parseCodexModelListResponse(
   }));
 }
 
-export function applyLockedCodexModel(
-  models: ReadonlyArray<ServerProviderModel>,
-  lockedModel: string | undefined,
-): ReadonlyArray<ServerProviderModel> {
-  if (!lockedModel) return models;
-  const matched = models.find((model) => model.slug === lockedModel);
-  if (matched) {
-    return [matched.isDefault ? matched : { ...matched, isDefault: true }];
-  }
-  return [
-    { slug: lockedModel, name: lockedModel, isCustom: true, isDefault: true, capabilities: null },
-  ];
-}
+export const applyLockedCodexModel = applyLockedProviderModel;
 
 export function applyPreferredCodexDefaultModel(
   models: ReadonlyArray<ServerProviderModel>,
@@ -1094,7 +1083,7 @@ const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvid
   codexSettings: CodexSettings,
 ): Effect.fn.Return<ServerProviderDraft> {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
-  const lockedModel = codexSettings.lockedModel.trim() || undefined;
+  const lockedModel = codexSettings.lockedModel || undefined;
   const models = applyLockedCodexModel(emptyCodexModelsFromSettings(codexSettings), lockedModel);
 
   if (!codexSettings.enabled) {
@@ -1196,7 +1185,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
 > {
   const resolvedEnvironment = providerProbeEnvironment(environment ?? process.env);
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const lockedModel = codexSettings.lockedModel.trim() || undefined;
+  const lockedModel = codexSettings.lockedModel || undefined;
   const emptyModels = applyLockedCodexModel(
     emptyCodexModelsFromSettings(codexSettings),
     lockedModel,

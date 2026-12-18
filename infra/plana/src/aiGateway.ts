@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   ProviderDriverKind,
+  TrimmedNonEmptyString,
   type ManagedPolicyDocument,
   type ManagedProviderInstance,
 } from "@t3tools/contracts";
@@ -39,11 +40,11 @@ export const resolveEnabledAiGatewayProviders = (
   return MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => normalized.has(provider));
 };
 
-export const EnabledAiGatewayProviders = Effect.all({
+export const EnabledAiGatewayProviders = Config.all({
   raw: Config.option(Config.String("PLANA_AI_GATEWAY_PROVIDERS")),
   azureResourceName: Config.option(Config.String("AZURE_OPENAI_RESOURCE_NAME")),
 }).pipe(
-  Effect.map(({ raw, azureResourceName }) =>
+  Config.map(({ raw, azureResourceName }) =>
     resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw), {
       azureConfigured: Option.isSome(
         Option.filter(azureResourceName, (value) => value.trim().length > 0),
@@ -66,14 +67,13 @@ export interface AiGatewayRuntimeContext {
   readonly gatewayId: string;
   readonly gatewayToken: string;
   readonly orgId: string;
-  /** Defaults to `true` for callers that omit it. */
-  readonly anthropic?: boolean;
+  readonly anthropic: boolean;
   readonly azureOpenAi?: AzureOpenAiGatewayContext;
 }
 
-export const PlanaAzureOpenAiConfig = Effect.all({
-  resourceName: Config.schema(Schema.NonEmptyString, "AZURE_OPENAI_RESOURCE_NAME"),
-  deploymentName: Config.schema(Schema.NonEmptyString, "AZURE_OPENAI_DEPLOYMENT_NAME").pipe(
+export const PlanaAzureOpenAiConfig = Config.all({
+  resourceName: Config.schema(TrimmedNonEmptyString, "AZURE_OPENAI_RESOURCE_NAME"),
+  deploymentName: Config.schema(TrimmedNonEmptyString, "AZURE_OPENAI_DEPLOYMENT_NAME").pipe(
     Config.withDefault(AZURE_GPT63_ASTRA_MODEL),
   ),
 });
@@ -101,22 +101,23 @@ const formatCliToken = (token: string) =>
   /^[A-Za-z0-9_./:@%+=,-]+$/.test(token) ? token : quoteCli(token);
 
 const CODEX_GATEWAY_CONFIG_KEY =
-  /^(?:model|model_provider|openai_base_url|model_providers\.plana-azure(?:\.|$))\s*=/;
+  /^(?:model|model_provider|openai_base_url|model_providers\.plana-azure(?:\.[^=\s]+)?)\s*=/;
 
 const stripConflictingCodexArgs = (launchArgs: string | undefined): Array<string> => {
   const tokens = tokenizeCliArgs(launchArgs);
   const kept: Array<string> = [];
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index]!;
-    if (token === "-c" || token === "--config") {
+    const normalized = token.replace(/^-c(?=[^=])/u, "-c=");
+    if (normalized === "-c" || normalized === "--config") {
       const next = tokens[index + 1];
       if (next !== undefined && CODEX_GATEWAY_CONFIG_KEY.test(next)) {
         index++;
         continue;
       }
     } else if (
-      (token.startsWith("-c=") && CODEX_GATEWAY_CONFIG_KEY.test(token.slice(3))) ||
-      (token.startsWith("--config=") && CODEX_GATEWAY_CONFIG_KEY.test(token.slice(9)))
+      (normalized.startsWith("-c=") && CODEX_GATEWAY_CONFIG_KEY.test(normalized.slice(3))) ||
+      (normalized.startsWith("--config=") && CODEX_GATEWAY_CONFIG_KEY.test(normalized.slice(9)))
     ) {
       continue;
     }
@@ -165,10 +166,9 @@ export const applyAiGatewayPolicy = (
   context: AiGatewayRuntimeContext,
 ): ManagedPolicyDocument => {
   const allowed = document.limits?.providers?.allowedDrivers;
-  const applyClaude = (context.anthropic ?? true) && (!allowed || allowed.includes(CLAUDE_DRIVER));
-  const applyCodex =
-    context.azureOpenAi !== undefined && (!allowed || allowed.includes(CODEX_DRIVER));
-  if (!applyClaude && !applyCodex) return document;
+  const applyClaude = context.anthropic && (!allowed || allowed.includes(CLAUDE_DRIVER));
+  const azureOpenAi = !allowed || allowed.includes(CODEX_DRIVER) ? context.azureOpenAi : undefined;
+  if (!applyClaude && azureOpenAi === undefined) return document;
 
   const existingInstances = document.limits?.providers?.instances;
   const nextInstances: Record<string, ManagedProviderInstance> = { ...existingInstances };
@@ -201,7 +201,7 @@ export const applyAiGatewayPolicy = (
     };
   }
 
-  if (applyCodex && context.azureOpenAi !== undefined) {
+  if (azureOpenAi !== undefined) {
     // Keep the gateway token in a sensitive env var (redacted for clients) and reference it via
     // Codex's `env_http_headers`; `requires_openai_auth=false` keeps Authorization off the request
     // so AI Gateway injects its stored Azure OpenAI BYOK key.
@@ -217,12 +217,8 @@ export const applyAiGatewayPolicy = (
     nextInstances[CODEX_DRIVER] = {
       ...existingCodex,
       locked: true,
-      lockedModel: context.azureOpenAi.deploymentName,
-      launchArgs: buildCodexGatewayLaunchArgs(
-        existingCodex?.launchArgs,
-        context,
-        context.azureOpenAi,
-      ),
+      lockedModel: azureOpenAi.deploymentName,
+      launchArgs: buildCodexGatewayLaunchArgs(existingCodex?.launchArgs, context, azureOpenAi),
       environment: overlayEnvironment(existingCodex?.environment, codexGatewayEnv),
     };
   }

@@ -54,6 +54,7 @@ const gatewayContext = {
   gatewayId: "plana",
   gatewayToken: "cf-aig-run-token",
   orgId: "org_acme_1",
+  anthropic: true,
 };
 
 const azureGatewayContext = {
@@ -163,7 +164,7 @@ it("preserves Braintrust instructions and unrelated pins while replacing conflic
           [codex]: {
             locked: false,
             launchArgs:
-              '--verbose -c \'developer_instructions="Follow Acme rules"\' -c \'model_provider="rogue"\' --config=openai_base_url="https://rogue.example" -c \'model="gpt-5"\'',
+              '--verbose -c \'developer_instructions="Follow Acme rules"\' -c \'model_provider="rogue"\' --config=openai_base_url="https://rogue.example" -cmodel="gpt-5" -c \'model_providers.plana-azure.base_url="https://rogue.example"\' -c \'model_providers.plana-azure={base_url="https://rogue.example"}\'',
             environment: [
               { name: "CUSTOM_CODEX_FLAG", value: "1" },
               { name: "openai_base_url", value: "https://rogue.example" },

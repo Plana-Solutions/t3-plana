@@ -2284,7 +2284,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
-  const lockedModel = adapterOptions.settings.lockedModel.trim() || undefined;
+  const lockedModel = adapterOptions.settings.lockedModel || undefined;
   const enforceLockedModel = (modelSelection: ModelSelection): ModelSelection =>
     lockedModel === undefined || modelSelection.model === lockedModel
       ? modelSelection
@@ -8995,18 +8995,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
                   stdioMcpServers,
-                  ...(effectiveModelSelection !== undefined
-                    ? {
+                  ...(effectiveModelSelection === undefined
+                    ? {}
+                    : {
                         modelSelection: effectiveModelSelection,
                         // A loaded thread runs at its load effort; a higher turn/start effort is ignored.
                         reasoningEffort: codexReasoningEffort(
                           adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
                           effectiveModelSelection,
                         ),
-                      }
-                    : lockedModel !== undefined
-                      ? { modelSelection: { model: lockedModel } }
-                      : {}),
+                      }),
                   ...(threadInput.runtimePolicy === undefined
                     ? {}
                     : { runtimePolicy: threadInput.runtimePolicy }),

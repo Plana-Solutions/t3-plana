@@ -113,6 +113,7 @@ import {
   decodeProjectCase,
   decodeProjectCases,
   decodeProperties,
+  findPropertyApp,
   looseChats,
   openProjectView,
   projectChats,
@@ -131,6 +132,7 @@ import {
   type ProjectLifecycleChange,
   caseLinks,
   planaCatalog,
+  planaCatalogFor,
   planaSidebarView,
   projectCaseRead,
 } from "./projectSidebarState";
@@ -228,24 +230,29 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
     );
   }, [background, environmentId, appId, canOperate, desk, key, title]);
+  const catalog = useAtomValue(
+    draft && draft.threadRef.environmentId !== target?.environmentId
+      ? planaCatalogFor(draft.threadRef.environmentId)
+      : planaCatalog,
+  );
+  const app =
+    scope && catalog?.app && scope.app !== catalog.app.id
+      ? findPropertyApp(catalog.shown.filter((entry) => entry.id === scope.app))
+      : catalog?.app;
   const projects = useEnvironmentQuery(
-    project &&
-      target?.app &&
-      thread?.environmentId === target.environmentId &&
-      scope?.app === target.app.id
-      ? projectCaseRead(target.environmentId, target.app, scope.desk, project.key)
+    project && app && scope && catalog && thread?.environmentId === catalog.environmentId
+      ? projectCaseRead(catalog.environmentId, app, scope.desk, project.key)
       : null,
   );
-  if (!target || !thread || target.environmentId !== thread.environmentId)
+  if (!catalog || !thread || catalog.environmentId !== thread.environmentId)
     return draft ? { title: draft.title, sendBlock: gt`Unavailable` } : null;
   if (!project) return { title: null };
-  const app = target.app;
   const current =
     app &&
     decodeProjectCase(projects.data?.structuredContent).find(
       (item) => item.key === project.key && executorDeskScope(app.id, item.desk) === project.scope,
     );
-  const loading = target.app ? projects.isPending : target.loading;
+  const loading = app ? projects.isPending : catalog.loading;
   return {
     title: `${project.displayKey} ${current?.title ?? project.title}`,
     sendBlock: loading ? gt`Loading…` : current && !current.deletedAt ? null : gt`Unavailable`,

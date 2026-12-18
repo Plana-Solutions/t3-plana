@@ -271,6 +271,7 @@ const readRecordString = (record: unknown, key: string): string | undefined => {
 
 const captureWorkerVersions = Effect.fn("SafeDeploy.captureWorkerVersions")(function* (
   snapshot: Alchemist.StackPlan,
+  excludeFqns?: ReadonlySet<string>,
 ) {
   const workers: Array<
     PlannedWorkerRef & {
@@ -280,6 +281,7 @@ const captureWorkerVersions = Effect.fn("SafeDeploy.captureWorkerVersions")(func
     }
   > = [];
   for (const worker of extractPlannedWorkers(snapshot.native)) {
+    if (excludeFqns?.has(worker.fqn)) continue;
     const lookup = yield* fetchWorkerDeployment(
       snapshot.context,
       worker.accountId,
@@ -1192,7 +1194,9 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
     readonly stage: string;
     readonly lease?: ActiveMutationLease | undefined;
     readonly dryRun: boolean;
+    readonly force?: boolean | undefined;
     readonly recreatingFqns?: ReadonlySet<string> | undefined;
+    readonly updatingFqns?: ReadonlySet<string> | undefined;
   }) {
     const intent = yield* input.store.loadReplacementIntent;
     if (!intent) {
@@ -1215,13 +1219,16 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
       if (stillAtOldIdentity) {
         continue;
       }
+      const canResumeViaPlan =
+        input.recreatingFqns?.has(replaced.fqn) === true ||
+        (input.force === true && input.updatingFqns?.has(replaced.fqn) === true);
       if (
         !identity.accountId ||
         !identity.scriptName ||
         !identity.versionId ||
         !identity.deploymentId
       ) {
-        if (input.recreatingFqns?.has(replaced.fqn)) {
+        if (canResumeViaPlan) {
           resumedReplacements.push({
             logicalId: replaced.logicalId,
             fqn: replaced.fqn,
@@ -1234,7 +1241,7 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
         }
         return {
           ok: false as const,
-          reason: `Interrupted Worker replacement for '${replaced.logicalId}' left incomplete state; inspect Cloudflare and re-apply before continuing.`,
+          reason: `Interrupted Worker replacement for '${replaced.logicalId}' left incomplete state; inspect Cloudflare and re-apply (or pass --force on a forward update) before continuing.`,
         };
       }
       const verified = yield* verifyReplacedWorkerLive(
@@ -1248,6 +1255,17 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
         3,
       );
       if (!verified.ok) {
+        if (canResumeViaPlan) {
+          resumedReplacements.push({
+            logicalId: replaced.logicalId,
+            fqn: replaced.fqn,
+            previousScriptName: replaced.previousScriptName,
+            previousAccountId: replaced.previousAccountId,
+            previousVersionId: replaced.previousVersionId,
+            previousDeploymentId: replaced.previousDeploymentId,
+          });
+          continue;
+        }
         return {
           ok: false as const,
           reason: `Interrupted Worker replacement for '${replaced.logicalId}' (${identity.scriptName}) is not yet verified live (${verified.reason}).`,
@@ -1380,7 +1398,6 @@ const deploySingleStack = (input: {
         );
         if (!shouldApply) return process.exitCode !== 1;
 
-        const plannedWorkers = yield* captureWorkerVersions(snapshot);
         const plannedReplacedWorkers = extractReplacedWorkers(snapshot.native);
         const recreatingFqns = new Set(
           Object.values(snapshot.native.resources)
@@ -1391,8 +1408,12 @@ const deploySingleStack = (input: {
             )
             .map((node) => node.resource.FQN),
         );
-        const fqnByLogicalId = new Map(
-          plannedWorkers.map((worker) => [worker.logicalId, worker.fqn]),
+        const updatingFqns = new Set(
+          Object.values(snapshot.native.resources)
+            .filter(
+              (node) => node.resource.Type === "Cloudflare.Worker" && node.action === "update",
+            )
+            .map((node) => node.resource.FQN),
         );
         const deploymentId = NodeCrypto.randomUUID();
         const startedAt = DateTime.formatIso(yield* DateTime.now);
@@ -1417,22 +1438,33 @@ const deploySingleStack = (input: {
           stage: input.stage,
           lease,
           dryRun: false,
+          force: input.force,
           recreatingFqns,
+          updatingFqns,
         });
         if (!priorReplacement.ok) {
           printError(priorReplacement.reason);
           process.exitCode = 1;
           return false;
         }
+        // Preserve original saved replacement intent fields over cleanup-only plan retries for
+        // the same FQN so `previous*` never gets overwritten with the new Worker's attributes.
         const replacedWorkersByFqn = new Map<string, ReplacedWorkerRef>();
-        for (const worker of priorReplacement.resumedReplacements) {
+        for (const worker of plannedReplacedWorkers) {
           replacedWorkersByFqn.set(worker.fqn, worker);
         }
-        for (const worker of plannedReplacedWorkers) {
+        for (const worker of priorReplacement.resumedReplacements) {
           replacedWorkersByFqn.set(worker.fqn, worker);
         }
         const replacedWorkers = [...replacedWorkersByFqn.values()].toSorted((a, b) =>
           a.logicalId.localeCompare(b.logicalId),
+        );
+        const plannedWorkers = yield* captureWorkerVersions(
+          snapshot,
+          new Set(replacedWorkers.map((worker) => worker.fqn)),
+        );
+        const fqnByLogicalId = new Map(
+          plannedWorkers.map((worker) => [worker.logicalId, worker.fqn]),
         );
 
         // Reconcile any interrupted file-based rollback recovery marker first so a delayed
@@ -1765,16 +1797,8 @@ const deploySingleStack = (input: {
           }
         }
 
-        if (appliedReceipt) {
-          yield* store.save(appliedReceipt);
-          yield* store.clearPending();
-          saveLocalReceipt(appliedReceipt);
-        } else if (!unconfirmedWorkers && plannedWorkers.length > 0) {
-          yield* store.clearPending();
-        }
-
         // Invalidate obsolete rollback receipts referencing physically replaced Workers once the
-        // replacement is verified, then clear the replacement intent marker.
+        // replacement is verified, before writing any new confirmed receipt for other Workers.
         if (!unconfirmedWorkers && replacedWorkers.length > 0) {
           yield* pruneObsoleteReplacedReceipts({
             store,
@@ -1783,6 +1807,14 @@ const deploySingleStack = (input: {
             replacedLogicalIds: new Set(replacedWorkers.map((worker) => worker.logicalId)),
           });
           yield* store.clearReplacementIntent();
+        }
+
+        if (appliedReceipt) {
+          yield* store.save(appliedReceipt);
+          yield* store.clearPending();
+          saveLocalReceipt(appliedReceipt);
+        } else if (!unconfirmedWorkers && plannedWorkers.length > 0) {
+          yield* store.clearPending();
         }
 
         if (unconfirmedWorkers) {
@@ -2085,6 +2117,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             | "file-recovery-complete" = "file";
           let receipt: ApplyReceipt;
           const fileRecovery = yield* receipts.loadFileRecovery;
+          const pending = fileRecovery ? undefined : yield* receipts.loadPending;
           if (fileRecovery) {
             const recoveryMatchesBaseline = yield* checkPendingMatchesBaseline(
               scan.context,
@@ -2101,23 +2134,36 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
               receipt = fileRecovery;
               receiptSource = "file-recovery";
             }
+          } else if (pending?.status === "rolling-back") {
+            const pendingMatchesBaseline = yield* checkPendingMatchesBaseline(
+              scan.context,
+              pending,
+            );
+            if (pendingMatchesBaseline) {
+              receipt = pending;
+              receiptSource = "rolling-back-complete";
+            } else if (input.receiptPath) {
+              return yield* new SafeDeployError({
+                message: `An interrupted rollback is already in progress for ${input.target.name}/${input.stage}. Run \`deploy:rollback ${input.target.name} --stage ${input.stage}\` (without --receipt) to resolve it first.`,
+              });
+            } else {
+              receipt = pending;
+              receiptSource = "rolling-back";
+            }
           } else if (input.receiptPath) {
             receipt = loadLegacyReceipt(input.target.name, input.stage, input.receiptPath);
             receiptSource = "file";
           } else {
-            const pending = yield* receipts.loadPending;
             const confirmed = yield* receipts.load;
             const pendingMatchesBaseline = pending
               ? yield* checkPendingMatchesBaseline(scan.context, pending)
               : true;
             const pendingChangedLive = pending !== undefined && !pendingMatchesBaseline;
-            const pendingRollbackComplete =
-              pending?.status === "rolling-back" && pendingMatchesBaseline;
             const selected = selectRollbackReceipt({
               pending,
               confirmed,
               pendingChangedLive,
-              pendingRollbackComplete,
+              pendingRollbackComplete: false,
             });
             if (selected) {
               receipt = selected.receipt;

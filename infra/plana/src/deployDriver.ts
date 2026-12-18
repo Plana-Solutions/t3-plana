@@ -890,16 +890,26 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
     loadFileRecovery: Effect.map(state.getOutput(fileRecoveryKey), decodeOptional),
     loadReplacementIntent: Effect.map(state.getOutput(replacementKey), decodeOptionalReplacement),
     outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
-    readWorkerIdentity: (fqn: string) =>
-      Effect.map(workerRow(fqn), (entry) => ({
-        accountId: readAttrString(entry?.row.attr, "accountId") ?? null,
+    readWorkerIdentity: Effect.fn("Rollback.readWorkerIdentity")(function* (fqn: string) {
+      const row = yield* state.get({ stack: stack.name, stage: stack.stage, fqn });
+      const attr =
+        row &&
+        row.kind !== "action" &&
+        row.resourceType === "Cloudflare.Worker" &&
+        (row.status === "created" ||
+          row.status === "updated" ||
+          row.status === "updating" ||
+          row.status === "replaced")
+          ? row.attr
+          : undefined;
+      return {
+        accountId: readAttrString(attr, "accountId") ?? null,
         scriptName:
-          readAttrString(entry?.row.attr, "workerName") ??
-          readAttrString(entry?.row.attr, "scriptName") ??
-          null,
-        versionId: readAttrString(entry?.row.attr, "versionId") ?? null,
-        deploymentId: readAttrString(entry?.row.attr, "deploymentId") ?? null,
-      })),
+          readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName") ?? null,
+        versionId: readAttrString(attr, "versionId") ?? null,
+        deploymentId: readAttrString(attr, "deploymentId") ?? null,
+      };
+    }),
     readWorkerDeploymentState: (
       fqn: string,
       worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
@@ -1033,6 +1043,27 @@ export interface ReplacedWorkerRef {
   readonly previousDeploymentId: string | undefined;
 }
 
+const readPreReplacementAttr = (state: unknown): unknown => {
+  let current: unknown = state;
+  let depth = 0;
+  while (
+    depth < 8 &&
+    current !== null &&
+    typeof current === "object" &&
+    "status" in current &&
+    ((current as { readonly status?: unknown }).status === "replaced" ||
+      (current as { readonly status?: unknown }).status === "replacing") &&
+    "old" in current &&
+    (current as { readonly old?: unknown }).old !== undefined
+  ) {
+    current = (current as { readonly old?: unknown }).old;
+    depth++;
+  }
+  return current !== null && typeof current === "object" && "attr" in current
+    ? (current as { readonly attr?: unknown }).attr
+    : undefined;
+};
+
 /** Extracts Cloudflare Workers undergoing an approved physical replacement (`action === "replace"`). */
 export const extractReplacedWorkers = (
   plan: Pick<Plan.Plan, "resources">,
@@ -1043,7 +1074,7 @@ export const extractReplacedWorkers = (
       continue;
     }
     const state = "state" in node ? node.state : undefined;
-    const attr = state && "attr" in state ? state.attr : undefined;
+    const attr = readPreReplacementAttr(state);
     workers.push({
       logicalId: node.resource.LogicalId,
       fqn: node.resource.FQN,

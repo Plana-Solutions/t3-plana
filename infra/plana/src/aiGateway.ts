@@ -55,7 +55,6 @@ export const EnabledAiGatewayProviders = Effect.all({
 export const AZURE_GPT63_ASTRA_MODEL = "gpt-6.3-astra";
 export const PLANA_AZURE_CODEX_PROVIDER_ID = "plana-azure";
 export const PLANA_AI_GATEWAY_AUTH_ENV = "PLANA_AI_GATEWAY_AUTHORIZATION";
-export const PLANA_CODEX_LOCKED_MODEL_ENV = "T3CODE_CODEX_LOCKED_MODEL";
 
 export interface AzureOpenAiGatewayContext {
   readonly resourceName: string;
@@ -208,7 +207,6 @@ export const applyAiGatewayPolicy = (
     // so AI Gateway injects its stored Azure OpenAI BYOK key.
     const codexGatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
       { name: "OPENAI_BASE_URL", value: "" },
-      { name: PLANA_CODEX_LOCKED_MODEL_ENV, value: context.azureOpenAi.deploymentName },
       {
         name: PLANA_AI_GATEWAY_AUTH_ENV,
         value: `Bearer ${context.gatewayToken}`,
@@ -219,6 +217,7 @@ export const applyAiGatewayPolicy = (
     nextInstances[CODEX_DRIVER] = {
       ...existingCodex,
       locked: true,
+      lockedModel: context.azureOpenAi.deploymentName,
       launchArgs: buildCodexGatewayLaunchArgs(
         existingCodex?.launchArgs,
         context,

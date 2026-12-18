@@ -9,7 +9,6 @@ import {
   AZURE_GPT63_ASTRA_MODEL,
   PLANA_AI_GATEWAY_AUTH_ENV,
   PLANA_AZURE_CODEX_PROVIDER_ID,
-  PLANA_CODEX_LOCKED_MODEL_ENV,
   resolveEnabledAiGatewayProviders,
 } from "./aiGateway.ts";
 import { spendWindows } from "./aiSpend.ts";
@@ -103,10 +102,10 @@ it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without
   const codexPin = effective.limits?.providers?.instances?.[codex];
   assert.isDefined(codexPin);
   assert.equal(codexPin?.locked, true);
+  assert.equal(codexPin?.lockedModel, AZURE_GPT63_ASTRA_MODEL);
   assert.notInclude(codexPin?.launchArgs ?? "", gatewayContext.gatewayToken);
   assert.deepEqual(codexPin?.environment, [
     { name: "OPENAI_BASE_URL", value: "" },
-    { name: PLANA_CODEX_LOCKED_MODEL_ENV, value: AZURE_GPT63_ASTRA_MODEL },
     {
       name: PLANA_AI_GATEWAY_AUTH_ENV,
       value: "Bearer cf-aig-run-token",
@@ -202,14 +201,10 @@ it("preserves Braintrust instructions and unrelated pins while replacing conflic
 
   const codexPin = effective.limits?.providers?.instances?.[codex];
   assert.equal(codexPin?.locked, true);
+  assert.equal(codexPin?.lockedModel, AZURE_GPT63_ASTRA_MODEL);
   assert.deepEqual(
     codexPin?.environment?.map((variable) => variable.name),
-    [
-      "CUSTOM_CODEX_FLAG",
-      "OPENAI_BASE_URL",
-      PLANA_CODEX_LOCKED_MODEL_ENV,
-      PLANA_AI_GATEWAY_AUTH_ENV,
-    ],
+    ["CUSTOM_CODEX_FLAG", "OPENAI_BASE_URL", PLANA_AI_GATEWAY_AUTH_ENV],
   );
   const codexTokens = tokenizeCliArgs(codexPin?.launchArgs);
   assert.equal(codexTokens[0], "--verbose");

@@ -285,6 +285,7 @@ export function validateManagedClientSettings(
 const PINNED_CONFIG_FIELDS = [
   "binaryPath",
   "launchArgs",
+  "lockedModel",
   "authMethod",
   "gcpProject",
   "gcpLocation",

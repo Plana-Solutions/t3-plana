@@ -223,6 +223,7 @@ function withFakeCodexEnv<A, E, R>(
     const config = decodeCodexSettings({
       binaryPath: codexPath,
       launchArgs: input.launchArgs,
+      lockedModel: input.lockedModel,
       customModels: input.customModels,
     });
     const textGeneration = yield* makeCodexTextGeneration(
@@ -245,7 +246,6 @@ function withFakeCodexEnv<A, E, R>(
             revision: "test",
           })
         : undefined,
-      input.lockedModel,
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);

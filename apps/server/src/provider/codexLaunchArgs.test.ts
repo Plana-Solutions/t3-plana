@@ -8,8 +8,6 @@ import {
   codexAppServerArgs,
   codexExecLaunchArgs,
   resolveCodexLaunchArgs,
-  resolveLockedCodexModel,
-  T3CODE_CODEX_LOCKED_MODEL_ENV,
 } from "./codexLaunchArgs.ts";
 
 const decodeCodexSettings = Schema.decodeUnknownSync(CodexSettings);
@@ -68,28 +66,6 @@ describe("codexExecLaunchArgs", () => {
     NodeAssert.deepStrictEqual(
       codexExecLaunchArgs('--strict-config --enable foo --listen off --config model="gpt 5"'),
       ["--strict-config", "--enable", "foo", "--config", "model=gpt 5"],
-    );
-  });
-});
-
-describe("resolveLockedCodexModel", () => {
-  it("honors only policy-locked model environment entries", () => {
-    NodeAssert.strictEqual(
-      resolveLockedCodexModel([
-        { name: T3CODE_CODEX_LOCKED_MODEL_ENV, value: "gpt-6.3-astra", sensitive: false },
-      ]),
-      undefined,
-    );
-    NodeAssert.strictEqual(
-      resolveLockedCodexModel([
-        {
-          name: T3CODE_CODEX_LOCKED_MODEL_ENV,
-          value: " gpt-6.3-astra ",
-          sensitive: false,
-          locked: true,
-        },
-      ]),
-      "gpt-6.3-astra",
     );
   });
 });

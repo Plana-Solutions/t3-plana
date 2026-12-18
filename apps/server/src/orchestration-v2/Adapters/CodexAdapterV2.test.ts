@@ -12778,9 +12778,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       );
       const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-        settings: DEFAULT_CODEX_SETTINGS,
+        settings: { ...DEFAULT_CODEX_SETTINGS, lockedModel },
         environment: {},
-        lockedModel,
         clientFactory: { open: () => Effect.succeed(client) },
         digest: yield* Digest.Digest,
         fileSystem: yield* FileSystem.FileSystem,

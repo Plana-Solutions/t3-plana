@@ -407,6 +407,22 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           },
         },
       });
+      const lockedCodex = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: {
+            providers: {
+              instances: {
+                codex: { locked: true, lockedModel: "gpt-6.3-astra" },
+              },
+            },
+          },
+        }),
+      );
+      assert.deepEqual<unknown>(lockedCodex.summary?.limits?.providers?.lockedInstanceFields, {
+        codex: ["config.lockedModel", "config.setupMode"],
+      });
       assert.equal(
         disallowedDriverReason(policy.summary, ProviderDriverKind.make("cursor")),
         "Example Corp's policy does not allow the Grok Build provider.",

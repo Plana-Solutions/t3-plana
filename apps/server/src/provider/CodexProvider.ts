@@ -1092,9 +1092,9 @@ const emptyCodexModelsFromSettings = (codexSettings: CodexSettings): ServerProvi
 
 const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvider")(function* (
   codexSettings: CodexSettings,
-  lockedModel?: string,
 ): Effect.fn.Return<ServerProviderDraft> {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
+  const lockedModel = codexSettings.lockedModel.trim() || undefined;
   const models = applyLockedCodexModel(emptyCodexModelsFromSettings(codexSettings), lockedModel);
 
   if (!codexSettings.enabled) {
@@ -1189,7 +1189,6 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
   managedAuth?: ServerProvider["auth"],
-  lockedModel?: string,
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
@@ -1197,6 +1196,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
 > {
   const resolvedEnvironment = providerProbeEnvironment(environment ?? process.env);
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const lockedModel = codexSettings.lockedModel.trim() || undefined;
   const emptyModels = applyLockedCodexModel(
     emptyCodexModelsFromSettings(codexSettings),
     lockedModel,

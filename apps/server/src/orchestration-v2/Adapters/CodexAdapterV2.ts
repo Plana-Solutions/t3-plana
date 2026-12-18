@@ -145,7 +145,7 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { resolveCodexLaunchArgs, resolveLockedCodexModel } from "../../provider/codexLaunchArgs.ts";
+import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -2218,7 +2218,6 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   } satisfies CodexSettings;
 
   const mergedEnvironment = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
-  const lockedModel = resolveLockedCodexModel(environment);
   return yield* makeCodexAdapterV2({
     instanceId,
     settings,
@@ -2227,7 +2226,6 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
       config.setupMode === "managed"
         ? mergedEnvironment
         : yield* withVendorCliInstallPath(mergedEnvironment),
-    ...(lockedModel === undefined ? {} : { lockedModel }),
     clientFactory,
     digest,
     fileSystem,
@@ -2243,8 +2241,6 @@ export interface CodexAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly settings: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
-  /** Policy-locked model slug enforced on every thread and turn request. */
-  readonly lockedModel?: string;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
   /** The provider's published models, read per turn for catalog defaults. */
@@ -2287,8 +2283,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
       );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
-  const { clientFactory, digest, fileSystem, idAllocator, lockedModel, serverConfig } =
-    adapterOptions;
+  const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
+  const lockedModel = adapterOptions.settings.lockedModel.trim() || undefined;
   const enforceLockedModel = (modelSelection: ModelSelection): ModelSelection =>
     lockedModel === undefined || modelSelection.model === lockedModel
       ? modelSelection

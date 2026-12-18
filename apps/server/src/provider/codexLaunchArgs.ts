@@ -1,23 +1,7 @@
-import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 const T3CODE_CODEX_LAUNCH_ARGS_ENV = "T3CODE_CODEX_LAUNCH_ARGS";
-export const T3CODE_CODEX_LOCKED_MODEL_ENV = "T3CODE_CODEX_LOCKED_MODEL";
-
-/** Only policy-locked environment entries may pin Codex's model across threads and turns. */
-export const resolveLockedCodexModel = (
-  instanceEnvironment: ProviderInstanceEnvironment | undefined,
-): string | undefined => {
-  const entry = (instanceEnvironment ?? []).findLast(
-    (variable) =>
-      variable.locked === true &&
-      variable.name.toUpperCase() === T3CODE_CODEX_LOCKED_MODEL_ENV &&
-      typeof variable.value === "string" &&
-      variable.value.trim().length > 0,
-  );
-  return typeof entry?.value === "string" ? entry.value.trim() : undefined;
-};
 
 export const resolveCodexLaunchArgs = (
   launchArgs?: string,

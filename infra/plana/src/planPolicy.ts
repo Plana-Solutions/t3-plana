@@ -2,7 +2,71 @@ import type * as Plan from "alchemy/Plan";
 
 const DESTRUCTIVE_ACTION_KINDS = ["delete", "orphaned", "replace", "sub-delete", "unbind"] as const;
 export type DestructiveActionKind = (typeof DESTRUCTIVE_ACTION_KINDS)[number];
-export type PlanViolationKind = DestructiveActionKind | "forbidden-write";
+export type PlanViolationKind =
+  | DestructiveActionKind
+  | "forbidden-write"
+  | "unsafe-replace-restart";
+
+const readNonEmptyString = (record: unknown, key: string): string | undefined => {
+  if (record === null || typeof record !== "object" || !(key in record)) return undefined;
+  const value = (record as Record<string, unknown>)[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+};
+
+const readWorkerName = (record: unknown): string | undefined =>
+  readNonEmptyString(record, "workerName") ??
+  readNonEmptyString(record, "scriptName") ??
+  readNonEmptyString(record, "name");
+
+const hasUnresolvedWorkerName = (props: unknown): boolean => {
+  if (props === null || typeof props !== "object") return false;
+  for (const key of ["name", "workerName", "scriptName"] as const) {
+    if (key in props) {
+      const value = (props as Record<string, unknown>)[key];
+      if (value !== undefined && typeof value !== "string") return true;
+    }
+  }
+  return false;
+};
+
+// Detects `replace` restarts whose desired Cloudflare Worker name collides with a generation
+// awaiting post-create cleanup (which would cause Alchemy GC to delete the newly created Worker).
+const findConflictingReplaceRestartDetail = (node: Plan.Apply): string | undefined => {
+  if (
+    node.action !== "replace" ||
+    node.resource.Type !== "Cloudflare.Worker" ||
+    node.restart !== true
+  ) {
+    return undefined;
+  }
+  if (hasUnresolvedWorkerName(node.props)) {
+    return `replace restart of ${node.resource.Type} (${node.resource.FQN}) uses an unresolved Worker name while earlier generations are still awaiting cleanup`;
+  }
+  const desiredName = readWorkerName(node.props);
+  if (!desiredName) return undefined;
+  const desiredAccountId = readNonEmptyString(node.props, "accountId");
+  let current: unknown = "state" in node ? node.state : undefined;
+  let depth = 0;
+  while (depth < 16 && current !== null && typeof current === "object") {
+    const genAttr = "attr" in current ? (current as { readonly attr?: unknown }).attr : undefined;
+    const genProps =
+      "props" in current ? (current as { readonly props?: unknown }).props : undefined;
+    const genName = readWorkerName(genAttr) ?? readWorkerName(genProps);
+    const genAccountId =
+      readNonEmptyString(genAttr, "accountId") ?? readNonEmptyString(genProps, "accountId");
+    if (
+      genName === desiredName &&
+      (desiredAccountId === undefined ||
+        genAccountId === undefined ||
+        desiredAccountId === genAccountId)
+    ) {
+      return `replace restart of ${node.resource.Type} (${node.resource.FQN}) targets Worker '${desiredName}', which matches a generation awaiting cleanup and would be deleted by Alchemy GC`;
+    }
+    current = "old" in current ? (current as { readonly old?: unknown }).old : undefined;
+    depth++;
+  }
+  return undefined;
+};
 
 const QUALIFIED_ALLOW_PATTERN = new RegExp(`^(?:${DESTRUCTIVE_ACTION_KINDS.join("|")}):\\S+$`, "u");
 
@@ -81,6 +145,14 @@ export const classifyPlan = (
       });
     }
     if (node.action === "replace") {
+      const unsafeRestartDetail = findConflictingReplaceRestartDetail(node);
+      if (unsafeRestartDetail !== undefined) {
+        forbidden.push({
+          kind: "unsafe-replace-restart",
+          target: node.resource.FQN,
+          detail: unsafeRestartDetail,
+        });
+      }
       destructive.push({
         kind: "replace",
         target: node.resource.FQN,
@@ -138,6 +210,8 @@ export const formatPlanViolations = (violations: ReadonlyArray<PlanViolation>): 
     ...violations.map((violation) =>
       violation.kind === "forbidden-write"
         ? `  - [${violation.kind}] ${violation.detail} (deploy locally with operator write credentials first)`
-        : `  - [${violation.kind}] ${violation.detail} (allow with --allow ${violation.kind}:${violation.target})`,
+        : violation.kind === "unsafe-replace-restart"
+          ? `  - [${violation.kind}] ${violation.detail} (finish pending replacement cleanup before reverting to this Worker name)`
+          : `  - [${violation.kind}] ${violation.detail} (allow with --allow ${violation.kind}:${violation.target})`,
     ),
   ].join("\n");

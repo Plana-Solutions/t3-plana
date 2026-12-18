@@ -40,6 +40,7 @@ import {
   extractPlannedWorkers,
   extractReplacedWorkers,
   inspectWorkerDeployment,
+  isCleanupOnlyWorkerReplace,
   isEphemeralPreviewStage,
   parseDriverArgs,
   planWorkerRollbacks,
@@ -280,8 +281,7 @@ const captureWorkerVersions = Effect.fn("SafeDeploy.captureWorkerVersions")(func
       readonly previousAllocation: ActiveWorkerDeployment["allocation"];
     }
   > = [];
-  for (const worker of extractPlannedWorkers(snapshot.native)) {
-    if (excludeFqns?.has(worker.fqn)) continue;
+  for (const worker of extractPlannedWorkers(snapshot.native, excludeFqns)) {
     const lookup = yield* fetchWorkerDeployment(
       snapshot.context,
       worker.accountId,
@@ -1268,7 +1268,7 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
         }
         return {
           ok: false as const,
-          reason: `Interrupted Worker replacement for '${replaced.logicalId}' (${identity.scriptName}) is not yet verified live (${verified.reason}).`,
+          reason: `Interrupted Worker replacement for '${replaced.logicalId}' (${identity.scriptName}) is not yet verified live (${verified.reason}); inspect Cloudflare and re-apply (or pass --force on a forward update) before continuing.`,
         };
       }
       completedIds.add(replaced.logicalId);
@@ -1399,12 +1399,16 @@ const deploySingleStack = (input: {
         if (!shouldApply) return process.exitCode !== 1;
 
         const plannedReplacedWorkers = extractReplacedWorkers(snapshot.native);
+        const cleanupOnlyReplaceNodes = Object.values(snapshot.native.resources).filter(
+          isCleanupOnlyWorkerReplace,
+        );
         const recreatingFqns = new Set(
           Object.values(snapshot.native.resources)
             .filter(
               (node) =>
                 node.resource.Type === "Cloudflare.Worker" &&
-                (node.action === "create" || node.action === "replace"),
+                (node.action === "create" ||
+                  (node.action === "replace" && !isCleanupOnlyWorkerReplace(node))),
             )
             .map((node) => node.resource.FQN),
         );
@@ -1446,6 +1450,41 @@ const deploySingleStack = (input: {
           printError(priorReplacement.reason);
           process.exitCode = 1;
           return false;
+        }
+        // Cleanup-only `replace` nodes (`state.status === "replaced"`, `!restart`) only run
+        // Alchemy GC to delete the old Worker; verify the replacement Worker is live before
+        // apply even if an earlier run already cleared `replacementIntent`.
+        for (const node of cleanupOnlyReplaceNodes) {
+          const identity = yield* store.readWorkerIdentity(node.resource.FQN);
+          if (
+            !identity.accountId ||
+            !identity.scriptName ||
+            !identity.versionId ||
+            !identity.deploymentId
+          ) {
+            printError(
+              `Refusing cleanup-only replacement of '${node.resource.LogicalId}': replacement Worker identity or deployment metadata is incomplete. Push a forward update with --force before deleting the previous generation.`,
+            );
+            process.exitCode = 1;
+            return false;
+          }
+          const verified = yield* verifyReplacedWorkerLive(
+            snapshot.context,
+            {
+              accountId: identity.accountId,
+              scriptName: identity.scriptName,
+              versionId: identity.versionId,
+              deploymentId: identity.deploymentId,
+            },
+            3,
+          );
+          if (!verified.ok) {
+            printError(
+              `Refusing cleanup-only replacement of '${node.resource.LogicalId}' (${identity.scriptName}): replacement Worker is not verified live (${verified.reason}). Refusing to delete the previous generation.`,
+            );
+            process.exitCode = 1;
+            return false;
+          }
         }
         // Preserve original saved replacement intent fields over cleanup-only plan retries for
         // the same FQN so `previous*` never gets overwritten with the new Worker's attributes.

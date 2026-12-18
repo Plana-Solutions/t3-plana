@@ -163,3 +163,56 @@ it("blocks forbidden resource type mutations unbypassably while allowing noops",
   assert.equal(blocked.violations[0]?.kind, "forbidden-write");
   assert.include(formatPlanViolations(blocked.violations), "deploy locally with operator write");
 });
+
+it("unbypassably blocks Worker replace restarts that collide with a generation awaiting cleanup", () => {
+  const collidingRestart = planInput({
+    resources: {
+      PlanaPolicyApi: {
+        action: "replace",
+        restart: true,
+        props: { name: "plana-policy-a" },
+        state: {
+          status: "replaced",
+          attr: { accountId: "cf-1", workerName: "plana-policy-b" },
+          old: {
+            status: "created",
+            attr: { accountId: "cf-1", workerName: "plana-policy-a" },
+          },
+        },
+        resource: makeResource("PlanaPolicyApi", "Cloudflare.Worker"),
+        bindings: [],
+      },
+    },
+  });
+
+  // Even explicit --allow replace:PlanaPolicyApi must NOT bypass unsafe-replace-restart.
+  const blocked = classifyPlan(collidingRestart, ["replace:PlanaPolicyApi"]);
+  assert.isFalse(blocked.allowed);
+  assert.deepEqual(
+    blocked.violations.map((entry) => `${entry.kind}:${entry.target}`),
+    ["unsafe-replace-restart:PlanaPolicyApi"],
+  );
+  assert.include(formatPlanViolations(blocked.violations), "finish pending replacement cleanup");
+
+  // Restarting to a distinct third Worker name C is allowed once explicitly allowlisted.
+  const freshRestart = planInput({
+    resources: {
+      PlanaPolicyApi: {
+        action: "replace",
+        restart: true,
+        props: { name: "plana-policy-c" },
+        state: {
+          status: "replaced",
+          attr: { accountId: "cf-1", workerName: "plana-policy-b" },
+          old: {
+            status: "created",
+            attr: { accountId: "cf-1", workerName: "plana-policy-a" },
+          },
+        },
+        resource: makeResource("PlanaPolicyApi", "Cloudflare.Worker"),
+        bindings: [],
+      },
+    },
+  });
+  assert.isTrue(classifyPlan(freshRestart, ["replace:PlanaPolicyApi"]).allowed);
+});

@@ -28,6 +28,7 @@ import {
   extractReplacedWorkers,
   inspectWorkerDeployment,
   isBuildStampMatch,
+  isCleanupOnlyWorkerReplace,
   isDefinitiveCloudflareRejection,
   isEphemeralPreviewStage,
   parseDriverArgs,
@@ -1552,6 +1553,35 @@ it.effect(
           previousDeploymentId: "dep-old",
         },
       ]);
+      assert.isTrue(isCleanupOnlyWorkerReplace(cleanupPlan.resources.replaced as never));
+      assert.isFalse(
+        isCleanupOnlyWorkerReplace({ ...cleanupPlan.resources.replaced, restart: true } as never),
+      );
+      assert.isFalse(isCleanupOnlyWorkerReplace(plan.resources.replaced as never));
+
+      // Excluding a forced-recovery FQN inside extractPlannedWorkers skips incomplete identity validation.
+      const incompleteUpdatePlan = {
+        resources: {
+          incomplete: {
+            action: "update" as const,
+            resource: {
+              Type: "Cloudflare.Worker",
+              LogicalId: "PlanaPolicyApi",
+              FQN: "PlanaPolicy/prod/PlanaPolicyApi",
+            },
+            state: { attr: { workerName: "plana-policy-api-new" } },
+          },
+          healthy: plan.resources.updated,
+        },
+      };
+      assert.throws(() => extractPlannedWorkers(incompleteUpdatePlan as never), /Cannot identify/);
+      assert.deepEqual(
+        extractPlannedWorkers(
+          incompleteUpdatePlan as never,
+          new Set(["PlanaPolicy/prod/PlanaPolicyApi"]),
+        ).map((worker) => worker.logicalId),
+        ["AuxWorker"],
+      );
 
       // readWorkerIdentity reads the new Worker identity from both `created` and Alchemy's
       // `replaced` row (while readWorkerDeploymentState still ignores `replaced` rows).

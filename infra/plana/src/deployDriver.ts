@@ -1001,6 +1001,7 @@ const readAttrStringArray = (attr: unknown, key: string): ReadonlyArray<string> 
  */
 export const extractPlannedWorkers = (
   plan: Pick<Plan.Plan, "resources">,
+  excludeFqns?: ReadonlySet<string>,
 ): ReadonlyArray<PlannedWorkerRef> => {
   const workers: Array<PlannedWorkerRef> = [];
   for (const node of Object.values(plan.resources)) {
@@ -1008,7 +1009,8 @@ export const extractPlannedWorkers = (
       node.resource.Type !== "Cloudflare.Worker" ||
       node.action === "create" ||
       node.action === "noop" ||
-      node.action === "replace"
+      node.action === "replace" ||
+      excludeFqns?.has(node.resource.FQN)
     ) {
       continue;
     }
@@ -1063,6 +1065,20 @@ const readPreReplacementAttr = (state: unknown): unknown => {
     ? (current as { readonly attr?: unknown }).attr
     : undefined;
 };
+
+/**
+ * Returns true when an Alchemy `replace` plan node for a Cloudflare Worker will ONLY run
+ * post-replacement GC cleanup (deleting older generations without creating/updating the Worker).
+ */
+export const isCleanupOnlyWorkerReplace = (node: Plan.Apply): boolean =>
+  node.resource.Type === "Cloudflare.Worker" &&
+  node.action === "replace" &&
+  node.restart !== true &&
+  "state" in node &&
+  node.state !== undefined &&
+  typeof node.state === "object" &&
+  "status" in node.state &&
+  node.state.status === "replaced";
 
 /** Extracts Cloudflare Workers undergoing an approved physical replacement (`action === "replace"`). */
 export const extractReplacedWorkers = (

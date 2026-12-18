@@ -21,6 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   type MountReleaseStatus,
+  RCLONE_PDEATHSIG_PYTHON,
   SANDBOX_FILES_MOUNTS,
   SandboxFilesCredentialsError,
   type SandboxFilesDeps,
@@ -274,6 +275,29 @@ describe("superviseSandboxFilesMount", () => {
         "mount /mnt/plana/outputs read-write orgs/org-1/outputs/ h1",
       ]);
       yield* Fiber.interrupt(fiber);
+
+      // Retain dirty status across failed replacement attempts so SIGTERM still reports unflushed exit.
+      const dirtyHealthy = yield* Ref.make(true);
+      const dirtySignal = yield* Deferred.make<void>();
+      const unflushed: Array<string> = [];
+      const failedReplacement = makeHarness(
+        (attempt) =>
+          attempt === 0
+            ? Effect.succeed(credentialsExpiringAt(HOUR, "u0", "outputs"))
+            : Effect.fail(new SandboxFilesCredentialsError({ detail: "HTTP 403", denied: true })),
+        {
+          releaseStatus: () => "dirty",
+          onUnflushedExit: (status) => unflushed.push(status),
+          failHealth: (label) =>
+            label === "u0" ? { healthy: dirtyHealthy, signal: dirtySignal } : undefined!,
+        },
+      );
+      const dirtyFiber = yield* supervise(failedReplacement, outputsMount);
+      yield* Ref.set(dirtyHealthy, false);
+      yield* Deferred.succeed(dirtySignal, undefined);
+      yield* TestClock.adjust(0);
+      yield* Fiber.interrupt(dirtyFiber);
+      expect(unflushed).toEqual(["dirty"]);
     }),
   );
 
@@ -571,6 +595,36 @@ describe("superviseSandboxFilesMount", () => {
         );
         expect(yield* fs.exists(writableRecoveryMarkerFor(paths, mountPath))).toBe(true);
       }
+
+      // If marker creation fails (e.g. ENOSPC / unwritable parent), residual files in the guard
+      // directory still block subsequent prepareWritableCacheDir on restart.
+      const roParent = paths.join(root, "ro-guard-parent");
+      const roMountPath = paths.join(roParent, "case-5");
+      yield* fs.makeDirectory(roParent, { recursive: true });
+      const roGuardDir = yield* fs.makeTempDirectory({
+        directory: roParent,
+        prefix: writableGuardPrefixFor(paths, roMountPath),
+      });
+      const roMountTarget = paths.join(roGuardDir, "mount");
+      yield* fs.makeDirectory(roMountTarget);
+      yield* fs.writeFileString(paths.join(roMountTarget, "stray.txt"), "important");
+      yield* fs.chmod(roParent, 0o555);
+      yield* Effect.gen(function* () {
+        const roCleanup = yield* cleanupGuardTarget(
+          roGuardDir,
+          roMountTarget,
+          roMountPath,
+          roParent,
+        );
+        expect(roCleanup.preserved).toBe(true);
+        const restartBlocked = yield* Effect.flip(
+          prepareWritableCacheDir(writableCacheDirFor(paths, roMountPath), roMountPath, roParent),
+        );
+        expect(restartBlocked).toMatchObject({
+          _tag: "SandboxFilesRecoveryError",
+          fatal: true,
+        });
+      }).pipe(Effect.ensuring(fs.chmod(roParent, 0o700).pipe(Effect.ignore)));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -593,13 +647,15 @@ describe("superviseSandboxFilesMount", () => {
     ).toEqual([10, 11]);
 
     const procMounts = [
-      "overlay /mnt/plana/project-outputs/.guard-case-1-abc overlay ro 0 0",
-      "r2:b /mnt/plana/project-outputs/.guard-case-1-abc/mount fuse.rclone rw 0 0",
-      "r2:b /mnt/plana/project-outputs/.guard-case-2-def/mount fuse.rclone rw 0 0",
+      "overlay /mnt/plana/project-outputs/.guard-case-1.abcDEF overlay ro 0 0",
+      "r2:b /mnt/plana/project-outputs/.guard-case-1.abcDEF/mount fuse.rclone rw 0 0",
+      "r2:b /mnt/plana/project-outputs/.guard-case-1-east.xyz123/mount fuse.rclone rw 0 0",
+      "r2:b /mnt/plana/project-outputs/.guard-case-2.def456/mount fuse.rclone rw 0 0",
     ].join("\n");
-    expect(findGuardFuseMounts(procMounts, "/mnt/plana/project-outputs", ".guard-case-1-")).toEqual(
-      ["/mnt/plana/project-outputs/.guard-case-1-abc/mount"],
+    expect(findGuardFuseMounts(procMounts, "/mnt/plana/project-outputs", ".guard-case-1.")).toEqual(
+      ["/mnt/plana/project-outputs/.guard-case-1.abcDEF/mount"],
     );
+    expect(RCLONE_PDEATHSIG_PYTHON).toContain("\nif os.getppid() != expected:\n");
   });
 
   it("maps clean SIGTERM interruption to exit 0 and dirty or fatal exits to exit 1", () => {

@@ -27,6 +27,7 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 import {
   type MountReleaseStatus,
+  RCLONE_PDEATHSIG_PYTHON,
   SandboxFilesMountLockError,
   SandboxFilesRecoveryError,
   acquireWritableMountLock,
@@ -69,17 +70,6 @@ const runtimeContext: Alchemy.BaseRuntimeContext = {
   get: () => Effect.undefined,
   set: (id) => Effect.succeed(id),
 };
-
-// On Linux, bind every rclone child's lifetime to this helper via PR_SET_PDEATHSIG before
-// exec'ing rclone in-place so an abrupt SIGKILL of the helper cannot leave an orphaned rclone
-// writing to the same deterministic cache directory.
-const RCLONE_PDEATHSIG_PYTHON = [
-  "import ctypes, os, signal, sys",
-  "expected = int(sys.argv[1])",
-  'ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)',
-  "if os.getppid() != expected: sys.exit(143)",
-  'os.execvp("rclone", ["rclone", *sys.argv[2:]])',
-].join("; ");
 
 const PdeathsigSpawnerLayer = Layer.effect(
   ChildProcessSpawner,

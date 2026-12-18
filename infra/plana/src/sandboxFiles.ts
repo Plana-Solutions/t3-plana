@@ -92,7 +92,19 @@ export const writableRecoveryMarkerFor = (paths: Path.Path, mountPath: string): 
   paths.join(paths.dirname(mountPath), `.recovery-required-${paths.basename(mountPath)}.json`);
 
 export const writableGuardPrefixFor = (paths: Path.Path, mountPath: string): string =>
-  `.guard-${paths.basename(mountPath)}-`;
+  `.guard-${paths.basename(mountPath)}.`;
+
+// On Linux, bind every rclone child's lifetime to the helper via PR_SET_PDEATHSIG before
+// exec'ing rclone in-place so an abrupt SIGKILL cannot leave an orphaned rclone writing to
+// the same deterministic cache directory.
+export const RCLONE_PDEATHSIG_PYTHON = [
+  "import ctypes, os, signal, sys",
+  "expected = int(sys.argv[1])",
+  'ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)',
+  "if os.getppid() != expected:",
+  "    sys.exit(143)",
+  'os.execvp("rclone", ["rclone", *sys.argv[2:]])',
+].join("\n");
 
 export const sandboxFilesExitCode = (
   exit: Exit.Exit<unknown, unknown>,
@@ -139,8 +151,13 @@ export const findGuardFuseMounts = (
       .replaceAll("\\011", "\t")
       .replaceAll("\\012", "\n")
       .replaceAll("\\134", "\\");
-    if (candidate.startsWith(targetPrefix)) {
-      mounts.push(candidate);
+    if (!candidate.startsWith(targetPrefix)) continue;
+    const rest = candidate.slice(targetPrefix.length);
+    if (rest.endsWith("/mount")) {
+      const suffix = rest.slice(0, -"/mount".length);
+      if (suffix.length > 0 && !suffix.includes("/")) {
+        mounts.push(candidate);
+      }
     }
   }
   return mounts;
@@ -478,6 +495,15 @@ export const cleanupGuardTarget = Effect.fn("SandboxFiles.cleanupGuardTarget")(f
           Effect.orElseSucceed(() => mountTarget),
         )
       : mountTarget;
+  if (markerResult._tag === "Success" && preservedPath !== recovery) {
+    yield* writeRecoveryMarkerAtomically(
+      mountPath,
+      recoveryParentDir,
+      preservedPath,
+      entries,
+      now,
+    ).pipe(Effect.ignore);
+  }
   if (preservedPath === recovery) {
     yield* fs.remove(guardDir, { recursive: true }).pipe(Effect.ignore);
   }
@@ -552,6 +578,34 @@ export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCa
       detail: `Unreconciled recovery marker exists at ${marker}; reconcile preserved files before remounting`,
       fatal: true,
     });
+  }
+  // Check for residual mount-specific guard directories left behind if a prior cleanup could
+  // not write a recovery marker (e.g. ENOSPC) or crashed with unexpected local files inside.
+  const guardPrefix = writableGuardPrefixFor(paths, mountPath);
+  const parentEntries = yield* fs.readDirectory(recoveryParentDir).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed([] as Array<string>),
+    ),
+  );
+  for (const entry of parentEntries) {
+    if (!entry.startsWith(guardPrefix)) continue;
+    const guardDir = paths.join(recoveryParentDir, entry);
+    const guardMount = paths.join(guardDir, "mount");
+    const residual = yield* fs.readDirectory(guardMount).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed([] as Array<string>),
+      ),
+      Effect.orElseSucceed(() => ["<unreadable-guard-target>"] as Array<string>),
+    );
+    if (residual.length > 0) {
+      return yield* new SandboxFilesRecoveryError({
+        path: mountPath,
+        detail: `Unreconciled local files remain in residual guard target ${guardMount} (${residual.join(", ")})`,
+        fatal: true,
+      });
+    }
   }
   const state = yield* inspectWritableCacheDir(cacheDir);
   if (state.status === "corrupt") {
@@ -767,15 +821,21 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
         readonly awaitUnhealthy?: Effect.Effect<void>;
       }
     | undefined;
+  let pendingUnflushed: Exclude<MountReleaseStatus, "clean"> | undefined;
   const release = Effect.suspend(() => {
     const current = held;
     held = undefined;
-    if (!current) return Effect.succeed<MountReleaseStatus>("clean");
+    if (!current) return Effect.succeed<MountReleaseStatus>(pendingUnflushed ?? "clean");
     return Scope.close(current.scope, Exit.void).pipe(
       Effect.andThen(
         current.releaseStatus
           ? current.releaseStatus()
           : Effect.succeed<MountReleaseStatus>("clean"),
+      ),
+      Effect.tap((status) =>
+        Effect.sync(() => {
+          pendingUnflushed = status === "clean" ? undefined : status;
+        }),
       ),
     );
   }).pipe(Effect.uninterruptible);

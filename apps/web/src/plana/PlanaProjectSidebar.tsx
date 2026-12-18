@@ -131,6 +131,7 @@ import {
   caseLinks,
   planaCatalog,
   planaSidebarView,
+  projectCaseRead,
 } from "./projectSidebarState";
 import {
   readCachedSidebarTool,
@@ -194,6 +195,7 @@ function linkedCase(thread: EnvironmentThreadShell, appId: string | null) {
 }
 
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
+  const gt = useGT();
   const target = useAtomValue(planaCatalog);
   const pending = useAtomValue(caseLinks.pending);
   const appId = target?.app?.id ?? null;
@@ -204,7 +206,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
         link.threadRef.environmentId === thread.environmentId &&
         link.threadRef.threadId === thread.id &&
         link.projectId === thread.projectId &&
-        isExecutorAppLink(link.key, appId),
+        isExecutorAppLink(link.key, null),
     )?.link;
   const project = thread && (linkedCase(thread, appId) ?? (draft && { ...draft, ...draft.key }));
   const scope = project && parseExecutorDeskScope(project.scope);
@@ -214,7 +216,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       ? target.environmentId
       : null;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const desk = scope?.desk;
+  const desk = scope?.app === appId ? scope?.desk : undefined;
   const key = project?.key;
   const title = project?.title;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState retains the foreground chat's selection when a property chip leaves the chat route
@@ -230,24 +232,29 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       target?.app &&
       thread?.environmentId === target.environmentId &&
       scope?.app === target.app.id
-      ? appTool(target.environmentId, target.app.showCaseTool, `${target.app.id}.cases.get`, {
-          desk: scope.desk,
-          key: project.key,
-        })
+      ? projectCaseRead(target.environmentId, target.app, scope.desk, project.key)
       : null,
   );
-  if (!target || !thread || target.environmentId !== thread.environmentId) return null;
+  if (!target || !thread || target.environmentId !== thread.environmentId)
+    return draft ? { title: draft.title, sendBlock: gt`Unavailable` } : null;
   if (!project) return { title: null };
   const app = target.app;
   const current =
     app &&
-    decodeProjectCase(projects.data).find(
+    decodeProjectCase(projects.data?.structuredContent).find(
       (item) => item.key === project.key && executorDeskScope(app.id, item.desk) === project.scope,
     );
+  const loading = target.app ? projects.isPending : target.loading;
   return {
     title: `${project.displayKey} ${current?.title ?? project.title}`,
-    deleted: !!current?.deletedAt,
-    loading: projects.isPending,
+    sendBlock: current?.deletedAt
+      ? gt`Restore this project before starting a new chat.`
+      : current
+        ? null
+        : loading
+          ? gt`Loading…`
+          : gt`Unavailable`,
+    retry: !current && !loading && app && scope?.app === app.id ? projects.refresh : null,
     details: canOperate && app && current && !current.deletedAt ? { app, project: current } : null,
   };
 }

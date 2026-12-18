@@ -334,6 +334,7 @@ import {
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ProjectDetailsCard } from "../plana/ProjectDetailsCard";
+import { Button } from "./ui/button";
 import { usePlanaChat } from "../plana/PlanaProjectSidebar";
 import { useUiSurfaces } from "../uiSurfaces";
 import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
@@ -1189,12 +1190,7 @@ export default function ChatView(props: ChatViewProps) {
     (isServerThread ? activeThread?.runtimeMode : undefined) ??
     defaultRuntimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
-  const projectSendBlock =
-    isLocalDraftThread && planaChat?.deleted
-      ? gt`Restore this project before starting a new chat.`
-      : isLocalDraftThread && planaChat?.loading
-        ? gt`Loading…`
-        : null;
+  const projectSendBlock = isLocalDraftThread ? (planaChat?.sendBlock ?? null) : null;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
   // Turn items can lag projection hydration; keep the environment locked through that gap.
@@ -4167,6 +4163,16 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {isLocalDraftThread && planaChat?.retry && (
+                      <div className="flex items-center justify-center gap-2 py-2 text-sm">
+                        {projectSendBlock}
+                        <Button
+                          variant="outline"
+                          size="compact"
+                          onClick={planaChat.retry}
+                        >{gt`Retry`}</Button>
+                      </div>
+                    )}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

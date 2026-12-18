@@ -31,6 +31,7 @@ import {
   caseLinks,
   planaCatalog,
   planaSidebarView,
+  projectCaseRead,
 } from "./projectSidebarState";
 import { readCachedSidebarTool, sidebarCacheKey } from "./sidebarCache";
 
@@ -148,11 +149,9 @@ export async function resolveProjectChatLink(
   key: string,
 ) {
   const data = await Effect.runPromise(
-    AtomRegistry.getResult(
-      appAtomRegistry,
-      appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key }),
-      { suspendOnWaiting: true },
-    ).pipe(
+    AtomRegistry.getResult(appAtomRegistry, projectCaseRead(environmentId, app, desk, key), {
+      suspendOnWaiting: true,
+    }).pipe(
       Effect.zipWith(
         AtomRegistry.getResult(
           appAtomRegistry,
@@ -165,7 +164,9 @@ export async function resolveProjectChatLink(
       Effect.orElseSucceed(() => null),
     ),
   );
-  const project = decodeProjectCase(data).find((item) => item.desk === desk && item.key === key);
+  const project = decodeProjectCase(data?.structuredContent).find(
+    (item) => item.desk === desk && item.key === key,
+  );
   return projectChatTarget(
     environmentId,
     app,

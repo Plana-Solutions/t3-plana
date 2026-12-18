@@ -152,9 +152,36 @@ const receiptPathFor = (targetName: string, stage: string): string =>
 
 const saveLocalReceipt = (receipt: ApplyReceipt) => {
   const filePath = receiptPathFor(receipt.target, receipt.stage);
-  NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
-  NodeFS.writeFileSync(filePath, `${encodeApplyReceipt(receipt)}\n`);
+  try {
+    NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
+    NodeFS.writeFileSync(filePath, `${encodeApplyReceipt(receipt)}\n`);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    printError(
+      `Warning: failed to write local receipt ${NodePath.relative(REPO_ROOT, filePath)} (${detail}); continuing because shared Alchemy state is authoritative.`,
+    );
+  }
 };
+
+const removeLocalFileBestEffort = (filePath: string, label: string, suffix = "") => {
+  try {
+    if (NodeFS.existsSync(filePath)) {
+      NodeFS.rmSync(filePath, { force: true });
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    printError(
+      `Warning: failed to remove ${label} ${NodePath.relative(REPO_ROOT, filePath)} (${detail})${suffix}.`,
+    );
+  }
+};
+
+const removeLocalReceipt = (targetName: string, stage: string) =>
+  removeLocalFileBestEffort(
+    receiptPathFor(targetName, stage),
+    "local receipt",
+    "; continuing because shared Alchemy state is authoritative",
+  );
 
 const loadLegacyReceipt = (
   targetName: StackTargetName,
@@ -1193,10 +1220,7 @@ const pruneObsoleteReplacedReceipts = Effect.fn("SafeDeploy.pruneObsoleteReplace
       const pruned = pruneReplacedWorkersFromReceipt(currentConfirmed, input.replacedLogicalIds);
       if (pruned === undefined) {
         yield* input.store.clearConfirmed();
-        const localReceiptFile = receiptPathFor(input.targetName, input.stage);
-        if (NodeFS.existsSync(localReceiptFile)) {
-          NodeFS.rmSync(localReceiptFile, { force: true });
-        }
+        removeLocalReceipt(input.targetName, input.stage);
       } else if (pruned.workers.length !== currentConfirmed.workers.length) {
         yield* input.store.save(pruned);
         saveLocalReceipt(pruned);
@@ -1683,11 +1707,13 @@ const deploySingleStack = (input: {
         if (input.force) {
           const preExistingPending = yield* store.loadPending;
           const preExistingConfirmed = yield* store.load;
-          const unresolvedApplying =
-            preExistingPending?.status === "applying" &&
+          const trackedReceipts = [
+            preExistingPending &&
             !isPendingAlreadyPromoted(preExistingPending, preExistingConfirmed)
               ? preExistingPending
-              : undefined;
+              : undefined,
+            preExistingConfirmed,
+          ].filter((receipt): receipt is ApplyReceipt => receipt !== undefined);
           for (const node of Object.values(snapshot.native.resources)) {
             if (
               node.resource.Type !== "Cloudflare.Worker" ||
@@ -1711,15 +1737,19 @@ const deploySingleStack = (input: {
                   message: `Cannot verify replacement Worker '${scriptName}': ${verified.reason}`,
                 });
               }
-              // When an unresolved pending receipt already tracks this physical Worker, keep it on
-              // the ordinary update path so B stays the provenance anchor and A stays the rollback target.
-              const matchesUnresolvedUpdate = unresolvedApplying?.workers.some(
-                (worker) =>
-                  worker.logicalId === node.resource.LogicalId &&
-                  worker.accountId === accountId &&
-                  worker.scriptName === scriptName,
+            }
+            if (accountId && scriptName) {
+              // When a receipt already tracks this physical Worker (including after rollback
+              // invalidation strips versionId/deploymentId), keep it on the ordinary update path.
+              const matchesTrackedWorker = trackedReceipts.some((receipt) =>
+                receipt.workers.some(
+                  (worker) =>
+                    worker.logicalId === node.resource.LogicalId &&
+                    worker.accountId === accountId &&
+                    worker.scriptName === scriptName,
+                ),
               );
-              if (matchesUnresolvedUpdate) {
+              if (matchesTrackedWorker) {
                 const liveCheck = yield* fetchWorkerDeployment(
                   snapshot.context,
                   accountId,
@@ -1731,7 +1761,12 @@ const deploySingleStack = (input: {
                     message: `Cannot verify replacement Worker '${scriptName}': ${liveCheck.error}`,
                   });
                 }
-                if (liveCheck.ok && liveCheck.deployment.primaryVersionId !== null) {
+                if (liveCheck.ok && liveCheck.deployments.length > 0) {
+                  if (!liveCheck.deployment.primaryVersionId || !liveCheck.deployments[0]?.id) {
+                    return yield* new SafeDeployError({
+                      message: `Malformed Cloudflare deployment history for '${scriptName}': nonempty deployment list is missing deploymentId or active versionId.`,
+                    });
+                  }
                   continue;
                 }
               }
@@ -2618,15 +2653,12 @@ const destroyPreviewStack = (input: {
           }
           const receipts = yield* receiptsFor(snapshot.context, snapshot.stack);
           yield* receipts.clearAll();
-          const localReceiptFile = receiptPathFor(input.target.name, input.stage);
-          if (NodeFS.existsSync(localReceiptFile)) {
-            NodeFS.rmSync(localReceiptFile, { force: true });
-          }
+          removeLocalReceipt(input.target.name, input.stage);
           if (input.target.name === "relay") {
-            const previewEnvFile = NodePath.join(REPO_ROOT, `.env.preview-${input.stage}`);
-            if (NodeFS.existsSync(previewEnvFile)) {
-              NodeFS.rmSync(previewEnvFile, { force: true });
-            }
+            removeLocalFileBestEffort(
+              NodePath.join(REPO_ROOT, `.env.preview-${input.stage}`),
+              "preview env file",
+            );
           }
         });
 

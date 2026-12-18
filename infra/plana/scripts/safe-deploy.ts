@@ -970,23 +970,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
         }
       }
 
-      // If recovering from a pending receipt, recover authoritative deployedVersionId from Alchemy
-      // state when available (and different from previousVersionId) so live checks stay strict.
-      if (receiptSource === "pending") {
-        const enrichedWorkers: Array<WorkerSnapshot> = [];
-        for (const worker of receipt.workers) {
-          const fqn = fqnByLogicalId.get(worker.logicalId);
-          const persisted = fqn ? yield* receipts.readWorkerVersionId(fqn, worker) : null;
-          enrichedWorkers.push({
-            ...worker,
-            deployedVersionId:
-              worker.deployedVersionId ??
-              (persisted && persisted !== worker.previousVersionId ? persisted : null),
-          });
-        }
-        receipt = { ...receipt, workers: enrichedWorkers };
-      }
-
+      // Current Alchemy state may belong to a later apply. Only the receipt can establish ownership.
       const liveDeployments = new Map<string, ActiveWorkerDeployment | null>();
       for (const worker of receipt.workers) {
         const lookup = yield* fetchWorkerDeployment(

@@ -18,6 +18,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { planaChatEnvironment } from "../plana/projectSidebarState";
+import { captureProjectNavigation } from "../plana/projectChat";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../state/session";
 import {
   readProject,
@@ -69,10 +70,10 @@ function IndexDraftLanding() {
     if (plana) {
       if (!canStart || !bootstrapped) return;
       startedAttemptRef.current = attempt;
-      const location = router.state.location;
+      const isCurrent = captureProjectNavigation(router);
       void openScratchProject(plana)
         .then(async (project) => {
-          if (router.state.location !== location) return;
+          if (!isCurrent()) return;
           const opened =
             project &&
             (await startUnlinkedThread(scopeProjectRef(plana, project.id), { replace: true }));

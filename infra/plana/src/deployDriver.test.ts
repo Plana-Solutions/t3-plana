@@ -38,6 +38,7 @@ import {
   rollbackStore,
   SANDBOX_BUILD_INPUT_PATHS,
   selectRollbackReceipt,
+  sendRollbackDeploymentOnce,
   verifySmokeBody,
   verifyWorkerApplyProvenance,
 } from "./deployDriver.ts";
@@ -1337,6 +1338,10 @@ it("isDefinitiveCloudflareRejection separates 4xx/domain rejections from ambiguo
   assert.isFalse(isDefinitiveCloudflareRejection({ _tag: "GatewayTimeout" }));
   assert.isFalse(isDefinitiveCloudflareRejection({ _tag: "CloudflareParseError" }));
   assert.isFalse(isDefinitiveCloudflareRejection(new Error("socket hang up")));
+  // Raw HTTP status overrides Distilled SDK error-code mapping (e.g. 503 with code 10000 -> Unauthorized).
+  assert.isFalse(isDefinitiveCloudflareRejection({ _tag: "Unauthorized" }, 503));
+  assert.isFalse(isDefinitiveCloudflareRejection({ _tag: "Unauthorized" }, null));
+  assert.isTrue(isDefinitiveCloudflareRejection({ _tag: "DurableObjectExportNotInCode" }, 400));
 });
 
 it.effect(
@@ -1412,49 +1417,127 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect(
-  "CloudflareRetry.none prevents automatic retries on createScriptDeployment even when outer context enables transient retries",
+it.live(
+  "sendRollbackDeploymentOnce blocks retries on retryable 503s and keeps ambiguous statuses non-definitive even when SDK maps code 10000 to Unauthorized",
   () =>
     Effect.gen(function* () {
-      let postCount = 0;
-      const mockHttp = HttpClient.make((request) =>
-        Effect.sync(() => {
-          postCount += 1;
-          return HttpClientResponse.fromWeb(
-            request,
-            new Response(
-              JSON.stringify({
-                success: false,
-                errors: [{ code: 10000, message: "transient 503" }],
-                messages: [],
-                result: null,
-              }),
-              { status: 503, headers: { "content-type": "application/json" } },
+      const makeContext = (status: number, code: number, onRequest: () => void) =>
+        Layer.build(
+          Layer.mergeAll(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  onRequest();
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    new Response(
+                      JSON.stringify({
+                        success: false,
+                        errors: [{ code, message: `mock ${status}/${code}` }],
+                        messages: [],
+                        result: null,
+                      }),
+                      { status, headers: { "content-type": "application/json" } },
+                    ),
+                  );
+                }),
+              ),
             ),
-          );
-        }),
-      );
-      const outerContext = yield* Layer.build(
-        Layer.mergeAll(
-          Layer.succeed(HttpClient.HttpClient, mockHttp),
-          Layer.succeed(
-            CloudflareCredentials.Credentials,
-            Effect.succeed(
-              CloudflareCredentials.apiTokenCredentials({ apiToken: Redacted.make("test-token") }),
+            Layer.succeed(
+              CloudflareCredentials.Credentials,
+              Effect.succeed(
+                CloudflareCredentials.apiTokenCredentials({
+                  apiToken: Redacted.make("test-token"),
+                }),
+              ),
             ),
+            Layer.succeed(CloudflareRetry.Retry, {
+              while: (error) =>
+                typeof error === "object" &&
+                error !== null &&
+                "_tag" in error &&
+                (error as { readonly _tag: unknown })._tag === "ServiceUnavailable",
+              backoff: { baseMs: 1, factor: 1, capMs: 1, maxRetries: 2 },
+            }),
           ),
-          Layer.succeed(CloudflareRetry.Retry, CloudflareRetry.transientFactory),
-        ),
-      );
-      const exit = yield* Effect.exit(
+        );
+
+      // Control run: raw SDK call with HTTP 503 + code 10013 (ServiceUnavailable) DOES retry.
+      let controlPosts = 0;
+      const controlCtx = yield* makeContext(503, 10013, () => {
+        controlPosts += 1;
+      });
+      const controlExit = yield* Effect.exit(
         CloudflareWorkers.createScriptDeployment({
           accountId: "cf-acct-1",
           scriptName: "plana-policy-api",
           strategy: "percentage",
           versions: [{ versionId: "ver-a", percentage: 100 }],
-        }).pipe(CloudflareRetry.none, Effect.provideContext(outerContext)),
+        }).pipe(Effect.provideContext(controlCtx)),
       );
-      assert.equal(exit._tag, "Failure");
-      assert.equal(postCount, 1, "mutating deployment POST must execute strictly once");
+      assert.equal(controlExit._tag, "Failure");
+      assert.isAbove(controlPosts, 1, "control fixture must trigger SDK retries");
+
+      // Shipped helper on HTTP 503 + code 10013: strictly 1 POST, non-definitive (preserves marker).
+      let guardedPosts = 0;
+      const guardedCtx = yield* makeContext(503, 10013, () => {
+        guardedPosts += 1;
+      });
+      const transientOutcome = yield* sendRollbackDeploymentOnce({
+        context: guardedCtx,
+        accountId: "cf-acct-1",
+        scriptName: "plana-policy-api",
+        force: false,
+        versions: [{ versionId: "ver-a", percentage: 100 }],
+        reason: "test",
+      });
+      assert.isFalse(transientOutcome.ok);
+      assert.equal(guardedPosts, 1, "rollback deployment POST must execute strictly once");
+      if (!transientOutcome.ok) {
+        assert.equal(transientOutcome.httpStatus, 503);
+        assert.isFalse(transientOutcome.definitiveRejection);
+      }
+
+      // Shipped helper on HTTP 503 + code 10000 (SDK maps to Unauthorized): raw status 503 still
+      // marks it non-definitive so rolling-back marker is preserved.
+      let masked503Posts = 0;
+      const masked503Ctx = yield* makeContext(503, 10000, () => {
+        masked503Posts += 1;
+      });
+      const masked503Outcome = yield* sendRollbackDeploymentOnce({
+        context: masked503Ctx,
+        accountId: "cf-acct-1",
+        scriptName: "plana-policy-api",
+        force: false,
+        versions: [{ versionId: "ver-a", percentage: 100 }],
+        reason: "test",
+      });
+      assert.isFalse(masked503Outcome.ok);
+      assert.equal(masked503Posts, 1);
+      if (!masked503Outcome.ok) {
+        assert.equal(masked503Outcome.httpStatus, 503);
+        assert.isFalse(masked503Outcome.definitiveRejection);
+      }
+
+      // Shipped helper on HTTP 400 + code 10064 (BadRequest / definitive 4xx): definitiveRejection is true.
+      let rejectedPosts = 0;
+      const rejectedCtx = yield* makeContext(400, 10064, () => {
+        rejectedPosts += 1;
+      });
+      const rejectedOutcome = yield* sendRollbackDeploymentOnce({
+        context: rejectedCtx,
+        accountId: "cf-acct-1",
+        scriptName: "plana-policy-api",
+        force: false,
+        versions: [{ versionId: "ver-a", percentage: 100 }],
+        reason: "test",
+      });
+      assert.isFalse(rejectedOutcome.ok);
+      assert.equal(rejectedPosts, 1);
+      if (!rejectedOutcome.ok) {
+        assert.equal(rejectedOutcome.httpStatus, 400);
+        assert.isTrue(rejectedOutcome.definitiveRejection);
+      }
     }),
 );

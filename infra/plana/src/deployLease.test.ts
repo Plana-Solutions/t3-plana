@@ -1,14 +1,21 @@
 // @effect-diagnostics nodeBuiltinImport:off - Exercises real SQLite CAS semantics in tests.
 import * as NodeSqlite from "node:sqlite";
+import * as CloudflareCredentials from "@distilled.cloud/cloudflare/Credentials";
+import * as CloudflareRetry from "@distilled.cloud/cloudflare/Retry";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
   DeployLeaseError,
   makeAtomicLeaseStore,
+  makeCloudflareD1SqlExecutor,
   mutationLockKey,
   withAcquiredLease,
   type LeaseSqlExecutor,
@@ -273,6 +280,138 @@ it.effect(
       });
       assert.isFalse(lateOrdinary.acquired);
       assert.isUndefined(yield* baseStore.read(lockKey));
+
+      db.close();
+    }),
+);
+
+it.live(
+  "makeCloudflareD1SqlExecutor disables SDK retries on acquisition CAS so a 503 enters cancellation fencing instead of resurrecting a released lease",
+  () =>
+    Effect.gen(function* () {
+      const db = new NodeSqlite.DatabaseSync(":memory:");
+      let acquireRequests = 0;
+      let readRequests = 0;
+      const delayedAcquires: Array<{
+        readonly sql: string;
+        readonly params: ReadonlyArray<string>;
+      }> = [];
+
+      const d1MockHttp = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const bodyText =
+            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
+          const payload = JSON.parse(bodyText) as {
+            readonly sql: string;
+            readonly params?: ReadonlyArray<string>;
+          };
+          const params = payload.params ?? [];
+          if (payload.sql.includes("INSERT INTO deploy_leases")) {
+            acquireRequests += 1;
+            if (acquireRequests === 1) {
+              // Simulate a 503 where the server received the SQL and commits it late.
+              delayedAcquires.push({ sql: payload.sql, params });
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  JSON.stringify({
+                    success: false,
+                    errors: [{ code: 10013, message: "D1 temporary 503" }],
+                    messages: [],
+                    result: null,
+                  }),
+                  { status: 503, headers: { "content-type": "application/json" } },
+                ),
+              );
+            }
+          }
+          if (payload.sql.includes("SELECT lock_key")) {
+            readRequests += 1;
+            if (readRequests === 1) {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  JSON.stringify({
+                    success: false,
+                    errors: [{ code: 10013, message: "D1 transient read 503" }],
+                    messages: [],
+                    result: null,
+                  }),
+                  { status: 503, headers: { "content-type": "application/json" } },
+                ),
+              );
+            }
+          }
+          const stmt = db.prepare(payload.sql);
+          const rows = params.length > 0 ? stmt.all(...params) : stmt.all();
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              JSON.stringify({
+                success: true,
+                errors: [],
+                messages: [],
+                result: [{ success: true, results: rows }],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }),
+      );
+
+      const d1Context = yield* Layer.build(
+        Layer.mergeAll(
+          Layer.succeed(HttpClient.HttpClient, d1MockHttp),
+          Layer.succeed(
+            CloudflareCredentials.Credentials,
+            Effect.succeed(
+              CloudflareCredentials.apiTokenCredentials({ apiToken: Redacted.make("test-token") }),
+            ),
+          ),
+          Layer.succeed(CloudflareRetry.Retry, {
+            while: (error) =>
+              typeof error === "object" &&
+              error !== null &&
+              "_tag" in error &&
+              (error as { readonly _tag: unknown })._tag === "ServiceUnavailable",
+            backoff: { baseMs: 1, factor: 1, capMs: 1, maxRetries: 2 },
+          }),
+        ),
+      );
+
+      const store = makeAtomicLeaseStore(
+        makeCloudflareD1SqlExecutor({
+          accountId: "cf-acct-1",
+          databaseId: "d1-lock-db",
+          context: d1Context,
+        }),
+      );
+      yield* store.init();
+
+      const lockKey = mutationLockKey("PlanaPolicy", "prod");
+      const exit = yield* Effect.exit(
+        withAcquiredLease(
+          store,
+          {
+            lockKey,
+            ownerId: "owner-503-delayed",
+            commitSha: "aaa111",
+            breakLease: false,
+            ttlMs: 60_000,
+          },
+          () => Effect.void,
+          () => Effect.void,
+        ),
+      );
+      assert.equal(exit._tag, "Failure");
+      assert.equal(acquireRequests, 1, "acquisition CAS must not auto-retry on 503");
+      assert.equal(delayedAcquires.length, 1);
+
+      // Even if the delayed SQL from the 503 executes later, the cancellation tombstone blocks it.
+      const delayed = delayedAcquires[0]!;
+      db.prepare(delayed.sql).all(...delayed.params);
+      assert.isUndefined(yield* store.read(lockKey));
+      assert.equal(readRequests, 2, "read queries must still retry transient 503s");
 
       db.close();
     }),

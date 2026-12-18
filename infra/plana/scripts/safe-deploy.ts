@@ -9,7 +9,6 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as CloudflareEnvironment from "@alchemy.run/cloudflare/CloudflareEnvironment";
-import * as CloudflareRetry from "@distilled.cloud/cloudflare/Retry";
 import * as CloudflareWorkers from "@distilled.cloud/cloudflare/workers";
 import * as Alchemist from "alchemy/Alchemist";
 import { buildWithoutProgram } from "alchemy/Alchemist/Operations";
@@ -40,7 +39,6 @@ import {
   evaluateWatchCycles,
   extractPlannedWorkers,
   inspectWorkerDeployment,
-  isDefinitiveCloudflareRejection,
   isEphemeralPreviewStage,
   parseDriverArgs,
   planWorkerRollbacks,
@@ -50,6 +48,7 @@ import {
   resolveStackTarget,
   rollbackStore,
   selectRollbackReceipt,
+  sendRollbackDeploymentOnce,
   verifySmokeBody,
   verifyWorkerApplyProvenance,
   type ActiveWorkerDeployment,
@@ -468,39 +467,36 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       .map((entry) => `${entry.versionId}@${entry.percentage}%`)
       .join(", ");
     printLine(`Rolling back ${worker.scriptName} (${worker.liveVersionId} -> ${targetSummary})...`);
-    // Disable SDK automatic retries on the mutating deployment POST so a transient error (e.g.
-    // 503/408) can never fire a second unguarded POST without lease/provenance checks or mask an
-    // ambiguous first request behind a later 4xx rejection.
-    yield* CloudflareWorkers.createScriptDeployment({
+    // Send a single unretried deployment POST while capturing the raw HTTP status so transient
+    // 5xx/408/network failures can never trigger unguarded retries or clear the recovery marker.
+    const postOutcome = yield* sendRollbackDeploymentOnce({
+      context: input.context,
       accountId: worker.accountId,
       scriptName: worker.scriptName,
-      strategy: "percentage",
-      ...(input.force ? { force: true } : {}),
-      versions: [...worker.targetVersions],
-      annotations: { workersMessage: input.reason },
-    }).pipe(
-      CloudflareRetry.none,
-      Effect.provideContext(input.context as never),
-      Effect.catch((error) =>
-        Effect.gen(function* () {
-          if (index === 0 && markedRollingBack && isDefinitiveCloudflareRejection(error)) {
-            // On a definitive first-request rejection (e.g. DurableObjectExportNotInCode), restore
-            // the prior pending state only after verifying live traffic is unchanged and lease held.
-            const unchanged = yield* checkLiveUnchanged(worker);
-            if (unchanged.ok) {
-              const restored = yield* restorePendingIfLeaseHeld();
-              if (!restored.ok) {
-                const original = error instanceof Error ? error.message : String(error);
-                return yield* new SafeDeployError({
-                  message: `Cloudflare rejected rollback of '${worker.scriptName}' (${original}), and restoring prior pending state failed (${restored.reason}); shared state still holds 'rolling-back'.`,
-                });
-              }
-            }
+      force: input.force,
+      versions: worker.targetVersions,
+      reason: input.reason,
+    });
+    if (!postOutcome.ok) {
+      if (index === 0 && markedRollingBack && postOutcome.definitiveRejection) {
+        // On a definitive first-request rejection (e.g. HTTP 400 DurableObjectExportNotInCode),
+        // restore prior pending state only after verifying live traffic is unchanged & lease held.
+        const unchanged = yield* checkLiveUnchanged(worker);
+        if (unchanged.ok) {
+          const restored = yield* restorePendingIfLeaseHeld();
+          if (!restored.ok) {
+            const original =
+              postOutcome.error instanceof Error
+                ? postOutcome.error.message
+                : String(postOutcome.error);
+            return yield* new SafeDeployError({
+              message: `Cloudflare rejected rollback of '${worker.scriptName}' (${original}), and restoring prior pending state failed (${restored.reason}); shared state still holds 'rolling-back'.`,
+            });
           }
-          return yield* error;
-        }),
-      ),
-    );
+        }
+      }
+      return yield* postOutcome.error;
+    }
 
     // Confirm Cloudflare accepted and activated the exact target rollback allocation.
     const verified = yield* fetchWorkerDeployment(

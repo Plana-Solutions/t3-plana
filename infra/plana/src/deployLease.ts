@@ -1,4 +1,5 @@
 import * as CloudflareD1 from "@distilled.cloud/cloudflare/d1";
+import * as CloudflareRetry from "@distilled.cloud/cloudflare/Retry";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -54,6 +55,7 @@ export interface LeaseSqlExecutor {
   readonly query: (
     sql: string,
     params?: ReadonlyArray<string>,
+    options?: { readonly retry?: boolean },
   ) => Effect.Effect<ReadonlyArray<unknown>, DeployLeaseError>;
 }
 
@@ -166,22 +168,27 @@ RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} 
   }) {
     const ttlMs = input.ttlMs ?? MUTATION_LEASE_TTL_MS;
     const priorHolder = input.breakLease ? yield* read(input.lockKey) : undefined;
+    // Disable automatic SDK retries on the acquisition CAS statement so an ambiguous 5xx/timeout
+    // enters the cancellation-fence path rather than retrying and letting a delayed first request
+    // resurrect the lease after normal release.
     const rows = priorHolder
-      ? yield* sql.query(acquireBreakConditionalSql, [
-          input.lockKey,
-          input.ownerId,
-          input.commitSha,
-          String(ttlMs),
-          input.ownerId,
-          priorHolder.ownerId,
-        ])
-      : yield* sql.query(acquireCasSql, [
-          input.lockKey,
-          input.ownerId,
-          input.commitSha,
-          String(ttlMs),
-          input.ownerId,
-        ]);
+      ? yield* sql.query(
+          acquireBreakConditionalSql,
+          [
+            input.lockKey,
+            input.ownerId,
+            input.commitSha,
+            String(ttlMs),
+            input.ownerId,
+            priorHolder.ownerId,
+          ],
+          { retry: false },
+        )
+      : yield* sql.query(
+          acquireCasSql,
+          [input.lockKey, input.ownerId, input.commitSha, String(ttlMs), input.ownerId],
+          { retry: false },
+        );
 
     if (rows.length > 0) {
       return { acquired: true as const, lease: rowToLeaseRecord(rows[0]) };
@@ -301,6 +308,45 @@ export const withAcquiredLease = <A, E, R>(
   );
 };
 
+export const makeCloudflareD1SqlExecutor = (input: {
+  readonly accountId: string;
+  readonly databaseId: string;
+  readonly context: unknown;
+}): LeaseSqlExecutor => ({
+  query: (sql, params, options) => {
+    const request = CloudflareD1.queryDatabase({
+      accountId: input.accountId,
+      databaseId: input.databaseId,
+      sql,
+      ...(params ? { params: [...params] } : {}),
+    });
+    const executed =
+      options?.retry === false
+        ? request.pipe(CloudflareRetry.none, Effect.provideContext(input.context as never))
+        : request.pipe(Effect.provideContext(input.context as never));
+    return executed.pipe(
+      Effect.timeout("15 seconds"),
+      Effect.mapError(
+        (error) =>
+          new DeployLeaseError({
+            message: `Cloudflare D1 lease query failed: ${error instanceof Error ? error.message : String(error)}`,
+          }),
+      ),
+      Effect.flatMap((response) => {
+        const first = response.result[0];
+        if (first && first.success === false) {
+          return Effect.fail(
+            new DeployLeaseError({
+              message: "Cloudflare D1 lease query returned success=false.",
+            }),
+          );
+        }
+        return Effect.succeed(first?.results ?? []);
+      }),
+    );
+  },
+});
+
 /**
  * Ensures the account-scoped `plana-deploy-locks` D1 database exists and returns an atomic lease store.
  */
@@ -340,37 +386,12 @@ export const openCloudflareLeaseStore = Effect.fn("DeployLease.openCloudflare")(
       message: `Unable to provision or resolve Cloudflare D1 lock database '${DEPLOY_LOCK_DB_NAME}'.`,
     });
   }
-  const databaseId = database.uuid;
 
-  const executor: LeaseSqlExecutor = {
-    query: (sql, params) =>
-      CloudflareD1.queryDatabase({
-        accountId: input.accountId,
-        databaseId,
-        sql,
-        ...(params ? { params: [...params] } : {}),
-      }).pipe(
-        Effect.provideContext(input.context as never),
-        Effect.timeout("15 seconds"),
-        Effect.mapError(
-          (error) =>
-            new DeployLeaseError({
-              message: `Cloudflare D1 lease query failed: ${error instanceof Error ? error.message : String(error)}`,
-            }),
-        ),
-        Effect.flatMap((response) => {
-          const first = response.result[0];
-          if (first && first.success === false) {
-            return Effect.fail(
-              new DeployLeaseError({
-                message: "Cloudflare D1 lease query returned success=false.",
-              }),
-            );
-          }
-          return Effect.succeed(first?.results ?? []);
-        }),
-      ),
-  };
+  const executor = makeCloudflareD1SqlExecutor({
+    accountId: input.accountId,
+    databaseId: database.uuid,
+    context: input.context,
+  });
 
   const store = makeAtomicLeaseStore(executor);
   yield* store.init();

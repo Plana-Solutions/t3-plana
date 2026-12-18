@@ -1,6 +1,11 @@
+import * as CloudflareRetry from "@distilled.cloud/cloudflare/Retry";
+import * as CloudflareWorkers from "@distilled.cloud/cloudflare/workers";
 import type * as Plan from "alchemy/Plan";
 import type { StateService } from "alchemy/State";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { relayPublicDomainForStage } from "../../relay/src/deploymentConfig.ts";
@@ -1249,9 +1254,24 @@ const DEFINITIVE_CLOUDFLARE_REJECTION_TAGS = new Set([
 /**
  * Distinguishes definitive Cloudflare 4xx/domain rejections (where Cloudflare positively refused
  * to create the deployment) from ambiguous network, timeout, throttling, or 5xx errors (where a
- * deployment may have committed server-side).
+ * deployment may have committed server-side). When `httpStatus` is supplied, any missing or
+ * non-4xx/408/429 HTTP status is treated as ambiguous regardless of SDK error-code mapping.
  */
-export const isDefinitiveCloudflareRejection = (error: unknown): boolean => {
+export const isDefinitiveCloudflareRejection = (
+  error: unknown,
+  httpStatus?: number | null,
+): boolean => {
+  if (httpStatus !== undefined) {
+    if (
+      httpStatus === null ||
+      httpStatus < 400 ||
+      httpStatus >= 500 ||
+      httpStatus === 408 ||
+      httpStatus === 429
+    ) {
+      return false;
+    }
+  }
   if (error === null || typeof error !== "object") return false;
   const record = error as { readonly _tag?: unknown; readonly status?: unknown };
   if (typeof record._tag === "string" && DEFINITIVE_CLOUDFLARE_REJECTION_TAGS.has(record._tag)) {
@@ -1268,6 +1288,60 @@ export const isDefinitiveCloudflareRejection = (error: unknown): boolean => {
   }
   return false;
 };
+
+/**
+ * Sends a single unretried Cloudflare Worker deployment POST while preserving the raw HTTP status
+ * so transient 5xx/408/network responses can never trigger unguarded retries or be misclassified
+ * as definitive rejections when the SDK maps an envelope error code (e.g. 10000) without status.
+ */
+export const sendRollbackDeploymentOnce = Effect.fn("Rollback.sendDeploymentOnce")(
+  function* (input: {
+    readonly context: unknown;
+    readonly accountId: string;
+    readonly scriptName: string;
+    readonly force: boolean;
+    readonly versions: ReadonlyArray<VersionAllocation>;
+    readonly reason: string;
+  }) {
+    let rawHttpStatus: number | null = null;
+    const baseClient = Context.getOption(
+      input.context as Context.Context<never>,
+      HttpClient.HttpClient,
+    );
+    const observedContext = Option.isSome(baseClient)
+      ? Context.add(
+          input.context as Context.Context<never>,
+          HttpClient.HttpClient,
+          HttpClient.tap(baseClient.value, (response) =>
+            Effect.sync(() => {
+              rawHttpStatus = response.status;
+            }),
+          ),
+        )
+      : input.context;
+
+    return yield* CloudflareWorkers.createScriptDeployment({
+      accountId: input.accountId,
+      scriptName: input.scriptName,
+      strategy: "percentage",
+      ...(input.force ? { force: true } : {}),
+      versions: [...input.versions],
+      annotations: { workersMessage: input.reason },
+    }).pipe(
+      CloudflareRetry.none,
+      Effect.provideContext(observedContext as never),
+      Effect.as({ ok: true as const }),
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          error,
+          httpStatus: rawHttpStatus,
+          definitiveRejection: isDefinitiveCloudflareRejection(error, rawHttpStatus),
+        }),
+      ),
+    );
+  },
+);
 
 export interface PlannedWorkerRollback {
   readonly logicalId: string;

@@ -428,6 +428,12 @@ describe("PlanaProjectSidebar in Chromium", () => {
 
     await userEvent.click(screen.getByText(cases[0]!.title));
 
+    await vi.waitFor(() =>
+      expect(startThread).toHaveBeenCalledExactlyOnceWith(
+        scopeProjectRef(environmentId, hiddenProjectId),
+      ),
+    );
+    startThread.mockClear();
     await expect.element(screen.getByText("Alla projekt")).toBeVisible();
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
     expect(screen.getByText(cases[1]!.title).elements()).toHaveLength(0);

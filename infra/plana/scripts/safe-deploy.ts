@@ -1535,6 +1535,44 @@ const deploySingleStack = (input: {
         const replacedWorkers = [...replacedWorkersByFqn.values()].toSorted((a, b) =>
           a.logicalId.localeCompare(b.logicalId),
         );
+        // Capture an independent pre-apply deployment anchor for any replacement Worker whose
+        // target script already exists in Cloudflare so forced recovery and cleanup-only retries
+        // still detect concurrent out-of-band deployments via full provenance verification.
+        const replacementAnchors = new Map<
+          string,
+          {
+            readonly accountId: string;
+            readonly scriptName: string;
+            readonly previousDeploymentId: string;
+            readonly previousVersionId: string;
+            readonly previousAllocation: ActiveWorkerDeployment["allocation"];
+            readonly previousSecretNames: ReadonlyArray<string>;
+          }
+        >();
+        for (const replaced of replacedWorkers) {
+          const identity = yield* store.readWorkerIdentity(replaced.fqn);
+          if (!identity.accountId || !identity.scriptName) continue;
+          const lookup = yield* fetchWorkerDeployment(
+            snapshot.context,
+            identity.accountId,
+            identity.scriptName,
+            1,
+          );
+          const latestId = lookup.ok ? lookup.deployments[0]?.id : undefined;
+          if (!lookup.ok || !lookup.deployment.primaryVersionId || !latestId) continue;
+          const preState = yield* store.readWorkerDeploymentState(replaced.fqn, {
+            accountId: identity.accountId,
+            scriptName: identity.scriptName,
+          });
+          replacementAnchors.set(replaced.fqn, {
+            accountId: identity.accountId,
+            scriptName: identity.scriptName,
+            previousDeploymentId: latestId,
+            previousVersionId: lookup.deployment.primaryVersionId,
+            previousAllocation: lookup.deployment.allocation,
+            previousSecretNames: preState.secretNames,
+          });
+        }
         const plannedWorkers = yield* captureWorkerVersions(
           snapshot,
           new Set(replacedWorkers.map((worker) => worker.fqn)),
@@ -1828,6 +1866,48 @@ const deploySingleStack = (input: {
             unconfirmedWorkers = true;
             continue;
           }
+          const anchor = replacementAnchors.get(replaced.fqn);
+          if (
+            anchor &&
+            identity.accountId === anchor.accountId &&
+            identity.scriptName === anchor.scriptName
+          ) {
+            const postState = yield* store.readWorkerDeploymentState(replaced.fqn, {
+              accountId: identity.accountId,
+              scriptName: identity.scriptName,
+            });
+            const newSecretSet = new Set(postState.secretNames);
+            const expectedSecretRemovals = anchor.previousSecretNames.filter(
+              (name) => !newSecretSet.has(name),
+            ).length;
+            const provenance = yield* waitForVerifiedWorkerProvenance(snapshot.context, {
+              accountId: identity.accountId,
+              scriptName: identity.scriptName,
+              previousDeploymentId: anchor.previousDeploymentId,
+              previousVersionId: anchor.previousVersionId,
+              previousAllocation: anchor.previousAllocation,
+              persistedVersionId: identity.versionId,
+              persistedDeploymentId: identity.deploymentId,
+              expectedSecretRemovals,
+            }).pipe(
+              Effect.timeoutOrElse({
+                duration: "24 seconds",
+                orElse: () =>
+                  Effect.succeed({
+                    ok: false as const,
+                    retryable: false,
+                    reason: "timed out verifying Worker replacement provenance",
+                  }),
+              }),
+            );
+            if (!provenance.ok) {
+              printError(
+                `Worker replacement verification failed for '${replaced.logicalId}' (${identity.scriptName}): ${provenance.reason}.`,
+              );
+              unconfirmedWorkers = true;
+            }
+            continue;
+          }
           const verifiedReplacement = yield* verifyReplacedWorkerLive(snapshot.context, {
             accountId: identity.accountId,
             scriptName: identity.scriptName,
@@ -2085,17 +2165,18 @@ const destroyPreviewStack = (input: {
               }).pipe(Effect.provide(FetchHttpClient.layer));
             }
           }
-          if (Alchemist.hasChanges(snapshot)) {
-            if (lease) {
-              const leaseCheck = yield* lease.checkHeld();
-              if (!leaseCheck.held) {
-                return yield* new SafeDeployError({
-                  message: `${leaseCheck.detail} Aborting preview teardown apply.`,
-                });
-              }
+          // Always apply non-dry-run destroy plans under the lease (even with zero planned
+          // resource deletions) so Alchemy executes its final `deleteStack` and clears any stale
+          // stack outputs left behind by an interrupted teardown.
+          if (lease) {
+            const leaseCheck = yield* lease.checkHeld();
+            if (!leaseCheck.held) {
+              return yield* new SafeDeployError({
+                message: `${leaseCheck.detail} Aborting preview teardown apply.`,
+              });
             }
-            yield* Alchemist.apply(snapshot);
           }
+          yield* Alchemist.apply(snapshot);
           // Delete both shared receipt stages (and any local preview artifacts) under the preview
           // lease so recreating the same pr-<n> stage never hits stale rollback/pending markers.
           if (lease) {

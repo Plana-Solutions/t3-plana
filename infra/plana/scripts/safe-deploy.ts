@@ -8,6 +8,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as CloudflareWorkers from "@distilled.cloud/cloudflare/workers";
 import * as Alchemist from "alchemy/Alchemist";
+import { State } from "alchemy/State";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -19,7 +20,8 @@ import {
   assertProdGitState,
   buildSmokeChecks,
   decodeApplyReceipt,
-  encodeApplyReceipt,
+  changedWorkers,
+  rollbackStore,
   evaluateWatchCycles,
   extractPlannedWorkers,
   PREVIEW_DEPLOY_ORDER,
@@ -257,14 +259,13 @@ const verifyProdGitState = () => {
 const receiptPathFor = (targetName: string, stage: string): string =>
   NodePath.join(RECEIPTS_ROOT, targetName, `${stage}.json`);
 
-const saveReceipt = (receipt: ApplyReceipt) => {
-  const filePath = receiptPathFor(receipt.target, receipt.stage);
-  NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
-  NodeFS.writeFileSync(filePath, `${encodeApplyReceipt(receipt)}\n`);
-  printLine(`Receipt written to ${NodePath.relative(REPO_ROOT, filePath)}`);
-};
+const receiptsFor = (snapshot: Alchemist.StackPlan) =>
+  Effect.flatten(State).pipe(
+    Effect.provide(snapshot.context),
+    Effect.map((state) => rollbackStore(state, snapshot.stack)),
+  );
 
-const loadReceipt = (targetName: StackTargetName, stage: string): ApplyReceipt => {
+const loadLegacyReceipt = (targetName: StackTargetName, stage: string): ApplyReceipt => {
   const filePath = receiptPathFor(targetName, stage);
   if (!NodeFS.existsSync(filePath)) {
     throw new Error(
@@ -373,7 +374,24 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
   workers: ReadonlyArray<WorkerSnapshot & { readonly previousVersionId: string }>,
   reason: string,
 ) {
+  const receipts = yield* receiptsFor(snapshot);
+  const pending = [];
   for (const worker of workers) {
+    const node = Object.values(snapshot.native.resources).find(
+      ({ resource }) =>
+        resource.Type === "Cloudflare.Worker" && resource.LogicalId === worker.logicalId,
+    );
+    const live = yield* fetchActiveWorkerVersion(snapshot, worker.accountId, worker.scriptName);
+    // A previous attempt may have restored only part of a multi-Worker release.
+    if (live === worker.previousVersionId) continue;
+    if (!node || !live || live !== worker.deployedVersionId) {
+      throw new Error(`Stale or unverifiable rollback receipt for ${worker.scriptName}`);
+    }
+    pending.push({ worker, fqn: node.resource.FQN });
+  }
+  if (!pending.length) throw new Error("All Workers are already at the rollback versions.");
+  for (const { worker, fqn } of pending) {
+    yield* receipts.invalidate(fqn, worker);
     printLine(`Rolling back ${worker.scriptName} to version ${worker.previousVersionId}...`);
     yield* CloudflareWorkers.createScriptDeployment({
       accountId: worker.accountId,
@@ -678,7 +696,7 @@ const deploySingleStack = (input: {
             }
           : undefined;
         if (baseReceipt) {
-          saveReceipt(baseReceipt);
+          yield* (yield* receiptsFor(snapshot)).save(baseReceipt);
         }
 
         if (!input.skipSmoke && input.target) {
@@ -687,10 +705,7 @@ const deploySingleStack = (input: {
             stage: input.stage,
             outputs,
           });
-          const rollbackWorkers = snapshots.filter(
-            (entry): entry is WorkerSnapshot & { readonly previousVersionId: string } =>
-              entry.previousVersionId !== null,
-          );
+          const rollbackWorkers = changedWorkers(snapshots);
           const rollbackHint =
             rollbackWorkers.length > 0
               ? `vp run --filter t3code-plana-policy deploy:rollback ${input.target.name} --stage ${input.stage}`
@@ -713,7 +728,7 @@ const deploySingleStack = (input: {
               `Auto-rollback ${input.target.name}/${input.stage} after failed verification (${commitSha.slice(0, 10)})`,
             );
             if (baseReceipt) {
-              saveReceipt({ ...baseReceipt, rolledBack: true });
+              yield* (yield* receiptsFor(snapshot)).save({ ...baseReceipt, rolledBack: true });
             }
             yield* runSmokeChecks(checks).pipe(Effect.provide(FetchHttpClient.layer));
             process.exitCode = 1;
@@ -761,28 +776,6 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
   readonly dryRun: boolean;
   readonly skipSmoke: boolean;
 }) {
-  const receipt = loadReceipt(input.target.name, input.stage);
-  const rollbackWorkers = receipt.workers.filter(
-    (worker): worker is WorkerSnapshot & { readonly previousVersionId: string } =>
-      worker.previousVersionId !== null,
-  );
-  if (rollbackWorkers.length === 0) {
-    throw new Error(
-      `Receipt for ${input.target.name}/${input.stage} has no previous Worker version IDs to roll back to.`,
-    );
-  }
-  if (input.dryRun) {
-    printLine(
-      `Dry-run rollback for ${input.target.name}/${input.stage} (receipt from ${receipt.appliedAt}, commit ${receipt.commitSha.slice(0, 10)}):`,
-    );
-    for (const worker of rollbackWorkers) {
-      printLine(
-        `  - ${worker.scriptName}: ${worker.deployedVersionId ?? "current"} -> ${worker.previousVersionId}`,
-      );
-    }
-    return;
-  }
-
   const entrypoint = NodePath.join(REPO_ROOT, input.target.entrypoint);
   const workingDir = NodePath.join(REPO_ROOT, input.target.packageDir);
 
@@ -794,23 +787,55 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
         stack,
         stage: input.stage,
         operation: "deploy",
-        stateAccess: "read-only",
+        stateAccess: input.dryRun ? "read-only" : "read-write",
         updateStateStore: false,
       });
+      const receipts = yield* receiptsFor(snapshot);
+      const receipt = (yield* receipts.load) ?? loadLegacyReceipt(input.target.name, input.stage);
+      const rollbackWorkers = changedWorkers(receipt.workers);
+      if (
+        receipt.target !== input.target.name ||
+        receipt.stage !== input.stage ||
+        receipt.stackName !== snapshot.stack.name ||
+        receipt.rolledBack ||
+        !rollbackWorkers.length
+      ) {
+        throw new Error(`No applicable rollback receipt for ${input.target.name}/${input.stage}`);
+      }
+      if (input.dryRun) {
+        printLine(
+          `Dry-run rollback for ${input.target.name}/${input.stage} (receipt from ${receipt.appliedAt}, commit ${receipt.commitSha.slice(0, 10)}):`,
+        );
+        for (const worker of rollbackWorkers) {
+          printLine(
+            `  - ${worker.scriptName}: ${worker.deployedVersionId ?? "current"} -> ${worker.previousVersionId}`,
+          );
+        }
+        return;
+      }
+
+      const checks = input.skipSmoke
+        ? []
+        : buildSmokeChecks({
+            target: input.target.name,
+            stage: input.stage,
+            outputs: yield* receipts.outputs,
+          });
+      if (
+        !input.skipSmoke &&
+        (input.target.name === "policy" || input.target.name === "relay") &&
+        checks.length === 0
+      ) {
+        throw new Error("Cannot verify rollback without a deployed service URL.");
+      }
       yield* applyWorkerRollbacks(
         snapshot,
         rollbackWorkers,
         `Rollback ${input.target.name}/${input.stage} from ${receipt.commitSha.slice(0, 10)}`,
       );
 
-      if (!input.skipSmoke) {
-        const checks = buildSmokeChecks({
-          target: input.target.name,
-          stage: input.stage,
-          outputs: undefined,
-        });
-        yield* runSmokeChecks(checks).pipe(Effect.provide(FetchHttpClient.layer));
-      }
+      yield* receipts.save({ ...receipt, rolledBack: true });
+      yield* runSmokeChecks(checks).pipe(Effect.provide(FetchHttpClient.layer));
     }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
   );
 });

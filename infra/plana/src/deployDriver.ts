@@ -1,4 +1,6 @@
 import type * as Plan from "alchemy/Plan";
+import type { StateService } from "alchemy/State";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 const STACK_TARGET_NAMES = [
@@ -275,6 +277,53 @@ export const encodeApplyReceipt = Schema.encodeSync(Schema.fromJsonString(ApplyR
 export const decodeApplyReceipt = Schema.decodeUnknownSync(
   Schema.fromJsonString(ApplyReceiptSchema),
 );
+
+export const changedWorkers = (workers: ReadonlyArray<WorkerSnapshot>) =>
+  workers.filter(
+    (worker): worker is WorkerSnapshot & { previousVersionId: string; deployedVersionId: string } =>
+      worker.previousVersionId !== null &&
+      worker.deployedVersionId !== null &&
+      worker.previousVersionId !== worker.deployedVersionId,
+  );
+
+// A separate stack output survives ephemeral runners without replacing the service's public output.
+export const rollbackStore = (state: StateService, stack: { name: string; stage: string }) => {
+  const key = { stack: stack.name + "WorkerRollback", stage: stack.stage };
+  return {
+    save: (receipt: ApplyReceipt) => {
+      const workers = changedWorkers(receipt.workers);
+      return workers.length === 0
+        ? Effect.void
+        : state.setOutput({
+            ...key,
+            value: encodeApplyReceipt({ ...receipt, workers }),
+          });
+    },
+    load: Effect.map(state.getOutput(key), (value) =>
+      value === undefined ? undefined : decodeApplyReceipt(value),
+    ),
+    outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
+    invalidate: Effect.fn("Rollback.invalidate")(function* (fqn: string, worker: WorkerSnapshot) {
+      const resource = { stack: stack.name, stage: stack.stage, fqn };
+      const row = yield* state.get(resource);
+      if (
+        !row ||
+        row.kind === "action" ||
+        row.resourceType !== "Cloudflare.Worker" ||
+        (row.status !== "created" && row.status !== "updated") ||
+        row.attr?.accountId !== worker.accountId ||
+        (row.attr.workerName ?? row.attr.scriptName) !== worker.scriptName
+      ) {
+        throw new Error(`Worker state mismatch for ${worker.scriptName}`);
+      }
+      // Invalidate before changing traffic. Even an interrupted rollback must force a fresh diff.
+      const attr = { ...row.attr };
+      delete attr.hash;
+      delete attr.versionId;
+      yield* state.set({ ...resource, value: { ...row, attr } });
+    }),
+  };
+};
 
 const BuildStampSchema = Schema.Struct({
   version: Schema.String,

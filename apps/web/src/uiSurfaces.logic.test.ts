@@ -75,6 +75,9 @@ describe("resolveUiSurfaces", () => {
       expect(restored.settingRowVisible(id)).toBe(true);
     }
     expect(hidden.settingRowVisible("language")).toBe(true);
+    expect(hidden.settingsSectionVisible("/settings/connections")).toBe(false);
+    expect(hidden.settingsSectionVisible("/settings/access")).toBe(true);
+    expect(restored.settingsSectionVisible("/settings/connections")).toBe(true);
   });
 
   it("hides only the listed surfaces and Settings pages", () => {

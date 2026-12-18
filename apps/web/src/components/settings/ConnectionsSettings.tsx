@@ -399,9 +399,7 @@ function ConnectionsSettingsContent({
     setAddPrefill(target);
   };
   // The map is the page's main view where there is room; the list is its equivalent everywhere.
-  const editingPolicy = useManagedPolicyEditor() !== null;
-  const showConnect = usePrimaryUiSurfaces().visible("connect");
-  const roomForMap = useMediaQuery("md") && showConnect;
+  const roomForMap = useMediaQuery("md");
   const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
   const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
   const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
@@ -792,7 +790,7 @@ function ConnectionsSettingsContent({
   const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
     useState<EnvironmentPresentation | null>(null);
   const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
-    if (showConnect && environment.relayManaged && hasCloudPublicConfig()) {
+    if (environment.relayManaged && hasCloudPublicConfig()) {
       setPendingT3ConnectRemoval(environment);
       return;
     }
@@ -1289,6 +1287,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     />
   );
 
+  const editingPolicy = useManagedPolicyEditor() !== null;
+  const showConnect = usePrimaryUiSurfaces().visible("connect") || editingPolicy;
   const accessServerConfig = accessEnvironment?.serverConfig ?? null;
   const renameDialog = renameEnvironment ? (
     <RenameEnvironmentDialog
@@ -1437,7 +1437,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
-            {(showConnect || editingPolicy) && (canReadRelay || canManageRelay) ? (
+            {showConnect && (canReadRelay || canManageRelay) ? (
               <CloudLinkRow
                 environmentId={accessEnvironmentId}
                 canReadRelay={canReadRelay}
@@ -1452,7 +1452,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 }
               />
             ) : null}
-            {(showConnect || editingPolicy) && isPrimaryAccess && accessEnvironment ? (
+            {showConnect && isPrimaryAccess && accessEnvironment ? (
               <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
             ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
@@ -1540,14 +1540,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               </ScrollArea>
             </FoldedSettingsSection>
           ) : null}
-          {showConnect &&
-          canReadAccess &&
+          {canReadAccess &&
           connectDevices !== null &&
-          (connectDeviceRequests.length > 0 || connectDevices.length > 0) ? (
+          (connectDeviceRequests.length > 0 || (showConnect && connectDevices.length > 0)) ? (
             <ConnectDeviceApprovalSettings
               environmentId={accessEnvironmentId}
               requests={connectDeviceRequests}
-              devices={connectDevices}
+              devices={showConnect ? connectDevices : null}
               canWrite={canWriteAccess}
               requestRevoke={requestConnectRevoke}
             />
@@ -1957,16 +1956,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 </Fragment>
               );
             })}
-            {showConnect && (
-              <CloudRemoteEnvironmentRows
-                primaryEnvironmentId={primaryEnvironmentId}
-                savedEnvironments={savedEnvironments}
-              />
-            )}
+            <CloudRemoteEnvironmentRows
+              primaryEnvironmentId={primaryEnvironmentId}
+              savedEnvironments={savedEnvironments}
+            />
           </>
         )}
       </SettingsSection>
-      {showConnect && hasCloudPublicConfig() ? (
+      {hasCloudPublicConfig() ? (
         <RemoveT3ConnectEnvironmentDialog
           environmentLabel={pendingT3ConnectRemoval?.label ?? null}
           environmentId={pendingT3ConnectRemoval?.environmentId ?? null}

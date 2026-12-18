@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { settingsSectionAvailable } from "../uiSurfaces.logic";
 import { APP_BASE_NAME } from "../branding";
 import { withSettingsSection } from "../components/settings/managedPolicyEdit.logic";
 import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "../components/settings/settingsSearch";
@@ -541,6 +542,7 @@ export function CompanyPolicyPage(): ReactNode {
         description={gt`Choose which sections members can open. You can always see all sections while editing the policy.`}
       >
         {sectionPaths.map((path) => {
+          if (!settingsSectionAvailable(ui, path)) return null;
           const label = messages(SETTINGS_SECTION_LABELS[path]);
           const visible = ui.settingsSections?.includes(path) ?? true;
           return switchRow(

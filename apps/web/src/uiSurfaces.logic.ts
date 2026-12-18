@@ -16,6 +16,10 @@ export interface UiSurfaces {
   readonly settingRowVisible: (rowId: string | undefined) => boolean;
 }
 
+export function settingsSectionAvailable(ui: ManagedPolicyUi | undefined, pathname: string) {
+  return pathname !== "/settings/connections" || isUiSurfaceVisible(ui, "connect");
+}
+
 export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
   const hiddenRows = new Set(hiddenSettingRowIds(ui?.hiddenSettings ?? []));
   if (!isUiSurfaceVisible(ui, "mobileClients")) hiddenRows.add("mobile-app");
@@ -28,7 +32,8 @@ export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
   }
   return {
     visible: (surface) => isUiSurfaceVisible(ui, surface),
-    settingsSectionVisible: (pathname) => isSettingsSectionVisible(ui, pathname),
+    settingsSectionVisible: (pathname) =>
+      settingsSectionAvailable(ui, pathname) && isSettingsSectionVisible(ui, pathname),
     settingRowVisible: (rowId) => rowId === undefined || !hiddenRows.has(rowId),
   };
 }

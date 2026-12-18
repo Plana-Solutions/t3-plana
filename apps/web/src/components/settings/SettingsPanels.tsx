@@ -2587,20 +2587,17 @@ export function AboutSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="legal" title={gt`Legal`}>
-        {STARTING_LOOK ? (
-          <SettingsRow
-            {...setting("privacy-policy")}
-            description={planaDataUse(messages, telemetryOff)}
-          />
-        ) : (
-          <SettingsRow
-            {...setting("privacy-policy")}
-            description={
-              telemetryOff === undefined
+        <SettingsRow
+          {...setting("privacy-policy")}
+          description={
+            STARTING_LOOK
+              ? planaDataUse(messages, telemetryOff)
+              : telemetryOff === undefined
                 ? gt`How we handle your data, including the pseudonymous product usage data ${{ appName }} collects.`
                 : gt`How we handle your data. ${{ telemetryOff }}`
-            }
-            control={
+          }
+          control={
+            STARTING_LOOK ? null : (
               <Button
                 render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
                 size="sm"
@@ -2608,9 +2605,9 @@ export function AboutSettingsPanel() {
               >
                 <T>View policy</T>
               </Button>
-            }
-          />
-        )}
+            )
+          }
+        />
         <SettingsRow
           {...setting("open-source-licenses")}
           description={gt`Notices for dependencies, assets, and optional tools used by ${{ appName }}.`}

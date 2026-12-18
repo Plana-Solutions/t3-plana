@@ -91,7 +91,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `ConnectOnboardingDialog` for hidden surfaces are dropped, submenus included; `STARTING_ORG_POLICY`
   hides upstream Connect/Chat/Mobile surfaces and allow-lists Plana Settings sections, while Plana
   builds use the starting name and logo in the boot shell and install manifest. Hiding Connect
-  keeps the connection working and omits host details and troubleshooting links from diagnoses.
+  keeps the connection working, hides Environments from members and simplifies chat diagnostics.
+  Policy editors can open the upstream management UI. Sharing & access remains independent so
+  authorized users can act on pending device requests without showing connected devices.
   `packages/client-runtime/src/connection/diagnosis.test.ts`, `apps/web/src/plana/companyPolicy.logic.test.ts`,
   `apps/web/src/components/CommandPalette.logic.test.ts`,
   `apps/web/src/components/threadActionMenu.logic.test.ts`, `apps/web/src/state/server.test.ts`,

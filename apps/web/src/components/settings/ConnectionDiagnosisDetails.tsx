@@ -28,9 +28,11 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
  * or has not failed. Reads the supervisor state itself so callers that only need
  * the headline do not re-render on every attempt.
  */
-export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
+export function useConnectionDiagnosis(
+  environment: EnvironmentPresentation,
+  hideConnectionDetails = false,
+) {
   const m = useMessages();
-  const hideConnectionDetails = !usePrimaryUiSurfaces().visible("connect");
   const environmentId = environment.environmentId;
   const state = AsyncResult.getOrElse(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
@@ -68,7 +70,8 @@ export function ConnectionDiagnosisHeadline({
 }: {
   readonly environment: EnvironmentPresentation;
 }) {
-  return useConnectionDiagnosis(environment).diagnosis?.headline ?? null;
+  const showConnect = usePrimaryUiSurfaces().visible("connect");
+  return useConnectionDiagnosis(environment, !showConnect).diagnosis?.headline ?? null;
 }
 
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
@@ -117,26 +120,22 @@ export function ConnectionDiagnosisSummary({
             </T>
           </span>
         ) : null}
-        {diagnosis.hops.length > 0 ? (
-          <>
-            {retryAt !== null || attempt > 0 ? <span aria-hidden>·</span> : null}
-            <button
-              type="button"
-              aria-expanded={expanded}
-              onClick={onToggle}
-              className="inline-flex items-center gap-0.5 rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              <T>Details</T>
-              <ChevronRightIcon
-                aria-hidden
-                className={cn(
-                  "size-3 transition-transform duration-150 motion-reduce:transition-none",
-                  expanded && "rotate-90",
-                )}
-              />
-            </button>
-          </>
-        ) : null}
+        {retryAt !== null || attempt > 0 ? <span aria-hidden>·</span> : null}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={onToggle}
+          className="inline-flex items-center gap-0.5 rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <T>Details</T>
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-3 transition-transform duration-150 motion-reduce:transition-none",
+              expanded && "rotate-90",
+            )}
+          />
+        </button>
       </p>
     </div>
   );

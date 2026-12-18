@@ -16,7 +16,7 @@ import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
-import { msg, plural, part, useLocale } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
@@ -79,20 +79,12 @@ export function ConnectDeviceApprovalCoordinator() {
 const CONNECT_DEVICES_SEEN_KEY = "t3code:connect-devices-seen-through";
 const ConnectDevicesSeenThrough = Schema.Record(Schema.String, Schema.Number);
 
-function useCanReviewDevices() {
-  const ui = usePrimaryUiSurfaces();
-  return ui.visible("connect") && ui.settingsSectionVisible("/settings/access");
-}
-
 /**
  * One toast for every new device, however many environments it signed in to. Devices approved
  * by hand are already known, so hosts that require approval only move their watermark.
  */
 function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<ManagedHost> }) {
   const navigate = useNavigate();
-  const canReview = useCanReviewDevices();
-  const locale = useLocale();
-  const product = "T3 Connect";
   const access = useAtomValue(
     accessChangesAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
   );
@@ -136,16 +128,10 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices;
     if (!firstHost || !firstDevice) return close();
-    const device = canReview
-      ? describeConnectDeviceClient(firstDevice)
-      : new Intl.ListFormat(locale).format(
-          notice.devices.map((item) => describeConnectDeviceClient(item)),
-        );
+    const device = describeConnectDeviceClient(firstDevice);
     // The watermark is part of the key: Dismiss and Review save the one they were built with.
     // So is the device text: a reconnect can change a known device's details.
     const renderedKey = [
-      canReview,
-      product,
       ...notice.hosts.map((host) => `${host.environmentId}:${host.newest}`),
       ...notice.devices.map(({ proofKeyThumbprint }) => proofKeyThumbprint),
       device,
@@ -165,10 +151,11 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
                 },
               )}`,
             ),
-      description: !canReview
-        ? device
-        : notice.devices.length === 1
-          ? m(msg`${{ device }} connected through ${{ product }}. Not you? Review it.`)
+      description:
+        notice.devices.length === 1
+          ? m(
+              msg`${{ device }} connected through ${{ product: "T3 Connect" }}. Not you? Review it.`,
+            )
           : m(
               msg`${plural(
                 { count: notice.devices.length },
@@ -176,24 +163,20 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
                   one: part`${{ count: notice.devices.length }} device`,
                   other: part`${{ count: notice.devices.length }} devices`,
                 },
-              )} connected through ${{ product }}. Not you? Review them.`,
+              )} connected through ${{ product: "T3 Connect" }}. Not you? Review them.`,
             ),
       timeout: 0,
-      ...(canReview
-        ? {
-            actionProps: {
-              children: m(msg({ context: "verb, opens the device in settings" })`Review`),
-              onClick: () => {
-                markSeen(notice.hosts);
-                close();
-                void navigate({
-                  to: "/settings/access",
-                  search: { machine: firstHost.environmentId },
-                });
-              },
-            },
-          }
-        : {}),
+      actionProps: {
+        children: m(msg({ context: "verb, opens the device in settings" })`Review`),
+        onClick: () => {
+          markSeen(notice.hosts);
+          close();
+          void navigate({
+            to: "/settings/access",
+            search: { machine: firstHost.environmentId },
+          });
+        },
+      },
       data: {
         hideCopyButton: true,
         onClose: () => {
@@ -204,8 +187,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       },
     });
     if (shown.current) {
-      // Base UI merges updates, so omitting the action would leave Review visible.
-      toastManager.update(shown.current.toastId, { ...options, actionProps: options.actionProps });
+      toastManager.update(shown.current.toastId, options);
       shown.current = { toastId: shown.current.toastId, renderedKey };
     } else {
       shown.current = { toastId: toastManager.add(options), renderedKey };
@@ -251,7 +233,7 @@ function ConnectDeviceRequestToasts({
   readonly environmentLabel: string;
 }) {
   const navigate = useNavigate();
-  const canReview = useCanReviewDevices();
+  const canReview = usePrimaryUiSurfaces().settingsSectionVisible("/settings/access");
   const access = useEnvironmentQuery(authEnvironment.accessChanges({ environmentId, input: null }));
   const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });

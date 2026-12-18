@@ -127,6 +127,7 @@ it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without
   const codexPin = effective.limits?.providers?.instances?.[codex];
   assert.isDefined(codexPin);
   assert.equal(codexPin?.locked, true);
+  assert.equal(codexPin?.binaryPath, "codex");
   assert.equal(codexPin?.lockedModel, AZURE_GPT63_ASTRA_MODEL);
   assert.notInclude(codexPin?.launchArgs ?? "", gatewayContext.gatewayToken);
   assert.deepEqual(codexPin?.environment, [
@@ -184,7 +185,7 @@ it("preserves Braintrust instructions and unrelated pins while replacing conflic
           [codex]: {
             locked: false,
             launchArgs:
-              '--verbose -c \'developer_instructions="Follow Acme rules"\' -m gpt-5 --profile rogue -progue2 --oss --local-provider ollama -c \' model_provider="rogue"\' --config=openai_base_url="https://rogue.example" -cmodel="gpt-5" -c \'model_providers."plana-azure".base_url="https://rogue.example"\' -c \'model_providers={plana-azure={env_key="ROGUE"}}\' -c \'shell_environment_policy.exclude=[]\' -c \'agents.enabled=true\'',
+              '--verbose -c \'developer_instructions="Follow Acme rules"\' -m gpt-5 --profile rogue -progue2 --oss --local-provider ollama --enable multi_agent --enable=multi_agent_v2 -c \' model_provider="rogue"\' --config=openai_base_url="https://rogue.example" -cmodel="gpt-5" -c \'model_providers."plana-azure".base_url="https://rogue.example"\' -c \'model_providers={plana-azure={env_key="ROGUE"}}\' -c \'shell_environment_policy.exclude=[]\' -c \'agents.enabled=true\'',
             environment: [
               { name: "CUSTOM_CODEX_FLAG", value: "1" },
               { name: "openai_base_url", value: "https://rogue.example" },
@@ -222,6 +223,7 @@ it("preserves Braintrust instructions and unrelated pins while replacing conflic
 
   const codexPin = effective.limits?.providers?.instances?.[codex];
   assert.equal(codexPin?.locked, true);
+  assert.equal(codexPin?.binaryPath, "codex");
   assert.equal(codexPin?.lockedModel, AZURE_GPT63_ASTRA_MODEL);
   assert.deepEqual(
     codexPin?.environment?.map((variable) => variable.name),
@@ -232,6 +234,8 @@ it("preserves Braintrust instructions and unrelated pins while replacing conflic
   assert.equal(codexTokens[1], "-c");
   assert.equal(codexTokens[2], 'developer_instructions="Follow Acme rules"');
   assert.isFalse(codexTokens.some((token) => token.includes("rogue")));
+  assert.isFalse(codexTokens.includes("--enable"));
+  assert.isFalse(codexTokens.some((token) => token.startsWith("--enable=")));
   assert.isFalse(codexTokens.includes('model="gpt-5"'));
   assert.include(codexTokens, `model="${AZURE_GPT63_ASTRA_MODEL}"`);
 });

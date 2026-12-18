@@ -135,6 +135,16 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       [{ slug: "gpt-6.3-astra", isDefault: true }],
     );
 
+    const richCapabilities = createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          type: "select",
+          label: "Reasoning effort",
+          options: [{ id: "high", label: "High", isDefault: true }],
+        },
+      ],
+    });
     const cachedWithMatchingModel = makeProvider(CODEX_DRIVER, {
       status: "ready",
       models: [
@@ -149,7 +159,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
           slug: "gpt-6.3-astra",
           name: "GPT 6.3 Astra",
           isCustom: false,
-          capabilities: emptyCapabilities,
+          capabilities: richCapabilities,
         },
       ],
     });
@@ -163,7 +173,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         name: "GPT 6.3 Astra",
         isCustom: false,
         isDefault: true,
-        capabilities: emptyCapabilities,
+        capabilities: richCapabilities,
       },
     ]);
     const mergedMatch = mergeProviderSnapshot(cachedWithMatchingModel, lockedFallback);
@@ -173,7 +183,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         name: "GPT 6.3 Astra",
         isCustom: false,
         isDefault: true,
-        capabilities: emptyCapabilities,
+        capabilities: richCapabilities,
       },
     ]);
   });

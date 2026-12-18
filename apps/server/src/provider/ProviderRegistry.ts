@@ -391,19 +391,16 @@ export const mergeProviderSnapshot = (
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const mergedModels = mergeProviderModels(
-    nextProvider,
-    previousProvider.models,
-    nextProvider.models,
-  );
-  const models = nextProvider.lockedModel
-    ? applyLockedProviderModel(
-        shouldRetainMissingProviderModels(nextProvider)
-          ? [...mergedModels, ...previousProvider.models]
-          : mergedModels,
-        nextProvider.lockedModel,
-      )
-    : mergedModels;
+  const models =
+    nextProvider.lockedModel !== undefined && shouldRetainMissingProviderModels(nextProvider)
+      ? applyLockedProviderModel(
+          [...nextProvider.models, ...previousProvider.models],
+          nextProvider.lockedModel,
+        )
+      : applyLockedProviderModel(
+          mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models),
+          nextProvider.lockedModel,
+        );
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots

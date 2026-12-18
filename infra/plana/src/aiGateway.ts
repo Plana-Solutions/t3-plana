@@ -101,7 +101,7 @@ const formatCliToken = (token: string) =>
   /^[A-Za-z0-9_./:@%+=,-]+$/.test(token) ? token : quoteCli(token);
 
 const CODEX_GATEWAY_CONFIG_KEY =
-  /^\s*(?:model|model_provider|profile|openai_base_url|model_providers(?:\.(?:plana-azure|"plana-azure"|'plana-azure')(?:\.[^=\s]+)?)?|shell_environment_policy(?:\.[^=\s]+)?|features\.multi_agent(?:_v2)?|agents\.enabled)\s*=/;
+  /^\s*(?:model|model_provider|profile|openai_base_url|model_providers(?:\.(?:plana-azure|"plana-azure"|'plana-azure')(?:\.[^=\s]+)?)?|shell_environment_policy(?:\.exclude)?|features\.multi_agent(?:_v2)?|agents\.enabled)\s*=/;
 
 const CODEX_CONFLICTING_VALUE_FLAGS = new Set([
   "-m",
@@ -118,6 +118,8 @@ const CODEX_CONFLICTING_VALUE_PREFIXES = [
   "--local-provider=",
 ];
 
+const isConflictingFeatureFlagValue = (value: string) => value.trim().startsWith("multi_agent");
+
 const stripConflictingCodexArgs = (launchArgs: string | undefined): Array<string> => {
   const tokens = tokenizeCliArgs(launchArgs);
   const kept: Array<string> = [];
@@ -130,6 +132,20 @@ const stripConflictingCodexArgs = (launchArgs: string | undefined): Array<string
       continue;
     }
     if (CODEX_CONFLICTING_VALUE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+      continue;
+    }
+    if (normalized === "--enable" || normalized === "--disable") {
+      const next = tokens[index + 1];
+      if (next !== undefined && isConflictingFeatureFlagValue(next)) {
+        index++;
+        continue;
+      }
+    } else if (
+      (normalized.startsWith("--enable=") &&
+        isConflictingFeatureFlagValue(normalized.slice("--enable=".length))) ||
+      (normalized.startsWith("--disable=") &&
+        isConflictingFeatureFlagValue(normalized.slice("--disable=".length)))
+    ) {
       continue;
     }
     if (normalized === "-c" || normalized === "--config") {
@@ -248,6 +264,7 @@ export const applyAiGatewayPolicy = (
     nextInstances[CODEX_DRIVER] = {
       ...existingCodex,
       locked: true,
+      binaryPath: existingCodex?.binaryPath ?? "codex",
       lockedModel: azureOpenAi.deploymentName,
       launchArgs: buildCodexGatewayLaunchArgs(existingCodex?.launchArgs, context, azureOpenAi),
       environment: overlayEnvironment(existingCodex?.environment, codexGatewayEnv),

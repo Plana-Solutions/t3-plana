@@ -14,11 +14,15 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { vi } from "vite-plus/test";
 
 import aiBedrockStack from "../aiBedrock.run.ts";
 import aiSpendStack from "../aiSpend.run.ts";
 import policyStack from "../alchemy.run.ts";
 import sandboxWakeStack from "../sandboxWake.run.ts";
+
+// Alchemy still appends ProcessEnv to an empty list. Keep Infisical and local .env out of fixtures.
+vi.mock("./stackSecrets.ts", () => ({ planaStackSecrets: () => [] }));
 
 const offlineServices = Layer.mergeAll(
   AlchemyContextLive.pipe(

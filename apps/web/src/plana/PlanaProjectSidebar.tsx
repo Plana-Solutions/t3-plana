@@ -97,7 +97,13 @@ import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { ProjectPropertyAction } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
-import { OPEN_PROJECTS, planaDeskProjects, selectedProject, startProjectChat } from "./projectChat";
+import {
+  OPEN_PROJECTS,
+  planaDeskProjects,
+  projectChatTarget,
+  selectedProject,
+  startProjectChat,
+} from "./projectChat";
 import {
   isExecutorAppLink,
   caseIssueKey,
@@ -239,7 +245,10 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
     decodeProjectCase(projects.data).find(
       (item) => item.key === project.key && executorDeskScope(app.id, item.desk) === project.scope,
     );
-  return { title: `${project.displayKey} ${current?.title ?? project.title}` };
+  return {
+    title: `${project.displayKey} ${current?.title ?? project.title}`,
+    details: canOperate && app && current && !current.deletedAt ? { app, project: current } : null,
+  };
 }
 
 function SectionLabel(props: { readonly children: ReactNode; readonly action?: ReactNode }) {
@@ -558,20 +567,13 @@ function useAppItems<A>(
 function ProjectRow(props: {
   readonly project: ProjectCase;
   readonly onOpen: (project: ProjectCase) => void;
-  readonly onPrefetch?: (project: ProjectCase) => void;
 }) {
   const { project } = props;
   const gt = useGT();
   const count = project.properties?.length ?? 0;
-  const prefetch = props.onPrefetch ? () => props.onPrefetch?.(project) : undefined;
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton
-        size="sm"
-        onClick={() => props.onOpen(project)}
-        onFocus={prefetch}
-        onPointerEnter={prefetch}
-      >
+      <SidebarMenuButton size="sm" onClick={() => props.onOpen(project)}>
         <FolderIcon className="size-4" />
         <span className="min-w-0 flex-1 truncate">{project.title}</span>
         <span aria-hidden className="shrink-0 text-muted-foreground text-xs">
@@ -632,14 +634,26 @@ function ClosedProjects(props: {
 }
 
 function useOpenProject(
-  { environmentId, app }: PlanaSidebarTarget,
+  { environmentId, app, deskProjects }: PlanaSidebarTarget,
   canOperate: boolean,
   onNavigate?: () => void,
 ) {
   const router = useRouter();
+  const handleNewThread = useNewThreadHandler();
+  const { openScratchProject } = useScratchProject();
   return (project: ProjectCase) => {
     appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
     if (!canOperate) return;
+    const chat = projectChatTarget(environmentId, app, project, deskProjects);
+    if (chat) {
+      void startProjectChat(chat, {
+        router,
+        handleNewThread,
+        openScratchProject,
+        ...(onNavigate ? { onNavigate } : {}),
+      });
+      return;
+    }
     onNavigate?.();
     void router.navigate({
       to: "/$environmentId/pages/$pageTool",
@@ -1023,16 +1037,6 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
-  const showCaseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
-  const prefetchProject = (project: ProjectCase) => {
-    if (!canOperate) return;
-    prefetchAppPage(showCaseReadOnly, {
-      environmentId,
-      pageTool: app.showCaseTool,
-      arguments: { desk: project.desk, key: project.key },
-    });
-  };
-
   return (
     <>
       {creating ? (
@@ -1076,7 +1080,6 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
               key={JSON.stringify([project.desk, project.key])}
               project={project}
               onOpen={openProject}
-              onPrefetch={prefetchProject}
             />
           ))}
           {cases.more && <ActionRow {...cases.more} />}
@@ -1243,7 +1246,7 @@ function ProjectView(props: {
   const listsLinkedThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
   const key = project === undefined ? null : caseIssueKey(app.id, project);
-  const deskProject = key ? target.deskProjects?.get(key.scope) : undefined;
+  const chat = projectChatTarget(environmentId, app, project, target.deskProjects);
   const linked = useEnvironmentQuery(
     key !== null && listsLinkedThreads
       ? issueEnvironment.linkedThreads({ environmentId, input: key })
@@ -1281,16 +1284,13 @@ function ProjectView(props: {
     ) : null;
 
   const startChat = async () => {
-    if (!project || !key || !target.deskProjects || deskProject === null) return;
-    await startProjectChat(
-      { environmentId, app, project, deskProject },
-      {
-        router,
-        handleNewThread,
-        openScratchProject,
-        onNavigate: props.onNavigate,
-      },
-    );
+    if (!chat) return;
+    await startProjectChat(chat, {
+      router,
+      handleNewThread,
+      openScratchProject,
+      onNavigate: props.onNavigate,
+    });
   };
 
   const backToProjects = () => {
@@ -1405,10 +1405,10 @@ function ProjectView(props: {
               <ActionRow
                 icon={<PlusIcon className="size-4" />}
                 label={gt`New chat`}
-                disabled={!canOperate || !key || !target.deskProjects || deskProject === null}
+                disabled={!canOperate || !chat}
                 onClick={() => void startChat()}
               />
-              {canOperate && key && deskProject === null ? (
+              {canOperate && key && target.deskProjects?.get(key.scope) === null ? (
                 <EmptyRow>{gt`Link ${{ desk: key.scope }} to one workspace in Settings to start a chat.`}</EmptyRow>
               ) : null}
             </>

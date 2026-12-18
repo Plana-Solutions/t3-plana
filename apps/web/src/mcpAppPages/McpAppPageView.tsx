@@ -68,9 +68,13 @@ import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfir
 import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
 import { ProjectPropertyAction } from "../plana/ProjectPropertyAction";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { deskProjectsFor, startProjectChat } from "../plana/projectChat";
 import {
-  caseIssueKey,
+  deskProjectsFor,
+  projectChatTarget,
+  resolveProjectChatLink,
+  startProjectChat,
+} from "../plana/projectChat";
+import {
   decodeProjectCase,
   findPropertyApp,
   type ProjectCase,
@@ -236,6 +240,8 @@ function PooledPage({
   const appId = pageAppId(pageTool);
   const found = findPage(state, pageTool);
   const navigate = useNavigate();
+  const router = useRouter();
+  const handleNewThread = useNewThreadHandler();
   const { openScratchProject, startUnlinkedThread } = useScratchProject();
   const [selection, setSelection] = useState<{
     readonly record: McpAppResourceContextRecord;
@@ -428,6 +434,26 @@ function PooledPage({
         });
         return;
       }
+      if (
+        found &&
+        appId === propertyAppId &&
+        target.pageTool === `${appId}.show_case` &&
+        target.args?.desk &&
+        target.args.key &&
+        Object.keys(target.args).length === 2
+      ) {
+        const app = findPropertyApp([found.app]);
+        const { desk, key } = target.args;
+        const chat = app && (await resolveProjectChatLink(environmentId, app, desk, key));
+        const scope = readScope();
+        if (!scope.active || scope.toolCall !== toolCall || scope.rowId !== rowId) {
+          throw new McpAppHostRefusal({ message: "The app is in the background." });
+        }
+        if (chat) {
+          await startProjectChat(chat, { router, handleNewThread, openScratchProject });
+          return;
+        }
+      }
       await navigate({
         to: "/$environmentId/pages/$pageTool",
         params: { environmentId, pageTool: target.pageTool },
@@ -530,20 +556,17 @@ function ProjectChatAction({
   project: ProjectCase;
 }) {
   const desks = useAtomValue(deskProjectsFor(environmentId));
-  const deskProject = desks?.get(caseIssueKey(app.id, project).scope);
+  const chat = projectChatTarget(environmentId, app, project, desks);
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject } = useScratchProject();
   return (
     <ChatAboutButton
       name={project.title}
-      disabled={!desks || deskProject === null}
+      disabled={!chat}
       onClick={() => {
-        if (!desks || deskProject === null) return;
-        void startProjectChat(
-          { environmentId, app, project, deskProject },
-          { router, handleNewThread, openScratchProject },
-        );
+        if (!chat) return;
+        void startProjectChat(chat, { router, handleNewThread, openScratchProject });
       }}
     />
   );

@@ -8,7 +8,8 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Effect } from "effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import type { createScratchProjectActions } from "../hooks/useScratchProject";
@@ -126,13 +127,40 @@ export const planaNewChat = Atom.make((get): NewChat | null => {
     return null;
   const selected = app && get(selectedProject({ environmentId, app }));
   if (!app || !selected) return { environmentId, project: null };
-  const { project } = selected;
-  const desks = get(planaDeskProjects);
+  return projectChatTarget(environmentId, app, selected.project, get(planaDeskProjects));
+});
+
+export function projectChatTarget(
+  environmentId: EnvironmentId,
+  app: PropertyApp,
+  project: ProjectCase | undefined,
+  desks: ReadonlyMap<string, ScopedProjectRef | null> | null,
+): ProjectChat | null {
   if (!project || project.deletedAt || !desks) return null;
   const deskProject = desks.get(caseIssueKey(app.id, project).scope);
-  if (deskProject === null) return null;
-  return { environmentId, app, project, deskProject };
-});
+  return deskProject === null ? null : { environmentId, app, project, deskProject };
+}
+
+export async function resolveProjectChatLink(
+  environmentId: EnvironmentId,
+  app: PropertyApp,
+  desk: string,
+  key: string,
+) {
+  const data = await Effect.runPromise(
+    AtomRegistry.getResult(
+      appAtomRegistry,
+      appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key }),
+    ).pipe(Effect.orElseSucceed(() => null)),
+  );
+  const project = decodeProjectCase(data).find((item) => item.desk === desk && item.key === key);
+  return projectChatTarget(
+    environmentId,
+    app,
+    project,
+    appAtomRegistry.get(deskProjectsFor(environmentId)),
+  );
+}
 
 type ScratchActions = ReturnType<typeof createScratchProjectActions>;
 type ChatActions = {

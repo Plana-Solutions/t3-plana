@@ -333,6 +333,7 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { ProjectDetailsCard } from "../plana/ProjectDetailsCard";
 import { usePlanaChat } from "../plana/PlanaProjectSidebar";
 import { useUiSurfaces } from "../uiSurfaces";
 import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
@@ -992,6 +993,8 @@ export default function ChatView(props: ChatViewProps) {
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
   const planaChat = usePlanaChat(activeThread);
+  const projectDetails = planaChat?.details;
+  const detailsVisible = workspaceDetailsVisible || !!projectDetails;
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -3818,7 +3821,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar && workspaceDetailsVisible}
+      showThreadPanelControl={!inlineRightPanelOwnsTitleBar && detailsVisible}
       showTerminalControl={devVisible}
       showRightPanelControl={devVisible}
     />
@@ -3900,12 +3903,10 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot &&
             !rightPanelControlsInPanel &&
-            (devVisible || workspaceDetailsVisible)
+            (devVisible || detailsVisible)
               ? panelLayoutControls
               : null}
-            {inlineRightPanelOwnsTitleBar && workspaceDetailsVisible
-              ? threadPanelHeaderControl
-              : null}
+            {inlineRightPanelOwnsTitleBar && detailsVisible ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4485,7 +4486,14 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
 
-            {embedded || !workspaceDetailsVisible ? null : (
+            {!embedded && projectDetails && detailsCardThread ? (
+              <ProjectDetailsCard
+                {...projectDetails}
+                threadRef={detailsCardThread}
+                anchor={threadPanelPopoverAnchorRef}
+                handle={threadPanelPopoverHandle}
+              />
+            ) : embedded || !workspaceDetailsVisible ? null : (
               <>
                 <ThreadDetailsPanel
                   anchor={threadPanelPopoverAnchorRef}

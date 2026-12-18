@@ -779,6 +779,7 @@ it.effect(
               gatewayId: "plana",
               gatewayToken,
               orgId,
+              anthropic: true,
             }),
           })),
       };

@@ -83,7 +83,7 @@ const decodeInspection = Schema.decodeUnknownExit(
 const ORG_CACHE_TTL_MS = 30_000;
 const INSPECTION_LOOKUP_TIMEOUT = "2 seconds";
 
-const executePolicyGet = (
+const executePolicyGet = Effect.fn("RelayPolicyProxy.executePolicyGet")((
   client: HttpClient.HttpClient,
   url: string,
   bearer: string,
@@ -103,7 +103,7 @@ const executePolicyGet = (
   return client
     .execute(req)
     .pipe(Effect.mapError((cause) => new RelayPolicyProxyError({ reason: failLabel, cause })));
-};
+});
 
 export const makeLive = (options: {
   readonly surveyId?: string | undefined;

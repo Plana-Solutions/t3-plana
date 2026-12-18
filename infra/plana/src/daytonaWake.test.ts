@@ -46,7 +46,10 @@ const BACKUP_KEY = Redacted.make("backup-key");
 
 type GetOrCreateInput = Parameters<Daytona.CreateSandboxClient["getOrCreate"]>[1];
 
-const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
+const makeDaytona = (options?: {
+  readonly provisioning?: boolean;
+  readonly tokenFormat?: "v1" | "v2";
+}) => {
   const state = {
     status: "running",
     server: "serving" as "starting" | "serving" | "never",
@@ -247,6 +250,7 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
             env: { T3CODE_RELAY_POLICY: "1" },
             backup: {
               key: BACKUP_KEY,
+              ...(options?.tokenFormat ? { tokenFormat: options.tokenFormat } : {}),
               getCredentialsUrl: Effect.succeed(
                 "https://policy.example.com/v1/sandbox-backup-credentials",
               ),
@@ -348,9 +352,9 @@ describe("daytonaWake", () => {
           },
         });
         const token = state.getOrCreates[0]!.input!.env!.PLANA_BACKUP_TOKEN!;
+        expect(token.startsWith(`${ENVIRONMENT_ID}.`)).toBe(true);
         expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toEqual({
           environmentId: ENVIRONMENT_ID,
-          userId: USER_ID,
         });
         expect(state.getOrCreates[0]!.input!.env!.PLANA_PROJECT_FILES_URL).toBe(
           "https://policy.example.com",
@@ -419,7 +423,8 @@ describe("daytonaWake", () => {
         expect(state.deleted).toEqual([]);
         expect(state.backupDeleteCalls).toBe(0);
 
-        // Stopping A must still wait across the settling window to catch lagging B and conflicting duplicates.
+        // Stopping A must still wait across the settling window to catch lagging B, conflicting
+        // duplicates, and a sandbox restarted by an in-flight wake after settling.
         state.searchPageSize = undefined;
         state.stoppedIds = [];
         state.named = new Map([
@@ -435,14 +440,14 @@ describe("daytonaWake", () => {
           ],
           [{ id: "sbx_a", status: "stopped" }],
           [
-            { id: "sbx_a", status: "stopped" },
+            { id: "sbx_a", status: "running" },
             { id: "sbx_b", status: "running" },
           ],
         ];
         const multiStop = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
         yield* TestClock.adjust(Duration.seconds(12));
         yield* Fiber.join(multiStop);
-        expect(state.stoppedIds).toEqual(["sbx_a", "sbx_b"]);
+        expect(state.stoppedIds).toEqual(["sbx_a", "sbx_a", "sbx_b"]);
 
         // A transitioning sandbox followed by a final transient search miss must fail closed.
         state.named = new Map();

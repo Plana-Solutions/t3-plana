@@ -124,6 +124,13 @@ export interface BackupIdentity {
   readonly userId?: string;
 }
 
+export const signSandboxBackupTokenV1 = Effect.fn("SandboxBackup.signTokenV1")(function* (
+  key: Redacted.Redacted<string>,
+  environmentId: EnvironmentId,
+) {
+  return `${environmentId}.${Hex.encode(yield* hmacSign(Redacted.value(key), `sandbox-backup-v1:${environmentId}`))}`;
+});
+
 export const signSandboxBackupToken = Effect.fn("SandboxBackup.signToken")(function* (
   key: Redacted.Redacted<string>,
   owner: { readonly userId: string },

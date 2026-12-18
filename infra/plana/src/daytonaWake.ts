@@ -23,7 +23,7 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schema from "effect/Schema";
 
 import { signProjectFilesToken } from "./projectFiles.ts";
-import { signSandboxBackupToken } from "./sandboxBackup.ts";
+import { signSandboxBackupToken, signSandboxBackupTokenV1 } from "./sandboxBackup.ts";
 import {
   buildServerAnswersProbeArgv,
   buildT3ConnectGrantArgv,
@@ -67,6 +67,7 @@ export interface DaytonaWakeHandlersOptions {
         readonly requireBackup?: boolean | undefined;
         readonly backup?: {
           readonly key: Redacted.Redacted<string>;
+          readonly tokenFormat?: "v1" | "v2" | undefined;
           readonly getCredentialsUrl: Effect.Effect<
             string | undefined,
             never,
@@ -162,7 +163,11 @@ export const makeDaytonaWakeHandlers = ({
       if (credentialsUrl) {
         backup = {
           credentialsUrl,
-          token: yield* signSandboxBackupToken(provisioning.backup.key, input),
+          // Default to v1 issuance until Policy with dual-format verification is live and stable.
+          token:
+            provisioning.backup.tokenFormat === "v2"
+              ? yield* signSandboxBackupToken(provisioning.backup.key, input)
+              : yield* signSandboxBackupTokenV1(provisioning.backup.key, input.environmentId),
         };
         projectFiles = {
           url: new URL(credentialsUrl).origin,
@@ -347,6 +352,7 @@ export const makeDaytonaWakeHandlers = ({
               const allSettled = [...statuses].every(isStopSettledStatus);
               if (allSettled) {
                 settledIds.add(id);
+                stopRequestedIds.delete(id);
                 continue;
               }
               hasActive = true;
@@ -356,7 +362,9 @@ export const makeDaytonaWakeHandlers = ({
               if (!stopRequestedIds.has(id) && stoppable) {
                 const handle = yield* client.get(id);
                 if (handle !== undefined) {
-                  yield* handle.stopSandbox();
+                  yield* handle
+                    .stopSandbox()
+                    .pipe(Effect.catchTags({ Conflict: () => Effect.void }));
                   stopRequestedIds.add(id);
                 }
               }

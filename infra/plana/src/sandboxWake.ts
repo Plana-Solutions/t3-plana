@@ -62,6 +62,10 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
     );
   }
   const backupCredentialsUrl = yield* sandboxBackupCredentialsUrl(stage);
+  const backupTokenFormat = Option.getOrElse(
+    yield* Config.option(Config.schema(Schema.Literals(["v1", "v2"]), "PLANA_BACKUP_TOKEN_FORMAT")),
+    () => "v1" as const,
+  );
 
   const env: Record<string, string> = {
     T3CODE_ENVIRONMENT_LABEL: "Plana",
@@ -88,6 +92,7 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
       ? {
           backup: {
             key: backupKey.value,
+            tokenFormat: backupTokenFormat,
             getCredentialsUrl: Effect.succeed<string | undefined>(backupCredentialsUrl),
           },
         }

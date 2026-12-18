@@ -1,4 +1,5 @@
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -64,23 +65,53 @@ export type BackupCheck =
   | { readonly status: "missing" }
   | { readonly status: "error" };
 
+const ARCHIVE_KEY_PATTERN =
+  /^executor-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z\.tar\.zst\.age$/u;
+
+const parseArchiveCapturedAtMs = (key: string): number | undefined => {
+  const match = ARCHIVE_KEY_PATTERN.exec(key);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const ms = Date.UTC(year, month - 1, day, hour, minute, second);
+  const check = DateTime.toPartsUtc(DateTime.makeUnsafe(ms));
+  if (
+    check.year !== year ||
+    check.month !== month ||
+    check.day !== day ||
+    check.hour !== hour ||
+    check.minute !== minute ||
+    check.second !== second
+  ) {
+    return undefined;
+  }
+  return ms;
+};
+
 export const evaluateBackups = (
   objects: ReadonlyArray<BackupObject>,
   nowMs: number,
 ): BackupCheck => {
   let newest: BackupObject | undefined;
+  let newestCapturedMs = -Infinity;
   for (const obj of objects) {
-    if (
-      obj.key.startsWith(ARCHIVE_PREFIX) &&
-      obj.key.endsWith(ARCHIVE_SUFFIX) &&
-      obj.size > 0 &&
-      (!newest || obj.uploaded.getTime() > newest.uploaded.getTime())
-    ) {
+    if (obj.size <= 0) continue;
+    const parsedMs = parseArchiveCapturedAtMs(obj.key);
+    if (parsedMs === undefined) continue;
+    // Cap at upload time so a retried older archive ages by its capture time and a
+    // future-dated filename can never mask a stale backup.
+    const effectiveMs = Math.min(parsedMs, obj.uploaded.getTime());
+    if (effectiveMs > newestCapturedMs) {
       newest = obj;
+      newestCapturedMs = effectiveMs;
     }
   }
   if (!newest) return { status: "missing" };
-  const ageMs = Math.max(0, nowMs - newest.uploaded.getTime());
+  const ageMs = Math.max(0, nowMs - newestCapturedMs);
   return { status: ageMs > BACKUP_MAX_AGE_MS ? "stale" : "fresh", newest, ageMs };
 };
 

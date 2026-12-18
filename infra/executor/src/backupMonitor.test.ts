@@ -84,11 +84,23 @@ describe("evaluateBackups", () => {
       [
         archive("executor-20261208T020000Z.tar.zst.age", HOUR_MS, 0),
         archive("executor-20261208T020000Z.tmp", HOUR_MS),
+        archive("executor-20261399T020000Z.tar.zst.age", HOUR_MS),
         archive("notes.txt", HOUR_MS),
       ],
       NOW_MS,
     );
     expect(result).toEqual({ status: "missing" });
+  });
+
+  it("ages retried archives by their capture timestamp rather than upload time", () => {
+    // Yesterday's 02:00 snapshot retried and uploaded today at 02:00 is 28h old at 06:00.
+    const retried = archive("executor-20261207T020000Z.tar.zst.age", 4 * HOUR_MS);
+    const result = evaluateBackups([retried], NOW_MS);
+    expect(result).toMatchObject({
+      status: "stale",
+      newest: { key: "executor-20261207T020000Z.tar.zst.age" },
+      ageMs: 28 * HOUR_MS,
+    });
   });
 });
 

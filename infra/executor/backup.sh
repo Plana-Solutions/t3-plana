@@ -20,7 +20,8 @@ fi
 stage=/var/lib/executor-backup
 scratch="$stage/tmp"
 pending="$stage/pending"
-mkdir -p "$scratch" "$pending"
+quarantine="$stage/quarantine"
+mkdir -p "$scratch" "$pending" "$quarantine"
 find "$scratch" -mindepth 1 -delete
 name="executor-$(date -u +%Y%m%dT%H%M%SZ).tar.zst.age"
 TMP_ARCHIVE="$scratch/$name"
@@ -53,10 +54,49 @@ xml_escape() {
   printf '%s' "$s"
 }
 
+header_value() {
+  local file="$1" header="$2"
+  tr -d '\r' <"$file" | awk -v h="$header" 'tolower($0) ~ ("^" h ":") { sub(/^[^:]*:[[:space:]]*/, ""); v = $0 } END { print v }'
+}
+
+# Reconcile an unuploaded or ambiguous local archive against R2 metadata so a 30-day object lock
+# on an already-committed key cannot block retries indefinitely.
+reconcile_remote_archive() {
+  local file_path="$1"
+  local obj_name="$2"
+  local head_headers="$scratch/reconcile.headers"
+  : >"$head_headers"
+  if ! r2_curl -I -o "$head_headers" "$R2_URL/$obj_name" >/dev/null 2>&1; then
+    return 1
+  fi
+  local local_size remote_size
+  local_size=$(stat -c %s "$file_path")
+  remote_size=$(header_value "$head_headers" "content-length")
+  if [ "$remote_size" != "$local_size" ]; then
+    return 1
+  fi
+  local remote_sha256 local_sha256
+  remote_sha256=$(header_value "$head_headers" "x-amz-meta-sha256")
+  if [ -n "$remote_sha256" ]; then
+    local_sha256=$(sha256sum "$file_path" | awk '{ print $1 }')
+    [ "$remote_sha256" = "$local_sha256" ]
+    return $?
+  fi
+  local remote_etag local_md5
+  remote_etag=$(header_value "$head_headers" "etag" | tr -d '"')
+  if [ -n "$remote_etag" ] && [[ "$remote_etag" != *-* ]]; then
+    local_md5=$(md5sum "$file_path" | awk '{ print $1 }')
+    [ "$remote_etag" = "$local_md5" ]
+    return $?
+  fi
+  return 1
+}
+
 upload_multipart() {
   local file_path="$1"
   local obj_name="$2"
   local size="$3"
+  local file_sha256="$4"
   local init_resp="$scratch/init.xml"
   local manifest="$scratch/complete.xml"
   local complete_resp="$scratch/complete-resp.xml"
@@ -64,7 +104,8 @@ upload_multipart() {
   local part_headers="$scratch/part.headers"
   local head_headers="$scratch/head.headers"
 
-  r2_curl -X POST -H "Content-Length: 0" -o "$init_resp" "$R2_URL/$obj_name?uploads="
+  r2_curl -X POST -H "Content-Length: 0" -H "x-amz-meta-sha256: $file_sha256" \
+    -o "$init_resp" "$R2_URL/$obj_name?uploads="
   local raw_upload_id
   raw_upload_id=$(tr -d '\r\n' <"$init_resp" | sed -n 's:.*<UploadId>\([^<]*\)</UploadId>.*:\1:p')
   if [ -z "$raw_upload_id" ]; then
@@ -92,7 +133,7 @@ upload_multipart() {
     r2_curl -D "$part_headers" --upload-file "$part_file" \
       "$R2_URL/$obj_name?partNumber=$part_num&uploadId=$MULTIPART_UPLOAD_ID"
     local etag
-    etag=$(tr -d '\r' <"$part_headers" | awk 'tolower($0) ~ /^etag:/ { sub(/^[^:]*:[[:space:]]*/, ""); e = $0 } END { print e }')
+    etag=$(header_value "$part_headers" "etag")
     if [ -z "$etag" ]; then
       echo "Missing ETag for multipart part $part_num of $obj_name" >&2
       return 1
@@ -116,7 +157,7 @@ upload_multipart() {
 
   r2_curl -I -o "$head_headers" "$R2_URL/$obj_name"
   local remote_size
-  remote_size=$(tr -d '\r' <"$head_headers" | awk 'tolower($0) ~ /^content-length:/ { sub(/^[^:]*:[[:space:]]*/, ""); s = $0 } END { print s }')
+  remote_size=$(header_value "$head_headers" "content-length")
   if [ "$remote_size" != "$size" ]; then
     echo "R2 size mismatch for $obj_name: expected $size, got ${remote_size:-none}" >&2
     return 1
@@ -126,12 +167,13 @@ upload_multipart() {
 upload_archive() {
   local file_path="$1"
   local obj_name="$2"
-  local archive_size
+  local archive_size file_sha256
   archive_size=$(stat -c %s "$file_path")
+  file_sha256=$(sha256sum "$file_path" | awk '{ print $1 }')
   if [ "$archive_size" -gt "$MULTIPART_THRESHOLD" ]; then
-    upload_multipart "$file_path" "$obj_name" "$archive_size"
+    upload_multipart "$file_path" "$obj_name" "$archive_size" "$file_sha256"
   else
-    r2_curl --upload-file "$file_path" "$R2_URL/$obj_name"
+    r2_curl -H "x-amz-meta-sha256: $file_sha256" --upload-file "$file_path" "$R2_URL/$obj_name"
   fi
   echo "Uploaded $obj_name ($archive_size bytes)"
 }
@@ -155,15 +197,48 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
-# Retry any previously completed but unuploaded archives BEFORE checking the data disk mount,
-# so a failed disk can never lose the last local recoverable backup.
+# Reconcile legacy root-level archives left by earlier script revisions (which could be partial
+# or completed). Confirmed R2 matches are removed; ambiguous files move to quarantine for review.
+legacy_issue=0
+while IFS= read -r -d '' legacy_archive; do
+  legacy_name=$(basename "$legacy_archive")
+  if [ ! -s "$legacy_archive" ]; then
+    rm -f "$legacy_archive"
+  elif reconcile_remote_archive "$legacy_archive" "$legacy_name"; then
+    echo "Verified legacy archive $legacy_name already in R2; removing local copy"
+    rm -f "$legacy_archive"
+  else
+    mv "$legacy_archive" "$quarantine/$legacy_name"
+    echo "Quarantined unverified legacy archive at $quarantine/$legacy_name for operator review" >&2
+    legacy_issue=1
+  fi
+done < <(find "$stage" -maxdepth 1 -type f -name 'executor-*.tar.zst.age' -print0 | sort -z)
+if find "$quarantine" -maxdepth 1 -type f -name 'executor-*.tar.zst.age' | grep -q .; then
+  legacy_issue=1
+fi
+
+# Retry previously completed unuploaded archives BEFORE checking the data disk mount, isolating
+# individual failures so one unrecoverable key cannot prevent creating today's fresh backup.
+pending_failed=0
 while IFS= read -r -d '' old_archive; do
   old_name=$(basename "$old_archive")
-  if [ -s "$old_archive" ]; then
-    upload_archive "$old_archive" "$old_name"
+  if [ ! -s "$old_archive" ]; then
+    rm -f "$old_archive"
+    continue
+  fi
+  if reconcile_remote_archive "$old_archive" "$old_name"; then
+    echo "Verified pending archive $old_name already in R2; removing local copy"
+    rm -f "$old_archive"
+    continue
+  fi
+  if upload_archive "$old_archive" "$old_name"; then
+    rm -f "$old_archive"
+  elif reconcile_remote_archive "$old_archive" "$old_name"; then
+    echo "Verified pending archive $old_name committed in R2 after ambiguous upload; removing local copy"
     rm -f "$old_archive"
   else
-    rm -f "$old_archive"
+    echo "Failed to upload pending archive $old_name; keeping at $old_archive and continuing with fresh backup" >&2
+    pending_failed=1
   fi
 done < <(find "$pending" -maxdepth 1 -type f -name 'executor-*.tar.zst.age' -print0 | sort -z)
 
@@ -178,19 +253,36 @@ if [ ! -s "$TMP_ARCHIVE" ]; then
   exit 1
 fi
 mv "$TMP_ARCHIVE" "$ARCHIVE"
+
+# Retry Executor restart immediately (bounded) before starting a potentially long upload.
 restart_rc=0
-if systemctl start "$EXECUTOR_UNIT"; then
-  EXECUTOR_STOPPED=0
-else
-  restart_rc=$?
-  echo "Warning: failed to restart $EXECUTOR_UNIT after archiving (exit $restart_rc); uploading completed backup first" >&2
+for attempt in 1 2 3 4 5; do
+  if systemctl start "$EXECUTOR_UNIT"; then
+    EXECUTOR_STOPPED=0
+    restart_rc=0
+    break
+  else
+    restart_rc=$?
+    if [ "$attempt" -lt 5 ]; then
+      sleep 2
+    fi
+  fi
+done
+if [ "$restart_rc" -ne 0 ]; then
+  echo "Warning: failed to restart $EXECUTOR_UNIT after 5 attempts (exit $restart_rc); uploading completed backup first" >&2
 fi
 echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }') s"
 
 # Upload before the health check, so a restart that broke Executor still leaves this copy.
 # If upload fails, $ARCHIVE stays in $pending for retry on the next run.
-upload_archive "$ARCHIVE" "$name"
-rm -f "$ARCHIVE"
+if upload_archive "$ARCHIVE" "$name"; then
+  rm -f "$ARCHIVE"
+elif reconcile_remote_archive "$ARCHIVE" "$name"; then
+  echo "Verified $name committed in R2 after ambiguous upload; removing local copy"
+  rm -f "$ARCHIVE"
+else
+  exit 1
+fi
 find "$scratch" -mindepth 1 -delete
 if [ "$restart_rc" -ne 0 ]; then
   if systemctl start "$EXECUTOR_UNIT"; then
@@ -211,6 +303,10 @@ for _ in $(seq 240); do
 done
 if [ "$healthy" -ne 1 ]; then
   echo "Executor is not healthy after the backup" >&2
+  exit 1
+fi
+if [ "$pending_failed" -ne 0 ] || [ "$legacy_issue" -ne 0 ]; then
+  echo "Current backup succeeded, but unuploaded pending or quarantined legacy archives require attention" >&2
   exit 1
 fi
 [ -n "${EXECUTOR_BACKUP_HEALTHCHECK_URL:-}" ] && curl -fsS -m 10 "$EXECUTOR_BACKUP_HEALTHCHECK_URL" >/dev/null || true

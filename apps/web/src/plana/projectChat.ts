@@ -20,6 +20,7 @@ import { environmentSession, sessionHasScope } from "../state/session";
 import {
   caseDisplayKey,
   caseIssueKey,
+  ROOT_VIEW,
   decodeProjectCase,
   decodeProjectCases,
   type ProjectCase,
@@ -256,5 +257,9 @@ export async function startPlanaChat(
     catalog?.environmentId === target.environmentId ? catalog.app?.id : undefined,
   );
   actions.onNavigate?.();
-  return actions.startScratchThread(target.environmentId, isCurrent);
+  return actions.startScratchThread(target.environmentId, isCurrent, () => {
+    if (catalog?.environmentId === target.environmentId && catalog.app) {
+      appAtomRegistry.set(planaSidebarView(target.environmentId, catalog.app.id), ROOT_VIEW);
+    }
+  });
 }

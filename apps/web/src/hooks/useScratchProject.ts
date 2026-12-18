@@ -82,19 +82,30 @@ export function createScratchProjectActions(input: {
   };
 
   const startUnlinkedThread: NewThreadHandler = async (project, options) => {
+    const pending = input.registry.get(caseLinks.pending);
     const started = await input.handleNewThread(project, options);
     if (started)
-      caseLinks.clear(input.registry, scopeThreadRef(project.environmentId, started.threadId));
+      caseLinks.clear(
+        input.registry,
+        scopeThreadRef(project.environmentId, started.threadId),
+        pending,
+      );
     return started;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId, isCurrent?: () => boolean) => {
+  const startScratchThread = async (
+    environmentId: EnvironmentId,
+    isCurrent?: () => boolean,
+    onStarted?: () => void,
+  ) => {
     const project = await openScratchProject(environmentId);
     if (project && isCurrent?.() !== false) {
-      await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id)).catch(
-        (error: unknown) =>
-          reportScratchFailure(m(msg("Could not start without a project")), error),
+      const started = await startUnlinkedThread(
+        scopeProjectRef(project.environmentId, project.id),
+      ).catch((error: unknown) =>
+        reportScratchFailure(m(msg("Could not start without a project")), error),
       );
+      if (started && isCurrent?.() !== false) onStarted?.();
     }
   };
 

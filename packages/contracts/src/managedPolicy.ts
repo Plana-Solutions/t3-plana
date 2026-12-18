@@ -42,6 +42,7 @@ export const ManagedProviderInstance = Schema.Struct({
   ),
   binaryPath: Schema.optionalKey(TrimmedNonEmptyString),
   launchArgs: Schema.optionalKey(CliArgsString.check(isNonBlank)),
+  lockedModel: Schema.optionalKey(TrimmedNonEmptyString),
   authMethod: Schema.optionalKey(AntigravityAuthMethod),
   gcpProject: Schema.optionalKey(TrimmedNonEmptyString),
   gcpLocation: Schema.optionalKey(TrimmedNonEmptyString),

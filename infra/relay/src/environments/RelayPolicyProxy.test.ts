@@ -22,6 +22,7 @@ describe("RelayPolicyProxy", () => {
           readonly ifNoneMatch: string | undefined;
           readonly traces: string | undefined;
           readonly history: string | undefined;
+          readonly lockedModel: string | undefined;
         }> = [];
         let orgForUser = "org_alpha";
         let resolveCalls = 0;
@@ -36,6 +37,7 @@ describe("RelayPolicyProxy", () => {
               ifNoneMatch,
               traces: request.headers["x-t3-agent-traces"],
               history: request.headers["x-t3-trace-history"],
+              lockedModel: request.headers["x-t3-locked-model"],
             });
 
             const bearer = auth?.replace(/^Bearer\s+/u, "") ?? "";
@@ -84,6 +86,7 @@ describe("RelayPolicyProxy", () => {
         const first = yield* proxy.getForUser({ userId: "user_1", agentTraces: true });
         expect(seenRequests[0]?.traces).toBe("1");
         expect(seenRequests[0]?.history).toBeUndefined();
+        expect(seenRequests[0]?.lockedModel).toBeUndefined();
         expect(first).toEqual({
           analytics,
           _tag: "Loaded",
@@ -98,8 +101,10 @@ describe("RelayPolicyProxy", () => {
           ifNoneMatch: '"etag-v1"',
           agentTraces: true,
           traceHistory: true,
+          supportsLockedModel: true,
         });
         expect(seenRequests[1]?.history).toBe("1");
+        expect(seenRequests[1]?.lockedModel).toBe("1");
         expect(second).toEqual({
           analytics: { ...analytics, reportingId: "d".repeat(64) },
           _tag: "NotModified",

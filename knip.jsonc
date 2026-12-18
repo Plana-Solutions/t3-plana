@@ -177,6 +177,7 @@
       // Alchemy loads each Worker's `main` as its entry and reads its default export.
       "entry": [
         "alchemy.run.ts!",
+        "aiBedrock.run.ts!",
         "aiSpend.run.ts!",
         "src/aiSpendWorker.ts!",
         "sandboxWake.run.ts!",

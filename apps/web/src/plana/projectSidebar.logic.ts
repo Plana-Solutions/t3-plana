@@ -193,6 +193,11 @@ export const isExecutorAppLink = (
   link.host === EXECUTOR_HOST &&
   link.scope.startsWith(appId === null ? "" : `${appId}/`);
 
+export function linkedCase(thread: EnvironmentThreadShell, appId: string | null) {
+  const links = thread.issues?.filter((link) => isExecutorAppLink(link, appId));
+  return links?.length === 1 ? links[0] : undefined;
+}
+
 const isListedChat = (shell: EnvironmentThreadShell) =>
   shell.archivedAt === null && isListedThreadLineage(shell.lineage);
 

@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  parseExecutorDeskScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { BookmarkIcon, CheckIcon, AppWindowIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
@@ -15,7 +19,17 @@ import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { planaCatalog, devDocumentAppId, documentApp, saveAnswer } from "../projectSidebarState";
-import { attachments, documents, emptyDraft, titleFor, type Part } from "./files";
+import { readThreadShell } from "~/state/entities";
+import { linkedCase } from "../projectSidebar.logic";
+import {
+  projectLink,
+  attachments,
+  documents,
+  emptyDraft,
+  titleFor,
+  type DocumentProject,
+  type Part,
+} from "./files";
 
 export const localDocumentsEnabled =
   import.meta.env.DEV &&
@@ -34,11 +48,17 @@ export type Source =
       environmentId: EnvironmentId;
       messageId: string;
     }
-  | { kind: "html"; title: string; environmentId: EnvironmentId; attachmentId: string };
+  | {
+      kind: "html";
+      thread: ScopedThreadRef | null;
+      title: string;
+      environmentId: EnvironmentId;
+      attachmentId: string;
+    };
 
 const Workspace = lazy(() => import("./Workspace"));
 
-function useDocumentTarget(environmentId: EnvironmentId) {
+export function useDocumentTarget(environmentId: EnvironmentId) {
   const { orgId, userId } = usePlanaAuth();
   const catalog = useAtomValue(planaCatalog);
   if (!userId || !orgId || catalog?.environmentId !== environmentId || !catalog.app) return null;
@@ -54,7 +74,11 @@ function useDocumentTarget(environmentId: EnvironmentId) {
     )
   )
     return null;
-  return { scope: JSON.stringify([orgId, userId, environmentId, catalog.app.id]), app };
+  return {
+    appId: catalog.app.id,
+    scope: JSON.stringify([orgId, userId, environmentId, catalog.app.id]),
+    app,
+  };
 }
 
 export function LocalDocumentsButton({ source }: { source: Source }) {
@@ -74,8 +98,13 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
     source.kind === "answer" ? [source.thread?.threadId, source.messageId] : [source.attachmentId],
   );
   const id = app ? JSON.stringify([scope, sourceId, app.id]) : JSON.stringify([scope, sourceId]);
-  if (!scope) return null;
+  if (!scope || !target) return null;
   const persist = async () => {
+    const thread =
+      source.thread?.environmentId === environmentId ? readThreadShell(source.thread) : null;
+    const link = thread && linkedCase(thread, target.appId);
+    const desk = link && parseExecutorDeskScope(link.scope);
+    const project = desk && link ? { ...desk, key: link.key } : null;
     const refs = attachments(source);
     const parts: Part[] =
       source.kind === "answer" ? [{ type: "md", title: gt`Answer`, body: source.text }] : [];
@@ -111,6 +140,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
       const ok = await saveAnswer(appAtomRegistry, environmentId, app, {
         name: title,
         source: sourceKey,
+        ...(project && app.projectTool === app.id + ".artifacts.library" ? { project } : {}),
         text: source.kind === "answer" ? source.text : "",
         visualizations: parts.flatMap((p) =>
           p.type === "html" ? [{ title: p.title, body: p.body }] : [],
@@ -118,7 +148,11 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
       });
       if (!ok) throw Error();
     } else {
-      await documents(scope).saveDocument({ ...emptyDraft(title, parts), sourceId: sourceKey });
+      await documents(scope).saveDocument({
+        ...emptyDraft(title, parts),
+        sourceId: sourceKey,
+        links: project ? [projectLink(project)] : [],
+      });
     }
   };
   const save = async () => {
@@ -172,19 +206,37 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   );
 }
 
-export function DocumentSidebar({ environmentId }: { environmentId: EnvironmentId }) {
+export function DocumentSidebar({
+  environmentId,
+  project,
+}: {
+  environmentId: EnvironmentId;
+  project?: DocumentProject | undefined;
+}) {
   const scope = useDocumentTarget(environmentId)?.scope;
-  return scope ? <LibraryLauncher scope={scope} key={scope} /> : null;
+  return scope ? <LibraryLauncher scope={scope} project={project} key={scope} /> : null;
 }
 
-function LibraryLauncher({ scope }: { scope: string }) {
+export function LibraryLauncher({
+  scope,
+  project,
+  render,
+}: {
+  scope: string;
+  project?: DocumentProject | undefined;
+  render?: (open: () => void) => React.ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <DocumentLibraryButton onClick={() => setOpen(true)} />
+      {render ? (
+        render(() => setOpen(true))
+      ) : (
+        <DocumentLibraryButton onClick={() => setOpen(true)} />
+      )}
       {open && (
         <Suspense fallback={null}>
-          <Workspace scope={scope} close={() => setOpen(false)} />
+          <Workspace scope={scope} project={project} close={() => setOpen(false)} />
         </Suspense>
       )}
     </>

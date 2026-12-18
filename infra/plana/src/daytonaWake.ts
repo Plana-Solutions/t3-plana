@@ -37,6 +37,9 @@ const MAX_DELETE_SEARCH_PAGES = 20;
 const DELETE_STABLE_ABSENCE_POLLS = 4;
 const DELETE_STABLE_ABSENCE_MIN_MS = 10_000;
 const DELETE_MAX_POLLS = 40;
+const STOP_STABLE_POLLS = 4;
+const STOP_STABLE_MIN_MS = 5_000;
+const STOP_MAX_POLLS = 40;
 const TRANSITIONAL_SETTLE_MAX_POLLS = 20;
 const TRANSITIONAL_SETTLE_DELAY = Duration.millis(500);
 
@@ -76,6 +79,8 @@ export interface DaytonaWakeHandlersOptions {
 
 const isRpcError = Schema.is(SandboxEnsureRpcError);
 const isGoneStatus = (status: string | undefined) => status === "deleted" || status === "lost";
+const isStopSettledStatus = (status: string | undefined) =>
+  isGoneStatus(status) || status === "deleting" || status === "failed" || status === "stopped";
 
 export const makeDaytonaWakeHandlers = ({
   client,
@@ -222,7 +227,7 @@ export const makeDaytonaWakeHandlers = ({
   });
 
   const searchNamedSandboxes = Effect.fnUntraced(function* (sandboxName: string) {
-    const byId = new Map<string, string | undefined>();
+    const statusesById = new Map<string, Set<string | undefined>>();
     let cursor: string | undefined;
     let pages = 0;
     do {
@@ -232,13 +237,18 @@ export const makeDaytonaWakeHandlers = ({
       });
       for (const s of page.sandboxes) {
         if (s.name === undefined || s.name === sandboxName) {
-          byId.set(s.id, s.status);
+          let statuses = statusesById.get(s.id);
+          if (statuses === undefined) {
+            statuses = new Set();
+            statusesById.set(s.id, statuses);
+          }
+          statuses.add(s.status);
         }
       }
       cursor = page.next_cursor ?? undefined;
       pages += 1;
     } while (cursor && pages < MAX_DELETE_SEARCH_PAGES);
-    return { byId, truncated: cursor !== undefined };
+    return { statusesById, truncated: cursor !== undefined };
   });
 
   return EnvironmentWakeRpcs.toLayer({
@@ -320,24 +330,30 @@ export const makeDaytonaWakeHandlers = ({
         environmentId,
         "stop_failed",
         Effect.gen(function* () {
+          // Paginate all matching sandboxes, resolve duplicate rows conservatively, and require
+          // a settled window after the last active observation before acknowledging removal.
           const observedLiveIds = new Set<string>();
           const stopRequestedIds = new Set<string>();
           const settledIds = new Set<string>();
-          for (let poll = 0; poll < TRANSITIONAL_SETTLE_MAX_POLLS; poll++) {
-            const { byId, truncated } = yield* searchNamedSandboxes(sandboxName);
+          let consecutiveClean = 0;
+          let cleanStartMs: number | undefined;
+          for (let poll = 0; poll < STOP_MAX_POLLS; poll++) {
+            const { statusesById, truncated } = yield* searchNamedSandboxes(sandboxName);
             if (truncated) {
               return yield* new SandboxEnsureRpcError({ environmentId, reason: "stop_failed" });
             }
             let hasActive = false;
-            for (const [id, status] of byId) {
-              if (isGoneStatus(status) || status === "stopped") {
+            for (const [id, statuses] of statusesById) {
+              const allSettled = [...statuses].every(isStopSettledStatus);
+              if (allSettled) {
                 settledIds.add(id);
                 continue;
               }
               hasActive = true;
               observedLiveIds.add(id);
               settledIds.delete(id);
-              if (!stopRequestedIds.has(id) && (status === "running" || status === "paused")) {
+              const stoppable = statuses.has("running") || statuses.has("paused");
+              if (!stopRequestedIds.has(id) && stoppable) {
                 const handle = yield* client.get(id);
                 if (handle !== undefined) {
                   yield* handle.stopSandbox();
@@ -347,9 +363,20 @@ export const makeDaytonaWakeHandlers = ({
             }
             const allObservedSettled = [...observedLiveIds].every((id) => settledIds.has(id));
             if (!hasActive && allObservedSettled) {
-              if (observedLiveIds.size > 0 || poll === TRANSITIONAL_SETTLE_MAX_POLLS - 1) return;
+              const now = yield* Clock.currentTimeMillis;
+              if (cleanStartMs === undefined) cleanStartMs = now;
+              consecutiveClean += 1;
+              if (
+                consecutiveClean >= STOP_STABLE_POLLS &&
+                now - cleanStartMs >= STOP_STABLE_MIN_MS
+              ) {
+                return;
+              }
+            } else {
+              consecutiveClean = 0;
+              cleanStartMs = undefined;
             }
-            if (poll < TRANSITIONAL_SETTLE_MAX_POLLS - 1) {
+            if (poll < STOP_MAX_POLLS - 1) {
               yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
             }
           }
@@ -364,10 +391,10 @@ export const makeDaytonaWakeHandlers = ({
       const environmentId = sandboxEnvironmentIdForUser(request.userId);
       const sandboxName = sandboxNameFor(environmentId);
       const findLiveMatches = Effect.fnUntraced(function* () {
-        const { byId, truncated } = yield* searchNamedSandboxes(sandboxName);
+        const { statusesById, truncated } = yield* searchNamedSandboxes(sandboxName);
         const liveIds: Array<string> = [];
-        for (const [id, status] of byId) {
-          if (!isGoneStatus(status)) {
+        for (const [id, statuses] of statusesById) {
+          if ([...statuses].some((status) => !isGoneStatus(status))) {
             liveIds.push(id);
           }
         }

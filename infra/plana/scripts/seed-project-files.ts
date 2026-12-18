@@ -57,6 +57,9 @@ export interface SeedFile {
   readonly relativePath: string;
   readonly dev: number;
   readonly ino: number;
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly ctimeMs: number;
   readonly realRoot: string;
   readonly isSingleFile: boolean;
 }
@@ -91,14 +94,18 @@ export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function*
     return yield* new SeedInputError({ path: root, reason: "symlinks are not permitted" });
   }
   if (rootStat.isFile()) {
-    const realRoot = yield* realpathEntry(path.dirname(root));
+    const realDir = yield* realpathEntry(path.dirname(root));
+    const canonicalPath = path.join(realDir, name);
     return [
       {
-        path: root,
+        path: canonicalPath,
         relativePath: name.normalize("NFC"),
         dev: rootStat.dev,
         ino: rootStat.ino,
-        realRoot,
+        size: rootStat.size,
+        mtimeMs: rootStat.mtimeMs,
+        ctimeMs: rootStat.ctimeMs,
+        realRoot: realDir,
         isSingleFile: true,
       },
     ];
@@ -112,8 +119,10 @@ export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function*
   const realRoot = yield* realpathEntry(root);
   const realRootPrefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
   const files: Array<SeedFile> = [];
+  // Traverse from the canonical directory root so symlinked ancestors (e.g. /tmp -> /private/tmp)
+  // never trigger false path-escape rejections while keeping `name` for destination keys.
   const queue: Array<{ readonly dir: string; readonly segments: ReadonlyArray<string> }> = [
-    { dir: root, segments: [] },
+    { dir: realRoot, segments: [] },
   ];
   while (queue.length > 0) {
     const { dir, segments } = queue.shift()!;
@@ -151,6 +160,9 @@ export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function*
           relativePath: [name, ...nextSegments].join("/").normalize("NFC"),
           dev: stat.dev,
           ino: stat.ino,
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+          ctimeMs: stat.ctimeMs,
           realRoot,
           isSingleFile: false,
         });
@@ -294,8 +306,24 @@ const readVerifiedSeedFile = Effect.fn("SeedProjectFiles.readVerified")(function
         if (!opened.isFile()) {
           throw new Error("opened entry is not a regular file");
         }
-        if (opened.dev !== file.dev || opened.ino !== file.ino) {
+        if (
+          opened.dev !== file.dev ||
+          opened.ino !== file.ino ||
+          opened.size !== file.size ||
+          opened.mtimeMs !== file.mtimeMs ||
+          opened.ctimeMs !== file.ctimeMs
+        ) {
           throw new Error("file changed between collection and upload");
+        }
+        const bytes = new Uint8Array(NodeFS.readFileSync(fd));
+        const after = NodeFS.fstatSync(fd);
+        if (
+          bytes.byteLength !== file.size ||
+          after.size !== file.size ||
+          after.mtimeMs !== file.mtimeMs ||
+          after.ctimeMs !== file.ctimeMs
+        ) {
+          throw new Error("file modified during upload read");
         }
         const realAfter = NodeFS.realpathSync(file.path);
         const lstatAfter = NodeFS.lstatSync(file.path);
@@ -307,7 +335,7 @@ const readVerifiedSeedFile = Effect.fn("SeedProjectFiles.readVerified")(function
         ) {
           throw new Error("path or parent directory changed during upload");
         }
-        return new Uint8Array(NodeFS.readFileSync(fd));
+        return bytes;
       } finally {
         NodeFS.closeSync(fd);
       }

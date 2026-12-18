@@ -394,45 +394,77 @@ describe("daytonaWake", () => {
     },
   );
 
-  it.effect("stops all matching sandboxes across pages without deleting them or backups", () => {
-    const { state, handlers } = makeDaytona();
-    return Effect.gen(function* () {
-      const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
-      state.searchPageSize = 1;
-      state.named = new Map([
-        ["sbx_stopped_1", ENVIRONMENT_ID],
-        ["sbx_running_2", ENVIRONMENT_ID],
-        ["sbx_other", "env-other"],
-      ]);
-      state.searchStatuses.set("sbx_stopped_1", "stopped");
-      state.searchStatuses.set("sbx_running_2", "running");
-      state.searchEmptyCount = 1;
-      const stopping = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-      yield* TestClock.adjust(Duration.seconds(3));
-      yield* Fiber.join(stopping);
-      expect(state.stoppedIds).toEqual(["sbx_running_2"]);
-      expect(state.searchStatuses.get("sbx_running_2")).toBe("stopped");
-      expect(state.deleted).toEqual([]);
-      expect(state.backupDeleteCalls).toBe(0);
+  it.effect(
+    "stops all matching sandboxes across pages, settles failed/deleting rows, and handles conflicting duplicates",
+    () => {
+      const { state, handlers } = makeDaytona();
+      return Effect.gen(function* () {
+        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+        state.searchPageSize = 1;
+        state.named = new Map([
+          ["sbx_failed_0", ENVIRONMENT_ID],
+          ["sbx_stopped_1", ENVIRONMENT_ID],
+          ["sbx_running_2", ENVIRONMENT_ID],
+          ["sbx_other", "env-other"],
+        ]);
+        state.searchStatuses.set("sbx_failed_0", "failed");
+        state.searchStatuses.set("sbx_stopped_1", "stopped");
+        state.searchStatuses.set("sbx_running_2", "running");
+        state.searchEmptyCount = 1;
+        const stopping = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.seconds(10));
+        yield* Fiber.join(stopping);
+        expect(state.stoppedIds).toEqual(["sbx_running_2"]);
+        expect(state.searchStatuses.get("sbx_running_2")).toBe("stopped");
+        expect(state.deleted).toEqual([]);
+        expect(state.backupDeleteCalls).toBe(0);
 
-      // A transitioning sandbox followed by a final transient search miss must fail closed.
-      state.searchPageSize = undefined;
-      state.named = new Map();
-      state.searchSequence = [
-        ...Array.from({ length: 19 }, () => [{ id: "sbx_starting", status: "starting" }] as const),
-        [],
-      ];
-      const unresolvedStop = yield* Effect.result(rpc.stopSandbox({ userId: USER_ID })).pipe(
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust(Duration.seconds(12));
-      const unresolvedResult = yield* Fiber.join(unresolvedStop);
-      expect(Result.isFailure(unresolvedResult) && unresolvedResult.failure).toMatchObject({
-        _tag: "SandboxEnsureRpcError",
-        reason: "stop_failed",
-      });
-    }).pipe(Effect.provide(handlers), Effect.scoped);
-  });
+        // Stopping A must still wait across the settling window to catch lagging B and conflicting duplicates.
+        state.searchPageSize = undefined;
+        state.stoppedIds = [];
+        state.named = new Map([
+          ["sbx_a", ENVIRONMENT_ID],
+          ["sbx_b", ENVIRONMENT_ID],
+        ]);
+        state.searchStatuses.set("sbx_a", "stopped");
+        state.searchStatuses.set("sbx_b", "running");
+        state.searchSequence = [
+          [
+            { id: "sbx_a", status: "running" },
+            { id: "sbx_a", status: "stopped" },
+          ],
+          [{ id: "sbx_a", status: "stopped" }],
+          [
+            { id: "sbx_a", status: "stopped" },
+            { id: "sbx_b", status: "running" },
+          ],
+        ];
+        const multiStop = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.seconds(12));
+        yield* Fiber.join(multiStop);
+        expect(state.stoppedIds).toEqual(["sbx_a", "sbx_b"]);
+
+        // A transitioning sandbox followed by a final transient search miss must fail closed.
+        state.named = new Map();
+        state.searchSequence = [
+          ...Array.from(
+            { length: 39 },
+            () => [{ id: "sbx_starting", status: "starting" }] as const,
+          ),
+          [],
+        ];
+        const unresolvedStop = yield* Effect.result(rpc.stopSandbox({ userId: USER_ID })).pipe(
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust(Duration.seconds(25));
+        const unresolvedResult = yield* Fiber.join(unresolvedStop);
+        expect(Result.isFailure(unresolvedResult) && unresolvedResult.failure).toMatchObject({
+          _tag: "SandboxEnsureRpcError",
+          reason: "stop_failed",
+        });
+      }).pipe(Effect.provide(handlers), Effect.scoped);
+    },
+  );
 
   it.effect(
     "wakes linked sandboxes with resumeSandbox when paused and startSandbox when stopped",

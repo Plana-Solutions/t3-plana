@@ -106,6 +106,7 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
         HttpClient.execute,
         Effect.provide(FetchHttpClient.layer),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        Effect.orElseSucceed(() => ({ status: 503 })),
       );
       return head.status === 200 ? 409 : 503;
     }

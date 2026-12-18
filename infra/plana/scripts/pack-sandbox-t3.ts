@@ -18,6 +18,7 @@ import {
   isBuildStampMatch,
   SANDBOX_BUILD_INPUT_PATHS,
 } from "../src/deployDriver.ts";
+import { withSandboxPackLock } from "./sandbox-pack-lock.ts";
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
 const serverDir = NodePath.join(repoRoot, "apps/server");
@@ -29,70 +30,8 @@ const contextDir =
 const tarball = NodePath.join(contextDir, "t3.tgz");
 const sandboxFilesDir = NodePath.join(contextDir, "sandbox-files");
 const stampPath = NodePath.join(import.meta.dirname, "../.alchemy/stamps/sandbox-t3.json");
-const lockPath = NodePath.join(import.meta.dirname, "../.alchemy/stamps/sandbox-t3.lock");
 const forceRebuild = process.argv.includes("--force");
 const verifyOnly = process.argv.includes("--verify-only");
-
-const isPidAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === "EPERM";
-  }
-};
-
-const sleepSync = (ms: number) => {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-};
-
-// Serialize checkout-local builds and stamp publication so concurrent packs never hash
-// another process's artifacts into the wrong build stamp.
-const withSandboxPackLock = <T>(fn: () => T): T => {
-  NodeFS.mkdirSync(NodePath.dirname(lockPath), { recursive: true });
-  const nowMs = () => DateTime.nowUnsafe().epochMilliseconds;
-  const token = `${process.pid}:${nowMs()}:${NodeCrypto.randomBytes(6).toString("hex")}`;
-  const deadline = nowMs() + 5 * 60_000;
-  let acquired = false;
-  while (!acquired) {
-    try {
-      const fd = NodeFS.openSync(lockPath, "wx");
-      try {
-        NodeFS.writeFileSync(fd, `${JSON.stringify({ pid: process.pid, token })}\n`);
-      } finally {
-        NodeFS.closeSync(fd);
-      }
-      acquired = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
-      try {
-        const raw = JSON.parse(NodeFS.readFileSync(lockPath, "utf8")) as { pid?: unknown };
-        if (typeof raw.pid === "number" && !isPidAlive(raw.pid)) {
-          NodeFS.rmSync(lockPath, { force: true });
-          continue;
-        }
-      } catch {
-        // Lockfile mid-write or disappeared; retry shortly.
-      }
-      if (nowMs() >= deadline) {
-        throw new Error(`Timed out waiting for sandbox pack lock (${lockPath}).`, { cause: error });
-      }
-      sleepSync(200);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    try {
-      const current = JSON.parse(NodeFS.readFileSync(lockPath, "utf8")) as { token?: unknown };
-      if (current.token === token) {
-        NodeFS.rmSync(lockPath, { force: true });
-      }
-    } catch {
-      // Already removed.
-    }
-  }
-};
 
 const BUILD_INPUT_PATHS = SANDBOX_BUILD_INPUT_PATHS;
 
@@ -218,7 +157,7 @@ if (verifyOnly) {
   process.exit(1);
 }
 
-withSandboxPackLock(() => {
+withSandboxPackLock(repoRoot, () => {
   if (!forceRebuild && matchesCurrentStamp()) {
     console.log(`Sandbox t3@${version} up to date (build stamp matched; skipped rebuild).`);
     return;

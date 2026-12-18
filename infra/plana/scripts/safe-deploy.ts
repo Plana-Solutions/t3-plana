@@ -83,6 +83,7 @@ import {
 } from "../src/deployLease.ts";
 import { classifyPlan, formatPlanViolations } from "../src/planPolicy.ts";
 import { sweepPreviewSandboxes } from "../src/previewSandboxSweep.ts";
+import { withSandboxPackLock } from "./sandbox-pack-lock.ts";
 import {
   scopePreviewPolicySigningKey,
   scopeSandboxBackupKeyForStage,
@@ -653,66 +654,10 @@ const setSandboxImageContextEnv = (value: string | undefined) => {
   }
 };
 
-const isLocalPidAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === "EPERM";
-  }
-};
-
-const withSandboxPackLock = <T>(fn: () => T): T => {
-  const lockPath = NodePath.join(REPO_ROOT, "infra/plana/.alchemy/stamps/sandbox-t3.lock");
-  NodeFS.mkdirSync(NodePath.dirname(lockPath), { recursive: true });
-  const nowMs = () => DateTime.nowUnsafe().epochMilliseconds;
-  const token = `${process.pid}:${nowMs()}:${NodeCrypto.randomBytes(6).toString("hex")}`;
-  const deadline = nowMs() + 5 * 60_000;
-  let acquired = false;
-  while (!acquired) {
-    try {
-      const fd = NodeFS.openSync(lockPath, "wx");
-      try {
-        NodeFS.writeFileSync(fd, `${JSON.stringify({ pid: process.pid, token })}\n`);
-      } finally {
-        NodeFS.closeSync(fd);
-      }
-      acquired = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
-      try {
-        const raw = JSON.parse(NodeFS.readFileSync(lockPath, "utf8")) as { pid?: unknown };
-        if (typeof raw.pid === "number" && !isLocalPidAlive(raw.pid)) {
-          NodeFS.rmSync(lockPath, { force: true });
-          continue;
-        }
-      } catch {
-        // Lockfile mid-write or disappeared; retry shortly.
-      }
-      if (nowMs() >= deadline) {
-        throw new Error(`Timed out waiting for sandbox pack lock (${lockPath}).`, { cause: error });
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    try {
-      const current = JSON.parse(NodeFS.readFileSync(lockPath, "utf8")) as { token?: unknown };
-      if (current.token === token) {
-        NodeFS.rmSync(lockPath, { force: true });
-      }
-    } catch {
-      // Already removed.
-    }
-  }
-};
-
 // Copy the sandbox build context into a content-addressed snapshot and verify the checkout
 // build stamp against the copied artifacts so concurrent packs cannot mutate prod inputs.
 const snapshotVerifiedSandboxContext = (): string =>
-  withSandboxPackLock(() => {
+  withSandboxPackLock(REPO_ROOT, () => {
     const sourceDir = NodePath.join(REPO_ROOT, "infra/plana/sandbox-image");
     const contextsRoot = NodePath.join(REPO_ROOT, "infra/plana/.alchemy/contexts");
     NodeFS.mkdirSync(contextsRoot, { recursive: true });

@@ -23382,5 +23382,9 @@
   "ad1193edc2635290": "La aprobación de nuevos dispositivos está desactivada. Un dispositivo con sesión iniciada en tu cuenta puede volver a conectarse automáticamente después de revocar su acceso.",
   "edc33ee52b7981c7": [["code"], " · Esperando la aprobación del dispositivo"],
   "395b21600a3a4f89": "La aplicación no enviará tus credenciales a otro equipo por HTTP sin cifrar.",
-  "a4a08d6733bf2d14": "La aplicación conserva tus credenciales, pero no las enviará a otro equipo por HTTP sin cifrar."
+  "a4a08d6733bf2d14": "La aplicación conserva tus credenciales, pero no las enviará a otro equipo por HTTP sin cifrar.",
+  "048211f148cc6062": "Los invitados pueden seguir un hilo y enviar mensajes que tú apruebas. Al desactivar esta opción, dejan de funcionar todos los enlaces de invitado.",
+  "98c886715336e9cd": "Permite que los agentes trabajen en equipos vinculados. Al desactivar esta opción, no se inician tareas nuevas y las que están en curso terminan.",
+  "3d5b8dde6a4bee39": "Usa tu propio grupo de Simlock para simuladores y emuladores. Esta función experimental no instala Simlock.",
+  "d50bfefe9b7076c2": "La pasarela MCP está desactivada. No puedes iniciar sesión aquí y los agentes no pueden usar estos inicios de sesión."
 }

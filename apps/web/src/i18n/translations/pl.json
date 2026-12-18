@@ -25019,5 +25019,9 @@
   "ad1193edc2635290": "Zatwierdzanie nowych urządzeń jest wyłączone. Urządzenie zalogowane na Twoje konto może więc automatycznie połączyć się ponownie po odebraniu dostępu.",
   "edc33ee52b7981c7": [["code"], " · Oczekiwanie na zatwierdzenie urządzenia"],
   "395b21600a3a4f89": "Aplikacja nie wyśle danych logowania na inny komputer przez nieszyfrowany protokół HTTP.",
-  "a4a08d6733bf2d14": "Aplikacja zachowa dane logowania, ale nie wyśle ich na inny komputer przez nieszyfrowany protokół HTTP."
+  "a4a08d6733bf2d14": "Aplikacja zachowa dane logowania, ale nie wyśle ich na inny komputer przez nieszyfrowany protokół HTTP.",
+  "048211f148cc6062": "Goście mogą śledzić wątek i wysyłać zatwierdzane przez Ciebie wiadomości. Wyłączenie tej opcji dezaktywuje wszystkie linki dla gości.",
+  "98c886715336e9cd": "Pozwól agentom pracować na połączonych komputerach. Po wyłączeniu nowe zadania nie będą uruchamiane, a trwające zostaną dokończone.",
+  "3d5b8dde6a4bee39": "Użyj własnej puli Simlock dla symulatorów i emulatorów. Ta eksperymentalna funkcja nie instaluje Simlock.",
+  "d50bfefe9b7076c2": "Brama MCP jest wyłączona. Nie możesz się tutaj zalogować, a agenci nie mogą używać tych danych logowania."
 }

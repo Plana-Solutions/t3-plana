@@ -23454,5 +23454,9 @@
   "ad1193edc2635290": "Die Freigabe neuer Geräte ist deaktiviert. Ein bei deinem Konto angemeldetes Gerät kann sich deshalb nach dem Entzug des Zugriffs automatisch wieder verbinden.",
   "edc33ee52b7981c7": [["code"], " · Warten auf Gerätefreigabe"],
   "395b21600a3a4f89": "Die App sendet deine Anmeldedaten nicht über unverschlüsseltes HTTP an einen anderen Computer.",
-  "a4a08d6733bf2d14": "Die App behält deine Anmeldedaten, sendet sie aber nicht über unverschlüsseltes HTTP an einen anderen Computer."
+  "a4a08d6733bf2d14": "Die App behält deine Anmeldedaten, sendet sie aber nicht über unverschlüsseltes HTTP an einen anderen Computer.",
+  "048211f148cc6062": "Gäste können einen Thread verfolgen und Nachrichten senden, die du freigibst. Beim Ausschalten werden alle Gastlinks ungültig.",
+  "98c886715336e9cd": "Lass Agenten auf verknüpften Computern arbeiten. Beim Ausschalten werden keine neuen Aufgaben gestartet. Laufende Aufgaben werden abgeschlossen.",
+  "3d5b8dde6a4bee39": "Nutze deinen eigenen Simlock-Pool für Simulatoren und Emulatoren. Diese experimentelle Funktion installiert Simlock nicht.",
+  "d50bfefe9b7076c2": "Das MCP-Gateway ist aus. Du kannst dich hier nicht anmelden und Agenten können diese Anmeldungen nicht nutzen."
 }

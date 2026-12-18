@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { STATIC_KEYBINDING_COMMANDS, UiSurface } from "@t3tools/contracts";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { resolveUiSurfaces, withoutHiddenKeybindings } from "./uiSurfaces.logic";
 
@@ -61,8 +61,8 @@ describe("resolveUiSurfaces", () => {
   });
 
   it("keeps hidden connection and mobile controls out of visible sections and search", () => {
-    const hidden = resolveUiSurfaces({ hidden: ["connect", "mobileClients"] });
-    const restored = resolveUiSurfaces({ hidden: [] });
+    const hidden = resolveUiSurfaces({ hidden: ["connect", "mobileClients"] }, true);
+    const restored = resolveUiSurfaces({ hidden: [] }, true);
     for (const id of [
       "t3-connect",
       "connect-device-approval",
@@ -77,14 +77,12 @@ describe("resolveUiSurfaces", () => {
       expect(restored.settingRowVisible(id)).toBe(true);
     }
     expect(hidden.settingRowVisible("language")).toBe(true);
-    vi.stubEnv("VITE_PLANA_AUTH_URL", "");
-    try {
-      expect(hidden.settingsSectionVisible("/settings/connections")).toBe(true);
-      vi.stubEnv("VITE_PLANA_AUTH_URL", "https://auth.example.com");
-      expect(hidden.settingsSectionVisible("/settings/connections")).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(
+      resolveUiSurfaces({ hidden: ["connect"] }, false).settingsSectionVisible(
+        "/settings/connections",
+      ),
+    ).toBe(true);
+    expect(hidden.settingsSectionVisible("/settings/connections")).toBe(false);
     expect(hidden.settingsSectionVisible("/settings/access")).toBe(true);
     expect(restored.settingsSectionVisible("/settings/connections")).toBe(true);
   });

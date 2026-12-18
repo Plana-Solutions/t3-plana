@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { settingsSectionAvailable } from "../uiSurfaces.logic";
 import { APP_BASE_NAME } from "../branding";
 import { withSettingsSection } from "../components/settings/managedPolicyEdit.logic";
@@ -297,7 +298,10 @@ export function CompanyPolicyPage(): ReactNode {
   const { document } = session;
   const ui = document.ui ?? {};
   const hidden = ui.hidden ?? [];
-  const availableSections = sectionPaths.filter((path) => settingsSectionAvailable(ui, path));
+  const hosted = isPlanaAuthConfigured();
+  const availableSections = sectionPaths.filter((path) =>
+    settingsSectionAvailable(ui, path, hosted),
+  );
   const visibleSections = availableSections.filter(
     (path) => ui.settingsSections?.includes(path) ?? true,
   );

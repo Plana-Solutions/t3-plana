@@ -343,8 +343,12 @@ function McpGatewayOffRow({
       <p className="min-w-0 text-xs text-muted-foreground">
         {impact === "sign-in" ? (
           <T>The MCP gateway is off, so you can't sign in here.</T>
-        ) : impact === "use" || !showLabs ? (
+        ) : impact === "use" ? (
           <T>The MCP gateway is off, so agents don't use these sign-ins.</T>
+        ) : !showLabs ? (
+          <T>
+            The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins.
+          </T>
         ) : (
           <T>The MCP gateway is off. Turn it on in Labs to use sign-ins here.</T>
         )}

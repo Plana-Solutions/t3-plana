@@ -89,7 +89,8 @@ reconcile_remote_archive() {
     [ "$remote_etag" = "$local_md5" ]
     return $?
   fi
-  return 1
+  # Older multipart uploads have no checksum metadata and a composite ETag.
+  r2_curl --retry 0 "$R2_URL/$obj_name" | cmp -s "$file_path" -
 }
 
 upload_multipart() {
@@ -197,6 +198,20 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
+# Calling upload_archive as an if condition suppresses errexit throughout multipart
+# uploads. Run it unconditionally in its own shell and capture the result here.
+attempt_upload() {
+  set +e
+  (
+    set -e
+    EXECUTOR_STOPPED=0
+    trap cleanup EXIT
+    upload_archive "$1" "$2"
+  )
+  upload_rc=$?
+  set -e
+}
+
 # Reconcile legacy root-level archives left by earlier script revisions (which could be partial
 # or completed). Confirmed R2 matches are removed; ambiguous files move to quarantine for review.
 legacy_issue=0
@@ -231,7 +246,8 @@ while IFS= read -r -d '' old_archive; do
     rm -f "$old_archive"
     continue
   fi
-  if upload_archive "$old_archive" "$old_name"; then
+  attempt_upload "$old_archive" "$old_name"
+  if [ "$upload_rc" -eq 0 ]; then
     rm -f "$old_archive"
   elif reconcile_remote_archive "$old_archive" "$old_name"; then
     echo "Verified pending archive $old_name committed in R2 after ambiguous upload; removing local copy"
@@ -275,7 +291,8 @@ echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { 
 
 # Upload before the health check, so a restart that broke Executor still leaves this copy.
 # If upload fails, $ARCHIVE stays in $pending for retry on the next run.
-if upload_archive "$ARCHIVE" "$name"; then
+attempt_upload "$ARCHIVE" "$name"
+if [ "$upload_rc" -eq 0 ]; then
   rm -f "$ARCHIVE"
 elif reconcile_remote_archive "$ARCHIVE" "$name"; then
   echo "Verified $name committed in R2 after ambiguous upload; removing local copy"

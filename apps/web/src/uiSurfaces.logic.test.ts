@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { STATIC_KEYBINDING_COMMANDS, UiSurface } from "@t3tools/contracts";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveUiSurfaces, withoutHiddenKeybindings } from "./uiSurfaces.logic";
 
@@ -77,7 +77,14 @@ describe("resolveUiSurfaces", () => {
       expect(restored.settingRowVisible(id)).toBe(true);
     }
     expect(hidden.settingRowVisible("language")).toBe(true);
-    expect(hidden.settingsSectionVisible("/settings/connections")).toBe(false);
+    vi.stubEnv("VITE_PLANA_AUTH_URL", "");
+    try {
+      expect(hidden.settingsSectionVisible("/settings/connections")).toBe(true);
+      vi.stubEnv("VITE_PLANA_AUTH_URL", "https://auth.example.com");
+      expect(hidden.settingsSectionVisible("/settings/connections")).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     expect(hidden.settingsSectionVisible("/settings/access")).toBe(true);
     expect(restored.settingsSectionVisible("/settings/connections")).toBe(true);
   });

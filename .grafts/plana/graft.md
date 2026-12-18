@@ -90,7 +90,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   keyboard shortcuts, account profile pages (`connect`, `t3Chat`, `mobileClients`), and
   `ConnectOnboardingDialog` for hidden surfaces are dropped, submenus included; `STARTING_ORG_POLICY`
   hides upstream Connect/Chat/Mobile surfaces and allow-lists Plana Settings sections, while Plana
-  builds use the starting name and logo in the boot shell and install manifest. Hiding Connect
+  builds use the starting name and logo in the boot shell and install manifest. In hosted Plana, hiding Connect
   keeps the connection working and hides Environments from members.
   Policy editors can open the upstream management UI. Sharing & access remains independent so
   authorized users can act on pending device requests without showing connected devices.
@@ -497,8 +497,8 @@ Some fork lists match upstream ids as plain strings: `COMMAND_PALETTE_SURFACES` 
 `apps/web/src/components/CommandPalette.logic.ts` and `KEYBINDING_SURFACE_PREFIXES` in
 `apps/web/src/uiSurfaces.logic.ts`. Upstream's ids are untyped strings, so a rename upstream
 doesn't fail typecheck, and the row or shortcut shows again while its surface is hidden. After a
-sync, check that those ids still exist, including the mobile, Connect and Labs rows listed in
-`resolveUiSurfaces`.
+sync, check that those ids still exist. Settings rows in `resolveUiSurfaces` are checked against
+`SettingsSearchItemId`.
 
 Expect misses in shared lists that both sides append to. The translation catalogs are the
 usual case, because both sides add keys in the same place. Resolve them by keeping both sides'

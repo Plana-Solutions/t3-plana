@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { Link } from "@tanstack/react-router";
+import { Link as RouterLink } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
@@ -19,11 +20,12 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
   SettingResetButton,
+  useSettingsLinkVisible,
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { type SettingsPath, useSearchableSetting } from "./settingsSearch";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -121,6 +123,24 @@ function GuestLinksRowWithSignIn() {
         </Button>
       }
     />
+  );
+}
+
+function Link({
+  to,
+  children,
+  className,
+}: {
+  to: SettingsPath;
+  children: ReactNode;
+  className: string;
+}) {
+  return useSettingsLinkVisible(to) ? (
+    <RouterLink to={to} className={className}>
+      {children}
+    </RouterLink>
+  ) : (
+    children
   );
 }
 

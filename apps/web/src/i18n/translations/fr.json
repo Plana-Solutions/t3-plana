@@ -23473,8 +23473,6 @@
   "26eacaf03df5e772": ["Ajouter ", ["server"]],
   "9a7c5f805f0599d9": "Désactivé dans les paramètres. L’application reste connectée.",
   "6807714cb21d7d7b": "Fonctionne sur cet ordinateur. L’application reste connectée.",
-  "4846860fc01f1bd3": "Une connexion sécurisée à l’autre ordinateur est requise pour s’identifier. L’application reste connectée.",
-  "a64ece6b30cb0f5b": "Une connexion sécurisée à l’autre ordinateur est requise pour s’identifier.",
   "887dd7d6d8814128": "Serveurs configurés par vos agents. L’ajout copie le serveur ici sans modifier leurs fichiers.",
   "43f59792a9d2f5fa": "Chargez la suite pour rechercher les biens supprimés.",
   "b4954cddb49bfa0f": "Type de connexion",
@@ -23484,10 +23482,6 @@
   "5e138dff6f6f63ba": "Inscrire automatiquement un client si le serveur OAuth le permet.",
   "628bcdc42a428476": "Un serveur porte déjà ce nom.",
   "6932c6ae82d6e73f": "Selon les paramètres de votre organisation, les données d’utilisation, vos instructions et les réponses de l’agent peuvent être enregistrées. Pour toute question sur la confidentialité, contactez votre administrateur.",
-  "e771e345e8a77ed5": [
-    "En attente de l’approbation de l’appareil. Code de vérification : ",
-    ["code"]
-  ],
   "bb3b672937484716": [
     ["telemetryOff"],
     " Pour toute question sur la confidentialité, contactez votre administrateur."
@@ -23496,5 +23490,8 @@
   "1e3318cb9f0eab81": "Avis actuel aux membres sur l’utilisation des données",
   "a872018951d79cf6": "L’application cesse de fournir ce serveur aux agents.",
   "635784088bac0f18": "L’application se déconnecte de ce serveur et cesse de le fournir aux agents.",
-  "ad1193edc2635290": "L’approbation des nouveaux appareils est désactivée. Un appareil connecté à votre compte peut donc se reconnecter automatiquement après la révocation de son accès."
+  "ad1193edc2635290": "L’approbation des nouveaux appareils est désactivée. Un appareil connecté à votre compte peut donc se reconnecter automatiquement après la révocation de son accès.",
+  "edc33ee52b7981c7": [["code"], " · En attente d’approbation de l’appareil"],
+  "395b21600a3a4f89": "L’application n’enverra pas vos identifiants à une autre machine via HTTP non chiffré.",
+  "a4a08d6733bf2d14": "L’application conserve vos identifiants, mais ne les enverra pas à une autre machine via HTTP non chiffré."
 }

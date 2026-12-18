@@ -46,7 +46,12 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+  useSettingsLinkVisible,
+} from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   classifyMcpServerGroup,
@@ -332,26 +337,29 @@ function McpGatewayOffRow({
   readonly environmentId: EnvironmentId;
   readonly impact: "sign-in-and-use" | "sign-in" | "use";
 }) {
+  const showLabs = useSettingsLinkVisible("/settings/labs", "mcp-gateway-beta");
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl">
       <p className="min-w-0 text-xs text-muted-foreground">
         {impact === "sign-in" ? (
           <T>The MCP gateway is off, so you can't sign in here.</T>
-        ) : impact === "use" ? (
+        ) : impact === "use" || !showLabs ? (
           <T>The MCP gateway is off, so agents don't use these sign-ins.</T>
         ) : (
           <T>The MCP gateway is off. Turn it on in Labs to use sign-ins here.</T>
         )}
       </p>
-      <Button
-        variant="outline"
-        size="sm"
-        render={
-          <Link to="/settings/labs" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
-        }
-      >
-        <T>Open Labs</T>
-      </Button>
+      {showLabs ? (
+        <Button
+          variant="outline"
+          size="sm"
+          render={
+            <Link to="/settings/labs" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
+          }
+        >
+          <T>Open Labs</T>
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -713,7 +721,7 @@ function mcpServerNoteCopy(
     case "signed-in-insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Sign-in requires a secure connection to the other machine. The app retains its sign-in.`,
+        detail: gt`The app keeps your sign-in but won't send it to another machine over plain HTTP.`,
       };
     case "unreachable":
       return {
@@ -738,7 +746,7 @@ function mcpServerNoteCopy(
     case "insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Sign-in requires a secure connection to the other machine.`,
+        detail: gt`The app won't send your sign-in to another machine over plain HTTP.`,
       };
     case "turned-off":
       return {

@@ -23061,8 +23061,6 @@
   "26eacaf03df5e772": ["Add ", ["server"]],
   "9a7c5f805f0599d9": "Turned off in settings. The app retains its sign-in.",
   "6807714cb21d7d7b": "Runs on this machine. The app retains its sign-in.",
-  "4846860fc01f1bd3": "Sign-in requires a secure connection to the other machine. The app retains its sign-in.",
-  "a64ece6b30cb0f5b": "Sign-in requires a secure connection to the other machine.",
   "887dd7d6d8814128": "Servers from your agents' own configs. Adding one copies it here without changing their files.",
   "43f59792a9d2f5fa": "Load more to look for deleted properties.",
   "b4954cddb49bfa0f": "Connection type",
@@ -23072,11 +23070,13 @@
   "5e138dff6f6f63ba": "Register a client automatically if the OAuth server allows it.",
   "628bcdc42a428476": "A server with this name already exists.",
   "6932c6ae82d6e73f": "Depending on your organization’s settings, usage data, prompts and agent responses may be recorded. Ask your administrator about privacy.",
-  "e771e345e8a77ed5": ["Waiting for device approval. Verification code: ", ["code"]],
   "bb3b672937484716": [["telemetryOff"], " Ask your administrator about privacy."],
   "a0c3d808e99f3b1c": "Data use",
   "1e3318cb9f0eab81": "Current data use notice for members",
   "a872018951d79cf6": "The app stops providing this server to agents.",
   "635784088bac0f18": "The app signs out of this server and stops providing it to agents.",
-  "ad1193edc2635290": "Approval for new devices is off, so a revoked device signed in to your account can reconnect automatically."
+  "ad1193edc2635290": "Approval for new devices is off, so a revoked device signed in to your account can reconnect automatically.",
+  "edc33ee52b7981c7": [["code"], " · Waiting for device approval"],
+  "395b21600a3a4f89": "The app won't send your sign-in to another machine over plain HTTP.",
+  "a4a08d6733bf2d14": "The app keeps your sign-in but won't send it to another machine over plain HTTP."
 }

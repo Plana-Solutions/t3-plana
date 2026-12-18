@@ -50,9 +50,7 @@ function DeviceApprovalTitle({ environmentId }: { environmentId: EnvironmentId }
   const state = useAtomValue(environmentCatalog.stateAtom(environmentId));
   const failure = AsyncResult.isSuccess(state) ? state.value.lastFailure : null;
   const code = failure?.reason === "approval-pending" ? failure.verificationCode : undefined;
-  return code
-    ? gt`Waiting for device approval. Verification code: ${{ code }}`
-    : gt`Waiting for device approval.`;
+  return code ? gt`${{ code }} · Waiting for device approval` : gt`Waiting for device approval.`;
 }
 
 interface SystemComposerBannersInput {

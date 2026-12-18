@@ -23207,8 +23207,6 @@
   "26eacaf03df5e772": ["Lägg till ", ["server"]],
   "9a7c5f805f0599d9": "Avstängd i inställningarna. Appen behåller inloggningen.",
   "6807714cb21d7d7b": "Körs på den här datorn. Appen behåller inloggningen.",
-  "4846860fc01f1bd3": "Inloggning kräver en säker anslutning till den andra datorn. Appen behåller inloggningen.",
-  "a64ece6b30cb0f5b": "Inloggning kräver en säker anslutning till den andra datorn.",
   "887dd7d6d8814128": "Servrar från agenternas egna konfigurationer. När du lägger till en server kopieras den hit utan att agenternas filer ändras.",
   "43f59792a9d2f5fa": "Läs in fler för att hitta borttagna fastigheter.",
   "b4954cddb49bfa0f": "Anslutningstyp",
@@ -23218,7 +23216,6 @@
   "5e138dff6f6f63ba": "Registrera en klient automatiskt om OAuth-servern tillåter det.",
   "628bcdc42a428476": "Det finns redan en server med det här namnet.",
   "6932c6ae82d6e73f": "Beroende på organisationens inställningar kan användningsdata, dina instruktioner och agentens svar sparas. Kontakta administratören om du har frågor om integritet.",
-  "e771e345e8a77ed5": ["Väntar på att enheten ska godkännas. Verifieringskod: ", ["code"]],
   "bb3b672937484716": [
     ["telemetryOff"],
     " Kontakta administratören om du har frågor om integritet."
@@ -23227,5 +23224,8 @@
   "1e3318cb9f0eab81": "Aktuell information om dataanvändning för medlemmar",
   "a872018951d79cf6": "Appen slutar ge agenter tillgång till den här servern.",
   "635784088bac0f18": "Appen loggar ut från den här servern och slutar ge agenter tillgång till den.",
-  "ad1193edc2635290": "Godkännande av nya enheter är avstängt. En enhet som är inloggad på ditt konto kan därför återansluta automatiskt efter att åtkomsten har återkallats."
+  "ad1193edc2635290": "Godkännande av nya enheter är avstängt. En enhet som är inloggad på ditt konto kan därför återansluta automatiskt efter att åtkomsten har återkallats.",
+  "edc33ee52b7981c7": [["code"], " · Väntar på att enheten ska godkännas"],
+  "395b21600a3a4f89": "Appen skickar inte dina inloggningsuppgifter till en annan dator via okrypterad HTTP.",
+  "a4a08d6733bf2d14": "Appen sparar dina inloggningsuppgifter men skickar dem inte till en annan dator via okrypterad HTTP."
 }

@@ -23434,8 +23434,6 @@
   "26eacaf03df5e772": [["server"], " hinzufügen"],
   "9a7c5f805f0599d9": "In den Einstellungen deaktiviert. Die App bleibt angemeldet.",
   "6807714cb21d7d7b": "Läuft auf diesem Computer. Die App bleibt angemeldet.",
-  "4846860fc01f1bd3": "Für die Anmeldung ist eine sichere Verbindung zum anderen Computer erforderlich. Die App bleibt angemeldet.",
-  "a64ece6b30cb0f5b": "Für die Anmeldung ist eine sichere Verbindung zum anderen Computer erforderlich.",
   "887dd7d6d8814128": "Server aus den Konfigurationen deiner Agenten. Beim Hinzufügen wird der Server hierher kopiert, ohne die Dateien zu ändern.",
   "43f59792a9d2f5fa": "Weitere Einträge laden, um gelöschte Immobilien zu finden.",
   "b4954cddb49bfa0f": "Verbindungstyp",
@@ -23445,7 +23443,6 @@
   "5e138dff6f6f63ba": "Client automatisch registrieren, wenn der OAuth-Server dies erlaubt.",
   "628bcdc42a428476": "Ein Server mit diesem Namen existiert bereits.",
   "6932c6ae82d6e73f": "Je nach den Einstellungen deiner Organisation können Nutzungsdaten, Eingaben und Antworten des Agenten aufgezeichnet werden. Bei Fragen zum Datenschutz wende dich an deine Administration.",
-  "e771e345e8a77ed5": ["Warten auf Gerätefreigabe. Bestätigungscode: ", ["code"]],
   "bb3b672937484716": [
     ["telemetryOff"],
     " Bei Fragen zum Datenschutz wende dich an deine Administration."
@@ -23454,5 +23451,8 @@
   "1e3318cb9f0eab81": "Aktueller Hinweis zur Datennutzung für Mitglieder",
   "a872018951d79cf6": "Die App stellt diesen Server für Agenten nicht mehr bereit.",
   "635784088bac0f18": "Die App meldet sich von diesem Server ab und stellt ihn Agenten nicht mehr bereit.",
-  "ad1193edc2635290": "Die Freigabe neuer Geräte ist deaktiviert. Ein bei deinem Konto angemeldetes Gerät kann sich deshalb nach dem Entzug des Zugriffs automatisch wieder verbinden."
+  "ad1193edc2635290": "Die Freigabe neuer Geräte ist deaktiviert. Ein bei deinem Konto angemeldetes Gerät kann sich deshalb nach dem Entzug des Zugriffs automatisch wieder verbinden.",
+  "edc33ee52b7981c7": [["code"], " · Warten auf Gerätefreigabe"],
+  "395b21600a3a4f89": "Die App sendet deine Anmeldedaten nicht über unverschlüsseltes HTTP an einen anderen Computer.",
+  "a4a08d6733bf2d14": "Die App behält deine Anmeldedaten, sendet sie aber nicht über unverschlüsseltes HTTP an einen anderen Computer."
 }

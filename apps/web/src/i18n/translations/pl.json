@@ -24999,8 +24999,6 @@
   "26eacaf03df5e772": ["Dodaj ", ["server"]],
   "9a7c5f805f0599d9": "Wyłączono w ustawieniach. Aplikacja zachowuje sesję.",
   "6807714cb21d7d7b": "Działa na tym komputerze. Aplikacja zachowuje sesję.",
-  "4846860fc01f1bd3": "Logowanie wymaga bezpiecznego połączenia z drugim komputerem. Aplikacja zachowuje sesję.",
-  "a64ece6b30cb0f5b": "Logowanie wymaga bezpiecznego połączenia z drugim komputerem.",
   "887dd7d6d8814128": "Serwery z konfiguracji agentów. Dodanie kopiuje serwer tutaj bez zmiany ich plików.",
   "43f59792a9d2f5fa": "Wczytaj więcej, aby znaleźć usunięte nieruchomości.",
   "b4954cddb49bfa0f": "Typ połączenia",
@@ -25010,7 +25008,6 @@
   "5e138dff6f6f63ba": "Zarejestruj klienta automatycznie, jeśli serwer OAuth na to pozwala.",
   "628bcdc42a428476": "Serwer o tej nazwie już istnieje.",
   "6932c6ae82d6e73f": "W zależności od ustawień organizacji dane o użytkowaniu, polecenia i odpowiedzi agenta mogą być zapisywane. Pytania dotyczące prywatności kieruj do administratora.",
-  "e771e345e8a77ed5": ["Oczekiwanie na zatwierdzenie urządzenia. Kod weryfikacyjny: ", ["code"]],
   "bb3b672937484716": [
     ["telemetryOff"],
     " Pytania dotyczące prywatności kieruj do administratora."
@@ -25019,5 +25016,8 @@
   "1e3318cb9f0eab81": "Aktualna informacja dla członków o wykorzystaniu danych",
   "a872018951d79cf6": "Aplikacja przestanie udostępniać ten serwer agentom.",
   "635784088bac0f18": "Aplikacja wyloguje się z tego serwera i przestanie udostępniać go agentom.",
-  "ad1193edc2635290": "Zatwierdzanie nowych urządzeń jest wyłączone. Urządzenie zalogowane na Twoje konto może więc automatycznie połączyć się ponownie po odebraniu dostępu."
+  "ad1193edc2635290": "Zatwierdzanie nowych urządzeń jest wyłączone. Urządzenie zalogowane na Twoje konto może więc automatycznie połączyć się ponownie po odebraniu dostępu.",
+  "edc33ee52b7981c7": [["code"], " · Oczekiwanie na zatwierdzenie urządzenia"],
+  "395b21600a3a4f89": "Aplikacja nie wyśle danych logowania na inny komputer przez nieszyfrowany protokół HTTP.",
+  "a4a08d6733bf2d14": "Aplikacja zachowa dane logowania, ale nie wyśle ich na inny komputer przez nieszyfrowany protokół HTTP."
 }

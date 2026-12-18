@@ -7,6 +7,8 @@ import {
   type UiSurface,
 } from "@t3tools/contracts";
 
+import { isPlanaAuthConfigured } from "./auth/planaAuthConfig";
+import type { SettingsSearchItemId } from "./components/settings/settingsSearch";
 import { hiddenSettingRowIds } from "./plana/companyPolicy.logic";
 
 export interface UiSurfaces {
@@ -17,20 +19,25 @@ export interface UiSurfaces {
 }
 
 export function settingsSectionAvailable(ui: ManagedPolicyUi | undefined, pathname: string) {
-  return pathname !== "/settings/connections" || isUiSurfaceVisible(ui, "connect");
+  return (
+    pathname !== "/settings/connections" ||
+    !isPlanaAuthConfigured() ||
+    isUiSurfaceVisible(ui, "connect")
+  );
 }
 
 export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
   const hiddenRows = new Set(hiddenSettingRowIds(ui?.hiddenSettings ?? []));
-  if (!isUiSurfaceVisible(ui, "mobileClients")) hiddenRows.add("mobile-app");
+  const hideRow = (id: SettingsSearchItemId) => hiddenRows.add(id);
+  if (!isUiSurfaceVisible(ui, "mobileClients")) hideRow("mobile-app");
   if (!isUiSurfaceVisible(ui, "connect")) {
-    hiddenRows.add("t3-connect");
-    hiddenRows.add("connect-device-approval");
-    hiddenRows.add("mcp-url");
-    hiddenRows.add("publish-agent-activity");
-    hiddenRows.add("hold-webhooks-while-offline");
-    hiddenRows.add("guest-links");
-    hiddenRows.add("linked-environments-beta");
+    hideRow("t3-connect");
+    hideRow("connect-device-approval");
+    hideRow("mcp-url");
+    hideRow("publish-agent-activity");
+    hideRow("hold-webhooks-while-offline");
+    hideRow("guest-links");
+    hideRow("linked-environments-beta");
   }
   return {
     visible: (surface) => isUiSurfaceVisible(ui, surface),

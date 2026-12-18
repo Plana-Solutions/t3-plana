@@ -23375,8 +23375,6 @@
   "26eacaf03df5e772": ["Adicionar ", ["server"]],
   "9a7c5f805f0599d9": "Desativado nas configurações. O aplicativo mantém a sessão.",
   "6807714cb21d7d7b": "Executado neste computador. O aplicativo mantém a sessão.",
-  "4846860fc01f1bd3": "O login exige conexão segura com o outro computador. O aplicativo mantém a sessão.",
-  "a64ece6b30cb0f5b": "O login exige conexão segura com o outro computador.",
   "887dd7d6d8814128": "Servidores configurados pelos agentes. A adição copia o servidor aqui sem alterar os arquivos.",
   "43f59792a9d2f5fa": "Carregue mais para procurar imóveis excluídos.",
   "b4954cddb49bfa0f": "Tipo de conexão",
@@ -23386,7 +23384,6 @@
   "5e138dff6f6f63ba": "Registrar um cliente automaticamente se o servidor OAuth permitir.",
   "628bcdc42a428476": "Já existe um servidor com esse nome.",
   "6932c6ae82d6e73f": "Dependendo das configurações da sua organização, os dados de uso, as instruções e as respostas do agente podem ser registrados. Em caso de dúvidas sobre privacidade, consulte o administrador.",
-  "e771e345e8a77ed5": ["Aguardando aprovação do dispositivo. Código de verificação: ", ["code"]],
   "bb3b672937484716": [
     ["telemetryOff"],
     " Em caso de dúvidas sobre privacidade, consulte o administrador."
@@ -23395,5 +23392,8 @@
   "1e3318cb9f0eab81": "Aviso atual de uso de dados para membros",
   "a872018951d79cf6": "O aplicativo deixa de disponibilizar este servidor aos agentes.",
   "635784088bac0f18": "O aplicativo encerra a sessão neste servidor e deixa de disponibilizá-lo aos agentes.",
-  "ad1193edc2635290": "A aprovação de novos dispositivos está desativada. Um dispositivo conectado à sua conta pode se reconectar automaticamente após a revogação do acesso."
+  "ad1193edc2635290": "A aprovação de novos dispositivos está desativada. Um dispositivo conectado à sua conta pode se reconectar automaticamente após a revogação do acesso.",
+  "edc33ee52b7981c7": [["code"], " · Aguardando aprovação do dispositivo"],
+  "395b21600a3a4f89": "O app não enviará suas credenciais a outro computador por HTTP sem criptografia.",
+  "a4a08d6733bf2d14": "O app mantém suas credenciais, mas não as enviará a outro computador por HTTP sem criptografia."
 }

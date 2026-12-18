@@ -23362,8 +23362,6 @@
   "26eacaf03df5e772": ["Añadir ", ["server"]],
   "9a7c5f805f0599d9": "Desactivado en la configuración. La aplicación mantiene la sesión.",
   "6807714cb21d7d7b": "Se ejecuta en este equipo. La aplicación mantiene la sesión.",
-  "4846860fc01f1bd3": "Para iniciar sesión necesitas una conexión segura con el otro equipo. La aplicación mantiene la sesión.",
-  "a64ece6b30cb0f5b": "Para iniciar sesión necesitas una conexión segura con el otro equipo.",
   "887dd7d6d8814128": "Servidores de la configuración de tus agentes. Al añadir uno, se copia aquí sin modificar sus archivos.",
   "43f59792a9d2f5fa": "Carga más para buscar propiedades eliminadas.",
   "b4954cddb49bfa0f": "Tipo de conexión",
@@ -23373,10 +23371,6 @@
   "5e138dff6f6f63ba": "Registrar un cliente automáticamente si el servidor OAuth lo permite.",
   "628bcdc42a428476": "Ya existe un servidor con este nombre.",
   "6932c6ae82d6e73f": "Según la configuración de tu organización, se pueden registrar datos de uso, instrucciones y respuestas del agente. Consulta al administrador si tienes dudas sobre privacidad.",
-  "e771e345e8a77ed5": [
-    "Esperando la aprobación del dispositivo. Código de verificación: ",
-    ["code"]
-  ],
   "bb3b672937484716": [
     ["telemetryOff"],
     " Consulta al administrador si tienes dudas sobre privacidad."
@@ -23385,5 +23379,8 @@
   "1e3318cb9f0eab81": "Aviso actual sobre el uso de datos para miembros",
   "a872018951d79cf6": "La aplicación deja de proporcionar este servidor a los agentes.",
   "635784088bac0f18": "La aplicación cierra la sesión en este servidor y deja de proporcionarlo a los agentes.",
-  "ad1193edc2635290": "La aprobación de nuevos dispositivos está desactivada. Un dispositivo con sesión iniciada en tu cuenta puede volver a conectarse automáticamente después de revocar su acceso."
+  "ad1193edc2635290": "La aprobación de nuevos dispositivos está desactivada. Un dispositivo con sesión iniciada en tu cuenta puede volver a conectarse automáticamente después de revocar su acceso.",
+  "edc33ee52b7981c7": [["code"], " · Esperando la aprobación del dispositivo"],
+  "395b21600a3a4f89": "La aplicación no enviará tus credenciales a otro equipo por HTTP sin cifrar.",
+  "a4a08d6733bf2d14": "La aplicación conserva tus credenciales, pero no las enviará a otro equipo por HTTP sin cifrar."
 }

@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { msg, useGT } from "gt-react";
-import { m } from "~/i18n/messages";
+import { useGT } from "gt-react";
 import {
   parseExecutorDeskScope,
   type EnvironmentId,
@@ -95,6 +94,9 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   const loadFamily = useAtomQueryRunner(orchestrationEnvironment.threadFamily, {
     reportFailure: false,
   });
+  const loadArchive = useAtomQueryRunner(orchestrationEnvironment.archivedShellSnapshot, {
+    reportFailure: false,
+  });
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     refresh: true,
     reportFailure: false,
@@ -112,11 +114,15 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
     let issues = thread?.issues;
     if (origin && !thread) {
       const result = await loadFamily({ environmentId, input: { threadId: origin.threadId } });
-      const parent =
-        result._tag === "Success" &&
-        result.value.threads.find((entry) => entry.id === origin.threadId);
-      if (!parent) throw Error(m(msg("This thread is no longer available")));
-      issues = parent.issues;
+      if (result._tag !== "Success") throw Error();
+      let parent = result.value.threads.find((entry) => entry.id === origin.threadId);
+      if (!parent) {
+        const archive = await loadArchive({ environmentId, input: {} });
+        if (archive._tag !== "Success") throw Error();
+        parent = archive.value.threads.find((entry) => entry.id === origin.threadId);
+      }
+      // A deleted original can still have visible answers in a fork. Never borrow the fork's links.
+      issues = parent?.issues;
     }
     const links = issues?.filter((issue) => isExecutorAppLink(issue, null));
     const link = linkedCase(links, target.appId);

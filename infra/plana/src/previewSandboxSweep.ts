@@ -193,8 +193,9 @@ export const sweepPreviewSandboxes = Effect.fn("PreviewSandboxSweep.sweep")(func
   const imageIds: Array<string> = [];
   let imageCursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const response = yield* HttpClientRequest.get(`${baseUrl}/images`, {
+    const response = yield* HttpClientRequest.get(`${baseUrl}/images/search`, {
       urlParams: {
+        name_prefix: previewImageNamePrefix(input.stage),
         anonymous: "false",
         platform: "false",
         limit: String(PAGE_LIMIT),

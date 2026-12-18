@@ -18,7 +18,6 @@ import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/st
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
-import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -66,15 +65,7 @@ export function ConnectionDiagnosisHeadline({
 }: {
   readonly environment: EnvironmentPresentation;
 }) {
-  const { diagnosis, state } = useConnectionDiagnosis(environment);
-  const gt = useGT();
-  if (usePrimaryUiSurfaces().visible("connect")) return diagnosis?.headline ?? null;
-  if (!environment.connection.awaitingApproval) return null;
-  const failure = state.lastFailure;
-  const code = failure?._tag === "ConnectionTransientError" ? failure.verificationCode : undefined;
-  return code
-    ? gt`Waiting for device approval. Verification code: ${{ code }}`
-    : gt`Waiting for device approval.`;
+  return useConnectionDiagnosis(environment).diagnosis?.headline ?? null;
 }
 
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;

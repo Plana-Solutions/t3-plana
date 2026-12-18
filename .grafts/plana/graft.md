@@ -91,8 +91,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `ConnectOnboardingDialog` for hidden surfaces are dropped, submenus included; `STARTING_ORG_POLICY`
   hides upstream Connect/Chat/Mobile surfaces and allow-lists Plana Settings sections, while Plana
   builds use the starting name and logo in the boot shell and install manifest. Hiding Connect
-  keeps the connection working and hides Environments from members. The web banner keeps
-  verification codes visible while hiding connection details.
+  keeps the connection working and hides Environments from members.
   Policy editors can open the upstream management UI. Sharing & access remains independent so
   authorized users can act on pending device requests without showing connected devices.
   `apps/web/src/plana/companyPolicy.logic.test.ts`,

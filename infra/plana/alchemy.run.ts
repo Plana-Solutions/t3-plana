@@ -24,13 +24,15 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const enabledProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
-    const aiGateway = enabledProviders.includes("anthropic")
-      ? yield* Effect.gen(function* () {
-          const gateway = yield* PlanaAiGateway.PlanaAiGateway;
-          yield* PlanaAiGateway.PlanaAiGatewayAnthropicKey;
-          return gateway;
-        })
-      : undefined;
+    const aiGateway =
+      enabledProviders.length > 0 ? yield* PlanaAiGateway.PlanaAiGateway : undefined;
+    if (enabledProviders.includes("anthropic")) {
+      yield* PlanaAiGateway.PlanaAiGatewayAnthropicKey;
+    }
+    const azureEnabled = enabledProviders.includes("azure-openai");
+    if (azureEnabled) {
+      yield* PlanaAiGateway.PlanaAiGatewayAzureOpenAiKey;
+    }
     const { stage } = yield* Alchemy.Stack;
     const companies = yield* companyFileBuckets;
     for (const { id, orgId, bucket } of companies) {
@@ -75,6 +77,12 @@ export default Alchemy.Stack(
 
     return {
       ...(aiGateway === undefined ? {} : { aiGatewayId: aiGateway.gatewayId }),
+      ...(azureEnabled
+        ? {
+            azureOpenAiResource: PlanaAiGateway.PLANA_AZURE_OPENAI.resourceName,
+            azureOpenAiDeployment: PlanaAiGateway.PLANA_AZURE_OPENAI.deploymentName,
+          }
+        : {}),
       aiGatewayProviders: enabledProviders,
       companyBuckets: Object.fromEntries(
         companies.map(({ orgId, bucket }) => [orgId, bucket.bucketName]),

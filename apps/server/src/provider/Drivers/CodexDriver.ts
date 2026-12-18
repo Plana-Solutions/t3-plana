@@ -220,6 +220,7 @@ export const CodexDriver: ProviderDriver<
     });
     const stampIdentity: typeof stampInstance = (draft) => ({
       ...stampInstance(draft),
+      ...(config.lockedModel ? { lockedModel: config.lockedModel } : {}),
       // The vendor installer puts `codex` on PATH, so it cannot fill a custom binary path.
       setup: {
         canAuthenticate: true,

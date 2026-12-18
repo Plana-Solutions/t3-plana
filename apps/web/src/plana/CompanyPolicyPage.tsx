@@ -1,3 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
+import { settingsSectionAvailable } from "../uiSurfaces.logic";
+import { APP_BASE_NAME } from "../branding";
+import { withSettingsSection } from "../components/settings/managedPolicyEdit.logic";
+import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "../components/settings/settingsSearch";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   EnvironmentTheme,
@@ -45,9 +51,13 @@ import {
   type ManagedSettingRef,
 } from "./companyPolicy.logic";
 import { ProjectTrash, usePlanaSidebar } from "./PlanaProjectSidebar";
+import { globalManagedPolicyAtom } from "../state/server";
+import { managedTelemetryOffMessage } from "../state/managedPolicy";
+import { planaDataUse } from "./startingLook";
 import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
 
 const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
+const sectionPaths = settingsNavGroups(true, true).flatMap((group) => group.paths);
 const UNSET = "__unset";
 type OptionItem = { readonly value: string; readonly label: string };
 
@@ -91,12 +101,12 @@ const SURFACE_LABELS = {
     detail: msg("Settled threads stay searchable and can still be opened."),
   },
   connect: {
-    title: msg("T3 Connect"),
-    detail: msg("Connect onboarding and account server management."),
+    title: msg("Connection management"),
+    detail: msg("Connection setup and linked computers."),
   },
   t3Chat: {
-    title: msg("T3 Chat"),
-    detail: msg("The T3 Chat account link tab."),
+    title: msg("Chat account linking"),
+    detail: msg("The tab for linking an external chat account."),
   },
   mobileClients: {
     title: msg("Mobile clients"),
@@ -254,14 +264,25 @@ function ProviderPinRow({
 export function CompanyPolicyPage(): ReactNode {
   const { session, update } = useCompanyPolicy();
   const target = usePlanaSidebar();
+  const policy = useAtomValue(globalManagedPolicyAtom);
   const gt = useGT();
   const messages = useMessages();
   const environmentThemes = useEnvironmentThemeDefinitions();
   const customThemes = useCustomThemes();
 
+  const dataUse = (
+    <SettingsSection hideTitle title={gt`Legal`}>
+      <SettingsRow
+        title={session === null ? gt`Data use` : gt`Current data use notice for members`}
+        description={planaDataUse(messages, managedTelemetryOffMessage(policy, messages))}
+      />
+    </SettingsSection>
+  );
+
   if (session === null) {
     return (
       <SettingsPageContainer>
+        {dataUse}
         <PlanaOrganizationMembers />
         {target?.app && <ProjectTrash target={target} />}
         <p className="text-sm text-muted-foreground">
@@ -277,6 +298,13 @@ export function CompanyPolicyPage(): ReactNode {
   const { document } = session;
   const ui = document.ui ?? {};
   const hidden = ui.hidden ?? [];
+  const hosted = isPlanaAuthConfigured();
+  const availableSections = sectionPaths.filter((path) =>
+    settingsSectionAvailable(ui, path, hosted),
+  );
+  const visibleSections = availableSections.filter(
+    (path) => ui.settingsSections?.includes(path) ?? true,
+  );
   const limits = document.limits ?? {};
   const allowedDrivers = limits.providers?.allowedDrivers;
   const allDrivers = providerClients.definitions.map((d) => d.driverKind);
@@ -407,6 +435,7 @@ export function CompanyPolicyPage(): ReactNode {
 
   return (
     <SettingsPageContainer>
+      {dataUse}
       <SettingsSection title={gt`Organization`}>
         {textRow(
           gt`Name`,
@@ -427,11 +456,11 @@ export function CompanyPolicyPage(): ReactNode {
       <SettingsSection title={gt`Look`}>
         {textRow(
           gt`App name`,
-          gt`Replaces T3 Code in the window title and at the top of the sidebar.`,
+          gt`Shown in the window title and at the top of the sidebar.`,
           ui.appName ?? "",
           (appName) =>
             update((doc) => withUi(doc, { appName: appName.trim() ? appName : undefined })),
-          { placeholder: "T3 Code" },
+          { placeholder: APP_BASE_NAME },
         )}
         {textRow(
           gt`Logo`,
@@ -516,6 +545,26 @@ export function CompanyPolicyPage(): ReactNode {
           );
         })}
       </SettingsSection>
+      <SettingsSection
+        title={gt`Visible settings sections`}
+        description={gt`Choose which sections members can open. You can always see all sections while editing the policy.`}
+      >
+        {availableSections.map((path) => {
+          const label = messages(SETTINGS_SECTION_LABELS[path]);
+          const visible = visibleSections.includes(path);
+          return switchRow(
+            path,
+            label,
+            visible,
+            (checked) => update((doc) => withSettingsSection(doc, sectionPaths, path, checked)),
+            {
+              ariaLabel: gt`Show ${{ section: label }}`,
+              disabled:
+                visible && (path === "/settings/organization" || visibleSections.length === 1),
+            },
+          );
+        })}
+      </SettingsSection>
       <SettingsSection title={gt`Limits`}>
         <SettingsRow
           title={gt`Highest permission mode`}
@@ -544,7 +593,11 @@ export function CompanyPolicyPage(): ReactNode {
         {(
           [
             ["telemetry", gt`Product analytics`, gt`Off stops usage data and relay tracing.`],
-            ["connect", gt`T3 Connect`, gt`Off turns T3 Connect off and unlinks machines.`],
+            [
+              "connect",
+              gt`Remote connections`,
+              gt`Turning this off unlinks computers and disables chat sharing.`,
+            ],
             [
               "webhookTasks",
               gt`Webhook tasks`,

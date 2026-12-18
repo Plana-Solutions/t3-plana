@@ -30,6 +30,7 @@ allowBuilds:
   workerd: false
 
 catalog:
+  "@alchemy.run/aws": 2.0.0-beta.88
   "@alchemy.run/axiom": 2.0.0-beta.88
   "@alchemy.run/better-auth": 2.0.0-beta.88
   "@alchemy.run/cloudflare": 2.0.0-beta.88
@@ -117,8 +118,9 @@ overrides:
   "blume@2.2.7>@astrojs/mdx": "8.1.6"
   # Minoo7/alchemy@9d6ed7bc via pkg.pr.new: Daytona v2 (#3982), R2 TempCredentials (#4319) and
   # MountBucket (#4320). Packages that preview does not publish stay on the f505005/346a99f
-  # tarballs. The state store speaks v11; npm's beta.88 speaks v9. Drop these once alchemy
-  # publishes a release with all of it.
+  # tarballs, and `@alchemy.run/aws` (beta.88) runs against these vendored `alchemy` and
+  # `@distilled.cloud/aws` tarballs—re-check it on the next bump. The state store speaks v11;
+  # npm's beta.88 speaks v9. Drop these once alchemy publishes a release with all of it.
   alchemy: "file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz"
   "@alchemy.run/acme": "file:packages/sandbox-core/deps/alchemy-acme-9d6ed7b.tgz"
   "@alchemy.run/axiom": "file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz"

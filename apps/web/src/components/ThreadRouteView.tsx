@@ -27,6 +27,7 @@ import {
   type ThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 
 const ChatView = lazy(() => import("./ChatView"));
 
@@ -293,6 +294,7 @@ function ThreadLoadFailedState({ error }: { error: string }) {
 }
 
 function UnreachableEnvironmentState() {
+  const { settingsSectionVisible } = usePrimaryUiSurfaces();
   return (
     <Empty className="flex-1">
       <EmptyHeader>
@@ -303,11 +305,13 @@ function UnreachableEnvironmentState() {
           <T>This thread is on an environment this app is not connected to.</T>
         </EmptyDescription>
       </EmptyHeader>
-      <EmptyContent>
-        <Button render={<Link to="/settings/connections" />} size="sm">
-          <T>Open Environments</T>
-        </Button>
-      </EmptyContent>
+      {settingsSectionVisible("/settings/connections") ? (
+        <EmptyContent>
+          <Button render={<Link to="/settings/connections" />} size="sm">
+            <T>Open Environments</T>
+          </Button>
+        </EmptyContent>
+      ) : null}
     </Empty>
   );
 }

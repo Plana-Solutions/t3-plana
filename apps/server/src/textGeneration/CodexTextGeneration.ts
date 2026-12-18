@@ -288,6 +288,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const effectiveEnvironment = resolved?.environment ?? resolvedEnvironment;
       const snapshot = yield* getSnapshot;
       const models = snapshot.models;
+      const lockedModel = effectiveConfig.lockedModel || undefined;
       const requestedModel = modelSelection.model;
       const listed = models.filter((candidate) => !candidate.isCustom);
       // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
@@ -300,13 +301,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         )?.slug ??
         listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
       const model =
+        lockedModel ??
         matchedModel ??
         listed.find((candidate) => candidate.isDefault)?.slug ??
         listed.find((candidate) => !candidate.isLegacy)?.slug ??
         listed[0]?.slug ??
         requestedModel;
       // The selection's options were chosen for the requested model and may not fit a fallback.
-      const fellBack = matchedModel === undefined && model !== requestedModel;
+      const fellBack =
+        (lockedModel !== undefined && lockedModel !== requestedModel) ||
+        (matchedModel === undefined && model !== requestedModel);
       const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
       const reasoningEffort =
         (fellBack

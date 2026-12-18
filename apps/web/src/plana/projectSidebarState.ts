@@ -443,6 +443,8 @@ const pageChain = Atom.family((key: PageRequest) =>
     const seen = new Set<string>();
     const items: unknown[] = [];
     let lastPage: Record<string, unknown> | undefined;
+    const permissions: { supportsPropertyUpdates?: boolean; supportsProjectDeletion?: boolean } =
+      {};
     for (;;) {
       const result = AsyncResult.map(
         get(request),
@@ -457,18 +459,24 @@ const pageChain = Atom.family((key: PageRequest) =>
             }
           : { result };
       }
+      // An omitted flag on a later cursor must not undo an earlier denial.
+      for (const flag of ["supportsPropertyUpdates", "supportsProjectDeletion"] as const) {
+        if (Object.hasOwn(page, flag)) {
+          permissions[flag] = permissions[flag] !== false && Reflect.get(page, flag) === true;
+        }
+      }
       items.push(...page.items);
       const cursor = "nextCursor" in page ? page.nextCursor : null;
       const more = typeof cursor === "string" && cursor.length > 0 && !seen.has(cursor);
       if (!more || seen.size + 1 >= limit) {
         return {
           result: AsyncResult.success(
-            { ...page, items, nextCursor: more ? cursor : null },
+            { ...page, ...permissions, items, nextCursor: more ? cursor : null },
             { waiting: result.waiting },
           ),
         };
       }
-      lastPage = { ...page, nextCursor: cursor };
+      lastPage = { ...page, ...permissions, nextCursor: cursor };
       seen.add(cursor);
       request = appToolResult({
         ...key,
@@ -561,18 +569,21 @@ export async function saveAnswer(
   return true;
 }
 
-export async function createProperty(
+export async function saveProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   app: { readonly id: string; readonly showPropertyTool: string },
-  title: string,
+  change:
+    | { readonly title: string }
+    | { readonly id: string; readonly title: string }
+    | { readonly id: string; readonly archived: boolean },
 ) {
   const result = await invoke(registry, {
     environmentId,
     input: {
       pageTool: app.showPropertyTool,
-      name: `${app.id}.properties.create`,
-      arguments: { title },
+      name: `${app.id}.properties.${"id" in change ? "update" : "create"}`,
+      arguments: change,
     },
   });
   if (!result) return false;

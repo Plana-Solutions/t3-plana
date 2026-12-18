@@ -153,6 +153,17 @@ In the generic Apps menu, add `collection` to group rows under an app-supplied h
 
 A `create` row opens a form. Its target must be a model-visible, app-callable page of the same app with `readOnlyHint: true`. Opening or refreshing the page must never create a record. On submission, call the same app operation that agents use. Keep validation and duplicate handling there. Return updated rows on the next `list_items` call. Existing clients display the action as an ordinary page link.
 
+### Property lifecycle
+
+Property apps can advertise `supportsPropertyUpdates` on `properties.list`. An explicit
+false disables the actions. For older apps, Plana treats a boolean `archived` on list
+records as the lifecycle contract. Omit it for read-only lists without update support.
+
+- `properties.update({ id, title })` renames an existing property without changing its ID.
+- `properties.update({ id, archived })` archives or restores it without deleting files or project links.
+- `properties.list({ includeArchived: true })` returns both active and archived records with
+  their archive state, including on subsequent pages. The default list excludes archived records.
+
 ## 3. Support in-place updates (`ui/notifications/tool-result`)
 
 Plana keeps visited app frames mounted and pushes fresh data without reloading the iframe—both when switching sidebar rows and on live auto-refresh.

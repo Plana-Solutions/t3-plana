@@ -60,6 +60,33 @@ describe("resolveUiSurfaces", () => {
     expect(ui.settingRowVisible(undefined)).toBe(true);
   });
 
+  it("keeps hidden connection and mobile controls out of visible sections and search", () => {
+    const hidden = resolveUiSurfaces({ hidden: ["connect", "mobileClients"] }, true);
+    const restored = resolveUiSurfaces({ hidden: [] }, true);
+    for (const id of [
+      "t3-connect",
+      "connect-device-approval",
+      "mcp-url",
+      "publish-agent-activity",
+      "hold-webhooks-while-offline",
+      "guest-links",
+      "linked-environments-beta",
+      "mobile-app",
+    ]) {
+      expect(hidden.settingRowVisible(id)).toBe(false);
+      expect(restored.settingRowVisible(id)).toBe(true);
+    }
+    expect(hidden.settingRowVisible("language")).toBe(true);
+    expect(
+      resolveUiSurfaces({ hidden: ["connect"] }, false).settingsSectionVisible(
+        "/settings/connections",
+      ),
+    ).toBe(true);
+    expect(hidden.settingsSectionVisible("/settings/connections")).toBe(false);
+    expect(hidden.settingsSectionVisible("/settings/access")).toBe(true);
+    expect(restored.settingsSectionVisible("/settings/connections")).toBe(true);
+  });
+
   it("hides only the listed surfaces and Settings pages", () => {
     const ui = resolveUiSurfaces({
       hidden: ["modelPicker"],

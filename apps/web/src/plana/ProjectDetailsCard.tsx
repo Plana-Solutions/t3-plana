@@ -35,7 +35,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const to = "/$environmentId/pages/$pageTool";
   const closePopover = () =>
     useRightPanelStore.getState().setThreadPanelOpen(card.threadRef, "popover", false);
-  return (
+  const details = (openLibrary?: () => void) => (
     <ThreadDetailsCard
       {...card}
       contentKey={JSON.stringify([desk, key, title, state.name, properties?.length, files?.id])}
@@ -86,18 +86,18 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 {gt`Working documents`}
               </Link>
             )}
-            {canOpen && documents && !documents.app && localDocumentsEnabled && (
-              <LibraryLauncher
-                key={documents.scope}
-                scope={documents.scope}
-                project={{ app: app.id, desk, key, title }}
-                render={(open) => (
-                  <button type="button" className={cn(row, "w-full text-start")} onClick={open}>
-                    <AppWindowIcon />
-                    {gt`Working documents`}
-                  </button>
-                )}
-              />
+            {openLibrary && (
+              <button
+                type="button"
+                className={cn(row, "w-full text-start")}
+                onClick={() => {
+                  closePopover();
+                  openLibrary();
+                }}
+              >
+                <AppWindowIcon />
+                {gt`Working documents`}
+              </button>
             )}
             <Link
               className={row}
@@ -113,5 +113,15 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
         </div>
       )}
     </ThreadDetailsCard>
+  );
+  return canOpen && documents && !documents.app && localDocumentsEnabled ? (
+    <LibraryLauncher
+      key={documents.scope}
+      scope={documents.scope}
+      project={{ app: app.id, desk, key, title }}
+      render={details}
+    />
+  ) : (
+    details()
   );
 }

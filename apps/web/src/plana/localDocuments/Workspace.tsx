@@ -1,4 +1,5 @@
 import "../pageLayout.css";
+import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { SidebarMenu } from "~/components/ui/sidebar";
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
@@ -118,11 +119,17 @@ export function LocalLibrary({
 
   const [projectId, setProjectId] = useState(initialProject);
   const byId = new Map(available.map((choice) => [choice.id, choice]));
-  for (const entry of catalog ?? []) {
-    for (const id of entry.links) {
-      if (id.startsWith("c:") && !byId.has(id)) byId.set(id, { id, title: id.slice(2) });
-    }
+  function includeProject(id: string) {
+    if (!id.startsWith("c:") || byId.has(id)) return;
+    const value = id.slice(2);
+    const parts = value.includes(":")
+      ? value.split(":")
+      : value.split("/").map(safeDecodeURIComponent);
+    const key = parts.pop();
+    byId.set(id, { id, title: [parts.join(" · "), "#" + key].filter(Boolean).join(" · ") });
   }
+  includeProject(projectId);
+  for (const entry of catalog ?? []) entry.links.forEach(includeProject);
   const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title ?? id).join(" · ");
   const choices = Array.from(byId.values());
   const projects = choices.filter((choice) => choice.id.startsWith("c:"));

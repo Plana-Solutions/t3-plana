@@ -3,6 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Infisical from "@alchemy.run/infisical";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
+import * as Secrets from "alchemy/Secrets";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,7 +22,15 @@ export default Alchemy.Stack(
   {
     providers: Layer.mergeAll(Cloudflare.providers(), Infisical.providers()),
     state: Cloudflare.state(),
-    secrets: [...planaStackSecrets("/", "/braintrust"), BraintrustPromptSecrets],
+    // Rank ProcessEnv before BraintrustPromptSecrets so PLANA_SKIP_PROMPT_FETCH=1 is visible
+    // during emergency rollback, drift, lease acquisition, and teardown, and again after so
+    // explicit shell overrides still take precedence over resolved prompt output.
+    secrets: [
+      ...planaStackSecrets("/", "/braintrust"),
+      Secrets.ProcessEnv(),
+      BraintrustPromptSecrets,
+      Secrets.ProcessEnv(),
+    ],
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;

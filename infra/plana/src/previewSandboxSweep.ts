@@ -246,9 +246,10 @@ export const PreviewSandboxSweepProvider = () =>
     read: ({ output }) => Effect.succeed(output),
     delete: Effect.fn("PreviewSandboxSweep.delete")(function* ({ olds }) {
       if (!isEphemeralPreviewStage(olds.stage)) return;
+      // Dedicated deploy-only cleanup credential so the runtime SandboxWake Worker never holds image-delete authority.
       const apiKey = yield* Config.schema(
         Schema.RedactedFromValue(Schema.NonEmptyString),
-        "DAYTONA_SANDBOX_WAKE_API_KEY",
+        "DAYTONA_PREVIEW_CLEANUP_API_KEY",
       );
       yield* sweepPreviewSandboxes({ stage: olds.stage, apiKey }).pipe(
         Effect.provide(FetchHttpClient.layer),

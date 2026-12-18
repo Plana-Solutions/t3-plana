@@ -28,7 +28,7 @@ const SERVER_TYPE = "cx23";
 const BACKUP_RECIPIENT = "age1w42ml2lf7zkx5uzsgtedd5vcnd5ddjuzwgfpksrn50qwqlp7rfrqe9e0w5";
 
 const assertExecutorStage = (stage: string) => {
-  if (!/^[a-z0-9][a-z0-9-]{0,47}$/u.test(stage)) {
+  if (stage.length > 48 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(stage)) {
     throw new Error(`Invalid PlanaExecutor stage '${stage}'.`);
   }
   if (/^pr-[0-9]+$/u.test(stage)) {

@@ -440,6 +440,17 @@ export const parseDriverArgs = (
     throw new Error(`Unexpected extra positional argument(s): ${positional.slice(1).join(", ")}`);
   }
 
+  const assertPreviewTargetSupported = (target: StackTargetSpec) => {
+    if (
+      isEphemeralPreviewStage(stage) &&
+      !(PREVIEW_DEPLOY_ORDER as ReadonlyArray<string>).includes(target.name)
+    ) {
+      throw new Error(
+        `Target '${target.name}' is not supported on ephemeral preview stage '${stage}'. Supported preview targets: ${PREVIEW_DEPLOY_ORDER.join(", ")}.`,
+      );
+    }
+  };
+
   const rawTarget = positional[0];
   if (mode === "rollback" || mode === "drift" || mode === "watch") {
     if (!rawTarget) {
@@ -451,6 +462,7 @@ export const parseDriverArgs = (
     if (!target) {
       throw new Error(`Unknown stack target '${rawTarget}' for '${mode}'.`);
     }
+    assertPreviewTargetSupported(target);
     return {
       mode,
       target,
@@ -479,14 +491,7 @@ export const parseDriverArgs = (
       `Unknown stack target '${targetInput}'. Use a registered target (${STACK_TARGET_NAMES.join(", ")}) or its canonical entrypoint path.`,
     );
   }
-  if (
-    isEphemeralPreviewStage(stage) &&
-    !(PREVIEW_DEPLOY_ORDER as ReadonlyArray<string>).includes(target.name)
-  ) {
-    throw new Error(
-      `Target '${target.name}' is not supported on ephemeral preview stage '${stage}'. Supported preview targets: ${PREVIEW_DEPLOY_ORDER.join(", ")}.`,
-    );
-  }
+  assertPreviewTargetSupported(target);
   return {
     mode,
     target,
@@ -1038,28 +1043,89 @@ export const verifyWorkerApplyProvenance = (input: {
       };
     }
   }
-  const secretDeployments = newDeployments.filter(
-    (entry) => entry.annotations?.workersTriggeredBy === "secret",
-  );
-  const maxAllowedSecretDeployments = Math.max(0, input.expectedSecretRemovals ?? 0);
-  if (secretDeployments.length > maxAllowedSecretDeployments) {
+  if (newDeployments.length === 0) {
     return {
       ok: false,
       retryable: false,
-      reason: `Expected at most ${maxAllowedSecretDeployments} secret-triggered deployment(s), found ${secretDeployments.length} — concurrent out-of-band secret change detected.`,
+      reason: `Expected a new script deployment after '${input.previousDeploymentId}', found none.`,
     };
   }
-  const codeDeployments = newDeployments.filter(
-    (entry) => entry.annotations?.workersTriggeredBy !== "secret",
-  );
-  if (codeDeployments.length !== 1) {
+  // Alchemy's Cloudflare WorkerProvider always uploads the script first (`putScript`), then
+  // deletes obsolete secrets (`deleteScriptSecret`). In newest-first order, the oldest entry
+  // after previousDeploymentId must be the single script upload, and every newer entry (if any)
+  // must be a bounded secret-triggered deployment.
+  const oldestNew = newDeployments[newDeployments.length - 1]!;
+  if (oldestNew.annotations?.workersTriggeredBy === "secret") {
     return {
       ok: false,
       retryable: false,
-      reason: `Expected exactly 1 new script deployment after '${input.previousDeploymentId}', found ${codeDeployments.length} — concurrent out-of-band deployment detected.`,
+      reason: `Secret-triggered deployment '${oldestNew.id}' preceded the script upload — concurrent out-of-band secret change detected.`,
+    };
+  }
+  const trailingAfterUpload = newDeployments.slice(0, -1);
+  const maxAllowedSecretDeployments = Math.max(0, input.expectedSecretRemovals ?? 0);
+  for (const entry of trailingAfterUpload) {
+    if (entry.annotations?.workersTriggeredBy !== "secret") {
+      return {
+        ok: false,
+        retryable: false,
+        reason: `Expected exactly 1 new script deployment after '${input.previousDeploymentId}', found extra script deployment '${entry.id}' — concurrent out-of-band deployment detected.`,
+      };
+    }
+  }
+  if (trailingAfterUpload.length > maxAllowedSecretDeployments) {
+    return {
+      ok: false,
+      retryable: false,
+      reason: `Expected at most ${maxAllowedSecretDeployments} secret-triggered deployment(s), found ${trailingAfterUpload.length} — concurrent out-of-band secret change detected.`,
     };
   }
   return { ok: true, changed: true, versionId: input.persistedVersionId };
+};
+
+export type PendingDeployCheck =
+  | { readonly action: "proceed" }
+  | { readonly action: "finalize-rollback"; readonly receipt: ApplyReceipt }
+  | { readonly action: "block"; readonly reason: string };
+
+/**
+ * Reconciles any existing pending receipt under the mutation lease BEFORE a new deploy writes a
+ * fresh `applying` receipt, preventing a subsequent deploy from erasing an interrupted rollback
+ * marker or silently overwriting an unresolved interrupted apply.
+ */
+export const classifyPendingBeforeDeploy = (input: {
+  readonly pending: ApplyReceipt | undefined;
+  readonly confirmed: ApplyReceipt | undefined;
+  readonly pendingMatchesBaseline: boolean;
+  readonly force: boolean;
+}): PendingDeployCheck => {
+  const { pending, confirmed, pendingMatchesBaseline, force } = input;
+  if (!pending) return { action: "proceed" };
+  if (pending.status === "rolling-back") {
+    if (pendingMatchesBaseline) {
+      return { action: "finalize-rollback", receipt: pending };
+    }
+    return {
+      action: "block",
+      reason:
+        "An interrupted rollback is still in progress and live traffic has not returned to its rollback target. Finish recovery with `deploy:rollback` before starting a new deploy.",
+    };
+  }
+  const alreadyPromoted =
+    confirmed !== undefined &&
+    pending.deploymentId !== undefined &&
+    confirmed.deploymentId === pending.deploymentId;
+  if (alreadyPromoted) {
+    return { action: "proceed" };
+  }
+  if (!pendingMatchesBaseline && !force) {
+    return {
+      action: "block",
+      reason:
+        "An earlier interrupted deploy left live traffic diverged from its recorded baseline. Run `deploy:rollback` to restore it, or pass `--force` only if you intentionally want to deploy forward over it.",
+    };
+  }
+  return { action: "proceed" };
 };
 
 /**
@@ -1109,6 +1175,8 @@ export interface PlannedWorkerRollback {
   readonly scriptName: string;
   readonly accountId: string;
   readonly liveVersionId: string;
+  readonly expectedLiveDeploymentId: string | undefined;
+  readonly expectedLiveAllocation: ReadonlyArray<VersionAllocation>;
   readonly targetVersions: ReadonlyArray<VersionAllocation>;
   readonly snapshot: WorkerSnapshot;
 }
@@ -1128,6 +1196,7 @@ export const planWorkerRollbacks = (input: {
   readonly expectedStackName: string;
   readonly expectedStage: string;
   readonly liveDeploymentsByLogicalId: ReadonlyMap<string, ActiveWorkerDeployment | null>;
+  readonly liveDeploymentIdsByLogicalId?: ReadonlyMap<string, string | null> | undefined;
   readonly automatic: boolean;
   readonly force: boolean;
   readonly allowedLogicalIds?: ReadonlyArray<string> | undefined;
@@ -1138,6 +1207,7 @@ export const planWorkerRollbacks = (input: {
     expectedStackName,
     expectedStage,
     liveDeploymentsByLogicalId,
+    liveDeploymentIdsByLogicalId,
     automatic,
     force,
     allowedLogicalIds,
@@ -1221,6 +1291,8 @@ export const planWorkerRollbacks = (input: {
       scriptName: worker.scriptName,
       accountId: worker.accountId,
       liveVersionId: liveDeployment.primaryVersionId,
+      expectedLiveDeploymentId: liveDeploymentIdsByLogicalId?.get(worker.logicalId) ?? undefined,
+      expectedLiveAllocation: liveDeployment.allocation,
       targetVersions: previousAllocation,
       snapshot: worker,
     });

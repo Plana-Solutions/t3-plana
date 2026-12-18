@@ -103,10 +103,13 @@ export const layer = SandboxWakeWorker.make(
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
-    const previewPrefix = isEphemeralPreviewStage(stage) ? `${stage}-` : undefined;
+    const isPreview = isEphemeralPreviewStage(stage);
+    const previewPrefix = isPreview ? `${stage}-` : undefined;
+    // Ephemeral preview Workers use a dedicated preview runtime key separate from dev and from the
+    // deploy-only cleanup credential (`DAYTONA_PREVIEW_CLEANUP_API_KEY`).
     const apiKey = yield* Config.schema(
       Schema.RedactedFromValue(Schema.NonEmptyString),
-      "DAYTONA_SANDBOX_WAKE_API_KEY",
+      isPreview ? "DAYTONA_PREVIEW_SANDBOX_WAKE_API_KEY" : "DAYTONA_SANDBOX_WAKE_API_KEY",
     );
     const client = yield* Daytona.CreateSandbox(PlanaSandboxImage, {
       apiKey,

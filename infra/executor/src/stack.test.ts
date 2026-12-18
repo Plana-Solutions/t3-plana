@@ -189,3 +189,22 @@ it.effect(
       }
     }),
 );
+
+it.effect("PlanaExecutor rejects non-canonical stage aliases like pr--1 and pr-1-", () =>
+  Effect.gen(function* () {
+    for (const invalidStage of ["pr--1", "pr-1-", "-dev", "pr-66"] as const) {
+      const exit = yield* Effect.exit(
+        withIsolatedEnv(
+          {
+            EXECUTOR_BACKUP_ALERT_WEBHOOK_URL: "https://hooks.example.test/executor-backups",
+          },
+          executorStack.pipe(
+            Effect.provide(offlineServices),
+            Effect.provideService(Stage, invalidStage),
+          ),
+        ),
+      );
+      assert.isTrue(exit._tag === "Failure", `expected ${invalidStage} to fail`);
+    }
+  }),
+);

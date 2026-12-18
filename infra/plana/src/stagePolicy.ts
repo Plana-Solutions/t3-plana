@@ -5,7 +5,9 @@ const POLICY_WORKERS_DEV_SUBDOMAIN = "plana-marketing-site.workers.dev";
 // `planasandboxwake-planasandboximage-pr-<n>-<16-base32>` never exceeds Daytona's 63-char limit.
 const PR_PREVIEW_STAGE_PATTERN = /^pr-[1-9][0-9]{0,7}$/u;
 const NUMERIC_PR_STAGE_PATTERN = /^pr-[0-9]+$/u;
-const SAFE_STAGE_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/u;
+// Canonical lowercase DNS-safe stage name: no leading, trailing, or consecutive hyphens (max 48 chars).
+const SAFE_STAGE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const MAX_STAGE_NAME_LENGTH = 48;
 
 export const isEphemeralPreviewStage = (stage: string): boolean =>
   PR_PREVIEW_STAGE_PATTERN.test(stage);
@@ -13,9 +15,9 @@ export const isEphemeralPreviewStage = (stage: string): boolean =>
 export const isDurableStage = (stage: string): boolean => !isEphemeralPreviewStage(stage);
 
 export const assertValidStageName = (stage: string): void => {
-  if (!SAFE_STAGE_NAME_PATTERN.test(stage)) {
+  if (stage.length > MAX_STAGE_NAME_LENGTH || !SAFE_STAGE_NAME_PATTERN.test(stage)) {
     throw new Error(
-      `Invalid stage '${stage}'. Expected lowercase alphanumeric/hyphen name matching ${SAFE_STAGE_NAME_PATTERN.source}.`,
+      `Invalid stage '${stage}'. Expected canonical lowercase alphanumeric/single-hyphen name (<= ${MAX_STAGE_NAME_LENGTH} chars, no leading/trailing/consecutive hyphens).`,
     );
   }
   if (NUMERIC_PR_STAGE_PATTERN.test(stage) && !PR_PREVIEW_STAGE_PATTERN.test(stage)) {

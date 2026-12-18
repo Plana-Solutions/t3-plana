@@ -33,6 +33,7 @@ import {
   assertProdGitState,
   buildSmokeChecks,
   changedWorkers,
+  classifyPendingBeforeDeploy,
   decodeApplyReceipt,
   encodeApplyReceipt,
   evaluateWatchCycles,
@@ -63,7 +64,6 @@ import {
 } from "../src/deployDriver.ts";
 import {
   MUTATION_LEASE_RENEW_INTERVAL_MS,
-  MUTATION_LEASE_TTL_MS,
   mutationLockKey,
   openCloudflareLeaseStore,
 } from "../src/deployLease.ts";
@@ -117,14 +117,20 @@ const readGitHeadSha = (): string => {
   }
 };
 
-const verifyProdGitState = () => {
+const verifyProdGitState = (expectedHeadSha?: string): string => {
   const branch = runGit(["rev-parse", "--abbrev-ref", "HEAD"]);
   const headSha = runGit(["rev-parse", "HEAD"]);
+  if (expectedHeadSha && headSha !== expectedHeadSha) {
+    throw new Error(
+      `HEAD changed during prod deploy setup (validated ${expectedHeadSha.slice(0, 10)}, now ${headSha.slice(0, 10)}). Re-run from a stable clean main checkout.`,
+    );
+  }
   const originMainSha = runGit(["ls-remote", "--exit-code", "origin", "refs/heads/main"]).split(
     /\s+/,
   )[0]!;
   const dirty = runGit(["status", "--porcelain"]).length > 0;
   assertProdGitState({ branch, headSha, originMainSha, dirty });
+  return headSha;
 };
 
 const receiptPathFor = (targetName: string, stage: string): string =>
@@ -356,6 +362,38 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
     // Invalidate Alchemy's Worker hash & versionId before shifting Cloudflare traffic so even
     // an interrupted rollback forces the next deploy to reconcile desired code cleanly.
     yield* receipts.invalidate(fqn, worker.snapshot);
+
+    // Re-check lease ownership AND live deployment provenance AFTER invalidation and immediately
+    // before shifting traffic so an out-of-band deploy/canary or lease takeover is never overwritten.
+    if (input.lease) {
+      const leaseCheck = yield* input.lease.checkHeld();
+      if (!leaseCheck.held) {
+        return yield* new SafeDeployError({
+          message: `${leaseCheck.detail} Aborting rollback immediately before shifting '${worker.scriptName}'.`,
+        });
+      }
+    }
+    const preShiftLive = yield* fetchWorkerDeployment(
+      input.context,
+      worker.accountId,
+      worker.scriptName,
+      1,
+    );
+    const liveDeploymentId = preShiftLive.ok ? preShiftLive.deployments[0]?.id : undefined;
+    if (
+      !preShiftLive.ok ||
+      !allocationsEqual(preShiftLive.deployment.allocation, worker.expectedLiveAllocation) ||
+      (worker.expectedLiveDeploymentId !== undefined &&
+        liveDeploymentId !== worker.expectedLiveDeploymentId)
+    ) {
+      const observed = preShiftLive.ok
+        ? `${liveDeploymentId ?? "unknown"} (${preShiftLive.deployment.allocation.map((entry) => `${entry.versionId}@${entry.percentage}%`).join(", ") || "none"})`
+        : preShiftLive.error;
+      return yield* new SafeDeployError({
+        message: `Refusing to shift '${worker.scriptName}': live Cloudflare deployment changed between rollback planning and execution (observed ${observed}). Re-inspect live traffic and retry.`,
+      });
+    }
+
     const targetSummary = worker.targetVersions
       .map((entry) => `${entry.versionId}@${entry.percentage}%`)
       .join(", ");
@@ -594,11 +632,14 @@ const formatLostLease = (
 };
 
 const LEASE_RENEW_RETRY_DELAY_MS = 30_000;
-const LEASE_EXPIRY_SAFETY_MARGIN_MS = 60_000;
+const LEASE_EXPIRY_SAFETY_MARGIN_MS = 90_000;
+
+const monotonicNowMs = (): number => Number(process.hrtime.bigint() / 1_000_000n);
 
 // Serializes mutating operations across operators and CI via an atomic Cloudflare D1 CAS lease
-// evaluated against D1's server clock. Renews on a background heartbeat and actively interrupts
-// the mutation body if ownership is lost or cannot be renewed before expiry.
+// evaluated against D1's server clock. Enforces an independent monotonic safety deadline derived
+// from pre-request time + server-reported remaining TTL, actively interrupts in-flight work on
+// loss, and awaits full worker shutdown before releasing the lease.
 const withMutationLease = Effect.fn("SafeDeploy.withMutationLease")(function* <A, E, R>(
   input: {
     readonly stackName: string;
@@ -620,6 +661,7 @@ const withMutationLease = Effect.fn("SafeDeploy.withMutationLease")(function* <A
   });
   const lockKey = mutationLockKey(input.stackName, input.stage);
   const ownerId = NodeCrypto.randomUUID();
+  const acquireStartMs = monotonicNowMs();
   const acquisition = yield* store.acquire({
     lockKey,
     ownerId,
@@ -635,19 +677,47 @@ const withMutationLease = Effect.fn("SafeDeploy.withMutationLease")(function* <A
     });
   }
 
+  const computeSafeDeadlineMs = (
+    reqStartMs: number,
+    leaseRecord: { readonly expiresAtMs: number; readonly serverNowMs: number },
+  ) => {
+    const serverRemainingMs = Math.max(0, leaseRecord.expiresAtMs - leaseRecord.serverNowMs);
+    return reqStartMs + Math.max(0, serverRemainingMs - LEASE_EXPIRY_SAFETY_MARGIN_MS);
+  };
+
   const lostReasonRef = yield* Ref.make<string | null>(null);
   const lossDeferred = yield* Deferred.make<string>();
-  const lastConfirmedAtRef = yield* Ref.make(yield* Clock.currentTimeMillis);
+  const safeDeadlineRef = yield* Ref.make(computeSafeDeadlineMs(acquireStartMs, acquisition.lease));
   const signalLoss = Effect.fnUntraced(function* (reason: string) {
     yield* Ref.set(lostReasonRef, reason);
     yield* Deferred.succeed(lossDeferred, reason);
   });
 
+  // Independent monotonic deadline watchdog fires even while a renewal HTTP call is hung.
+  const deadlineWatch = yield* Effect.forkScoped(
+    Effect.gen(function* () {
+      while (true) {
+        const deadlineMs = yield* Ref.get(safeDeadlineRef);
+        const remainingMs = deadlineMs - monotonicNowMs();
+        if (remainingMs <= 0) {
+          yield* signalLoss(
+            `Mutation lease '${lockKey}' reached its monotonic safety deadline without a confirmed renewal.`,
+          );
+          return;
+        }
+        yield* Effect.sleep(Math.min(remainingMs, 15_000));
+      }
+    }),
+  );
+
   const heartbeat = yield* Effect.forkScoped(
     Effect.gen(function* () {
       let nextDelayMs = MUTATION_LEASE_RENEW_INTERVAL_MS;
       while (true) {
-        yield* Effect.sleep(nextDelayMs);
+        const remainingSafeMs = (yield* Ref.get(safeDeadlineRef)) - monotonicNowMs();
+        if (remainingSafeMs <= 0) return;
+        yield* Effect.sleep(Math.max(1_000, Math.min(nextDelayMs, remainingSafeMs)));
+        const reqStartMs = monotonicNowMs();
         const outcome = yield* store.renew(lockKey, ownerId).pipe(
           Effect.map((result) => ({ ok: true as const, result })),
           Effect.catch((error) =>
@@ -659,25 +729,27 @@ const withMutationLease = Effect.fn("SafeDeploy.withMutationLease")(function* <A
         );
         if (outcome.ok) {
           if (outcome.result.held) {
-            yield* Ref.set(lastConfirmedAtRef, yield* Clock.currentTimeMillis);
+            yield* Ref.set(
+              safeDeadlineRef,
+              computeSafeDeadlineMs(reqStartMs, outcome.result.lease),
+            );
             nextDelayMs = MUTATION_LEASE_RENEW_INTERVAL_MS;
             continue;
           }
           yield* signalLoss(formatLostLease(lockKey, outcome.result));
           return;
         }
-        const elapsedSinceConfirmed =
-          (yield* Clock.currentTimeMillis) - (yield* Ref.get(lastConfirmedAtRef));
-        if (elapsedSinceConfirmed >= MUTATION_LEASE_TTL_MS - LEASE_EXPIRY_SAFETY_MARGIN_MS) {
+        const remainingAfterErrMs = (yield* Ref.get(safeDeadlineRef)) - monotonicNowMs();
+        if (remainingAfterErrMs <= 0) {
           yield* signalLoss(
-            `Unable to renew mutation lease '${lockKey}' before expiry (${outcome.error}).`,
+            `Unable to renew mutation lease '${lockKey}' before safety deadline (${outcome.error}).`,
           );
           return;
         }
         printError(
-          `Warning: transient mutation lease renewal error for '${lockKey}' (retrying in 30s): ${outcome.error}`,
+          `Warning: transient mutation lease renewal error for '${lockKey}' (retrying in ${Math.min(30, Math.ceil(remainingAfterErrMs / 1000))}s): ${outcome.error}`,
         );
-        nextDelayMs = LEASE_RENEW_RETRY_DELAY_MS;
+        nextDelayMs = Math.min(LEASE_RENEW_RETRY_DELAY_MS, remainingAfterErrMs);
       }
     }),
   );
@@ -689,6 +761,11 @@ const withMutationLease = Effect.fn("SafeDeploy.withMutationLease")(function* <A
       const priorLoss = yield* Ref.get(lostReasonRef);
       if (priorLoss !== null) {
         return { held: false, detail: priorLoss };
+      }
+      if (monotonicNowMs() >= (yield* Ref.get(safeDeadlineRef))) {
+        const detail = `Mutation lease '${lockKey}' reached its monotonic safety deadline without a confirmed renewal.`;
+        yield* signalLoss(detail);
+        return { held: false, detail };
       }
       const check = yield* store.checkHeld(lockKey, ownerId).pipe(
         Effect.map((result) =>
@@ -716,70 +793,88 @@ const withMutationLease = Effect.fn("SafeDeploy.withMutationLease")(function* <A
     ),
   );
 
-  return yield* Effect.raceFirst(body(lease), watchLoss).pipe(
-    Effect.ensuring(
-      Fiber.interrupt(heartbeat).pipe(
-        Effect.andThen(
-          store.release(lockKey, ownerId).pipe(
-            Effect.catch((error) =>
-              Effect.sync(() => {
-                printError(
-                  `Warning: could not release mutation lease '${lockKey}': ${error instanceof Error ? error.message : String(error)}`,
-                );
-              }),
-            ),
-          ),
+  // Fork work + loss watcher explicitly and await workFiber's interruption BEFORE releasing the
+  // D1 lease so no concurrent operator can acquire the lease while shutdown is still running.
+  const workFiber = yield* Effect.forkChild(body(lease));
+  const lossFiber = yield* Effect.forkChild(watchLoss);
+
+  const releaseAll = Fiber.interrupt(workFiber).pipe(
+    Effect.andThen(Fiber.interrupt(lossFiber)),
+    Effect.andThen(Fiber.interrupt(heartbeat)),
+    Effect.andThen(Fiber.interrupt(deadlineWatch)),
+    Effect.andThen(
+      store.release(lockKey, ownerId).pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            printError(
+              `Warning: could not release mutation lease '${lockKey}': ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }),
         ),
       ),
     ),
+  );
+
+  return yield* Effect.raceFirst(Fiber.join(workFiber), Fiber.join(lossFiber)).pipe(
+    Effect.ensuring(releaseAll),
   );
 });
 
 // Derives per-PR signing keys from shared master preview secrets before planning so master keys
 // never enter Worker bindings and Policy, SandboxWake, and Relay share matching PR-scoped keys.
-const preparePreviewStageSecrets = Effect.fn("SafeDeploy.preparePreviewStageSecrets")(function* (
-  stage: string,
-) {
-  if (!isEphemeralPreviewStage(stage)) return;
-  const policyTarget = resolveStackTarget("policy")!;
-  const policyEntrypoint = NodePath.join(REPO_ROOT, policyTarget.entrypoint);
-  const policyDir = NodePath.join(REPO_ROOT, policyTarget.packageDir);
+const preparePreviewStageSecrets = Effect.fn("SafeDeploy.preparePreviewStageSecrets")(
+  function* (input: { readonly stage: string; readonly requirePolicySigningKey: boolean }) {
+    if (!isEphemeralPreviewStage(input.stage)) return;
+    const policyTarget = resolveStackTarget("policy")!;
+    const policyEntrypoint = NodePath.join(REPO_ROOT, policyTarget.entrypoint);
+    const policyDir = NodePath.join(REPO_ROOT, policyTarget.packageDir);
 
-  yield* withSkipPromptFetch(
-    withWorkingDir(
-      policyDir,
-      Effect.gen(function* () {
-        const stack = yield* Alchemist.importStack(policyEntrypoint);
-        const built = yield* buildWithoutProgram(stack, { stage });
-        const readMaster = (name: string) =>
-          Config.option(Config.Redacted(name)).pipe(
-            Effect.provideContext(built.context as never),
-            Effect.map(Option.filter((v) => Redacted.value(v).trim().length > 0)),
-          );
-        const masterPolicyKey = yield* readMaster("PLANA_PREVIEW_POLICY_SIGNING_KEY");
-        const masterBackupKey = yield* readMaster("PLANA_PREVIEW_SANDBOX_BACKUP_KEY");
+    yield* withSkipPromptFetch(
+      withWorkingDir(
+        policyDir,
+        Effect.gen(function* () {
+          const stack = yield* Alchemist.importStack(policyEntrypoint);
+          const built = yield* buildWithoutProgram(stack, { stage: input.stage });
+          const readMaster = (name: string) =>
+            Config.option(Config.Redacted(name)).pipe(
+              Effect.provideContext(built.context as never),
+              Effect.map(Option.filter((v) => Redacted.value(v).trim().length > 0)),
+            );
+          const masterPolicyKey = yield* readMaster("PLANA_PREVIEW_POLICY_SIGNING_KEY");
+          const masterBackupKey = yield* readMaster("PLANA_PREVIEW_SANDBOX_BACKUP_KEY");
 
-        const derivedPolicyKey = Option.isSome(masterPolicyKey)
-          ? Redacted.value(yield* scopePreviewPolicySigningKey(stage, masterPolicyKey.value))
-          : "";
-        const derivedBackupKey = Option.isSome(masterBackupKey)
-          ? Redacted.value(yield* scopeSandboxBackupKeyForStage(stage, masterBackupKey.value))
-          : "";
+          if (input.requirePolicySigningKey && Option.isNone(masterPolicyKey)) {
+            return yield* new SafeDeployError({
+              message: `Missing required PLANA_PREVIEW_POLICY_SIGNING_KEY for preview stage '${input.stage}'. Configure it in dev Infisical path '/' before deploying a preview so Policy and Relay can authenticate internal requests.`,
+            });
+          }
 
-        assignEnv({
-          PLANA_PREVIEW_STAGE_POLICY_SIGNING_KEY: derivedPolicyKey,
-          // Overwrite PLANA_PREVIEW_POLICY_SIGNING_KEY in this process so T3CodeRelay (which reads
-          // PLANA_PREVIEW_POLICY_SIGNING_KEY on pr-<n> stages) binds the exact same per-stage key
-          // instead of the master preview secret, and clear PLANA_POLICY_SIGNING_KEY.
-          PLANA_PREVIEW_POLICY_SIGNING_KEY: derivedPolicyKey,
-          PLANA_POLICY_SIGNING_KEY: "",
-          PLANA_PREVIEW_STAGE_SANDBOX_BACKUP_KEY: derivedBackupKey,
-          PLANA_PREVIEW_SANDBOX_BACKUP_KEY: "",
-        });
-      }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
-    ),
-  );
-});
+          const derivedPolicyKey = Option.isSome(masterPolicyKey)
+            ? Redacted.value(
+                yield* scopePreviewPolicySigningKey(input.stage, masterPolicyKey.value),
+              )
+            : "";
+          const derivedBackupKey = Option.isSome(masterBackupKey)
+            ? Redacted.value(
+                yield* scopeSandboxBackupKeyForStage(input.stage, masterBackupKey.value),
+              )
+            : "";
+
+          assignEnv({
+            PLANA_PREVIEW_STAGE_POLICY_SIGNING_KEY: derivedPolicyKey,
+            // Overwrite PLANA_PREVIEW_POLICY_SIGNING_KEY in this process so T3CodeRelay (which reads
+            // PLANA_PREVIEW_POLICY_SIGNING_KEY on pr-<n> stages) binds the exact same per-stage key
+            // instead of the master preview secret, and clear PLANA_POLICY_SIGNING_KEY.
+            PLANA_PREVIEW_POLICY_SIGNING_KEY: derivedPolicyKey,
+            PLANA_POLICY_SIGNING_KEY: "",
+            PLANA_PREVIEW_STAGE_SANDBOX_BACKUP_KEY: derivedBackupKey,
+            PLANA_PREVIEW_SANDBOX_BACKUP_KEY: "",
+          });
+        }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
+      ),
+    );
+  },
+);
 
 // Supplement Alchemy's native Drift.scan with live Cloudflare Worker deployment comparison so a
 // code-only Worker rollback (which invalidates versionId) is always flagged as drift.
@@ -878,6 +973,24 @@ const scanTargetDrift = Effect.fn("SafeDeploy.drift")(function* (input: {
   );
 });
 
+const checkPendingMatchesBaseline = Effect.fn("SafeDeploy.checkPendingMatchesBaseline")(function* (
+  context: unknown,
+  pending: ApplyReceipt,
+) {
+  for (const worker of pending.workers) {
+    if (!worker.previousVersionId) continue;
+    const live = yield* fetchWorkerDeployment(context, worker.accountId, worker.scriptName, 1);
+    const prevAlloc =
+      worker.previousAllocation && worker.previousAllocation.length > 0
+        ? worker.previousAllocation
+        : [{ versionId: worker.previousVersionId, percentage: 100 }];
+    if (!live.ok || !allocationsEqual(live.deployment.allocation, prevAlloc)) {
+      return false;
+    }
+  }
+  return true;
+});
+
 const deploySingleStack = (input: {
   readonly target: StackTargetSpec;
   readonly stage: string;
@@ -885,6 +998,8 @@ const deploySingleStack = (input: {
   readonly force: boolean;
   readonly breakLease: boolean;
   readonly detectDrift: boolean;
+  readonly skipGitCheck?: boolean | undefined;
+  readonly expectedProdHeadSha?: string | undefined;
   readonly skipSmoke: boolean;
   readonly skipBuild: boolean;
   readonly autoRollback: boolean;
@@ -906,165 +1021,197 @@ const deploySingleStack = (input: {
     packSandboxTarballIfNeeded(input.force);
   }
 
-  return Effect.gen(function* () {
-    if (input.detectDrift) {
-      const clean = yield* scanTargetDrift({ target: input.target, stage: input.stage });
-      if (!clean) return false;
-    }
-
-    return yield* withWorkingDir(
-      workingDir,
-      Effect.gen(function* () {
-        const commitSha = readGitHeadSha();
-        const runDeploy = Effect.fnUntraced(function* (lease: ActiveMutationLease | undefined) {
-          const stack = yield* Alchemist.importStack(entrypoint);
-          const planEffect = Alchemist.plan({
-            stack,
-            stage: input.stage,
-            operation: "deploy",
-            force: input.force,
-            stateAccess: input.dryRun ? "read-only" : "read-write",
-            updateStateStore: !input.dryRun,
-          });
-
-          const snapshot = input.previewDryRun
-            ? yield* planEffect.pipe(
-                Effect.catchIf(
-                  (error) =>
-                    error !== null &&
-                    typeof error === "object" &&
-                    "_tag" in error &&
-                    String((error as { readonly _tag?: unknown })._tag) === "InvalidReferenceError",
-                  (error) => {
-                    printLine(
-                      `Preview dry-run: ${input.target.stackName} (${input.stage}) is blocked pending prerequisite stack's first apply (${error instanceof Error ? error.message : String(error)}).`,
-                    );
-                    return Effect.undefined;
-                  },
-                ),
-              )
-            : yield* planEffect;
-
-          if (!snapshot) return true;
-
-          printSummary(snapshot, input.stage);
-
-          const shouldApply = printClassification(
-            classifyPlan(snapshot.native, mergedAllow, {
-              forbidWriteTypes: input.forbidWriteTypes,
-            }),
-            input.dryRun,
-          );
-          if (!shouldApply) return process.exitCode !== 1;
-
-          const plannedWorkers = yield* captureWorkerVersions(snapshot);
-          const fqnByLogicalId = new Map(
-            plannedWorkers.map((worker) => [worker.logicalId, worker.fqn]),
-          );
-          const deploymentId = NodeCrypto.randomUUID();
-          const startedAt = DateTime.formatIso(yield* DateTime.now);
-          const store = yield* receiptsFor(snapshot.context, snapshot.stack);
-
-          // Re-verify lease immediately before mutating shared pending state or cloud resources.
-          if (lease) {
-            const preApplyCheck = yield* lease.checkHeld();
-            if (!preApplyCheck.held) {
-              printError(`${preApplyCheck.detail} Aborting before apply.`);
-              process.exitCode = 1;
-              return false;
-            }
-          }
-
-          // Save in-flight receipt under a separate pending key so an interrupted or unconfirmed
-          // deploy never overwrites the last confirmed rollback target.
-          if (plannedWorkers.length > 0) {
-            const applyingReceipt: ApplyReceipt = {
-              target: input.target.name,
-              stackName: snapshot.stack.name,
-              stage: input.stage,
-              commitSha,
-              appliedAt: startedAt,
-              deploymentId,
-              status: "applying",
-              workers: plannedWorkers.map((worker) => ({
-                logicalId: worker.logicalId,
-                scriptName: worker.scriptName,
-                accountId: worker.accountId,
-                action: worker.action,
-                previousVersionId: worker.previousVersionId,
-                ...(worker.previousAllocation.length > 0
-                  ? { previousAllocation: [...worker.previousAllocation] }
-                  : {}),
-                deployedVersionId: null,
-              })),
-            };
-            yield* store.savePending(applyingReceipt);
-          }
-
-          const outputs = yield* Alchemist.apply(snapshot);
-          printOutputs(outputs);
-
-          // Confirm we still hold the mutation lease before attributing persisted versions or
-          // touching rollback receipts (another operator could have used --break-lease).
-          if (lease) {
-            const leaseCheck = yield* lease.checkHeld();
-            if (!leaseCheck.held) {
-              printError(
-                `${leaseCheck.detail} Preserving rollback receipts and refusing automatic rollback.`,
-              );
-              process.exitCode = 1;
-              return false;
-            }
-          }
-
-          // Verify deployment provenance against Cloudflare's deployment log since previousDeploymentId
-          // so any concurrent out-of-band deployment C is rejected before receipt promotion or auto-rollback.
-          const snapshots: Array<WorkerSnapshot> = [];
-          let unconfirmedWorkers = false;
-          for (const worker of plannedWorkers) {
-            const persisted = yield* store.readWorkerDeploymentState(worker.fqn, worker);
-            const newSecretSet = new Set(persisted.secretNames);
-            const expectedSecretRemovals = worker.previousSecretNames.filter(
-              (name) => !newSecretSet.has(name),
-            ).length;
-            const provenance = yield* waitForVerifiedWorkerProvenance(snapshot.context, {
-              accountId: worker.accountId,
-              scriptName: worker.scriptName,
-              previousDeploymentId: worker.previousDeploymentId,
-              previousVersionId: worker.previousVersionId,
-              previousAllocation: worker.previousAllocation,
-              persistedVersionId: persisted.versionId,
-              persistedDeploymentId: persisted.deploymentId,
-              expectedSecretRemovals,
-            }).pipe(
-              Effect.timeoutOrElse({
-                duration: "24 seconds",
-                orElse: () =>
-                  Effect.succeed({
-                    ok: false as const,
-                    retryable: false,
-                    reason: "timed out verifying Worker deployment provenance",
-                  }),
+  return withWorkingDir(
+    workingDir,
+    Effect.gen(function* () {
+      const commitSha = readGitHeadSha();
+      const runDeploy = Effect.fnUntraced(function* (lease: ActiveMutationLease | undefined) {
+        // Re-verify prod clean-main state and optional drift INSIDE the mutation lease so
+        // concurrent pushes or out-of-band drift cannot slip in between setup and apply.
+        if (!input.dryRun && input.stage === "prod" && !input.skipGitCheck) {
+          yield* Effect.try({
+            try: () => verifyProdGitState(input.expectedProdHeadSha),
+            catch: (error) =>
+              new SafeDeployError({
+                message: error instanceof Error ? error.message : String(error),
               }),
+          });
+        }
+        if (input.detectDrift) {
+          const clean = yield* scanTargetDrift({ target: input.target, stage: input.stage });
+          if (!clean) return false;
+        }
+
+        const stack = yield* Alchemist.importStack(entrypoint);
+        const planEffect = Alchemist.plan({
+          stack,
+          stage: input.stage,
+          operation: "deploy",
+          force: input.force,
+          stateAccess: input.dryRun ? "read-only" : "read-write",
+          updateStateStore: !input.dryRun,
+        });
+
+        const snapshot = input.previewDryRun
+          ? yield* planEffect.pipe(
+              Effect.catchIf(
+                (error) =>
+                  error !== null &&
+                  typeof error === "object" &&
+                  "_tag" in error &&
+                  String((error as { readonly _tag?: unknown })._tag) === "InvalidReferenceError",
+                (error) => {
+                  printLine(
+                    `Preview dry-run: ${input.target.stackName} (${input.stage}) is blocked pending prerequisite stack's first apply (${error instanceof Error ? error.message : String(error)}).`,
+                  );
+                  return Effect.undefined;
+                },
+              ),
+            )
+          : yield* planEffect;
+
+        if (!snapshot) return true;
+
+        printSummary(snapshot, input.stage);
+
+        const shouldApply = printClassification(
+          classifyPlan(snapshot.native, mergedAllow, {
+            forbidWriteTypes: input.forbidWriteTypes,
+          }),
+          input.dryRun,
+        );
+        if (!shouldApply) return process.exitCode !== 1;
+
+        const plannedWorkers = yield* captureWorkerVersions(snapshot);
+        const fqnByLogicalId = new Map(
+          plannedWorkers.map((worker) => [worker.logicalId, worker.fqn]),
+        );
+        const deploymentId = NodeCrypto.randomUUID();
+        const startedAt = DateTime.formatIso(yield* DateTime.now);
+        const store = yield* receiptsFor(snapshot.context, snapshot.stack);
+
+        // Re-verify lease immediately before mutating shared pending state or cloud resources.
+        if (lease) {
+          const preApplyCheck = yield* lease.checkHeld();
+          if (!preApplyCheck.held) {
+            printError(`${preApplyCheck.detail} Aborting before apply.`);
+            process.exitCode = 1;
+            return false;
+          }
+        }
+
+        // Reconcile any existing pending receipt under the mutation lease BEFORE writing a fresh
+        // `applying` receipt so an interrupted rollback marker or diverged apply is never erased.
+        const existingPending = yield* store.loadPending;
+        if (existingPending) {
+          const existingConfirmed = yield* store.load;
+          const pendingMatchesBaseline = yield* checkPendingMatchesBaseline(
+            snapshot.context,
+            existingPending,
+          );
+          const pendingCheck = classifyPendingBeforeDeploy({
+            pending: existingPending,
+            confirmed: existingConfirmed,
+            pendingMatchesBaseline,
+            force: input.force,
+          });
+          if (pendingCheck.action === "block") {
+            printError(pendingCheck.reason);
+            process.exitCode = 1;
+            return false;
+          }
+          if (pendingCheck.action === "finalize-rollback") {
+            const finalizedRollback: ApplyReceipt = {
+              ...pendingCheck.receipt,
+              status: "rolled-back",
+              rolledBack: true,
+            };
+            yield* store.save(finalizedRollback);
+            yield* store.clearPending();
+            saveLocalReceipt(finalizedRollback);
+            printLine(
+              `Finalized previously interrupted rollback for ${input.target.name}/${input.stage} before proceeding with deploy.`,
             );
-            if (!provenance.ok) {
-              printError(
-                `Worker deployment verification failed for '${worker.scriptName}': ${provenance.reason} Preserving prior confirmed receipt and refusing automatic rollback.`,
-              );
-              unconfirmedWorkers = true;
-              snapshots.push({
-                logicalId: worker.logicalId,
-                scriptName: worker.scriptName,
-                accountId: worker.accountId,
-                action: worker.action,
-                previousVersionId: worker.previousVersionId,
-                ...(worker.previousAllocation.length > 0
-                  ? { previousAllocation: [...worker.previousAllocation] }
-                  : {}),
-                deployedVersionId: null,
-              });
-              continue;
-            }
+          }
+        }
+
+        // Save in-flight receipt under a separate pending key so an interrupted or unconfirmed
+        // deploy never overwrites the last confirmed rollback target.
+        if (plannedWorkers.length > 0) {
+          const applyingReceipt: ApplyReceipt = {
+            target: input.target.name,
+            stackName: snapshot.stack.name,
+            stage: input.stage,
+            commitSha,
+            appliedAt: startedAt,
+            deploymentId,
+            status: "applying",
+            workers: plannedWorkers.map((worker) => ({
+              logicalId: worker.logicalId,
+              scriptName: worker.scriptName,
+              accountId: worker.accountId,
+              action: worker.action,
+              previousVersionId: worker.previousVersionId,
+              ...(worker.previousAllocation.length > 0
+                ? { previousAllocation: [...worker.previousAllocation] }
+                : {}),
+              deployedVersionId: null,
+            })),
+          };
+          yield* store.savePending(applyingReceipt);
+        }
+
+        const outputs = yield* Alchemist.apply(snapshot);
+        printOutputs(outputs);
+
+        // Confirm we still hold the mutation lease before attributing persisted versions or
+        // touching rollback receipts (another operator could have used --break-lease).
+        if (lease) {
+          const leaseCheck = yield* lease.checkHeld();
+          if (!leaseCheck.held) {
+            printError(
+              `${leaseCheck.detail} Preserving rollback receipts and refusing automatic rollback.`,
+            );
+            process.exitCode = 1;
+            return false;
+          }
+        }
+
+        // Verify deployment provenance against Cloudflare's deployment log since previousDeploymentId
+        // so any concurrent out-of-band deployment C is rejected before receipt promotion or auto-rollback.
+        const snapshots: Array<WorkerSnapshot> = [];
+        let unconfirmedWorkers = false;
+        for (const worker of plannedWorkers) {
+          const persisted = yield* store.readWorkerDeploymentState(worker.fqn, worker);
+          const newSecretSet = new Set(persisted.secretNames);
+          const expectedSecretRemovals = worker.previousSecretNames.filter(
+            (name) => !newSecretSet.has(name),
+          ).length;
+          const provenance = yield* waitForVerifiedWorkerProvenance(snapshot.context, {
+            accountId: worker.accountId,
+            scriptName: worker.scriptName,
+            previousDeploymentId: worker.previousDeploymentId,
+            previousVersionId: worker.previousVersionId,
+            previousAllocation: worker.previousAllocation,
+            persistedVersionId: persisted.versionId,
+            persistedDeploymentId: persisted.deploymentId,
+            expectedSecretRemovals,
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: "24 seconds",
+              orElse: () =>
+                Effect.succeed({
+                  ok: false as const,
+                  retryable: false,
+                  reason: "timed out verifying Worker deployment provenance",
+                }),
+            }),
+          );
+          if (!provenance.ok) {
+            printError(
+              `Worker deployment verification failed for '${worker.scriptName}': ${provenance.reason} Preserving prior confirmed receipt and refusing automatic rollback.`,
+            );
+            unconfirmedWorkers = true;
             snapshots.push({
               logicalId: worker.logicalId,
               scriptName: worker.scriptName,
@@ -1074,175 +1221,191 @@ const deploySingleStack = (input: {
               ...(worker.previousAllocation.length > 0
                 ? { previousAllocation: [...worker.previousAllocation] }
                 : {}),
-              deployedVersionId: provenance.versionId,
+              deployedVersionId: null,
             });
+            continue;
           }
+          snapshots.push({
+            logicalId: worker.logicalId,
+            scriptName: worker.scriptName,
+            accountId: worker.accountId,
+            action: worker.action,
+            previousVersionId: worker.previousVersionId,
+            ...(worker.previousAllocation.length > 0
+              ? { previousAllocation: [...worker.previousAllocation] }
+              : {}),
+            deployedVersionId: provenance.versionId,
+          });
+        }
 
-          const completedAt = DateTime.formatIso(yield* DateTime.now);
-          const appliedWorkers = changedWorkers(snapshots);
-          const appliedReceipt: ApplyReceipt | undefined =
-            !unconfirmedWorkers && appliedWorkers.length > 0
-              ? {
-                  target: input.target.name,
-                  stackName: snapshot.stack.name,
-                  stage: input.stage,
-                  commitSha,
-                  appliedAt: completedAt,
-                  deploymentId,
-                  status: "applied",
-                  workers: appliedWorkers,
-                }
-              : undefined;
+        const completedAt = DateTime.formatIso(yield* DateTime.now);
+        const appliedWorkers = changedWorkers(snapshots);
+        const appliedReceipt: ApplyReceipt | undefined =
+          !unconfirmedWorkers && appliedWorkers.length > 0
+            ? {
+                target: input.target.name,
+                stackName: snapshot.stack.name,
+                stage: input.stage,
+                commitSha,
+                appliedAt: completedAt,
+                deploymentId,
+                status: "applied",
+                workers: appliedWorkers,
+              }
+            : undefined;
 
-          if (lease && (appliedReceipt || (!unconfirmedWorkers && plannedWorkers.length > 0))) {
-            const leaseCheck = yield* lease.checkHeld();
-            if (!leaseCheck.held) {
-              printError(
-                `${leaseCheck.detail} Preserving rollback receipts and refusing automatic rollback.`,
-              );
-              process.exitCode = 1;
-              return false;
-            }
-          }
-
-          if (appliedReceipt) {
-            yield* store.save(appliedReceipt);
-            yield* store.clearPending();
-            saveLocalReceipt(appliedReceipt);
-          } else if (!unconfirmedWorkers && plannedWorkers.length > 0) {
-            yield* store.clearPending();
-          }
-
-          if (unconfirmedWorkers) {
+        if (lease && (appliedReceipt || (!unconfirmedWorkers && plannedWorkers.length > 0))) {
+          const leaseCheck = yield* lease.checkHeld();
+          if (!leaseCheck.held) {
+            printError(
+              `${leaseCheck.detail} Preserving rollback receipts and refusing automatic rollback.`,
+            );
             process.exitCode = 1;
             return false;
           }
+        }
 
-          if (!input.skipSmoke) {
-            const checks = buildSmokeChecks({
-              target: input.target.name,
-              stage: input.stage,
-              outputs,
-              urlOverride: input.urlOverride,
-            });
-            const eligibleAutoRollback = input.target.autoRollbackWorkerIds;
-            const hasEligibleRollbackWorkers =
-              appliedReceipt !== undefined &&
-              appliedReceipt.workers.some((worker) =>
-                eligibleAutoRollback.includes(worker.logicalId),
-              );
-            const rollbackHint = hasEligibleRollbackWorkers
-              ? `vp run --filter t3code-plana-policy deploy:rollback ${input.target.name} --stage ${input.stage}`
-              : undefined;
-            let healthy = yield* runSmokeChecks(checks, rollbackHint).pipe(
-              Effect.provide(FetchHttpClient.layer),
+        if (appliedReceipt) {
+          yield* store.save(appliedReceipt);
+          yield* store.clearPending();
+          saveLocalReceipt(appliedReceipt);
+        } else if (!unconfirmedWorkers && plannedWorkers.length > 0) {
+          yield* store.clearPending();
+        }
+
+        if (unconfirmedWorkers) {
+          process.exitCode = 1;
+          return false;
+        }
+
+        if (!input.skipSmoke) {
+          const checks = buildSmokeChecks({
+            target: input.target.name,
+            stage: input.stage,
+            outputs,
+            urlOverride: input.urlOverride,
+          });
+          const eligibleAutoRollback = input.target.autoRollbackWorkerIds;
+          const hasEligibleRollbackWorkers =
+            appliedReceipt !== undefined &&
+            appliedReceipt.workers.some((worker) =>
+              eligibleAutoRollback.includes(worker.logicalId),
             );
-            const publicService =
-              input.target.name === "policy" ||
-              input.target.name === "relay" ||
-              input.target.name === "executor";
-            if (healthy && input.watchSeconds > 0 && publicService) {
-              healthy = yield* runPostDeployWatch({
-                checks,
-                durationSeconds: input.watchSeconds,
-                intervalSeconds: input.intervalSeconds,
-              }).pipe(Effect.provide(FetchHttpClient.layer));
-            }
-            if (!healthy && input.autoRollback && appliedReceipt && hasEligibleRollbackWorkers) {
-              if (lease) {
-                const leaseCheck = yield* lease.checkHeld();
-                if (!leaseCheck.held) {
-                  printError(`Automatic rollback skipped: ${leaseCheck.detail}`);
-                  process.exitCode = 1;
-                  return false;
-                }
-              }
-              const liveDeployments = new Map<string, ActiveWorkerDeployment | null>();
-              for (const entry of appliedReceipt.workers) {
-                const live = yield* fetchWorkerDeployment(
-                  snapshot.context,
-                  entry.accountId,
-                  entry.scriptName,
-                );
-                liveDeployments.set(entry.logicalId, live.ok ? live.deployment : null);
-              }
-              const rollbackPlan = planWorkerRollbacks({
-                receipt: appliedReceipt,
-                expectedTarget: input.target.name,
-                expectedStackName: snapshot.stack.name,
-                expectedStage: input.stage,
-                liveDeploymentsByLogicalId: liveDeployments,
-                automatic: true,
-                force: false,
-                allowedLogicalIds: eligibleAutoRollback,
-              });
-              if (!rollbackPlan.ok) {
-                printError(`Automatic rollback skipped: ${rollbackPlan.reason}`);
+          const rollbackHint = hasEligibleRollbackWorkers
+            ? `vp run --filter t3code-plana-policy deploy:rollback ${input.target.name} --stage ${input.stage}`
+            : undefined;
+          let healthy = yield* runSmokeChecks(checks, rollbackHint).pipe(
+            Effect.provide(FetchHttpClient.layer),
+          );
+          const publicService =
+            input.target.name === "policy" ||
+            input.target.name === "relay" ||
+            input.target.name === "executor";
+          if (healthy && input.watchSeconds > 0 && publicService) {
+            healthy = yield* runPostDeployWatch({
+              checks,
+              durationSeconds: input.watchSeconds,
+              intervalSeconds: input.intervalSeconds,
+            }).pipe(Effect.provide(FetchHttpClient.layer));
+          }
+          if (!healthy && input.autoRollback && appliedReceipt && hasEligibleRollbackWorkers) {
+            if (lease) {
+              const leaseCheck = yield* lease.checkHeld();
+              if (!leaseCheck.held) {
+                printError(`Automatic rollback skipped: ${leaseCheck.detail}`);
                 process.exitCode = 1;
                 return false;
               }
-              printError(
-                "Post-deploy verification failed — triggering automatic Worker rollback...",
+            }
+            const liveDeployments = new Map<string, ActiveWorkerDeployment | null>();
+            const liveDeploymentIds = new Map<string, string | null>();
+            for (const entry of appliedReceipt.workers) {
+              const live = yield* fetchWorkerDeployment(
+                snapshot.context,
+                entry.accountId,
+                entry.scriptName,
               );
-              // Persist rolling-back marker before shifting traffic so an interrupted rollback
-              // reconciles cleanly instead of walking back an older release.
-              yield* store.saveRollingBack(appliedReceipt);
-              yield* applyWorkerRollbacks({
-                context: snapshot.context,
-                stack: snapshot.stack,
-                fqnByLogicalId,
-                workers: rollbackPlan.workers,
-                reason: `Auto-rollback ${input.target.name}/${input.stage} after failed verification (${commitSha.slice(0, 10)})`,
-                // Never force automatic rollbacks: Cloudflare must block if secrets changed.
-                force: false,
-                lease,
-              });
-              const restored = yield* verifyRollback(checks);
-              if (!restored) return false;
-              if (lease) {
-                const leaseCheck = yield* lease.checkHeld();
-                if (!leaseCheck.held) {
-                  printError(`${leaseCheck.detail} Preserving rolling-back marker.`);
-                  process.exitCode = 1;
-                  return false;
-                }
-              }
-              const rolledBackReceipt: ApplyReceipt = {
-                ...appliedReceipt,
-                status: "rolled-back",
-                rolledBack: true,
-              };
-              yield* store.save(rolledBackReceipt);
-              yield* store.clearPending();
-              saveLocalReceipt(rolledBackReceipt);
+              liveDeployments.set(entry.logicalId, live.ok ? live.deployment : null);
+              liveDeploymentIds.set(
+                entry.logicalId,
+                live.ok ? (live.deployments[0]?.id ?? null) : null,
+              );
+            }
+            const rollbackPlan = planWorkerRollbacks({
+              receipt: appliedReceipt,
+              expectedTarget: input.target.name,
+              expectedStackName: snapshot.stack.name,
+              expectedStage: input.stage,
+              liveDeploymentsByLogicalId: liveDeployments,
+              liveDeploymentIdsByLogicalId: liveDeploymentIds,
+              automatic: true,
+              force: false,
+              allowedLogicalIds: eligibleAutoRollback,
+            });
+            if (!rollbackPlan.ok) {
+              printError(`Automatic rollback skipped: ${rollbackPlan.reason}`);
               process.exitCode = 1;
               return false;
             }
-            return healthy;
+            printError("Post-deploy verification failed — triggering automatic Worker rollback...");
+            // Persist rolling-back marker before shifting traffic so an interrupted rollback
+            // reconciles cleanly instead of walking back an older release.
+            yield* store.saveRollingBack(appliedReceipt);
+            yield* applyWorkerRollbacks({
+              context: snapshot.context,
+              stack: snapshot.stack,
+              fqnByLogicalId,
+              workers: rollbackPlan.workers,
+              reason: `Auto-rollback ${input.target.name}/${input.stage} after failed verification (${commitSha.slice(0, 10)})`,
+              // Never force automatic rollbacks: Cloudflare must block if secrets changed.
+              force: false,
+              lease,
+            });
+            const restored = yield* verifyRollback(checks);
+            if (!restored) return false;
+            if (lease) {
+              const leaseCheck = yield* lease.checkHeld();
+              if (!leaseCheck.held) {
+                printError(`${leaseCheck.detail} Preserving rolling-back marker.`);
+                process.exitCode = 1;
+                return false;
+              }
+            }
+            const rolledBackReceipt: ApplyReceipt = {
+              ...appliedReceipt,
+              status: "rolled-back",
+              rolledBack: true,
+            };
+            yield* store.save(rolledBackReceipt);
+            yield* store.clearPending();
+            saveLocalReceipt(rolledBackReceipt);
+            process.exitCode = 1;
+            return false;
           }
-
-          return true;
-        });
-
-        if (input.dryRun) {
-          return yield* runDeploy(undefined);
+          return healthy;
         }
-        if (input.existingLease) {
-          return yield* runDeploy(input.existingLease);
-        }
-        return yield* withMutationLease(
-          {
-            stackName: input.target.stackName,
-            stage: input.stage,
-            entrypoint,
-            commitSha,
-            breakLease: input.breakLease,
-          },
-          (lease) => runDeploy(lease),
-        );
-      }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
-    );
-  });
+
+        return true;
+      });
+
+      if (input.dryRun) {
+        return yield* runDeploy(undefined);
+      }
+      if (input.existingLease) {
+        return yield* runDeploy(input.existingLease);
+      }
+      return yield* withMutationLease(
+        {
+          stackName: input.target.stackName,
+          stage: input.stage,
+          entrypoint,
+          commitSha,
+          breakLease: input.breakLease,
+        },
+        (lease) => runDeploy(lease),
+      );
+    }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
+  );
 };
 
 const destroyPreviewStack = (input: {
@@ -1287,12 +1450,12 @@ const destroyPreviewStack = (input: {
               const apiKey = yield* Config.option(
                 Config.schema(
                   Schema.RedactedFromValue(Schema.NonEmptyString),
-                  "DAYTONA_SANDBOX_WAKE_API_KEY",
+                  "DAYTONA_PREVIEW_CLEANUP_API_KEY",
                 ),
               ).pipe(Effect.provideContext(snapshot.context as never));
               if (Option.isNone(apiKey)) {
                 return yield* new SafeDeployError({
-                  message: `DAYTONA_SANDBOX_WAKE_API_KEY is required to sweep preview Daytona sandboxes for ${input.stage}.`,
+                  message: `DAYTONA_PREVIEW_CLEANUP_API_KEY is required to sweep preview Daytona sandboxes for ${input.stage}.`,
                 });
               }
               printLine(
@@ -1380,27 +1543,12 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
           } else {
             const pending = yield* receipts.loadPending;
             const confirmed = yield* receipts.load;
-            let pendingChangedLive = false;
-            let pendingRollbackComplete = pending?.status === "rolling-back";
-            if (pending) {
-              for (const worker of pending.workers) {
-                if (!worker.previousVersionId) continue;
-                const live = yield* fetchWorkerDeployment(
-                  scan.context,
-                  worker.accountId,
-                  worker.scriptName,
-                );
-                const prevAlloc =
-                  worker.previousAllocation && worker.previousAllocation.length > 0
-                    ? worker.previousAllocation
-                    : [{ versionId: worker.previousVersionId, percentage: 100 }];
-                if (!live.ok || !allocationsEqual(live.deployment.allocation, prevAlloc)) {
-                  pendingChangedLive = true;
-                  pendingRollbackComplete = false;
-                  break;
-                }
-              }
-            }
+            const pendingMatchesBaseline = pending
+              ? yield* checkPendingMatchesBaseline(scan.context, pending)
+              : true;
+            const pendingChangedLive = pending !== undefined && !pendingMatchesBaseline;
+            const pendingRollbackComplete =
+              pending?.status === "rolling-back" && pendingMatchesBaseline;
             const selected = selectRollbackReceipt({
               pending,
               confirmed,
@@ -1477,6 +1625,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
 
           // Current Alchemy state may belong to a later apply. Only the receipt can establish ownership.
           const liveDeployments = new Map<string, ActiveWorkerDeployment | null>();
+          const liveDeploymentIds = new Map<string, string | null>();
           for (const worker of receipt.workers) {
             const lookup = yield* fetchWorkerDeployment(
               scan.context,
@@ -1484,6 +1633,10 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
               worker.scriptName,
             );
             liveDeployments.set(worker.logicalId, lookup.ok ? lookup.deployment : null);
+            liveDeploymentIds.set(
+              worker.logicalId,
+              lookup.ok ? (lookup.deployments[0]?.id ?? null) : null,
+            );
           }
 
           const rollbackPlan = planWorkerRollbacks({
@@ -1492,6 +1645,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             expectedStackName: scan.stack.name,
             expectedStage: input.stage,
             liveDeploymentsByLogicalId: liveDeployments,
+            liveDeploymentIdsByLogicalId: liveDeploymentIds,
             automatic: false,
             force: input.force,
           });
@@ -1598,13 +1752,19 @@ const run = Effect.gen(function* () {
   if (isEphemeralPreviewStage(args.stage)) {
     assignEnv(previewEnvironment(args.stage));
     if (args.mode === "deploy" || args.mode === "preview") {
-      yield* preparePreviewStageSecrets(args.stage);
+      const requirePolicySigningKey =
+        args.mode === "preview" || args.target?.name === "policy" || args.target?.name === "relay";
+      yield* preparePreviewStageSecrets({
+        stage: args.stage,
+        requirePolicySigningKey,
+      });
     }
   }
 
-  if (args.mode === "deploy" && args.stage === "prod" && !args.dryRun && !args.skipGitCheck) {
-    verifyProdGitState();
-  }
+  const validatedProdHeadSha =
+    args.mode === "deploy" && args.stage === "prod" && !args.dryRun && !args.skipGitCheck
+      ? verifyProdGitState()
+      : undefined;
 
   if (args.mode === "drift") {
     yield* scanTargetDrift({ target: args.target!, stage: args.stage });
@@ -1668,6 +1828,11 @@ const run = Effect.gen(function* () {
   }
 
   if (args.mode === "preview") {
+    // Pack the sandbox tarball BEFORE acquiring the D1 preview lease so a synchronous local build
+    // cannot block the Effect event loop or eat into the lease heartbeat budget.
+    if (!args.skipBuild) {
+      packSandboxTarballIfNeeded(args.force);
+    }
     const runPreviewSequence = Effect.fnUntraced(function* (
       lease: ActiveMutationLease | undefined,
     ) {
@@ -1682,7 +1847,7 @@ const run = Effect.gen(function* () {
           breakLease: args.breakLease,
           detectDrift: args.detectDrift,
           skipSmoke: args.skipSmoke,
-          skipBuild: args.skipBuild,
+          skipBuild: true,
           autoRollback: args.autoRollback,
           watchSeconds: args.watchSeconds,
           intervalSeconds: args.intervalSeconds,
@@ -1760,6 +1925,8 @@ const run = Effect.gen(function* () {
     force: args.force,
     breakLease: args.breakLease,
     detectDrift: args.detectDrift,
+    skipGitCheck: args.skipGitCheck,
+    expectedProdHeadSha: validatedProdHeadSha,
     skipSmoke: args.skipSmoke,
     skipBuild: args.skipBuild,
     autoRollback: args.autoRollback,
@@ -1773,11 +1940,20 @@ const run = Effect.gen(function* () {
 
 // Interrupt the root Effect fiber on SIGINT/SIGTERM so Effect.ensuring stops the heartbeat and
 // releases the D1 mutation lease on Ctrl-C or CI cancellation instead of leaving a stale lock.
+// Only a second explicit SIGINT force-exits; a trailing SIGTERM (e.g. from CI runner cancellation
+// right after SIGINT) lets the graceful lease-release cleanup finish.
 const rootFiber = Effect.runFork(run);
 let interrupting = false;
+let sigintCount = 0;
 const onSignal = (signal: NodeJS.Signals) => {
+  if (signal === "SIGINT") {
+    sigintCount += 1;
+    if (sigintCount >= 2) {
+      process.exit(130);
+    }
+  }
   if (interrupting) {
-    process.exit(130);
+    return;
   }
   interrupting = true;
   printError(`Received ${signal}; interrupting cleanly and releasing mutation lease...`);

@@ -73,6 +73,7 @@ jobs:
         env:
           TARGET_INPUT: ${{ inputs.target || 'all' }}
           STAGE_INPUT: ${{ inputs.stage || 'default' }}
+          FORCE_INPUT: ${{ inputs.force }}
           GITHUB_REF_FULL: ${{ github.ref }}
         run: |
           set -euo pipefail
@@ -106,6 +107,11 @@ jobs:
             relay) relay=true ;;
             sandbox-wake) sandbox_wake=true ;;
           esac
+
+          if [[ "$FORCE_INPUT" == "true" && ("$executor" == "true" || "$plana_policy" == "true") ]]; then
+            echo "Refusing force=true in CI for executor or plana-policy: CI's depot-ci-deploy identity is Infisical read-only and blocks Infisical.Secret writes. Run forced executor/policy deploys locally with an admin Infisical session." >&2
+            exit 1
+          fi
 
           needs_prod=false
           [[ "$executor" == "true" && "$executor_stage" == "prod" ]] && needs_prod=true
@@ -169,6 +175,7 @@ jobs:
             args:
               - --filter=t3code-plana-executor...
               - --filter=t3code-plana-policy...
+              - --filter=t3code-relay...
       - name: Mint Depot OIDC token for Infisical
         uses: ./.depot/actions/infisical-oidc-login
         with:
@@ -223,6 +230,7 @@ jobs:
           run-install: |
             args:
               - --filter=t3code-plana-policy...
+              - --filter=t3code-relay...
       - name: Mint Depot OIDC token for Infisical
         uses: ./.depot/actions/infisical-oidc-login
         with:
@@ -333,6 +341,7 @@ jobs:
             args:
               - --filter=@t3tools/scripts...
               - --filter=t3code-plana-policy...
+              - --filter=t3code-relay...
               - --filter=t3...
       - name: Pack sandbox t3 tarball
         run: node infra/plana/scripts/pack-sandbox-t3.ts

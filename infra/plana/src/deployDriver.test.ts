@@ -8,6 +8,7 @@ import {
   assertPreviewStage,
   assertProdGitState,
   buildSmokeChecks,
+  classifyPendingBeforeDeploy,
   decodeApplyReceipt,
   decodeBuildStamp,
   encodeApplyReceipt,
@@ -611,18 +612,34 @@ it("parses --break-lease independently of --force across all mutating modes and 
     /not supported in 'watch' mode/,
   );
 
-  // Unsupported numeric pr-* stages and non-preview targets on pr-<n> must fail closed.
+  // Unsupported numeric pr-* stages, non-canonical hyphen aliases, and non-preview targets on
+  // pr-<n> must fail closed across deploy, rollback, drift, and watch.
   assert.throws(
     () => parseDriverArgs(["policy", "--stage", "pr-123456789"]),
     /Invalid preview stage/,
   );
   assert.throws(() => parseDriverArgs(["policy", "--stage", "pr-0"]), /Invalid preview stage/);
+  assert.throws(() => parseDriverArgs(["policy", "--stage", "pr--1"]), /Invalid stage/);
+  assert.throws(() => parseDriverArgs(["policy", "--stage", "pr-1-"]), /Invalid stage/);
+  assert.throws(() => parseDriverArgs(["rollback", "policy", "--stage", "pr--1"]), /Invalid stage/);
   assert.throws(
     () => parseDriverArgs(["executor", "--stage", "pr-66"]),
     /not supported on ephemeral preview stage/,
   );
   assert.throws(
     () => parseDriverArgs(["bedrock", "--stage", "pr-66"]),
+    /not supported on ephemeral preview stage/,
+  );
+  assert.throws(
+    () => parseDriverArgs(["rollback", "executor", "--stage", "pr-66"]),
+    /not supported on ephemeral preview stage/,
+  );
+  assert.throws(
+    () => parseDriverArgs(["drift", "bedrock", "--stage", "pr-66"]),
+    /not supported on ephemeral preview stage/,
+  );
+  assert.throws(
+    () => parseDriverArgs(["watch", "executor", "--stage", "pr-66"]),
     /not supported on ephemeral preview stage/,
   );
   const forbidArgs = parseDriverArgs([
@@ -680,6 +697,31 @@ it("verifyWorkerApplyProvenance accepts single API uploads (with optional secret
   assert.isFalse(unexpectedSecret.ok);
   if (!unexpectedSecret.ok) {
     assert.include(unexpectedSecret.reason, "concurrent out-of-band secret change");
+  }
+
+  // Secret-triggered deployment occurring BEFORE the script upload ([B, S, A]) is rejected even
+  // when expectedSecretRemovals >= 1 because Alchemy always uploads the script before deleting secrets.
+  const secretBeforeUpload = verifyWorkerApplyProvenance({
+    previousDeploymentId: "dep-a",
+    previousVersionId: "ver-a",
+    previousAllocation: prevAlloc,
+    persistedVersionId: "ver-b",
+    persistedDeploymentId: "dep-b",
+    expectedSecretRemovals: 1,
+    deployments: [
+      { id: "dep-b", source: "api", versions: [{ versionId: "ver-b", percentage: 100 }] },
+      {
+        id: "dep-s",
+        source: "api",
+        annotations: { workersTriggeredBy: "secret" },
+        versions: [{ versionId: "ver-s", percentage: 100 }],
+      },
+      { id: "dep-a", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
+    ],
+  });
+  assert.isFalse(secretBeforeUpload.ok);
+  if (!secretBeforeUpload.ok) {
+    assert.include(secretBeforeUpload.reason, "preceded the script upload");
   }
 
   // Missing persistedDeploymentId on a changed Worker fails closed.
@@ -802,6 +844,88 @@ it("selectRollbackReceipt prefers confirmed over an already-promoted pending rec
     pendingRollbackComplete: false,
   });
   assert.equal(inProgressRollback?.source, "rolling-back");
+});
+
+it("classifyPendingBeforeDeploy blocks unresolved rollbacks and diverged pending applies, and finalizes completed rollbacks", () => {
+  const base = {
+    target: "policy",
+    stackName: "PlanaPolicy",
+    stage: "prod",
+    commitSha: "aaa111",
+    appliedAt: "2026-12-18T18:00:00.000Z",
+    deploymentId: "run-2",
+    workers: [
+      {
+        logicalId: "PlanaPolicyApi",
+        scriptName: "plana-policy-api",
+        accountId: "cf-1",
+        previousVersionId: "ver-a",
+        deployedVersionId: "ver-b",
+      },
+    ],
+  };
+
+  assert.equal(
+    classifyPendingBeforeDeploy({
+      pending: undefined,
+      confirmed: undefined,
+      pendingMatchesBaseline: true,
+      force: false,
+    }).action,
+    "proceed",
+  );
+
+  const finalize = classifyPendingBeforeDeploy({
+    pending: { ...base, status: "rolling-back" },
+    confirmed: { ...base, deploymentId: "run-1", status: "applied" },
+    pendingMatchesBaseline: true,
+    force: false,
+  });
+  assert.equal(finalize.action, "finalize-rollback");
+
+  const blockRollback = classifyPendingBeforeDeploy({
+    pending: { ...base, status: "rolling-back" },
+    confirmed: { ...base, deploymentId: "run-1", status: "applied" },
+    pendingMatchesBaseline: false,
+    force: true,
+  });
+  assert.equal(blockRollback.action, "block");
+
+  const blockDivergedApply = classifyPendingBeforeDeploy({
+    pending: {
+      ...base,
+      status: "applying",
+      workers: [{ ...base.workers[0]!, deployedVersionId: null }],
+    },
+    confirmed: { ...base, deploymentId: "run-1", status: "applied" },
+    pendingMatchesBaseline: false,
+    force: false,
+  });
+  assert.equal(blockDivergedApply.action, "block");
+
+  const forceDivergedApply = classifyPendingBeforeDeploy({
+    pending: {
+      ...base,
+      status: "applying",
+      workers: [{ ...base.workers[0]!, deployedVersionId: null }],
+    },
+    confirmed: { ...base, deploymentId: "run-1", status: "applied" },
+    pendingMatchesBaseline: false,
+    force: true,
+  });
+  assert.equal(forceDivergedApply.action, "proceed");
+
+  const promotedPending = classifyPendingBeforeDeploy({
+    pending: {
+      ...base,
+      status: "applying",
+      workers: [{ ...base.workers[0]!, deployedVersionId: null }],
+    },
+    confirmed: { ...base, status: "applied" },
+    pendingMatchesBaseline: false,
+    force: false,
+  });
+  assert.equal(promotedPending.action, "proceed");
 });
 
 it("matchesPreviewImage matches only exact Alchemy 16-char base32 suffixes for non-truncated preview stages", () => {

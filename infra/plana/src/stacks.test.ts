@@ -413,9 +413,11 @@ it.effect(
         const compiled = yield* withIsolatedEnv(
           {
             DAYTONA_SANDBOX_WAKE_API_KEY: "daytona-synthetic-test",
-            // Simulate dev Infisical config; pr-66 must ignore dev relay URL, backup key, and hosted app URL.
+            // Simulate dev Infisical config; pr-66 must ignore dev relay URL, backup key, dev Daytona key, cleanup key, and hosted app URL.
             ...(stage === "pr-66"
               ? {
+                  DAYTONA_PREVIEW_SANDBOX_WAKE_API_KEY: "daytona-preview-runtime-synthetic",
+                  DAYTONA_PREVIEW_CLEANUP_API_KEY: "daytona-preview-cleanup-synthetic",
                   PLANA_SANDBOX_PROVISIONING: "on",
                   T3CODE_RELAY_URL: "https://relay-dev.planasolutions.ai",
                   T3CODE_PREVIEW_RELAY_URL: "https://relay-pr-66.planasolutions.ai",
@@ -452,6 +454,8 @@ it.effect(
         if (stage === "pr-66") {
           const wakeEnv = Object.keys(workerProps.env ?? {});
           for (const devOnly of [
+            "DAYTONA_SANDBOX_WAKE_API_KEY",
+            "DAYTONA_PREVIEW_CLEANUP_API_KEY",
             "T3CODE_RELAY_URL",
             "PLANA_SANDBOX_BACKUP_KEY",
             "PLANA_PREVIEW_SANDBOX_BACKUP_KEY",
@@ -459,6 +463,11 @@ it.effect(
           ]) {
             assert.notInclude(wakeEnv, devOnly, `${label}: preview SandboxWake leaked ${devOnly}`);
           }
+          assert.include(
+            wakeEnv,
+            "DAYTONA_PREVIEW_SANDBOX_WAKE_API_KEY",
+            `${label}: preview SandboxWake must bind its dedicated preview runtime Daytona key`,
+          );
         }
 
         // Daytona images stay retained across replacements on all stages so active sandboxes never
@@ -712,4 +721,37 @@ it.effect("application and shared packages do not import from infra/", () =>
 
     assert.deepEqual(violations, [], "apps/* and packages/* must never import from infra/");
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "PlanaPolicy honors PLANA_SKIP_PROMPT_FETCH=1 on prod so Braintrust outages never block recovery",
+  () =>
+    Effect.gen(function* () {
+      const promptSpec = JSON.stringify({
+        claudeAgent: { system: { slug: "test-prompt", version: "v1" } },
+      });
+      const baseProdEnv = {
+        ...policyEnvFor("prod"),
+        BRAINTRUST_API_KEY: "test-bt-key",
+        BRAINTRUST_PROMPTS: promptSpec,
+      };
+      const prodLayer = Layer.mergeAll(offlineServices, Layer.succeed(Stage, "prod"));
+
+      // With PLANA_SKIP_PROMPT_FETCH=1, ProcessEnv is ranked before BraintrustPromptSecrets so
+      // remote Braintrust fetches are skipped even on prod.
+      const compiled = yield* withIsolatedEnv(
+        { ...baseProdEnv, PLANA_SKIP_PROMPT_FETCH: "1" },
+        policyStack.pipe(Effect.provide(prodLayer)),
+      );
+      assert.isDefined(compiled.resources.PlanaPolicyApi);
+
+      // Without PLANA_SKIP_PROMPT_FETCH, the exact same prod config attempts the Braintrust HTTP call.
+      const exitWithoutSkip = yield* Effect.exit(
+        withIsolatedEnv(baseProdEnv, policyStack.pipe(Effect.provide(prodLayer))),
+      );
+      assert.isTrue(
+        Exit.isFailure(exitWithoutSkip),
+        "without PLANA_SKIP_PROMPT_FETCH, prod must still resolve Braintrust prompts",
+      );
+    }),
 );

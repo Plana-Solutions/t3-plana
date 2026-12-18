@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import { isEphemeralPreviewStage } from "./stagePolicy.ts";
 
 const DEPLOY_LOCK_DB_NAME = "plana-deploy-locks";
-export const MUTATION_LEASE_TTL_MS = 15 * 60 * 1000;
+const MUTATION_LEASE_TTL_MS = 15 * 60 * 1000;
 export const MUTATION_LEASE_RENEW_INTERVAL_MS = 5 * 60 * 1000;
 const DEFAULT_SERVER_NOW_MS_SQL = "(CAST(strftime('%s', 'now') AS INTEGER) * 1000)";
 

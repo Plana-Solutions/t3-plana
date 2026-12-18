@@ -95,6 +95,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
     reportFailure: false,
   });
   const loadArchive = useAtomQueryRunner(orchestrationEnvironment.archivedShellSnapshot, {
+    refresh: true,
     reportFailure: false,
   });
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -117,6 +118,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
       if (result._tag !== "Success") throw Error();
       let parent = result.value.threads.find((entry) => entry.id === origin.threadId);
       if (!parent) {
+        // Family reads exclude archived chats. Only the archive snapshot includes their issue links.
         const archive = await loadArchive({ environmentId, input: {} });
         if (archive._tag !== "Success") throw Error();
         parent = archive.value.threads.find((entry) => entry.id === origin.threadId);

@@ -47,7 +47,7 @@ export function originatingThread(source: Source) {
       : item.type === "dynamic_tool" &&
         htmlRenderFromToolItem(item)?.attachmentId === source.attachmentId,
   );
-  return origin ? { environmentId, threadId: origin.sourceThreadId } : thread;
+  return origin ? { environmentId, threadId: origin.sourceThreadId } : null;
 }
 
 export function attachments(source: Source) {

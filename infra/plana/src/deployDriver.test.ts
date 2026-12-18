@@ -25,6 +25,7 @@ import {
   encodeBuildStamp,
   evaluateWatchCycles,
   extractPlannedWorkers,
+  extractReplacedWorkers,
   inspectWorkerDeployment,
   isBuildStampMatch,
   isDefinitiveCloudflareRejection,
@@ -34,6 +35,7 @@ import {
   PREVIEW_DEPLOY_ORDER,
   PREVIEW_DESTROY_ORDER,
   previewEnvironment,
+  pruneReplacedWorkersFromReceipt,
   resolveStackTarget,
   rollbackStore,
   SANDBOX_BUILD_INPUT_PATHS,
@@ -1308,6 +1310,18 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
     assert.isDefined(yield* store.load);
     assert.isDefined(yield* store.loadPending);
 
+    // File-based recovery marker stays isolated from confirmed and unrelated pending receipts.
+    const fileReceipt = { ...receipt, deploymentId: "file-run-0" };
+    yield* store.saveFileRecovery(fileReceipt);
+    assert.equal((yield* store.loadFileRecovery)?.deploymentId, "file-run-0");
+    assert.equal((yield* store.loadFileRecovery)?.status, "rolling-back");
+    assert.equal((yield* store.load)?.deploymentId, "run-1");
+    assert.equal((yield* store.loadPending)?.deploymentId, "run-1");
+    yield* store.restoreFileRecovery(undefined);
+    assert.isUndefined(yield* store.loadFileRecovery);
+    assert.equal((yield* store.load)?.deploymentId, "run-1");
+    assert.equal((yield* store.loadPending)?.deploymentId, "run-1");
+
     // restorePending restores an explicit prior pending receipt or clears pending cleanly.
     const priorApplying = { ...receipt, status: "applying" as const, deploymentId: "run-0" };
     yield* store.restorePending(priorApplying);
@@ -1317,14 +1331,139 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
     assert.isUndefined(yield* store.loadPending);
 
     yield* store.saveRollingBack(receipt);
+    yield* store.saveFileRecovery(fileReceipt);
     yield* store.clearAll();
     assert.isUndefined(yield* store.load);
     assert.isUndefined(yield* store.loadPending);
+    assert.isUndefined(yield* store.loadFileRecovery);
     assert.deepEqual(deleted, [
+      { stack: "PlanaPolicyWorkerRollbackFileRecovery", stage: "pr-66" },
       { stack: "PlanaPolicyWorkerRollbackPending", stage: "pr-66" },
       { stack: "PlanaPolicyWorkerRollback", stage: "pr-66" },
     ]);
   }),
+);
+
+it.effect(
+  "extractPlannedWorkers excludes replaced Workers while extractReplacedWorkers and pruneReplacedWorkersFromReceipt handle replacements separately",
+  () =>
+    Effect.gen(function* () {
+      const plan = {
+        resources: {
+          replaced: {
+            action: "replace" as const,
+            resource: {
+              Type: "Cloudflare.Worker",
+              LogicalId: "PlanaPolicyApi",
+              FQN: "PlanaPolicy/prod/PlanaPolicyApi",
+            },
+            state: {
+              attr: {
+                accountId: "cf-1",
+                workerName: "plana-policy-api-old",
+                versionId: "ver-old",
+              },
+            },
+          },
+          updated: {
+            action: "update" as const,
+            resource: {
+              Type: "Cloudflare.Worker",
+              LogicalId: "AuxWorker",
+              FQN: "PlanaPolicy/prod/AuxWorker",
+            },
+            state: {
+              attr: {
+                accountId: "cf-1",
+                workerName: "aux-worker",
+                versionId: "ver-aux",
+              },
+            },
+          },
+        },
+      };
+      const planned = extractPlannedWorkers(plan as never);
+      assert.deepEqual(
+        planned.map((w) => w.logicalId),
+        ["AuxWorker"],
+      );
+      const replaced = extractReplacedWorkers(plan as never);
+      assert.deepEqual(replaced, [
+        {
+          logicalId: "PlanaPolicyApi",
+          fqn: "PlanaPolicy/prod/PlanaPolicyApi",
+          previousScriptName: "plana-policy-api-old",
+          previousAccountId: "cf-1",
+        },
+      ]);
+
+      const combinedReceipt = {
+        target: "policy",
+        stackName: "PlanaPolicy",
+        stage: "prod",
+        commitSha: "aaa111",
+        appliedAt: "2026-12-18T20:00:00.000Z",
+        deploymentId: "run-1",
+        status: "applied" as const,
+        workers: [
+          {
+            logicalId: "PlanaPolicyApi",
+            scriptName: "plana-policy-api-old",
+            accountId: "cf-1",
+            previousVersionId: "ver-0",
+            deployedVersionId: "ver-1",
+            deployedDeploymentId: "dep-1",
+          },
+          {
+            logicalId: "AuxWorker",
+            scriptName: "aux-worker",
+            accountId: "cf-1",
+            previousVersionId: "ver-a",
+            deployedVersionId: "ver-b",
+            deployedDeploymentId: "dep-b",
+          },
+        ],
+      };
+      const prunedPartial = pruneReplacedWorkersFromReceipt(
+        combinedReceipt,
+        new Set(["PlanaPolicyApi"]),
+      );
+      assert.deepEqual(
+        prunedPartial?.workers.map((w) => w.logicalId),
+        ["AuxWorker"],
+      );
+      const prunedAll = pruneReplacedWorkersFromReceipt(
+        combinedReceipt,
+        new Set(["PlanaPolicyApi", "AuxWorker"]),
+      );
+      assert.isUndefined(prunedAll);
+
+      // readWorkerIdentity reads the new Worker identity after physical replacement without failing on old name.
+      const fakeState = {
+        get: () =>
+          Effect.succeed({
+            kind: "resource",
+            resourceType: "Cloudflare.Worker",
+            status: "created",
+            attr: {
+              accountId: "cf-1",
+              workerName: "plana-policy-api-new",
+              versionId: "ver-new",
+              deploymentId: "dep-new",
+            },
+          }),
+        getOutput: () => Effect.undefined,
+        setOutput: () => Effect.void,
+      } as unknown as StateService;
+      const store = rollbackStore(fakeState, { name: "PlanaPolicy", stage: "prod" });
+      const identity = yield* store.readWorkerIdentity("PlanaPolicy/prod/PlanaPolicyApi");
+      assert.deepEqual(identity, {
+        accountId: "cf-1",
+        scriptName: "plana-policy-api-new",
+        versionId: "ver-new",
+        deploymentId: "dep-new",
+      });
+    }),
 );
 
 it("isDefinitiveCloudflareRejection separates 4xx/domain rejections from ambiguous network/5xx failures", () => {

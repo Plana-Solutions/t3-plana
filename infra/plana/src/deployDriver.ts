@@ -750,12 +750,10 @@ const stripWorkerVersionAttrs = (attr: Record<string, unknown> | undefined) => {
 export const rollbackStore = (state: StateService, stack: { name: string; stage: string }) => {
   const confirmedKey = { stack: stack.name + "WorkerRollback", stage: stack.stage };
   const pendingKey = { stack: stack.name + "WorkerRollbackPending", stage: stack.stage };
+  const fileRecoveryKey = { stack: stack.name + "WorkerRollbackFileRecovery", stage: stack.stage };
   const decodeOptional = (value: unknown) =>
     value === undefined || value === null ? undefined : decodeApplyReceipt(value);
-  const workerState = Effect.fn("Rollback.workerState")(function* (
-    fqn: string,
-    worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
-  ) {
+  const workerRow = Effect.fn("Rollback.workerRow")(function* (fqn: string) {
     const resource = { stack: stack.name, stage: stack.stage, fqn };
     const row = yield* state.get(resource);
     if (
@@ -766,6 +764,15 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
     ) {
       return undefined;
     }
+    return { resource, row };
+  });
+  const workerState = Effect.fn("Rollback.workerState")(function* (
+    fqn: string,
+    worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
+  ) {
+    const found = yield* workerRow(fqn);
+    if (!found) return undefined;
+    const { resource, row } = found;
     const identityAttr = row.attr ?? (row.status === "updating" ? row.old.attr : undefined);
     if (
       identityAttr?.accountId !== worker.accountId ||
@@ -788,6 +795,7 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
             value: encodeApplyReceipt({ ...receipt, workers }),
           });
     },
+    clearConfirmed: () => state.setOutput({ ...confirmedKey, value: null }),
     savePending: (receipt: ApplyReceipt) => {
       const workers = receipt.workers.filter((worker) => worker.previousVersionId !== null);
       return workers.length === 0
@@ -811,13 +819,39 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
       previous === undefined
         ? state.setOutput({ ...pendingKey, value: null })
         : state.setOutput({ ...pendingKey, value: encodeApplyReceipt(previous) }),
+    saveFileRecovery: (receipt: ApplyReceipt) => {
+      const workers = receipt.workers.filter((worker) => worker.previousVersionId !== null);
+      return workers.length === 0
+        ? Effect.void
+        : state.setOutput({
+            ...fileRecoveryKey,
+            value: encodeApplyReceipt({ ...receipt, status: "rolling-back", workers }),
+          });
+    },
+    clearFileRecovery: () => state.setOutput({ ...fileRecoveryKey, value: null }),
+    restoreFileRecovery: (previous: ApplyReceipt | undefined) =>
+      previous === undefined
+        ? state.setOutput({ ...fileRecoveryKey, value: null })
+        : state.setOutput({ ...fileRecoveryKey, value: encodeApplyReceipt(previous) }),
     clearAll: Effect.fn("Rollback.clearAll")(function* () {
+      yield* state.deleteStack(fileRecoveryKey);
       yield* state.deleteStack(pendingKey);
       yield* state.deleteStack(confirmedKey);
     }),
     load: Effect.map(state.getOutput(confirmedKey), decodeOptional),
     loadPending: Effect.map(state.getOutput(pendingKey), decodeOptional),
+    loadFileRecovery: Effect.map(state.getOutput(fileRecoveryKey), decodeOptional),
     outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
+    readWorkerIdentity: (fqn: string) =>
+      Effect.map(workerRow(fqn), (entry) => ({
+        accountId: readAttrString(entry?.row.attr, "accountId") ?? null,
+        scriptName:
+          readAttrString(entry?.row.attr, "workerName") ??
+          readAttrString(entry?.row.attr, "scriptName") ??
+          null,
+        versionId: readAttrString(entry?.row.attr, "versionId") ?? null,
+        deploymentId: readAttrString(entry?.row.attr, "deploymentId") ?? null,
+      })),
     readWorkerDeploymentState: (
       fqn: string,
       worker: Pick<WorkerSnapshot, "accountId" | "scriptName">,
@@ -902,7 +936,11 @@ const readAttrStringArray = (attr: unknown, key: string): ReadonlyArray<string> 
   return value.filter((item): item is string => typeof item === "string" && item.length > 0);
 };
 
-/** Extracts existing Cloudflare Workers being modified by a native Alchemy plan for rollback tracking. */
+/**
+ * Extracts existing Cloudflare Workers being updated in-place by a native Alchemy plan for
+ * version-rollback tracking. Physical replacements (`action === "replace"`) change Worker script
+ * identity and are handled separately via `extractReplacedWorkers`.
+ */
 export const extractPlannedWorkers = (
   plan: Pick<Plan.Plan, "resources">,
 ): ReadonlyArray<PlannedWorkerRef> => {
@@ -911,7 +949,8 @@ export const extractPlannedWorkers = (
     if (
       node.resource.Type !== "Cloudflare.Worker" ||
       node.action === "create" ||
-      node.action === "noop"
+      node.action === "noop" ||
+      node.action === "replace"
     ) {
       continue;
     }
@@ -935,6 +974,43 @@ export const extractPlannedWorkers = (
     });
   }
   return workers.toSorted((left, right) => left.logicalId.localeCompare(right.logicalId));
+};
+
+export interface ReplacedWorkerRef {
+  readonly logicalId: string;
+  readonly fqn: string;
+  readonly previousScriptName: string | undefined;
+  readonly previousAccountId: string | undefined;
+}
+
+/** Extracts Cloudflare Workers undergoing an approved physical replacement (`action === "replace"`). */
+export const extractReplacedWorkers = (
+  plan: Pick<Plan.Plan, "resources">,
+): ReadonlyArray<ReplacedWorkerRef> => {
+  const workers: Array<ReplacedWorkerRef> = [];
+  for (const node of Object.values(plan.resources)) {
+    if (node.resource.Type !== "Cloudflare.Worker" || node.action !== "replace") {
+      continue;
+    }
+    const state = "state" in node ? node.state : undefined;
+    const attr = state && "attr" in state ? state.attr : undefined;
+    workers.push({
+      logicalId: node.resource.LogicalId,
+      fqn: node.resource.FQN,
+      previousScriptName: readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName"),
+      previousAccountId: readAttrString(attr, "accountId"),
+    });
+  }
+  return workers.toSorted((left, right) => left.logicalId.localeCompare(right.logicalId));
+};
+
+/** Removes physically replaced Workers from a receipt so obsolete script names cannot be rolled back. */
+export const pruneReplacedWorkersFromReceipt = (
+  receipt: ApplyReceipt,
+  replacedLogicalIds: ReadonlySet<string>,
+): ApplyReceipt | undefined => {
+  const remaining = receipt.workers.filter((worker) => !replacedLogicalIds.has(worker.logicalId));
+  return remaining.length === 0 ? undefined : { ...receipt, workers: remaining };
 };
 
 export interface ActiveWorkerDeployment {

@@ -38,6 +38,7 @@ import {
   encodeApplyReceipt,
   evaluateWatchCycles,
   extractPlannedWorkers,
+  extractReplacedWorkers,
   inspectWorkerDeployment,
   isEphemeralPreviewStage,
   parseDriverArgs,
@@ -45,6 +46,7 @@ import {
   PREVIEW_DEPLOY_ORDER,
   PREVIEW_DESTROY_ORDER,
   previewEnvironment,
+  pruneReplacedWorkersFromReceipt,
   resolveStackTarget,
   rollbackStore,
   selectRollbackReceipt,
@@ -344,7 +346,10 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
   readonly reason: string;
   readonly force: boolean;
   readonly lease?: ActiveMutationLease | undefined;
-  readonly markRollingBack?: ApplyReceipt | undefined;
+  readonly recoveryMarker: {
+    readonly kind: "pending" | "file";
+    readonly receipt: ApplyReceipt;
+  };
 }) {
   const receipts = yield* receiptsFor(input.context, input.stack);
   for (const worker of input.workers) {
@@ -375,8 +380,20 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
     return { ok: false as const, observed };
   });
 
-  const previousPending = input.markRollingBack ? yield* receipts.loadPending : undefined;
-  const restorePendingIfLeaseHeld = Effect.fnUntraced(function* (): Effect.fn.Return<
+  const previousMarker =
+    input.recoveryMarker.kind === "file"
+      ? yield* receipts.loadFileRecovery
+      : yield* receipts.loadPending;
+  const persistMarker = () =>
+    input.recoveryMarker.kind === "file"
+      ? receipts.saveFileRecovery(input.recoveryMarker.receipt)
+      : receipts.saveRollingBack(input.recoveryMarker.receipt);
+  const restoreMarker = () =>
+    input.recoveryMarker.kind === "file"
+      ? receipts.restoreFileRecovery(previousMarker)
+      : receipts.restorePending(previousMarker);
+
+  const restoreMarkerIfLeaseHeld = Effect.fnUntraced(function* (): Effect.fn.Return<
     { readonly ok: true } | { readonly ok: false; readonly reason: string }
   > {
     let lastError = "unknown error";
@@ -387,7 +404,7 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
           return { ok: false, reason: held.detail };
         }
       }
-      const write = yield* receipts.restorePending(previousPending).pipe(
+      const write = yield* restoreMarker().pipe(
         Effect.as({ ok: true as const }),
         Effect.catch((error) =>
           Effect.succeed({
@@ -436,11 +453,11 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       });
     }
 
-    // Persist the rolling-back marker before the first traffic shift, then immediately re-verify
-    // lease ownership and live deployment after the remote state write so a concurrent deployment
-    // arriving during saveRollingBack cannot be overwritten (and restores prior pending cleanly).
-    if (!markedRollingBack && input.markRollingBack) {
-      yield* receipts.saveRollingBack(input.markRollingBack);
+    // Persist the recovery marker before EVERY first traffic shift (shared or file-based), then
+    // immediately re-verify lease ownership and live deployment after the remote state write so a
+    // concurrent deployment arriving during marker persistence cannot be overwritten.
+    if (!markedRollingBack) {
+      yield* persistMarker();
       markedRollingBack = true;
 
       if (input.lease) {
@@ -453,10 +470,10 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       }
       const postMarkerCheck = yield* checkLiveUnchanged(worker);
       if (!postMarkerCheck.ok) {
-        const restored = yield* restorePendingIfLeaseHeld();
+        const restored = yield* restoreMarkerIfLeaseHeld();
         const pendingNote = restored.ok
-          ? "Restored prior pending state; re-inspect live traffic and retry."
-          : `Failed to restore prior pending state (${restored.reason}); shared state still holds 'rolling-back' — resolve with \`deploy:rollback\` after inspecting live traffic.`;
+          ? "Restored prior recovery state; re-inspect live traffic and retry."
+          : `Failed to restore prior recovery state (${restored.reason}); shared state still holds 'rolling-back' — resolve with \`deploy:rollback\` after inspecting live traffic.`;
         return yield* new SafeDeployError({
           message: `Refusing to shift '${worker.scriptName}': live Cloudflare deployment changed while persisting rollback marker (observed ${postMarkerCheck.observed}). ${pendingNote}`,
         });
@@ -480,17 +497,17 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
     if (!postOutcome.ok) {
       if (index === 0 && markedRollingBack && postOutcome.definitiveRejection) {
         // On a definitive first-request rejection (e.g. HTTP 400 DurableObjectExportNotInCode),
-        // restore prior pending state only after verifying live traffic is unchanged & lease held.
+        // restore prior recovery state only after verifying live traffic is unchanged & lease held.
         const unchanged = yield* checkLiveUnchanged(worker);
         if (unchanged.ok) {
-          const restored = yield* restorePendingIfLeaseHeld();
+          const restored = yield* restoreMarkerIfLeaseHeld();
           if (!restored.ok) {
             const original =
               postOutcome.error instanceof Error
                 ? postOutcome.error.message
                 : String(postOutcome.error);
             return yield* new SafeDeployError({
-              message: `Cloudflare rejected rollback of '${worker.scriptName}' (${original}), and restoring prior pending state failed (${restored.reason}); shared state still holds 'rolling-back'.`,
+              message: `Cloudflare rejected rollback of '${worker.scriptName}' (${original}), and restoring prior recovery state failed (${restored.reason}); shared state still holds 'rolling-back'.`,
             });
           }
         }
@@ -1176,6 +1193,7 @@ const deploySingleStack = (input: {
         if (!shouldApply) return process.exitCode !== 1;
 
         const plannedWorkers = yield* captureWorkerVersions(snapshot);
+        const replacedWorkers = extractReplacedWorkers(snapshot.native);
         const fqnByLogicalId = new Map(
           plannedWorkers.map((worker) => [worker.logicalId, worker.fqn]),
         );
@@ -1191,6 +1209,59 @@ const deploySingleStack = (input: {
             process.exitCode = 1;
             return false;
           }
+        }
+
+        // Reconcile any interrupted file-based rollback recovery marker first so a delayed
+        // file-based rollback can never overlap a new deploy (while preserving confirmed/pending).
+        const existingFileRecovery = yield* store.loadFileRecovery;
+        if (existingFileRecovery) {
+          const recoveryMatchesBaseline = yield* checkPendingMatchesBaseline(
+            snapshot.context,
+            existingFileRecovery,
+          );
+          if (!recoveryMatchesBaseline) {
+            printError(
+              "An interrupted file-based rollback is still in progress and live traffic has not returned to its rollback target. Finish recovery with `deploy:rollback` before starting a new deploy.",
+            );
+            process.exitCode = 1;
+            return false;
+          }
+          const rollbackChecks = buildSmokeChecks({
+            target: input.target.name,
+            stage: input.stage,
+            outputs: yield* store.outputs,
+            urlOverride: input.urlOverride,
+          });
+          if (
+            (input.target.name === "policy" || input.target.name === "relay") &&
+            rollbackChecks.length === 0
+          ) {
+            printError(
+              `Cannot verify interrupted file-based rollback for ${input.target.name}/${input.stage} without a deployed service URL. Run \`deploy:rollback ${input.target.name} --stage ${input.stage}\` first.`,
+            );
+            process.exitCode = 1;
+            return false;
+          }
+          const restored = yield* verifyRollback(rollbackChecks);
+          if (!restored) {
+            printError(
+              `Interrupted file-based rollback for ${input.target.name}/${input.stage} failed health verification — preserving recovery marker and aborting deploy.`,
+            );
+            process.exitCode = 1;
+            return false;
+          }
+          if (lease) {
+            const leaseCheck = yield* lease.checkHeld();
+            if (!leaseCheck.held) {
+              printError(`${leaseCheck.detail} Preserving recovery marker and aborting deploy.`);
+              process.exitCode = 1;
+              return false;
+            }
+          }
+          yield* store.clearFileRecovery();
+          printLine(
+            `Finalized previously interrupted file-based rollback for ${input.target.name}/${input.stage} before proceeding with deploy.`,
+          );
         }
 
         // Reconcile any existing pending receipt under the mutation lease BEFORE writing a fresh
@@ -1368,6 +1439,54 @@ const deploySingleStack = (input: {
           });
         }
 
+        // Independently verify physically replaced Workers against their newly persisted identity
+        // (and later invalidate obsolete rollback receipts pointing at the removed script names).
+        for (const replaced of replacedWorkers) {
+          const identity = yield* store.readWorkerIdentity(replaced.fqn);
+          if (
+            !identity.accountId ||
+            !identity.scriptName ||
+            !identity.versionId ||
+            !identity.deploymentId
+          ) {
+            printError(
+              `Worker replacement verification failed for '${replaced.logicalId}': Alchemy state is missing new Worker identity or deployment metadata.`,
+            );
+            unconfirmedWorkers = true;
+            continue;
+          }
+          let verifiedReplacement = false;
+          let lastReason = "unavailable";
+          for (let attempt = 1; attempt <= 12; attempt++) {
+            const live = yield* fetchWorkerDeployment(
+              snapshot.context,
+              identity.accountId,
+              identity.scriptName,
+              1,
+            );
+            const liveId = live.ok ? live.deployments[0]?.id : undefined;
+            const expectedAlloc = [{ versionId: identity.versionId, percentage: 100 }] as const;
+            if (
+              live.ok &&
+              liveId === identity.deploymentId &&
+              allocationsEqual(live.deployment.allocation, expectedAlloc)
+            ) {
+              verifiedReplacement = true;
+              break;
+            }
+            lastReason = live.ok
+              ? `expected ${identity.deploymentId} (${identity.versionId}@100%), observed ${liveId ?? "none"}`
+              : live.error;
+            if (attempt < 12) yield* Effect.sleep("2 seconds");
+          }
+          if (!verifiedReplacement) {
+            printError(
+              `Worker replacement verification failed for '${replaced.logicalId}' (${identity.scriptName}): ${lastReason}.`,
+            );
+            unconfirmedWorkers = true;
+          }
+        }
+
         const completedAt = DateTime.formatIso(yield* DateTime.now);
         const appliedWorkers = changedWorkers(snapshots);
         const appliedReceipt: ApplyReceipt | undefined =
@@ -1384,7 +1503,11 @@ const deploySingleStack = (input: {
               }
             : undefined;
 
-        if (lease && (appliedReceipt || (!unconfirmedWorkers && plannedWorkers.length > 0))) {
+        if (
+          lease &&
+          (appliedReceipt ||
+            (!unconfirmedWorkers && (plannedWorkers.length > 0 || replacedWorkers.length > 0)))
+        ) {
           const leaseCheck = yield* lease.checkHeld();
           if (!leaseCheck.held) {
             printError(
@@ -1401,6 +1524,35 @@ const deploySingleStack = (input: {
           saveLocalReceipt(appliedReceipt);
         } else if (!unconfirmedWorkers && plannedWorkers.length > 0) {
           yield* store.clearPending();
+        }
+
+        // Invalidate obsolete rollback receipts referencing physically replaced Workers once the
+        // replacement is verified so future rollbacks never target deleted Worker script names.
+        if (!unconfirmedWorkers && replacedWorkers.length > 0) {
+          const replacedIds = new Set(replacedWorkers.map((worker) => worker.logicalId));
+          const currentConfirmed = yield* store.load;
+          if (currentConfirmed) {
+            const pruned = pruneReplacedWorkersFromReceipt(currentConfirmed, replacedIds);
+            if (pruned === undefined) {
+              yield* store.clearConfirmed();
+              const localReceiptFile = receiptPathFor(input.target.name, input.stage);
+              if (NodeFS.existsSync(localReceiptFile)) {
+                NodeFS.rmSync(localReceiptFile, { force: true });
+              }
+            } else if (pruned.workers.length !== currentConfirmed.workers.length) {
+              yield* store.save(pruned);
+              saveLocalReceipt(pruned);
+            }
+          }
+          const currentPending = yield* store.loadPending;
+          if (currentPending) {
+            const prunedPending = pruneReplacedWorkersFromReceipt(currentPending, replacedIds);
+            if (prunedPending === undefined) {
+              yield* store.clearPending();
+            } else if (prunedPending.workers.length !== currentPending.workers.length) {
+              yield* store.restorePending(prunedPending);
+            }
+          }
         }
 
         if (unconfirmedWorkers) {
@@ -1487,7 +1639,7 @@ const deploySingleStack = (input: {
               // Never force automatic rollbacks: Cloudflare must block if secrets changed.
               force: false,
               lease,
-              markRollingBack: appliedReceipt,
+              recoveryMarker: { kind: "pending", receipt: appliedReceipt },
             });
             const restored = yield* verifyRollback(checks);
             if (!restored) return false;
@@ -1686,9 +1838,28 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             | "pending"
             | "rolling-back"
             | "rolling-back-complete"
-            | "file" = "file";
+            | "file"
+            | "file-recovery"
+            | "file-recovery-complete" = "file";
           let receipt: ApplyReceipt;
-          if (input.receiptPath) {
+          const fileRecovery = yield* receipts.loadFileRecovery;
+          if (fileRecovery) {
+            const recoveryMatchesBaseline = yield* checkPendingMatchesBaseline(
+              scan.context,
+              fileRecovery,
+            );
+            if (recoveryMatchesBaseline) {
+              receipt = fileRecovery;
+              receiptSource = "file-recovery-complete";
+            } else if (input.receiptPath) {
+              return yield* new SafeDeployError({
+                message: `An interrupted file-based rollback is already in progress for ${input.target.name}/${input.stage}. Run \`deploy:rollback ${input.target.name} --stage ${input.stage}\` (without --receipt) to resolve it first.`,
+              });
+            } else {
+              receipt = fileRecovery;
+              receiptSource = "file-recovery";
+            }
+          } else if (input.receiptPath) {
             receipt = loadLegacyReceipt(input.target.name, input.stage, input.receiptPath);
             receiptSource = "file";
           } else {
@@ -1735,6 +1906,30 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             }
             return checks;
           });
+
+          // Finalize an interrupted file-based rollback whose traffic shift already succeeded
+          // without modifying shared confirmed or unrelated pending receipts.
+          if (receiptSource === "file-recovery-complete") {
+            if (input.dryRun) {
+              printLine(
+                `Dry-run rollback for ${input.target.name}/${input.stage}: an interrupted file-based rollback already restored live traffic to its target allocation and needs verification and recovery marker cleanup.`,
+              );
+              return;
+            }
+            const checks = yield* rollbackChecks;
+            if (!(yield* verifyRollback(checks))) return;
+            if (lease) {
+              const leaseCheck = yield* lease.checkHeld();
+              if (!leaseCheck.held) {
+                return yield* new SafeDeployError({ message: leaseCheck.detail });
+              }
+            }
+            yield* receipts.clearFileRecovery();
+            printLine(
+              `Finalized previously interrupted file-based rollback for ${input.target.name}/${input.stage} (preserved shared confirmed and pending receipts).`,
+            );
+            return;
+          }
 
           // Finalize an interrupted rollback whose traffic shift already succeeded before touching
           // any older confirmed receipt (prevents accidentally walking back two releases).
@@ -1826,10 +2021,8 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             }
           }
 
-          const shouldPersistRollingBack =
-            receiptSource === "confirmed" ||
-            receiptSource === "pending" ||
-            receiptSource === "rolling-back";
+          const recoveryKind =
+            receiptSource === "file" || receiptSource === "file-recovery" ? "file" : "pending";
 
           yield* applyWorkerRollbacks({
             context: scan.context,
@@ -1839,7 +2032,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             reason: `Rollback ${input.target.name}/${input.stage} from ${receipt.commitSha.slice(0, 10)}`,
             force: input.force,
             lease,
-            markRollingBack: shouldPersistRollingBack ? receipt : undefined,
+            recoveryMarker: { kind: recoveryKind, receipt },
           });
 
           if (!(yield* verifyRollback(checks))) return;
@@ -1855,14 +2048,12 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             status: "rolled-back",
             rolledBack: true,
           };
-          // Never let an explicit `--receipt <older file>` overwrite shared state's latest receipt.
-          // Shared-state rollbacks record `rolled-back` in confirmed state before clearing pending so
-          // a second rollback hits the already-rolled-back guard instead of walking back another release.
-          if (
-            receiptSource === "confirmed" ||
-            receiptSource === "pending" ||
-            receiptSource === "rolling-back"
-          ) {
+          // File-based rollbacks clear only their dedicated recovery marker so they never overwrite
+          // shared confirmed receipts or unrelated pending state; shared-state rollbacks record
+          // `rolled-back` in confirmed state before clearing pending.
+          if (recoveryKind === "file") {
+            yield* receipts.clearFileRecovery();
+          } else {
             yield* receipts.save(rolledBackReceipt);
             yield* receipts.clearPending();
             saveLocalReceipt(rolledBackReceipt);

@@ -717,6 +717,7 @@ const ApplyReceiptSchema = Schema.Struct({
     Schema.Literals(["applying", "applied", "rolling-back", "rolled-back"]),
   ),
   rolledBack: Schema.optionalKey(Schema.Boolean),
+  ambiguousShift: Schema.optionalKey(Schema.Boolean),
   workers: Schema.Array(WorkerSnapshotSchema),
 });
 
@@ -725,6 +726,30 @@ export type ApplyReceipt = typeof ApplyReceiptSchema.Type;
 export const encodeApplyReceipt = Schema.encodeSync(Schema.fromJsonString(ApplyReceiptSchema));
 export const decodeApplyReceipt = Schema.decodeUnknownSync(
   Schema.fromJsonString(ApplyReceiptSchema),
+);
+
+const ReplacementIntentWorkerSchema = Schema.Struct({
+  logicalId: Schema.String,
+  fqn: Schema.String,
+  previousScriptName: Schema.optionalKey(Schema.String),
+  previousAccountId: Schema.optionalKey(Schema.String),
+  previousVersionId: Schema.optionalKey(Schema.String),
+  previousDeploymentId: Schema.optionalKey(Schema.String),
+});
+
+const ReplacementIntentSchema = Schema.Struct({
+  target: Schema.String,
+  stackName: Schema.String,
+  stage: Schema.String,
+  recordedAt: Schema.String,
+  workers: Schema.Array(ReplacementIntentWorkerSchema),
+});
+
+export type ReplacementIntent = typeof ReplacementIntentSchema.Type;
+
+const encodeReplacementIntent = Schema.encodeSync(Schema.fromJsonString(ReplacementIntentSchema));
+const decodeReplacementIntent = Schema.decodeUnknownSync(
+  Schema.fromJsonString(ReplacementIntentSchema),
 );
 
 export const changedWorkers = (workers: ReadonlyArray<WorkerSnapshot>) =>
@@ -751,8 +776,11 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
   const confirmedKey = { stack: stack.name + "WorkerRollback", stage: stack.stage };
   const pendingKey = { stack: stack.name + "WorkerRollbackPending", stage: stack.stage };
   const fileRecoveryKey = { stack: stack.name + "WorkerRollbackFileRecovery", stage: stack.stage };
+  const replacementKey = { stack: stack.name + "WorkerReplacementIntent", stage: stack.stage };
   const decodeOptional = (value: unknown) =>
     value === undefined || value === null ? undefined : decodeApplyReceipt(value);
+  const decodeOptionalReplacement = (value: unknown) =>
+    value === undefined || value === null ? undefined : decodeReplacementIntent(value);
   const workerRow = Effect.fn("Rollback.workerRow")(function* (fqn: string) {
     const resource = { stack: stack.name, stage: stack.stage, fqn };
     const row = yield* state.get(resource);
@@ -811,7 +839,12 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
         ? Effect.void
         : state.setOutput({
             ...pendingKey,
-            value: encodeApplyReceipt({ ...receipt, status: "rolling-back", workers }),
+            value: encodeApplyReceipt({
+              ...receipt,
+              status: "rolling-back",
+              ambiguousShift: true,
+              workers,
+            }),
           });
     },
     clearPending: () => state.setOutput({ ...pendingKey, value: null }),
@@ -825,7 +858,12 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
         ? Effect.void
         : state.setOutput({
             ...fileRecoveryKey,
-            value: encodeApplyReceipt({ ...receipt, status: "rolling-back", workers }),
+            value: encodeApplyReceipt({
+              ...receipt,
+              status: "rolling-back",
+              ambiguousShift: true,
+              workers,
+            }),
           });
     },
     clearFileRecovery: () => state.setOutput({ ...fileRecoveryKey, value: null }),
@@ -833,7 +871,16 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
       previous === undefined
         ? state.setOutput({ ...fileRecoveryKey, value: null })
         : state.setOutput({ ...fileRecoveryKey, value: encodeApplyReceipt(previous) }),
+    saveReplacementIntent: (intent: ReplacementIntent) =>
+      intent.workers.length === 0
+        ? Effect.void
+        : state.setOutput({
+            ...replacementKey,
+            value: encodeReplacementIntent(intent),
+          }),
+    clearReplacementIntent: () => state.setOutput({ ...replacementKey, value: null }),
     clearAll: Effect.fn("Rollback.clearAll")(function* () {
+      yield* state.deleteStack(replacementKey);
       yield* state.deleteStack(fileRecoveryKey);
       yield* state.deleteStack(pendingKey);
       yield* state.deleteStack(confirmedKey);
@@ -841,6 +888,7 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
     load: Effect.map(state.getOutput(confirmedKey), decodeOptional),
     loadPending: Effect.map(state.getOutput(pendingKey), decodeOptional),
     loadFileRecovery: Effect.map(state.getOutput(fileRecoveryKey), decodeOptional),
+    loadReplacementIntent: Effect.map(state.getOutput(replacementKey), decodeOptionalReplacement),
     outputs: state.getOutput({ stack: stack.name, stage: stack.stage }),
     readWorkerIdentity: (fqn: string) =>
       Effect.map(workerRow(fqn), (entry) => ({
@@ -981,6 +1029,8 @@ export interface ReplacedWorkerRef {
   readonly fqn: string;
   readonly previousScriptName: string | undefined;
   readonly previousAccountId: string | undefined;
+  readonly previousVersionId: string | undefined;
+  readonly previousDeploymentId: string | undefined;
 }
 
 /** Extracts Cloudflare Workers undergoing an approved physical replacement (`action === "replace"`). */
@@ -999,6 +1049,8 @@ export const extractReplacedWorkers = (
       fqn: node.resource.FQN,
       previousScriptName: readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName"),
       previousAccountId: readAttrString(attr, "accountId"),
+      previousVersionId: readAttrString(attr, "versionId"),
+      previousDeploymentId: readAttrString(attr, "deploymentId"),
     });
   }
   return workers.toSorted((left, right) => left.logicalId.localeCompare(right.logicalId));
@@ -1477,6 +1529,13 @@ export const planWorkerRollbacks = (input: {
     return {
       ok: false,
       reason: `Receipt for ${expectedTarget}/${expectedStage} was already rolled back. Pass --force only if you intentionally want to re-apply its rollback targets.`,
+    };
+  }
+
+  if (receipt.status === "rolling-back" && !force) {
+    return {
+      ok: false,
+      reason: `Previous rollback for ${expectedTarget}/${expectedStage} ended with an ambiguous request state (a delayed Cloudflare deployment POST may still be in flight). Confirm live Cloudflare deployment history has settled, then re-run \`deploy:rollback ${expectedTarget} --stage ${expectedStage} --force\` only if you intentionally want to submit a new rollback request.`,
     };
   }
 

@@ -1267,6 +1267,55 @@ it("planWorkerRollbacks rejects a newer deployment serving the same versionId un
     force: true,
   });
   assert.isTrue(legacyForced.ok);
+
+  // Ambiguous rollback marker blocks blind resubmission until operator explicitly passes --force.
+  const ambiguousMarker = {
+    ...receipt,
+    status: "rolling-back" as const,
+    ambiguousShift: true,
+  };
+  const blindResubmit = planWorkerRollbacks({
+    receipt: ambiguousMarker,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "prod",
+    liveDeploymentsByLogicalId: liveDeployments,
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-2"]]),
+    automatic: false,
+    force: false,
+  });
+  assert.isFalse(blindResubmit.ok);
+  if (!blindResubmit.ok) {
+    assert.include(blindResubmit.reason, "ambiguous request state");
+  }
+  // Legacy rolling-back marker (without ambiguousShift) also blocks blind resubmission.
+  const legacyRollingBack = {
+    ...receipt,
+    status: "rolling-back" as const,
+  };
+  assert.isFalse(
+    planWorkerRollbacks({
+      receipt: legacyRollingBack,
+      expectedTarget: "policy",
+      expectedStackName: "PlanaPolicy",
+      expectedStage: "prod",
+      liveDeploymentsByLogicalId: liveDeployments,
+      liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-2"]]),
+      automatic: false,
+      force: false,
+    }).ok,
+  );
+  const forcedResubmit = planWorkerRollbacks({
+    receipt: ambiguousMarker,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "prod",
+    liveDeploymentsByLogicalId: liveDeployments,
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-2"]]),
+    automatic: false,
+    force: true,
+  });
+  assert.isTrue(forcedResubmit.ok);
 });
 
 it.effect("rollbackStore.clearAll deletes both confirmed and pending preview receipt stages", () =>
@@ -1310,17 +1359,36 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
     assert.isDefined(yield* store.load);
     assert.isDefined(yield* store.loadPending);
 
-    // File-based recovery marker stays isolated from confirmed and unrelated pending receipts.
+    // File-based recovery marker stays isolated from confirmed and unrelated pending receipts,
+    // and marks `ambiguousShift: true` so blind resubmission is blocked without --force.
     const fileReceipt = { ...receipt, deploymentId: "file-run-0" };
     yield* store.saveFileRecovery(fileReceipt);
     assert.equal((yield* store.loadFileRecovery)?.deploymentId, "file-run-0");
     assert.equal((yield* store.loadFileRecovery)?.status, "rolling-back");
+    assert.isTrue((yield* store.loadFileRecovery)?.ambiguousShift);
     assert.equal((yield* store.load)?.deploymentId, "run-1");
     assert.equal((yield* store.loadPending)?.deploymentId, "run-1");
     yield* store.restoreFileRecovery(undefined);
     assert.isUndefined(yield* store.loadFileRecovery);
     assert.equal((yield* store.load)?.deploymentId, "run-1");
     assert.equal((yield* store.loadPending)?.deploymentId, "run-1");
+
+    // Replacement intent persists independently and is cleared on clearAll.
+    yield* store.saveReplacementIntent({
+      target: "policy",
+      stackName: "PlanaPolicy",
+      stage: "pr-66",
+      recordedAt: "2026-12-18T21:00:00.000Z",
+      workers: [
+        {
+          logicalId: "PlanaPolicyApi",
+          fqn: "PlanaPolicy/pr-66/PlanaPolicyApi",
+          previousScriptName: "plana-policy-api-pr-66",
+          previousAccountId: "cf-1",
+        },
+      ],
+    });
+    assert.equal((yield* store.loadReplacementIntent)?.workers[0]?.logicalId, "PlanaPolicyApi");
 
     // restorePending restores an explicit prior pending receipt or clears pending cleanly.
     const priorApplying = { ...receipt, status: "applying" as const, deploymentId: "run-0" };
@@ -1336,7 +1404,9 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
     assert.isUndefined(yield* store.load);
     assert.isUndefined(yield* store.loadPending);
     assert.isUndefined(yield* store.loadFileRecovery);
+    assert.isUndefined(yield* store.loadReplacementIntent);
     assert.deepEqual(deleted, [
+      { stack: "PlanaPolicyWorkerReplacementIntent", stage: "pr-66" },
       { stack: "PlanaPolicyWorkerRollbackFileRecovery", stage: "pr-66" },
       { stack: "PlanaPolicyWorkerRollbackPending", stage: "pr-66" },
       { stack: "PlanaPolicyWorkerRollback", stage: "pr-66" },
@@ -1362,6 +1432,7 @@ it.effect(
                 accountId: "cf-1",
                 workerName: "plana-policy-api-old",
                 versionId: "ver-old",
+                deploymentId: "dep-old",
               },
             },
           },
@@ -1394,6 +1465,8 @@ it.effect(
           fqn: "PlanaPolicy/prod/PlanaPolicyApi",
           previousScriptName: "plana-policy-api-old",
           previousAccountId: "cf-1",
+          previousVersionId: "ver-old",
+          previousDeploymentId: "dep-old",
         },
       ]);
 

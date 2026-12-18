@@ -256,6 +256,7 @@ function PooledPage({
   const [messageRequest, setMessageRequest] = useState<PageMessageRequest | null>(null);
   const pendingAnswerRef = useRef<((target: PageMessageTarget | null) => void) | null>(null);
   const readScope = useStableCallback(() => ({ active, rowId, toolCall }));
+  const linkRequest = useRef(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes any portaled message dialog when a pooled page moves to the background or unmounts
   useEffect(() => {
@@ -386,9 +387,20 @@ function PooledPage({
       }
     },
     openAppLink: async (url) => {
-      const assertActive = () => {
+      const request = ++linkRequest.current;
+      const location = router.state.location;
+      const isCurrent = () => {
         const scope = readScope();
-        if (!scope.active || scope.toolCall !== toolCall || scope.rowId !== rowId) {
+        return (
+          request === linkRequest.current &&
+          router.state.location === location &&
+          scope.active &&
+          scope.toolCall === toolCall &&
+          scope.rowId === rowId
+        );
+      };
+      const assertActive = () => {
+        if (!isCurrent()) {
           throw new McpAppHostRefusal({ message: "The app is in the background." });
         }
       };
@@ -411,9 +423,9 @@ function PooledPage({
       if (!target || "rowApps" in target) {
         throw new McpAppHostRefusal({ message: "That page is not available." });
       }
+      const source = toolCall?.arguments;
       if (target.pageTool === `${appId}.show_case` && target.args && "fileKey" in target.args) {
         const { desk, key, fileKey, fileName } = target.args;
-        const source = toolCall?.arguments;
         if (
           !projectFiles ||
           !active ||
@@ -443,7 +455,13 @@ function PooledPage({
         target.pageTool === `${appId}.show_case` &&
         target.args?.desk &&
         target.args.key &&
-        Object.keys(target.args).length === 2
+        Object.keys(target.args).length === 2 &&
+        !(
+          pageTool === target.pageTool &&
+          isContext(source) &&
+          source.desk === target.args.desk &&
+          source.key === target.args.key
+        )
       ) {
         const app = findPropertyApp([found.app]);
         const { desk, key } = target.args;
@@ -454,6 +472,7 @@ function PooledPage({
             router,
             handleNewThread,
             openScratchProject,
+            isCurrent,
           });
           if (started) return;
           assertActive();

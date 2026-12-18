@@ -71,7 +71,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     autoUpdateEnvironments,
   } = input;
   const gt = useGT();
-  const showConnect = usePrimaryUiSurfaces().visible("connect");
+  const surfaces = usePrimaryUiSurfaces();
+  const showConnect = surfaces.visible("connect");
   const messages = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
@@ -115,6 +116,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     activeEnvironmentUnavailable && activeEnvironment ? activeEnvironment.environmentId : null,
   );
   const canDisconnectActiveEnvironment =
+    surfaces.settingsSectionVisible("/settings/connections") &&
     disconnectDelayElapsed &&
     activeEnvironment !== null &&
     activeEnvironment.entry.target._tag !== "PrimaryConnectionTarget" &&
@@ -247,7 +249,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                 {environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
               </Button>
             ) : null}
-            {showConnect ? disconnectAction : null}
+            {disconnectAction}
           </>
         ),
       });

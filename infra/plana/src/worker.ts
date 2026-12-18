@@ -406,15 +406,14 @@ export const layer = PolicyApi.make(
         ? yield* Effect.gen(function* () {
             const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
             const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
-            const azureOpenAi = enabledAiGatewayProviders.includes("azure-openai")
-              ? yield* PlanaAiGateway.PlanaAzureOpenAiConfig
-              : undefined;
             return {
               accountId: yield* aiGateway.accountId,
               gatewayId: yield* aiGateway.gatewayId,
               token: yield* aiGatewayRunToken.value,
               anthropic: enabledAiGatewayProviders.includes("anthropic"),
-              azureOpenAi,
+              azureOpenAi: enabledAiGatewayProviders.includes("azure-openai")
+                ? PlanaAiGateway.PLANA_AZURE_OPENAI
+                : undefined,
             };
           })
         : undefined;

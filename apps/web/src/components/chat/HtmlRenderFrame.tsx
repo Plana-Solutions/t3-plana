@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
@@ -42,6 +42,7 @@ function rememberContentHeight(attachmentId: string, height: number) {
 export function HtmlRenderFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
+  readonly sourceThreadId: ThreadId;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -109,6 +110,7 @@ export function HtmlRenderFrame(props: {
               <LocalDocumentsButton
                 source={{
                   kind: "html",
+                  sourceThreadId: props.sourceThreadId,
                   thread: props.threadRef ?? null,
                   title,
                   attachmentId,

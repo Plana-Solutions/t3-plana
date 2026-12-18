@@ -288,6 +288,7 @@ function AssistantMessageMeta({
         <LocalDocumentsButton
           source={{
             kind: "answer",
+            sourceThreadId: projectedItem?.sourceThreadId,
             environmentId: ctx.activeThreadEnvironmentId,
             messageId: message.id,
             text: message.text,
@@ -442,6 +443,7 @@ export function HtmlRenderTimelineRow({
         key={row.htmlRender.attachmentId}
         environmentId={ctx.activeThreadEnvironmentId}
         htmlRender={row.htmlRender}
+        sourceThreadId={row.sourceThreadId}
         threadRef={ctx.threadRef ?? undefined}
         onFullscreenChange={onFullscreenChange}
       />

@@ -21,13 +21,16 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("~/state/entities", async (original) => ({
   ...(await original<typeof import("~/state/entities")>()),
-  readThreadShell: () => ({
+  readThreadTurnItems: () => [
+    { sourceThreadId: "original", item: { type: "assistant_message", messageId: "msg" } },
+  ],
+  readThreadShell: ({ threadId }: { threadId: string }) => ({
     issues: [
       {
         tracker: "executor",
         host: "executor",
         scope: mocks.native ? "second/general" : "app/general",
-        key: "7",
+        key: threadId === "original" ? "7" : "8",
       },
     ],
   }),

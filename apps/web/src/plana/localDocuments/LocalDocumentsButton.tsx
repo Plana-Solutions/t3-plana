@@ -24,6 +24,7 @@ import { findPropertyApp, isExecutorAppLink, linkedCase } from "../projectSideba
 import {
   projectLink,
   attachments,
+  originatingThread,
   documents,
   emptyDraft,
   titleFor,
@@ -101,16 +102,13 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   const id = app ? JSON.stringify([scope, sourceId, app.id]) : JSON.stringify([scope, sourceId]);
   if (!scope || !target) return null;
   const persist = async () => {
-    const thread =
-      source.thread?.environmentId === environmentId ? readThreadShell(source.thread) : null;
+    const origin = originatingThread(source);
+    const thread = origin && readThreadShell(origin);
     const links = thread?.issues?.filter((issue) => isExecutorAppLink(issue, null));
     const link = linkedCase(links, target.appId);
     const desk = link && parseExecutorDeskScope(link.scope);
     const project =
-      desk &&
-      link &&
-      (desk.app === target.appId ||
-        findPropertyApp(target.shown.filter((entry) => entry.id === desk.app)))
+      desk && link && (desk.app === target.appId || findPropertyApp(target.shown, desk.app))
         ? { ...desk, key: link.key }
         : null;
     const refs = attachments(source);

@@ -20,8 +20,12 @@ export interface PropertyApp {
   readonly showPropertyTool: string;
 }
 
-export function findPropertyApp(apps: ReadonlyArray<McpAppPagesApp>): PropertyApp | null {
+export function findPropertyApp(
+  apps: ReadonlyArray<McpAppPagesApp>,
+  id?: string,
+): PropertyApp | null {
   for (const app of apps) {
+    if (id !== undefined && app.id !== id) continue;
     const tools = new Set(app.pages.map((page) => page.pageTool));
     const tool = (name: string) => `${app.id}.${name}`;
     if (!tools.has(tool("show_case")) || !tools.has(tool("show_property"))) continue;

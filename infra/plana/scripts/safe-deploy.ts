@@ -39,6 +39,7 @@ import {
   evaluateWatchCycles,
   extractPlannedWorkers,
   inspectWorkerDeployment,
+  isDefinitiveCloudflareRejection,
   isEphemeralPreviewStage,
   parseDriverArgs,
   planWorkerRollbacks,
@@ -335,10 +336,7 @@ const waitForVerifiedWorkerProvenance = Effect.fn("SafeDeploy.waitForWorkerProve
   return { ok: false as const, retryable: false, reason: lastReason };
 });
 
-const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(function* <
-  E = never,
-  R = never,
->(input: {
+const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(function* (input: {
   readonly context: Context.Context<State>;
   readonly stack: { readonly name: string; readonly stage: string };
   readonly fqnByLogicalId: ReadonlyMap<string, string>;
@@ -346,7 +344,7 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
   readonly reason: string;
   readonly force: boolean;
   readonly lease?: ActiveMutationLease | undefined;
-  readonly onBeforeFirstShift?: (() => Effect.Effect<void, E, R>) | undefined;
+  readonly markRollingBack?: ApplyReceipt | undefined;
 }) {
   const receipts = yield* receiptsFor(input.context, input.stack);
   for (const worker of input.workers) {
@@ -356,8 +354,39 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       });
     }
   }
+
+  const checkLiveUnchanged = Effect.fnUntraced(function* (worker: PlannedWorkerRollback) {
+    const live = yield* fetchWorkerDeployment(
+      input.context,
+      worker.accountId,
+      worker.scriptName,
+      1,
+    );
+    const liveDeploymentId = live.ok ? live.deployments[0]?.id : undefined;
+    const matches =
+      live.ok &&
+      allocationsEqual(live.deployment.allocation, worker.expectedLiveAllocation) &&
+      (worker.expectedLiveDeploymentId === undefined ||
+        liveDeploymentId === worker.expectedLiveDeploymentId);
+    if (matches) return { ok: true as const };
+    const observed = live.ok
+      ? `${liveDeploymentId ?? "unknown"} (${live.deployment.allocation.map((entry) => `${entry.versionId}@${entry.percentage}%`).join(", ") || "none"})`
+      : live.error;
+    return { ok: false as const, observed };
+  });
+
+  const previousPending = input.markRollingBack ? yield* receipts.loadPending : undefined;
+  const restorePendingIfLeaseHeld = Effect.fnUntraced(function* () {
+    if (input.lease) {
+      const held = yield* input.lease.checkHeld();
+      if (!held.held) return;
+    }
+    yield* receipts.restorePending(previousPending).pipe(Effect.ignore);
+  });
+
   let markedRollingBack = false;
-  for (const worker of input.workers) {
+  for (let index = 0; index < input.workers.length; index++) {
+    const worker = input.workers[index]!;
     if (input.lease) {
       const leaseCheck = yield* input.lease.checkHeld();
       if (!leaseCheck.held) {
@@ -371,8 +400,8 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
     // an interrupted rollback forces the next deploy to reconcile desired code cleanly.
     yield* receipts.invalidate(fqn, worker.snapshot);
 
-    // Re-check lease ownership AND live deployment provenance AFTER invalidation and immediately
-    // before shifting traffic so an out-of-band deploy/canary or lease takeover is never overwritten.
+    // Re-check lease ownership AND live deployment provenance AFTER invalidation and before
+    // persisting the rolling-back marker so an out-of-band deploy/canary is never overwritten.
     if (input.lease) {
       const leaseCheck = yield* input.lease.checkHeld();
       if (!leaseCheck.held) {
@@ -381,32 +410,35 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
         });
       }
     }
-    const preShiftLive = yield* fetchWorkerDeployment(
-      input.context,
-      worker.accountId,
-      worker.scriptName,
-      1,
-    );
-    const liveDeploymentId = preShiftLive.ok ? preShiftLive.deployments[0]?.id : undefined;
-    if (
-      !preShiftLive.ok ||
-      !allocationsEqual(preShiftLive.deployment.allocation, worker.expectedLiveAllocation) ||
-      (worker.expectedLiveDeploymentId !== undefined &&
-        liveDeploymentId !== worker.expectedLiveDeploymentId)
-    ) {
-      const observed = preShiftLive.ok
-        ? `${liveDeploymentId ?? "unknown"} (${preShiftLive.deployment.allocation.map((entry) => `${entry.versionId}@${entry.percentage}%`).join(", ") || "none"})`
-        : preShiftLive.error;
+    const preMarkerCheck = yield* checkLiveUnchanged(worker);
+    if (!preMarkerCheck.ok) {
       return yield* new SafeDeployError({
-        message: `Refusing to shift '${worker.scriptName}': live Cloudflare deployment changed between rollback planning and execution (observed ${observed}). Re-inspect live traffic and retry.`,
+        message: `Refusing to shift '${worker.scriptName}': live Cloudflare deployment changed between rollback planning and execution (observed ${preMarkerCheck.observed}). Re-inspect live traffic and retry.`,
       });
     }
 
-    // Persist the rolling-back marker only AFTER pre-shift verification succeeds and immediately
-    // BEFORE the first traffic-shift request so a refused pre-shift check never deadlocks recovery.
-    if (!markedRollingBack && input.onBeforeFirstShift) {
-      yield* input.onBeforeFirstShift();
+    // Persist the rolling-back marker before the first traffic shift, then immediately re-verify
+    // lease ownership and live deployment after the remote state write so a concurrent deployment
+    // arriving during saveRollingBack cannot be overwritten (and restores prior pending cleanly).
+    if (!markedRollingBack && input.markRollingBack) {
+      yield* receipts.saveRollingBack(input.markRollingBack);
       markedRollingBack = true;
+
+      if (input.lease) {
+        const postMarkerLease = yield* input.lease.checkHeld();
+        if (!postMarkerLease.held) {
+          return yield* new SafeDeployError({
+            message: `${postMarkerLease.detail} Aborting rollback after persisting rolling-back marker.`,
+          });
+        }
+      }
+      const postMarkerCheck = yield* checkLiveUnchanged(worker);
+      if (!postMarkerCheck.ok) {
+        yield* restorePendingIfLeaseHeld();
+        return yield* new SafeDeployError({
+          message: `Refusing to shift '${worker.scriptName}': live Cloudflare deployment changed while persisting rollback marker (observed ${postMarkerCheck.observed}). Restored prior pending state; re-inspect live traffic and retry.`,
+        });
+      }
     }
 
     const targetSummary = worker.targetVersions
@@ -420,7 +452,22 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       ...(input.force ? { force: true } : {}),
       versions: [...worker.targetVersions],
       annotations: { workersMessage: input.reason },
-    }).pipe(Effect.provideContext(input.context as never));
+    }).pipe(
+      Effect.provideContext(input.context as never),
+      Effect.onError((cause) => {
+        if (index !== 0 || !markedRollingBack) return Effect.void;
+        const failure = cause.reasons.find((reason) => reason._tag === "Fail")?.error;
+        if (!isDefinitiveCloudflareRejection(failure)) return Effect.void;
+        // On a definitive first-request rejection (e.g. DurableObjectExportNotInCode), restore the
+        // prior pending state only after verifying the lease is held and live traffic is unchanged.
+        return Effect.gen(function* () {
+          const unchanged = yield* checkLiveUnchanged(worker);
+          if (unchanged.ok) {
+            yield* restorePendingIfLeaseHeld();
+          }
+        }).pipe(Effect.ignore);
+      }),
+    );
 
     // Confirm Cloudflare accepted and activated the exact target rollback allocation.
     const verified = yield* fetchWorkerDeployment(
@@ -1411,8 +1458,7 @@ const deploySingleStack = (input: {
               // Never force automatic rollbacks: Cloudflare must block if secrets changed.
               force: false,
               lease,
-              // Persist rolling-back marker only after pre-shift checks pass, right before the first shift.
-              onBeforeFirstShift: () => store.saveRollingBack(appliedReceipt),
+              markRollingBack: appliedReceipt,
             });
             const restored = yield* verifyRollback(checks);
             if (!restored) return false;
@@ -1764,10 +1810,7 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             reason: `Rollback ${input.target.name}/${input.stage} from ${receipt.commitSha.slice(0, 10)}`,
             force: input.force,
             lease,
-            // Persist rolling-back marker only after pre-shift checks pass, right before the first shift.
-            onBeforeFirstShift: shouldPersistRollingBack
-              ? () => receipts.saveRollingBack(receipt)
-              : undefined,
+            markRollingBack: shouldPersistRollingBack ? receipt : undefined,
           });
 
           if (!(yield* verifyRollback(checks))) return;

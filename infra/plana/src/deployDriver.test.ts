@@ -1,6 +1,9 @@
+import { NodeServices } from "@effect/platform-node";
 import { assert, it } from "@effect/vitest";
 import type { StateService } from "alchemy/State";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import {
   activeWorkerVersionId,
@@ -17,6 +20,7 @@ import {
   extractPlannedWorkers,
   inspectWorkerDeployment,
   isBuildStampMatch,
+  isDefinitiveCloudflareRejection,
   isEphemeralPreviewStage,
   parseDriverArgs,
   planWorkerRollbacks,
@@ -25,6 +29,7 @@ import {
   previewEnvironment,
   resolveStackTarget,
   rollbackStore,
+  SANDBOX_BUILD_INPUT_PATHS,
   selectRollbackReceipt,
   verifySmokeBody,
   verifyWorkerApplyProvenance,
@@ -1295,6 +1300,15 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
     assert.isDefined(yield* store.load);
     assert.isDefined(yield* store.loadPending);
 
+    // restorePending restores an explicit prior pending receipt or clears pending cleanly.
+    const priorApplying = { ...receipt, status: "applying" as const, deploymentId: "run-0" };
+    yield* store.restorePending(priorApplying);
+    assert.equal((yield* store.loadPending)?.deploymentId, "run-0");
+    assert.equal((yield* store.loadPending)?.status, "applying");
+    yield* store.restorePending(undefined);
+    assert.isUndefined(yield* store.loadPending);
+
+    yield* store.saveRollingBack(receipt);
     yield* store.clearAll();
     assert.isUndefined(yield* store.load);
     assert.isUndefined(yield* store.loadPending);
@@ -1303,4 +1317,72 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
       { stack: "PlanaPolicyWorkerRollback", stage: "pr-66" },
     ]);
   }),
+);
+
+it("isDefinitiveCloudflareRejection separates 4xx/domain rejections from ambiguous network/5xx failures", () => {
+  assert.isTrue(isDefinitiveCloudflareRejection({ _tag: "DurableObjectExportNotInCode" }));
+  assert.isTrue(isDefinitiveCloudflareRejection({ _tag: "BadRequest" }));
+  assert.isTrue(isDefinitiveCloudflareRejection({ _tag: "WorkerNotFound" }));
+  assert.isTrue(isDefinitiveCloudflareRejection({ _tag: "CloudflareHttpError", status: 422 }));
+  assert.isFalse(isDefinitiveCloudflareRejection({ _tag: "CloudflareHttpError", status: 408 }));
+  assert.isFalse(isDefinitiveCloudflareRejection({ _tag: "CloudflareHttpError", status: 429 }));
+  assert.isFalse(isDefinitiveCloudflareRejection({ _tag: "CloudflareHttpError", status: 502 }));
+  assert.isFalse(isDefinitiveCloudflareRejection({ _tag: "GatewayTimeout" }));
+  assert.isFalse(isDefinitiveCloudflareRejection({ _tag: "CloudflareParseError" }));
+  assert.isFalse(isDefinitiveCloudflareRejection(new Error("socket hang up")));
+});
+
+it.effect(
+  "alchemy-plan.yml covers every sandbox packer build input in PR/push filters and detect rules",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workflowPath = path.resolve(
+        import.meta.dirname,
+        "../../../.depot/workflows/alchemy-plan.yml",
+      );
+      const workflow = yield* fs.readFileString(workflowPath);
+      const allStacksMatch = workflow.match(/if grep -Eq '([^']+)' <<<"\$changed"/);
+      assert.isNotNull(allStacksMatch, "expected global detect regex in alchemy-plan.yml");
+      const globalRegex = new RegExp(allStacksMatch![1]!);
+      const branchMatches = [
+        ...workflow.matchAll(/if grep -Eq '([^']+)' <<<"\$changed"; then([\s\S]*?)\n\s+fi/g),
+      ];
+      const sandboxRegexes = [
+        globalRegex,
+        ...branchMatches
+          .filter((match) => match[2]!.includes("sandbox_wake=true"))
+          .map((match) => new RegExp(match[1]!)),
+      ];
+
+      // Extract quoted path patterns from pull_request.paths and push.paths blocks.
+      const prBlock = workflow.split("pull_request:")[1]?.split("push:")[0] ?? "";
+      const pushBlock = workflow.split("push:")[1]?.split("workflow_dispatch:")[0] ?? "";
+      const extractGlobs = (block: string) =>
+        [...block.matchAll(/^\s*-\s+"([^"]+)"/gm)].map((m) => m[1]!);
+      const prGlobs = extractGlobs(prBlock);
+      const pushGlobs = extractGlobs(pushBlock);
+      assert.deepEqual(prGlobs, pushGlobs, "pull_request and push path filters must stay in sync");
+
+      const matchesGlob = (sample: string, glob: string) => {
+        if (glob.endsWith("/**")) {
+          const prefix = glob.slice(0, -2);
+          return sample.startsWith(prefix);
+        }
+        return sample === glob;
+      };
+
+      for (const input of SANDBOX_BUILD_INPUT_PATHS) {
+        const sampleFile = input.includes(".") ? input : `${input}/nested/sample.ts`;
+        assert.isTrue(
+          prGlobs.some((glob) => matchesGlob(sampleFile, glob)),
+          `alchemy-plan.yml path filter missed sandbox build input '${input}' (sample '${sampleFile}')`,
+        );
+        assert.isTrue(
+          sandboxRegexes.some((regex) => regex.test(sampleFile)),
+          `alchemy-plan.yml detect job missed sandbox build input '${input}' (sample '${sampleFile}')`,
+        );
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

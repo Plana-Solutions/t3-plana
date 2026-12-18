@@ -12,7 +12,12 @@ import * as NodePath from "node:path";
 import * as DateTime from "effect/DateTime";
 
 import { isRuntimeExternalCliDependency } from "../../../scripts/lib/cli-external-packages.ts";
-import { decodeBuildStamp, encodeBuildStamp, isBuildStampMatch } from "../src/deployDriver.ts";
+import {
+  decodeBuildStamp,
+  encodeBuildStamp,
+  isBuildStampMatch,
+  SANDBOX_BUILD_INPUT_PATHS,
+} from "../src/deployDriver.ts";
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
 const serverDir = NodePath.join(repoRoot, "apps/server");
@@ -21,20 +26,7 @@ const sandboxFilesDir = NodePath.join(import.meta.dirname, "../sandbox-image/san
 const stampPath = NodePath.join(import.meta.dirname, "../.alchemy/stamps/sandbox-t3.json");
 const forceRebuild = process.argv.includes("--force");
 
-const BUILD_INPUT_PATHS = [
-  "apps/server",
-  "packages",
-  "patches",
-  "scripts/lib",
-  "vite.config.ts",
-  "infra/plana/vite.config.ts",
-  "infra/plana/scripts/pack-sandbox-t3.ts",
-  "infra/plana/src/sandboxFiles.ts",
-  "infra/plana/src/sandboxFiles.main.ts",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-] as const;
+const BUILD_INPUT_PATHS = SANDBOX_BUILD_INPUT_PATHS;
 
 const sha256File = (filePath: string): string | null => {
   if (!NodeFS.existsSync(filePath)) return null;

@@ -11,12 +11,13 @@ on:
       - "infra/executor/**"
       - "infra/plana/**"
       - "infra/relay/**"
-      - "packages/client-runtime/**"
-      - "packages/contracts/**"
-      - "packages/shared/**"
-      - "packages/sandbox-core/**"
-      - "scripts/lib/cli-external-packages.ts"
+      - "packages/**"
+      - "patches/**"
+      - "scripts/lib/**"
+      - "vite.config.ts"
+      - "package.json"
       - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - ".depot/workflows/alchemy-plan.yml"
   push:
     branches:
@@ -26,12 +27,13 @@ on:
       - "infra/executor/**"
       - "infra/plana/**"
       - "infra/relay/**"
-      - "packages/client-runtime/**"
-      - "packages/contracts/**"
-      - "packages/shared/**"
-      - "packages/sandbox-core/**"
-      - "scripts/lib/cli-external-packages.ts"
+      - "packages/**"
+      - "patches/**"
+      - "scripts/lib/**"
+      - "vite.config.ts"
+      - "package.json"
       - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - ".depot/workflows/alchemy-plan.yml"
   workflow_dispatch:
 
@@ -132,7 +134,7 @@ jobs:
             sandbox_wake=true
           else
             changed=$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")
-            if grep -Eq '^(pnpm-lock\.yaml|\.depot/workflows/alchemy-plan\.yml)' <<<"$changed"; then
+            if grep -Eq '^(package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|patches/|\.depot/workflows/alchemy-plan\.yml$)' <<<"$changed"; then
               executor=true
               plana_policy=true
               relay=true
@@ -145,7 +147,7 @@ jobs:
                 plana_policy=true
                 sandbox_wake=true
               fi
-              if grep -Eq '^(apps/server/|packages/sandbox-core/|scripts/lib/cli-external-packages\.ts$)' <<<"$changed"; then
+              if grep -Eq '^(apps/server/|packages/|scripts/lib/|vite\.config\.ts$)' <<<"$changed"; then
                 sandbox_wake=true
               fi
               if grep -Eq '^(infra/relay/|packages/(client-runtime|contracts|shared)/)' <<<"$changed"; then

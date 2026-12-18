@@ -123,6 +123,26 @@ export const PREVIEW_DESTROY_ORDER: ReadonlyArray<StackTargetName> = [
 ];
 
 /**
+ * Repo-relative paths that feed `infra/plana/scripts/pack-sandbox-t3.ts` (and therefore
+ * `PlanaSandboxImage`). Shared with `deployDriver.test.ts` to keep `.depot/workflows/alchemy-plan.yml`
+ * aligned with the packer's actual build inputs.
+ */
+export const SANDBOX_BUILD_INPUT_PATHS = [
+  "apps/server",
+  "packages",
+  "patches",
+  "scripts/lib",
+  "vite.config.ts",
+  "infra/plana/vite.config.ts",
+  "infra/plana/scripts/pack-sandbox-t3.ts",
+  "infra/plana/src/sandboxFiles.ts",
+  "infra/plana/src/sandboxFiles.main.ts",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+] as const;
+
+/**
  * Derives matched preview origins, stack references, isolated Relay client config path, and masks
  * inherited dev `/relay` credentials so preview stages never receive dev secrets or mutate `.env`.
  */
@@ -782,6 +802,10 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
           });
     },
     clearPending: () => state.setOutput({ ...pendingKey, value: null }),
+    restorePending: (previous: ApplyReceipt | undefined) =>
+      previous === undefined
+        ? state.setOutput({ ...pendingKey, value: null })
+        : state.setOutput({ ...pendingKey, value: encodeApplyReceipt(previous) }),
     clearAll: Effect.fn("Rollback.clearAll")(function* () {
       yield* state.deleteStack(pendingKey);
       yield* state.deleteStack(confirmedKey);
@@ -1208,6 +1232,41 @@ export const selectRollbackReceipt = (input: {
     return { source: "pending", receipt: pending };
   }
   return undefined;
+};
+
+const DEFINITIVE_CLOUDFLARE_REJECTION_TAGS = new Set([
+  "BadRequest",
+  "Conflict",
+  "DurableObjectExportNotInCode",
+  "Forbidden",
+  "InvalidRoute",
+  "NotFound",
+  "Unauthorized",
+  "UnprocessableEntity",
+  "WorkerNotFound",
+]);
+
+/**
+ * Distinguishes definitive Cloudflare 4xx/domain rejections (where Cloudflare positively refused
+ * to create the deployment) from ambiguous network, timeout, throttling, or 5xx errors (where a
+ * deployment may have committed server-side).
+ */
+export const isDefinitiveCloudflareRejection = (error: unknown): boolean => {
+  if (error === null || typeof error !== "object") return false;
+  const record = error as { readonly _tag?: unknown; readonly status?: unknown };
+  if (typeof record._tag === "string" && DEFINITIVE_CLOUDFLARE_REJECTION_TAGS.has(record._tag)) {
+    return true;
+  }
+  if (
+    typeof record.status === "number" &&
+    record.status >= 400 &&
+    record.status < 500 &&
+    record.status !== 408 &&
+    record.status !== 429
+  ) {
+    return true;
+  }
+  return false;
 };
 
 export interface PlannedWorkerRollback {

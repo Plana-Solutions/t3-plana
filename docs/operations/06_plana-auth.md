@@ -151,7 +151,7 @@ Each Axiom New Values monitor tracks the company and month together, sending one
 - **Anthropic (`claudeAgent`)**: enabled by default and fed from `ANTHROPIC_API_KEY` in the stage's Infisical `/` folder.
 - **Azure OpenAI (`codex`, `gpt-6.3-astra`)**: enabled automatically when `AZURE_OPENAI_RESOURCE_NAME` is set in the stage's Infisical `/` folder (`AZURE_OPENAI_API_KEY` is required whenever enabled; optional `AZURE_OPENAI_DEPLOYMENT_NAME`, defaults to `gpt-6.3-astra`). Alchemy stores `AZURE_OPENAI_API_KEY` in Cloudflare Secrets Store as a BYOK provider key (`azure-openai`) and routes Codex to Cloudflare AI Gateway's Azure OpenAI v1 Responses endpoint (`.../azure-openai/{resource}/openai/v1`).
 - **Overrides**: set `PLANA_AI_GATEWAY_PROVIDERS` (e.g. `anthropic,azure-openai`, `anthropic`, or `none`) to override auto-detection.
-- **Org rollout**: new organizations start on `claudeAgent` (`STARTING_ORG_POLICY`). Allowing `codex` in an organization's company policy automatically locks Codex onto `gpt-6.3-astra` through Cloudflare AI Gateway with per-organization `cf-aig-metadata` attribution and redacted `PLANA_AI_GATEWAY_AUTHORIZATION`.
+- **Org rollout**: new organizations start on `claudeAgent` (`STARTING_ORG_POLICY`). Upgrade the policy Worker before enabling Azure. Until both the host and relay support `x-t3-locked-model: 1`, the host keeps its previous Codex routing so it can reload policy and update. Once both support it, allowing `codex` with Azure enabled locks Codex onto the configured deployment through Cloudflare AI Gateway with per-organization `cf-aig-metadata` attribution and redacted `PLANA_AI_GATEWAY_AUTHORIZATION`.
 
 ## AWS Bedrock on Cloudflare AI Gateway
 

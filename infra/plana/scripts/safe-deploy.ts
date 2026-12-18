@@ -653,46 +653,103 @@ const setSandboxImageContextEnv = (value: string | undefined) => {
   }
 };
 
-// Copy the sandbox build context into a content-addressed snapshot and verify the checkout
-// build stamp against the copied artifacts so concurrent packs cannot mutate prod inputs.
-const snapshotVerifiedSandboxContext = (): string => {
-  const sourceDir = NodePath.join(REPO_ROOT, "infra/plana/sandbox-image");
-  const contextsRoot = NodePath.join(REPO_ROOT, "infra/plana/.alchemy/contexts");
-  NodeFS.mkdirSync(contextsRoot, { recursive: true });
-  const stagingDir = NodePath.join(
-    contextsRoot,
-    `.tmp-${process.pid}-${NodeCrypto.randomBytes(6).toString("hex")}`,
-  );
-  let promoted = false;
+const isLocalPidAlive = (pid: number): boolean => {
   try {
-    NodeFS.cpSync(sourceDir, stagingDir, { recursive: true });
-    verifySandboxBuildStamp(stagingDir);
-    const contextHash = hashDirectory(stagingDir);
-    const targetDir = NodePath.join(contextsRoot, contextHash);
-    if (NodeFS.existsSync(targetDir)) {
-      if (hashDirectory(targetDir) !== contextHash) {
-        throw new Error(
-          `Existing sandbox context snapshot '${targetDir}' failed integrity verification.`,
-        );
-      }
-      return targetDir;
-    }
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+};
+
+const withSandboxPackLock = <T>(fn: () => T): T => {
+  const lockPath = NodePath.join(REPO_ROOT, "infra/plana/.alchemy/stamps/sandbox-t3.lock");
+  NodeFS.mkdirSync(NodePath.dirname(lockPath), { recursive: true });
+  const nowMs = () => DateTime.nowUnsafe().epochMilliseconds;
+  const token = `${process.pid}:${nowMs()}:${NodeCrypto.randomBytes(6).toString("hex")}`;
+  const deadline = nowMs() + 5 * 60_000;
+  let acquired = false;
+  while (!acquired) {
     try {
-      NodeFS.renameSync(stagingDir, targetDir);
-      promoted = true;
-    } catch (error) {
-      if (NodeFS.existsSync(targetDir) && hashDirectory(targetDir) === contextHash) {
-        return targetDir;
+      const fd = NodeFS.openSync(lockPath, "wx");
+      try {
+        NodeFS.writeFileSync(fd, `${JSON.stringify({ pid: process.pid, token })}\n`);
+      } finally {
+        NodeFS.closeSync(fd);
       }
-      throw error;
+      acquired = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+      try {
+        const raw = JSON.parse(NodeFS.readFileSync(lockPath, "utf8")) as { pid?: unknown };
+        if (typeof raw.pid === "number" && !isLocalPidAlive(raw.pid)) {
+          NodeFS.rmSync(lockPath, { force: true });
+          continue;
+        }
+      } catch {
+        // Lockfile mid-write or disappeared; retry shortly.
+      }
+      if (nowMs() >= deadline) {
+        throw new Error(`Timed out waiting for sandbox pack lock (${lockPath}).`, { cause: error });
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
     }
-    return targetDir;
+  }
+  try {
+    return fn();
   } finally {
-    if (!promoted) {
-      NodeFS.rmSync(stagingDir, { recursive: true, force: true });
+    try {
+      const current = JSON.parse(NodeFS.readFileSync(lockPath, "utf8")) as { token?: unknown };
+      if (current.token === token) {
+        NodeFS.rmSync(lockPath, { force: true });
+      }
+    } catch {
+      // Already removed.
     }
   }
 };
+
+// Copy the sandbox build context into a content-addressed snapshot and verify the checkout
+// build stamp against the copied artifacts so concurrent packs cannot mutate prod inputs.
+const snapshotVerifiedSandboxContext = (): string =>
+  withSandboxPackLock(() => {
+    const sourceDir = NodePath.join(REPO_ROOT, "infra/plana/sandbox-image");
+    const contextsRoot = NodePath.join(REPO_ROOT, "infra/plana/.alchemy/contexts");
+    NodeFS.mkdirSync(contextsRoot, { recursive: true });
+    const stagingDir = NodePath.join(
+      contextsRoot,
+      `.tmp-${process.pid}-${NodeCrypto.randomBytes(6).toString("hex")}`,
+    );
+    let promoted = false;
+    try {
+      NodeFS.cpSync(sourceDir, stagingDir, { recursive: true });
+      verifySandboxBuildStamp(stagingDir);
+      const contextHash = hashDirectory(stagingDir);
+      const targetDir = NodePath.join(contextsRoot, contextHash);
+      if (NodeFS.existsSync(targetDir)) {
+        if (hashDirectory(targetDir) !== contextHash) {
+          throw new Error(
+            `Existing sandbox context snapshot '${targetDir}' failed integrity verification.`,
+          );
+        }
+        return targetDir;
+      }
+      try {
+        NodeFS.renameSync(stagingDir, targetDir);
+        promoted = true;
+      } catch (error) {
+        if (NodeFS.existsSync(targetDir) && hashDirectory(targetDir) === contextHash) {
+          return targetDir;
+        }
+        throw error;
+      }
+      return targetDir;
+    } finally {
+      if (!promoted) {
+        NodeFS.rmSync(stagingDir, { recursive: true, force: true });
+      }
+    }
+  });
 
 const probe = Effect.fn("SafeDeploy.probe")(function* (check: SmokeCheckSpec) {
   const client = yield* HttpClient.HttpClient;

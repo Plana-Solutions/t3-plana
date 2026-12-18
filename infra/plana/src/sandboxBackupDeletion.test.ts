@@ -110,7 +110,7 @@ describe("sandbox backup deletion", () => {
             const fiber = yield* Effect.result(rpc.deleteSandbox({ userId })).pipe(
               Effect.forkChild,
             );
-            yield* TestClock.adjust(Duration.seconds(10));
+            yield* TestClock.adjust(Duration.seconds(25));
             return yield* Fiber.join(fiber);
           });
         for (const operation of ["sandbox", "list", "delete"] as const) {

@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Alchemy from "alchemy";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -34,6 +35,8 @@ const LINK_TIMEOUT = Duration.seconds(45);
 const SERVER_ANSWER_TIMEOUT = Duration.seconds(20);
 const MAX_DELETE_SEARCH_PAGES = 20;
 const DELETE_STABLE_ABSENCE_POLLS = 4;
+const DELETE_STABLE_ABSENCE_MIN_MS = 10_000;
+const DELETE_MAX_POLLS = 40;
 const TRANSITIONAL_SETTLE_MAX_POLLS = 20;
 const TRANSITIONAL_SETTLE_DELAY = Duration.millis(500);
 
@@ -218,6 +221,26 @@ export const makeDaytonaWakeHandlers = ({
     }
   });
 
+  const searchNamedSandboxes = Effect.fnUntraced(function* (sandboxName: string) {
+    const byId = new Map<string, string | undefined>();
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = yield* client.search({
+        labels: { name: sandboxName },
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const s of page.sandboxes) {
+        if (s.name === undefined || s.name === sandboxName) {
+          byId.set(s.id, s.status);
+        }
+      }
+      cursor = page.next_cursor ?? undefined;
+      pages += 1;
+    } while (cursor && pages < MAX_DELETE_SEARCH_PAGES);
+    return { byId, truncated: cursor !== undefined };
+  });
+
   return EnvironmentWakeRpcs.toLayer({
     retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
       target: EnvironmentWakeTarget,
@@ -292,28 +315,39 @@ export const makeDaytonaWakeHandlers = ({
       userId,
     }: SandboxAccountRequest) {
       const environmentId = sandboxEnvironmentIdForUser(userId);
+      const sandboxName = sandboxNameFor(environmentId);
       yield* runFor(
         environmentId,
         "stop_failed",
         Effect.gen(function* () {
-          let stopping = false;
-          let observed = false;
+          const observedLiveIds = new Set<string>();
+          const stopRequestedIds = new Set<string>();
+          const settledIds = new Set<string>();
           for (let poll = 0; poll < TRANSITIONAL_SETTLE_MAX_POLLS; poll++) {
-            const found = yield* client.find(sandboxNameFor(environmentId));
-            // Search can miss a newly created sandbox for several seconds; only treat absence as
-            // settled when no live sandbox was ever observed across the full settle window.
-            if (!found) {
-              if (!observed && !stopping && poll === TRANSITIONAL_SETTLE_MAX_POLLS - 1) return;
-              if (poll < TRANSITIONAL_SETTLE_MAX_POLLS - 1) {
-                yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
-              }
-              continue;
+            const { byId, truncated } = yield* searchNamedSandboxes(sandboxName);
+            if (truncated) {
+              return yield* new SandboxEnsureRpcError({ environmentId, reason: "stop_failed" });
             }
-            if (isGoneStatus(found.status) || found.status === "stopped") return;
-            observed = true;
-            if (!stopping && (found.status === "running" || found.status === "paused")) {
-              yield* found.sandbox.stopSandbox();
-              stopping = true;
+            let hasActive = false;
+            for (const [id, status] of byId) {
+              if (isGoneStatus(status) || status === "stopped") {
+                settledIds.add(id);
+                continue;
+              }
+              hasActive = true;
+              observedLiveIds.add(id);
+              settledIds.delete(id);
+              if (!stopRequestedIds.has(id) && (status === "running" || status === "paused")) {
+                const handle = yield* client.get(id);
+                if (handle !== undefined) {
+                  yield* handle.stopSandbox();
+                  stopRequestedIds.add(id);
+                }
+              }
+            }
+            const allObservedSettled = [...observedLiveIds].every((id) => settledIds.has(id));
+            if (!hasActive && allObservedSettled) {
+              if (observedLiveIds.size > 0 || poll === TRANSITIONAL_SETTLE_MAX_POLLS - 1) return;
             }
             if (poll < TRANSITIONAL_SETTLE_MAX_POLLS - 1) {
               yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
@@ -330,53 +364,51 @@ export const makeDaytonaWakeHandlers = ({
       const environmentId = sandboxEnvironmentIdForUser(request.userId);
       const sandboxName = sandboxNameFor(environmentId);
       const findLiveMatches = Effect.fnUntraced(function* () {
+        const { byId, truncated } = yield* searchNamedSandboxes(sandboxName);
         const liveIds: Array<string> = [];
-        let cursor: string | undefined;
-        let pages = 0;
-        do {
-          const page = yield* client.search({
-            labels: { name: sandboxName },
-            ...(cursor ? { cursor } : {}),
-          });
-          for (const s of page.sandboxes) {
-            if ((s.name === undefined || s.name === sandboxName) && !isGoneStatus(s.status)) {
-              liveIds.push(s.id);
-            }
+        for (const [id, status] of byId) {
+          if (!isGoneStatus(status)) {
+            liveIds.push(id);
           }
-          cursor = page.next_cursor ?? undefined;
-          pages += 1;
-        } while (cursor && pages < MAX_DELETE_SEARCH_PAGES);
-        return { liveIds, truncated: cursor !== undefined };
+        }
+        return { liveIds, truncated };
       });
 
       yield* runFor(
         environmentId,
         "delete_failed",
         Effect.gen(function* () {
-          // Require consecutive complete empty searches (including after any deletion) so Daytona
-          // search-index lag cannot drop an undiscovered sandbox before backups are removed.
+          // Require both consecutive complete empty searches and a minimum elapsed settling window
+          // (reset on any live match) so Daytona search-index lag cannot drop an undiscovered sandbox.
           const deletedIds = new Set<string>();
           let consecutiveEmpty = 0;
-          for (let poll = 0; poll < TRANSITIONAL_SETTLE_MAX_POLLS; poll += 1) {
+          let absenceStartMs: number | undefined;
+          for (let poll = 0; poll < DELETE_MAX_POLLS; poll += 1) {
             const matches = yield* findLiveMatches();
             if (matches.truncated) {
               return yield* new SandboxEnsureRpcError({ environmentId, reason: "delete_pending" });
             }
             if (matches.liveIds.length > 0) {
               consecutiveEmpty = 0;
+              absenceStartMs = undefined;
               const toDelete = matches.liveIds.filter((id) => !deletedIds.has(id));
               if (toDelete.length > 0) {
                 yield* Effect.forEach(toDelete, (id) => client.delete(id), { discard: true });
                 for (const id of toDelete) deletedIds.add(id);
               }
             } else {
+              const now = yield* Clock.currentTimeMillis;
+              if (absenceStartMs === undefined) absenceStartMs = now;
               consecutiveEmpty += 1;
-              if (consecutiveEmpty >= DELETE_STABLE_ABSENCE_POLLS) {
+              if (
+                consecutiveEmpty >= DELETE_STABLE_ABSENCE_POLLS &&
+                now - absenceStartMs >= DELETE_STABLE_ABSENCE_MIN_MS
+              ) {
                 yield* deleteBackup(environmentId);
                 return;
               }
             }
-            if (poll < TRANSITIONAL_SETTLE_MAX_POLLS - 1) {
+            if (poll < DELETE_MAX_POLLS - 1) {
               yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
             }
           }

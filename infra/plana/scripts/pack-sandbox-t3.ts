@@ -29,8 +29,70 @@ const contextDir =
 const tarball = NodePath.join(contextDir, "t3.tgz");
 const sandboxFilesDir = NodePath.join(contextDir, "sandbox-files");
 const stampPath = NodePath.join(import.meta.dirname, "../.alchemy/stamps/sandbox-t3.json");
+const lockPath = NodePath.join(import.meta.dirname, "../.alchemy/stamps/sandbox-t3.lock");
 const forceRebuild = process.argv.includes("--force");
 const verifyOnly = process.argv.includes("--verify-only");
+
+const isPidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+};
+
+const sleepSync = (ms: number) => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+// Serialize checkout-local builds and stamp publication so concurrent packs never hash
+// another process's artifacts into the wrong build stamp.
+const withSandboxPackLock = <T>(fn: () => T): T => {
+  NodeFS.mkdirSync(NodePath.dirname(lockPath), { recursive: true });
+  const nowMs = () => DateTime.nowUnsafe().epochMilliseconds;
+  const token = `${process.pid}:${nowMs()}:${NodeCrypto.randomBytes(6).toString("hex")}`;
+  const deadline = nowMs() + 5 * 60_000;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      const fd = NodeFS.openSync(lockPath, "wx");
+      try {
+        NodeFS.writeFileSync(fd, `${JSON.stringify({ pid: process.pid, token })}\n`);
+      } finally {
+        NodeFS.closeSync(fd);
+      }
+      acquired = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+      try {
+        const raw = JSON.parse(NodeFS.readFileSync(lockPath, "utf8")) as { pid?: unknown };
+        if (typeof raw.pid === "number" && !isPidAlive(raw.pid)) {
+          NodeFS.rmSync(lockPath, { force: true });
+          continue;
+        }
+      } catch {
+        // Lockfile mid-write or disappeared; retry shortly.
+      }
+      if (nowMs() >= deadline) {
+        throw new Error(`Timed out waiting for sandbox pack lock (${lockPath}).`, { cause: error });
+      }
+      sleepSync(200);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      const current = JSON.parse(NodeFS.readFileSync(lockPath, "utf8")) as { token?: unknown };
+      if (current.token === token) {
+        NodeFS.rmSync(lockPath, { force: true });
+      }
+    } catch {
+      // Already removed.
+    }
+  }
+};
 
 const BUILD_INPUT_PATHS = SANDBOX_BUILD_INPUT_PATHS;
 
@@ -130,103 +192,120 @@ if (!/^[1-9]\d{0,15}$/.test(release)) throw new Error("Invalid PLANA_RELEASE_NUM
 const version = `${serverManifest.version}-plana.${release}`;
 const inputsDigest = computeInputsDigest(version);
 
-if ((!forceRebuild || verifyOnly) && NodeFS.existsSync(stampPath)) {
+const matchesCurrentStamp = (): boolean => {
+  if (!NodeFS.existsSync(stampPath)) return false;
   try {
     const existing = decodeBuildStamp(NodeFS.readFileSync(stampPath, "utf8"));
-    if (
-      isBuildStampMatch(existing, {
-        version,
-        inputsDigest,
-        tarballSha256: sha256File(tarball),
-        sandboxFilesSha256: sha256Dir(sandboxFilesDir),
-      })
-    ) {
-      console.log(`Sandbox t3@${version} up to date (build stamp matched; skipped rebuild).`);
-      process.exit(0);
-    }
+    return isBuildStampMatch(existing, {
+      version,
+      inputsDigest,
+      tarballSha256: sha256File(tarball),
+      sandboxFilesSha256: sha256Dir(sandboxFilesDir),
+    });
   } catch {
-    // Corrupt or outdated stamp — rebuild cleanly (or fail in --verify-only mode).
+    return false;
   }
-}
+};
+
 if (verifyOnly) {
+  if (matchesCurrentStamp()) {
+    console.log(`Sandbox t3@${version} up to date (build stamp matched; skipped rebuild).`);
+    process.exit(0);
+  }
   console.error(
     `Sandbox artifacts do not match the current checkout (expected t3@${version}, stamp ${NodePath.relative(repoRoot, stampPath)} missing or stale). Re-run without --skip-build.`,
   );
   process.exit(1);
 }
 
-NodeChildProcess.execFileSync("vp", ["pack"], {
-  cwd: NodePath.join(repoRoot, "infra/plana"),
-  stdio: "inherit",
-});
+withSandboxPackLock(() => {
+  if (!forceRebuild && matchesCurrentStamp()) {
+    console.log(`Sandbox t3@${version} up to date (build stamp matched; skipped rebuild).`);
+    return;
+  }
 
-NodeChildProcess.execFileSync(process.execPath, ["--run", "build:bundle"], {
-  cwd: serverDir,
-  stdio: "inherit",
-  env: { ...process.env, APP_VERSION: version, T3CODE_SANDBOX_BUILD: "1" },
-});
-
-// The bundle inlines everything but the runtime externals, which npm installs at their locked
-// versions. Sandboxes are reached through the hosted web app, so the web client is left out.
-const installedVersion = (name: string): string =>
-  (
-    JSON.parse(
-      NodeFS.readFileSync(NodePath.join(serverDir, "node_modules", name, "package.json"), "utf8"),
-    ) as { version: string }
-  ).version;
-const dependencies = Object.fromEntries(
-  Object.keys(serverManifest.dependencies)
-    .filter(isRuntimeExternalCliDependency)
-    .toSorted()
-    .map((name) => [name, installedVersion(name)]),
-);
-
-const stageDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sandbox-pack-"));
-try {
-  const distDir = NodePath.join(serverDir, "dist");
-  NodeFS.cpSync(distDir, NodePath.join(stageDir, "dist"), {
-    recursive: true,
-    filter: (source) => source !== NodePath.join(distDir, "client") && !source.endsWith(".map"),
+  NodeChildProcess.execFileSync("vp", ["pack"], {
+    cwd: NodePath.join(repoRoot, "infra/plana"),
+    stdio: "inherit",
   });
-  NodeFS.writeFileSync(
-    NodePath.join(stageDir, "package.json"),
-    `${JSON.stringify(
-      {
-        name: "t3",
+
+  NodeChildProcess.execFileSync(process.execPath, ["--run", "build:bundle"], {
+    cwd: serverDir,
+    stdio: "inherit",
+    env: { ...process.env, APP_VERSION: version, T3CODE_SANDBOX_BUILD: "1" },
+  });
+
+  // The bundle inlines everything but the runtime externals, which npm installs at their locked
+  // versions. Sandboxes are reached through the hosted web app, so the web client is left out.
+  const installedVersion = (name: string): string =>
+    (
+      JSON.parse(
+        NodeFS.readFileSync(NodePath.join(serverDir, "node_modules", name, "package.json"), "utf8"),
+      ) as { version: string }
+    ).version;
+  const dependencies = Object.fromEntries(
+    Object.keys(serverManifest.dependencies)
+      .filter(isRuntimeExternalCliDependency)
+      .toSorted()
+      .map((name) => [name, installedVersion(name)]),
+  );
+
+  let tarballSha256: string | null = null;
+  const stageDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sandbox-pack-"));
+  try {
+    const distDir = NodePath.join(serverDir, "dist");
+    NodeFS.cpSync(distDir, NodePath.join(stageDir, "dist"), {
+      recursive: true,
+      filter: (source) => source !== NodePath.join(distDir, "client") && !source.endsWith(".map"),
+    });
+    NodeFS.writeFileSync(
+      NodePath.join(stageDir, "package.json"),
+      `${JSON.stringify(
+        {
+          name: "t3",
+          version,
+          type: "module",
+          bin: { t3: "./dist/bin.mjs" },
+          files: ["dist"],
+          engines: serverManifest.engines,
+          dependencies,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const packed = NodeChildProcess.execFileSync("npm", ["pack", "--json"], {
+      cwd: stageDir,
+      encoding: "utf8",
+    });
+    const [{ filename }] = JSON.parse(packed) as [{ filename: string }];
+    const stagedTarball = NodePath.join(stageDir, filename);
+    tarballSha256 = sha256File(stagedTarball);
+    const tmpTarball = `${tarball}.tmp-${process.pid}`;
+    NodeFS.copyFileSync(stagedTarball, tmpTarball);
+    NodeFS.renameSync(tmpTarball, tarball);
+  } finally {
+    NodeFS.rmSync(stageDir, { recursive: true, force: true });
+  }
+
+  const sandboxFilesSha256 = sha256Dir(sandboxFilesDir);
+  if (tarballSha256 && sandboxFilesSha256) {
+    if (sha256File(tarball) !== tarballSha256) {
+      throw new Error("Sandbox tarball changed unexpectedly during publication.");
+    }
+    NodeFS.mkdirSync(NodePath.dirname(stampPath), { recursive: true });
+    const tmpStamp = `${stampPath}.tmp-${process.pid}`;
+    NodeFS.writeFileSync(
+      tmpStamp,
+      `${encodeBuildStamp({
         version,
-        type: "module",
-        bin: { t3: "./dist/bin.mjs" },
-        files: ["dist"],
-        engines: serverManifest.engines,
-        dependencies,
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  const packed = NodeChildProcess.execFileSync("npm", ["pack", "--json"], {
-    cwd: stageDir,
-    encoding: "utf8",
-  });
-  const [{ filename }] = JSON.parse(packed) as [{ filename: string }];
-  NodeFS.copyFileSync(NodePath.join(stageDir, filename), tarball);
-} finally {
-  NodeFS.rmSync(stageDir, { recursive: true, force: true });
-}
-
-const tarballSha256 = sha256File(tarball);
-const sandboxFilesSha256 = sha256Dir(sandboxFilesDir);
-if (tarballSha256 && sandboxFilesSha256) {
-  NodeFS.mkdirSync(NodePath.dirname(stampPath), { recursive: true });
-  NodeFS.writeFileSync(
-    stampPath,
-    `${encodeBuildStamp({
-      version,
-      inputsDigest,
-      tarballSha256,
-      sandboxFilesSha256,
-      builtAt: DateTime.formatIso(DateTime.nowUnsafe()),
-    })}\n`,
-  );
-}
-console.log(`Packed t3@${version} to ${NodePath.relative(process.cwd(), tarball)}`);
+        inputsDigest,
+        tarballSha256,
+        sandboxFilesSha256,
+        builtAt: DateTime.formatIso(DateTime.nowUnsafe()),
+      })}\n`,
+    );
+    NodeFS.renameSync(tmpStamp, stampPath);
+  }
+  console.log(`Packed t3@${version} to ${NodePath.relative(process.cwd(), tarball)}`);
+});

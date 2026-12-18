@@ -54,6 +54,7 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
     starts: 0,
     resumes: 0,
     restarts: 0,
+    stoppedIds: [] as Array<string>,
     waitedRunning: [] as Array<string>,
     linkFails: false,
     execs: [] as Array<ReadonlyArray<string>>,
@@ -187,6 +188,23 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
         return {
           sandboxes,
           ...(nextOffset < all.length ? { next_cursor: String(nextOffset) } : {}),
+        };
+      }),
+    get: (sandboxId: string) =>
+      Effect.gen(function* () {
+        expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
+        if (!state.named.has(sandboxId) && state.searchStatuses.get(sandboxId) === undefined) {
+          return undefined;
+        }
+        return {
+          ...sandbox,
+          sandboxId,
+          stopSandbox: () =>
+            Effect.sync(() => {
+              state.stoppedIds.push(sandboxId);
+              state.searchStatuses.set(sandboxId, "stopped");
+              state.found = "stopped";
+            }),
         };
       }),
     find: (name: string) =>
@@ -373,22 +391,34 @@ describe("daytonaWake", () => {
     },
   );
 
-  it.effect("stops a removed member's sandbox without deleting it or its backup", () => {
+  it.effect("stops all matching sandboxes across pages without deleting them or backups", () => {
     const { state, handlers } = makeDaytona();
     return Effect.gen(function* () {
       const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
-      state.foundSequence = [undefined, "running"];
+      state.searchPageSize = 1;
+      state.named = new Map([
+        ["sbx_stopped_1", ENVIRONMENT_ID],
+        ["sbx_running_2", ENVIRONMENT_ID],
+        ["sbx_other", "env-other"],
+      ]);
+      state.searchStatuses.set("sbx_stopped_1", "stopped");
+      state.searchStatuses.set("sbx_running_2", "running");
+      state.searchEmptyCount = 1;
       const stopping = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-      yield* TestClock.adjust(Duration.seconds(2));
+      yield* TestClock.adjust(Duration.seconds(3));
       yield* Fiber.join(stopping);
-      expect(state.found).toBe("stopped");
-      yield* rpc.stopSandbox({ userId: USER_ID });
+      expect(state.stoppedIds).toEqual(["sbx_running_2"]);
+      expect(state.searchStatuses.get("sbx_running_2")).toBe("stopped");
       expect(state.deleted).toEqual([]);
       expect(state.backupDeleteCalls).toBe(0);
 
       // A transitioning sandbox followed by a final transient search miss must fail closed.
-      state.found = undefined;
-      state.foundSequence = [...Array.from({ length: 19 }, () => "starting" as const), undefined];
+      state.searchPageSize = undefined;
+      state.named = new Map();
+      state.searchSequence = [
+        ...Array.from({ length: 19 }, () => [{ id: "sbx_starting", status: "starting" }] as const),
+        [],
+      ];
       const unresolvedStop = yield* Effect.result(rpc.stopSandbox({ userId: USER_ID })).pipe(
         Effect.forkChild,
       );
@@ -469,7 +499,7 @@ describe("daytonaWake", () => {
         // Keep the terminal rows in search results (simulating index lag) without blocking backup deletion.
         state.deletionPending = true;
         const deleting = yield* rpc.deleteSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.seconds(10));
+        yield* TestClock.adjust(Duration.seconds(15));
         yield* Fiber.join(deleting);
         expect(state.deleted).toEqual([]);
         expect(state.backupDeleteCalls).toBe(1);
@@ -478,16 +508,24 @@ describe("daytonaWake", () => {
   );
 
   it.effect(
-    "deleteSandbox waits across transiently empty searches before and after deletions",
+    "deleteSandbox enforces a full settling window before and after deletions and deduplicates IDs",
     () => {
       const { state, handlers } = makeDaytona();
       return Effect.gen(function* () {
         const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
         state.named = new Map([["sbx_other", "env-other"]]);
-        // [A] -> [] -> [B] -> stable empty searches must delete both A and B before backups.
-        state.searchSequence = [[], [{ id: "sbx_a" }], [], [{ id: "sbx_b" }]];
+        // Live sandbox appears on poll 5 (after 4 empty polls), then a duplicate ID and a second match.
+        state.searchSequence = [
+          [],
+          [],
+          [],
+          [],
+          [{ id: "sbx_a" }, { id: "sbx_a" }],
+          [],
+          [{ id: "sbx_b" }],
+        ];
         const deleting = yield* rpc.deleteSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.seconds(6));
+        yield* TestClock.adjust(Duration.seconds(20));
         yield* Fiber.join(deleting);
         expect(state.deleted).toEqual(["sbx_a", "sbx_b"]);
         expect(state.backupDeleteCalls).toBe(1);
@@ -506,7 +544,7 @@ describe("daytonaWake", () => {
             const fiber = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID })).pipe(
               Effect.forkChild,
             );
-            yield* TestClock.adjust(Duration.seconds(12));
+            yield* TestClock.adjust(Duration.seconds(25));
             return yield* Fiber.join(fiber);
           });
         state.searchPageSize = 1;

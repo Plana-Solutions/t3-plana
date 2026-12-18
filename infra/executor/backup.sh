@@ -118,6 +118,8 @@ upload_multipart() {
 # An unmounted disk would archive an empty directory that still looks like a fresh backup.
 mountpoint -q "$DATA_DIR" || { echo "$DATA_DIR is not mounted" >&2; exit 1; }
 EXECUTOR_STOPPED=0
+ARCHIVE_COMPLETED=0
+ARCHIVE_UPLOADED=0
 cleanup() {
   local rc=$?
   trap - EXIT
@@ -129,7 +131,12 @@ cleanup() {
     r2_curl -X DELETE "$R2_URL/$name?uploadId=$MULTIPART_UPLOAD_ID" >/dev/null 2>&1 || true
     MULTIPART_UPLOAD_ID=""
   fi
-  find "$stage" -mindepth 1 -delete 2>/dev/null || true
+  if [ "$ARCHIVE_UPLOADED" -ne 0 ] || [ "$ARCHIVE_COMPLETED" -eq 0 ]; then
+    find "$stage" -mindepth 1 -delete 2>/dev/null || true
+  else
+    find "$stage" -mindepth 1 ! -name "$name" -delete 2>/dev/null || true
+    echo "Preserved completed backup archive at $ARCHIVE after upload failure" >&2
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
@@ -138,14 +145,19 @@ stopped=$(date +%s.%N)
 EXECUTOR_STOPPED=1
 systemctl stop "$EXECUTOR_UNIT"
 tar -C "$DATA_DIR" --exclude=./lost+found -cf - . | zstd -q -T0 | age -r "$AGE_RECIPIENT" >"$ARCHIVE"
-systemctl start "$EXECUTOR_UNIT"
-EXECUTOR_STOPPED=0
-echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }') s"
-
 if [ ! -s "$ARCHIVE" ]; then
   echo "Refusing to upload an empty Executor backup" >&2
   exit 1
 fi
+ARCHIVE_COMPLETED=1
+restart_rc=0
+if systemctl start "$EXECUTOR_UNIT"; then
+  EXECUTOR_STOPPED=0
+else
+  restart_rc=$?
+  echo "Warning: failed to restart $EXECUTOR_UNIT after archiving (exit $restart_rc); uploading completed backup first" >&2
+fi
+echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }') s"
 
 # Upload before the health check, so a restart that broke Executor still leaves this copy.
 archive_size=$(stat -c %s "$ARCHIVE")
@@ -154,8 +166,18 @@ if [ "$archive_size" -gt "$MULTIPART_THRESHOLD" ]; then
 else
   r2_curl --upload-file "$ARCHIVE" "$R2_URL/$name"
 fi
+ARCHIVE_UPLOADED=1
 echo "Uploaded $name ($archive_size bytes)"
 find "$stage" -mindepth 1 -delete
+if [ "$restart_rc" -ne 0 ]; then
+  if systemctl start "$EXECUTOR_UNIT"; then
+    EXECUTOR_STOPPED=0
+    restart_rc=0
+  else
+    echo "Executor restart failed after uploading $name (exit $restart_rc)" >&2
+    exit "$restart_rc"
+  fi
+fi
 healthy=0
 for _ in $(seq 240); do
   if curl -sf -o /dev/null --max-time 2 "$HEALTH_URL"; then

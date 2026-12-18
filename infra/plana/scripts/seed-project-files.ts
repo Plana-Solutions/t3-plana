@@ -12,8 +12,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectSlug } from "@t3tools/contracts/sandbox";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -55,6 +55,10 @@ export interface SeedFile {
   readonly path: string;
   /** `/`-separated and NFC, so a macOS (NFD) `å` lands on the same key as everywhere else. */
   readonly relativePath: string;
+  readonly dev: number;
+  readonly ino: number;
+  readonly realRoot: string;
+  readonly isSingleFile: boolean;
 }
 
 const lstatEntry = (entryPath: string) =>
@@ -87,7 +91,17 @@ export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function*
     return yield* new SeedInputError({ path: root, reason: "symlinks are not permitted" });
   }
   if (rootStat.isFile()) {
-    return [{ path: root, relativePath: name.normalize("NFC") }];
+    const realRoot = yield* realpathEntry(path.dirname(root));
+    return [
+      {
+        path: root,
+        relativePath: name.normalize("NFC"),
+        dev: rootStat.dev,
+        ino: rootStat.ino,
+        realRoot,
+        isSingleFile: true,
+      },
+    ];
   }
   if (!rootStat.isDirectory()) {
     return yield* new SeedInputError({
@@ -135,6 +149,10 @@ export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function*
         files.push({
           path: fullPath,
           relativePath: [name, ...nextSegments].join("/").normalize("NFC"),
+          dev: stat.dev,
+          ino: stat.ino,
+          realRoot,
+          isSingleFile: false,
         });
       }
     }
@@ -233,11 +251,85 @@ const resolveS3Credentials = Effect.fn("SeedProjectFiles.resolveS3Credentials")(
   return { accessKeyId: tokenId, secretAccessKey };
 });
 
+const readVerifiedSeedFile = Effect.fn("SeedProjectFiles.readVerified")(function* (file: SeedFile) {
+  const path = yield* Path.Path;
+  const realRootPrefix = file.realRoot.endsWith(path.sep)
+    ? file.realRoot
+    : `${file.realRoot}${path.sep}`;
+  // Verify every ancestor inside realRoot is not a symlink and open the leaf with O_NOFOLLOW.
+  const relFromRoot = path.relative(file.realRoot, file.path);
+  if (!file.isSingleFile && (relFromRoot.startsWith("..") || path.isAbsolute(relFromRoot))) {
+    return yield* new SeedInputError({
+      path: file.path,
+      reason: "path escapes the selected import directory",
+    });
+  }
+  if (!file.isSingleFile) {
+    let cursor = file.realRoot;
+    for (const part of relFromRoot.split(path.sep)) {
+      if (!part || part === ".") continue;
+      cursor = path.join(cursor, part);
+      const stepStat = yield* lstatEntry(cursor);
+      if (stepStat.isSymbolicLink()) {
+        return yield* new SeedInputError({
+          path: cursor,
+          reason: "symlink appeared during import",
+        });
+      }
+    }
+  }
+  const realBefore = yield* realpathEntry(file.path);
+  if (!realBefore.startsWith(realRootPrefix)) {
+    return yield* new SeedInputError({
+      path: file.path,
+      reason: "path resolves outside the selected import directory",
+    });
+  }
+  const openFlags = NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0);
+  return yield* Effect.try({
+    try: () => {
+      const fd = NodeFS.openSync(file.path, openFlags);
+      try {
+        const opened = NodeFS.fstatSync(fd);
+        if (!opened.isFile()) {
+          throw new Error("opened entry is not a regular file");
+        }
+        if (opened.dev !== file.dev || opened.ino !== file.ino) {
+          throw new Error("file changed between collection and upload");
+        }
+        const realAfter = NodeFS.realpathSync(file.path);
+        const lstatAfter = NodeFS.lstatSync(file.path);
+        if (
+          !realAfter.startsWith(realRootPrefix) ||
+          lstatAfter.isSymbolicLink() ||
+          lstatAfter.dev !== opened.dev ||
+          lstatAfter.ino !== opened.ino
+        ) {
+          throw new Error("path or parent directory changed during upload");
+        }
+        return new Uint8Array(NodeFS.readFileSync(fd));
+      } finally {
+        NodeFS.closeSync(fd);
+      }
+    },
+    catch: (cause) =>
+      new SeedInputError({
+        path: file.path,
+        reason: cause instanceof Error ? cause.message : String(cause),
+      }),
+  });
+});
+
+const CONFLICT_RETRY_DELAYS = [
+  Duration.millis(200),
+  Duration.millis(500),
+  Duration.millis(1_000),
+] as const;
+
 export const seedProjectFiles = Effect.fn("SeedProjectFiles.seed")(function* (
   target: SeedTarget,
   inputs: ReadonlyArray<string>,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const client = yield* HttpClient.HttpClient;
   const { accessKeyId, secretAccessKey } = yield* resolveS3Credentials(target);
   const endpoint = (
@@ -254,40 +346,53 @@ export const seedProjectFiles = Effect.fn("SeedProjectFiles.seed")(function* (
         yield* Console.log(`skipped duplicate ${file.path} -> ${key}`);
         continue;
       }
-      seenKeys.add(key);
-      const bytes = yield* fs.readFile(file.path);
+      const bytes = yield* readVerifiedSeedFile(file);
       const contentType = contentTypeFor(file.relativePath);
       const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-      const signed = yield* sign({
-        method: "PUT",
-        url: `${endpoint}/${target.bucket}/${encodedKey}`,
-        headers: { "if-none-match": "*", "content-type": contentType },
-        body: bytes,
-        service: "s3",
-        region: "auto",
-        accessKeyId,
-        secretAccessKey,
-      });
-      const response = yield* HttpClientRequest.put(signed.url).pipe(
-        HttpClientRequest.setHeaders(signed.headers),
-        HttpClientRequest.bodyUint8Array(bytes, contentType),
-        client.execute,
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      );
-      if (response.status === 412 || response.status === 409) {
-        skipped += 1;
-        yield* Console.log(`skipped existing ${file.path} -> ${key}`);
-        continue;
-      }
-      if (response.status < 200 || response.status >= 300) {
+      let outcome: "uploaded" | "skipped" | undefined;
+      for (let attempt = 0; attempt <= CONFLICT_RETRY_DELAYS.length; attempt += 1) {
+        const signed = yield* sign({
+          method: "PUT",
+          url: `${endpoint}/${target.bucket}/${encodedKey}`,
+          headers: { "if-none-match": "*", "content-type": contentType },
+          body: bytes,
+          service: "s3",
+          region: "auto",
+          accessKeyId,
+          secretAccessKey,
+        });
+        const response = yield* HttpClientRequest.put(signed.url).pipe(
+          HttpClientRequest.setHeaders(signed.headers),
+          HttpClientRequest.bodyUint8Array(bytes, contentType),
+          client.execute,
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        );
+        if (response.status === 412) {
+          outcome = "skipped";
+          break;
+        }
+        if (response.status >= 200 && response.status < 300) {
+          outcome = "uploaded";
+          break;
+        }
+        if (response.status === 409 && attempt < CONFLICT_RETRY_DELAYS.length) {
+          yield* Effect.sleep(CONFLICT_RETRY_DELAYS[attempt]!);
+          continue;
+        }
         return yield* new SeedUploadError({
           key,
           status: response.status,
           body: yield* response.text,
         });
       }
-      uploaded += 1;
-      yield* Console.log(`uploaded ${file.path} -> ${key}`);
+      seenKeys.add(key);
+      if (outcome === "skipped") {
+        skipped += 1;
+        yield* Console.log(`skipped existing ${file.path} -> ${key}`);
+      } else {
+        uploaded += 1;
+        yield* Console.log(`uploaded ${file.path} -> ${key}`);
+      }
     }
   }
   yield* Console.log(

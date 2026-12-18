@@ -214,13 +214,14 @@ export async function startProjectChat(
   const current = isCurrent ?? beginProjectNavigation(router, environmentId, app.id);
   let workspace = deskProject;
   if (!workspace) {
-    const scratch = await openScratchProject(environmentId);
+    const scratch = await openScratchProject(environmentId, undefined, current);
     if (!scratch || !current()) return;
     workspace = scopeProjectRef(environmentId, scratch.id);
   }
   onNavigate?.();
   const request = latestNavigation.get(router);
   const started = await handleNewThread(workspace);
+  // Opening the draft changes the route itself. Only a newer request can supersede its link.
   if (!started || latestNavigation.get(router) !== request) return;
   caseLinks.request(appAtomRegistry, {
     threadRef: scopeThreadRef(environmentId, started.threadId),

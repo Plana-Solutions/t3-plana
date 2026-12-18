@@ -71,7 +71,7 @@ function IndexDraftLanding() {
       if (!canStart || !bootstrapped) return;
       startedAttemptRef.current = attempt;
       const isCurrent = captureProjectNavigation(router);
-      void openScratchProject(plana)
+      void openScratchProject(plana, undefined, isCurrent)
         .then(async (project) => {
           if (!isStillOnIndex()) return;
           const opened =

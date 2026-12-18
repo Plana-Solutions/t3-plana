@@ -318,7 +318,9 @@ function PooledPage({
       if (!scope.active) throw new McpAppHostRefusal({ message: "The app is in the background." });
       const isCurrent = beginPageNavigation();
       const project =
-        target._tag === "scratch" ? await openScratchProject(environmentId) : target.project;
+        target._tag === "scratch"
+          ? await openScratchProject(environmentId, undefined, isCurrent)
+          : target.project;
       if (!isCurrent()) throw new McpAppHostRefusal({ message: "The app is in the background." });
       if (!project) {
         throw new McpAppHostRefusal({ message: "The scratch project could not be opened." });
@@ -495,7 +497,7 @@ function PooledPage({
   const chatAboutSelection = async () => {
     if (!selected) return;
     const isCurrent = beginPageNavigation();
-    const project = await openScratchProject(environmentId);
+    const project = await openScratchProject(environmentId, undefined, isCurrent);
     if (!project || !isCurrent()) return;
     const started = await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id));
     if (started) {

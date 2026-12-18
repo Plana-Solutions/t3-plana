@@ -648,3 +648,25 @@ export async function presignProjectFile(
   });
   return result ? decodeProjectFileAccess(result.structuredContent, args) : null;
 }
+
+export async function folderIntake(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: string,
+  action: "register" | "dispatched",
+  args: { id: string; orgId?: string; paths?: string[] },
+) {
+  const result = await invoke(registry, {
+    environmentId,
+    input: { pageTool: app + ".show_case", name: app + ".intake." + action, arguments: args },
+  });
+  const data = result?.structuredContent;
+  return data &&
+    typeof data === "object" &&
+    "id" in data &&
+    data.id === args.id &&
+    "dispatched" in data &&
+    typeof data.dispatched === "boolean"
+    ? { dispatched: data.dispatched }
+    : null;
+}

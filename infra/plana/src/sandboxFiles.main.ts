@@ -27,23 +27,40 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 import {
   type MountReleaseStatus,
+  SandboxFilesMountLockError,
   SandboxFilesRecoveryError,
   acquireWritableMountLock,
+  cleanupGuardTarget,
   fetchSandboxFilesCredentials,
   finalizeWritableCacheDir,
+  findGuardFuseMounts,
+  findOrphanRclonePids,
   parseFuseMountedFromProcMounts,
   prepareWritableCacheDir,
   projectOutputsMount,
   runSandboxFiles,
+  runWritableRecoveryWatcher,
   sandboxFilesConfigFromEnv,
+  sandboxFilesExitCode,
   waitForWritableCacheClean,
   writableCacheDirFor,
+  writableGuardPrefixFor,
 } from "./sandboxFiles.ts";
 
 const decodeProjectSlug = Schema.decodeUnknownEffect(ProjectSlug);
 const config = sandboxFilesConfigFromEnv(process.env);
-const markProcessExitFailure = () => {
-  process.exitCode = 1;
+let unflushedShutdown = false;
+const markUnflushedShutdown = () => {
+  unflushedShutdown = true;
+};
+const isRunningAsRoot = () => typeof process.getuid === "function" && process.getuid() === 0;
+const currentProcessPid = () => process.pid;
+const sendSigterm = (pid: number) => {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // Process already exited or cannot be signaled.
+  }
 };
 const runtimeContext: Alchemy.BaseRuntimeContext = {
   Type: "Plana.Sandbox",
@@ -53,9 +70,53 @@ const runtimeContext: Alchemy.BaseRuntimeContext = {
   set: (id) => Effect.succeed(id),
 };
 
+// On Linux, bind every rclone child's lifetime to this helper via PR_SET_PDEATHSIG before
+// exec'ing rclone in-place so an abrupt SIGKILL of the helper cannot leave an orphaned rclone
+// writing to the same deterministic cache directory.
+const RCLONE_PDEATHSIG_PYTHON = [
+  "import ctypes, os, signal, sys",
+  "expected = int(sys.argv[1])",
+  'ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)',
+  "if os.getppid() != expected: sys.exit(143)",
+  'os.execvp("rclone", ["rclone", *sys.argv[2:]])',
+].join("; ");
+
+const PdeathsigSpawnerLayer = Layer.effect(
+  ChildProcessSpawner,
+  Effect.gen(function* () {
+    const base = yield* ChildProcessSpawner;
+    const fs = yield* FileSystem.FileSystem;
+    const enabled =
+      (yield* fs.exists("/proc/self").pipe(Effect.orElseSucceed(() => false))) &&
+      (yield* fs.exists("/usr/bin/python3").pipe(Effect.orElseSucceed(() => false)));
+    if (!enabled) return base;
+    return {
+      ...base,
+      spawn: Effect.fn("ChildProcessSpawner.spawn")(function* (command) {
+        if (
+          command._tag === "StandardCommand" &&
+          command.command === "rclone" &&
+          command.args.every((arg): arg is string => typeof arg === "string")
+        ) {
+          return yield* base.spawn(
+            ChildProcess.make(
+              "/usr/bin/python3",
+              ["-c", RCLONE_PDEATHSIG_PYTHON, String(currentProcessPid()), ...command.args],
+              command.options,
+            ),
+          );
+        }
+        return yield* base.spawn(command);
+      }),
+    };
+  }),
+);
+
+const PdeathsigNodeServices = PdeathsigSpawnerLayer.pipe(Layer.provideMerge(NodeServices.layer));
+
 const MountBucketHost = Cloudflare.R2.MountBucketLive.pipe(
   Layer.provide(Layer.succeed(Self, { Type: "Plana.Sandbox", LogicalId: "SandboxFiles" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer)),
+  Layer.provideMerge(Layer.mergeAll(PdeathsigNodeServices, FetchHttpClient.layer)),
 );
 
 const runSystemCommand = Effect.fn("SandboxFiles.runSystemCommand")(function* (
@@ -80,6 +141,83 @@ const runSystemCommand = Effect.fn("SandboxFiles.runSystemCommand")(function* (
       return Number(code.value) === 0;
     }),
   ).pipe(Effect.orElseSucceed(() => false));
+});
+
+const readProcRcloneEntries = Effect.fn("SandboxFiles.readProcRcloneEntries")(function* (
+  fs: FileSystem.FileSystem,
+) {
+  const selfPid = currentProcessPid();
+  const names = yield* fs
+    .readDirectory("/proc")
+    .pipe(Effect.orElseSucceed(() => [] as Array<string>));
+  const entries: Array<{ readonly pid: number; readonly cmdline: string }> = [];
+  for (const name of names) {
+    if (!/^\d+$/u.test(name)) continue;
+    const pid = Number.parseInt(name, 10);
+    if (!Number.isSafeInteger(pid) || pid === selfPid) continue;
+    const cmdline = yield* fs
+      .readFileString(`/proc/${pid}/cmdline`)
+      .pipe(Effect.orElseSucceed(() => ""));
+    if (cmdline.length > 0) {
+      entries.push({ pid, cmdline });
+    }
+  }
+  return entries;
+});
+
+const ensureNoOrphanRclone = Effect.fn("SandboxFiles.ensureNoOrphanRclone")(function* (
+  fs: FileSystem.FileSystem,
+  spawner: ChildProcessSpawner["Service"],
+  cacheDir: string,
+  directory: string,
+  guardPrefix: string,
+  mountPath: string,
+) {
+  const hasProc = yield* fs.exists("/proc/mounts").pipe(Effect.orElseSucceed(() => false));
+  if (!hasProc) return;
+
+  const inspect = Effect.gen(function* () {
+    const [entries, procMounts] = yield* Effect.all([
+      readProcRcloneEntries(fs),
+      fs.readFileString("/proc/mounts").pipe(Effect.orElseSucceed(() => "")),
+    ]);
+    return {
+      pids: findOrphanRclonePids(entries, cacheDir),
+      mounts: findGuardFuseMounts(procMounts, directory, guardPrefix),
+    };
+  });
+
+  let current = yield* inspect;
+  if (current.pids.length === 0 && current.mounts.length === 0) return;
+
+  yield* Effect.logWarning(
+    "Found orphaned rclone process or FUSE mount for writable cache; terminating before reuse",
+    { mount: mountPath, cacheDir, pids: current.pids, mounts: current.mounts },
+  );
+  for (const pid of current.pids) {
+    sendSigterm(pid);
+  }
+  for (const staleMount of current.mounts) {
+    const unmounted =
+      (yield* runSystemCommand(spawner, "fusermount3", ["-u", staleMount])) ||
+      (yield* runSystemCommand(spawner, "fusermount3", ["-uz", staleMount])) ||
+      (yield* runSystemCommand(spawner, "umount", ["-l", staleMount]));
+    if (!unmounted) {
+      yield* Effect.logWarning("Could not unmount orphaned guard FUSE mount", {
+        mount: mountPath,
+        staleMount,
+      });
+    }
+  }
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    yield* Effect.sleep("250 millis");
+    current = yield* inspect;
+    if (current.pids.length === 0 && current.mounts.length === 0) return;
+  }
+  return yield* new SandboxFilesMountLockError({
+    path: mountPath,
+    detail: `Orphaned rclone process (${current.pids.join(",") || "none"}) or mount (${current.mounts.join(",") || "none"}) still holds ${cacheDir}`,
+  });
 });
 
 const program = Effect.gen(function* () {
@@ -122,6 +260,17 @@ const program = Effect.gen(function* () {
     const directory = paths.dirname(path);
     yield* fs.makeDirectory(directory, { recursive: true });
     const cacheDir = writableCacheDirFor(paths, path);
+    const guardPrefix = writableGuardPrefixFor(paths, path);
+    yield* ensureNoOrphanRclone(fs, spawner, cacheDir, directory, guardPrefix, path).pipe(
+      Effect.mapError(
+        (error) =>
+          new SandboxFilesRecoveryError({
+            path: error.path,
+            detail: error.detail,
+            fatal: false,
+          }),
+      ),
+    );
     const { hadPendingDirty } = yield* prepareWritableCacheDir(cacheDir, path, directory).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, paths),
@@ -130,13 +279,14 @@ const program = Effect.gen(function* () {
 
     // Protect the underlying mountpoint so even sandbox root gets EROFS/EPERM if FUSE unmounts
     // unexpectedly. Bind-mounting the parent guard dir (not `target` itself) keeps Alchemy's
-    // `/proc/mounts` check on `target` accurate for FUSE readiness.
+    // `/proc/mounts` check on `target` accurate for FUSE readiness. Refuse publication when running
+    // as root if neither root-resistant mechanism is available.
     const { target } = yield* Effect.acquireRelease(
       Effect.gen(function* () {
-        const guardDir = yield* fs.makeTempDirectory({ directory, prefix: ".guard-" });
+        const guardDir = yield* fs.makeTempDirectory({ directory, prefix: guardPrefix });
         const mountTarget = paths.join(guardDir, "mount");
         yield* fs.makeDirectory(mountTarget);
-        let guardMode: "bind-ro" | "immutable" | "chmod" = "chmod";
+        let guardMode: "bind-ro" | "immutable" | "chmod" | undefined;
         const bound = yield* runSystemCommand(spawner, "mount", ["--bind", guardDir, guardDir]);
         if (bound) {
           const ro = yield* runSystemCommand(spawner, "mount", ["-o", "remount,ro,bind", guardDir]);
@@ -146,13 +296,23 @@ const program = Effect.gen(function* () {
             yield* runSystemCommand(spawner, "umount", [guardDir]);
           }
         }
-        if (guardMode !== "bind-ro") {
+        if (guardMode === undefined) {
           const immutable = yield* runSystemCommand(spawner, "chattr", ["+i", mountTarget]);
           if (immutable) {
             guardMode = "immutable";
-          } else {
+          } else if (!isRunningAsRoot()) {
             yield* fs.chmod(mountTarget, 0o555).pipe(Effect.ignore);
+            guardMode = "chmod";
           }
+        }
+        if (guardMode === undefined) {
+          yield* fs.remove(guardDir, { recursive: true }).pipe(Effect.ignore);
+          return yield* new SandboxFilesRecoveryError({
+            path,
+            detail:
+              "Refusing writable mount: could not establish root-resistant read-only guard on mount target",
+            fatal: true,
+          });
         }
         return { guardDir, target: mountTarget, guardMode };
       }),
@@ -165,7 +325,18 @@ const program = Effect.gen(function* () {
           } else {
             yield* fs.chmod(mountTarget, 0o700).pipe(Effect.ignore);
           }
-          yield* fs.remove(guardDir, { recursive: true }).pipe(Effect.ignore);
+          const guardCleanup = yield* cleanupGuardTarget(
+            guardDir,
+            mountTarget,
+            path,
+            directory,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, paths),
+          );
+          if (guardCleanup.preserved) {
+            yield* Ref.set(releaseStatus, "corrupt");
+          }
         }),
     );
 
@@ -188,44 +359,58 @@ const program = Effect.gen(function* () {
       ),
     );
 
-    // If a prior run or renewal left dirty entries in this mount's cache, confirm rclone has
-    // flushed them to R2 before publishing the public output path.
-    if (hadPendingDirty) {
-      const recovered = yield* waitForWritableCacheClean(cacheDir, path).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, paths),
-      );
-      if (!recovered.clean) {
-        return yield* new SandboxFilesRecoveryError({
-          path,
-          detail: `Pending writeback did not finish before publication (${recovered.dirtyFiles.join(", ")})`,
-          fatal: recovered.status === "corrupt",
-        });
-      }
-    }
-
     const publishScope = yield* Scope.make();
     yield* Effect.addFinalizer(() => Scope.close(publishScope, Exit.void));
-    yield* publishOutputs(path, target).pipe(
-      Effect.provideService(Scope.Scope, publishScope),
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, paths),
-    );
-
     const healthy = yield* Ref.make(true);
     const unhealthySignal = yield* Deferred.make<void>();
+    const markUnhealthy = Effect.gen(function* () {
+      yield* Ref.set(healthy, false);
+      yield* Scope.close(publishScope, Exit.void);
+      yield* Deferred.succeed(unhealthySignal, undefined).pipe(Effect.ignore);
+    });
+
     if (hasProcMounts) {
       yield* Effect.gen(function* () {
         for (;;) {
           yield* Effect.sleep("250 millis");
           if (!(yield* isFuseMounted(target))) {
-            yield* Ref.set(healthy, false);
-            yield* Scope.close(publishScope, Exit.void);
-            yield* Deferred.succeed(unhealthySignal, undefined).pipe(Effect.ignore);
+            yield* markUnhealthy;
             return;
           }
         }
       }).pipe(Effect.forkScoped);
+    }
+
+    const publish = publishOutputs(path, target).pipe(
+      Effect.provideService(Scope.Scope, publishScope),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, paths),
+    );
+
+    // If a prior run or renewal left dirty entries in this mount's cache, keep the healthy mount
+    // alive until rclone flushes them to R2 (bounded by credential renewal, not a fixed 60s kill
+    // cycle), publishing only once writeback is confirmed clean.
+    if (hadPendingDirty) {
+      yield* runWritableRecoveryWatcher({
+        cacheDir,
+        mountPath: path,
+        isHealthy: () => Ref.get(healthy),
+        onClean: () =>
+          publish.pipe(
+            Effect.catch((error) =>
+              Effect.logError("Could not publish recovered sandbox outputs", error).pipe(
+                Effect.andThen(markUnhealthy),
+              ),
+            ),
+          ),
+        onCorrupt: () => Ref.set(releaseStatus, "corrupt").pipe(Effect.andThen(markUnhealthy)),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, paths),
+        Effect.forkScoped,
+      );
+    } else {
+      yield* publish;
     }
 
     return {
@@ -243,10 +428,12 @@ const program = Effect.gen(function* () {
         fetchSandboxFilesCredentials(config, m).pipe(
           Effect.provideService(HttpClient.HttpClient, httpClient),
         ),
-      onUnflushedExit: () => Effect.sync(markProcessExitFailure),
+      onUnflushedExit: () => Effect.sync(markUnflushedShutdown),
     },
     project,
   );
 }).pipe(Effect.scoped, Effect.provide(MountBucketHost));
 
-NodeRuntime.runMain(program);
+NodeRuntime.runMain(program, {
+  teardown: (exit, onExit) => onExit(sandboxFilesExitCode(exit, unflushedShutdown)),
+});

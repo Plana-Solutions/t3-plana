@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { type ProjectSlug, SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import { SANDBOX_FILES_ROOT, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -89,6 +90,61 @@ export const writableCacheDirFor = (paths: Path.Path, mountPath: string): string
 
 export const writableRecoveryMarkerFor = (paths: Path.Path, mountPath: string): string =>
   paths.join(paths.dirname(mountPath), `.recovery-required-${paths.basename(mountPath)}.json`);
+
+export const writableGuardPrefixFor = (paths: Path.Path, mountPath: string): string =>
+  `.guard-${paths.basename(mountPath)}-`;
+
+export const sandboxFilesExitCode = (
+  exit: Exit.Exit<unknown, unknown>,
+  unflushedShutdown: boolean,
+): number => {
+  if (unflushedShutdown) return 1;
+  if (Exit.isSuccess(exit)) return 0;
+  if (Cause.hasInterruptsOnly(exit.cause)) return 0;
+  return 1;
+};
+
+export const findOrphanRclonePids = (
+  entries: ReadonlyArray<{ readonly pid: number; readonly cmdline: string }>,
+  cacheDir: string,
+): ReadonlyArray<number> => {
+  const pids: Array<number> = [];
+  for (const entry of entries) {
+    const argv = entry.cmdline.split("\0").filter((arg) => arg.length > 0);
+    if (argv.length === 0) continue;
+    const bin = argv[0]!;
+    const isRclone = bin === "rclone" || bin.endsWith("/rclone");
+    if (!isRclone) continue;
+    if (argv.includes(cacheDir) || argv.some((arg) => arg === `--cache-dir=${cacheDir}`)) {
+      pids.push(entry.pid);
+    }
+  }
+  return pids;
+};
+
+export const findGuardFuseMounts = (
+  procMounts: string,
+  directory: string,
+  guardPrefix: string,
+): ReadonlyArray<string> => {
+  const normalizedDir = directory.length > 1 ? directory.replace(/\/+$/, "") : directory;
+  const targetPrefix = `${normalizedDir}/${guardPrefix}`;
+  const mounts: Array<string> = [];
+  for (const line of procMounts.split("\n")) {
+    if (line.length === 0) continue;
+    const parts = line.split(" ");
+    if (parts.length < 3 || !parts[2]!.startsWith("fuse")) continue;
+    const candidate = parts[1]!
+      .replaceAll("\\040", " ")
+      .replaceAll("\\011", "\t")
+      .replaceAll("\\012", "\n")
+      .replaceAll("\\134", "\\");
+    if (candidate.startsWith(targetPrefix)) {
+      mounts.push(candidate);
+    }
+  }
+  return mounts;
+};
 
 const openExclusiveLockDb = (lockPath: string): NodeSqlite.DatabaseSync => {
   const db = new NodeSqlite.DatabaseSync(lockPath);
@@ -211,8 +267,14 @@ export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCa
         }
       }
     }
+    const dataFileSet = new Set(dataFiles);
     for (const rel of dataFiles) {
       if (!validMeta.has(rel)) {
+        corrupt.add(rel);
+      }
+    }
+    for (const rel of validDirty) {
+      if (!dataFileSet.has(rel)) {
         corrupt.add(rel);
       }
     }
@@ -292,6 +354,30 @@ export const waitForWritableCacheClean = Effect.fn("SandboxFiles.waitForWritable
   },
 );
 
+const writeRecoveryMarkerAtomically = Effect.fn("SandboxFiles.writeRecoveryMarker")(function* (
+  mountPath: string,
+  recoveryParentDir: string,
+  recovery: string,
+  dirtyFiles: ReadonlyArray<string>,
+  now: number,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const marker = writableRecoveryMarkerFor(paths, mountPath);
+  const payload = yield* encodeRecoveryMarker({
+    mount: mountPath,
+    recovery,
+    dirtyFiles,
+    recordedAtMs: now,
+  });
+  const tmpMarker = `${marker}.tmp-${now}`;
+  yield* fs.writeFileString(tmpMarker, payload);
+  yield* fs
+    .rename(tmpMarker, marker)
+    .pipe(Effect.onError(() => fs.remove(tmpMarker).pipe(Effect.ignore)));
+  return marker;
+});
+
 const quarantineCorruptCacheDir = Effect.fn("SandboxFiles.quarantineCorruptCacheDir")(function* (
   cacheDir: string,
   mountPath: string,
@@ -305,26 +391,152 @@ const quarantineCorruptCacheDir = Effect.fn("SandboxFiles.quarantineCorruptCache
     recoveryParentDir,
     `.dirty-cache-recovery-${now}-${paths.basename(cacheDir)}`,
   );
+  // Persist the recovery marker BEFORE moving the cache so ENOSPC or a crash can never leave
+  // an absent cache directory without a recovery barrier. If writing the marker fails, leave
+  // the original cache directory untouched so the next startup still detects the corruption.
+  const markerResult = yield* writeRecoveryMarkerAtomically(
+    mountPath,
+    recoveryParentDir,
+    recovery,
+    dirtyFiles,
+    now,
+  ).pipe(Effect.result);
+  if (markerResult._tag === "Failure") {
+    yield* Effect.logError(
+      "Failed to persist recovery marker; leaving corrupt sandbox output cache intact in place",
+      {
+        mount: mountPath,
+        cacheDir,
+        dirtyFiles,
+      },
+    );
+    return {
+      preservedPath: cacheDir,
+      marker: writableRecoveryMarkerFor(paths, mountPath),
+      markerWritten: false as const,
+    };
+  }
+  const marker = markerResult.success;
   const preservedPath = yield* fs.rename(cacheDir, recovery).pipe(
     Effect.as(recovery),
     Effect.orElseSucceed(() => cacheDir),
   );
-  const marker = writableRecoveryMarkerFor(paths, mountPath);
-  const markerPayload = yield* encodeRecoveryMarker({
-    mount: mountPath,
-    recovery: preservedPath,
-    dirtyFiles,
-    recordedAtMs: now,
-  }).pipe(Effect.orElseSucceed(() => ""));
-  yield* fs.writeFileString(marker, markerPayload).pipe(Effect.ignore);
+  if (preservedPath !== recovery) {
+    yield* writeRecoveryMarkerAtomically(
+      mountPath,
+      recoveryParentDir,
+      preservedPath,
+      dirtyFiles,
+      now,
+    ).pipe(Effect.ignore);
+  }
   yield* Effect.logError("Quarantined unreadable or unconfirmed sandbox output cache", {
     mount: mountPath,
     recovery: preservedPath,
     marker,
     dirtyFiles,
   });
-  return { preservedPath, marker };
+  return { preservedPath, marker, markerWritten: true as const };
 });
+
+export const cleanupGuardTarget = Effect.fn("SandboxFiles.cleanupGuardTarget")(function* (
+  guardDir: string,
+  mountTarget: string,
+  mountPath: string,
+  recoveryParentDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const entries = yield* fs.readDirectory(mountTarget).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed([] as Array<string>),
+    ),
+    Effect.orElseSucceed(() => ["<unreadable-guard-target>"] as Array<string>),
+  );
+  if (entries.length === 0) {
+    yield* fs.remove(guardDir, { recursive: true }).pipe(Effect.ignore);
+    return { preserved: false as const };
+  }
+  // Never recursively delete unexpected files found inside an unmounted guard target.
+  const now = yield* Clock.currentTimeMillis;
+  const recovery = paths.join(
+    recoveryParentDir,
+    `.local-recovery-${now}-${paths.basename(mountPath)}`,
+  );
+  const markerResult = yield* writeRecoveryMarkerAtomically(
+    mountPath,
+    recoveryParentDir,
+    recovery,
+    entries,
+    now,
+  ).pipe(Effect.result);
+  const preservedPath =
+    markerResult._tag === "Success"
+      ? yield* fs.rename(mountTarget, recovery).pipe(
+          Effect.as(recovery),
+          Effect.orElseSucceed(() => mountTarget),
+        )
+      : mountTarget;
+  if (preservedPath === recovery) {
+    yield* fs.remove(guardDir, { recursive: true }).pipe(Effect.ignore);
+  }
+  yield* Effect.logError(
+    "Preserved unexpected local files found in unmounted sandbox guard directory",
+    {
+      mount: mountPath,
+      recovery: preservedPath,
+      entries,
+    },
+  );
+  return { preserved: true as const, recovery: preservedPath, entries };
+});
+
+// Keep a healthy recovering mount alive across polling deadlines until rclone finishes flushing
+// pre-existing dirty entries, then publish. Only abort early if the cache turns corrupt or the
+// mount loses health (e.g. unexpected unmount or scope close at credential renewal).
+export const runWritableRecoveryWatcher = Effect.fn("SandboxFiles.runWritableRecoveryWatcher")(
+  function* (input: {
+    readonly cacheDir: string;
+    readonly mountPath: string;
+    readonly pollInterval?: Duration.Input;
+    readonly requiredCleanPolls?: number;
+    readonly isHealthy: () => Effect.Effect<boolean>;
+    readonly onClean: () => Effect.Effect<void>;
+    readonly onCorrupt: (dirtyFiles: ReadonlyArray<string>) => Effect.Effect<void>;
+    readonly onPoll?: (state: WritableCacheState) => Effect.Effect<void>;
+  }) {
+    const pollInterval = Duration.fromInputUnsafe(input.pollInterval ?? WRITABLE_CACHE_FLUSH_POLL);
+    const requiredCleanPolls = input.requiredCleanPolls ?? WRITABLE_CACHE_CLEAN_POLLS;
+    let consecutiveClean = 0;
+    for (;;) {
+      if (!(yield* input.isHealthy())) {
+        return { outcome: "unhealthy" as const };
+      }
+      const state = yield* inspectWritableCacheDir(input.cacheDir);
+      if (input.onPoll) {
+        yield* input.onPoll(state);
+      }
+      if (state.status === "corrupt") {
+        yield* input.onCorrupt(state.dirtyFiles);
+        return { outcome: "corrupt" as const, dirtyFiles: state.dirtyFiles };
+      }
+      if (state.clean) {
+        consecutiveClean += 1;
+        if (consecutiveClean >= requiredCleanPolls) {
+          if (!(yield* input.isHealthy())) {
+            return { outcome: "unhealthy" as const };
+          }
+          yield* input.onClean();
+          return { outcome: "published" as const };
+        }
+      } else {
+        consecutiveClean = 0;
+      }
+      yield* Effect.sleep(pollInterval);
+    }
+  },
+);
 
 export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCacheDir")(function* (
   cacheDir: string,
@@ -669,9 +881,31 @@ export const runSandboxFiles = Effect.fn("SandboxFiles.run")(function* (
   deps: SandboxFilesDeps,
   project?: ProjectSlug,
 ) {
+  const mounts = project === undefined ? SANDBOX_FILES_MOUNTS : [projectOutputsMount(project)];
   yield* Effect.forEach(
-    project === undefined ? SANDBOX_FILES_MOUNTS : [projectOutputsMount(project)],
-    (mount) => superviseSandboxFilesMount(deps, mount).pipe(Effect.scoped),
+    mounts,
+    (mount) => {
+      const supervised = superviseSandboxFilesMount(deps, mount).pipe(Effect.scoped);
+      // In single-project mode, propagate fatal recovery errors so the helper exits non-zero.
+      // In default daemon mode, isolate fatal writable recovery errors so read-only files/ and
+      // projects/ mounts stay up instead of flapping in a boot restart loop.
+      if (project !== undefined || mount.mode !== "read-write") {
+        return supervised;
+      }
+      return supervised.pipe(
+        Effect.catchTags({
+          SandboxFilesRecoveryError: (error) =>
+            Effect.logError(
+              "Writable sandbox output mount halted pending recovery; keeping read-only mounts active",
+              { mount: mount.path, detail: error.detail },
+            ).pipe(
+              Effect.andThen(
+                deps.onUnflushedExit ? deps.onUnflushedExit(mount, "corrupt") : Effect.void,
+              ),
+            ),
+        }),
+      );
+    },
     { concurrency: "unbounded", discard: true },
   );
 });

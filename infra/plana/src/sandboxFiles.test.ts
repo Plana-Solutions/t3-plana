@@ -1,20 +1,22 @@
-import * as Deferred from "effect/Deferred";
-import * as Exit from "effect/Exit";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { reserveOutputs, publishOutputs } from "@t3tools/shared/sandboxOutputs";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
-import * as Scope from "effect/Scope";
 import { describe, expect, it } from "@effect/vitest";
-import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
+import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
+import { publishOutputs, reserveOutputs } from "@t3tools/shared/sandboxOutputs";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -22,19 +24,28 @@ import {
   SANDBOX_FILES_MOUNTS,
   SandboxFilesCredentialsError,
   type SandboxFilesDeps,
+  SandboxFilesRecoveryError,
   type WritableCacheState,
   acquireWritableMountLock,
+  cleanupGuardTarget,
   finalizeWritableCacheDir,
+  findGuardFuseMounts,
+  findOrphanRclonePids,
   inspectWritableCacheDir,
   parseFuseMountedFromProcMounts,
   prepareWritableCacheDir,
+  runSandboxFiles,
+  runWritableRecoveryWatcher,
+  sandboxFilesExitCode,
   superviseSandboxFilesMount,
   waitForWritableCacheClean,
   writableCacheDirFor,
+  writableGuardPrefixFor,
   writableRecoveryMarkerFor,
 } from "./sandboxFiles.ts";
 
 const HOUR = 3_600_000;
+const decodeProjectSlug = Schema.decodeUnknownEffect(ProjectSlug);
 const [filesMount, outputsMount] = SANDBOX_FILES_MOUNTS as [
   (typeof SANDBOX_FILES_MOUNTS)[number],
   (typeof SANDBOX_FILES_MOUNTS)[number],
@@ -412,8 +423,193 @@ describe("superviseSandboxFilesMount", () => {
           prepareWritableCacheDir(orphanCache, corruptMount, root),
         );
         expect(blocked).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
+
+        // Case 3: Dirty: true metadata without corresponding data bytes is classified as corrupt.
+        const missingDataMount = paths.join(root, "case-3");
+        const missingDataCache = writableCacheDirFor(paths, missingDataMount);
+        yield* fs.makeDirectory(`${missingDataCache}/vfsMeta/r2/bucket/outputs`, {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          `${missingDataCache}/vfsMeta/r2/bucket/outputs/ghost.txt`,
+          rcloneVfsMeta(true, 42),
+        );
+        expect(yield* inspectWritableCacheDir(missingDataCache)).toEqual({
+          status: "corrupt",
+          clean: false,
+          dirtyFiles: ["r2/bucket/outputs/ghost.txt"],
+        });
+
+        // Case 4: if writing the recovery marker fails (e.g. ENOSPC / unwritable parent), the
+        // corrupt cache stays intact in place so restart still detects corruption and blocks.
+        const unwritableParent = paths.join(root, "readonly-parent");
+        const protectedMount = paths.join(unwritableParent, "case-4");
+        const protectedCache = writableCacheDirFor(paths, protectedMount);
+        yield* fs.makeDirectory(`${protectedCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(`${protectedCache}/vfs/r2/bucket/outputs/unsaved.bin`, "data");
+        yield* fs.chmod(unwritableParent, 0o555);
+        yield* Effect.gen(function* () {
+          const firstAttempt = yield* Effect.flip(
+            prepareWritableCacheDir(protectedCache, protectedMount, unwritableParent),
+          );
+          expect(firstAttempt).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
+          expect(yield* fs.exists(protectedCache)).toBe(true);
+          const secondAttempt = yield* Effect.flip(
+            prepareWritableCacheDir(protectedCache, protectedMount, unwritableParent),
+          );
+          expect(secondAttempt).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
+        }).pipe(Effect.ensuring(fs.chmod(unwritableParent, 0o700).pipe(Effect.ignore)));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "keeps a healthy recovering mount alive past 125 seconds and publishes only after writeback completes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const cacheDir = `${root}/.cache-outputs`;
+        const dataFile = `${cacheDir}/vfs/r2/bucket/outputs/big.bin`;
+        const metaFile = `${cacheDir}/vfsMeta/r2/bucket/outputs/big.bin`;
+        yield* fs.makeDirectory(`${cacheDir}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${cacheDir}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(dataFile, "large-payload");
+        yield* fs.writeFileString(metaFile, rcloneVfsMeta(true, 13));
+
+        let publishedCount = 0;
+        const polls = yield* Queue.unbounded<WritableCacheState>();
+        const watcher = yield* runWritableRecoveryWatcher({
+          cacheDir,
+          mountPath: "/mnt/plana/outputs",
+          isHealthy: () => Effect.succeed(true),
+          onClean: () => Effect.sync(() => void (publishedCount += 1)),
+          onCorrupt: () => Effect.die("unexpected corrupt"),
+          onPoll: (state) => Queue.offer(polls, state).pipe(Effect.asVoid),
+        }).pipe(Effect.forkChild);
+
+        expect((yield* Queue.take(polls)).status).toBe("dirty");
+        // Advance 125 seconds (250 polls at 500ms) while upload is still running.
+        for (let i = 0; i < 250; i += 1) {
+          yield* TestClock.adjust(500);
+          expect((yield* Queue.take(polls)).status).toBe("dirty");
+        }
+        expect(publishedCount).toBe(0);
+
+        yield* fs.writeFileString(metaFile, rcloneVfsMeta(false, 13));
+        yield* TestClock.adjust(500);
+        expect((yield* Queue.take(polls)).status).toBe("clean");
+        yield* TestClock.adjust(500);
+        expect((yield* Queue.take(polls)).status).toBe("clean");
+        expect(yield* Fiber.join(watcher)).toEqual({ outcome: "published" });
+        expect(publishedCount).toBe(1);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "isolates fatal outputs recovery errors in daemon mode while propagating them in project mode",
+    () =>
+      Effect.gen(function* () {
+        const events: Array<string> = [];
+        const unflushed: Array<string> = [];
+        const deps: SandboxFilesDeps = {
+          mount: (options) =>
+            Effect.gen(function* () {
+              if (options.mode === "read-write") {
+                return yield* new SandboxFilesRecoveryError({
+                  path: options.path ?? "",
+                  detail: "corrupt cache",
+                  fatal: true,
+                });
+              }
+              events.push(`mount ${options.path}`);
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => void events.push(`unmount ${options.path}`)),
+              );
+              return options.path ?? "";
+            }),
+          fetchCredentials: (m) =>
+            Effect.succeed(
+              credentialsExpiringAt(HOUR, m.path, m.mode === "read-write" ? "outputs" : "files"),
+            ),
+          onUnflushedExit: (m, status) =>
+            Effect.sync(() => void unflushed.push(`${m.path}:${status}`)),
+        };
+
+        // Default daemon mode: outputs fails fatal, read-only files/ and projects/ remain mounted.
+        const daemon = yield* runSandboxFiles(deps).pipe(Effect.forkChild);
+        yield* TestClock.adjust(0);
+        expect(events).toEqual(["mount /mnt/plana/files", "mount /mnt/plana/projects"]);
+        expect(unflushed).toEqual(["/mnt/plana/outputs:corrupt"]);
+        yield* Fiber.interrupt(daemon);
+
+        // Single-project mode: fatal recovery error fails runSandboxFiles (non-zero exit).
+        const slug = yield* decodeProjectSlug("case-1");
+        const projectFailure = yield* Effect.flip(runSandboxFiles(deps, slug));
+        expect(projectFailure).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
+      }),
+  );
+
+  it.effect("preserves unexpected local files inside a guard target instead of deleting them", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const paths = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const mountPath = paths.join(root, "outputs");
+      const guardDir = yield* fs.makeTempDirectory({
+        directory: root,
+        prefix: writableGuardPrefixFor(paths, mountPath),
+      });
+      const mountTarget = paths.join(guardDir, "mount");
+      yield* fs.makeDirectory(mountTarget);
+      yield* fs.writeFileString(paths.join(mountTarget, "stray.csv"), "a,b\n1,2\n");
+
+      const result = yield* cleanupGuardTarget(guardDir, mountTarget, mountPath, root);
+      expect(result.preserved).toBe(true);
+      if (result.preserved) {
+        expect(yield* fs.readFileString(paths.join(result.recovery, "stray.csv"))).toBe(
+          "a,b\n1,2\n",
+        );
+        expect(yield* fs.exists(writableRecoveryMarkerFor(paths, mountPath))).toBe(true);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it("matches only orphaned rclone processes and guard FUSE mounts for the target mount", () => {
+    const cacheDir = "/mnt/plana/project-outputs/.cache-case-1";
+    expect(
+      findOrphanRclonePids(
+        [
+          { pid: 10, cmdline: "/usr/bin/rclone\0mount\0r2:b\0/m\0--cache-dir\0" + cacheDir },
+          { pid: 11, cmdline: "rclone\0mount\0r2:b\0/m\0--cache-dir=" + cacheDir },
+          {
+            pid: 12,
+            cmdline:
+              "rclone\0mount\0r2:b\0/m\0--cache-dir\0/mnt/plana/project-outputs/.cache-case-2",
+          },
+          { pid: 13, cmdline: "node\0helper.mjs\0" + cacheDir },
+        ],
+        cacheDir,
+      ),
+    ).toEqual([10, 11]);
+
+    const procMounts = [
+      "overlay /mnt/plana/project-outputs/.guard-case-1-abc overlay ro 0 0",
+      "r2:b /mnt/plana/project-outputs/.guard-case-1-abc/mount fuse.rclone rw 0 0",
+      "r2:b /mnt/plana/project-outputs/.guard-case-2-def/mount fuse.rclone rw 0 0",
+    ].join("\n");
+    expect(findGuardFuseMounts(procMounts, "/mnt/plana/project-outputs", ".guard-case-1-")).toEqual(
+      ["/mnt/plana/project-outputs/.guard-case-1-abc/mount"],
+    );
+  });
+
+  it("maps clean SIGTERM interruption to exit 0 and dirty or fatal exits to exit 1", () => {
+    const interrupted = Exit.failCause(Cause.interrupt());
+    expect(sandboxFilesExitCode(Exit.void, false)).toBe(0);
+    expect(sandboxFilesExitCode(interrupted, false)).toBe(0);
+    expect(sandboxFilesExitCode(interrupted, true)).toBe(1);
+    expect(sandboxFilesExitCode(Exit.void, true)).toBe(1);
+    expect(sandboxFilesExitCode(Exit.fail("boom"), false)).toBe(1);
+  });
 
   it.effect("serializes concurrent helpers with an exclusive per-output-path process lock", () =>
     Effect.gen(function* () {

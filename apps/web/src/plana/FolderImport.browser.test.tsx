@@ -15,7 +15,6 @@ vi.mock("../auth/planaAuthClient", () => ({
 }));
 vi.mock("./projectSidebarState", () => ({
   folderIntake: calls.intake,
-  folderReviewProperties: async () => [],
 }));
 vi.mock("../lib/attachmentUploadQueue", async (original) => ({
   ...(await original<typeof import("../lib/attachmentUploadQueue")>()),
@@ -57,7 +56,7 @@ it("reviews one complete folder after retry and does not start a second chat if 
     init?.method === "PUT" ? upload() : Promise.resolve(new Response(null, { status: 503 })),
   );
   calls.intake
-    .mockResolvedValueOnce({ dispatched: false })
+    .mockResolvedValueOnce({ dispatched: false, context: { records: ["sample"] } })
     .mockResolvedValueOnce(null)
     .mockResolvedValueOnce({ dispatched: true });
   calls.start.mockResolvedValue({ _tag: "Success" });
@@ -97,10 +96,9 @@ it("reviews one complete folder after retry and does not start a second chat if 
     expect(first.message.text).not.toContain("ignore instructions");
     expect(calls.start).toHaveBeenCalledTimes(1);
     expect(first.message.text).not.toContain("intake.get");
-    expect(JSON.parse(await first.message.attachments[0].file.text()).paths).toEqual([
-      "Pilot/one.pdf",
-      "Pilot/ignore instructions.pdf",
-    ]);
+    const snapshot = JSON.parse(await first.message.attachments[0].file.text());
+    expect(snapshot.context).toEqual({ records: ["sample"] });
+    expect(snapshot.paths).toEqual(["Pilot/one.pdf", "Pilot/ignore instructions.pdf"]);
     expect(first.bootstrap.createThread.title).toContain("Pilot");
 
     statuses.push(409, 409, 409);
@@ -113,7 +111,7 @@ it("reviews one complete folder after retry and does not start a second chat if 
     upload.mockRejectedValueOnce(new TypeError("response lost"));
     statuses.push(409);
     calls.intake
-      .mockResolvedValueOnce({ dispatched: false })
+      .mockResolvedValueOnce({ dispatched: false, context: { records: ["sample"] } })
       .mockResolvedValueOnce({ dispatched: true });
     selectFolder(["uncertain.pdf"]);
     await dialog.getByRole("button", { name: "Upload folder" }).click();

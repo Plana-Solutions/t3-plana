@@ -396,11 +396,14 @@ describe("PlanaProjectSidebar in Chromium", () => {
 
     await userEvent.click(screen.getByText(cases[0]!.title));
 
+    const ref = scopeThreadRef(environmentId, newThreadId);
     await vi.waitFor(() =>
-      expect(startThread).toHaveBeenCalledExactlyOnceWith(
-        scopeProjectRef(environmentId, hiddenProjectId),
-      ),
+      expect(caseLinks.forDraft(appAtomRegistry, ref, hiddenProjectId)?.key).toMatchObject({
+        scope: `${APP_ID}/general`,
+        key: "1",
+      }),
     );
+    caseLinks.clear(appAtomRegistry, ref);
     startThread.mockClear();
     await expect.element(screen.getByText("Alla projekt")).toBeVisible();
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();

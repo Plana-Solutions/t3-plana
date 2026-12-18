@@ -4,6 +4,7 @@ import { Building2Icon, FilesIcon, LayoutDashboardIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
 import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
+import { useRightPanelStore } from "../rightPanelStore";
 import type { ProjectCase, PropertyApp } from "./projectSidebar.logic";
 
 type Props = Pick<ComponentProps<typeof ThreadDetailsCard>, "threadRef" | "anchor" | "handle"> & {
@@ -21,6 +22,8 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const files = sidebarSections?.find((section) => section.id === "files");
   const params = { environmentId, pageTool: app.showCaseTool };
   const to = "/$environmentId/pages/$pageTool";
+  const closePopover = () =>
+    useRightPanelStore.getState().setThreadPanelOpen(card.threadRef, "popover", false);
   return (
     <ThreadDetailsCard
       {...card}
@@ -37,6 +40,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
           {properties?.map((property) => (
             <Link
               key={property.id}
+              onClick={closePopover}
               className={row}
               to={to}
               params={{ environmentId, pageTool: app.showPropertyTool }}
@@ -50,6 +54,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
             {files && (
               <Link
                 className={row}
+                onClick={closePopover}
                 to={to}
                 params={params}
                 search={{ args: { desk, key, section: files.id } }}
@@ -58,7 +63,13 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 <span className="truncate">{files.label}</span>
               </Link>
             )}
-            <Link className={row} to={to} params={params} search={{ args: { desk, key } }}>
+            <Link
+              className={row}
+              to={to}
+              params={params}
+              search={{ args: { desk, key } }}
+              onClick={closePopover}
+            >
               <LayoutDashboardIcon />
               {gt`Overview`}
             </Link>

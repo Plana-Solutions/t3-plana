@@ -208,10 +208,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =
-    !background &&
-    thread &&
-    target?.environmentId === thread.environmentId &&
-    target.app?.overviewTool
+    thread && target?.environmentId === thread.environmentId && target.app
       ? target.environmentId
       : null;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -220,12 +217,12 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const title = project?.title;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState retains the foreground chat's selection when a property chip leaves the chat route
   useLayoutEffect(() => {
-    if (!environmentId || !appId || !canOperate) return;
+    if (background || !environmentId || !appId || !canOperate) return;
     appAtomRegistry.set(
       planaSidebarView(environmentId, appId),
       desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
     );
-  }, [environmentId, appId, canOperate, desk, key, title]);
+  }, [background, environmentId, appId, canOperate, desk, key, title]);
   const projects = useEnvironmentQuery(
     project &&
       target?.app &&
@@ -247,6 +244,8 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
     );
   return {
     title: `${project.displayKey} ${current?.title ?? project.title}`,
+    deleted: !!current?.deletedAt,
+    loading: projects.isPending,
     details: canOperate && app && current && !current.deletedAt ? { app, project: current } : null,
   };
 }
@@ -642,14 +641,23 @@ function useOpenProject(
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject } = useScratchProject();
   return async (project: ProjectCase) => {
-    appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
+    const view = planaSidebarView(environmentId, app.id);
+    const selected = openProjectView(project);
+    appAtomRegistry.set(view, selected);
     if (!canOperate) return;
     onNavigate?.();
     const chat = projectChatTarget(environmentId, app, project, deskProjects);
     if (chat) {
       const location = router.state.location;
-      const started = await startProjectChat(chat, { router, handleNewThread, openScratchProject });
-      if (started || router.state.location !== location) return;
+      const isCurrent = () =>
+        router.state.location === location && appAtomRegistry.get(view) === selected;
+      const started = await startProjectChat(chat, {
+        router,
+        handleNewThread,
+        openScratchProject,
+        isCurrent,
+      });
+      if (started || !isCurrent()) return;
     }
     await router.navigate({
       to: "/$environmentId/pages/$pageTool",

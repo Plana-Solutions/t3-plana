@@ -151,7 +151,19 @@ export async function resolveProjectChatLink(
     AtomRegistry.getResult(
       appAtomRegistry,
       appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key }),
-    ).pipe(Effect.orElseSucceed(() => null)),
+      { suspendOnWaiting: true },
+    ).pipe(
+      Effect.zipWith(
+        AtomRegistry.getResult(
+          appAtomRegistry,
+          issueTrackerEnvironment.connections({ environmentId, input: {} }),
+          { suspendOnWaiting: true },
+        ),
+        (result) => result,
+        { concurrent: true },
+      ),
+      Effect.orElseSucceed(() => null),
+    ),
   );
   const project = decodeProjectCase(data).find((item) => item.desk === desk && item.key === key);
   return projectChatTarget(
@@ -168,17 +180,19 @@ type ChatActions = {
   readonly handleNewThread: NewThreadHandler;
   readonly openScratchProject: ScratchActions["openScratchProject"];
   readonly onNavigate?: () => void;
+  readonly isCurrent?: () => boolean;
 };
 
 export async function startProjectChat(
   { environmentId, app, project, deskProject }: ProjectChat,
-  { router, handleNewThread, openScratchProject, onNavigate }: ChatActions,
+  { router, handleNewThread, openScratchProject, onNavigate, isCurrent }: ChatActions,
 ) {
   if (project.deletedAt) return;
   let workspace = deskProject;
   if (!workspace) {
+    const location = router.state.location;
     const scratch = await openScratchProject(environmentId);
-    if (!scratch) return;
+    if (!scratch || router.state.location !== location || isCurrent?.() === false) return;
     workspace = scopeProjectRef(environmentId, scratch.id);
   }
   onNavigate?.();

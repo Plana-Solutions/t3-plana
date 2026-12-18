@@ -110,7 +110,8 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   const id = app ? JSON.stringify([scope, sourceId, app.id]) : JSON.stringify([scope, sourceId]);
   if (!scope || !target) return null;
   const persist = async () => {
-    const origin = originatingThread(source);
+    const supportsProjects = !app || app.projectTool === app.id + ".artifacts.library";
+    const origin = supportsProjects ? originatingThread(source) : null;
     const thread = origin && readThreadShell(origin);
     let issues = thread?.issues;
     if (origin && !thread) {
@@ -168,7 +169,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
       const ok = await saveAnswer(appAtomRegistry, environmentId, app, {
         name: title,
         source: sourceKey,
-        ...(project && app.projectTool === app.id + ".artifacts.library" ? { project } : {}),
+        ...(project ? { project } : {}),
         text: source.kind === "answer" ? source.text : "",
         visualizations: parts.flatMap((p) =>
           p.type === "html" ? [{ title: p.title, body: p.body }] : [],

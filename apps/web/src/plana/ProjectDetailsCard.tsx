@@ -30,7 +30,12 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const files = sidebarSections?.find((section) => section.id === "files");
   const canOpen = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const documents = useDocumentTarget(environmentId);
-  const library = documents?.app && documents.app.id + ".artifacts.library";
+  const library =
+    canOpen &&
+    documents?.app &&
+    documents.app.projectTool === documents.app.id + ".artifacts.library"
+      ? documents.app.projectTool
+      : null;
   const params = { environmentId, pageTool: app.showCaseTool };
   const to = "/$environmentId/pages/$pageTool";
   const closePopover = () =>
@@ -38,7 +43,15 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const details = (openLibrary?: () => void) => (
     <ThreadDetailsCard
       {...card}
-      contentKey={JSON.stringify([desk, key, title, state.name, properties?.length, files?.id])}
+      contentKey={JSON.stringify([
+        desk,
+        key,
+        title,
+        state.name,
+        properties?.length,
+        files?.id,
+        Boolean(library || openLibrary),
+      ])}
     >
       {() => (
         <div className="p-2 text-sm">
@@ -74,7 +87,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 <span className="truncate">{files.label}</span>
               </Link>
             )}
-            {canOpen && documents && library && documents.app?.projectTool === library && (
+            {library && (
               <Link
                 className={row}
                 to={to}
@@ -83,7 +96,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 search={{ args: { project: { app: app.id, desk, key } } }}
               >
                 <AppWindowIcon />
-                {gt`Working documents`}
+                <span className="truncate">{gt`Working documents`}</span>
               </Link>
             )}
             {openLibrary && (
@@ -96,7 +109,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 }}
               >
                 <AppWindowIcon />
-                {gt`Working documents`}
+                <span className="truncate">{gt`Working documents`}</span>
               </button>
             )}
             <Link

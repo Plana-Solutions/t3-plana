@@ -1,3 +1,4 @@
+import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { randomUUID } from "~/lib/utils";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
@@ -11,6 +12,15 @@ export const projectLink = ({ app, desk, key }: Omit<DocumentProject, "title">, 
   app && app !== primary
     ? "c:" + [app, desk, key].map(encodeURIComponent).join("/")
     : "c:" + desk + ":" + key;
+
+export function projectLabel(id: string) {
+  const value = id.slice(2);
+  const parts = value.includes(":")
+    ? value.split(":")
+    : value.split("/").map(safeDecodeURIComponent);
+  const key = parts.pop();
+  return [parts.join(" · "), "#" + key].filter(Boolean).join(" · ");
+}
 
 export type Part = { type: "html" | "md"; title: string; body: string; controls?: string };
 export type Entry = {

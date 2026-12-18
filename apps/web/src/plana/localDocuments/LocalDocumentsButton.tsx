@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useGT } from "gt-react";
+import { msg, useGT } from "gt-react";
+import { m } from "~/i18n/messages";
 import {
   parseExecutorDeskScope,
   type EnvironmentId,
@@ -19,6 +20,7 @@ import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { planaCatalog, devDocumentAppId, documentApp, saveAnswer } from "../projectSidebarState";
+import { orchestrationEnvironment } from "~/state/orchestration";
 import { readThreadShell } from "~/state/entities";
 import { findPropertyApp, isExecutorAppLink, linkedCase } from "../projectSidebar.logic";
 import {
@@ -90,6 +92,9 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   const scope = target?.scope;
   const app = target?.app;
   const connection = usePreparedConnection(environmentId);
+  const loadFamily = useAtomQueryRunner(orchestrationEnvironment.threadFamily, {
+    reportFailure: false,
+  });
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     refresh: true,
     reportFailure: false,
@@ -104,7 +109,16 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
   const persist = async () => {
     const origin = originatingThread(source);
     const thread = origin && readThreadShell(origin);
-    const links = thread?.issues?.filter((issue) => isExecutorAppLink(issue, null));
+    let issues = thread?.issues;
+    if (origin && !thread) {
+      const result = await loadFamily({ environmentId, input: { threadId: origin.threadId } });
+      const parent =
+        result._tag === "Success" &&
+        result.value.threads.find((entry) => entry.id === origin.threadId);
+      if (!parent) throw Error(m(msg("This thread is no longer available")));
+      issues = parent.issues;
+    }
+    const links = issues?.filter((issue) => isExecutorAppLink(issue, null));
     const link = linkedCase(links, target.appId);
     const desk = link && parseExecutorDeskScope(link.scope);
     const project =

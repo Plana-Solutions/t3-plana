@@ -1,5 +1,4 @@
 import "../pageLayout.css";
-import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { SidebarMenu } from "~/components/ui/sidebar";
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
@@ -34,6 +33,7 @@ import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { NativePreview, exportBody } from "./NativePreview";
 import {
   projectLink,
+  projectLabel,
   emptyDraft,
   documents,
   type DocumentProject,
@@ -121,14 +121,10 @@ export function LocalLibrary({
   const byId = new Map(available.map((choice) => [choice.id, choice]));
   function includeProject(id: string) {
     if (!id.startsWith("c:") || byId.has(id)) return;
-    const value = id.slice(2);
-    const parts = value.includes(":")
-      ? value.split(":")
-      : value.split("/").map(safeDecodeURIComponent);
-    const key = parts.pop();
-    byId.set(id, { id, title: [parts.join(" · "), "#" + key].filter(Boolean).join(" · ") });
+    byId.set(id, { id, title: projectLabel(id) });
   }
   includeProject(projectId);
+  draft?.links.forEach(includeProject);
   for (const entry of catalog ?? []) entry.links.forEach(includeProject);
   const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title ?? id).join(" · ");
   const choices = Array.from(byId.values());

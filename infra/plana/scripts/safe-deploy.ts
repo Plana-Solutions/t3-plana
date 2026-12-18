@@ -1123,14 +1123,22 @@ const scanTargetDrift = Effect.fn("SafeDeploy.drift")(function* (input: {
 const checkPendingMatchesBaseline = Effect.fn("SafeDeploy.checkPendingMatchesBaseline")(function* (
   context: unknown,
   pending: ApplyReceipt,
+  capturedAllocations?: ReadonlyMap<string, ActiveWorkerDeployment["allocation"]>,
 ) {
   for (const worker of pending.workers) {
     if (!worker.previousVersionId) continue;
-    const live = yield* fetchWorkerDeployment(context, worker.accountId, worker.scriptName, 1);
     const prevAlloc =
       worker.previousAllocation && worker.previousAllocation.length > 0
         ? worker.previousAllocation
         : [{ versionId: worker.previousVersionId, percentage: 100 }];
+    const captured = capturedAllocations?.get(`${worker.accountId}:${worker.scriptName}`);
+    if (captured !== undefined) {
+      if (!allocationsEqual(captured, prevAlloc)) {
+        return false;
+      }
+      continue;
+    }
+    const live = yield* fetchWorkerDeployment(context, worker.accountId, worker.scriptName, 1);
     if (!live.ok || !allocationsEqual(live.deployment.allocation, prevAlloc)) {
       return false;
     }
@@ -1889,6 +1897,15 @@ const deploySingleStack = (input: {
           plannedWorkers.map((worker) => [worker.logicalId, worker.fqn]),
         );
 
+        // Reuse pre-apply captured live allocations for overlapping Worker identities so
+        // inconsistent Cloudflare edge reads cannot disagree between capture and baseline check.
+        const capturedAllocationsByWorker = new Map(
+          plannedWorkers.map((worker) => [
+            `${worker.accountId}:${worker.scriptName}`,
+            worker.previousAllocation,
+          ]),
+        );
+
         // Reconcile any interrupted file-based rollback recovery marker first so a delayed
         // file-based rollback can never overlap a new deploy (while preserving confirmed/pending).
         const existingFileRecovery = yield* store.loadFileRecovery;
@@ -1896,6 +1913,7 @@ const deploySingleStack = (input: {
           const recoveryMatchesBaseline = yield* checkPendingMatchesBaseline(
             snapshot.context,
             existingFileRecovery,
+            capturedAllocationsByWorker,
           );
           if (!recoveryMatchesBaseline) {
             printError(
@@ -1951,6 +1969,7 @@ const deploySingleStack = (input: {
           const pendingMatchesBaseline = yield* checkPendingMatchesBaseline(
             snapshot.context,
             existingPending,
+            capturedAllocationsByWorker,
           );
           const pendingCheck = classifyPendingBeforeDeploy({
             pending: existingPending,
@@ -1963,7 +1982,12 @@ const deploySingleStack = (input: {
             process.exitCode = 1;
             return false;
           }
-          if (pendingCheck.action === "proceed" && !pendingMatchesBaseline) {
+          // Exclude stale pending receipts whose deploymentId was already promoted to confirmed
+          // (e.g. crash between save and clearPending) so new updates still write a fresh receipt.
+          const alreadyPromoted =
+            existingConfirmed !== undefined &&
+            existingConfirmed.deploymentId === existingPending.deploymentId;
+          if (pendingCheck.action === "proceed" && !pendingMatchesBaseline && !alreadyPromoted) {
             unresolvedPending = existingPending;
           }
           if (pendingCheck.action === "finalize-rollback") {
@@ -2119,6 +2143,30 @@ const deploySingleStack = (input: {
           }
         }
 
+        // During forced recovery of an unresolved pending receipt, keep the live pre-apply
+        // deployment as the provenance anchor while carrying the original baseline version and
+        // allocation into confirmed/rollback receipts so auto-rollback targets A rather than B.
+        const preservedBaselineByWorker = new Map<
+          string,
+          {
+            readonly previousVersionId: string;
+            readonly previousAllocation: ActiveWorkerDeployment["allocation"];
+          }
+        >();
+        if (unresolvedPending) {
+          for (const prior of unresolvedPending.workers) {
+            if (prior.previousVersionId !== null) {
+              preservedBaselineByWorker.set(
+                `${prior.logicalId}:${prior.accountId}:${prior.scriptName}`,
+                {
+                  previousVersionId: prior.previousVersionId,
+                  previousAllocation: prior.previousAllocation ?? [],
+                },
+              );
+            }
+          }
+        }
+
         // Verify deployment provenance against Cloudflare's deployment log since previousDeploymentId
         // so any concurrent out-of-band deployment C is rejected before receipt promotion or auto-rollback.
         const snapshots: Array<WorkerSnapshot> = [];
@@ -2129,6 +2177,14 @@ const deploySingleStack = (input: {
           const expectedSecretRemovals = worker.previousSecretNames.filter(
             (name) => !newSecretSet.has(name),
           ).length;
+          const preservedBaseline = preservedBaselineByWorker.get(
+            `${worker.logicalId}:${worker.accountId}:${worker.scriptName}`,
+          );
+          const receiptPreviousVersionId =
+            preservedBaseline?.previousVersionId ?? worker.previousVersionId;
+          const receiptPreviousAllocation = preservedBaseline
+            ? preservedBaseline.previousAllocation
+            : worker.previousAllocation;
           // Ordinary Worker updates and adoptions always upload a new script version; require
           // a newly verified deployment so stale Cloudflare history reads cannot clear recovery.
           const provenance = yield* waitForVerifiedWorkerProvenance(snapshot.context, {
@@ -2153,9 +2209,9 @@ const deploySingleStack = (input: {
               scriptName: worker.scriptName,
               accountId: worker.accountId,
               action: worker.action,
-              previousVersionId: worker.previousVersionId,
-              ...(worker.previousAllocation.length > 0
-                ? { previousAllocation: [...worker.previousAllocation] }
+              previousVersionId: receiptPreviousVersionId,
+              ...(receiptPreviousAllocation.length > 0
+                ? { previousAllocation: [...receiptPreviousAllocation] }
                 : {}),
               deployedVersionId: null,
               deployedDeploymentId: null,
@@ -2167,9 +2223,9 @@ const deploySingleStack = (input: {
             scriptName: worker.scriptName,
             accountId: worker.accountId,
             action: worker.action,
-            previousVersionId: worker.previousVersionId,
-            ...(worker.previousAllocation.length > 0
-              ? { previousAllocation: [...worker.previousAllocation] }
+            previousVersionId: receiptPreviousVersionId,
+            ...(receiptPreviousAllocation.length > 0
+              ? { previousAllocation: [...receiptPreviousAllocation] }
               : {}),
             deployedVersionId: provenance.versionId,
             deployedDeploymentId: provenance.deploymentId,
@@ -2266,6 +2322,7 @@ const deploySingleStack = (input: {
           yield* store.clearReplacementIntent();
         }
 
+        let hasRemainingUnresolvedPending = false;
         if (appliedReceipt) {
           yield* store.save(appliedReceipt);
           saveLocalReceipt(appliedReceipt);
@@ -2280,6 +2337,7 @@ const deploySingleStack = (input: {
             if (remainingUnresolved.length === 0) {
               yield* store.clearPending();
             } else {
+              hasRemainingUnresolvedPending = true;
               yield* store.restorePending({
                 ...unresolvedPending,
                 workers: remainingUnresolved,
@@ -2335,6 +2393,13 @@ const deploySingleStack = (input: {
                 process.exitCode = 1;
                 return false;
               }
+            }
+            if (hasRemainingUnresolvedPending) {
+              printError(
+                "Automatic rollback skipped: other unresolved Workers remain in pending recovery state — inspect and resolve with `deploy:rollback`.",
+              );
+              process.exitCode = 1;
+              return false;
             }
             const liveDeployments = new Map<string, ActiveWorkerDeployment | null>();
             const liveDeploymentIds = new Map<string, string | null>();

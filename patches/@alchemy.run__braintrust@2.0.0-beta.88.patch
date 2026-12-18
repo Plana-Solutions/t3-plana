@@ -1,0 +1,54 @@
+diff --git a/src/Logs/Insert.ts b/src/Logs/Insert.ts
+--- a/src/Logs/Insert.ts
++++ b/src/Logs/Insert.ts
+@@ -27,5 +27,5 @@
+   "Braintrust.Logs.Insert",
+   (
+-    project: Project,
++    project: Pick<Project, "id">,
+   ) => Effect.Effect<
+     (
+@@ -40,5 +40,5 @@
+   Effect.gen(function* () {
+     const auth = yield* bindBraintrust;
+-    return Effect.fn(function* (project: Project) {
++    return Effect.fn(function* (project: Pick<Project, "id">) {
+       const projectId = yield* project.id.asEffect();
+       return (request: InsertProjectLogsRequest) =>
+diff --git a/lib/Logs/Insert.d.ts b/lib/Logs/Insert.d.ts
+--- a/lib/Logs/Insert.d.ts
++++ b/lib/Logs/Insert.d.ts
+@@ -20,5 +20,5 @@
+  * @product Logs
+  */
+-export interface Insert extends Binding.Service<Insert, "Braintrust.Logs.Insert", (project: Project) => Effect.Effect<(request: InsertProjectLogsRequest) => Effect.Effect<Logs.InsertEventsResponse, Logs.CreateProjectLogInsertError, RuntimeContext>>> {
++export interface Insert extends Binding.Service<Insert, "Braintrust.Logs.Insert", (project: Pick<Project, "id">) => Effect.Effect<(request: InsertProjectLogsRequest) => Effect.Effect<Logs.InsertEventsResponse, Logs.CreateProjectLogInsertError, RuntimeContext>>> {
+ }
+ export declare const Insert: Insert;
+diff --git a/src/Logs/Feedback.ts b/src/Logs/Feedback.ts
+--- a/src/Logs/Feedback.ts
++++ b/src/Logs/Feedback.ts
+@@ -19,5 +19,5 @@
+   "Braintrust.Logs.Feedback",
+   (
+-    project: Project,
++    project: Pick<Project, "id">,
+   ) => Effect.Effect<
+     (
+@@ -36,5 +36,5 @@
+   Effect.gen(function* () {
+     const auth = yield* bindBraintrust;
+-    return Effect.fn(function* (project: Project) {
++    return Effect.fn(function* (project: Pick<Project, "id">) {
+       const projectId = yield* project.id.asEffect();
+       return (request: FeedbackProjectLogsRequest) =>
+diff --git a/lib/Logs/Feedback.d.ts b/lib/Logs/Feedback.d.ts
+--- a/lib/Logs/Feedback.d.ts
++++ b/lib/Logs/Feedback.d.ts
+@@ -12,5 +12,5 @@
+  * @product Logs
+  */
+-export interface Feedback extends Binding.Service<Feedback, "Braintrust.Logs.Feedback", (project: Project) => Effect.Effect<(request: FeedbackProjectLogsRequest) => Effect.Effect<Logs.FeedbackResponseSchema, Logs.CreateProjectLogFeedbackError, RuntimeContext>>> {
++export interface Feedback extends Binding.Service<Feedback, "Braintrust.Logs.Feedback", (project: Pick<Project, "id">) => Effect.Effect<(request: FeedbackProjectLogsRequest) => Effect.Effect<Logs.FeedbackResponseSchema, Logs.CreateProjectLogFeedbackError, RuntimeContext>>> {
+ }
+ export declare const Feedback: Feedback;

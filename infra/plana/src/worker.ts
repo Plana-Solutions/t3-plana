@@ -332,6 +332,7 @@ export const layer = PolicyApi.make(
       };
     }
     const braintrust = yield* Braintrust.projectForStage(stage);
+    const logs = braintrust && (yield* AgentTraces.bindLogs(braintrust));
     const filesKey = Option.orElse(sandboxTokenKey, () => filesTokenKey);
     if (Option.isSome(filesKey)) {
       const buckets = new Map<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>();
@@ -633,11 +634,12 @@ export const layer = PolicyApi.make(
           releases,
         ).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
       }
-      if (pathname === tracePath && braintrust && Option.isSome(filesKey)) {
+      if (pathname === tracePath && braintrust && logs && Option.isSome(filesKey)) {
         return yield* AgentTraces.ingest(
           request,
           filesKey.value,
           braintrust,
+          logs,
           resolveUserOrgRole,
           (orgId, revisions) =>
             orgPolicyObjects
@@ -645,7 +647,10 @@ export const layer = PolicyApi.make(
               .getByName(orgId)
               .promptVersions(revisions)
               .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
-        ).pipe(Effect.provide(appLayer));
+        ).pipe(
+          Effect.provide(appLayer),
+          Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+        );
       }
       return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
         ? yield* guardAuthRateLimit(request, pathname, {

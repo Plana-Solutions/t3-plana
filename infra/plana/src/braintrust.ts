@@ -68,7 +68,7 @@ export const projectForStage = Effect.fn("Braintrust.projectForStage")(function*
     projectId: id.value,
     token,
     prompts,
-    ...(live ? { reader: yield* Config.Redacted("BRAINTRUST_API_KEY") } : {}),
+    ...(live ? { reader: yield* Config.Redacted("PLANA_BRAINTRUST_PROMPT_READER") } : {}),
   };
 });
 export type Project = NonNullable<Effect.Success<ReturnType<typeof projectForStage>>>;

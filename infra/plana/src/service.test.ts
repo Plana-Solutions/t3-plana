@@ -1,3 +1,6 @@
+import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
+import { packEnvValue, unpackEnvValue } from "alchemy/RuntimeContext";
 import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import { assert, it } from "@effect/vitest";
 import {
@@ -12,6 +15,7 @@ import { TraceDriver } from "@t3tools/contracts/sandbox";
 import { agentTraceId, hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -21,7 +25,12 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as AgentTraces from "./agentTraces.ts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as TestClock from "effect/testing/TestClock";
-import { applyBraintrustPolicy, refreshProject, type Project } from "./braintrust.ts";
+import {
+  applyBraintrustPolicy,
+  projectForStage,
+  refreshProject,
+  type Project,
+} from "./braintrust.ts";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
@@ -1214,10 +1223,26 @@ it.effect(
       };
       const { layer } = makeTestLayer();
       let partial = false;
-      let nativeStatus = 204;
+      let nativeStatus = 200;
       const native: Request[] = [];
       const sent: Request[] = [];
       const live = { ...project, reader: Redacted.make("reader") };
+      const env: Record<string, string> = {};
+      const runtime = Alchemy.RuntimeContext.of({
+        Type: "worker",
+        id: "policy-test",
+        env,
+        get: <T>(key: string) => Effect.succeed(unpackEnvValue<T>(env[key])),
+        set: (key, output) => {
+          if (!Output.isNamedExpr(output) || !Output.isLiteralExpr(output.expr))
+            return Effect.die("Expected a named literal log binding");
+          env[key] = packEnvValue(output.expr.value);
+          return Effect.succeed(key);
+        },
+      });
+      const logs = yield* AgentTraces.bindLogs(live).pipe(
+        Effect.provideService(Alchemy.RuntimeContext, runtime),
+      );
       const legacy = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org", false);
       assert.equal(legacy.document.agentTraceRevision, first.document.agentTraceRevision);
       const prior = applyBraintrustPolicy(
@@ -1250,6 +1275,7 @@ it.effect(
           ),
           key,
           live,
+          logs,
           () => Effect.succeed(member ? "member" : null),
           (orgId, revisions) =>
             Effect.succeed(
@@ -1259,11 +1285,17 @@ it.effect(
             ),
         ).pipe(
           Effect.provide(layer),
+          Effect.provideService(Alchemy.RuntimeContext, runtime),
           Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
             const outbound = new Request(input, init);
             if (outbound.url.includes("/project_logs/")) {
               native.push(outbound);
-              return new Response(null, { status: nativeStatus });
+              return Response.json(
+                outbound.url.endsWith("/feedback")
+                  ? { status: "success" }
+                  : { row_ids: [span.spanId] },
+                { status: nativeStatus, headers: { location: "https://redirect.invalid/" } },
+              );
             }
             sent.push(outbound);
             if (partial) return new Response(new Uint8Array([10, 2, 8, 1]));
@@ -1322,6 +1354,11 @@ it.effect(
           },
         ],
       });
+      assert.equal(
+        native[0]!.url,
+        "https://api-eu.braintrust.dev/v1/project_logs/" + project.projectId + "/insert",
+      );
+      assert.equal(native[0]!.headers.get("authorization"), "Bearer test-writer");
       assert.equal(native[0]!.redirect, "manual");
       assert.notInclude(encoded, "private instructions");
       const feedback = {
@@ -1333,7 +1370,11 @@ it.effect(
       assert.equal(yield* send(other, feedback), 403);
       assert.equal(yield* send(token, feedback, false), 403);
       assert.equal(yield* send(token, feedback), 204);
-      assert.isTrue(native[1]!.url.endsWith("/feedback"));
+      assert.equal(
+        native[1]!.url,
+        "https://api-eu.braintrust.dev/v1/project_logs/" + project.projectId + "/feedback",
+      );
+      assert.equal(native[1]!.headers.get("authorization"), "Bearer test-writer");
       assert.equal(native[1]!.redirect, "manual");
       const traceId = agentTraceId(revision, hashTelemetryId(feedback.runId));
       assert.deepEqual(yield* Effect.promise(() => native[1]!.json()), {
@@ -1404,21 +1445,39 @@ it.effect(
       partial = true;
       assert.equal(yield* send(token, previous), 202);
       assert.lengthOf(native, 2);
-      nativeStatus = 307;
-      assert.equal(yield* send(token, feedback), 503);
+      const before = sent.length;
+      for (const status of [307, 503]) {
+        nativeStatus = status;
+        const attempts = native.length;
+        assert.equal(yield* send(token, feedback), 503);
+        assert.lengthOf(native, attempts + 1);
+        assert.lengthOf(sent, before);
+      }
     }),
 );
 
 it.effect("refreshes saved instructions and retains the last valid project-local version", () =>
   Effect.gen(function* () {
     const id = "3e7dc540-4149-4dbb-8c2c-b0e42d75f563";
-    const project: Project = {
-      stage: "dev",
-      projectId: "e35b8363-e865-4c94-b9e3-e448aee07e83",
-      token: Redacted.make("writer"),
-      reader: Redacted.make("reader"),
-      prompts: { claudeAgent: [{ id, version: "1", text: "snapshot", latest: true }], codex: [] },
-    };
+    const project = yield* projectForStage("dev").pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown({
+            BRAINTRUST_PROJECT_ID: "e35b8363-e865-4c94-b9e3-e448aee07e83",
+            BRAINTRUST_TRACE_TOKEN: "writer",
+            BRAINTRUST_API_KEY: "writer",
+            PLANA_BRAINTRUST_PROMPT_READER: "reader",
+            PLANA_RESOLVED_PROMPTS: JSON.stringify({
+              claudeAgent: [{ id, version: "1", text: "snapshot", latest: true }],
+              codex: [],
+            }),
+          }),
+        ),
+      ),
+    );
+    assert.isDefined(project);
+    assert.isDefined(project.reader);
+    assert.equal(Redacted.value(project.reader), "reader");
     const read = (
       version: string,
       content: string,

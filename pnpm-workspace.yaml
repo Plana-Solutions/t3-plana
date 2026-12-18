@@ -296,6 +296,8 @@ patchedDependencies:
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch
+  # Log bindings only need the ID output of an externally managed Braintrust project.
+  "@alchemy.run/braintrust@2.0.0-beta.88": patches/@alchemy.run__braintrust@2.0.0-beta.88.patch
   "@alchemy.run/test@2.0.0-beta.88": patches/@alchemy.run__test@2.0.0-beta.88.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch

@@ -1,3 +1,8 @@
+import * as Braintrust from "@alchemy.run/braintrust";
+import * as Retry from "@distilled.cloud/braintrust/Retry";
+import * as Output from "alchemy/Output";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Layer from "effect/Layer";
 import { agentTraceRevisionFor, allowsTraceRevision } from "@t3tools/contracts";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Schema from "effect/Schema";
@@ -7,7 +12,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Request from "effect/http/HttpClientRequest";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -159,27 +163,40 @@ function traceData(
   };
 }
 
-const writeNative = Effect.fn("AgentTraces.writeNative")(function* (
-  project: Project,
-  operation: "feedback" | "insert",
-  body: object,
-) {
-  yield* Request.post(apiBaseUrl + "/v1/project_logs/" + project.projectId + "/" + operation).pipe(
-    Request.bearerToken(Redacted.value(project.token)),
-    Request.bodyJson(body),
-    Effect.flatMap(HttpClient.execute),
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    // Workers reject redirect: "error". Keep the bearer on this origin and reject 3xx above.
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-    Effect.timeout("2 seconds"),
+// The project already exists. Neither scoped credential can read project settings.
+export const bindLogs = Effect.fn("AgentTraces.bindLogs")(function* (project: Project) {
+  const target = { id: Output.named(Output.literal(project.projectId), "PLANA_TRACE_PROJECT_ID") };
+  return yield* Effect.all({
+    insert: Braintrust.Logs.Insert<never>(target),
+    feedback: Braintrust.Logs.Feedback<never>(target),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(Braintrust.Logs.InsertHttp, Braintrust.Logs.FeedbackHttp).pipe(
+        Layer.provide(Braintrust.runtimeCredentials({ apiKey: project.token, apiBaseUrl })),
+      ),
+    ),
   );
 });
+
+const write = <A, E>(operation: Effect.Effect<A, E, RuntimeContext>) =>
+  operation.pipe(
+    // Workers require manual redirects. Reject them before the SDK can replay a comment.
+    Effect.updateService(FetchHttpClient.Fetch, (send) => async (input, init) => {
+      const response = await send(input, { ...init, redirect: "manual" });
+      if (response.status >= 300 && response.status < 400) throw new Error("Braintrust redirect");
+      return response;
+    }),
+    Retry.none,
+    Effect.timeout("2 seconds"),
+  );
+
 const denied = Response.empty({ status: 403 });
 export const ingest = Effect.fn("AgentTraces.ingest")(
   function* (
     request: HttpServerRequest.HttpServerRequest,
     key: Redacted.Redacted<string>,
     project: Project,
+    logs: Effect.Success<ReturnType<typeof bindLogs>>,
     role: (owner: { orgId: string; userId: string }) => Effect.Effect<string | null>,
     history: (
       orgId: string,
@@ -234,9 +251,11 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     if ("comment" in batch) {
       const traceId = agentTraceId(batch.revision, hashTelemetryId(batch.runId));
       const id = hashTelemetryId(traceId + ":t3.run:" + batch.runId).slice(0, 16);
-      yield* writeNative(project, "feedback", {
-        feedback: [{ id, comment: batch.comment, source: "external" }],
-      });
+      yield* write(
+        logs.feedback({
+          feedback: [{ id, comment: batch.comment, source: "external" }],
+        }),
+      );
       return Response.empty({ status: 204 });
     }
     const version = request.headers["x-t3-server-version"]?.match(
@@ -273,6 +292,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       const label = versions.get(span.revision)?.[span.driver];
       if (!label || label.includes(",")) return [];
       const [id, version] = label.split(/[+@]/);
+      if (!id || !version) return [];
       return [
         {
           id: span.spanId,
@@ -282,7 +302,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       ];
     });
     if (events.length)
-      yield* writeNative(project, "insert", { events }).pipe(
+      yield* write(logs.insert({ events })).pipe(
         Effect.catch(() => Effect.logWarning("Braintrust prompt origin unavailable")),
       );
     return Response.empty({ status: 204 });

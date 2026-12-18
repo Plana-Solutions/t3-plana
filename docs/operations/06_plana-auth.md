@@ -252,6 +252,8 @@ Each deployment environment has one internal Braintrust EU project. Organization
 
 The policy stack reads `BRAINTRUST_PROJECT_ID` and `BRAINTRUST_TRACE_TOKEN` from the stage's `/braintrust` folder in Infisical EU. Give the writer only `update` on that project's logs. Deploy the policy Worker, relay and sandbox server through the normal release process. Hosts with signed project-files identity and the trace capability automatically participate. Preview stages stay off. For a stage-wide shutdown remove the project ID and redeploy policy. For one organization set managed `limits.telemetry` to `false`. The Worker checks current policy on every batch and the server honors local telemetry opt-outs.
 
+Alchemy binds the trace writer as `BRAINTRUST_API_KEY` inside the Worker for prompt links and feedback. In Infisical, `BRAINTRUST_API_KEY` is the separate prompt reader. The stack binds that reader as `PLANA_BRAINTRUST_PROMPT_READER` when live prompt reads are enabled. Keep the two credentials separate.
+
 Check the next completed hosted run in Traces. New sandboxes use the deployed image. Check the running server version against the [sandbox release](#sandbox-server-releases). A resumed sandbox can run a newer version than its original image. After an export failure, check a new turn because the exporter drops the failed batch.
 
 In Braintrust, group by `metadata.conversation_id` and open Timeline. The server records tool categories, public tool names, error classes and exit codes. Executor gateway spans measure the HTTP request through response headers. A gateway span nests under a uniquely matching active tool when possible. An HTTP success can still contain an MCP failure.

@@ -54,7 +54,6 @@ const WRITABLE_CACHE_CLEAN_POLLS = 2;
 const decodeVfsMeta = Schema.decodeUnknownExit(
   Schema.fromJsonString(
     Schema.Struct({
-      Name: Schema.String,
       Dirty: Schema.Boolean,
     }),
   ),
@@ -296,10 +295,19 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
   );
 });
 
+export interface SandboxFilesMountHandle {
+  readonly path: string;
+  readonly wasReleasedClean?: () => Effect.Effect<boolean>;
+}
+
 export interface SandboxFilesDeps {
   readonly mount: (
     options: Cloudflare.R2.MountAnyBucketOptions,
-  ) => Effect.Effect<string, Cloudflare.R2.MountError | PlatformError, Scope.Scope>;
+  ) => Effect.Effect<
+    string | SandboxFilesMountHandle,
+    Cloudflare.R2.MountError | PlatformError,
+    Scope.Scope
+  >;
   readonly fetchCredentials: (
     mount: SandboxFilesMount,
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>;
@@ -310,14 +318,22 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
   mount: SandboxFilesMount,
 ) {
   let held:
-    | { readonly scope: Scope.Closeable; readonly renewAt: number; readonly expiresAt: number }
+    | {
+        readonly scope: Scope.Closeable;
+        readonly renewAt: number;
+        readonly expiresAt: number;
+        readonly wasReleasedClean?: () => Effect.Effect<boolean>;
+      }
     | undefined;
   const release = Effect.suspend(() => {
     const current = held;
     held = undefined;
-    return current ? Scope.close(current.scope, Exit.void) : Effect.void;
+    if (!current) return Effect.succeed(true);
+    return Scope.close(current.scope, Exit.void).pipe(
+      Effect.andThen(current.wasReleasedClean ? current.wasReleasedClean() : Effect.succeed(true)),
+    );
   }).pipe(Effect.uninterruptible);
-  yield* Effect.addFinalizer(() => release);
+  yield* Effect.addFinalizer(() => release.pipe(Effect.asVoid));
 
   for (;;) {
     const now = yield* Clock.currentTimeMillis;
@@ -330,9 +346,27 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
           denied,
           detail,
         });
-        if (denied || (held && now >= held.expiresAt)) yield* release;
+        if (denied || (held && now >= held.expiresAt)) {
+          const clean = yield* release;
+          if (!clean) {
+            yield* Effect.logError(
+              "Stopping sandbox mount supervision after unflushed writeback; preserved dirty cache for recovery",
+              { mount: mount.path },
+            );
+            return;
+          }
+        }
       } else {
-        if (mount.mode === "read-only") yield* release;
+        // Always drain and confirm writeback on the previous mount before publishing a replacement,
+        // so sequential writes never observe stale R2 state through a second independent cache.
+        const clean = yield* release;
+        if (!clean) {
+          yield* Effect.logError(
+            "Stopping sandbox mount supervision after unflushed writeback; preserved dirty cache for recovery",
+            { mount: mount.path },
+          );
+          return;
+        }
         const scope = yield* Scope.make();
         const mounted = yield* deps.mount(toMountOptions(mount, fetched.success)).pipe(
           Effect.provideService(Scope.Scope, scope),
@@ -340,25 +374,19 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
           Effect.result,
         );
         if (mounted._tag === "Failure") {
-          if (held && now >= held.expiresAt) yield* release;
           yield* Effect.logWarning("Sandbox files mount failed", {
             mount: mount.path,
             error: mounted.failure._tag,
           });
         } else {
-          const previous = held;
+          const handle =
+            typeof mounted.success === "string" ? { path: mounted.success } : mounted.success;
           held = {
             scope,
             renewAt: renewAtMs(fetched.success),
             expiresAt: Date.parse(fetched.success.Expiration),
+            ...(handle.wasReleasedClean ? { wasReleasedClean: handle.wasReleasedClean } : {}),
           };
-          if (previous) {
-            // Existing file handles keep writing to the old mount after the symlink switches.
-            const drainUntil = Math.min(now + 2 * 60_000, previous.expiresAt, held.renewAt);
-            yield* Effect.sleep(Math.max(0, drainUntil - now)).pipe(
-              Effect.ensuring(Scope.close(previous.scope, Exit.void)),
-            );
-          }
         }
       }
     }

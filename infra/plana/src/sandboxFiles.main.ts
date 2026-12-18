@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -63,6 +64,7 @@ const program = Effect.gen(function* () {
     if (!path || options.mode !== "read-write") return yield* mount(options);
     const directory = paths.dirname(path);
     yield* fs.makeDirectory(directory, { recursive: true });
+    const releasedClean = yield* Ref.make(false);
     const target = yield* Effect.acquireRelease(
       fs.makeTempDirectory({ directory, prefix: ".outputs-" }),
       (dir) => fs.remove(dir).pipe(Effect.ignore),
@@ -73,6 +75,7 @@ const program = Effect.gen(function* () {
         finalizeWritableCacheDir(dir, path, directory).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(Path.Path, paths),
+          Effect.tap((result) => Ref.set(releasedClean, !result.preserved)),
           Effect.asVoid,
         ),
     );
@@ -90,7 +93,10 @@ const program = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, paths),
     );
-    return path;
+    return {
+      path,
+      wasReleasedClean: () => Ref.get(releasedClean),
+    };
   });
   yield* runSandboxFiles(
     {

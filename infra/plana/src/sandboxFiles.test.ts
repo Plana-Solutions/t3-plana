@@ -43,22 +43,38 @@ const credentialsExpiringAt = (
   Prefix: `orgs/org-1/${prefix}/`,
 });
 
+const rcloneVfsMeta = (dirty: boolean, size = 9) =>
+  JSON.stringify({
+    ModTime: "2026-12-18T12:00:00Z",
+    ATime: "2026-12-18T12:00:00Z",
+    Size: size,
+    Rs: [{ Pos: 0, Size: size }],
+    Fingerprint: `${size},2026-12-18T12:00:00Z`,
+    Dirty: dirty,
+  });
+
 const makeHarness = (
   fetchCredentials: (
     attempt: number,
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>,
+  options?: { readonly cleanOnRelease?: (label: string) => boolean },
 ) => {
   const events: Array<string> = [];
   let fetches = 0;
   const deps: SandboxFilesDeps = {
-    mount: (options) =>
+    mount: (mountOptions) =>
       Effect.gen(function* () {
         const label = Redacted.value(
-          options.credentials.secretAccessKey as Redacted.Redacted<string>,
+          mountOptions.credentials.secretAccessKey as Redacted.Redacted<string>,
         );
-        events.push(`mount ${options.path} ${options.mode} ${options.prefix} ${label}`);
+        events.push(
+          `mount ${mountOptions.path} ${mountOptions.mode} ${mountOptions.prefix} ${label}`,
+        );
         yield* Effect.addFinalizer(() => Effect.sync(() => void events.push(`unmount ${label}`)));
-        return options.path ?? "";
+        return {
+          path: mountOptions.path ?? "",
+          wasReleasedClean: () => Effect.succeed(options?.cleanOnRelease?.(label) ?? true),
+        };
       }),
     fetchCredentials: () => Effect.suspend(() => fetchCredentials(fetches++)),
   };
@@ -123,23 +139,39 @@ describe("superviseSandboxFilesMount", () => {
     }),
   );
 
-  it.effect("switches writers before draining the previous mount", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness((attempt) =>
-        Effect.succeed(credentialsExpiringAt(HOUR * (attempt + 1), `c${attempt}`, "outputs")),
-      );
-      const fiber = yield* supervise(harness, outputsMount);
-      yield* TestClock.adjust(HOUR - 11 * 60_000);
-      expect(harness.fetches()).toBe(1);
-      yield* TestClock.adjust(2 * 60_000);
-      expect(harness.events.slice(1)).toEqual([
-        "mount /mnt/plana/outputs read-write orgs/org-1/outputs/ c1",
-      ]);
-      yield* TestClock.adjust(2 * 60_000);
-      expect(harness.events.at(-1)).toBe("unmount c0");
-      yield* Fiber.interrupt(fiber);
-      expect(harness.events.at(-1)).toBe("unmount c1");
-    }),
+  it.effect(
+    "serializes writable renewal by draining the previous mount before mounting the next, and fails closed on unflushed release",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness((attempt) =>
+          Effect.succeed(credentialsExpiringAt(HOUR * (attempt + 1), `c${attempt}`, "outputs")),
+        );
+        const fiber = yield* supervise(harness, outputsMount);
+        yield* TestClock.adjust(HOUR - 11 * 60_000);
+        expect(harness.fetches()).toBe(1);
+        yield* TestClock.adjust(2 * 60_000);
+        expect(harness.events.slice(1)).toEqual([
+          "unmount c0",
+          "mount /mnt/plana/outputs read-write orgs/org-1/outputs/ c1",
+        ]);
+        yield* Fiber.interrupt(fiber);
+        expect(harness.events.at(-1)).toBe("unmount c1");
+
+        // When a writable mount cannot confirm writeback on release, supervision stops fail-closed
+        // rather than publishing a fresh mount over preserved unuploaded writes.
+        const dirtyHarness = makeHarness(
+          (attempt) =>
+            Effect.succeed(credentialsExpiringAt(HOUR * (attempt + 1), `d${attempt}`, "outputs")),
+          { cleanOnRelease: (label) => label !== "d0" },
+        );
+        const dirtyFiber = yield* supervise(dirtyHarness, outputsMount);
+        yield* TestClock.adjust(HOUR);
+        yield* Fiber.join(dirtyFiber);
+        expect(dirtyHarness.events).toEqual([
+          "mount /mnt/plana/outputs read-write orgs/org-1/outputs/ d0",
+          "unmount d0",
+        ]);
+      }),
   );
 
   it.effect("unmounts when the policy API refuses, and mounts again once it allows", () =>
@@ -186,7 +218,7 @@ describe("superviseSandboxFilesMount", () => {
         recursive: true,
       });
       yield* fs.writeFileString(dataFile, "pdf-bytes");
-      yield* fs.writeFileString(metaFile, JSON.stringify({ Name: "report.pdf", Dirty: true }));
+      yield* fs.writeFileString(metaFile, rcloneVfsMeta(true));
 
       expect(yield* inspectWritableCacheDir(cacheDir)).toEqual({
         clean: false,
@@ -206,7 +238,7 @@ describe("superviseSandboxFilesMount", () => {
         yield* TestClock.adjust(500);
         expect((yield* Queue.take(polls)).clean).toBe(false);
       }
-      yield* fs.writeFileString(metaFile, JSON.stringify({ Name: "report.pdf", Dirty: false }));
+      yield* fs.writeFileString(metaFile, rcloneVfsMeta(false));
       yield* TestClock.adjust(500);
       expect(yield* Queue.take(polls)).toEqual({ clean: true });
       yield* TestClock.adjust(500);
@@ -233,7 +265,7 @@ describe("superviseSandboxFilesMount", () => {
         yield* fs.makeDirectory(`${dirtyCache}/vfs/r2/bucket/outputs`, { recursive: true });
         yield* fs.makeDirectory(`${dirtyCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
         yield* fs.writeFileString(dirtyData, "important-output");
-        yield* fs.writeFileString(dirtyMeta, JSON.stringify({ Name: "unsaved.txt", Dirty: true }));
+        yield* fs.writeFileString(dirtyMeta, rcloneVfsMeta(true, 16));
 
         const polls = yield* Queue.unbounded<WritableCacheState>();
         const waiting = yield* waitForWritableCacheClean(dirtyCache, "/mnt/plana/outputs", {

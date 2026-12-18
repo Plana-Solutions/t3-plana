@@ -3,6 +3,8 @@ import type { StateService } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { relayPublicDomainForStage } from "../../relay/src/deploymentConfig.ts";
+
 const STACK_TARGET_NAMES = [
   "policy",
   "sandbox-wake",
@@ -113,6 +115,26 @@ export const assertPreviewStage = (stage: string): void => {
       `Stage '${stage}' is not an ephemeral preview stage. Use 'pr-<n>' (matches relay PreviewTunnelSweep) or 'dev_<user>'.`,
     );
   }
+};
+
+export const previewEnvironment = (stage: string) => {
+  assertPreviewStage(stage);
+  const policy = `https://plana-policy-api-${stage}.plana-marketing-site.workers.dev`;
+  const domain = relayPublicDomainForStage(stage, "planasolutions.ai");
+  const relay = `https://${domain}`;
+  return {
+    RELAY_DOMAIN: domain,
+    RELAY_POLICY_STACK: STACK_TARGETS.policy.stackName,
+    RELAY_SANDBOX_WAKE_STACK: STACK_TARGETS["sandbox-wake"].stackName,
+    PLANA_AUTH_BASE_URL: policy,
+    PLANA_AUTH_ISSUER: policy,
+    PLANA_AUTH_JWKS_URL: `${policy}/api/plana-auth/jwks`,
+    PLANA_AUTH_AUDIENCE: relay,
+    PLANA_RELAY_URL: relay,
+    T3CODE_RELAY_URL: relay,
+    PLANA_POLICY_URL: policy,
+    PLANA_BACKUP_CREDENTIALS_URL: `${policy}/v1/sandbox-backup-credentials`,
+  };
 };
 
 export const resolveStackTarget = (input: string): StackTargetSpec | undefined => {

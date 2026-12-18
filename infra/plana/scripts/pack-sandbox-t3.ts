@@ -76,12 +76,20 @@ const computeInputsDigest = (version: string): string => {
   hash.update(`head:${head}\n`);
   const status = NodeChildProcess.execFileSync(
     "git",
-    ["status", "--porcelain", "--", ...BUILD_INPUT_PATHS],
+    [
+      "status",
+      "--porcelain",
+      "-z",
+      "--no-renames",
+      "--untracked-files=all",
+      "--",
+      ...BUILD_INPUT_PATHS,
+    ],
     { cwd: repoRoot, encoding: "utf8" },
   );
   hash.update(`status:${status}\n`);
-  for (const line of status.split("\n")) {
-    const relative = line.slice(3).trim();
+  for (const line of status.split("\0")) {
+    const relative = line.slice(3);
     if (!relative) continue;
     const full = NodePath.join(repoRoot, relative);
     if (NodeFS.existsSync(full) && NodeFS.statSync(full).isFile()) {

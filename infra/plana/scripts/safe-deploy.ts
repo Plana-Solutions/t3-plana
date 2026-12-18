@@ -24,6 +24,8 @@ import {
   rollbackStore,
   evaluateWatchCycles,
   extractPlannedWorkers,
+  isEphemeralPreviewStage,
+  previewEnvironment,
   PREVIEW_DEPLOY_ORDER,
   PREVIEW_DESTROY_ORDER,
   resolveStackTarget,
@@ -842,6 +844,9 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
 
 const run = Effect.gen(function* () {
   const args = parseArgs(process.argv.slice(2));
+  // One stage per CLI process. Alchemy ranks the shell above each stack's shared dev secrets.
+  if (isEphemeralPreviewStage(args.stage))
+    Object.assign(process.env, previewEnvironment(args.stage));
 
   if (args.mode === "deploy" && args.stage === "prod" && !args.dryRun && !args.skipGitCheck) {
     verifyProdGitState();

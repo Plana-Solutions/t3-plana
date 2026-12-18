@@ -348,7 +348,10 @@ describe("daytonaWake", () => {
           },
         });
         const token = state.getOrCreates[0]!.input!.env!.PLANA_BACKUP_TOKEN!;
-        expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toBe(ENVIRONMENT_ID);
+        expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toEqual({
+          environmentId: ENVIRONMENT_ID,
+          userId: USER_ID,
+        });
         expect(state.getOrCreates[0]!.input!.env!.PLANA_PROJECT_FILES_URL).toBe(
           "https://policy.example.com",
         );

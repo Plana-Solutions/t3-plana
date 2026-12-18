@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { TraceDriver } from "@t3tools/contracts/sandbox";
 import { agentTraceId, hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Effect from "effect/Effect";
@@ -211,13 +212,9 @@ it.effect(
             accessKeyId: "r2-key-id",
             secretAccessKey: "r2-secret",
           }),
-          verifyEnvironmentActive: (environmentId) =>
+          verifyEnvironmentActive: ({ userId }) =>
             Effect.succeed(
-              environmentId === EnvironmentId.make("env-0123456789abcdef01234567")
-                ? "active"
-                : environmentId === EnvironmentId.make("env-222222222222222222222222")
-                  ? "unavailable"
-                  : "revoked",
+              userId === "active" ? "active" : userId === "unavailable" ? "unavailable" : "revoked",
             ),
         },
       };
@@ -530,8 +527,8 @@ it.effect(
       });
       assert.equal(backupUnauth.status, 403);
 
-      const envId = EnvironmentId.make("env-0123456789abcdef01234567");
-      const backupToken = yield* signSandboxBackupToken(backupKey, envId);
+      const envId = sandboxEnvironmentIdForUser("active");
+      const backupToken = yield* signSandboxBackupToken(backupKey, { userId: "active" });
       const backupOk = yield* runRequest({
         method: "GET",
         url: "/v1/sandbox-backup-credentials",
@@ -547,8 +544,7 @@ it.effect(
       assert.isString(creds.Token);
       assert.isString(creds.SecretAccessKey);
 
-      const revokedEnvId = EnvironmentId.make("env-111111111111111111111111");
-      const revokedToken = yield* signSandboxBackupToken(backupKey, revokedEnvId);
+      const revokedToken = yield* signSandboxBackupToken(backupKey, { userId: "revoked" });
       const backupRevoked = yield* runRequest({
         method: "GET",
         url: "/v1/sandbox-backup-credentials",
@@ -556,8 +552,7 @@ it.effect(
       });
       assert.equal(backupRevoked.status, 403);
 
-      const unavailableEnvId = EnvironmentId.make("env-222222222222222222222222");
-      const unavailableToken = yield* signSandboxBackupToken(backupKey, unavailableEnvId);
+      const unavailableToken = yield* signSandboxBackupToken(backupKey, { userId: "unavailable" });
       const backupUnavailable = yield* runRequest({
         method: "GET",
         url: "/v1/sandbox-backup-credentials",

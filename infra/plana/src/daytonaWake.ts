@@ -157,7 +157,7 @@ export const makeDaytonaWakeHandlers = ({
       if (credentialsUrl) {
         backup = {
           credentialsUrl,
-          token: yield* signSandboxBackupToken(provisioning.backup.key, input.environmentId),
+          token: yield* signSandboxBackupToken(provisioning.backup.key, input),
         };
         projectFiles = {
           url: new URL(credentialsUrl).origin,

@@ -1,6 +1,6 @@
 import * as Context from "effect/Context";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { EnvironmentId, ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import {
   isTemporaryPlanaUpload,
@@ -44,6 +44,7 @@ import {
 } from "./projectFiles.ts";
 import {
   type BackupEnvironmentStatus,
+  type BackupIdentity,
   tokensEqual,
   verifySandboxBackupToken,
 } from "./sandboxBackup.ts";
@@ -66,7 +67,7 @@ export interface PolicyHttpR2Config {
   readonly tokenKey: Redacted.Redacted<string>;
   readonly getParentCredentials: Effect.Effect<Cloudflare.R2.S3CredentialsValue>;
   readonly verifyEnvironmentActive: (
-    environmentId: EnvironmentId,
+    identity: BackupIdentity,
   ) => Effect.Effect<BackupEnvironmentStatus>;
 }
 
@@ -379,15 +380,15 @@ const backupRoute = (config: PolicyHttpAuthConfig["backup"]) =>
     Effect.gen(function* () {
       if (!config) return HttpServerResponse.text("backups are not configured", { status: 503 });
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const id = yield* verifySandboxBackupToken(
+      const identity = yield* verifySandboxBackupToken(
         config.tokenKey,
         request.headers.authorization ?? "",
       );
-      if (!id) return HttpServerResponse.text("unknown sandbox", { status: 403 });
+      if (!identity) return HttpServerResponse.text("unknown sandbox", { status: 403 });
       if (typeof config.verifyEnvironmentActive !== "function") {
         return HttpServerResponse.text("backup authorization is not configured", { status: 503 });
       }
-      const status = yield* config.verifyEnvironmentActive(id);
+      const status = yield* config.verifyEnvironmentActive(identity);
       if (status === "revoked") {
         return HttpServerResponse.text("sandbox backup access revoked", { status: 403 });
       }
@@ -395,7 +396,7 @@ const backupRoute = (config: PolicyHttpAuthConfig["backup"]) =>
         return HttpServerResponse.text("backup authorization unavailable", { status: 503 });
       }
       return yield* issueGrant(yield* config.getParentCredentials, {
-        prefix: `${id}/`,
+        prefix: `${identity.environmentId}/`,
         scope: "object-read-write",
       });
     }),

@@ -5,6 +5,7 @@ import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -44,7 +45,7 @@ export const PlanaSandboxBackups = Effect.gen(function* () {
   }).pipe(RemovalPolicy.retain(isDurableStage(stage)));
 });
 
-const TOKEN_DOMAIN = "sandbox-backup-v1:";
+const TOKEN_DOMAIN = "sandbox-backup-v2:";
 const STAGE_KEY_DOMAIN = "plana-preview-stage-key-v1:";
 const POLICY_STAGE_KEY_DOMAIN = "plana-preview-policy-signing-key-v1:";
 const encoder = new TextEncoder();
@@ -118,38 +119,64 @@ export const tokensEqualPromise = async (left: string, right: string): Promise<b
 export const tokensEqual = (left: string, right: string) =>
   Effect.promise(() => tokensEqualPromise(left, right));
 
+export interface BackupIdentity {
+  readonly environmentId: EnvironmentId;
+  readonly userId?: string;
+}
+
 export const signSandboxBackupToken = Effect.fn("SandboxBackup.signToken")(function* (
   key: Redacted.Redacted<string>,
-  environmentId: EnvironmentId,
+  owner: { readonly userId: string },
 ) {
-  return `${environmentId}.${Hex.encode(yield* hmacSign(Redacted.value(key), `${TOKEN_DOMAIN}${environmentId}`))}`;
+  const body = Base64Url.encode(owner.userId);
+  return `v2.${body}.${Hex.encode(yield* hmacSign(Redacted.value(key), `${TOKEN_DOMAIN}${body}`))}`;
 });
 
 export const verifySandboxBackupToken = Effect.fn("SandboxBackup.verifyToken")(function* (
   key: Redacted.Redacted<string>,
   token: string,
-) {
+): Effect.fn.Return<BackupIdentity | undefined> {
   const dot = token.lastIndexOf(".");
   const tag = Hex.decode(token.slice(dot + 1));
   if (dot <= 0 || Result.isFailure(tag)) return undefined;
+  const secret = Redacted.value(key);
+  if (token.startsWith("v2.")) {
+    const body = token.slice(3, dot);
+    if (!(yield* hmacVerify(secret, tag.success, `${TOKEN_DOMAIN}${body}`))) return undefined;
+    const user = Base64Url.decodeString(body);
+    if (Result.isFailure(user) || !user.success.trim()) return undefined;
+    return { userId: user.success, environmentId: sandboxEnvironmentIdForUser(user.success) };
+  }
+
+  // Existing sandboxes have either a v1 or a bare environment ID signature.
   const envId = decodeEnvironmentId(token.slice(0, dot));
   if (Option.isNone(envId)) return undefined;
-  const secret = Redacted.value(key);
-  // Accept legacy tokens signed over bare environmentId for already-provisioned sandboxes.
   const valid =
-    (yield* hmacVerify(secret, tag.success, `${TOKEN_DOMAIN}${envId.value}`)) ||
+    (yield* hmacVerify(secret, tag.success, `sandbox-backup-v1:${envId.value}`)) ||
     (yield* hmacVerify(secret, tag.success, envId.value));
-  return valid ? envId.value : undefined;
+  return valid ? { environmentId: envId.value } : undefined;
 });
 
 export type BackupEnvironmentStatus = "active" | "revoked" | "unavailable";
 
 const BACKUP_MEMBER_PAGE_SIZE = 1_000;
 
-// Enforce live account + org membership for sandbox backup credential renewals, including
-// legacy environmentId-only tokens that predate any separate mapping table.
 export const verifyBackupEnvironmentActive = Effect.fn("SandboxBackup.verifyEnvironmentActive")(
-  function* (db: Pick<Cloudflare.D1.QueryDatabaseClient, "prepare">, environmentId: EnvironmentId) {
+  function* (
+    db: Pick<Cloudflare.D1.QueryDatabaseClient, "prepare">,
+    { environmentId, userId }: BackupIdentity,
+  ) {
+    if (userId !== undefined) {
+      const row = yield* db
+        .prepare(
+          "SELECT 1 FROM member m INNER JOIN user u ON u.id = m.userId WHERE m.userId = ? LIMIT 1",
+        )
+        .bind(userId)
+        .first();
+      return row ? ("active" as const) : ("revoked" as const);
+    }
+
+    // Only legacy tokens lack the owner needed for the indexed membership lookup.
     let lastUserId: string | undefined;
     for (;;) {
       const statement =

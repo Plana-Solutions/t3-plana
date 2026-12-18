@@ -368,8 +368,8 @@ export const layer = PolicyApi.make(
         getParentCredentials: yield* bindCredentials(
           yield* Cloudflare.R2.Bucket.ref("PlanaSandboxBackups", { stack: "PlanaSandboxWake" }),
         ),
-        verifyEnvironmentActive: (environmentId) =>
-          verifyBackupEnvironmentActive(fileDb, environmentId).pipe(
+        verifyEnvironmentActive: (identity) =>
+          verifyBackupEnvironmentActive(fileDb, identity).pipe(
             Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
           ),
       };

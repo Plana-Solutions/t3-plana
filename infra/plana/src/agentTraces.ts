@@ -1,10 +1,7 @@
-import * as Braintrust from "@alchemy.run/braintrust";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Retry from "@distilled.cloud/braintrust/Retry";
 import { rejectRedirects } from "@distilled.cloud/core/send";
-import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import * as Layer from "effect/Layer";
 import { agentTraceRevisionFor, allowsTraceRevision } from "@t3tools/contracts";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Schema from "effect/Schema";
@@ -12,18 +9,13 @@ import { TraceFeedback, TraceBatch, type TraceSpan } from "@t3tools/contracts/sa
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as Request from "effect/http/HttpClientRequest";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
 import * as OtlpResource from "effect/observability/OtlpResource";
-import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import type { TraceData } from "effect/observability/OtlpTracer";
 
 import {
-  apiBaseUrl,
   refreshProject,
   applyBraintrustPolicy,
   type PromptVersions,
@@ -165,21 +157,6 @@ function traceData(
   };
 }
 
-// The project already exists. Neither scoped credential can read project settings.
-export const bindLogs = Effect.fn("AgentTraces.bindLogs")(function* (project: Project) {
-  const target = { id: Output.named(Output.literal(project.projectId), "PLANA_TRACE_PROJECT_ID") };
-  return yield* Effect.all({
-    insert: Braintrust.Logs.Insert<never>(target),
-    feedback: Braintrust.Logs.Feedback<never>(target),
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(Braintrust.Logs.InsertHttp, Braintrust.Logs.FeedbackHttp).pipe(
-        Layer.provide(Braintrust.runtimeCredentials({ apiKey: project.token, apiBaseUrl })),
-      ),
-    ),
-  );
-});
-
 const write = <A, E>(operation: Effect.Effect<A, E, RuntimeContext>) =>
   operation.pipe(rejectRedirects, Retry.none, Effect.timeout("2 seconds"));
 
@@ -189,7 +166,6 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     request: HttpServerRequest.HttpServerRequest,
     key: Redacted.Redacted<string>,
     project: Project,
-    logs: Effect.Success<ReturnType<typeof bindLogs>>,
     role: (owner: { orgId: string; userId: string }) => Effect.Effect<string | null>,
     history: (
       orgId: string,
@@ -245,7 +221,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       const traceId = agentTraceId(batch.revision, hashTelemetryId(batch.runId));
       const id = hashTelemetryId(traceId + ":t3.run:" + batch.runId).slice(0, 16);
       yield* write(
-        logs.feedback({
+        project.writer.feedback({
           feedback: [{ id, comment: batch.comment, source: "external" }],
         }),
       );
@@ -254,28 +230,16 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     const version = request.headers["x-t3-server-version"]?.match(
       /^\d+\.\d+\.\d+-plana(?:\.\d{1,16})?$/,
     )?.[0];
-    const encoder = yield* OtlpSerialization.OtlpSerialization;
-    const result = yield* Request.post(apiBaseUrl + "/otel/v1/traces").pipe(
-      Request.bearerToken(Redacted.value(project.token)),
-      Request.setHeader("x-bt-parent", "project_id:" + project.projectId),
-      Request.setBody(
-        encoder.traces(traceData(project, policyView.organizationId, versions, batch, version)),
-      ),
-      HttpClient.execute,
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.timeout("4 seconds"),
-    );
-    if (result.status < 200 || result.status >= 300) return Response.empty({ status: 502 });
-    // A full OTLP protobuf acknowledgement is empty. A partial response cannot tell
-    // us which root spans were rejected, so do not mark the batch as linkable.
-    if (result.status !== 204) {
-      const body = yield* result.arrayBuffer.pipe(
-        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.kilobytes(16)),
-        Effect.timeout("2 seconds"),
+    const result = yield* project.writer
+      .exportTraces(traceData(project, policyView.organizationId, versions, batch, version))
+      .pipe(
+        Effect.timeout("4 seconds"),
+        Effect.catchReason("HttpClientError", "StatusCodeError", () =>
+          Effect.succeed("rejected" as const),
+        ),
       );
-      if (body.byteLength && new TextDecoder().decode(body).trim() !== "{}")
-        return Response.empty({ status: 202 });
-    }
+    if (result === "rejected") return Response.empty({ status: 502 });
+    if (result === "partial") return Response.empty({ status: 202 });
     const events = batch.flatMap((span) => {
       if (
         !["chat", "agent.turn", "t3.run"].includes(span.name) ||
@@ -297,13 +261,12 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     // The exporter needs the OTLP acknowledgement before its five-second deadline.
     if (events.length) {
       yield* Cloudflare.waitUntil(
-        write(logs.insert({ events })).pipe(
+        write(project.writer.insert({ events })).pipe(
           Effect.catchCause(() => Effect.logWarning("Braintrust prompt origin unavailable")),
         ),
       );
     }
     return Response.empty({ status: 204 });
   },
-  Effect.provide([FetchHttpClient.layer, OtlpSerialization.layerProtobuf]),
   Effect.catchCause(() => Effect.succeed(Response.empty({ status: 503 }))),
 );

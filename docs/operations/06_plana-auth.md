@@ -269,7 +269,7 @@ Each deployment environment has one internal Braintrust EU project. Organization
 
 The policy stack reads `BRAINTRUST_PROJECT_ID` and `BRAINTRUST_TRACE_TOKEN` from the stage's `/braintrust` folder in Infisical EU. Give the writer only `update` on that project's logs. Deploy the policy Worker, relay and sandbox server through the normal release process. Hosts with signed project-files identity and the trace capability automatically participate. Preview stages stay off. For a stage-wide shutdown remove the project ID and redeploy policy. For one organization set managed `limits.telemetry` to `false`. The Worker checks current policy on every batch and the server honors local telemetry opt-outs.
 
-Alchemy binds the trace writer as `BRAINTRUST_API_KEY` inside the Worker for prompt links and feedback. In Infisical, `BRAINTRUST_API_KEY` is the separate prompt reader. The stack binds that reader as `PLANA_BRAINTRUST_PROMPT_READER` when live prompt reads are enabled. Keep the two credentials separate.
+The Worker uses the same credential names as Infisical. Alchemy binds `BRAINTRUST_TRACE_TOKEN` for OTLP export, prompt links and feedback. It binds the separate `BRAINTRUST_API_KEY` reader only when prompts or Parameters need live refresh. Keep both keys scoped to the stage's project.
 
 The Worker acknowledges a fully accepted trace batch before the prompt link finishes. Cloudflare keeps the link write running in the background. Feedback waits for Braintrust to confirm the write. A partial trace acknowledgement skips linking and leaves those runs ineligible for feedback.
 

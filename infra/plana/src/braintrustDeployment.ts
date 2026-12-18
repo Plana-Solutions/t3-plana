@@ -3,7 +3,8 @@ import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
+import * as PromptApi from "@distilled.cloud/braintrust/prompts";
+import { rejectRedirects } from "@distilled.cloud/core/send";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
@@ -22,14 +23,16 @@ export const BraintrustPromptSecrets = ConfigProvider.layerAdd(
     if (Option.isNone(pins)) return ConfigProvider.fromUnknown({});
     const project = yield* projectId;
     const apiKey = yield* Config.Redacted("BRAINTRUST_API_KEY");
-    const prompts = yield* Effect.all({
-      claudeAgent: resolvePins(project, pins.value.claudeAgent),
-      codex: resolvePins(project, pins.value.codex),
-    }).pipe(Effect.provide([Braintrust.fromApiKey({ apiKey, apiBaseUrl }), FetchHttpClient.layer]));
-    // Alchemy's log bindings reserve BRAINTRUST_API_KEY on the Worker for the writer.
-    return ConfigProvider.fromUnknown({
-      PLANA_RESOLVED_PROMPTS: encodePrompts(prompts),
-      PLANA_BRAINTRUST_PROMPT_READER: Redacted.value(apiKey),
-    });
+    const prompts = yield* Effect.gen(function* () {
+      const read = yield* PromptApi.getPromptByPromptId;
+      return yield* Effect.all({
+        claudeAgent: resolvePins(project, read, pins.value.claudeAgent),
+        codex: resolvePins(project, read, pins.value.codex),
+      });
+    }).pipe(
+      rejectRedirects,
+      Effect.provide([Braintrust.fromApiKey({ apiKey, apiBaseUrl }), FetchHttpClient.layer]),
+    );
+    return ConfigProvider.fromUnknown({ PLANA_RESOLVED_PROMPTS: encodePrompts(prompts) });
   }),
 );

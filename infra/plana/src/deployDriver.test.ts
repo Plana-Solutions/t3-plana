@@ -313,6 +313,7 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
         previousVersionId: "ver-prev",
         previousAllocation: [{ versionId: "ver-prev", percentage: 100 }],
         deployedVersionId: "ver-next",
+        deployedDeploymentId: "dep-next",
       },
     ],
   };
@@ -324,13 +325,14 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
     allocation: [{ versionId, percentage: 100 }],
   });
 
-  // Valid rollback when live version matches deployedVersionId at 100%.
+  // Valid rollback when live version and deployment ID match receipt at 100%.
   const okPlan = planWorkerRollbacks({
     receipt,
     expectedTarget: "policy",
     expectedStackName: "PlanaPolicy",
     expectedStage: "dev",
     liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-next")]]),
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-next"]]),
     automatic: false,
     force: false,
   });
@@ -437,6 +439,7 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
     expectedStackName: "PlanaPolicy",
     expectedStage: "dev",
     liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-next")]]),
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-next"]]),
     automatic: true,
     force: false,
   });
@@ -449,6 +452,7 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
     expectedStackName: "PlanaPolicy",
     expectedStage: "dev",
     liveDeploymentsByLogicalId: new Map([["PlanaPolicyApi", liveSingle("ver-next")]]),
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-next"]]),
     automatic: false,
     force: false,
   });
@@ -1205,6 +1209,49 @@ it("planWorkerRollbacks rejects a newer deployment serving the same versionId un
     force: true,
   });
   assert.isTrue(forced.ok);
+
+  // Legacy receipts lacking `deployedDeploymentId` still decode cleanly, refuse non-forced rollback
+  // (preventing same-version C/d3 -> B/d4 bypass), and require explicit `--force`.
+  const legacyReceipt = decodeApplyReceipt(
+    JSON.stringify({
+      ...receipt,
+      workers: [
+        {
+          logicalId: "PlanaPolicyApi",
+          scriptName: "plana-policy-api",
+          accountId: "cf-1",
+          action: "update",
+          previousVersionId: "ver-a",
+          deployedVersionId: "ver-b",
+        },
+      ],
+    }),
+  );
+  const legacyNonForced = planWorkerRollbacks({
+    receipt: legacyReceipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "prod",
+    liveDeploymentsByLogicalId: liveDeployments,
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-4"]]),
+    automatic: false,
+    force: false,
+  });
+  assert.isFalse(legacyNonForced.ok);
+  if (!legacyNonForced.ok) {
+    assert.include(legacyNonForced.reason, "no recorded deployed deployment ID");
+  }
+  const legacyForced = planWorkerRollbacks({
+    receipt: legacyReceipt,
+    expectedTarget: "policy",
+    expectedStackName: "PlanaPolicy",
+    expectedStage: "prod",
+    liveDeploymentsByLogicalId: liveDeployments,
+    liveDeploymentIdsByLogicalId: new Map([["PlanaPolicyApi", "dep-4"]]),
+    automatic: false,
+    force: true,
+  });
+  assert.isTrue(legacyForced.ok);
 });
 
 it.effect("rollbackStore.clearAll deletes both confirmed and pending preview receipt stages", () =>

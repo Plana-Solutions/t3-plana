@@ -335,7 +335,10 @@ const waitForVerifiedWorkerProvenance = Effect.fn("SafeDeploy.waitForWorkerProve
   return { ok: false as const, retryable: false, reason: lastReason };
 });
 
-const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(function* (input: {
+const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(function* <
+  E = never,
+  R = never,
+>(input: {
   readonly context: Context.Context<State>;
   readonly stack: { readonly name: string; readonly stage: string };
   readonly fqnByLogicalId: ReadonlyMap<string, string>;
@@ -343,8 +346,17 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
   readonly reason: string;
   readonly force: boolean;
   readonly lease?: ActiveMutationLease | undefined;
+  readonly onBeforeFirstShift?: (() => Effect.Effect<void, E, R>) | undefined;
 }) {
   const receipts = yield* receiptsFor(input.context, input.stack);
+  for (const worker of input.workers) {
+    if (!input.fqnByLogicalId.has(worker.logicalId)) {
+      return yield* new SafeDeployError({
+        message: `Cannot locate Alchemy state FQN for Worker '${worker.logicalId}' (${worker.scriptName}).`,
+      });
+    }
+  }
+  let markedRollingBack = false;
   for (const worker of input.workers) {
     if (input.lease) {
       const leaseCheck = yield* input.lease.checkHeld();
@@ -354,12 +366,7 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
         });
       }
     }
-    const fqn = input.fqnByLogicalId.get(worker.logicalId);
-    if (!fqn) {
-      return yield* new SafeDeployError({
-        message: `Cannot locate Alchemy state FQN for Worker '${worker.logicalId}' (${worker.scriptName}).`,
-      });
-    }
+    const fqn = input.fqnByLogicalId.get(worker.logicalId)!;
     // Invalidate Alchemy's Worker hash & versionId before shifting Cloudflare traffic so even
     // an interrupted rollback forces the next deploy to reconcile desired code cleanly.
     yield* receipts.invalidate(fqn, worker.snapshot);
@@ -393,6 +400,13 @@ const applyWorkerRollbacks = Effect.fn("SafeDeploy.applyWorkerRollbacks")(functi
       return yield* new SafeDeployError({
         message: `Refusing to shift '${worker.scriptName}': live Cloudflare deployment changed between rollback planning and execution (observed ${observed}). Re-inspect live traffic and retry.`,
       });
+    }
+
+    // Persist the rolling-back marker only AFTER pre-shift verification succeeds and immediately
+    // BEFORE the first traffic-shift request so a refused pre-shift check never deadlocks recovery.
+    if (!markedRollingBack && input.onBeforeFirstShift) {
+      yield* input.onBeforeFirstShift();
+      markedRollingBack = true;
     }
 
     const targetSummary = worker.targetVersions
@@ -1388,9 +1402,6 @@ const deploySingleStack = (input: {
               return false;
             }
             printError("Post-deploy verification failed — triggering automatic Worker rollback...");
-            // Persist rolling-back marker before shifting traffic so an interrupted rollback
-            // reconciles cleanly instead of walking back an older release.
-            yield* store.saveRollingBack(appliedReceipt);
             yield* applyWorkerRollbacks({
               context: snapshot.context,
               stack: snapshot.stack,
@@ -1400,6 +1411,8 @@ const deploySingleStack = (input: {
               // Never force automatic rollbacks: Cloudflare must block if secrets changed.
               force: false,
               lease,
+              // Persist rolling-back marker only after pre-shift checks pass, right before the first shift.
+              onBeforeFirstShift: () => store.saveRollingBack(appliedReceipt),
             });
             const restored = yield* verifyRollback(checks);
             if (!restored) return false;
@@ -1738,15 +1751,10 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             }
           }
 
-          // Persist rolling-back marker before shifting traffic so an interrupted rollback cannot
-          // fall through to an older confirmed receipt on the next rollback attempt.
-          if (
+          const shouldPersistRollingBack =
             receiptSource === "confirmed" ||
             receiptSource === "pending" ||
-            receiptSource === "rolling-back"
-          ) {
-            yield* receipts.saveRollingBack(receipt);
-          }
+            receiptSource === "rolling-back";
 
           yield* applyWorkerRollbacks({
             context: scan.context,
@@ -1756,6 +1764,10 @@ const rollbackTarget = Effect.fn("SafeDeploy.rollbackTarget")(function* (input: 
             reason: `Rollback ${input.target.name}/${input.stage} from ${receipt.commitSha.slice(0, 10)}`,
             force: input.force,
             lease,
+            // Persist rolling-back marker only after pre-shift checks pass, right before the first shift.
+            onBeforeFirstShift: shouldPersistRollingBack
+              ? () => receipts.saveRollingBack(receipt)
+              : undefined,
           });
 
           if (!(yield* verifyRollback(checks))) return;

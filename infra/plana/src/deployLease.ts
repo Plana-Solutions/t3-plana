@@ -74,6 +74,15 @@ CREATE TABLE IF NOT EXISTS deploy_leases (
   expires_at_ms INTEGER NOT NULL
 )`;
 
+const CREATE_CANCELLATIONS_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS deploy_lease_cancellations (
+  owner_id TEXT PRIMARY KEY,
+  cancelled_at_ms INTEGER NOT NULL
+)`;
+
+const CANCELLATION_RETENTION_MS = 24 * 60 * 60 * 1000;
+const ACQUIRE_SETTLE_TIMEOUT_MS = 15_000;
+
 const RELEASE_CAS_SQL = `
 DELETE FROM deploy_leases
 WHERE lock_key = ? AND owner_id = ?
@@ -81,8 +90,8 @@ RETURNING lock_key`;
 
 /**
  * Atomic compare-and-swap mutation lease store backed by SQLite / Cloudflare D1.
- * Every acquire, renew, expiry check, and release executes atomically against D1's server clock
- * so operator clock skew can never break mutual exclusion.
+ * Every acquire, renew, expiry check, cancellation fence, and release executes atomically against
+ * D1's server clock so operator clock skew or delayed requests can never break mutual exclusion.
  */
 export const makeAtomicLeaseStore = (
   sql: LeaseSqlExecutor,
@@ -93,7 +102,8 @@ export const makeAtomicLeaseStore = (
 
   const acquireCasSql = `
 INSERT INTO deploy_leases (lock_key, owner_id, commit_sha, acquired_at, expires_at_ms)
-VALUES (?, ?, ?, ${acquiredAtSql}, ${nowSql} + CAST(? AS INTEGER))
+SELECT ?, ?, ?, ${acquiredAtSql}, ${nowSql} + CAST(? AS INTEGER)
+WHERE NOT EXISTS (SELECT 1 FROM deploy_lease_cancellations WHERE owner_id = ?)
 ON CONFLICT(lock_key) DO UPDATE SET
   owner_id = excluded.owner_id,
   commit_sha = excluded.commit_sha,
@@ -102,15 +112,29 @@ ON CONFLICT(lock_key) DO UPDATE SET
 WHERE deploy_leases.expires_at_ms <= ${nowSql} OR deploy_leases.owner_id = excluded.owner_id
 RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} AS now_ms`;
 
-  const acquireBreakSql = `
+  // Forced takeover is conditional on the observed previous owner so a delayed or retried
+  // --break-lease request can never overwrite a subsequent healthy lease holder.
+  const acquireBreakConditionalSql = `
 INSERT INTO deploy_leases (lock_key, owner_id, commit_sha, acquired_at, expires_at_ms)
-VALUES (?, ?, ?, ${acquiredAtSql}, ${nowSql} + CAST(? AS INTEGER))
+SELECT ?, ?, ?, ${acquiredAtSql}, ${nowSql} + CAST(? AS INTEGER)
+WHERE NOT EXISTS (SELECT 1 FROM deploy_lease_cancellations WHERE owner_id = ?)
 ON CONFLICT(lock_key) DO UPDATE SET
   owner_id = excluded.owner_id,
   commit_sha = excluded.commit_sha,
   acquired_at = excluded.acquired_at,
   expires_at_ms = excluded.expires_at_ms
+WHERE deploy_leases.owner_id = ?
+   OR deploy_leases.expires_at_ms <= ${nowSql}
+   OR deploy_leases.owner_id = excluded.owner_id
 RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} AS now_ms`;
+
+  const recordCancellationSql = `
+INSERT OR IGNORE INTO deploy_lease_cancellations (owner_id, cancelled_at_ms)
+VALUES (?, ${nowSql})`;
+
+  const pruneCancellationsSql = `
+DELETE FROM deploy_lease_cancellations
+WHERE cancelled_at_ms < ${nowSql} - ${CANCELLATION_RETENTION_MS}`;
 
   const readLeaseSql = `
 SELECT lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} AS now_ms
@@ -125,6 +149,7 @@ RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} 
 
   const init = Effect.fn("DeployLease.init")(function* () {
     yield* sql.query(CREATE_TABLE_SQL);
+    yield* sql.query(CREATE_CANCELLATIONS_TABLE_SQL);
   });
 
   const read = Effect.fn("DeployLease.read")(function* (lockKey: string) {
@@ -140,18 +165,22 @@ RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} 
     readonly ttlMs?: number;
   }) {
     const ttlMs = input.ttlMs ?? MUTATION_LEASE_TTL_MS;
-    const rows = input.breakLease
-      ? yield* sql.query(acquireBreakSql, [
+    const priorHolder = input.breakLease ? yield* read(input.lockKey) : undefined;
+    const rows = priorHolder
+      ? yield* sql.query(acquireBreakConditionalSql, [
           input.lockKey,
           input.ownerId,
           input.commitSha,
           String(ttlMs),
+          input.ownerId,
+          priorHolder.ownerId,
         ])
       : yield* sql.query(acquireCasSql, [
           input.lockKey,
           input.ownerId,
           input.commitSha,
           String(ttlMs),
+          input.ownerId,
         ]);
 
     if (rows.length > 0) {
@@ -197,7 +226,19 @@ RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} 
     return rows.length > 0;
   });
 
-  return { init, read, acquire, checkHeld, renew, release };
+  // Records a database-side cancellation tombstone for `ownerId` and deletes any already-committed
+  // row for `ownerId` so an ambiguous or late-arriving acquisition can neither orphan a lease nor
+  // overwrite a later holder.
+  const cancelAcquisition = Effect.fn("DeployLease.cancelAcquisition")(function* (
+    lockKey: string,
+    ownerId: string,
+  ) {
+    yield* sql.query(recordCancellationSql, [ownerId]);
+    yield* sql.query(RELEASE_CAS_SQL, [lockKey, ownerId]);
+    yield* sql.query(pruneCancellationsSql).pipe(Effect.ignore);
+  });
+
+  return { init, read, acquire, checkHeld, renew, release, cancelAcquisition };
 };
 
 export type AcquiredLeaseResult =
@@ -209,18 +250,20 @@ export type AcquiredLeaseResult =
   | { readonly acquired: false; readonly holder: MutationLeaseRecord | null };
 
 /**
- * Brackets lease acquisition and usage inside one `Effect.acquireUseRelease`.
- * If acquisition is interrupted or fails ambiguously after SQLite/D1 may have already committed
- * the row, an uninterruptible owner-conditional release cleans up only this run's `ownerId`.
+ * Brackets bounded lease acquisition and usage inside `Effect.uninterruptibleMask`.
+ * Acquisition stays uninterruptible up to `acquireTimeoutMs` so cancellation waits for a prompt
+ * response and releases cleanly; if acquisition fails ambiguously or times out, a database-side
+ * cancellation fence blocks any delayed SQLite/D1 commit from taking or overwriting the lease.
  */
 export const withAcquiredLease = <A, E, R>(
-  store: Pick<ReturnType<typeof makeAtomicLeaseStore>, "acquire" | "release">,
+  store: Pick<ReturnType<typeof makeAtomicLeaseStore>, "acquire" | "release" | "cancelAcquisition">,
   input: {
     readonly lockKey: string;
     readonly ownerId: string;
     readonly commitSha: string;
     readonly breakLease: boolean;
     readonly ttlMs?: number;
+    readonly acquireTimeoutMs?: number;
   },
   onReleaseError: (error: DeployLeaseError) => Effect.Effect<void>,
   use: (acquisition: AcquiredLeaseResult) => Effect.Effect<A, E, R>,
@@ -228,16 +271,29 @@ export const withAcquiredLease = <A, E, R>(
   const releaseBestEffort = store
     .release(input.lockKey, input.ownerId)
     .pipe(Effect.asVoid, Effect.catch(onReleaseError));
+  const cancelBestEffort = store
+    .cancelAcquisition(input.lockKey, input.ownerId)
+    .pipe(Effect.asVoid, Effect.catch(onReleaseError));
+  const timeoutMs = input.acquireTimeoutMs ?? ACQUIRE_SETTLE_TIMEOUT_MS;
 
   return Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const acquireStartMs = Number(process.hrtime.bigint() / 1_000_000n);
-      const result = yield* restore(store.acquire(input)).pipe(
-        Effect.onExit((exit) => (Exit.isFailure(exit) ? releaseBestEffort : Effect.void)),
+      const settled = yield* store.acquire(input).pipe(
+        Effect.timeoutOrElse({
+          duration: timeoutMs,
+          orElse: () =>
+            Effect.fail(
+              new DeployLeaseError({
+                message: `Timed out waiting ${timeoutMs}ms for mutation lease '${input.lockKey}' acquisition to settle.`,
+              }),
+            ),
+        }),
+        Effect.onExit((exit) => (Exit.isFailure(exit) ? cancelBestEffort : Effect.void)),
       );
-      const acquisition: AcquiredLeaseResult = result.acquired
-        ? { acquired: true, lease: result.lease, acquireStartMs }
-        : { acquired: false, holder: result.holder };
+      const acquisition: AcquiredLeaseResult = settled.acquired
+        ? { acquired: true, lease: settled.lease, acquireStartMs }
+        : { acquired: false, holder: settled.holder };
       return yield* restore(use(acquisition)).pipe(
         Effect.ensuring(acquisition.acquired ? releaseBestEffort : Effect.void),
       );

@@ -1317,14 +1317,18 @@ export const planWorkerRollbacks = (input: {
           reason: `Refusing rollback for '${worker.scriptName}': live allocation (${liveDesc}) does not match expected ${worker.deployedVersionId}@100% (a newer deployment or canary split is active).`,
         };
       }
-      if (worker.deployedDeploymentId) {
-        const liveDeploymentId = liveDeploymentIdsByLogicalId?.get(worker.logicalId) ?? null;
-        if (liveDeploymentId !== worker.deployedDeploymentId) {
-          return {
-            ok: false,
-            reason: `Refusing rollback for '${worker.scriptName}': live deployment '${liveDeploymentId ?? "unknown"}' does not match receipt deployment '${worker.deployedDeploymentId}' (a newer deployment serving the same version is active).`,
-          };
-        }
+      if (!worker.deployedDeploymentId) {
+        return {
+          ok: false,
+          reason: `Refusing rollback for '${worker.scriptName}': receipt has no recorded deployed deployment ID (legacy or unverified receipt). Inspect live traffic and pass --force only if you intentionally want to roll back.`,
+        };
+      }
+      const liveDeploymentId = liveDeploymentIdsByLogicalId?.get(worker.logicalId) ?? null;
+      if (liveDeploymentId !== worker.deployedDeploymentId) {
+        return {
+          ok: false,
+          reason: `Refusing rollback for '${worker.scriptName}': live deployment '${liveDeploymentId ?? "unknown"}' does not match receipt deployment '${worker.deployedDeploymentId}' (a newer deployment serving the same version is active).`,
+        };
       }
     }
 

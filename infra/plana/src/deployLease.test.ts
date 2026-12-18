@@ -159,7 +159,7 @@ it.effect(
 );
 
 it.effect(
-  "withAcquiredLease releases the owner's row when interrupted after D1 commit but before response returns",
+  "withAcquiredLease settles bounded acquisition on interrupt and fences delayed commits from overwriting a later owner",
   () =>
     Effect.gen(function* () {
       const db = new NodeSqlite.DatabaseSync(":memory:");
@@ -167,23 +167,24 @@ it.effect(
       yield* baseStore.init();
 
       const lockKey = mutationLockKey("PlanaPolicy", "prod");
-      const committed = yield* Deferred.make<void>();
-      const holdResponse = yield* Deferred.make<void>();
 
-      const delayedAcquireStore = {
+      // Case 1: Interrupt arrives while acquire is settling -> waits for bounded settle, then releases.
+      const committed = yield* Deferred.make<void>();
+      const releaseResponse = yield* Deferred.make<void>();
+      const settledStore = {
         acquire: (input: Parameters<typeof baseStore.acquire>[0]) =>
           Effect.gen(function* () {
             const result = yield* baseStore.acquire(input);
             yield* Deferred.succeed(committed, undefined);
-            yield* Deferred.await(holdResponse);
+            yield* Deferred.await(releaseResponse);
             return result;
           }),
         release: baseStore.release,
+        cancelAcquisition: baseStore.cancelAcquisition,
       };
-
       const fiber = yield* Effect.forkChild(
         withAcquiredLease(
-          delayedAcquireStore,
+          settledStore,
           {
             lockKey,
             ownerId: "owner-interrupted",
@@ -195,14 +196,84 @@ it.effect(
           () => Effect.void,
         ),
       );
-
-      // Wait until SQLite has committed the row, then interrupt before the response arrives.
       yield* Deferred.await(committed);
       assert.equal((yield* baseStore.read(lockKey))?.ownerId, "owner-interrupted");
-      yield* Fiber.interrupt(fiber);
-
-      // Uninterruptible owner-conditional cleanup must have deleted the orphaned row.
+      const interruptFiber = yield* Effect.forkChild(Fiber.interrupt(fiber));
+      yield* Deferred.succeed(releaseResponse, undefined);
+      yield* Fiber.join(interruptFiber);
       assert.isUndefined(yield* baseStore.read(lockKey));
+
+      // Case 2: Ambiguous timeout on --break-lease fences delayed SQL so it cannot overwrite owner-b.
+      const stale = yield* baseStore.acquire({
+        lockKey,
+        ownerId: "owner-stale",
+        commitSha: "000000",
+        breakLease: false,
+        ttlMs: 60_000,
+      });
+      assert.isTrue(stale.acquired);
+
+      const hungBreakStore = {
+        acquire: () => Effect.never as ReturnType<typeof baseStore.acquire>,
+        release: baseStore.release,
+        cancelAcquisition: baseStore.cancelAcquisition,
+      };
+      const breakExitFiber = yield* Effect.forkChild(
+        Effect.exit(
+          withAcquiredLease(
+            hungBreakStore,
+            {
+              lockKey,
+              ownerId: "owner-a-break",
+              commitSha: "aaa111",
+              breakLease: true,
+              ttlMs: 60_000,
+              acquireTimeoutMs: 50,
+            },
+            () => Effect.void,
+            () => Effect.void,
+          ),
+        ),
+      );
+      yield* TestClock.adjust("100 millis");
+      const breakExit = yield* Fiber.join(breakExitFiber);
+      assert.equal(breakExit._tag, "Failure");
+
+      // Owner B legitimately takes over after stale owner releases.
+      assert.isTrue(yield* baseStore.release(lockKey, "owner-stale"));
+      const ownerB = yield* baseStore.acquire({
+        lockKey,
+        ownerId: "owner-b",
+        commitSha: "bbb222",
+        breakLease: false,
+        ttlMs: 60_000,
+      });
+      assert.isTrue(ownerB.acquired);
+
+      // Owner A's delayed --break-lease arrives late: fenced by cancellation table AND conditional owner check.
+      const lateBreak = yield* baseStore.acquire({
+        lockKey,
+        ownerId: "owner-a-break",
+        commitSha: "aaa111",
+        breakLease: true,
+        ttlMs: 60_000,
+      });
+      assert.isFalse(lateBreak.acquired);
+      assert.equal((yield* baseStore.read(lockKey))?.ownerId, "owner-b");
+
+      // Case 3: Delayed ordinary acquire after cancellation cannot create an orphaned lease on empty lock.
+      assert.isTrue(yield* baseStore.release(lockKey, "owner-b"));
+      yield* baseStore.cancelAcquisition(lockKey, "owner-c-delayed");
+      const lateOrdinary = yield* baseStore.acquire({
+        lockKey,
+        ownerId: "owner-c-delayed",
+        commitSha: "ccc333",
+        breakLease: false,
+        ttlMs: 60_000,
+      });
+      assert.isFalse(lateOrdinary.acquired);
+      assert.isUndefined(yield* baseStore.read(lockKey));
+
       db.close();
     }),
 );

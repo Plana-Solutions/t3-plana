@@ -126,6 +126,14 @@ export function LocalLibrary({
   includeProject(projectId);
   draft?.links.forEach(includeProject);
   for (const entry of catalog ?? []) entry.links.forEach(includeProject);
+  const titles = new Map<string, number>();
+  for (const { id, title } of byId.values()) {
+    if (id.startsWith("c:")) titles.set(title, (titles.get(title) ?? 0) + 1);
+  }
+  for (const [id, choice] of byId) {
+    if (id.startsWith("c:") && (titles.get(choice.title) ?? 0) > 1)
+      byId.set(id, { ...choice, title: choice.title + " · " + projectLabel(id) });
+  }
   const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title ?? id).join(" · ");
   const choices = Array.from(byId.values());
   const projects = choices.filter((choice) => choice.id.startsWith("c:"));

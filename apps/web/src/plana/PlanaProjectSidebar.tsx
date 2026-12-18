@@ -190,9 +190,11 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   };
 }
 
-function linkedCase(thread: EnvironmentThreadShell) {
+function linkedCase(thread: EnvironmentThreadShell, appId: string | null) {
   const links = thread.issues?.filter((link) => isExecutorAppLink(link, null));
-  return links?.length === 1 ? links[0] : undefined;
+  if (!links || links.length <= 1) return links?.[0];
+  const preferred = links.filter((link) => isExecutorAppLink(link, appId));
+  return preferred.length === 1 ? preferred[0] : undefined;
 }
 
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
@@ -209,7 +211,14 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
         link.projectId === thread.projectId &&
         isExecutorAppLink(link.key, null),
     )?.link;
-  const project = thread && (linkedCase(thread) ?? (draft && { ...draft, ...draft.key }));
+  const catalog = useAtomValue(
+    thread && thread.environmentId !== target?.environmentId
+      ? planaCatalogFor(thread.environmentId)
+      : planaCatalog,
+  );
+  const project =
+    thread &&
+    (linkedCase(thread, catalog?.app?.id ?? null) ?? (draft && { ...draft, ...draft.key }));
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =
@@ -231,11 +240,6 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
     );
   }, [background, environmentId, appId, canOperate, desk, key, title]);
-  const catalog = useAtomValue(
-    project && thread && thread.environmentId !== target?.environmentId
-      ? planaCatalogFor(thread.environmentId)
-      : planaCatalog,
-  );
   const app =
     scope && catalog?.app && scope.app !== catalog.app.id
       ? findPropertyApp(catalog.shown.filter((entry) => entry.id === scope.app))

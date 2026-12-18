@@ -358,8 +358,6 @@ function parseCodexModelListResponse(
   }));
 }
 
-export const applyLockedCodexModel = applyLockedProviderModel;
-
 export function applyPreferredCodexDefaultModel(
   models: ReadonlyArray<ServerProviderModel>,
 ): ReadonlyArray<ServerProviderModel> {
@@ -1084,7 +1082,7 @@ const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvid
 ): Effect.fn.Return<ServerProviderDraft> {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
   const lockedModel = codexSettings.lockedModel || undefined;
-  const models = applyLockedCodexModel(emptyCodexModelsFromSettings(codexSettings), lockedModel);
+  const models = applyLockedProviderModel(emptyCodexModelsFromSettings(codexSettings), lockedModel);
 
   if (!codexSettings.enabled) {
     return buildServerProvider({
@@ -1186,7 +1184,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   const resolvedEnvironment = providerProbeEnvironment(environment ?? process.env);
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const lockedModel = codexSettings.lockedModel || undefined;
-  const emptyModels = applyLockedCodexModel(
+  const emptyModels = applyLockedProviderModel(
     emptyCodexModelsFromSettings(codexSettings),
     lockedModel,
   );
@@ -1313,7 +1311,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       applyPreferredCodexDefaultModel,
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
-      (models) => applyLockedCodexModel(models, lockedModel),
+      (models) => applyLockedProviderModel(models, lockedModel),
     ),
     skills: snapshot.skills,
     slashCommands: [

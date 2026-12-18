@@ -73,8 +73,8 @@ export interface AiGatewayRuntimeContext {
 
 export const PlanaAzureOpenAiConfig = Config.all({
   resourceName: Config.schema(TrimmedNonEmptyString, "AZURE_OPENAI_RESOURCE_NAME"),
-  deploymentName: Config.schema(TrimmedNonEmptyString, "AZURE_OPENAI_DEPLOYMENT_NAME").pipe(
-    Config.withDefault(AZURE_GPT63_ASTRA_MODEL),
+  deploymentName: Config.option(Config.String("AZURE_OPENAI_DEPLOYMENT_NAME")).pipe(
+    Config.map((raw) => Option.getOrUndefined(raw)?.trim() || AZURE_GPT63_ASTRA_MODEL),
   ),
 });
 
@@ -101,14 +101,37 @@ const formatCliToken = (token: string) =>
   /^[A-Za-z0-9_./:@%+=,-]+$/.test(token) ? token : quoteCli(token);
 
 const CODEX_GATEWAY_CONFIG_KEY =
-  /^(?:model|model_provider|openai_base_url|model_providers\.plana-azure(?:\.[^=\s]+)?)\s*=/;
+  /^\s*(?:model|model_provider|profile|openai_base_url|model_providers(?:\.(?:plana-azure|"plana-azure"|'plana-azure')(?:\.[^=\s]+)?)?|shell_environment_policy(?:\.[^=\s]+)?|features\.multi_agent(?:_v2)?|agents\.enabled)\s*=/;
+
+const CODEX_CONFLICTING_VALUE_FLAGS = new Set([
+  "-m",
+  "--model",
+  "-p",
+  "--profile",
+  "--local-provider",
+]);
+const CODEX_CONFLICTING_VALUE_PREFIXES = [
+  "-m=",
+  "--model=",
+  "-p=",
+  "--profile=",
+  "--local-provider=",
+];
 
 const stripConflictingCodexArgs = (launchArgs: string | undefined): Array<string> => {
   const tokens = tokenizeCliArgs(launchArgs);
   const kept: Array<string> = [];
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index]!;
-    const normalized = token.replace(/^-c(?=[^=])/u, "-c=");
+    if (token === "--oss") continue;
+    const normalized = token.replace(/^(-[cmp])(?=[^=])/u, "$1=");
+    if (CODEX_CONFLICTING_VALUE_FLAGS.has(normalized)) {
+      if (tokens[index + 1] !== undefined) index++;
+      continue;
+    }
+    if (CODEX_CONFLICTING_VALUE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+      continue;
+    }
     if (normalized === "-c" || normalized === "--config") {
       const next = tokens[index + 1];
       if (next !== undefined && CODEX_GATEWAY_CONFIG_KEY.test(next)) {
@@ -145,17 +168,25 @@ const buildCodexGatewayLaunchArgs = (
     gatewayId: context.gatewayId,
     resourceName: azure.resourceName,
   });
-  const providerPrefix = `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}`;
+  const providerTable = [
+    'name="Plana Azure OpenAI"',
+    `base_url=${JSON.stringify(baseUrl)}`,
+    'wire_api="responses"',
+    "requires_openai_auth=false",
+    "supports_websockets=false",
+    `env_http_headers={"cf-aig-authorization"=${JSON.stringify(PLANA_AI_GATEWAY_AUTH_ENV)}}`,
+    `http_headers={"cf-aig-metadata"=${JSON.stringify(JSON.stringify({ orgId: context.orgId }))},"cf-aig-no-wholesale"="true"}`,
+  ].join(",");
   const overrides = [
     `model=${JSON.stringify(azure.deploymentName)}`,
     `model_provider=${JSON.stringify(PLANA_AZURE_CODEX_PROVIDER_ID)}`,
-    `${providerPrefix}.name="Plana Azure OpenAI"`,
-    `${providerPrefix}.base_url=${JSON.stringify(baseUrl)}`,
-    `${providerPrefix}.wire_api="responses"`,
-    `${providerPrefix}.requires_openai_auth=false`,
-    `${providerPrefix}.supports_websockets=false`,
-    `${providerPrefix}.env_http_headers={"cf-aig-authorization"=${JSON.stringify(PLANA_AI_GATEWAY_AUTH_ENV)}}`,
-    `${providerPrefix}.http_headers={"cf-aig-metadata"=${JSON.stringify(JSON.stringify({ orgId: context.orgId }))},"cf-aig-no-wholesale"="true"}`,
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}={${providerTable}}`,
+    // Exclude the AI Gateway bearer token from agent-executed shell commands.
+    `shell_environment_policy.exclude=[${JSON.stringify(PLANA_AI_GATEWAY_AUTH_ENV)}]`,
+    // Disable native Codex subagents so child threads cannot bypass lockedModel.
+    "features.multi_agent=false",
+    "features.multi_agent_v2=false",
+    "agents.enabled=false",
   ];
   const preserved = stripConflictingCodexArgs(existingLaunchArgs).map(formatCliToken);
   return [...preserved, ...overrides.flatMap((entry) => ["-c", quoteCli(entry)])].join(" ");

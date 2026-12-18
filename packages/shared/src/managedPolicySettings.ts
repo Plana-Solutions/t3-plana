@@ -332,6 +332,12 @@ export function validateProviderPins(
         reason: `the ${known.label} provider has no ${unsupported} setting`,
       };
     }
+    if (pin.lockedModel !== undefined && !pin.locked) {
+      return {
+        _tag: "Invalid",
+        reason: `instances.${driver}.lockedModel requires locked: true`,
+      };
+    }
     const names = (pin.environment ?? []).map((variable) => variableKey(variable.name));
     if (new Set(names).size !== names.length) {
       return { _tag: "Invalid", reason: `instances.${driver}.environment repeats a variable` };

@@ -15,12 +15,24 @@ const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
 );
 
+const isSyntheticLockedModelStub = (
+  model: ServerProvider["models"][number],
+  lockedModel: string,
+): boolean =>
+  model.slug === lockedModel &&
+  model.isCustom === true &&
+  model.capabilities === null &&
+  model.name === lockedModel;
+
 export const applyLockedProviderModel = (
   models: ReadonlyArray<ServerProvider["models"][number]>,
   lockedModel: string | undefined,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
   if (!lockedModel) return models;
-  const matched = models.find((model) => model.slug === lockedModel);
+  const matched =
+    models.find(
+      (model) => model.slug === lockedModel && !isSyntheticLockedModelStub(model, lockedModel),
+    ) ?? models.find((model) => model.slug === lockedModel);
   if (matched) {
     return [matched.isDefault ? matched : { ...matched, isDefault: true }];
   }
@@ -92,10 +104,12 @@ export const hydrateCachedProvider = (input: {
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
-    models: applyLockedProviderModel(
-      mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
-      input.fallbackProvider.lockedModel,
-    ),
+    models: input.fallbackProvider.lockedModel
+      ? applyLockedProviderModel(
+          [...input.fallbackProvider.models, ...input.cachedProvider.models],
+          input.fallbackProvider.lockedModel,
+        )
+      : mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,

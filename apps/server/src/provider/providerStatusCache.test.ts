@@ -134,5 +134,47 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       merged.models.map((model) => ({ slug: model.slug, isDefault: model.isDefault })),
       [{ slug: "gpt-6.3-astra", isDefault: true }],
     );
+
+    const cachedWithMatchingModel = makeProvider(CODEX_DRIVER, {
+      status: "ready",
+      models: [
+        {
+          slug: "gpt-5.6-sol",
+          name: "GPT-5.6 Sol",
+          isCustom: false,
+          isDefault: true,
+          capabilities: emptyCapabilities,
+        },
+        {
+          slug: "gpt-6.3-astra",
+          name: "GPT 6.3 Astra",
+          isCustom: false,
+          capabilities: emptyCapabilities,
+        },
+      ],
+    });
+    const hydratedMatch = hydrateCachedProvider({
+      cachedProvider: cachedWithMatchingModel,
+      fallbackProvider: lockedFallback,
+    });
+    assert.deepStrictEqual(hydratedMatch.models, [
+      {
+        slug: "gpt-6.3-astra",
+        name: "GPT 6.3 Astra",
+        isCustom: false,
+        isDefault: true,
+        capabilities: emptyCapabilities,
+      },
+    ]);
+    const mergedMatch = mergeProviderSnapshot(cachedWithMatchingModel, lockedFallback);
+    assert.deepStrictEqual(mergedMatch.models, [
+      {
+        slug: "gpt-6.3-astra",
+        name: "GPT 6.3 Astra",
+        isCustom: false,
+        isDefault: true,
+        capabilities: emptyCapabilities,
+      },
+    ]);
   });
 });

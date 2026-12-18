@@ -12,13 +12,13 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
-  applyLockedCodexModel,
   applyPreferredCodexDefaultModel,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
+import { applyLockedProviderModel } from "./providerStatusCache.ts";
 
 function makeFakeCodexAppServers() {
   const helpers: Array<{
@@ -295,7 +295,7 @@ it("narrows advertised models to the policy-locked Codex model", () => {
     },
     { slug: "gpt-6.3-astra", name: "GPT-6.3 Astra", isCustom: false, capabilities: null },
   ];
-  assert.deepStrictEqual(applyLockedCodexModel(catalog, "gpt-6.3-astra"), [
+  assert.deepStrictEqual(applyLockedProviderModel(catalog, "gpt-6.3-astra"), [
     {
       slug: "gpt-6.3-astra",
       name: "GPT-6.3 Astra",
@@ -304,7 +304,7 @@ it("narrows advertised models to the policy-locked Codex model", () => {
       capabilities: null,
     },
   ]);
-  assert.deepStrictEqual(applyLockedCodexModel(catalog, "custom-azure-deployment"), [
+  assert.deepStrictEqual(applyLockedProviderModel(catalog, "custom-azure-deployment"), [
     {
       slug: "custom-azure-deployment",
       name: "custom-azure-deployment",

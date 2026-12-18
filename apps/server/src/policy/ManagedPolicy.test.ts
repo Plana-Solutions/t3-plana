@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -423,6 +424,22 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       assert.deepEqual<unknown>(lockedCodex.summary?.limits?.providers?.lockedInstanceFields, {
         codex: ["config.lockedModel", "config.setupMode"],
       });
+      const unlockedModelPin = yield* Effect.exit(
+        loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: {
+              providers: {
+                instances: {
+                  codex: { locked: false, lockedModel: "gpt-6.3-astra" },
+                },
+              },
+            },
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(unlockedModelPin));
       assert.equal(
         disallowedDriverReason(policy.summary, ProviderDriverKind.make("cursor")),
         "Example Corp's policy does not allow the Grok Build provider.",

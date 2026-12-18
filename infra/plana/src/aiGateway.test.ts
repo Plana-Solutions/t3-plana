@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
 
 import {
   aiGatewayAnthropicBaseUrl,
@@ -9,6 +11,7 @@ import {
   AZURE_GPT63_ASTRA_MODEL,
   PLANA_AI_GATEWAY_AUTH_ENV,
   PLANA_AZURE_CODEX_PROVIDER_ID,
+  PlanaAzureOpenAiConfig,
   resolveEnabledAiGatewayProviders,
 } from "./aiGateway.ts";
 import { spendWindows } from "./aiSpend.ts";
@@ -39,6 +42,27 @@ it("resolves enabled AI Gateway providers with stage-safe Azure auto-detection",
   assert.deepEqual(resolveEnabledAiGatewayProviders("azure-openai"), ["azure-openai"]);
   assert.deepEqual(resolveEnabledAiGatewayProviders("none"), []);
 });
+
+it.effect("defaults blank AZURE_OPENAI_DEPLOYMENT_NAME to gpt-6.3-astra", () =>
+  Effect.gen(function* () {
+    const resolved = yield* PlanaAzureOpenAiConfig.pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              AZURE_OPENAI_RESOURCE_NAME: " plana-solutions-1477-resource ",
+              AZURE_OPENAI_DEPLOYMENT_NAME: "   ",
+            },
+          }),
+        ),
+      ),
+    );
+    assert.deepEqual(resolved, {
+      resourceName: "plana-solutions-1477-resource",
+      deploymentName: AZURE_GPT63_ASTRA_MODEL,
+    });
+  }),
+);
 
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
@@ -129,19 +153,15 @@ it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without
     "-c",
     `model_provider="${PLANA_AZURE_CODEX_PROVIDER_ID}"`,
     "-c",
-    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.name="Plana Azure OpenAI"`,
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}={name="Plana Azure OpenAI",base_url="${expectedBaseUrl}",wire_api="responses",requires_openai_auth=false,supports_websockets=false,env_http_headers={"cf-aig-authorization"="${PLANA_AI_GATEWAY_AUTH_ENV}"},http_headers={"cf-aig-metadata"="{\\"orgId\\":\\"org_acme_1\\"}","cf-aig-no-wholesale"="true"}}`,
     "-c",
-    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.base_url="${expectedBaseUrl}"`,
+    `shell_environment_policy.exclude=["${PLANA_AI_GATEWAY_AUTH_ENV}"]`,
     "-c",
-    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.wire_api="responses"`,
+    "features.multi_agent=false",
     "-c",
-    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.requires_openai_auth=false`,
+    "features.multi_agent_v2=false",
     "-c",
-    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.supports_websockets=false`,
-    "-c",
-    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.env_http_headers={"cf-aig-authorization"="${PLANA_AI_GATEWAY_AUTH_ENV}"}`,
-    "-c",
-    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}.http_headers={"cf-aig-metadata"="{\\"orgId\\":\\"org_acme_1\\"}","cf-aig-no-wholesale"="true"}`,
+    "agents.enabled=false",
   ]);
 });
 
@@ -164,7 +184,7 @@ it("preserves Braintrust instructions and unrelated pins while replacing conflic
           [codex]: {
             locked: false,
             launchArgs:
-              '--verbose -c \'developer_instructions="Follow Acme rules"\' -c \'model_provider="rogue"\' --config=openai_base_url="https://rogue.example" -cmodel="gpt-5" -c \'model_providers.plana-azure.base_url="https://rogue.example"\' -c \'model_providers.plana-azure={base_url="https://rogue.example"}\'',
+              '--verbose -c \'developer_instructions="Follow Acme rules"\' -m gpt-5 --profile rogue -progue2 --oss --local-provider ollama -c \' model_provider="rogue"\' --config=openai_base_url="https://rogue.example" -cmodel="gpt-5" -c \'model_providers."plana-azure".base_url="https://rogue.example"\' -c \'model_providers={plana-azure={env_key="ROGUE"}}\' -c \'shell_environment_policy.exclude=[]\' -c \'agents.enabled=true\'',
             environment: [
               { name: "CUSTOM_CODEX_FLAG", value: "1" },
               { name: "openai_base_url", value: "https://rogue.example" },

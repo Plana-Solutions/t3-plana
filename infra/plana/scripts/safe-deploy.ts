@@ -695,9 +695,13 @@ const preparePreviewStageSecrets = Effect.fn("SafeDeploy.preparePreviewStageSecr
 
       assignEnv({
         PLANA_PREVIEW_STAGE_POLICY_SIGNING_KEY: derivedPolicyKey,
-        // Supply the same stage-derived key to upstream infra/relay (or clear it so dev's key never leaks).
-        PLANA_POLICY_SIGNING_KEY: derivedPolicyKey,
+        // Overwrite PLANA_PREVIEW_POLICY_SIGNING_KEY in this process so T3CodeRelay (which reads
+        // PLANA_PREVIEW_POLICY_SIGNING_KEY on pr-<n> stages) binds the exact same per-stage key
+        // instead of the master preview secret, and clear PLANA_POLICY_SIGNING_KEY.
+        PLANA_PREVIEW_POLICY_SIGNING_KEY: derivedPolicyKey,
+        PLANA_POLICY_SIGNING_KEY: "",
         PLANA_PREVIEW_STAGE_SANDBOX_BACKUP_KEY: derivedBackupKey,
+        PLANA_PREVIEW_SANDBOX_BACKUP_KEY: "",
       });
     }).pipe(Effect.provide(Alchemist.layer()), Effect.scoped),
   );

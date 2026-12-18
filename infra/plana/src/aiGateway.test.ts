@@ -79,6 +79,7 @@ const gatewayContext = {
   gatewayToken: "cf-aig-run-token",
   orgId: "org_acme_1",
   anthropic: true,
+  supportsLockedModel: true,
 };
 
 const azureGatewayContext = {
@@ -123,6 +124,10 @@ it("overlays Claude Code AI Gateway pins with org attribution and no x-api-key",
 });
 
 it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without leaking gateway token into launchArgs", () => {
+  assert.deepEqual(
+    applyAiGatewayPolicy(baseDocument, { ...azureGatewayContext, supportsLockedModel: false }),
+    applyAiGatewayPolicy(baseDocument, gatewayContext),
+  );
   const effective = applyAiGatewayPolicy(baseDocument, azureGatewayContext);
   const codexPin = effective.limits?.providers?.instances?.[codex];
   assert.isDefined(codexPin);

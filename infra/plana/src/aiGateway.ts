@@ -68,6 +68,7 @@ export interface AiGatewayRuntimeContext {
   readonly gatewayToken: string;
   readonly orgId: string;
   readonly anthropic: boolean;
+  readonly supportsLockedModel: boolean;
   readonly azureOpenAi?: AzureOpenAiGatewayContext;
 }
 
@@ -214,7 +215,11 @@ export const applyAiGatewayPolicy = (
 ): ManagedPolicyDocument => {
   const allowed = document.limits?.providers?.allowedDrivers;
   const applyClaude = context.anthropic && (!allowed || allowed.includes(CLAUDE_DRIVER));
-  const azureOpenAi = !allowed || allowed.includes(CODEX_DRIVER) ? context.azureOpenAi : undefined;
+  // Older hosts must be able to reload policy before they can upgrade.
+  const azureOpenAi =
+    context.supportsLockedModel && (!allowed || allowed.includes(CODEX_DRIVER))
+      ? context.azureOpenAi
+      : undefined;
   if (!applyClaude && azureOpenAi === undefined) return document;
 
   const existingInstances = document.limits?.providers?.instances;

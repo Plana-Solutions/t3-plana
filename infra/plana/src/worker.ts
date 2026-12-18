@@ -432,6 +432,7 @@ export const layer = PolicyApi.make(
       readonly sandboxUser?: string;
       readonly agentTraces: boolean;
       readonly traceHistory: boolean;
+      readonly supportsLockedModel: boolean;
     }) {
       const runtime =
         input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
@@ -525,6 +526,7 @@ export const layer = PolicyApi.make(
           gatewayToken: Redacted.value(token),
           orgId: input.orgId,
           anthropic: aiGatewayBindings.anthropic,
+          supportsLockedModel: input.supportsLockedModel,
           ...(aiGatewayBindings.azureOpenAi === undefined
             ? {}
             : { azureOpenAi: aiGatewayBindings.azureOpenAi }),

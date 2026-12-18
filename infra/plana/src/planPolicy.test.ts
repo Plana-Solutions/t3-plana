@@ -1,0 +1,124 @@
+import { assert, it } from "@effect/vitest";
+
+import { classifyPlan, formatPlanViolations } from "./planPolicy.ts";
+
+const makeResource = (fqn: string, type = "Cloudflare.Worker") => ({
+  FQN: fqn,
+  LogicalId: fqn,
+  Type: type,
+});
+
+// Construct minimal plan nodes matching the fields classifyPlan inspects.
+const planInput = (input: {
+  resources?: Record<string, unknown>;
+  deletions?: Record<string, unknown>;
+}) =>
+  ({
+    resources: input.resources ?? {},
+    deletions: input.deletions ?? {},
+  }) as Parameters<typeof classifyPlan>[0];
+
+it("allows creates, updates, adoptions, and noops without an allowlist", () => {
+  const result = classifyPlan(
+    planInput({
+      resources: {
+        PlanaPolicyApi: {
+          action: "update",
+          resource: makeResource("PlanaPolicyApi"),
+          bindings: [
+            { sid: "PlanaAuthDb", action: "noop" },
+            { sid: "PlanaSandboxReleases", action: "create" },
+          ],
+        },
+        PlanaAiGatewayAzureOpenAiKey: {
+          action: "create",
+          resource: makeResource("PlanaAiGatewayAzureOpenAiKey", "Cloudflare.AI.ProviderKey"),
+          bindings: [],
+        },
+        PlanaAuthDb: {
+          action: "noop",
+          resource: makeResource("PlanaAuthDb", "Cloudflare.D1Database"),
+          bindings: [],
+        },
+      },
+    }),
+  );
+
+  assert.isTrue(result.allowed);
+  assert.deepEqual(result.violations, []);
+  assert.deepEqual(result.allowlisted, []);
+});
+
+it("blocks deletions, orphans, replacements, nested sub-deletes, and binding removals", () => {
+  const result = classifyPlan(
+    planInput({
+      resources: {
+        PlanaSandboxImage: {
+          action: "replace",
+          resource: makeResource("PlanaSandboxImage", "Daytona.Image"),
+          bindings: [],
+        },
+        PlanaPolicyApi: {
+          action: "update",
+          resource: makeResource("PlanaPolicyApi"),
+          deletes: [{ name: "OldDurableObject", type: "DurableObject" }],
+          bindings: [{ sid: "PlanaAiGateway", action: "delete" }],
+        },
+      },
+      deletions: {
+        OldBucket: {
+          action: "delete",
+          resource: makeResource("OldBucket", "Cloudflare.R2.Bucket"),
+          bindings: [],
+        },
+        RetainedBucket: {
+          action: "orphaned",
+          resource: makeResource("RetainedBucket", "Cloudflare.R2.Bucket"),
+          bindings: [],
+        },
+      },
+    }),
+  );
+
+  assert.isFalse(result.allowed);
+  assert.deepEqual(
+    result.violations.map((entry) => `${entry.kind}:${entry.target}`),
+    [
+      "delete:OldBucket",
+      "orphaned:RetainedBucket",
+      "replace:PlanaSandboxImage",
+      "sub-delete:PlanaPolicyApi/OldDurableObject",
+      "unbind:PlanaPolicyApi/PlanaAiGateway",
+    ],
+  );
+  assert.include(formatPlanViolations(result.violations), "--allow replace:PlanaSandboxImage");
+});
+
+it("permits only exact allowlisted destructive changes and keeps others blocked", () => {
+  const plan = planInput({
+    resources: {
+      PlanaSandboxImage: {
+        action: "replace",
+        resource: makeResource("PlanaSandboxImage", "Daytona.Image"),
+        bindings: [],
+      },
+      SandboxWake: {
+        action: "update",
+        resource: makeResource("SandboxWake"),
+        bindings: [],
+      },
+    },
+  });
+
+  const allowed = classifyPlan(plan, ["replace:PlanaSandboxImage"]);
+  assert.isTrue(allowed.allowed);
+  assert.deepEqual(allowed.violations, []);
+  assert.equal(allowed.allowlisted.length, 1);
+
+  const wrongKind = classifyPlan(plan, ["delete:PlanaSandboxImage"]);
+  assert.isFalse(wrongKind.allowed);
+  assert.deepEqual(
+    wrongKind.violations.map((entry) => `${entry.kind}:${entry.target}`),
+    ["replace:PlanaSandboxImage"],
+  );
+});

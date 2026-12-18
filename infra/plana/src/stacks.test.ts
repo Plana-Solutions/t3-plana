@@ -4,12 +4,14 @@ import { assert, it } from "@effect/vitest";
 import { AuthProviders, Stage } from "alchemy";
 import { AlchemyContextLive } from "alchemy/AlchemyContext";
 import { SuppressMissingProviderConfig } from "alchemy/Auth/Profile";
+import * as Output from "alchemy/Output";
 import { tryFindProviderRegistrationByType } from "alchemy/Provider";
 import type { CompiledStack } from "alchemy/Stack";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -19,7 +21,9 @@ import { vi } from "vite-plus/test";
 import aiBedrockStack from "../aiBedrock.run.ts";
 import aiSpendStack from "../aiSpend.run.ts";
 import policyStack from "../alchemy.run.ts";
+import ciStack from "../ci.run.ts";
 import sandboxWakeStack from "../sandboxWake.run.ts";
+import { POLICY_PROD_DOMAIN } from "./sandboxBackup.ts";
 
 // Alchemy still appends ProcessEnv to an empty list. Keep Infisical and local .env out of fixtures.
 vi.mock("./stackSecrets.ts", () => ({ planaStackSecrets: () => [] }));
@@ -90,6 +94,66 @@ const DURABLE_RESOURCE_TYPES = new Set([
   "Axiom.Dataset",
 ]);
 
+interface CrossStackRef {
+  readonly stack: string;
+  readonly resourceId: string;
+  readonly type: string | undefined;
+}
+
+const collectCrossStackRefs = (
+  value: unknown,
+  seen = new WeakSet<object>(),
+): ReadonlyArray<CrossStackRef> => {
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) return [];
+  if (Output.isExpr(value)) {
+    const node: unknown = Reflect.get(value, Output.ExprSymbol) ?? value;
+    if (node === null || (typeof node !== "object" && typeof node !== "function")) return [];
+    if (Output.isRefExpr(node)) {
+      if (node.stack === undefined) return [];
+      const stableType =
+        typeof node.stables?.Type === "string" ? (node.stables.Type as string) : undefined;
+      return [{ stack: node.stack, resourceId: node.resourceId, type: stableType }];
+    }
+    if (seen.has(node)) return [];
+    seen.add(node);
+    const expr = node as Output.Expr;
+    if (Output.isAllExpr(expr)) {
+      return expr.outs.flatMap((entry) => collectCrossStackRefs(entry, seen));
+    }
+    if (
+      Output.isPropExpr(expr) ||
+      Output.isApplyExpr(expr) ||
+      Output.isEffectExpr(expr) ||
+      Output.isFlatMapExpr(expr) ||
+      Output.isNamedExpr(expr)
+    ) {
+      return collectCrossStackRefs(expr.expr, seen);
+    }
+    return [];
+  }
+  if (seen.has(value)) return [];
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => collectCrossStackRefs(item, seen));
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return [];
+  return Object.values(value).flatMap((item) => collectCrossStackRefs(item, seen));
+};
+
+const stackCrossStackRefs = (compiled: CompiledStack): ReadonlyArray<CrossStackRef> => {
+  const all = [
+    ...Object.values(compiled.resources).flatMap((resource) =>
+      collectCrossStackRefs(resource.Props),
+    ),
+    ...Object.values(compiled.bindings)
+      .flat()
+      .flatMap((binding) => collectCrossStackRefs(binding.data)),
+    ...collectCrossStackRefs(compiled.output),
+  ];
+  return [...new Map(all.map((ref) => [`${ref.stack}/${ref.resourceId}`, ref])).values()];
+};
+
 const assertProvidersAndActions = (compiled: CompiledStack, label: string) =>
   Effect.gen(function* () {
     const resources = Object.values(compiled.resources);
@@ -131,8 +195,13 @@ const assertDurableRetention = (compiled: CompiledStack, stage: "prod" | "dev", 
   }
 };
 
-const decodePolicyWorkerProps = Schema.decodeUnknownEffect(
+const decodeWorkerProps = Schema.decodeUnknownEffect(
   Schema.Struct({
+    domain: Schema.optionalKey(Schema.Unknown),
+    workersDev: Schema.optionalKey(Schema.Boolean),
+    routes: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ pattern: Schema.String, zoneName: Schema.String })),
+    ),
     env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   }),
 );
@@ -154,29 +223,45 @@ const decodeBedrockUserProps = Schema.decodeUnknownEffect(
   }),
 );
 
+const decodeCiIdentityProps = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    oidcAuth: Schema.Struct({
+      boundClaims: Schema.Struct({
+        repository: Schema.String,
+        ref: Schema.String,
+        workflow: Schema.String,
+      }),
+    }),
+  }),
+);
+
+const policyEnvFor = (stage: "prod" | "dev", providers?: "anthropic" | "none") => ({
+  CLOUDFLARE_ACCOUNT_ID: "00000000000000000000000000000000",
+  CLOUDFLARE_API_TOKEN: "cf-synthetic-test",
+  ANTHROPIC_API_KEY: "sk-ant-synthetic-test",
+  AZURE_OPENAI_API_KEY: "azure-synthetic-test",
+  PLANA_SANDBOX_BACKUP_KEY: "synthetic-sandbox-backup-key",
+  PLANA_FILE_ORGS: JSON.stringify(["org_acme"]),
+  ...(stage === "prod"
+    ? {
+        PLANA_AUTH_BASE_URL: "https://dashboard.planasolutions.ai",
+        PLANA_AUTH_AUDIENCE: "https://relay.planasolutions.ai",
+        RESEND_API_KEY: "re_synthetic_test",
+        AUTH_EMAIL_FROM: "Plana <auth@planasolutions.ai>",
+      }
+    : {}),
+  ...(providers === undefined ? {} : { PLANA_AI_GATEWAY_PROVIDERS: providers }),
+});
+
 it.effect(
-  "PlanaPolicy compiles offline with every provider registered, stage-aware retention, and clean Worker env bindings",
+  "PlanaPolicy compiles offline with every provider registered, stage-aware retention, and clean Worker bindings",
   () =>
     Effect.gen(function* () {
       for (const stage of ["prod", "dev"] as const) {
         for (const providers of [undefined, "anthropic", "none"] as const) {
-          const env: Record<string, string> = {
-            ANTHROPIC_API_KEY: "sk-ant-synthetic-test",
-            AZURE_OPENAI_API_KEY: "azure-synthetic-test",
-            PLANA_FILE_ORGS: JSON.stringify(["org_acme"]),
-            ...(stage === "prod"
-              ? {
-                  PLANA_AUTH_BASE_URL: "https://dashboard.planasolutions.ai",
-                  PLANA_AUTH_AUDIENCE: "https://relay.planasolutions.ai",
-                  RESEND_API_KEY: "re_synthetic_test",
-                  AUTH_EMAIL_FROM: "Plana <auth@planasolutions.ai>",
-                }
-              : {}),
-            ...(providers === undefined ? {} : { PLANA_AI_GATEWAY_PROVIDERS: providers }),
-          };
           const label = `PlanaPolicy(${stage}, providers=${providers ?? "default"})`;
           const compiled = yield* withIsolatedEnv(
-            env,
+            policyEnvFor(stage, providers),
             policyStack.pipe(Effect.provide(offlineServices), Effect.provideService(Stage, stage)),
           );
 
@@ -189,6 +274,10 @@ it.effect(
           );
 
           const resources = Object.values(compiled.resources);
+          assert.isFalse(
+            resources.some((resource) => resource.Type.startsWith("AWS.")),
+            `${label}: PlanaPolicy must stay free of AWS resources`,
+          );
           assert.equal(
             resources.some((resource) => resource.LogicalId === "PlanaAiGateway"),
             providers !== "none",
@@ -205,10 +294,23 @@ it.effect(
             `${label}: Azure OpenAI BYOK key`,
           );
 
-          // Worker bindings must never capture raw provider API keys, AWS vars, or declarative Azure vars.
           const worker = resources.find((resource) => resource.LogicalId === "PlanaPolicyApi");
           assert.isDefined(worker, `${label}: missing PlanaPolicyApi`);
-          const workerProps = yield* decodePolicyWorkerProps(worker?.Props);
+          const workerProps = yield* decodeWorkerProps(worker?.Props);
+          if (stage === "prod") {
+            assert.equal(workerProps.domain, POLICY_PROD_DOMAIN, `${label}: prod domain`);
+            assert.equal(workerProps.workersDev, false, `${label}: prod workersDev must be false`);
+            assert.deepEqual(workerProps.routes, [
+              {
+                pattern: "dashboard.planasolutions.ai/api/plana-auth/*",
+                zoneName: "planasolutions.ai",
+              },
+            ]);
+          } else {
+            assert.isUndefined(workerProps.domain, `${label}: non-prod must not claim prod domain`);
+          }
+
+          // Worker bindings must never capture raw provider API keys, AWS vars, or declarative Azure vars.
           const envKeys = Object.keys(workerProps.env ?? {});
           for (const forbidden of [
             "ANTHROPIC_API_KEY",
@@ -229,7 +331,7 @@ it.effect(
 );
 
 it.effect(
-  "PlanaSandboxWake compiles offline with provider coverage and stage-aware bucket retention",
+  "PlanaSandboxWake compiles offline with provider coverage, private RPC worker, and stage-aware retention",
   () =>
     Effect.gen(function* () {
       for (const stage of ["prod", "dev"] as const) {
@@ -244,6 +346,12 @@ it.effect(
 
         yield* assertProvidersAndActions(compiled, label);
         assertDurableRetention(compiled, stage, label);
+
+        const worker = Object.values(compiled.resources).find(
+          (resource) => resource.LogicalId === "SandboxWake",
+        );
+        const workerProps = yield* decodeWorkerProps(worker?.Props);
+        assert.equal(workerProps.workersDev, false, `${label}: SandboxWake must remain private`);
 
         // Daytona refuses to delete images still referenced by running sandboxes in any stage.
         const image = Object.values(compiled.resources).find(
@@ -299,7 +407,7 @@ it.effect(
 );
 
 it.effect(
-  "PlanaAiSpend compiles offline in prod with retained dataset and rejects non-prod stages",
+  "PlanaAiSpend compiles offline in prod with private cron worker, retained dataset, and non-prod guard",
   () =>
     Effect.gen(function* () {
       const compiled = yield* withIsolatedEnv(
@@ -313,6 +421,12 @@ it.effect(
       yield* assertProvidersAndActions(compiled, "PlanaAiSpend(prod)");
       assertDurableRetention(compiled, "prod", "PlanaAiSpend(prod)");
 
+      const worker = Object.values(compiled.resources).find(
+        (resource) => resource.LogicalId === "AiSpendWorker",
+      );
+      const workerProps = yield* decodeWorkerProps(worker?.Props);
+      assert.equal(workerProps.workersDev, false, "AiSpendWorker must remain private");
+
       const devExit = yield* Effect.exit(
         withIsolatedEnv(
           {
@@ -323,5 +437,117 @@ it.effect(
         ),
       );
       assert.isTrue(Exit.isFailure(devExit), "PlanaAiSpend must reject non-prod stages");
+    }),
+);
+
+it.effect(
+  "PlanaCi compiles offline in prod, binds OIDC strictly to main deploy workflows, and rejects non-prod",
+  () =>
+    Effect.gen(function* () {
+      const syntheticToken = JSON.stringify({ token: "x".repeat(40) });
+      const ciFs = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (realFs) => ({
+          ...realFs,
+          readFileString: (path: string, encoding?: string) =>
+            path.endsWith("/ci-reader.json") || path.endsWith("/ci-depot.json")
+              ? Effect.succeed(syntheticToken)
+              : realFs.readFileString(path, encoding),
+        })),
+      ).pipe(Layer.provide(NodeServices.layer));
+      const ciServices = Layer.merge(offlineServices, ciFs);
+
+      const compiled = yield* withIsolatedEnv(
+        { DEPOT_ORG_ID: "org-synthetic-test" },
+        ciStack.pipe(Effect.provide(ciServices), Effect.provideService(Stage, "prod")),
+      );
+
+      yield* assertProvidersAndActions(compiled, "PlanaCi(prod)");
+
+      const identity = Object.values(compiled.resources).find(
+        (resource) => resource.LogicalId === "DeployIdentity",
+      );
+      assert.isDefined(identity, "PlanaCi(prod): missing DeployIdentity");
+      const identityProps = yield* decodeCiIdentityProps(identity?.Props);
+      assert.equal(identityProps.oidcAuth.boundClaims.repository, "Plana-Solutions/t3-plana");
+      assert.equal(identityProps.oidcAuth.boundClaims.ref, "refs/heads/main");
+      assert.equal(
+        identityProps.oidcAuth.boundClaims.workflow,
+        ".depot/workflows/deploy.yml,.depot/workflows/deploy-web.yml",
+      );
+
+      const devExit = yield* Effect.exit(
+        withIsolatedEnv(
+          { DEPOT_ORG_ID: "org-synthetic-test" },
+          ciStack.pipe(Effect.provide(ciServices), Effect.provideService(Stage, "dev")),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(devExit), "PlanaCi must reject non-prod stages");
+    }),
+);
+
+it.effect(
+  "every cross-stack .ref(...) across Plana stacks resolves to a real target resource",
+  () =>
+    Effect.gen(function* () {
+      const policy = yield* withIsolatedEnv(
+        policyEnvFor("prod"),
+        policyStack.pipe(Effect.provide(offlineServices), Effect.provideService(Stage, "prod")),
+      );
+      const sandboxWake = yield* withIsolatedEnv(
+        { DAYTONA_SANDBOX_WAKE_API_KEY: "daytona-synthetic-test" },
+        sandboxWakeStack.pipe(
+          Effect.provide(offlineServices),
+          Effect.provideService(Stage, "prod"),
+        ),
+      );
+      const aiSpend = yield* withIsolatedEnv(
+        { AXIOM_ORG_ID: "plana-lpin", AI_SPEND_INGEST_TOKEN: "xaat-synthetic-test" },
+        aiSpendStack.pipe(Effect.provide(offlineServices), Effect.provideService(Stage, "prod")),
+      );
+      const aiBedrock = yield* withIsolatedEnv(
+        {},
+        aiBedrockStack.pipe(
+          Effect.provide(Layer.merge(offlineServices, offlineAwsEnvironment)),
+          Effect.provideService(Stage, "prod"),
+        ),
+      );
+
+      const stacksByName = new Map<string, CompiledStack>([
+        [policy.name, policy],
+        [sandboxWake.name, sandboxWake],
+        [aiSpend.name, aiSpend],
+        [aiBedrock.name, aiBedrock],
+      ]);
+
+      const verifiedRefs: Array<string> = [];
+      for (const [sourceName, stack] of stacksByName) {
+        for (const ref of stackCrossStackRefs(stack)) {
+          const targetStack = stacksByName.get(ref.stack);
+          assert.isDefined(
+            targetStack,
+            `${sourceName} references unknown stack '${ref.stack}' (resource '${ref.resourceId}')`,
+          );
+          const targetResource = targetStack?.resources[ref.resourceId];
+          assert.isDefined(
+            targetResource,
+            `${sourceName} references missing resource '${ref.resourceId}' in stack '${ref.stack}'`,
+          );
+          if (ref.type !== undefined) {
+            assert.equal(
+              targetResource?.Type,
+              ref.type,
+              `${sourceName} ref '${ref.stack}/${ref.resourceId}' type mismatch`,
+            );
+          }
+          verifiedRefs.push(`${sourceName}->${ref.stack}/${ref.resourceId}`);
+        }
+      }
+
+      assert.deepEqual(verifiedRefs.toSorted(), [
+        "PlanaAiBedrock->PlanaPolicy/PlanaAiGateway",
+        "PlanaAiSpend->PlanaPolicy/PlanaAiGateway",
+        "PlanaPolicy->PlanaSandboxWake/PlanaSandboxBackups",
+      ]);
     }),
 );

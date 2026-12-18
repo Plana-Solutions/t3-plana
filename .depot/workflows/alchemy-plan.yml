@@ -131,7 +131,7 @@ jobs:
         with:
           audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
       - name: Dry-run Plana Policy deploy
-        run: vp run --filter t3code-plana-policy deploy --stage dev --dry-run --no-input
+        run: vp run --filter t3code-plana-policy deploy:safe alchemy.run.ts --stage dev --dry-run
 
   plan_relay:
     name: Alchemy Plan — T3 Code Relay (dev)
@@ -193,4 +193,4 @@ jobs:
       - name: Pack sandbox t3 tarball
         run: node infra/plana/scripts/pack-sandbox-t3.ts
       - name: Dry-run PlanaSandboxWake deploy
-        run: vp run --filter t3code-plana-policy deploy sandboxWake.run.ts --stage dev --dry-run --no-input
+        run: vp run --filter t3code-plana-policy deploy:safe sandboxWake.run.ts --stage dev --dry-run --allow replace:PlanaSandboxImage

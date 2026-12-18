@@ -5,6 +5,7 @@
   "scripts": {
     "auth:setup": "node scripts/auth-setup.ts",
     "deploy": "alchemy deploy",
+    "deploy:safe": "node scripts/safe-deploy.ts",
     "destroy": "alchemy destroy",
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "effect-tsgo tsrs --noEmit"

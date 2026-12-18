@@ -245,6 +245,11 @@ export async function startPlanaChat(
     await startProjectChat(target, actions);
     return;
   }
+  const catalog = appAtomRegistry.get(planaCatalog);
+  const isCurrent =
+    catalog?.environmentId === target.environmentId && catalog.app
+      ? beginProjectNavigation(actions.router, target.environmentId, catalog.app.id)
+      : undefined;
   actions.onNavigate?.();
-  return actions.startScratchThread(target.environmentId);
+  return actions.startScratchThread(target.environmentId, isCurrent);
 }

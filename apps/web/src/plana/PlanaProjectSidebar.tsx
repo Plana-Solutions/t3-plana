@@ -248,7 +248,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const loading = target.app ? projects.isPending : target.loading;
   return {
     title: `${project.displayKey} ${current?.title ?? project.title}`,
-    sendBlock: current && !current.deletedAt ? null : loading ? gt`Loading…` : gt`Unavailable`,
+    sendBlock: loading ? gt`Loading…` : current && !current.deletedAt ? null : gt`Unavailable`,
     retry: !current && !loading && app && scope?.app === app.id ? projects.refresh : null,
     details: canOperate && app && current && !current.deletedAt ? { app, project: current } : null,
   };

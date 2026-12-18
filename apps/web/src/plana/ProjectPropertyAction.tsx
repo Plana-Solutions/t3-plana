@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
-import { PlusIcon, UnlinkIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
@@ -24,25 +24,24 @@ type Target = {
   readonly environmentId: EnvironmentId;
   readonly appId: string;
   readonly project: ProjectCase;
-  readonly unlink?: PropertySelection;
 };
 
 export function ProjectPropertyAction(props: Target & { readonly compact?: boolean }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const label = props.unlink ? gt`Unlink property` : gt`Link property`;
-  const compact = props.compact || !!props.unlink;
+  const label = gt`Link property`;
+  const compact = props.compact;
   return (
     <>
       <Button
         type="button"
         variant={compact ? "ghost" : "outline"}
         size={compact ? "icon-xs" : "xs"}
-        aria-label={props.unlink ? label + " · " + props.unlink.title : label}
+        aria-label={label}
         title={label}
         onClick={() => setOpen(true)}
       >
-        {props.unlink ? <UnlinkIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}
+        <PlusIcon className="size-3.5" />
         {!compact && label}
       </Button>
       {open && <PropertyDialog {...props} onClose={() => setOpen(false)} />}
@@ -52,13 +51,13 @@ export function ProjectPropertyAction(props: Target & { readonly compact?: boole
 
 const noSearch = Atom.make(AsyncResult.success<unknown>(null));
 
-function PropertyDialog({
+export function PropertyDialog({
   environmentId,
   appId,
   project,
   unlink,
   onClose,
-}: Target & { readonly onClose: () => void }) {
+}: Target & { readonly unlink?: PropertySelection; readonly onClose: () => void }) {
   const gt = useGT();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<readonly string[]>([]);

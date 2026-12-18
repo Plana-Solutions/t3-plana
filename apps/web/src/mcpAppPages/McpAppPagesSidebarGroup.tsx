@@ -13,14 +13,10 @@ import { AppWindowIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
 import { ManagedControl } from "../components/ManagedPolicy";
+import { SidebarSection } from "../components/sidebar/SidebarSection";
 import { Button, InlineButton } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
-import {
-  SidebarGroup,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "../components/ui/sidebar";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 import { Skeleton } from "../components/ui/skeleton";
 import { Switch } from "../components/ui/switch";
 import { useManagedPolicy } from "../state/managedPolicy";
@@ -154,20 +150,20 @@ function AppPagesGroup({
     (state === null && query.error === null) || (query.isPending && state?._tag !== "ready");
 
   return (
-    <SidebarGroup>
-      <div className="flex items-center justify-between px-2 py-1">
-        <h2 className="font-medium text-muted-foreground text-xs">
-          <T>Apps</T>
-        </h2>
-        {state?._tag === "ready" && apps.length > 0 ? (
+    <SidebarSection
+      section="apps"
+      title={<T>Apps</T>}
+      action={
+        state?._tag === "ready" && apps.length > 0 ? (
           <ManageAppsButton
             environmentId={environmentId}
             server={state.server}
             apps={apps}
             hidden={hidden}
           />
-        ) : null}
-      </div>
+        ) : null
+      }
+    >
       {loading ? (
         <div
           role="status"
@@ -215,7 +211,7 @@ function AppPagesGroup({
         onNavigate={onNavigate}
         layout="grouped"
       />
-    </SidebarGroup>
+    </SidebarSection>
   );
 }
 
@@ -300,51 +296,65 @@ export function AppPagesMenu({
         }
         const appHeading = formatAppHeading(app.id);
         const showAppHeading = !flat && pages.length !== 1 && groups.size > 0;
-        const rows = Array.from(groups, ([collection, entries]) => (
-          <Fragment key={collection ?? ""}>
-            {collection && !(showAppHeading && collection === appHeading && groups.size === 1) && (
-              <SidebarMenuItem>
-                <h3 className="truncate px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-                  {collection}
-                </h3>
+        const rows = Array.from(groups, ([collection, entries]) => {
+          const items = entries.map((row) => {
+            const target = link(row.pageTool, onNavigate, { row: row.id });
+            const prefetch = () => {
+              if (target.disabled || target.isActive) return;
+              prefetchAppPage(row.action !== "create" && readOnlyPages.has(row.pageTool), {
+                environmentId,
+                pageTool: row.pageTool,
+                rowId: row.id,
+                arguments: row.arguments,
+              });
+            };
+            return (
+              <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
+                <SidebarMenuButton
+                  size="sm"
+                  {...target}
+                  onFocus={prefetch}
+                  onPointerEnter={prefetch}
+                >
+                  {row.action === "create" ? (
+                    <PlusIcon className="size-4" />
+                  ) : flat ? (
+                    <AppWindowIcon className="size-4" />
+                  ) : null}
+                  <span className="max-w-full shrink-0 truncate">{row.title}</span>
+                  {row.subtitle === undefined ? null : (
+                    <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
+                      {row.subtitle}
+                    </span>
+                  )}
+                </SidebarMenuButton>
               </SidebarMenuItem>
-            )}
-            {entries.map((row) => {
-              const target = link(row.pageTool, onNavigate, { row: row.id });
-              const prefetch = () => {
-                if (target.disabled || target.isActive) return;
-                prefetchAppPage(row.action !== "create" && readOnlyPages.has(row.pageTool), {
-                  environmentId,
-                  pageTool: row.pageTool,
-                  rowId: row.id,
-                  arguments: row.arguments,
-                });
-              };
-              return (
-                <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
-                  <SidebarMenuButton
-                    size="sm"
-                    {...target}
-                    onFocus={prefetch}
-                    onPointerEnter={prefetch}
-                  >
-                    {row.action === "create" ? (
-                      <PlusIcon className="size-4" />
-                    ) : flat ? (
-                      <AppWindowIcon className="size-4" />
-                    ) : null}
-                    <span className="max-w-full shrink-0 truncate">{row.title}</span>
-                    {row.subtitle === undefined ? null : (
-                      <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
-                        {row.subtitle}
-                      </span>
-                    )}
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
-          </Fragment>
-        ));
+            );
+          });
+          if (!collection || (showAppHeading && collection === appHeading && groups.size === 1)) {
+            return <Fragment key={collection ?? ""}>{items}</Fragment>;
+          }
+          return (
+            <SidebarSection
+              key={collection}
+              nested
+              section={`collection:${app.id}:${collection}`}
+              title={collection}
+            >
+              {items}
+            </SidebarSection>
+          );
+        });
+        const content =
+          flat || rows.length === 0 ? (
+            rows
+          ) : (
+            <SidebarMenuItem>
+              <div className="mt-0.5 ms-3 border-border border-s ps-2">
+                <SidebarMenu>{rows}</SidebarMenu>
+              </div>
+            </SidebarMenuItem>
+          );
         return (
           <Fragment key={app.id}>
             {pages.map((page) => {
@@ -370,15 +380,11 @@ export function AppPagesMenu({
               );
             })}
             {showAppHeading ? (
-              <div className="mt-1 flex items-center gap-2 px-2 py-1 text-muted-foreground text-xs font-medium">
-                <AppWindowIcon className="size-3.5 shrink-0" />
-                <span className="truncate">{appHeading}</span>
-              </div>
-            ) : null}
-            {flat || rows.length === 0 ? (
-              rows
+              <SidebarSection nested section={`app:${app.id}`} title={appHeading}>
+                {content}
+              </SidebarSection>
             ) : (
-              <div className="mt-0.5 ml-3 space-y-0.5 border-border border-l pl-2">{rows}</div>
+              content
             )}
           </Fragment>
         );

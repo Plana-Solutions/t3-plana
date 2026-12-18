@@ -90,7 +90,11 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   keyboard shortcuts, account profile pages (`connect`, `t3Chat`, `mobileClients`), and
   `ConnectOnboardingDialog` for hidden surfaces are dropped, submenus included; `STARTING_ORG_POLICY`
   hides upstream Connect/Chat/Mobile surfaces and allow-lists Plana Settings sections, while Plana
-  builds stamp `STARTING_ORG_POLICY.ui.appName` and `logoUrl` into `index.html`.
+  builds use the starting name and logo in the boot shell and install manifest. In hosted Plana, hiding Connect
+  keeps the connection working and hides Environments from members.
+  Policy editors can open the upstream management UI. Sharing & access remains independent so
+  authorized users can act on pending device requests without showing connected devices.
+  `apps/web/src/plana/companyPolicy.logic.test.ts`,
   `apps/web/src/components/CommandPalette.logic.test.ts`,
   `apps/web/src/components/threadActionMenu.logic.test.ts`, `apps/web/src/state/server.test.ts`,
   `apps/web/src/uiSurfaces.logic.test.ts`.
@@ -115,6 +119,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   set and no environment connected, the web app takes the starting policy
   (`packages/shared/src/planaStartingPolicy.ts`) as its policy and adopts its `plana` theme from
   the sandbox image's `plana.json`. An environment's own policy and themes replace them.
+  If a signed-in sandbox connects before its first policy read succeeds, the dashboard keeps
+  the starting UI visibility rules without imposing limits or overriding an explicit policy.
   `apps/web/src/state/server.test.ts` ("shows the starting policy in a Plana build until an
   environment's own policy arrives").
 - **Policy names the app.** `ui.appName` and `ui.logoUrl` replace T3 Code's name, sidebar mark
@@ -178,6 +184,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   response can supply the file context for a message.
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` and
   `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Property deletion is reversible.** Renaming preserves the property ID. Confirmed deletion
+  archives the property for the organization. Restoring it from Trash uses the same ID.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
 - **Closing and deleting projects are reversible.** Closed projects can still start chats.
   Deleting requires confirmation. Deleted projects keep existing chats and files accessible
   but cannot start new project chats or change property links until restored.
@@ -488,7 +497,8 @@ Some fork lists match upstream ids as plain strings: `COMMAND_PALETTE_SURFACES` 
 `apps/web/src/components/CommandPalette.logic.ts` and `KEYBINDING_SURFACE_PREFIXES` in
 `apps/web/src/uiSurfaces.logic.ts`. Upstream's ids are untyped strings, so a rename upstream
 doesn't fail typecheck, and the row or shortcut shows again while its surface is hidden. After a
-sync, check that those ids still exist.
+sync, check that those ids still exist. Settings rows in `resolveUiSurfaces` are checked against
+`SettingsSearchItemId`.
 
 Expect misses in shared lists that both sides append to. The translation catalogs are the
 usual case, because both sides add keys in the same place. Resolve them by keeping both sides'

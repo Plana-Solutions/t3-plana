@@ -1,3 +1,4 @@
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { TriangleAlertIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import type { ReactNode } from "react";
@@ -78,7 +79,7 @@ export function TunnelUsageMeter({
 
 /** Shown when the relay refuses a new tunnel because the account is at its cap. */
 export function TunnelLimitAlert({
-  upgrade,
+  upgrade: offeredUpgrade,
   onLinkT3Chat,
   onManageTunnels,
 }: {
@@ -87,6 +88,7 @@ export function TunnelLimitAlert({
   readonly onManageTunnels: (() => void) | null;
 }) {
   const gt = useGT();
+  const upgrade = usePrimaryUiSurfaces().visible("t3Chat") ? offeredUpgrade : null;
   const action =
     upgrade === "link" && onLinkT3Chat ? (
       <Button size="sm" onClick={onLinkT3Chat}>

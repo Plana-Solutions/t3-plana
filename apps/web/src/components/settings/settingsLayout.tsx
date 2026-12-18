@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { globalManagedPolicyAtom } from "../../state/server";
+import type { SettingsPath, SettingsSearchItemId } from "./settingsSearch";
 import { SettingsGroup } from "./SettingsGroup";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
@@ -164,6 +165,12 @@ function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): vo
   target.addEventListener("blur", () => target.classList.remove("settings-search-target-pulse"), {
     once: true,
   });
+}
+
+export function useSettingsLinkVisible(path: SettingsPath, row?: SettingsSearchItemId) {
+  const ui = usePrimaryUiSurfaces();
+  const editing = useManagedPolicyEditor() !== null;
+  return editing || (ui.settingsSectionVisible(path) && ui.settingRowVisible(row));
 }
 
 export function useSettingsSearchTargetId(): string | null {

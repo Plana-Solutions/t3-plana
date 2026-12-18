@@ -1,3 +1,4 @@
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -232,6 +233,7 @@ function ConnectDeviceRequestToasts({
   readonly environmentLabel: string;
 }) {
   const navigate = useNavigate();
+  const canReview = usePrimaryUiSurfaces().settingsSectionVisible("/settings/access");
   const access = useEnvironmentQuery(authEnvironment.accessChanges({ environmentId, input: null }));
   const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
@@ -270,7 +272,7 @@ function ConnectDeviceRequestToasts({
     }
     for (const { id, request, remainingMs } of live) {
       const device = describeConnectDeviceClient(request);
-      const renderedKey = `${request.verificationCode}:${device}`;
+      const renderedKey = `${canReview}:${request.verificationCode}:${device}`;
       const tracked = toasts.current.get(id);
       if (tracked?.renderedKey === renderedKey) continue;
       const close = () => {
@@ -310,16 +312,18 @@ function ConnectDeviceRequestToasts({
               );
             },
           },
-          additionalActions: [
-            {
-              id: "review",
-              props: {
-                children: m(msg({ context: "verb, opens the device in settings" })`Review`),
-                onClick: () =>
-                  void navigate({ to: "/settings/access", search: { machine: environmentId } }),
-              },
-            },
-          ],
+          additionalActions: canReview
+            ? [
+                {
+                  id: "review",
+                  props: {
+                    children: m(msg({ context: "verb, opens the device in settings" })`Review`),
+                    onClick: () =>
+                      void navigate({ to: "/settings/access", search: { machine: environmentId } }),
+                  },
+                },
+              ]
+            : [],
         },
       });
       if (tracked) {

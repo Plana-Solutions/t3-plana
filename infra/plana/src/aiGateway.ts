@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { isDurableStage } from "./stagePolicy.ts";
+import { isDurableStage, isEphemeralPreviewStage } from "./stagePolicy.ts";
 
 const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic", "azure-openai"] as const;
 export type ManagedAiGatewayProvider = (typeof MANAGED_AI_GATEWAY_PROVIDERS)[number];
@@ -37,9 +37,21 @@ export const resolveEnabledAiGatewayProviders = (
   return MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => normalized.has(provider));
 };
 
-export const EnabledAiGatewayProviders = Config.option(
-  Config.String("PLANA_AI_GATEWAY_PROVIDERS"),
-).pipe(Config.map((raw) => resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw))));
+// Ephemeral preview stages disable managed AI Gateway by default because Cloudflare's
+// `AI Gateway Run` token is account-scoped and cannot be restricted to a single preview gateway.
+export const EnabledAiGatewayProviders = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
+  if (isEphemeralPreviewStage(stage)) {
+    const allowPreview = yield* Config.option(
+      Config.String("PLANA_PREVIEW_ALLOW_ACCOUNT_AI_GATEWAY"),
+    );
+    if (Option.isNone(allowPreview) || allowPreview.value !== "1") {
+      return [] as ReadonlyArray<ManagedAiGatewayProvider>;
+    }
+  }
+  const raw = yield* Config.option(Config.String("PLANA_AI_GATEWAY_PROVIDERS"));
+  return resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw));
+});
 
 export const AZURE_GPT63_ASTRA_MODEL = "gpt-6.3-astra";
 export const PLANA_AZURE_CODEX_PROVIDER_ID = "plana-azure";

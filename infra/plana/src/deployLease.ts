@@ -6,8 +6,9 @@ import * as Schema from "effect/Schema";
 import { isEphemeralPreviewStage } from "./stagePolicy.ts";
 
 const DEPLOY_LOCK_DB_NAME = "plana-deploy-locks";
-const MUTATION_LEASE_TTL_MS = 15 * 60 * 1000;
+export const MUTATION_LEASE_TTL_MS = 15 * 60 * 1000;
 export const MUTATION_LEASE_RENEW_INTERVAL_MS = 5 * 60 * 1000;
+const DEFAULT_SERVER_NOW_MS_SQL = "(CAST(strftime('%s', 'now') AS INTEGER) * 1000)";
 
 export class DeployLeaseError extends Schema.TaggedError<
   DeployLeaseError,
@@ -20,6 +21,7 @@ const LeaseRowSchema = Schema.Struct({
   commit_sha: Schema.String,
   acquired_at: Schema.String,
   expires_at_ms: Schema.Number,
+  now_ms: Schema.Number,
 });
 
 const decodeLeaseRow = Schema.decodeUnknownSync(LeaseRowSchema);
@@ -31,6 +33,7 @@ export interface MutationLeaseRecord {
   readonly acquiredAt: string;
   readonly expiresAt: string;
   readonly expiresAtMs: number;
+  readonly serverNowMs: number;
 }
 
 const rowToLeaseRecord = (row: unknown): MutationLeaseRecord => {
@@ -42,6 +45,7 @@ const rowToLeaseRecord = (row: unknown): MutationLeaseRecord => {
     acquiredAt: decoded.acquired_at,
     expiresAt: DateTime.formatIso(DateTime.makeUnsafe(decoded.expires_at_ms)),
     expiresAtMs: decoded.expires_at_ms,
+    serverNowMs: decoded.now_ms,
   };
 };
 
@@ -69,38 +73,6 @@ CREATE TABLE IF NOT EXISTS deploy_leases (
   expires_at_ms INTEGER NOT NULL
 )`;
 
-const ACQUIRE_CAS_SQL = `
-INSERT INTO deploy_leases (lock_key, owner_id, commit_sha, acquired_at, expires_at_ms)
-VALUES (?, ?, ?, ?, CAST(? AS INTEGER))
-ON CONFLICT(lock_key) DO UPDATE SET
-  owner_id = excluded.owner_id,
-  commit_sha = excluded.commit_sha,
-  acquired_at = excluded.acquired_at,
-  expires_at_ms = excluded.expires_at_ms
-WHERE deploy_leases.expires_at_ms <= CAST(? AS INTEGER) OR deploy_leases.owner_id = excluded.owner_id
-RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms`;
-
-const ACQUIRE_BREAK_SQL = `
-INSERT INTO deploy_leases (lock_key, owner_id, commit_sha, acquired_at, expires_at_ms)
-VALUES (?, ?, ?, ?, CAST(? AS INTEGER))
-ON CONFLICT(lock_key) DO UPDATE SET
-  owner_id = excluded.owner_id,
-  commit_sha = excluded.commit_sha,
-  acquired_at = excluded.acquired_at,
-  expires_at_ms = excluded.expires_at_ms
-RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms`;
-
-const READ_LEASE_SQL = `
-SELECT lock_key, owner_id, commit_sha, acquired_at, expires_at_ms
-FROM deploy_leases
-WHERE lock_key = ?`;
-
-const RENEW_CAS_SQL = `
-UPDATE deploy_leases
-SET expires_at_ms = CAST(? AS INTEGER)
-WHERE lock_key = ? AND owner_id = ? AND expires_at_ms > CAST(? AS INTEGER)
-RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms`;
-
 const RELEASE_CAS_SQL = `
 DELETE FROM deploy_leases
 WHERE lock_key = ? AND owner_id = ?
@@ -108,15 +80,54 @@ RETURNING lock_key`;
 
 /**
  * Atomic compare-and-swap mutation lease store backed by SQLite / Cloudflare D1.
- * Every acquire, renew, and release executes as a single linearizable SQL statement.
+ * Every acquire, renew, expiry check, and release executes atomically against D1's server clock
+ * so operator clock skew can never break mutual exclusion.
  */
-export const makeAtomicLeaseStore = (sql: LeaseSqlExecutor) => {
+export const makeAtomicLeaseStore = (
+  sql: LeaseSqlExecutor,
+  options?: { readonly serverNowMsSql?: string },
+) => {
+  const nowSql = options?.serverNowMsSql ?? DEFAULT_SERVER_NOW_MS_SQL;
+  const acquiredAtSql = `strftime('%Y-%m-%dT%H:%M:%SZ', ${nowSql} / 1000, 'unixepoch')`;
+
+  const acquireCasSql = `
+INSERT INTO deploy_leases (lock_key, owner_id, commit_sha, acquired_at, expires_at_ms)
+VALUES (?, ?, ?, ${acquiredAtSql}, ${nowSql} + CAST(? AS INTEGER))
+ON CONFLICT(lock_key) DO UPDATE SET
+  owner_id = excluded.owner_id,
+  commit_sha = excluded.commit_sha,
+  acquired_at = excluded.acquired_at,
+  expires_at_ms = excluded.expires_at_ms
+WHERE deploy_leases.expires_at_ms <= ${nowSql} OR deploy_leases.owner_id = excluded.owner_id
+RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} AS now_ms`;
+
+  const acquireBreakSql = `
+INSERT INTO deploy_leases (lock_key, owner_id, commit_sha, acquired_at, expires_at_ms)
+VALUES (?, ?, ?, ${acquiredAtSql}, ${nowSql} + CAST(? AS INTEGER))
+ON CONFLICT(lock_key) DO UPDATE SET
+  owner_id = excluded.owner_id,
+  commit_sha = excluded.commit_sha,
+  acquired_at = excluded.acquired_at,
+  expires_at_ms = excluded.expires_at_ms
+RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} AS now_ms`;
+
+  const readLeaseSql = `
+SELECT lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} AS now_ms
+FROM deploy_leases
+WHERE lock_key = ?`;
+
+  const renewCasSql = `
+UPDATE deploy_leases
+SET expires_at_ms = ${nowSql} + CAST(? AS INTEGER)
+WHERE lock_key = ? AND owner_id = ? AND expires_at_ms > ${nowSql}
+RETURNING lock_key, owner_id, commit_sha, acquired_at, expires_at_ms, ${nowSql} AS now_ms`;
+
   const init = Effect.fn("DeployLease.init")(function* () {
     yield* sql.query(CREATE_TABLE_SQL);
   });
 
   const read = Effect.fn("DeployLease.read")(function* (lockKey: string) {
-    const rows = yield* sql.query(READ_LEASE_SQL, [lockKey]);
+    const rows = yield* sql.query(readLeaseSql, [lockKey]);
     return rows.length > 0 ? rowToLeaseRecord(rows[0]) : undefined;
   });
 
@@ -127,26 +138,19 @@ export const makeAtomicLeaseStore = (sql: LeaseSqlExecutor) => {
     readonly breakLease: boolean;
     readonly ttlMs?: number;
   }) {
-    const now = yield* DateTime.now;
-    const nowMs = DateTime.toEpochMillis(now);
-    const acquiredAt = DateTime.formatIso(now);
-    const expiresAtMs = nowMs + (input.ttlMs ?? MUTATION_LEASE_TTL_MS);
-
+    const ttlMs = input.ttlMs ?? MUTATION_LEASE_TTL_MS;
     const rows = input.breakLease
-      ? yield* sql.query(ACQUIRE_BREAK_SQL, [
+      ? yield* sql.query(acquireBreakSql, [
           input.lockKey,
           input.ownerId,
           input.commitSha,
-          acquiredAt,
-          String(expiresAtMs),
+          String(ttlMs),
         ])
-      : yield* sql.query(ACQUIRE_CAS_SQL, [
+      : yield* sql.query(acquireCasSql, [
           input.lockKey,
           input.ownerId,
           input.commitSha,
-          acquiredAt,
-          String(expiresAtMs),
-          String(nowMs),
+          String(ttlMs),
         ]);
 
     if (rows.length > 0) {
@@ -160,12 +164,11 @@ export const makeAtomicLeaseStore = (sql: LeaseSqlExecutor) => {
     lockKey: string,
     ownerId: string,
   ) {
-    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const current = yield* read(lockKey);
     if (!current || current.ownerId !== ownerId) {
       return { held: false as const, holder: current ?? null, expired: false };
     }
-    if (current.expiresAtMs <= nowMs) {
+    if (current.expiresAtMs <= current.serverNowMs) {
       return { held: false as const, holder: current, expired: true };
     }
     return { held: true as const, lease: current };
@@ -176,20 +179,15 @@ export const makeAtomicLeaseStore = (sql: LeaseSqlExecutor) => {
     ownerId: string,
     ttlMs: number = MUTATION_LEASE_TTL_MS,
   ) {
-    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const nextExpiresAtMs = nowMs + ttlMs;
-    const rows = yield* sql.query(RENEW_CAS_SQL, [
-      String(nextExpiresAtMs),
-      lockKey,
-      ownerId,
-      String(nowMs),
-    ]);
+    const rows = yield* sql.query(renewCasSql, [String(ttlMs), lockKey, ownerId]);
     if (rows.length > 0) {
       return { held: true as const, lease: rowToLeaseRecord(rows[0]) };
     }
     const current = yield* read(lockKey);
     const expired =
-      current !== undefined && current.ownerId === ownerId && current.expiresAtMs <= nowMs;
+      current !== undefined &&
+      current.ownerId === ownerId &&
+      current.expiresAtMs <= current.serverNowMs;
     return { held: false as const, holder: current ?? null, expired };
   });
 

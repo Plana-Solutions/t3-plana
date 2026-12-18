@@ -94,7 +94,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           sparse-checkout: |
             /package.json
             /pnpm-lock.yaml
@@ -120,6 +120,12 @@ jobs:
           if [[ -z "$PLAN_IDENTITY_ID" ]]; then
             echo "INFISICAL_PLAN_IDENTITY_ID is not configured; skipping live dev Alchemy dry-run plans."
           elif [[ "$EVENT_NAME" == "workflow_dispatch" || -z "$BEFORE_SHA" || "$BEFORE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+            executor=true
+            plana_policy=true
+            relay=true
+            sandbox_wake=true
+          elif ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            echo "Base commit $BEFORE_SHA unavailable locally; scheduling all dev dry-run plans."
             executor=true
             plana_policy=true
             relay=true

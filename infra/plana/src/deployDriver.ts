@@ -183,6 +183,7 @@ export interface ParsedDriverArgs {
   readonly urlOverride: string | undefined;
   readonly receiptPath: string | undefined;
   readonly allow: ReadonlyArray<string>;
+  readonly forbidWriteTypes: ReadonlyArray<string>;
 }
 
 const MODE_NAMES = new Set<string>(["rollback", "preview", "preview-destroy", "drift", "watch"]);
@@ -238,6 +239,7 @@ const ALLOWED_FLAGS_BY_MODE: Readonly<Record<DriverMode, ReadonlySet<string>>> =
     "--interval",
     "--url",
     "--allow",
+    "--forbid-write",
   ]),
   drift: new Set(["--stage"]),
   watch: new Set(["--stage", "--duration", "--watch", "--interval", "--url"]),
@@ -262,6 +264,7 @@ const ALLOWED_FLAGS_BY_MODE: Readonly<Record<DriverMode, ReadonlySet<string>>> =
     "--watch",
     "--interval",
     "--allow",
+    "--forbid-write",
   ]),
   "preview-destroy": new Set(["--stage", "--dry-run", "--break-lease"]),
 };
@@ -295,6 +298,7 @@ export const parseDriverArgs = (
   let urlOverride: string | undefined;
   let receiptPath: string | undefined;
   const allow: Array<string> = [];
+  const forbidWriteTypes: Array<string> = [];
 
   for (let index = startIndex; index < argv.length; index++) {
     const token = argv[index]!;
@@ -385,6 +389,17 @@ export const parseDriverArgs = (
         index = parsed.nextIndex;
         break;
       }
+      case "--forbid-write": {
+        const parsed = parseOptionValue(argv, index, flag, inlineValue);
+        forbidWriteTypes.push(
+          ...parsed.value
+            .split(",")
+            .map((item) => item.trim())
+            .filter(Boolean),
+        );
+        index = parsed.nextIndex;
+        break;
+      }
       default:
         throw new Error(`Unknown flag '${flag}'.`);
     }
@@ -417,6 +432,7 @@ export const parseDriverArgs = (
       urlOverride,
       receiptPath,
       allow,
+      forbidWriteTypes,
     };
   }
 
@@ -452,6 +468,7 @@ export const parseDriverArgs = (
       urlOverride,
       receiptPath,
       allow,
+      forbidWriteTypes,
     };
   }
 
@@ -460,6 +477,14 @@ export const parseDriverArgs = (
   if (!target) {
     throw new Error(
       `Unknown stack target '${targetInput}'. Use a registered target (${STACK_TARGET_NAMES.join(", ")}) or its canonical entrypoint path.`,
+    );
+  }
+  if (
+    isEphemeralPreviewStage(stage) &&
+    !(PREVIEW_DEPLOY_ORDER as ReadonlyArray<string>).includes(target.name)
+  ) {
+    throw new Error(
+      `Target '${target.name}' is not supported on ephemeral preview stage '${stage}'. Supported preview targets: ${PREVIEW_DEPLOY_ORDER.join(", ")}.`,
     );
   }
   return {
@@ -479,6 +504,7 @@ export const parseDriverArgs = (
     urlOverride,
     receiptPath,
     allow,
+    forbidWriteTypes,
   };
 };
 
@@ -636,7 +662,9 @@ const ApplyReceiptSchema = Schema.Struct({
   commitSha: Schema.String,
   appliedAt: Schema.String,
   deploymentId: Schema.optionalKey(Schema.String),
-  status: Schema.optionalKey(Schema.Literals(["applying", "applied", "rolled-back"])),
+  status: Schema.optionalKey(
+    Schema.Literals(["applying", "applied", "rolling-back", "rolled-back"]),
+  ),
   rolledBack: Schema.optionalKey(Schema.Boolean),
   workers: Schema.Array(WorkerSnapshotSchema),
 });
@@ -718,6 +746,15 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
             value: encodeApplyReceipt({ ...receipt, status: "applying", workers }),
           });
     },
+    saveRollingBack: (receipt: ApplyReceipt) => {
+      const workers = receipt.workers.filter((worker) => worker.previousVersionId !== null);
+      return workers.length === 0
+        ? Effect.void
+        : state.setOutput({
+            ...pendingKey,
+            value: encodeApplyReceipt({ ...receipt, status: "rolling-back", workers }),
+          });
+    },
     clearPending: () => state.setOutput({ ...pendingKey, value: null }),
     load: Effect.map(state.getOutput(confirmedKey), decodeOptional),
     loadPending: Effect.map(state.getOutput(pendingKey), decodeOptional),
@@ -729,6 +766,7 @@ export const rollbackStore = (state: StateService, stack: { name: string; stage:
       Effect.map(workerState(fqn, worker), (entry) => ({
         versionId: readAttrString(entry?.row.attr, "versionId") ?? null,
         deploymentId: readAttrString(entry?.row.attr, "deploymentId") ?? null,
+        secretNames: readAttrStringArray(entry?.row.attr, "secretNames"),
       })),
     invalidate: Effect.fn("Rollback.invalidate")(function* (fqn: string, worker: WorkerSnapshot) {
       const entry = yield* workerState(fqn, worker);
@@ -789,12 +827,20 @@ export interface PlannedWorkerRef {
   readonly accountId: string;
   readonly action: string;
   readonly persistedVersionId: string | null;
+  readonly previousSecretNames: ReadonlyArray<string>;
 }
 
 const readAttrString = (attr: unknown, key: string): string | undefined => {
   if (attr === null || typeof attr !== "object" || !(key in attr)) return undefined;
   const value = (attr as Record<string, unknown>)[key];
   return typeof value === "string" && value.length > 0 ? value : undefined;
+};
+
+const readAttrStringArray = (attr: unknown, key: string): ReadonlyArray<string> => {
+  if (attr === null || typeof attr !== "object" || !(key in attr)) return [];
+  const value = (attr as Record<string, unknown>)[key];
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
 };
 
 /** Extracts existing Cloudflare Workers being modified by a native Alchemy plan for rollback tracking. */
@@ -815,6 +861,7 @@ export const extractPlannedWorkers = (
     const scriptName = readAttrString(attr, "workerName") ?? readAttrString(attr, "scriptName");
     const accountId = readAttrString(attr, "accountId");
     const persistedVersionId = readAttrString(attr, "versionId") ?? null;
+    const previousSecretNames = readAttrStringArray(attr, "secretNames");
     if (!scriptName || !accountId) {
       throw new Error(`Cannot identify existing Worker ${node.resource.LogicalId} for rollback`);
     }
@@ -825,6 +872,7 @@ export const extractPlannedWorkers = (
       accountId,
       action: node.action,
       persistedVersionId,
+      previousSecretNames,
     });
   }
   return workers.toSorted((left, right) => left.logicalId.localeCompare(right.logicalId));
@@ -907,6 +955,7 @@ export const verifyWorkerApplyProvenance = (input: {
   readonly previousAllocation: ReadonlyArray<VersionAllocation>;
   readonly persistedVersionId: string | null;
   readonly persistedDeploymentId: string | null;
+  readonly expectedSecretRemovals?: number | undefined;
   readonly deployments: ReadonlyArray<WorkerDeploymentEntry>;
 }): WorkerProvenanceResult => {
   if (!input.persistedVersionId) {
@@ -953,6 +1002,14 @@ export const verifyWorkerApplyProvenance = (input: {
     return { ok: true, changed: false, versionId: input.persistedVersionId };
   }
 
+  if (input.persistedDeploymentId === null) {
+    return {
+      ok: false,
+      retryable: false,
+      reason: "Alchemy state recorded no deploymentId for the changed Worker after apply.",
+    };
+  }
+
   const latest = input.deployments[0];
   const expectedAllocation = [{ versionId: input.persistedVersionId, percentage: 100 }] as const;
   if (!latest || !allocationsEqual(live.allocation, expectedAllocation)) {
@@ -965,7 +1022,7 @@ export const verifyWorkerApplyProvenance = (input: {
       reason: `Alchemy deployed ${input.persistedVersionId}@100%, but Cloudflare reports ${observedDesc}.`,
     };
   }
-  if (input.persistedDeploymentId !== null && latest.id !== input.persistedDeploymentId) {
+  if (latest.id !== input.persistedDeploymentId) {
     return {
       ok: false,
       retryable: false,
@@ -980,6 +1037,17 @@ export const verifyWorkerApplyProvenance = (input: {
         reason: `Out-of-band deployment '${entry.id}' with source '${entry.source}' appeared during apply.`,
       };
     }
+  }
+  const secretDeployments = newDeployments.filter(
+    (entry) => entry.annotations?.workersTriggeredBy === "secret",
+  );
+  const maxAllowedSecretDeployments = Math.max(0, input.expectedSecretRemovals ?? 0);
+  if (secretDeployments.length > maxAllowedSecretDeployments) {
+    return {
+      ok: false,
+      retryable: false,
+      reason: `Expected at most ${maxAllowedSecretDeployments} secret-triggered deployment(s), found ${secretDeployments.length} — concurrent out-of-band secret change detected.`,
+    };
   }
   const codeDeployments = newDeployments.filter(
     (entry) => entry.annotations?.workersTriggeredBy !== "secret",
@@ -996,15 +1064,26 @@ export const verifyWorkerApplyProvenance = (input: {
 
 /**
  * Selects the authoritative shared-state receipt for manual rollback.
- * Recognizes a pending receipt whose `deploymentId` already matches the confirmed receipt
- * (crash between saving confirmed and clearing pending) so it never shadows the verified receipt.
+ * Reconciles interrupted `rolling-back` markers first (preventing double-rollback across two
+ * releases) and recognizes already-promoted pending receipts sharing `deploymentId` with confirmed.
  */
 export const selectRollbackReceipt = (input: {
   readonly pending: ApplyReceipt | undefined;
   readonly confirmed: ApplyReceipt | undefined;
   readonly pendingChangedLive: boolean;
-}): { readonly source: "confirmed" | "pending"; readonly receipt: ApplyReceipt } | undefined => {
-  const { pending, confirmed, pendingChangedLive } = input;
+  readonly pendingRollbackComplete?: boolean | undefined;
+}):
+  | {
+      readonly source: "confirmed" | "pending" | "rolling-back" | "rolling-back-complete";
+      readonly receipt: ApplyReceipt;
+    }
+  | undefined => {
+  const { pending, confirmed, pendingChangedLive, pendingRollbackComplete } = input;
+  if (pending?.status === "rolling-back") {
+    return pendingRollbackComplete
+      ? { source: "rolling-back-complete", receipt: pending }
+      : { source: "rolling-back", receipt: pending };
+  }
   const pendingAlreadyPromoted =
     pending !== undefined &&
     confirmed !== undefined &&

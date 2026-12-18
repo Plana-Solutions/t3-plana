@@ -178,7 +178,8 @@ jobs:
           ALLOW_DESTRUCTIVE: ${{ inputs.allow_destructive || '' }}
         run: |
           set -euo pipefail
-          args=(--stage "${{ needs.detect.outputs.executor_stage }}")
+          # CI's depot-ci-deploy identity holds Infisical's viewer role; block Infisical.Secret mutations pre-apply.
+          args=(--stage "${{ needs.detect.outputs.executor_stage }}" --forbid-write Infisical.Secret)
           ${{ inputs.force && 'args+=(--force)' || 'true' }}
           [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
           vp run --filter t3code-plana-policy deploy:safe executor "${args[@]}"
@@ -231,7 +232,8 @@ jobs:
           ALLOW_DESTRUCTIVE: ${{ inputs.allow_destructive || '' }}
         run: |
           set -euo pipefail
-          args=(--stage "${{ needs.detect.outputs.plana_policy_stage }}")
+          # CI's depot-ci-deploy identity holds Infisical's viewer role; block Infisical.Secret mutations pre-apply.
+          args=(--stage "${{ needs.detect.outputs.plana_policy_stage }}" --forbid-write Infisical.Secret)
           ${{ inputs.force && 'args+=(--force)' || 'true' }}
           [[ -n "$ALLOW_DESTRUCTIVE" ]] && args+=(--allow "$ALLOW_DESTRUCTIVE")
           vp run --filter t3code-plana-policy deploy:safe policy "${args[@]}"
@@ -307,7 +309,8 @@ jobs:
       group: plana-sandbox-wake-${{ needs.detect.outputs.sandbox_wake_stage }}
       cancel-in-progress: false
     runs-on: depot-ubuntu-latest
-    timeout-minutes: 25
+    # Covers setup, packing, the 30-minute Daytona image build budget, and Worker reconciliation.
+    timeout-minutes: 50
     permissions:
       contents: read
       id-token: write
@@ -331,12 +334,12 @@ jobs:
               - --filter=@t3tools/scripts...
               - --filter=t3code-plana-policy...
               - --filter=t3...
+      - name: Pack sandbox t3 tarball
+        run: node infra/plana/scripts/pack-sandbox-t3.ts
       - name: Mint Depot OIDC token for Infisical
         uses: ./.depot/actions/infisical-oidc-login
         with:
           audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
-      - name: Pack sandbox t3 tarball
-        run: node infra/plana/scripts/pack-sandbox-t3.ts
       - name: Deploy PlanaSandboxWake stack
         env:
           ALLOW_DESTRUCTIVE: ${{ inputs.allow_destructive || '' }}

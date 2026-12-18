@@ -12,6 +12,7 @@ import * as PlanaAiGateway from "./src/aiGateway.ts";
 import { BraintrustPromptSecrets } from "./src/braintrustDeployment.ts";
 import { companyFileBuckets, orgPrefix } from "./src/projectFiles.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
+import { assertValidStageName } from "./src/stagePolicy.ts";
 import * as SandboxReleases from "./src/sandboxReleases.ts";
 import * as PolicyWorker from "./src/worker.ts";
 
@@ -23,6 +24,8 @@ export default Alchemy.Stack(
     secrets: [...planaStackSecrets("/", "/braintrust"), BraintrustPromptSecrets],
   },
   Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
+    assertValidStageName(stage);
     const enabledProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
     const aiGateway =
       enabledProviders.length > 0 ? yield* PlanaAiGateway.PlanaAiGateway : undefined;
@@ -33,7 +36,6 @@ export default Alchemy.Stack(
     if (azureEnabled) {
       yield* PlanaAiGateway.PlanaAiGatewayAzureOpenAiKey;
     }
-    const { stage } = yield* Alchemy.Stack;
     const companies = yield* companyFileBuckets;
     for (const { id, orgId, bucket } of companies) {
       const reader = yield* Cloudflare.ApiToken.AccountApiToken(`CompanyReader${id}`, {

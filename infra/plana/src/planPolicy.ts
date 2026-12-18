@@ -2,11 +2,12 @@ import type * as Plan from "alchemy/Plan";
 
 const DESTRUCTIVE_ACTION_KINDS = ["delete", "orphaned", "replace", "sub-delete", "unbind"] as const;
 export type DestructiveActionKind = (typeof DESTRUCTIVE_ACTION_KINDS)[number];
+export type PlanViolationKind = DestructiveActionKind | "forbidden-write";
 
 const QUALIFIED_ALLOW_PATTERN = new RegExp(`^(?:${DESTRUCTIVE_ACTION_KINDS.join("|")}):\\S+$`, "u");
 
 export interface PlanViolation {
-  readonly kind: DestructiveActionKind;
+  readonly kind: PlanViolationKind;
   readonly target: string;
   readonly detail: string;
 }
@@ -46,12 +47,24 @@ const isAllowlisted = (violation: PlanViolation, allow: ReadonlySet<string>): bo
 export const classifyPlan = (
   plan: PlanShape,
   allowEntries: ReadonlyArray<string> = [],
+  options?: { readonly forbidWriteTypes?: ReadonlyArray<string> | undefined },
 ): PlanClassification => {
   const allow = parseAllowlist(allowEntries);
+  const forbiddenTypes = new Set(
+    (options?.forbidWriteTypes ?? []).map((type) => type.trim()).filter(Boolean),
+  );
   const destructive: Array<PlanViolation> = [];
+  const forbidden: Array<PlanViolation> = [];
 
   for (const deletion of Object.values(plan.deletions)) {
     if (!deletion) continue;
+    if (forbiddenTypes.has(deletion.resource.Type)) {
+      forbidden.push({
+        kind: "forbidden-write",
+        target: deletion.resource.FQN,
+        detail: `${deletion.action} ${deletion.resource.Type} (${deletion.resource.FQN}) is blocked because this runner lacks write permissions for ${deletion.resource.Type}`,
+      });
+    }
     destructive.push({
       kind: deletion.action,
       target: deletion.resource.FQN,
@@ -60,6 +73,13 @@ export const classifyPlan = (
   }
 
   for (const node of Object.values(plan.resources)) {
+    if (node.action !== "noop" && forbiddenTypes.has(node.resource.Type)) {
+      forbidden.push({
+        kind: "forbidden-write",
+        target: node.resource.FQN,
+        detail: `${node.action} ${node.resource.Type} (${node.resource.FQN}) is blocked because this runner lacks write permissions for ${node.resource.Type}`,
+      });
+    }
     if (node.action === "replace") {
       destructive.push({
         kind: "replace",
@@ -93,7 +113,9 @@ export const classifyPlan = (
     `${left.kind}:${left.target}`.localeCompare(`${right.kind}:${right.target}`),
   );
 
-  const violations: Array<PlanViolation> = [];
+  const violations: Array<PlanViolation> = [...forbidden].toSorted((left, right) =>
+    `${left.kind}:${left.target}`.localeCompare(`${right.kind}:${right.target}`),
+  );
   const allowlisted: Array<PlanViolation> = [];
   for (const entry of destructive) {
     if (isAllowlisted(entry, allow)) {
@@ -112,9 +134,10 @@ export const classifyPlan = (
 
 export const formatPlanViolations = (violations: ReadonlyArray<PlanViolation>): string =>
   [
-    `Refusing unattended deploy: plan contains ${violations.length} unapproved destructive change(s):`,
-    ...violations.map(
-      (violation) =>
-        `  - [${violation.kind}] ${violation.detail} (allow with --allow ${violation.kind}:${violation.target})`,
+    `Refusing unattended deploy: plan contains ${violations.length} blocked change(s):`,
+    ...violations.map((violation) =>
+      violation.kind === "forbidden-write"
+        ? `  - [${violation.kind}] ${violation.detail} (deploy locally with operator write credentials first)`
+        : `  - [${violation.kind}] ${violation.detail} (allow with --allow ${violation.kind}:${violation.target})`,
     ),
   ].join("\n");

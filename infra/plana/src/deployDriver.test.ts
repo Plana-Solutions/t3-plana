@@ -257,6 +257,7 @@ it("extracts planned Cloudflare Workers, inspects split deployments, and validat
       accountId: "cf-acct-1",
       action: "update",
       persistedVersionId: "ver-persisted",
+      previousSecretNames: [],
     },
   ]);
 
@@ -609,6 +610,29 @@ it("parses --break-lease independently of --force across all mutating modes and 
     () => parseDriverArgs(["watch", "policy", "--stage", "dev", "--break-lease"]),
     /not supported in 'watch' mode/,
   );
+
+  // Unsupported numeric pr-* stages and non-preview targets on pr-<n> must fail closed.
+  assert.throws(
+    () => parseDriverArgs(["policy", "--stage", "pr-123456789"]),
+    /Invalid preview stage/,
+  );
+  assert.throws(() => parseDriverArgs(["policy", "--stage", "pr-0"]), /Invalid preview stage/);
+  assert.throws(
+    () => parseDriverArgs(["executor", "--stage", "pr-66"]),
+    /not supported on ephemeral preview stage/,
+  );
+  assert.throws(
+    () => parseDriverArgs(["bedrock", "--stage", "pr-66"]),
+    /not supported on ephemeral preview stage/,
+  );
+  const forbidArgs = parseDriverArgs([
+    "policy",
+    "--stage",
+    "dev",
+    "--forbid-write",
+    "Infisical.Secret",
+  ]);
+  assert.deepEqual(forbidArgs.forbidWriteTypes, ["Infisical.Secret"]);
 });
 
 it("verifyWorkerApplyProvenance accepts single API uploads (with optional secret cleanup) and rejects concurrent out-of-band deployments", () => {
@@ -628,8 +652,8 @@ it("verifyWorkerApplyProvenance accepts single API uploads (with optional secret
   });
   assert.isTrue(clean.ok);
 
-  // Single API script upload followed by API secret deletion passes.
-  const withSecretDelete = verifyWorkerApplyProvenance({
+  // Single API script upload followed by planned API secret deletion passes only when attributed.
+  const withSecretDeleteInput = {
     previousDeploymentId: "dep-a",
     previousVersionId: "ver-a",
     previousAllocation: prevAlloc,
@@ -645,8 +669,32 @@ it("verifyWorkerApplyProvenance accepts single API uploads (with optional secret
       { id: "dep-b1", source: "api", versions: [{ versionId: "ver-b1", percentage: 100 }] },
       { id: "dep-a", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
     ],
+  };
+  assert.isTrue(
+    verifyWorkerApplyProvenance({ ...withSecretDeleteInput, expectedSecretRemovals: 1 }).ok,
+  );
+  const unexpectedSecret = verifyWorkerApplyProvenance({
+    ...withSecretDeleteInput,
+    expectedSecretRemovals: 0,
   });
-  assert.isTrue(withSecretDelete.ok);
+  assert.isFalse(unexpectedSecret.ok);
+  if (!unexpectedSecret.ok) {
+    assert.include(unexpectedSecret.reason, "concurrent out-of-band secret change");
+  }
+
+  // Missing persistedDeploymentId on a changed Worker fails closed.
+  const missingDepId = verifyWorkerApplyProvenance({
+    previousDeploymentId: "dep-a",
+    previousVersionId: "ver-a",
+    previousAllocation: prevAlloc,
+    persistedVersionId: "ver-b",
+    persistedDeploymentId: null,
+    deployments: [
+      { id: "dep-b", source: "api", versions: [{ versionId: "ver-b", percentage: 100 }] },
+      { id: "dep-a", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
+    ],
+  });
+  assert.isFalse(missingDepId.ok);
 
   // Concurrent out-of-band deployment C arriving during B's apply is rejected even when Alchemy
   // read C from listScriptDeployments[0].
@@ -736,6 +784,24 @@ it("selectRollbackReceipt prefers confirmed over an already-promoted pending rec
     pendingChangedLive: true,
   });
   assert.equal(interrupted?.source, "pending");
+
+  // Interrupted rollback that already restored live traffic finalizes without falling back to older confirmed receipt.
+  const rollingBack = { ...stalePending, deploymentId: "run-3", status: "rolling-back" as const };
+  const completedRollback = selectRollbackReceipt({
+    pending: rollingBack,
+    confirmed,
+    pendingChangedLive: false,
+    pendingRollbackComplete: true,
+  });
+  assert.equal(completedRollback?.source, "rolling-back-complete");
+
+  const inProgressRollback = selectRollbackReceipt({
+    pending: rollingBack,
+    confirmed,
+    pendingChangedLive: true,
+    pendingRollbackComplete: false,
+  });
+  assert.equal(inProgressRollback?.source, "rolling-back");
 });
 
 it("matchesPreviewImage matches only exact Alchemy 16-char base32 suffixes for non-truncated preview stages", () => {

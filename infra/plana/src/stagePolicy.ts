@@ -4,6 +4,7 @@ const POLICY_WORKERS_DEV_SUBDOMAIN = "plana-marketing-site.workers.dev";
 // Matches upstream infra/relay/src/previewStages.ts (`pr-<n>`), capped at 8 digits so
 // `planasandboxwake-planasandboximage-pr-<n>-<16-base32>` never exceeds Daytona's 63-char limit.
 const PR_PREVIEW_STAGE_PATTERN = /^pr-[1-9][0-9]{0,7}$/u;
+const NUMERIC_PR_STAGE_PATTERN = /^pr-[0-9]+$/u;
 const SAFE_STAGE_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/u;
 
 export const isEphemeralPreviewStage = (stage: string): boolean =>
@@ -15,6 +16,11 @@ export const assertValidStageName = (stage: string): void => {
   if (!SAFE_STAGE_NAME_PATTERN.test(stage)) {
     throw new Error(
       `Invalid stage '${stage}'. Expected lowercase alphanumeric/hyphen name matching ${SAFE_STAGE_NAME_PATTERN.source}.`,
+    );
+  }
+  if (NUMERIC_PR_STAGE_PATTERN.test(stage) && !PR_PREVIEW_STAGE_PATTERN.test(stage)) {
+    throw new Error(
+      `Invalid preview stage '${stage}'. Supported ephemeral preview stages are 'pr-<1..99999999>' (no leading zeros, max 8 digits).`,
     );
   }
 };

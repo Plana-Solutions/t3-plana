@@ -12,6 +12,7 @@ import {
   encodeAwsBedrockByokSecret,
 } from "./src/aiBedrock.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
+import { assertValidStageName, isEphemeralPreviewStage } from "./src/stagePolicy.ts";
 
 const BEDROCK_MODELS = [
   "eu.anthropic.claude-opus-5-5",
@@ -31,6 +32,12 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
+    assertValidStageName(stage);
+    if (isEphemeralPreviewStage(stage)) {
+      return yield* Effect.die(
+        `PlanaAiBedrock is not supported on ephemeral preview stage '${stage}' (preview teardown only manages sandbox-wake, policy, and relay).`,
+      );
+    }
     const { accountId, region } = yield* AWS.AWSEnvironment.current;
     const gateway = yield* Cloudflare.AI.Gateway.ref("PlanaAiGateway", { stack: "PlanaPolicy" });
 

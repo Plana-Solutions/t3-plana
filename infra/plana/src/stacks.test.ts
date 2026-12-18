@@ -313,19 +313,25 @@ it.effect(
             resources.some((resource) => resource.Type.startsWith("AWS.")),
             `${label}: PlanaPolicy must stay free of AWS resources`,
           );
+          const expectGateway = stage !== "pr-66" && providers !== "none";
           assert.equal(
             resources.some((resource) => resource.LogicalId === "PlanaAiGateway"),
-            providers !== "none",
+            expectGateway,
             `${label}: PlanaAiGateway`,
           );
           assert.equal(
+            resources.some((resource) => resource.LogicalId === "PlanaAiGatewayRunToken"),
+            expectGateway,
+            `${label}: PlanaAiGatewayRunToken must not be issued to previews by default`,
+          );
+          assert.equal(
             resources.some((resource) => resource.FQN.includes("PlanaAiGatewayAnthropicKey")),
-            providers !== "none",
+            expectGateway,
             `${label}: Anthropic BYOK key`,
           );
           assert.equal(
             resources.some((resource) => resource.FQN.includes("PlanaAiGatewayAzureOpenAiKey")),
-            providers === undefined,
+            stage !== "pr-66" && providers === undefined,
             `${label}: Azure OpenAI BYOK key`,
           );
 

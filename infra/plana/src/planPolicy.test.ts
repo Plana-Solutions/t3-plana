@@ -129,3 +129,37 @@ it("permits only exact allowlisted destructive changes and keeps others blocked"
     /qualified '<kind>:<target>'/,
   );
 });
+
+it("blocks forbidden resource type mutations unbypassably while allowing noops", () => {
+  const noopSecretPlan = planInput({
+    resources: {
+      CompanySettings1: {
+        action: "noop",
+        resource: makeResource("CompanySettings1", "Infisical.Secret"),
+        bindings: [],
+      },
+      PlanaPolicyApi: {
+        action: "update",
+        resource: makeResource("PlanaPolicyApi", "Cloudflare.Worker"),
+        bindings: [],
+      },
+    },
+  });
+  assert.isTrue(
+    classifyPlan(noopSecretPlan, [], { forbidWriteTypes: ["Infisical.Secret"] }).allowed,
+  );
+
+  const mutateSecretPlan = planInput({
+    resources: {
+      CompanySettings1: {
+        action: "create",
+        resource: makeResource("CompanySettings1", "Infisical.Secret"),
+        bindings: [],
+      },
+    },
+  });
+  const blocked = classifyPlan(mutateSecretPlan, [], { forbidWriteTypes: ["Infisical.Secret"] });
+  assert.isFalse(blocked.allowed);
+  assert.equal(blocked.violations[0]?.kind, "forbidden-write");
+  assert.include(formatPlanViolations(blocked.violations), "deploy locally with operator write");
+});

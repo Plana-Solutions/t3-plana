@@ -27,6 +27,17 @@ const SERVER_TYPE = "cx23";
 // Encrypts the nightly backups. Its identity is EXECUTOR_BACKUP_AGE_KEY in INFISICAL_PATH, never on the server.
 const BACKUP_RECIPIENT = "age1w42ml2lf7zkx5uzsgtedd5vcnd5ddjuzwgfpksrn50qwqlp7rfrqe9e0w5";
 
+const assertExecutorStage = (stage: string) => {
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/u.test(stage)) {
+    throw new Error(`Invalid PlanaExecutor stage '${stage}'.`);
+  }
+  if (/^pr-[0-9]+$/u.test(stage)) {
+    throw new Error(
+      `PlanaExecutor is not supported on ephemeral preview stage '${stage}' (preview teardown does not manage Hetzner servers).`,
+    );
+  }
+};
+
 export default Alchemy.Stack(
   "PlanaExecutor",
   {
@@ -38,17 +49,21 @@ export default Alchemy.Stack(
     secrets: [
       // "/" holds the Cloudflare login, INFISICAL_PATH the Hetzner token.
       ...["/", INFISICAL_PATH].map((path) =>
-        Infisical.Secrets(({ stage }) => ({
-          project: INFISICAL_PROJECT_ID,
-          environment: stage === "prod" ? "prod" : "dev",
-          path,
-        })),
+        Infisical.Secrets(({ stage }) => {
+          assertExecutorStage(stage);
+          return {
+            project: INFISICAL_PROJECT_ID,
+            environment: stage === "prod" ? "prod" : "dev",
+            path,
+          };
+        }),
       ),
       Secrets.DotEnv(),
     ],
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
+    assertExecutorStage(stage);
     const prod = stage === "prod";
     const name = executorName(stage);
     const hostname = `${prod ? "executor-next" : `${name}-dev`}.planasolutions.ai`;

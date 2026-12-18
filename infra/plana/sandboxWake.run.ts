@@ -11,7 +11,7 @@ import { PlanaSandboxBackups } from "./src/sandboxBackup.ts";
 import { PlanaSandboxImage } from "./src/sandboxImage.ts";
 import * as SandboxWake from "./src/sandboxWake.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
-import { isEphemeralPreviewStage } from "./src/stagePolicy.ts";
+import { assertValidStageName, isEphemeralPreviewStage } from "./src/stagePolicy.ts";
 
 // Separate from PlanaPolicy so the relay can wake sandboxes without deploying the policy service.
 export default Alchemy.Stack(
@@ -26,6 +26,7 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
+    assertValidStageName(stage);
     const image = yield* PlanaSandboxImage;
     const backups = yield* PlanaSandboxBackups;
     const worker = yield* SandboxWakeWorker;

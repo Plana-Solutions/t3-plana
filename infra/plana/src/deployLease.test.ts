@@ -35,12 +35,51 @@ it("mutationLockKey unifies ephemeral preview stages under one lifecycle lock an
   assert.equal(mutationLockKey("PlanaPolicy", "dev"), "stack:PlanaPolicy:dev");
 });
 
+it.effect("default SQLite server clock makes mutual exclusion immune to client clock skew", () =>
+  Effect.gen(function* () {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    const store = makeAtomicLeaseStore(makeSqliteExecutor(db));
+    yield* store.init();
+
+    const lockKey = mutationLockKey("PlanaPolicy", "prod");
+    const first = yield* store.acquire({
+      lockKey,
+      ownerId: "owner-a",
+      commitSha: "aaa111",
+      breakLease: false,
+      ttlMs: 60_000,
+    });
+    assert.isTrue(first.acquired);
+
+    // Advancing client clock by 2 hours must NOT let a second client take over an active server lease.
+    yield* TestClock.adjust("2 hours");
+    const skewedClient = yield* store.acquire({
+      lockKey,
+      ownerId: "owner-b",
+      commitSha: "bbb222",
+      breakLease: false,
+      ttlMs: 60_000,
+    });
+    assert.isFalse(skewedClient.acquired);
+    if (!skewedClient.acquired) {
+      assert.equal(skewedClient.holder?.ownerId, "owner-a");
+    }
+    assert.isTrue((yield* store.checkHeld(lockKey, "owner-a")).held);
+    assert.isTrue(yield* store.release(lockKey, "owner-a"));
+    db.close();
+  }),
+);
+
 it.effect(
-  "atomic SQLite lease guarantees mutual exclusion, renewal, expiry takeover, and conditional release",
+  "atomic SQLite lease guarantees mutual exclusion, renewal, server-clock expiry takeover, and conditional release",
   () =>
     Effect.gen(function* () {
       const db = new NodeSqlite.DatabaseSync(":memory:");
-      const store = makeAtomicLeaseStore(makeSqliteExecutor(db));
+      let serverClockMs = 1_800_000_000_000;
+      db.function("test_now_ms", () => serverClockMs);
+      const store = makeAtomicLeaseStore(makeSqliteExecutor(db), {
+        serverNowMsSql: "test_now_ms()",
+      });
       yield* store.init();
 
       const lockKey = mutationLockKey("PlanaPolicy", "prod");
@@ -74,7 +113,7 @@ it.effect(
       assert.equal(losers[0]!.acquired ? "" : losers[0]!.holder?.ownerId, winnerId);
 
       // Renewal succeeds while lease is active and owned.
-      yield* TestClock.adjust("5 seconds");
+      serverClockMs += 5_000;
       const renewed = yield* store.renew(lockKey, winnerId, 10_000);
       assert.isTrue(renewed.held);
 
@@ -94,8 +133,8 @@ it.effect(
       assert.isFalse(staleReleased);
       assert.isTrue((yield* store.checkHeld(lockKey, loserId)).held);
 
-      // Once expired, a new caller can acquire without breakLease.
-      yield* TestClock.adjust("11 seconds");
+      // Once the server clock passes expiry, a new caller can acquire without breakLease.
+      serverClockMs += 11_000;
       const expiredCheck = yield* store.checkHeld(lockKey, loserId);
       assert.isFalse(expiredCheck.held);
       assert.isTrue(expiredCheck.expired);

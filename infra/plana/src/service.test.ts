@@ -1,3 +1,5 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { ExecutionContext } from "@cloudflare/workers-types";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import { packEnvValue, unpackEnvValue } from "alchemy/RuntimeContext";
@@ -18,6 +20,7 @@ import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -1224,6 +1227,13 @@ it.effect(
       const { layer } = makeTestLayer();
       let partial = false;
       let nativeStatus = 200;
+      const background: Promise<unknown>[] = [];
+      const insert = yield* Latch.make();
+      const execution = Cloudflare.fromExecutionContext({
+        waitUntil: (promise) => {
+          background.push(promise);
+        },
+      } as ExecutionContext);
       const native: Request[] = [];
       const sent: Request[] = [];
       const live = { ...project, reader: Redacted.make("reader") };
@@ -1245,13 +1255,14 @@ it.effect(
       );
       const legacy = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org", false);
       assert.equal(legacy.document.agentTraceRevision, first.document.agentTraceRevision);
+      const promptId = "a74efaaa-4a60-42da-a7f1-482f32e936e2";
       const prior = applyBraintrustPolicy(
         STARTING_ORG_POLICY,
         {
           ...live,
           prompts: {
             claudeAgent: [
-              { id: project.projectId, version: "42", text: "private instructions", latest: true },
+              { id: promptId, version: "42", text: "private instructions", latest: true },
             ],
             codex: [],
           },
@@ -1275,7 +1286,7 @@ it.effect(
           ),
           key,
           live,
-          logs,
+          { ...logs, insert: (request) => insert.whenOpen(logs.insert(request)) },
           () => Effect.succeed(member ? "member" : null),
           (orgId, revisions) =>
             Effect.succeed(
@@ -1286,6 +1297,7 @@ it.effect(
         ).pipe(
           Effect.provide(layer),
           Effect.provideService(Alchemy.RuntimeContext, runtime),
+          Effect.provideService(Cloudflare.WorkerExecutionContext, execution),
           Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
             const outbound = new Request(input, init);
             if (outbound.url.includes("/project_logs/")) {
@@ -1338,8 +1350,11 @@ it.effect(
         403,
       );
       assert.equal(yield* send(token, [previous, { ...span, revision: current }]), 204);
+      assert.lengthOf(background, 1);
+      yield* insert.open;
+      yield* Effect.promise(() => background[0]!);
       const encoded = yield* Effect.promise(() => sent[2]!.text());
-      assert.include(encoded, project.projectId + "@42");
+      assert.include(encoded, promptId + "@42");
       assert.deepEqual(yield* Effect.promise(() => native[0]!.json()), {
         events: [
           {
@@ -1348,7 +1363,7 @@ it.effect(
             origin: {
               object_type: "prompt",
               object_id: project.projectId,
-              id: project.projectId,
+              id: promptId,
               _xact_id: "42",
             },
           },
@@ -1444,6 +1459,7 @@ it.effect(
       );
       partial = true;
       assert.equal(yield* send(token, previous), 202);
+      assert.lengthOf(background, 1);
       assert.lengthOf(native, 2);
       const before = sent.length;
       for (const status of [307, 503]) {

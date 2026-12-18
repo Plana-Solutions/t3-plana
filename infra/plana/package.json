@@ -12,7 +12,7 @@
   "dependencies": {
     "@alchemy.run/axiom": "catalog:",
     "@alchemy.run/better-auth": "catalog:",
-    "@alchemy.run/braintrust": "file:../../packages/sandbox-core/deps/alchemy-braintrust-a7f0872.tgz",
+    "@alchemy.run/braintrust": "file:../../packages/sandbox-core/deps/alchemy-braintrust-f7868aa.tgz",
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/daytona": "file:../../packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz",
     "@alchemy.run/depot": "file:../../packages/sandbox-core/deps/alchemy-depot-21f397f.tgz",
@@ -20,6 +20,7 @@
     "@distilled.cloud/aws4signer": "file:../../packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz",
     "@distilled.cloud/braintrust": "file:../../packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz",
     "@distilled.cloud/cloudflare": "catalog:",
+    "@distilled.cloud/core": "file:../../packages/sandbox-core/deps/distilled-core-4d8a323.tgz",
     "@distilled.cloud/infisical": "file:../../packages/sandbox-core/deps/distilled-infisical-346a99f.tgz",
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",

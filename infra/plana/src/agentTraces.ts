@@ -1,5 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Retry from "@distilled.cloud/braintrust/Retry";
+import { rejectRedirects } from "@distilled.cloud/core/send";
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Layer from "effect/Layer";
@@ -179,16 +181,7 @@ export const bindLogs = Effect.fn("AgentTraces.bindLogs")(function* (project: Pr
 });
 
 const write = <A, E>(operation: Effect.Effect<A, E, RuntimeContext>) =>
-  operation.pipe(
-    // Workers require manual redirects. Reject them before the SDK can replay a comment.
-    Effect.updateService(FetchHttpClient.Fetch, (send) => async (input, init) => {
-      const response = await send(input, { ...init, redirect: "manual" });
-      if (response.status >= 300 && response.status < 400) throw new Error("Braintrust redirect");
-      return response;
-    }),
-    Retry.none,
-    Effect.timeout("2 seconds"),
-  );
+  operation.pipe(rejectRedirects, Retry.none, Effect.timeout("2 seconds"));
 
 const denied = Response.empty({ status: 403 });
 export const ingest = Effect.fn("AgentTraces.ingest")(
@@ -301,10 +294,14 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
         },
       ];
     });
-    if (events.length)
-      yield* write(logs.insert({ events })).pipe(
-        Effect.catch(() => Effect.logWarning("Braintrust prompt origin unavailable")),
+    // The exporter needs the OTLP acknowledgement before its five-second deadline.
+    if (events.length) {
+      yield* Cloudflare.waitUntil(
+        write(logs.insert({ events })).pipe(
+          Effect.catchCause(() => Effect.logWarning("Braintrust prompt origin unavailable")),
+        ),
       );
+    }
     return Response.empty({ status: 204 });
   },
   Effect.provide([FetchHttpClient.layer, OtlpSerialization.layerProtobuf]),

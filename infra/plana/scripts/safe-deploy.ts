@@ -342,11 +342,14 @@ const waitForVerifiedWorkerProvenance = Effect.fn("SafeDeploy.waitForWorkerProve
     readonly persistedDeploymentId: string | null;
     readonly expectedSecretRemovals: number;
     readonly maxScriptDeployments?: number | undefined;
+    readonly requireChange?: boolean | undefined;
+    readonly maxAttempts?: number | undefined;
   },
 ) {
+  const maxAttempts = Math.max(1, input.maxAttempts ?? 12);
   let lookupFailed = false;
   let lastReason = "unavailable";
-  for (let attempt = 1; attempt <= 12; attempt++) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const lookup = yield* fetchWorkerDeployment(context, input.accountId, input.scriptName, 20);
     lookupFailed = !lookup.ok && !lookup.notFound;
     if (!lookup.ok) {
@@ -360,13 +363,14 @@ const waitForVerifiedWorkerProvenance = Effect.fn("SafeDeploy.waitForWorkerProve
         persistedDeploymentId: input.persistedDeploymentId,
         expectedSecretRemovals: input.expectedSecretRemovals,
         maxScriptDeployments: input.maxScriptDeployments,
+        requireChange: input.requireChange,
         deployments: lookup.deployments,
       });
       if (provenance.ok) return provenance;
       lastReason = provenance.reason;
       if (!provenance.retryable) return provenance;
     }
-    if (attempt < 12) yield* Effect.sleep("2 seconds");
+    if (attempt < maxAttempts) yield* Effect.sleep("2 seconds");
   }
   return { ok: false as const, retryable: false, reason: lastReason, lookupFailed };
 });
@@ -1228,7 +1232,7 @@ const verifyReplacementWithAnchor = Effect.fn("SafeDeploy.verifyReplacementWithA
       readonly deploymentId: string;
     };
     readonly anchor: ReplacementAnchor;
-    readonly timeout: "8 seconds" | "24 seconds";
+    readonly maxAttempts: number;
   }) {
     if (
       (input.anchor.accountId !== null && input.identity.accountId !== input.anchor.accountId) ||
@@ -1271,8 +1275,18 @@ const verifyReplacementWithAnchor = Effect.fn("SafeDeploy.verifyReplacementWithA
     const expectedSecretRemovals = input.anchor.previousSecretNames.filter(
       (name) => !newSecretSet.has(name),
     ).length;
+    // Only version-2 cycle-stub anchors may allow 2 script uploads; unversioned pre-fix anchors
+    // default to 1 script upload so overly permissive legacy intents cannot accept extra uploads.
     const maxScriptDeployments =
-      input.anchor.previousDeploymentId === null && input.anchor.allowPrecreate === true ? 2 : 1;
+      input.anchor.previousDeploymentId === null &&
+      input.anchor.allowPrecreate === true &&
+      input.anchor.precreatePolicyVersion === 2
+        ? 2
+        : 1;
+    // Only explicitly verified cleanup-only anchors (`requireUnchanged: true`) may succeed
+    // unchanged; forward-recovery anchors must observe a new verified deployment so an
+    // interrupted --force retry before apply can never legitimize a rejected deployment.
+    const requireChange = input.anchor.requireUnchanged !== true;
     const provenance = yield* waitForVerifiedWorkerProvenance(input.context, {
       accountId: input.identity.accountId,
       scriptName: input.identity.scriptName,
@@ -1283,18 +1297,9 @@ const verifyReplacementWithAnchor = Effect.fn("SafeDeploy.verifyReplacementWithA
       persistedDeploymentId: input.identity.deploymentId,
       expectedSecretRemovals,
       maxScriptDeployments,
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: input.timeout,
-        orElse: () =>
-          Effect.succeed({
-            ok: false as const,
-            retryable: false,
-            lookupFailed: true,
-            reason: "timed out verifying Worker replacement provenance",
-          }),
-      }),
-    );
+      requireChange,
+      maxAttempts: input.maxAttempts,
+    });
     if (!provenance.ok) {
       return {
         ok: false as const,
@@ -1399,8 +1404,9 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
               previousAllocation: [],
               previousSecretNames: [],
               allowPrecreate: false,
+              precreatePolicyVersion: 2,
             },
-            timeout: "8 seconds",
+            maxAttempts: 3,
           });
       if (!verified.ok) {
         if (verified.lookupFailed) {
@@ -1808,6 +1814,7 @@ const deploySingleStack = (input: {
               previousAllocation: [],
               previousSecretNames: [],
               allowPrecreate,
+              precreatePolicyVersion: 2,
             });
             continue;
           }
@@ -1827,6 +1834,7 @@ const deploySingleStack = (input: {
                 previousAllocation: [],
                 previousSecretNames: [],
                 allowPrecreate,
+                precreatePolicyVersion: 2,
               });
               continue;
             }
@@ -1845,6 +1853,7 @@ const deploySingleStack = (input: {
               previousAllocation: [],
               previousSecretNames: [],
               allowPrecreate,
+              precreatePolicyVersion: 2,
             });
             continue;
           }
@@ -1869,6 +1878,7 @@ const deploySingleStack = (input: {
             previousVersionId: lookup.deployment.primaryVersionId,
             previousAllocation: [...lookup.deployment.allocation],
             previousSecretNames,
+            requireChange: true,
           });
         }
         const plannedWorkers = yield* captureWorkerVersions(
@@ -2175,6 +2185,7 @@ const deploySingleStack = (input: {
             previousAllocation: [],
             previousSecretNames: [],
             allowPrecreate: false,
+            precreatePolicyVersion: 2,
           };
           const anchored = yield* verifyReplacementWithAnchor({
             context: snapshot.context,
@@ -2187,7 +2198,7 @@ const deploySingleStack = (input: {
               deploymentId: identity.deploymentId,
             },
             anchor,
-            timeout: "24 seconds",
+            maxAttempts: 12,
           });
           if (!anchored.ok) {
             printError(

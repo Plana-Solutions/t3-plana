@@ -736,7 +736,9 @@ const ReplacementAnchorSchema = Schema.Struct({
   previousAllocation: Schema.Array(VersionAllocationSchema),
   previousSecretNames: Schema.Array(Schema.String),
   requireUnchanged: Schema.optionalKey(Schema.Boolean),
+  requireChange: Schema.optionalKey(Schema.Boolean),
   allowPrecreate: Schema.optionalKey(Schema.Boolean),
+  precreatePolicyVersion: Schema.optionalKey(Schema.Literal(2)),
 });
 
 export type ReplacementAnchor = typeof ReplacementAnchorSchema.Type;
@@ -1236,6 +1238,7 @@ export const verifyWorkerApplyProvenance = (input: {
   readonly persistedDeploymentId: string | null;
   readonly expectedSecretRemovals?: number | undefined;
   readonly maxScriptDeployments?: number | undefined;
+  readonly requireChange?: boolean | undefined;
   readonly deployments: ReadonlyArray<WorkerDeploymentEntry>;
 }): WorkerProvenanceResult => {
   if (!input.persistedVersionId) {
@@ -1273,6 +1276,13 @@ export const verifyWorkerApplyProvenance = (input: {
         : [{ versionId: input.previousVersionId, percentage: 100 }];
 
     if (input.persistedVersionId === input.previousVersionId) {
+      if (input.requireChange === true) {
+        return {
+          ok: false,
+          retryable: false,
+          reason: `Expected a new verified deployment after '${input.previousDeploymentId}', but Alchemy still records unchanged version ${input.persistedVersionId}.`,
+        };
+      }
       if (
         input.persistedDeploymentId !== null &&
         input.persistedDeploymentId !== input.previousDeploymentId

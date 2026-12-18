@@ -1407,6 +1407,20 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
             previousAllocation: [],
             previousSecretNames: [],
             allowPrecreate: false,
+            precreatePolicyVersion: 2,
+          },
+        },
+        {
+          logicalId: "ForcedWorker",
+          fqn: "PlanaPolicy/pr-66/ForcedWorker",
+          anchor: {
+            accountId: "cf-1",
+            scriptName: "forced-worker",
+            previousDeploymentId: "dep-dash",
+            previousVersionId: "ver-dash",
+            previousAllocation: [{ versionId: "ver-dash", percentage: 100 }],
+            previousSecretNames: [],
+            requireChange: true,
           },
         },
       ],
@@ -1418,6 +1432,8 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
     assert.isNull(loadedIntent?.workers[1]?.anchor?.scriptName);
     assert.isNull(loadedIntent?.workers[1]?.anchor?.previousDeploymentId);
     assert.isFalse(loadedIntent?.workers[1]?.anchor?.allowPrecreate);
+    assert.equal(loadedIntent?.workers[1]?.anchor?.precreatePolicyVersion, 2);
+    assert.isTrue(loadedIntent?.workers[2]?.anchor?.requireChange);
 
     // restorePending restores an explicit prior pending receipt or clears pending cleanly.
     const priorApplying = { ...receipt, status: "applying" as const, deploymentId: "run-0" };
@@ -1786,6 +1802,25 @@ it.effect(
         ],
       });
       assert.isFalse(splitMismatch.ok);
+
+      // Forward-recovery anchors (requireChange=true) reject unchanged deployments so an
+      // interrupted --force retry before apply cannot legitimize a previously rejected version.
+      const unchangedRecovery = verifyWorkerApplyProvenance({
+        previousDeploymentId: "dep-dash",
+        previousVersionId: "ver-dash",
+        previousAllocation: [{ versionId: "ver-dash", percentage: 100 }],
+        persistedVersionId: "ver-dash",
+        persistedDeploymentId: "dep-dash",
+        requireChange: true,
+        deployments: [
+          {
+            id: "dep-dash",
+            source: "dash",
+            versions: [{ versionId: "ver-dash", percentage: 100 }],
+          },
+        ],
+      });
+      assert.isFalse(unchangedRecovery.ok);
 
       // Fresh-baseline provenance accepts Alchemy precreate + real API upload (<=2) and rejects
       // dashboard deployments or extra script uploads.

@@ -282,6 +282,15 @@ function PooledPage({
       : null;
   if (upload && (property?.id !== upload.id || property.sourceFolder !== upload.folder))
     setUpload(null);
+  const beginPageNavigation = () => {
+    const navigationCurrent = beginProjectNavigation(router, environmentId, propertyAppId ?? appId);
+    return () => {
+      const scope = readScope();
+      return (
+        navigationCurrent() && scope.active && scope.toolCall === toolCall && scope.rowId === rowId
+      );
+    };
+  };
   const handlers: McpAppFrameHandlers = {
     skipToolConfirmation: (name, args) =>
       active &&
@@ -307,8 +316,10 @@ function PooledPage({
       stillCurrent();
       const scope = readScope();
       if (!scope.active) throw new McpAppHostRefusal({ message: "The app is in the background." });
+      const isCurrent = beginPageNavigation();
       const project =
         target._tag === "scratch" ? await openScratchProject(environmentId) : target.project;
+      if (!isCurrent()) throw new McpAppHostRefusal({ message: "The app is in the background." });
       if (!project) {
         throw new McpAppHostRefusal({ message: "The scratch project could not be opened." });
       }
@@ -387,20 +398,7 @@ function PooledPage({
       }
     },
     openAppLink: async (url) => {
-      const navigationCurrent = beginProjectNavigation(
-        router,
-        environmentId,
-        propertyAppId ?? appId,
-      );
-      const isCurrent = () => {
-        const scope = readScope();
-        return (
-          navigationCurrent() &&
-          scope.active &&
-          scope.toolCall === toolCall &&
-          scope.rowId === rowId
-        );
-      };
+      const isCurrent = beginPageNavigation();
       const assertActive = () => {
         if (!isCurrent()) {
           throw new McpAppHostRefusal({ message: "The app is in the background." });
@@ -496,8 +494,9 @@ function PooledPage({
 
   const chatAboutSelection = async () => {
     if (!selected) return;
+    const isCurrent = beginPageNavigation();
     const project = await openScratchProject(environmentId);
-    if (!project || !readScope().active) return;
+    if (!project || !isCurrent()) return;
     const started = await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id));
     if (started) {
       useComposerDraftStore.getState().addEnvironmentContexts(started.draftId, [selected]);

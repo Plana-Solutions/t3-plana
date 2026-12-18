@@ -729,8 +729,8 @@ export const decodeApplyReceipt = Schema.decodeUnknownSync(
 );
 
 const ReplacementAnchorSchema = Schema.Struct({
-  accountId: Schema.String,
-  scriptName: Schema.String,
+  accountId: Schema.NullOr(Schema.String),
+  scriptName: Schema.NullOr(Schema.String),
   previousDeploymentId: Schema.NullOr(Schema.String),
   previousVersionId: Schema.NullOr(Schema.String),
   previousAllocation: Schema.Array(VersionAllocationSchema),
@@ -1334,11 +1334,11 @@ export const verifyWorkerApplyProvenance = (input: {
     };
   }
   for (const entry of newDeployments) {
-    if (entry.source && entry.source !== "api") {
+    if (entry.source !== "api") {
       return {
         ok: false,
         retryable: false,
-        reason: `Out-of-band deployment '${entry.id}' with source '${entry.source}' appeared during apply.`,
+        reason: `Out-of-band or unverified deployment '${entry.id}' with source '${entry.source || "missing"}' appeared during apply.`,
       };
     }
   }

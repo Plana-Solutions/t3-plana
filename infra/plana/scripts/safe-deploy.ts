@@ -1231,13 +1231,13 @@ const verifyReplacementWithAnchor = Effect.fn("SafeDeploy.verifyReplacementWithA
     readonly timeout: "8 seconds" | "24 seconds";
   }) {
     if (
-      input.identity.accountId !== input.anchor.accountId ||
-      input.identity.scriptName !== input.anchor.scriptName
+      (input.anchor.accountId !== null && input.identity.accountId !== input.anchor.accountId) ||
+      (input.anchor.scriptName !== null && input.identity.scriptName !== input.anchor.scriptName)
     ) {
       return {
         ok: false as const,
         lookupFailed: false,
-        reason: `replacement Worker identity '${input.identity.accountId}/${input.identity.scriptName}' does not match recorded provenance anchor '${input.anchor.accountId}/${input.anchor.scriptName}'`,
+        reason: `replacement Worker identity '${input.identity.accountId}/${input.identity.scriptName}' does not match recorded provenance anchor '${input.anchor.accountId ?? "*"}/${input.anchor.scriptName ?? "*"}'`,
       };
     }
     if (input.anchor.requireUnchanged === true) {
@@ -1366,8 +1366,22 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
           reason: `Interrupted Worker replacement for '${replaced.logicalId}' left incomplete state; inspect Cloudflare and re-apply (or pass --force on a forward update) before continuing.`,
         };
       }
-      const verified = replaced.anchor
-        ? yield* verifyReplacementWithAnchor({
+      const legacySameNameWithoutAnchor =
+        replaced.anchor === undefined &&
+        replaced.previousScriptName !== undefined &&
+        identity.scriptName === replaced.previousScriptName;
+      const verified = legacySameNameWithoutAnchor
+        ? yield* verifyReplacedWorkerLive(
+            input.context,
+            {
+              accountId: identity.accountId,
+              scriptName: identity.scriptName,
+              versionId: identity.versionId,
+              deploymentId: identity.deploymentId,
+            },
+            3,
+          )
+        : yield* verifyReplacementWithAnchor({
             context: input.context,
             store: input.store,
             fqn: replaced.fqn,
@@ -1377,19 +1391,17 @@ const reconcilePriorReplacementIntent = Effect.fn("SafeDeploy.reconcilePriorRepl
               versionId: identity.versionId,
               deploymentId: identity.deploymentId,
             },
-            anchor: replaced.anchor,
-            timeout: "8 seconds",
-          })
-        : yield* verifyReplacedWorkerLive(
-            input.context,
-            {
+            anchor: replaced.anchor ?? {
               accountId: identity.accountId,
               scriptName: identity.scriptName,
-              versionId: identity.versionId,
-              deploymentId: identity.deploymentId,
+              previousDeploymentId: null,
+              previousVersionId: null,
+              previousAllocation: [],
+              previousSecretNames: [],
+              allowPrecreate: false,
             },
-            3,
-          );
+            timeout: "8 seconds",
+          });
       if (!verified.ok) {
         if (verified.lookupFailed) {
           return {
@@ -1750,7 +1762,6 @@ const deploySingleStack = (input: {
             contextAccountId ??
             (candidateAppliesToTarget ? (candidate.accountId ?? undefined) : undefined) ??
             (isRestart ? undefined : replaced.previousAccountId);
-          if (!targetAccountId || !targetScriptName) continue;
           const propsRecord =
             nodeProps && typeof nodeProps === "object"
               ? (nodeProps as Record<string, unknown>)
@@ -1765,11 +1776,41 @@ const deploySingleStack = (input: {
             propsRecord.preview !== null &&
             "of" in propsRecord.preview &&
             (propsRecord.preview as { readonly of?: unknown }).of != null;
+          const alreadyPrecreatedStub =
+            !isRestart &&
+            node !== undefined &&
+            "state" in node &&
+            node.state !== undefined &&
+            typeof node.state === "object" &&
+            "status" in node.state &&
+            node.state.status === "replacing" &&
+            "attr" in node.state &&
+            node.state.attr !== undefined;
+          // Alchemy only invokes WorkerProvider.precreate for dependency-cycle members that do
+          // not already hold a precreated stub (and lack namespace/version.parent/preview.of).
           const allowPrecreate =
-            node?.action !== "update" &&
+            node !== undefined &&
+            node.action !== "update" &&
+            snapshot.native.cycles.has(replaced.fqn) &&
+            !alreadyPrecreatedStub &&
             propsRecord?.namespace == null &&
             !hasVersionParent &&
             !hasPreviewOf;
+          // Generated-name fresh replacements do not have an instanceId until Apply mints one;
+          // persist a deferred fresh-baseline marker so both post-apply and retry verification
+          // enforce strict provenance once the generated script identity is recorded.
+          if (!targetAccountId || !targetScriptName) {
+            replacementAnchors.set(replaced.fqn, {
+              accountId: targetAccountId ?? null,
+              scriptName: targetScriptName ?? null,
+              previousDeploymentId: null,
+              previousVersionId: null,
+              previousAllocation: [],
+              previousSecretNames: [],
+              allowPrecreate,
+            });
+            continue;
+          }
           const lookup = yield* fetchWorkerDeployment(
             snapshot.context,
             targetAccountId,
@@ -2133,7 +2174,7 @@ const deploySingleStack = (input: {
             previousVersionId: null,
             previousAllocation: [],
             previousSecretNames: [],
-            allowPrecreate: true,
+            allowPrecreate: false,
           };
           const anchored = yield* verifyReplacementWithAnchor({
             context: snapshot.context,

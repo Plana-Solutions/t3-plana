@@ -1396,12 +1396,28 @@ it.effect("rollbackStore.clearAll deletes both confirmed and pending preview rec
             requireUnchanged: true,
           },
         },
+        {
+          logicalId: "SandboxWake",
+          fqn: "PlanaPolicy/pr-66/SandboxWake",
+          anchor: {
+            accountId: "cf-1",
+            scriptName: null,
+            previousDeploymentId: null,
+            previousVersionId: null,
+            previousAllocation: [],
+            previousSecretNames: [],
+            allowPrecreate: false,
+          },
+        },
       ],
     });
     const loadedIntent = yield* store.loadReplacementIntent;
     assert.equal(loadedIntent?.workers[0]?.logicalId, "PlanaPolicyApi");
     assert.equal(loadedIntent?.workers[0]?.anchor?.previousDeploymentId, "dep-1");
     assert.isTrue(loadedIntent?.workers[0]?.anchor?.requireUnchanged);
+    assert.isNull(loadedIntent?.workers[1]?.anchor?.scriptName);
+    assert.isNull(loadedIntent?.workers[1]?.anchor?.previousDeploymentId);
+    assert.isFalse(loadedIntent?.workers[1]?.anchor?.allowPrecreate);
 
     // restorePending restores an explicit prior pending receipt or clears pending cleanly.
     const priorApplying = { ...receipt, status: "applying" as const, deploymentId: "run-0" };
@@ -1819,6 +1835,42 @@ it.effect(
         ],
       });
       assert.isFalse(freshThreeUploadsRejected.ok);
+
+      // Acyclic fresh replacements (maxScriptDeployments=1) reject two API deployments, and
+      // missing or empty deployment sources are always rejected.
+      assert.isFalse(
+        verifyWorkerApplyProvenance({
+          previousDeploymentId: null,
+          previousVersionId: null,
+          previousAllocation: [],
+          persistedVersionId: "ver-b",
+          persistedDeploymentId: "dep-b",
+          maxScriptDeployments: 1,
+          deployments: [
+            { id: "dep-b", source: "api", versions: [{ versionId: "ver-b", percentage: 100 }] },
+            { id: "dep-a", source: "api", versions: [{ versionId: "ver-a", percentage: 100 }] },
+          ],
+        }).ok,
+      );
+      for (const badSource of [undefined, "", null]) {
+        assert.isFalse(
+          verifyWorkerApplyProvenance({
+            previousDeploymentId: null,
+            previousVersionId: null,
+            previousAllocation: [],
+            persistedVersionId: "ver-a",
+            persistedDeploymentId: "dep-a",
+            maxScriptDeployments: 1,
+            deployments: [
+              {
+                id: "dep-a",
+                source: badSource,
+                versions: [{ versionId: "ver-a", percentage: 100 }],
+              },
+            ],
+          }).ok,
+        );
+      }
 
       // readWorkerIdentity reads the new Worker identity after physical replacement without failing on old name.
       const fakeState = {

@@ -62,6 +62,17 @@ const decodeVfsMeta = Schema.decodeUnknownExit(
   Schema.fromJsonString(
     Schema.Struct({
       Dirty: Schema.Boolean,
+      Size: Schema.optional(Schema.Number),
+      Rs: Schema.optional(
+        Schema.NullOr(
+          Schema.Array(
+            Schema.Struct({
+              Pos: Schema.Number,
+              Size: Schema.Number,
+            }),
+          ),
+        ),
+      ),
     }),
   ),
 );
@@ -101,7 +112,7 @@ export const writableRecoveryMarkerFor = (
   mountPath: string,
   kind: WritableRecoveryKind = "cache",
   directory: string = paths.dirname(mountPath),
-): string => paths.join(directory, `.recovery-required-${kind}-${paths.basename(mountPath)}.json`);
+): string => paths.join(directory, `.recovery-required-${paths.basename(mountPath)}.${kind}.json`);
 
 const legacyRecoveryMarkerFor = (
   paths: Path.Path,
@@ -295,8 +306,8 @@ const collectRelativeFiles = Effect.fn("SandboxFiles.collectRelativeFiles")(func
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   const rootExists = yield* fs.exists(root);
-  if (!rootExists) return [] as Array<string>;
-  const files: Array<string> = [];
+  if (!rootExists) return [] as Array<{ readonly rel: string; readonly size: number | undefined }>;
+  const files: Array<{ readonly rel: string; readonly size: number | undefined }> = [];
   const stack: Array<string> = [""];
   while (stack.length > 0) {
     const relDir = stack.pop()!;
@@ -320,16 +331,62 @@ const collectRelativeFiles = Effect.fn("SandboxFiles.collectRelativeFiles")(func
       if (info.type === "Directory") {
         stack.push(rel);
       } else {
-        files.push(rel);
+        files.push({
+          rel,
+          size: info.type === "File" ? Number(info.size) : undefined,
+        });
       }
     }
   }
   return files;
 });
 
+const isValidDirtyDataFile = (
+  meta: {
+    readonly Size?: number | undefined;
+    readonly Rs?: ReadonlyArray<{ readonly Pos: number; readonly Size: number }> | null | undefined;
+  },
+  actualSize: number | undefined,
+): boolean => {
+  if (actualSize === undefined || !Number.isSafeInteger(actualSize) || actualSize < 0) {
+    return false;
+  }
+  if (meta.Size === undefined || !Number.isSafeInteger(meta.Size) || meta.Size < 0) {
+    return false;
+  }
+  if (actualSize > meta.Size) {
+    return false;
+  }
+  if (meta.Rs === undefined) {
+    return false;
+  }
+  if (meta.Rs === null || meta.Rs.length === 0) {
+    return actualSize === meta.Size;
+  }
+  let maxRangeEnd = 0;
+  for (const range of meta.Rs) {
+    if (
+      !Number.isSafeInteger(range.Pos) ||
+      !Number.isSafeInteger(range.Size) ||
+      range.Pos < 0 ||
+      range.Size < 0
+    ) {
+      return false;
+    }
+    const end = range.Pos + range.Size;
+    if (!Number.isSafeInteger(end) || end > meta.Size) {
+      return false;
+    }
+    if (end > maxRangeEnd) {
+      maxRangeEnd = end;
+    }
+  }
+  return maxRangeEnd > 0 ? actualSize >= maxRangeEnd : actualSize === meta.Size;
+};
+
 // rclone's VFS full cache writes data under `<cacheDir>/vfs/...` and JSON metadata with
 // `Dirty: true` under `<cacheDir>/vfsMeta/...` until upload completes (`Dirty: false`).
-// Distinguish recoverable valid `Dirty: true` entries from corrupt/orphan cache files.
+// Distinguish recoverable valid `Dirty: true` entries from corrupt/orphan/truncated cache files.
 export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCacheDir")(function* (
   cacheDir: string,
 ): Effect.fn.Return<WritableCacheState, never, FileSystem.FileSystem | Path.Path> {
@@ -340,10 +397,19 @@ export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCa
     const dataRoot = paths.join(cacheDir, "vfs");
     const metaFiles = yield* collectRelativeFiles(metaRoot);
     const dataFiles = yield* collectRelativeFiles(dataRoot);
-    const validDirty = new Set<string>();
+    const validDirty = new Map<
+      string,
+      {
+        readonly Size?: number | undefined;
+        readonly Rs?:
+          | ReadonlyArray<{ readonly Pos: number; readonly Size: number }>
+          | null
+          | undefined;
+      }
+    >();
     const validMeta = new Set<string>();
     const corrupt = new Set<string>();
-    for (const rel of metaFiles) {
+    for (const { rel } of metaFiles) {
       const raw = yield* fs
         .readFileString(paths.join(metaRoot, rel))
         .pipe(Effect.catch(() => Effect.undefined));
@@ -357,18 +423,18 @@ export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCa
       } else {
         validMeta.add(rel);
         if (parsed.value.Dirty) {
-          validDirty.add(rel);
+          validDirty.set(rel, parsed.value);
         }
       }
     }
-    const dataFileSet = new Set(dataFiles);
-    for (const rel of dataFiles) {
+    const dataFileSizes = new Map(dataFiles.map((entry) => [entry.rel, entry.size]));
+    for (const { rel } of dataFiles) {
       if (!validMeta.has(rel)) {
         corrupt.add(rel);
       }
     }
-    for (const rel of validDirty) {
-      if (!dataFileSet.has(rel)) {
+    for (const [rel, meta] of validDirty) {
+      if (!dataFileSizes.has(rel) || !isValidDirtyDataFile(meta, dataFileSizes.get(rel))) {
         corrupt.add(rel);
       }
     }
@@ -376,14 +442,14 @@ export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCa
       return {
         status: "corrupt",
         clean: false,
-        dirtyFiles: [...new Set([...corrupt, ...validDirty])].toSorted(),
+        dirtyFiles: [...new Set([...corrupt, ...validDirty.keys()])].toSorted(),
       } satisfies WritableCacheState;
     }
     if (validDirty.size > 0) {
       return {
         status: "dirty",
         clean: false,
-        dirtyFiles: [...validDirty].toSorted(),
+        dirtyFiles: [...validDirty.keys()].toSorted(),
       } satisfies WritableCacheState;
     }
     return { status: "clean", clean: true } satisfies WritableCacheState;
@@ -1073,20 +1139,22 @@ export const runSandboxFiles = Effect.fn("SandboxFiles.run")(function* (
     (mount) => {
       const supervised = superviseSandboxFilesMount(deps, mount).pipe(Effect.scoped);
       // In single-project mode, propagate fatal recovery errors so the helper exits non-zero.
-      // In default daemon mode, isolate fatal writable recovery errors so read-only files/ and
-      // projects/ mounts stay up instead of flapping in a boot restart loop.
-      if (project !== undefined || mount.mode !== "read-write") {
+      // In default daemon mode, isolate fatal per-mount recovery/guard errors so healthy sibling
+      // mounts stay active while the affected mount remains reserved as unavailable.
+      if (project !== undefined) {
         return supervised;
       }
       return supervised.pipe(
         Effect.catchTags({
           SandboxFilesRecoveryError: (error) =>
             Effect.logError(
-              "Writable sandbox output mount halted pending recovery; keeping read-only mounts active",
-              { mount: mount.path, detail: error.detail },
+              "Sandbox mount halted pending recovery; keeping remaining mounts active",
+              { mount: mount.path, mode: mount.mode, detail: error.detail },
             ).pipe(
               Effect.andThen(
-                deps.onUnflushedExit ? deps.onUnflushedExit(mount, "corrupt") : Effect.void,
+                mount.mode === "read-write" && deps.onUnflushedExit
+                  ? deps.onUnflushedExit(mount, "corrupt")
+                  : Effect.void,
               ),
             ),
         }),

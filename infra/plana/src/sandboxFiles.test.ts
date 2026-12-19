@@ -472,6 +472,47 @@ describe("superviseSandboxFilesMount", () => {
           dirtyFiles: ["r2/bucket/outputs/ghost.txt"],
         });
 
+        // Case 3b: Dirty: true metadata declaring a 4,096-byte cached range alongside a truncated
+        // 0-byte data file is classified as corrupt and quarantined instead of uploaded.
+        const truncatedMount = paths.join(root, "case-truncated");
+        const truncatedCache = writableCacheDirFor(paths, truncatedMount);
+        yield* fs.makeDirectory(`${truncatedCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${truncatedCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(`${truncatedCache}/vfs/r2/bucket/outputs/report.bin`, "");
+        yield* fs.writeFileString(
+          `${truncatedCache}/vfsMeta/r2/bucket/outputs/report.bin`,
+          rcloneVfsMeta(true, 4096),
+        );
+        expect(yield* inspectWritableCacheDir(truncatedCache)).toEqual({
+          status: "corrupt",
+          clean: false,
+          dirtyFiles: ["r2/bucket/outputs/report.bin"],
+        });
+        expect(
+          yield* Effect.flip(prepareWritableCacheDir(truncatedCache, truncatedMount, root)),
+        ).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
+
+        // Valid partial-range dirty file and empty 0-byte dirty file still classify as dirty.
+        const partialMount = paths.join(root, "case-partial");
+        const partialCache = writableCacheDirFor(paths, partialMount);
+        yield* fs.makeDirectory(`${partialCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${partialCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(`${partialCache}/vfs/r2/bucket/outputs/patch.bin`, "12345");
+        yield* fs.writeFileString(
+          `${partialCache}/vfsMeta/r2/bucket/outputs/patch.bin`,
+          JSON.stringify({ Size: 4096, Rs: [{ Pos: 0, Size: 5 }], Dirty: true }),
+        );
+        yield* fs.writeFileString(`${partialCache}/vfs/r2/bucket/outputs/empty.txt`, "");
+        yield* fs.writeFileString(
+          `${partialCache}/vfsMeta/r2/bucket/outputs/empty.txt`,
+          JSON.stringify({ Size: 0, Rs: null, Dirty: true }),
+        );
+        expect(yield* inspectWritableCacheDir(partialCache)).toEqual({
+          status: "dirty",
+          clean: false,
+          dirtyFiles: ["r2/bucket/outputs/empty.txt", "r2/bucket/outputs/patch.bin"],
+        });
+
         // Case 4: if writing the recovery marker fails (e.g. ENOSPC / unwritable parent), the
         // corrupt cache stays intact in place so restart still detects corruption and blocks.
         const unwritableParent = paths.join(root, "readonly-parent");
@@ -574,6 +615,39 @@ describe("superviseSandboxFilesMount", () => {
         expect(unflushed).toEqual(["/mnt/plana/outputs:corrupt"]);
         yield* Fiber.interrupt(daemon);
 
+        // Default daemon mode: a fatal read-only guard failure on files/ isolates only files/ and
+        // keeps outputs/ and projects/ active.
+        const roEvents: Array<string> = [];
+        const roUnflushed: Array<string> = [];
+        const roFailDeps: SandboxFilesDeps = {
+          mount: (options) =>
+            Effect.gen(function* () {
+              if (options.path === "/mnt/plana/files") {
+                return yield* new SandboxFilesRecoveryError({
+                  path: options.path,
+                  detail: "guard unavailable",
+                  fatal: true,
+                });
+              }
+              roEvents.push(`mount ${options.path}`);
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => void roEvents.push(`unmount ${options.path}`)),
+              );
+              return options.path ?? "";
+            }),
+          fetchCredentials: (m) =>
+            Effect.succeed(
+              credentialsExpiringAt(HOUR, m.path, m.mode === "read-write" ? "outputs" : "files"),
+            ),
+          onUnflushedExit: (m, status) =>
+            Effect.sync(() => void roUnflushed.push(`${m.path}:${status}`)),
+        };
+        const roDaemon = yield* runSandboxFiles(roFailDeps).pipe(Effect.forkChild);
+        yield* TestClock.adjust(0);
+        expect(roEvents).toEqual(["mount /mnt/plana/outputs", "mount /mnt/plana/projects"]);
+        expect(roUnflushed).toEqual([]);
+        yield* Fiber.interrupt(roDaemon);
+
         // Single-project mode: fatal recovery error fails runSandboxFiles (non-zero exit).
         const slug = yield* decodeProjectSlug("case-1");
         const projectFailure = yield* Effect.flip(runSandboxFiles(deps, slug));
@@ -631,6 +705,17 @@ describe("superviseSandboxFilesMount", () => {
       const guardMarker = writableRecoveryMarkerFor(paths, bothMount, "guard", root);
       expect(yield* fs.exists(cacheMarker)).toBe(true);
       expect(yield* fs.exists(guardMarker)).toBe(true);
+
+      // Recovery markers for `case-both` must not collide with sibling slugs `cache-case-both` or
+      // `guard-case-both` (which share the same project-outputs parent directory).
+      for (const sibling of ["cache-case-both", "guard-case-both"]) {
+        const siblingMount = paths.join(root, sibling);
+        const siblingCache = writableCacheDirFor(paths, siblingMount);
+        expect(yield* inspectWritablePendingState(siblingCache, siblingMount, root)).toBe("clean");
+        expect(yield* prepareWritableCacheDir(siblingCache, siblingMount, root)).toEqual({
+          hadPendingDirty: false,
+        });
+      }
 
       // Removing only the guard marker still leaves the cache marker blocking remounting.
       yield* fs.remove(guardMarker);

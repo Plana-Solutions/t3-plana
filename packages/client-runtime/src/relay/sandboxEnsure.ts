@@ -46,6 +46,11 @@ export class SandboxEnsure extends Context.Service<
 
 const MAX_SANDBOX_STARTING_POLLS = 15;
 const SANDBOX_ENSURE_DEADLINE = "3 minutes";
+const startingPolls = Schedule.spaced("4 seconds").pipe(
+  Schedule.modifyDelay(({ attempt }) =>
+    Effect.succeed(`${Math.min(4 * attempt, 12)} seconds` as const),
+  ),
+);
 
 const timeoutError = () =>
   new ConnectionTransientError({
@@ -81,6 +86,25 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
     yield* waitWhileOffline;
     const clerkToken = yield* session.clerkToken;
     return yield* relay.ensureSandbox({ clerkToken }).pipe(Effect.mapError(mapManagedRelayError));
+  });
+
+  // The first attempt retries quickly; later polls of a starting sandbox back off harder.
+  const ensureAttempt = Effect.gen(function* () {
+    const { attempt } = yield* Schedule.CurrentMetadata;
+    const result = yield* ensureOnce.pipe(
+      Effect.retry(
+        attempt === 0
+          ? { schedule: Schedule.spaced("2 seconds"), times: 2 }
+          : { schedule: Schedule.exponential("4 seconds", 1.5), times: 3 },
+      ),
+    );
+    if (result.status === "starting") {
+      yield* SubscriptionRef.set(state, {
+        _tag: "provisioning",
+        environmentId: result.environmentId,
+      });
+    }
+    return result;
   });
 
   const registerSandbox = Effect.fn("SandboxEnsure.registerSandbox")(function* (
@@ -123,22 +147,14 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
           const relayGeneration = yield* registry.relayGeneration;
           yield* SubscriptionRef.set(state, { _tag: "provisioning" });
 
-          let result = yield* ensureOnce.pipe(
-            Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 2 }),
+          const result = yield* ensureAttempt.pipe(
+            Effect.repeat({
+              schedule: startingPolls,
+              times: MAX_SANDBOX_STARTING_POLLS,
+              while: (result) => result.status === "starting",
+            }),
           );
-          let polls = 0;
-          while (result.status === "starting") {
-            yield* SubscriptionRef.set(state, {
-              _tag: "provisioning",
-              environmentId: result.environmentId,
-            });
-            if (polls >= MAX_SANDBOX_STARTING_POLLS) return yield* timeoutError();
-            polls += 1;
-            yield* Effect.sleep(`${Math.min(4 * polls, 12)} seconds`);
-            result = yield* ensureOnce.pipe(
-              Effect.retry({ schedule: Schedule.exponential("4 seconds", 1.5), times: 3 }),
-            );
-          }
+          if (result.status === "starting") return yield* timeoutError();
 
           if (result.status === "unavailable") {
             yield* SubscriptionRef.set(state, { _tag: "unavailable" });

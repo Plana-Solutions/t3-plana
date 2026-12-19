@@ -4,7 +4,6 @@ import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections
 import {
   environmentSessionGenerationAtom,
   runAtomCommand,
-  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -12,6 +11,8 @@ import {
   ScopedThreadRef,
   ThreadIssueKey,
   threadIssueKeysEqual,
+  ExecutorCaseArguments,
+  McpAppProjectRef,
   type EnvironmentId,
   type InitialThreadIssue,
   type McpAppCallToolInput,
@@ -28,12 +29,14 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
+import { poolKey } from "../mcpAppPages/framePool";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
 import { pageAppId } from "@t3tools/shared/mcpApp";
 import { mcpAppEnvironment } from "../state/mcpApps";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
-import { environmentThreadShells, threadEnvironment } from "../state/threads";
+import { environmentThreadShells } from "../state/threads";
 import {
+  decodeListPage,
   decodeProjectFileAccess,
   decodeProjectCase,
   findPropertyApp,
@@ -62,7 +65,6 @@ const decodeStoredCaseLinks = Schema.decodeUnknownOption(Schema.fromJsonString(S
 
 export const PENDING_CASE_LINKS_STORAGE_KEY = "plana:case-links:pending:v1";
 export const PENDING_CASE_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const MAX_CASE_LINK_ATTEMPTS = 3;
 
 const linkId = (link: PendingCaseLink) => scopedThreadKey(link.threadRef);
 const issueForLink = ({ key, url, displayKey, title }: PendingCaseLink): InitialThreadIssue => ({
@@ -72,14 +74,14 @@ const issueForLink = ({ key, url, displayKey, title }: PendingCaseLink): Initial
   title,
 });
 
+/**
+ * Remembers which case a draft chat belongs to. The first send creates the thread with the link
+ * (`initialIssue`), so the entry only needs to live until the thread's shell carries it.
+ */
 export function createCaseLinkAtoms(options: {
   readonly threadShellAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<Pick<EnvironmentThreadShell, "issues"> | null>;
-  readonly linkCase: (
-    registry: AtomRegistry.AtomRegistry,
-    link: PendingCaseLink,
-  ) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly storage?: StateStorage;
   readonly now?: () => number;
 }) {
@@ -87,7 +89,6 @@ export function createCaseLinkAtoms(options: {
     options.storage ??
     resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
   const now = options.now ?? Date.now;
-  const failures = new Map<string, number>();
 
   const pending = Atom.writable(
     (): StoredCaseLinks => {
@@ -110,7 +111,6 @@ export function createCaseLinkAtoms(options: {
 
   const clear = (registry: AtomRegistry.AtomRegistry, threadRef: ScopedThreadRef) => {
     const id = scopedThreadKey(threadRef);
-    failures.delete(id);
     const current = registry.get(pending);
     if (current.some((entry) => linkId(entry.link) === id)) {
       registry.set(
@@ -120,38 +120,17 @@ export function createCaseLinkAtoms(options: {
     }
   };
 
-  // A draft becomes a thread on its first send, so the link waits for the thread's shell.
-  const linkWhenCreated = Atom.family((link: PendingCaseLink) =>
+  const clearWhenLinked = Atom.family((link: PendingCaseLink) =>
     Atom.make((get) => {
-      const id = linkId(link);
-      const stillPending = () =>
-        get.registry.get(pending).some((entry) => Equal.equals(entry.link, link));
-      let inFlight = false;
       get.subscribe(
         options.threadShellAtom(link.threadRef),
         (shell) => {
           if (
-            inFlight ||
-            !shell ||
-            !stillPending() ||
-            (failures.get(id) ?? 0) >= MAX_CASE_LINK_ATTEMPTS
-          )
-            return;
-          if ((shell.issues ?? []).some((existing) => threadIssueKeysEqual(existing, link.key))) {
+            shell?.issues?.some((existing) => threadIssueKeysEqual(existing, link.key)) &&
+            get.registry.get(pending).some((entry) => Equal.equals(entry.link, link))
+          ) {
             clear(get.registry, link.threadRef);
-            return;
           }
-          inFlight = true;
-          const settle = (linked: boolean) => {
-            inFlight = false;
-            if (!stillPending()) return;
-            if (linked) clear(get.registry, link.threadRef);
-            else failures.set(id, (failures.get(id) ?? 0) + 1);
-          };
-          void options.linkCase(get.registry, link).then(
-            (result) => settle(result._tag === "Success"),
-            () => settle(false),
-          );
         },
         { immediate: true },
       );
@@ -160,12 +139,11 @@ export function createCaseLinkAtoms(options: {
   );
 
   const watcher = Atom.make((get) => {
-    for (const entry of get(pending)) get(linkWhenCreated(entry.link));
+    for (const entry of get(pending)) get(clearWhenLinked(entry.link));
     return null;
   }).pipe(Atom.withLabel("plana:case-links:watcher"));
 
   const request = (registry: AtomRegistry.AtomRegistry, link: PendingCaseLink) => {
-    failures.delete(linkId(link));
     registry.update(pending, (current) => [
       ...current.filter((entry) => linkId(entry.link) !== linkId(link)),
       { link, requestedAt: now() },
@@ -188,16 +166,6 @@ export function createCaseLinkAtoms(options: {
 
 export const caseLinks = createCaseLinkAtoms({
   threadShellAtom: environmentThreadShells.threadShellAtom,
-  linkCase: (registry, link) =>
-    runAtomCommand(registry, threadEnvironment.linkIssue, {
-      environmentId: link.threadRef.environmentId,
-      input: {
-        threadId: link.threadRef.threadId,
-        ...issueForLink(link),
-        projectId: link.projectId,
-        source: "manual",
-      },
-    }),
 });
 
 export function initialCaseLink(
@@ -227,27 +195,47 @@ export const activeCaseResult = (
   app: string,
   desk: string,
   key: string,
-) => caseResults(JSON.stringify([environmentId, app, desk, key]));
-const caseResults = Atom.family((_scope: string) =>
-  Atom.make<{ readonly case: unknown } | null>(null),
+) => caseResults({ environmentId, app, desk, key });
+// The current case frame's own result, so the sidebar header needs no second read.
+const caseResults = Atom.family(
+  ({
+    environmentId,
+    app,
+    desk,
+    key,
+  }: {
+    readonly environmentId: EnvironmentId;
+    readonly app: string;
+    readonly desk: string;
+    readonly key: string;
+  }) =>
+    Atom.make((get): { readonly case: unknown } | null => {
+      const stale = get(mcpAppPages.stalePages);
+      const frame = get(mcpAppPages.framePool).find((entry) => {
+        if (entry.environmentId !== environmentId || entry.pageTool !== `${app}.show_case`) {
+          return false;
+        }
+        const args = Option.getOrUndefined(decodeCaseArguments(entry.toolCall.arguments));
+        return args?.desk === desk && args.key === key && !stale.includes(poolKey(entry));
+      });
+      const result = frame?.toolCall.result;
+      if (!result || result.isError) return null;
+      const data = result.structuredContent;
+      return { case: data && typeof data === "object" && "case" in data ? data.case : null };
+    }).pipe(Atom.withLabel(`plana:case-result:${app}:${desk}:${key}`)),
 );
 
 const isPageArguments = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
-const isPageProject = Schema.is(
-  Schema.Struct({
-    app: Schema.NonEmptyString,
-    desk: Schema.NonEmptyString,
-    key: Schema.NonEmptyString,
-  }),
-);
+const isPageProject = Schema.is(McpAppProjectRef);
+const decodeCaseArguments = Schema.decodeUnknownOption(ExecutorCaseArguments);
 
 export function caseResultForPage(environmentId: EnvironmentId, pageTool: string, input: unknown) {
   const app = pageAppId(pageTool);
-  if (pageTool !== `${app}.show_case` || !isPageArguments(input)) return null;
-  const { desk, key } = input;
-  return typeof desk === "string" && typeof key === "string"
-    ? activeCaseResult(environmentId, app, desk, key)
-    : null;
+  if (pageTool !== `${app}.show_case`) return null;
+  return Option.match(decodeCaseArguments(input), {
+    onNone: () => null,
+    onSome: ({ desk, key }) => activeCaseResult(environmentId, app, desk, key),
+  });
 }
 
 export function enterPlanaPage(
@@ -450,8 +438,9 @@ const pageChain = Atom.family((key: PageRequest) =>
         get(request),
         (value): unknown => value?.structuredContent ?? null,
       );
-      const page = result._tag === "Success" ? result.value : null;
-      if (!page || typeof page !== "object" || !("items" in page) || !Array.isArray(page.items)) {
+      const raw = result._tag === "Success" ? result.value : null;
+      const page = decodeListPage(raw);
+      if (!page) {
         return lastPage
           ? {
               result: AsyncResult.success({ ...lastPage, items }, { waiting: result.waiting }),
@@ -462,11 +451,11 @@ const pageChain = Atom.family((key: PageRequest) =>
       // An omitted flag on a later cursor must not undo an earlier denial.
       for (const flag of ["supportsPropertyUpdates", "supportsProjectDeletion"] as const) {
         if (Object.hasOwn(page, flag)) {
-          permissions[flag] = permissions[flag] !== false && Reflect.get(page, flag) === true;
+          permissions[flag] = permissions[flag] !== false && page[flag] === true;
         }
       }
       items.push(...page.items);
-      const cursor = "nextCursor" in page ? page.nextCursor : null;
+      const cursor = page.nextCursor;
       const more = typeof cursor === "string" && cursor.length > 0 && !seen.has(cursor);
       if (!more || seen.size + 1 >= limit) {
         return {

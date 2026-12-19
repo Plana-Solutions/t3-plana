@@ -75,12 +75,49 @@ export const McpAppOpenPageInput = Schema.Struct({
 });
 export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;
 
+/**
+ * Executor app records Plana reads, per docs/operations/07_plana-mcp-apps.md. Readers extend these
+ * with the fields they need; optional text may be omitted or `null`.
+ */
+const OptionalText = Schema.optional(Schema.NullOr(Schema.String));
+
+export const ExecutorCaseState = Schema.Struct({
+  name: Schema.String,
+  displayName: OptionalText,
+  category: Schema.String,
+  closeReason: OptionalText,
+});
+export type ExecutorCaseState = typeof ExecutorCaseState.Type;
+
+export const ExecutorCase = Schema.Struct({
+  key: Schema.String,
+  displayKey: OptionalText,
+  title: Schema.String,
+  url: OptionalText,
+  desk: Schema.String,
+  state: ExecutorCaseState,
+});
+export type ExecutorCase = typeof ExecutorCase.Type;
+
+/** One page of an Executor list tool; items are decoded one by one so a bad row drops alone. */
+export const ExecutorItemsPage = Schema.Struct({ items: Schema.Array(Schema.Unknown) });
+
+/** Arguments of a `show_case` page for one case. */
+export const ExecutorCaseArguments = Schema.Struct({
+  desk: Schema.NonEmptyString,
+  key: Schema.NonEmptyString,
+});
+export type ExecutorCaseArguments = typeof ExecutorCaseArguments.Type;
+
+/** A Plana project: one case of one app. Project pages take it as `arguments.project`. */
+export const McpAppProjectRef = Schema.Struct({
+  app: Schema.NonEmptyString,
+  ...ExecutorCaseArguments.fields,
+});
+export type McpAppProjectRef = typeof McpAppProjectRef.Type;
+
 export const McpAppPageVisit = Schema.Union([
-  Schema.TaggedStruct("case", {
-    app: Schema.NonEmptyString,
-    desk: Schema.NonEmptyString,
-    key: Schema.NonEmptyString,
-  }),
+  Schema.TaggedStruct("case", McpAppProjectRef.fields),
   Schema.TaggedStruct("files", {}),
   Schema.TaggedStruct("app", {}),
 ]);

@@ -2,6 +2,9 @@ import {
   isListedThreadLineage,
   EXECUTOR_TRACKER,
   EXECUTOR_HOST,
+  ExecutorCase,
+  ExecutorCaseState,
+  ExecutorItemsPage,
   executorDeskScope,
   McpAppContextObject,
   threadIssueKeysEqual,
@@ -46,20 +49,9 @@ const PropertyRef = Schema.Struct({
 });
 export type PropertySelection = typeof PropertyRef.Type;
 
-const ProjectState = Schema.Struct({
-  name: Schema.String,
-  displayName: Text,
-  category: Schema.String,
-  closeReason: Text,
-});
 const ProjectCase = Schema.Struct({
-  key: Schema.String,
-  displayKey: Text,
-  title: Schema.String,
-  url: Text,
-  desk: Schema.String,
-  state: ProjectState,
-  states: Schema.optional(Schema.Array(ProjectState)),
+  ...ExecutorCase.fields,
+  states: Schema.optional(Schema.Array(ExecutorCaseState)),
   properties: Schema.optional(Schema.Array(PropertyRef)),
   sidebarSections: Schema.optional(
     Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
@@ -76,9 +68,17 @@ const Property = Schema.Struct({
   subtitle: Text,
   archived: Schema.optional(Schema.Boolean),
 });
-const decodeItemsPage = Schema.decodeUnknownOption(
-  Schema.Struct({ items: Schema.Array(Schema.Unknown) }),
-);
+const decodeItemsPage = Schema.decodeUnknownOption(ExecutorItemsPage);
+
+// Flags of a different type are read as absent or false rather than dropping the page.
+const ListPage = Schema.Struct({
+  ...ExecutorItemsPage.fields,
+  nextCursor: Schema.optional(Schema.Unknown),
+  supportsPropertyUpdates: Schema.optionalKey(Schema.Unknown),
+  supportsProjectDeletion: Schema.optionalKey(Schema.Unknown),
+});
+const decodeListPageOption = Schema.decodeUnknownOption(ListPage);
+export const decodeListPage = (raw: unknown) => Option.getOrUndefined(decodeListPageOption(raw));
 const decodeItems = <A>(item: Schema.Codec<A, unknown>) => {
   const decodeItem = Schema.decodeUnknownOption(item);
   return (structured: unknown): ReadonlyArray<A> =>

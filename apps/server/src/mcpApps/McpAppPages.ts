@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  McpAppProjectRef,
   McpAppRequestError,
   mcpServerVariableRecord,
   type McpAppListPagesInput,
@@ -171,7 +172,7 @@ const isAppRead = (tool: McpSchema.Tool) =>
 const requiresNothing = (schema: unknown) =>
   !Predicate.isObject(schema) || !Array.isArray(schema.required) || schema.required.length === 0;
 
-const PROJECT_FIELDS = ["app", "desk", "key"] as const;
+const PROJECT_FIELDS = Object.keys(McpAppProjectRef.fields);
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   Predicate.isObject(value) && !Array.isArray(value);

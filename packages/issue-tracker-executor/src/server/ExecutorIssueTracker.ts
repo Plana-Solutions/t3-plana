@@ -1,6 +1,8 @@
 import {
   EXECUTOR_HOST,
   EXECUTOR_TRACKER,
+  ExecutorCase,
+  ExecutorCaseState,
   IssueEventKind,
   executorDeskScope,
   parseExecutorDeskScope,
@@ -69,19 +71,9 @@ type CaseApp = {
 const APPS_TTL_MS = 5 * 60_000;
 const CASES_LIST_PATH = /^tools(?:\.([A-Za-z_$][\w$]*)|\["([^"]+)"\])\.cases\.list$/u;
 const Text = Schema.optional(Schema.NullOr(Schema.String));
-const CaseState = Schema.Struct({
-  name: Schema.String,
-  category: Schema.String,
-  closeReason: Text,
-});
 const caseFields = {
-  key: Schema.String,
-  displayKey: Text,
-  title: Schema.String,
-  url: Text,
-  desk: Schema.String,
+  ...ExecutorCase.fields,
   author: Text,
-  state: CaseState,
   createdAt: Schema.String,
   updatedAt: Schema.String,
   closedAt: Text,
@@ -94,7 +86,7 @@ type Case = typeof Case.Type;
 const CaseDetail = Schema.Struct({
   ...caseFields,
   body: Schema.String,
-  states: Schema.Array(CaseState),
+  states: Schema.Array(ExecutorCaseState),
   comments: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -158,7 +150,7 @@ const toActor = (name: string | null | undefined): IssueActor | null => {
   return login ? { login, name: null, avatarUrl: null } : null;
 };
 
-function toState(s: typeof CaseState.Type): IssueState {
+function toState(s: ExecutorCaseState): IssueState {
   const name = text(s.name) ?? s.category;
   if (s.category !== "closed") return { category: "open", name };
   const closeReason = text(s.closeReason);

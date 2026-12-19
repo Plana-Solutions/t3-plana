@@ -1,6 +1,7 @@
 import {
   EXECUTOR_HOST,
   EXECUTOR_TRACKER,
+  ExecutorCaseArguments,
   parseExecutorDeskScope,
   type McpAppCallToolInput,
   type McpAppCallToolResult,
@@ -34,9 +35,8 @@ const Interaction = Schema.Literals([
 type Interaction = typeof Interaction.Type;
 const isInteraction = Schema.is(Interaction);
 
-const Case = Schema.Struct({ desk: Schema.NonEmptyString, key: Schema.NonEmptyString });
-const isCase = Schema.is(Case);
-type Project = typeof Case.Type & { readonly app: string };
+const isCase = Schema.is(ExecutorCaseArguments);
+type Project = ExecutorCaseArguments & { readonly app: string };
 
 export function linkedProject(issues: ReadonlyArray<ThreadIssueKey> = []): Project | undefined {
   const cases = issues.filter(
@@ -158,7 +158,7 @@ export function pageVisited(analytics: AnalyticsService["Service"], visit: McpAp
 
 const State = Schema.Literals(["open", "closed"]);
 const isCaseState = Schema.is(
-  Schema.Struct({ ...Case.fields, state: Schema.Struct({ category: State }) }),
+  Schema.Struct({ ...ExecutorCaseArguments.fields, state: Schema.Struct({ category: State }) }),
 );
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Day = Schema.String.check(
@@ -180,7 +180,7 @@ const Outcome = Schema.Struct({
   rent_started_on: Schema.optionalKey(Day),
 });
 const Assessment = Schema.Struct({
-  ...Case.fields,
+  ...ExecutorCaseArguments.fields,
   assessmentId: Schema.NonEmptyString,
   revision: Schema.Int.check(Schema.isGreaterThan(0)),
   persisted: Schema.Literal(true),
@@ -209,7 +209,7 @@ export const toolCompleted = Effect.fn("PlanaAnalytics.toolCompleted")(function 
   if (result.isError || !("pageTool" in input) || !("name" in input)) return Effect.succeed(false);
   const app = input.pageTool.split(".")[0]!;
   const content = result.structuredContent;
-  const project = (item: typeof Case.Type) => ({ app, desk: item.desk, key: item.key });
+  const project = (item: ExecutorCaseArguments) => ({ app, desk: item.desk, key: item.key });
   if (input.name === `${app}.cases.create` && isCase(content)) {
     return recordInteraction(analytics, "case_created", {
       binding: started,

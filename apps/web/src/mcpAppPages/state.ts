@@ -15,9 +15,12 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { pageAppId, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -38,20 +41,9 @@ export type McpAppPageOpenOutcome =
   | { readonly _tag: "Ready"; readonly frame: Omit<PooledPageFrame, "lastUsed"> }
   | { readonly _tag: "Failed"; readonly message: string };
 
-const PREFETCH_TTL_MS = 10_000;
+const PREFETCH_TTL = "10 seconds";
 const PREFETCH_MAX_ENTRIES = 8;
 const PREFETCH_MAX_RUNNING = 2;
-
-function descriptorKey(descriptor: McpAppPageOpenDescriptor): string {
-  return JSON.stringify([
-    descriptor.environmentId,
-    descriptor.connection,
-    descriptor.pageTool,
-    descriptor.rowId,
-    descriptor.refreshGeneration,
-    descriptor.arguments,
-  ]);
-}
 
 export const mcpAppPagesConnectionKey = (settings: ServerSettings) =>
   JSON.stringify([
@@ -118,25 +110,41 @@ export function createMcpAppPagesAtoms<R, E>(
     options.executeOpenPage ??
     ((registry, input) => runAtomCommand(registry, openPage, input, { reportFailure: false }));
   // Speculative reads must never replace a visible frame or claim ownership of an open.
-  const running = new Set<string>();
-  const previews = new Map<
-    string,
-    {
-      readonly descriptor: McpAppPageOpenDescriptor;
-      readonly result: Promise<Awaited<ReturnType<typeof invoke>> | null>;
-      readonly expires: number;
-    }
-  >();
-  const clearPreviews = (environmentId: EnvironmentId, app?: string) => {
-    for (const [key, entry] of previews) {
-      if (
-        entry.descriptor.environmentId === environmentId &&
-        (app === undefined || pageAppId(entry.descriptor.pageTool) === app)
-      ) {
-        previews.delete(key);
-      }
-    }
-  };
+  const previews = Effect.runSync(
+    Cache.make({
+      capacity: PREFETCH_MAX_ENTRIES,
+      timeToLive: PREFETCH_TTL,
+      requireServicesAt: "lookup",
+      lookup: Effect.fn("McpAppPages.prefetch")(function* (descriptor: McpAppPageOpenDescriptor) {
+        const registry = yield* AtomRegistry.AtomRegistry;
+        return yield* Effect.promise(() =>
+          invoke(registry, {
+            environmentId: descriptor.environmentId,
+            input: {
+              pageTool: descriptor.pageTool,
+              arguments: descriptor.arguments,
+              reuseCatalog: "fresh-read-only",
+            },
+          }).catch(() => null),
+        );
+      }),
+    }),
+  );
+  const prefetchSlots = Semaphore.makeUnsafe(PREFETCH_MAX_RUNNING);
+  const clearPreviews = (environmentId: EnvironmentId, app?: string) =>
+    Effect.runSync(
+      Effect.flatMap(Cache.keys(previews), (keys) =>
+        Effect.forEach(
+          Array.from(keys).filter(
+            (descriptor) =>
+              descriptor.environmentId === environmentId &&
+              (app === undefined || pageAppId(descriptor.pageTool) === app),
+          ),
+          (descriptor) => Cache.invalidate(previews, descriptor),
+          { discard: true },
+        ),
+      ),
+    );
   const invalidateRows = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
@@ -149,34 +157,23 @@ export function createMcpAppPagesAtoms<R, E>(
   const schedulePrefetch = (
     registry: AtomRegistry.AtomRegistry,
     descriptor: McpAppPageOpenDescriptor,
-  ) => {
-    const key = descriptorKey(descriptor);
-    if (running.size >= PREFETCH_MAX_RUNNING || running.has(key)) return;
-    const now = performance.now();
-    for (const [k, entry] of previews) {
-      if (entry.expires <= now) previews.delete(k);
-    }
-    if (previews.has(key)) return;
-    if (previews.size >= PREFETCH_MAX_ENTRIES) {
-      const oldest = previews.keys().next().value;
-      if (oldest !== undefined) previews.delete(oldest);
-    }
-    running.add(key);
-    previews.set(key, {
-      descriptor,
-      expires: now + PREFETCH_TTL_MS,
-      result: invoke(registry, {
-        environmentId: descriptor.environmentId,
-        input: {
-          pageTool: descriptor.pageTool,
-          arguments: descriptor.arguments,
-          reuseCatalog: "fresh-read-only",
-        },
-      })
-        .catch(() => null)
-        .finally(() => running.delete(key)),
-    });
-  };
+  ) =>
+    Effect.runFork(
+      Effect.gen(function* () {
+        if (yield* Cache.has(previews, descriptor)) return;
+        yield* Cache.get(previews, descriptor).pipe(prefetchSlots.withPermitsIfAvailable(1));
+      }).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry)),
+    );
+  // An open takes its preview, so a later reopen reads fresh.
+  const takePreview = (descriptor: McpAppPageOpenDescriptor) =>
+    Effect.runSync(Cache.has(previews, descriptor))
+      ? Effect.runPromise(
+          Cache.getOption(previews, descriptor).pipe(
+            Effect.tap(() => Cache.invalidate(previews, descriptor)),
+            Effect.map(Option.getOrNull),
+          ),
+        )
+      : null;
   const refreshGeneration = Atom.family((key: string) =>
     Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`mcp-app-pages:refresh-generation:${key}`)),
   );
@@ -272,15 +269,8 @@ export function createMcpAppPagesAtoms<R, E>(
         const request = Symbol();
         get.registry.set(owner, request);
         const pooled = get.registry.get(framePool).some((entry) => poolKey(entry) === keyForPool);
-        const pKey = descriptorKey(descriptor);
-        const pending = previews.get(pKey);
-        if (pending) previews.delete(pKey);
-        const cached =
-          pending &&
-          pending.expires > performance.now() &&
-          Equal.equals(pending.descriptor, descriptor)
-            ? await pending.result
-            : null;
+        const preview = takePreview(descriptor);
+        const cached = preview ? await preview : null;
         const result =
           cached?._tag === "Success" && !cached.value.toolCall.result?.isError
             ? cached

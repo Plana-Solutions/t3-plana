@@ -32,12 +32,11 @@ import {
   changeProject,
   saveProperty,
   caseLinks,
+  initialCaseLink,
   planaSidebarView,
-  type PendingCaseLink,
 } from "./projectSidebarState";
 
 const hoisted = vi.hoisted(() => ({
-  linkCase: vi.fn(),
   newChatShell: null as null | Atom.Writable<{
     readonly issues?: ReadonlyArray<ThreadIssueLink>;
   } | null>,
@@ -62,7 +61,6 @@ vi.mock(import("./projectSidebarState"), async (original) => {
     Atom.keepAlive,
   );
   hoisted.newChatShell = shell;
-  hoisted.linkCase.mockResolvedValue({ _tag: "Success" });
   return {
     ...actual,
     appTool: vi.fn(),
@@ -70,7 +68,6 @@ vi.mock(import("./projectSidebarState"), async (original) => {
     saveProperty: vi.fn(),
     caseLinks: actual.createCaseLinkAtoms({
       threadShellAtom: () => shell,
-      linkCase: hoisted.linkCase,
     }),
   };
 });
@@ -489,11 +486,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
       scopeProjectRef(environmentId, hiddenProjectId),
     );
     await vi.waitFor(() => expect(appAtomRegistry.get(caseLinks.pending)).toHaveLength(1));
-    expect(hoisted.linkCase).not.toHaveBeenCalled();
-
-    appAtomRegistry.set(hoisted.newChatShell!, { issues: [] });
-    await vi.waitFor(() => expect(hoisted.linkCase).toHaveBeenCalledTimes(1));
-    const link = hoisted.linkCase.mock.calls[0]![1] as PendingCaseLink;
+    const { link } = appAtomRegistry.get(caseLinks.pending)[0]!;
     expect(link).toMatchObject({
       threadRef: scopeThreadRef(environmentId, newThreadId),
       projectId: hiddenProjectId,
@@ -502,9 +495,26 @@ describe("PlanaProjectSidebar in Chromium", () => {
       title: cases[0]!.title,
     });
     expect(link.url).toContain(`/${environmentId}/pages/${app.showCaseTool}`);
+    expect(initialCaseLink(appAtomRegistry, link.threadRef, hiddenProjectId).initialIssue).toEqual({
+      ...link.key,
+      url: link.url,
+      displayKey: "#1",
+      title: cases[0]!.title,
+    });
+    appAtomRegistry.set(hoisted.newChatShell!, {
+      issues: [
+        {
+          ...link.key,
+          projectId: hiddenProjectId,
+          url: link.url,
+          displayKey: link.displayKey,
+          title: link.title,
+          source: "manual",
+          linkedAt: "2026-12-01T00:00:00.000Z",
+        },
+      ],
+    });
     await vi.waitFor(() => expect(appAtomRegistry.get(caseLinks.pending)).toEqual([]));
-    appAtomRegistry.set(hoisted.newChatShell!, { issues: [] });
-    expect(hoisted.linkCase).toHaveBeenCalledTimes(1);
 
     await userEvent.click(screen.getByRole("button", { name: "Alla projekt" }));
 

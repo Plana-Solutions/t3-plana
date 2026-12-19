@@ -103,6 +103,7 @@ import { OPEN_PROJECTS, planaDeskProjects, selectedProject, startProjectChat } f
 import {
   isExecutorAppLink,
   caseIssueKey,
+  decodeListPage,
   decodeProjectCase,
   decodeProjectCases,
   decodeProperties,
@@ -214,7 +215,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const desk = scope?.desk;
   const key = project?.key;
   const title = project?.title;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState retains the foreground chat's selection when a property chip leaves the chat route
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the router owns the foreground chat; projectSidebarState.planaSidebarView keeps its case selected after a property chip leaves the chat route
   useLayoutEffect(() => {
     if (!environmentId || !appId || !canOperate) return;
     appAtomRegistry.set(
@@ -556,9 +557,10 @@ function useAppItems<A>(
   const cacheKey = sidebarCacheKey(target.environmentId, name, args);
   useCacheSidebarValue(cacheKey, livePage);
   const page = livePage ?? (loading ? readCachedSidebarTool(cacheKey) : null);
-  const more = page && typeof page === "object" && "nextCursor" in page && page.nextCursor;
+  const listPage = decodeListPage(page);
+  const more = !!listPage?.nextCursor;
   return {
-    page,
+    page: listPage,
     items: decode(page),
     loading: loading && page === null,
     unavailable: !loading && !page,
@@ -688,7 +690,7 @@ function usePropertyList(target: PlanaSidebarTarget, includeArchived = false) {
   );
   // Older property apps expose the archive state on records instead of a list flag.
   const supportsUpdates =
-    list.page && typeof list.page === "object" && "supportsPropertyUpdates" in list.page
+    list.page && "supportsPropertyUpdates" in list.page
       ? list.page.supportsPropertyUpdates === true
       : list.items.some((item) => typeof item.archived === "boolean");
   return { ...list, supportsUpdates };
@@ -699,11 +701,7 @@ export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const [expanded, setExpanded] = useState(false);
   const properties = usePropertyList(target, true);
-  const supportsProjects =
-    cases.page &&
-    typeof cases.page === "object" &&
-    "supportsProjectDeletion" in cases.page &&
-    cases.page.supportsProjectDeletion === true;
+  const supportsProjects = cases.page?.supportsProjectDeletion === true;
   if (
     !cases.unavailable &&
     !supportsProjects &&

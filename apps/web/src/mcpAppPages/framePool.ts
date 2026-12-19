@@ -1,22 +1,18 @@
-import type { EnvironmentId, McpAppPagesState, McpAppPageVisit } from "@t3tools/contracts";
+import {
+  ExecutorCaseArguments,
+  McpAppProjectRef,
+  type EnvironmentId,
+  type McpAppPagesState,
+  type McpAppPageVisit,
+} from "@t3tools/contracts";
 import { pageAppId, type McpAppReference } from "@t3tools/shared/mcpApp";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 
 import type { McpAppToolCall } from "../components/chat/McpAppFrame";
 
-const isCase = Schema.is(
-  Schema.Struct({ desk: Schema.NonEmptyString, key: Schema.NonEmptyString }),
-);
-const isNestedCase = Schema.is(
-  Schema.Struct({
-    project: Schema.Struct({
-      app: Schema.NonEmptyString,
-      desk: Schema.NonEmptyString,
-      key: Schema.NonEmptyString,
-    }),
-  }),
-);
+const isCase = Schema.is(ExecutorCaseArguments);
+const isNestedCase = Schema.is(Schema.Struct({ project: McpAppProjectRef }));
 
 interface PageRoute {
   readonly environmentId: EnvironmentId;

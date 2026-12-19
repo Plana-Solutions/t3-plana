@@ -611,7 +611,7 @@ export function McpAppPageView({
   useAtomValue(mcpAppPages.activePageTracker(background ? "" : (wantKey ?? "")));
   const openArguments = row === null ? (args ?? NO_ARGUMENTS) : row?.arguments;
   const sidebarArguments = openArguments ?? (want && pooled?.toolCall.arguments);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the active MCP page's resolved arguments to the Plana sidebar registry before paint
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the router owns the visible page; projectSidebarState.enterPlanaPage makes the Plana sidebar follow its resolved record before paint
   useLayoutEffect(() => {
     if (!background && !appHidden) {
       enterPlanaPage(appAtomRegistry, environmentId, pageTool, sidebarArguments);
@@ -644,15 +644,6 @@ export function McpAppPageView({
   const pageResult = resolvedActive?.toolCall.result;
   const caseResult =
     background || appHidden ? null : caseResultForPage(environmentId, pageTool, sidebarArguments);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState shares the visible frame result with the sidebar, independently of navigation
-  useLayoutEffect(() => {
-    if (!caseResult || (!pageResult && !failureMessage)) return;
-    const data = pageResult?.structuredContent;
-    appAtomRegistry.set(caseResult, {
-      case: data && typeof data === "object" && "case" in data ? data.case : null,
-    });
-    return () => appAtomRegistry.set(caseResult, null);
-  }, [caseResult, pageResult, failureMessage]);
   const content = pageResult?.structuredContent;
   const project =
     hosted &&
@@ -690,7 +681,7 @@ export function McpAppPageView({
     !background && hosted && canOperate && resolvedActive !== undefined && failureMessage === null
       ? resolvedActive.toolCall
       : undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- report a successful route visit to the server even when the frame was already pooled
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports a route visit to the server through mcpAppPages.pageVisited, including visits served by a pooled frame
   useEffect(() => {
     const input = visit(
       background ? undefined : { environmentId, pageTool, rowId, args },

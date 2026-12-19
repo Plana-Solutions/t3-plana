@@ -1014,6 +1014,87 @@ describe("superviseSandboxFilesMount", () => {
         );
         expect(yield* fs.exists(abandonedOwn)).toBe(false);
         expect(yield* fs.exists(siblingStage)).toBe(true);
+
+        // Multi-chunk byte comparison (>256 KiB) + metadata-only update must NOT recopy identical
+        // data payloads, while a late-chunk data change still refreshes the backup.
+        const chunkMount = paths.join(root, "case-chunked");
+        const chunkCache = writableCacheDirFor(paths, chunkMount);
+        const chunkBackup = writableReplayBackupDirFor(paths, chunkMount, root);
+        yield* fs.makeDirectory(`${chunkCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${chunkCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        const payload = new Uint8Array(600 * 1024).fill(0x61);
+        yield* fs.writeFile(`${chunkCache}/vfs/r2/bucket/outputs/big.bin`, payload);
+        yield* fs.writeFileString(
+          `${chunkCache}/vfsMeta/r2/bucket/outputs/big.bin`,
+          rcloneVfsMeta(true, payload.length),
+        );
+        yield* prepareWritableCacheDir(chunkCache, chunkMount, root);
+
+        // Update only ATime in metadata: data must NOT be recopied.
+        yield* fs.writeFileString(
+          `${chunkCache}/vfsMeta/r2/bucket/outputs/big.bin`,
+          JSON.stringify({
+            ModTime: "2026-12-18T12:00:00Z",
+            ATime: "2026-12-18T12:05:00Z",
+            Size: payload.length,
+            Rs: [{ Pos: 0, Size: payload.length }],
+            Fingerprint: `${payload.length},2026-12-18T12:00:00Z`,
+            Dirty: true,
+          }),
+        );
+        const copiedTargets: Array<string> = [];
+        const trackingFs: FileSystem.FileSystem = {
+          ...fs,
+          copyFile: (fromPath, toPath) =>
+            Effect.sync(() => void copiedTargets.push(toPath)).pipe(
+              Effect.andThen(fs.copyFile(fromPath, toPath)),
+            ),
+        };
+        yield* prepareWritableCacheDir(chunkCache, chunkMount, root).pipe(
+          Effect.provideService(FileSystem.FileSystem, trackingFs),
+        );
+        expect(copiedTargets).toHaveLength(1);
+        expect(copiedTargets[0]).toContain("/vfsMeta/");
+
+        // Mutate a single byte near the end of the third chunk: backup data must refresh.
+        payload[payload.length - 1] = 0x62;
+        yield* fs.writeFile(`${chunkCache}/vfs/r2/bucket/outputs/big.bin`, payload);
+        yield* prepareWritableCacheDir(chunkCache, chunkMount, root);
+        const refreshedBackup = yield* fs.readFile(`${chunkBackup}/vfs/r2/bucket/outputs/big.bin`);
+        expect(refreshedBackup[refreshedBackup.length - 1]).toBe(0x62);
+
+        // Failed confirmation persistence in prepareWritableCacheDir must refuse replay rather than
+        // ignoring the failure and allowing rclone to evict the unpersisted confirmation.
+        const confirmFailParent = paths.join(root, "confirm-fail-parent");
+        yield* fs.makeDirectory(confirmFailParent, { recursive: true });
+        const confirmFailMount = paths.join(confirmFailParent, "case-confirm-fail");
+        const confirmFailCache = writableCacheDirFor(paths, confirmFailMount);
+        yield* fs.makeDirectory(`${confirmFailCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${confirmFailCache}/vfsMeta/r2/bucket/outputs`, {
+          recursive: true,
+        });
+        yield* fs.writeFileString(`${confirmFailCache}/vfs/r2/bucket/outputs/a.txt`, "alpha");
+        yield* fs.writeFileString(
+          `${confirmFailCache}/vfsMeta/r2/bucket/outputs/a.txt`,
+          rcloneVfsMeta(true, 5),
+        );
+        yield* fs.writeFileString(`${confirmFailCache}/vfs/r2/bucket/outputs/b.txt`, "bravo");
+        yield* fs.writeFileString(
+          `${confirmFailCache}/vfsMeta/r2/bucket/outputs/b.txt`,
+          rcloneVfsMeta(true, 5),
+        );
+        yield* prepareWritableCacheDir(confirmFailCache, confirmFailMount, confirmFailParent);
+        yield* fs.writeFileString(
+          `${confirmFailCache}/vfsMeta/r2/bucket/outputs/a.txt`,
+          rcloneVfsMeta(false, 5),
+        );
+        yield* fs.chmod(confirmFailParent, 0o555);
+        yield* Effect.gen(function* () {
+          const refused = yield* Effect.flip(
+            prepareWritableCacheDir(confirmFailCache, confirmFailMount, confirmFailParent),
+          );
+          expect(refused).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: false });
+        }).pipe(Effect.ensuring(fs.chmod(confirmFailParent, 0o700).pipe(Effect.ignore)));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

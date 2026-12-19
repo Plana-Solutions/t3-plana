@@ -1285,22 +1285,51 @@ const persistConfirmedReplayEntry = Effect.fn("SandboxFiles.persistConfirmedRepl
   },
 );
 
+const COMPARE_CHUNK_BYTES = 256 * 1024;
+
+const readChunk = Effect.fn("SandboxFiles.readChunk")(function* (
+  file: FileSystem.File,
+  buffer: Uint8Array,
+) {
+  let filled = 0;
+  while (filled < buffer.length) {
+    const view = filled === 0 ? buffer : buffer.subarray(filled);
+    const bytesRead = yield* file.read(view);
+    if (bytesRead === 0) break;
+    filled += bytesRead;
+  }
+  return filled;
+});
+
 const filesHaveIdenticalBytes = Effect.fn("SandboxFiles.filesHaveIdenticalBytes")(function* (
   firstPath: string,
   secondPath: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const [first, second] = yield* Effect.all([
-    fs.readFile(firstPath).pipe(Effect.catch(() => Effect.undefined)),
-    fs.readFile(secondPath).pipe(Effect.catch(() => Effect.undefined)),
-  ]);
-  if (first === undefined || second === undefined || first.length !== second.length) {
-    return false;
-  }
-  for (let i = 0; i < first.length; i += 1) {
-    if (first[i] !== second[i]) return false;
-  }
-  return true;
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const [firstInfo, secondInfo] = yield* Effect.all([fs.stat(firstPath), fs.stat(secondPath)]);
+      if (firstInfo.type !== "File" || secondInfo.type !== "File") return false;
+      if (firstInfo.size !== secondInfo.size) return false;
+      if (Number(firstInfo.size) === 0) return true;
+
+      const firstFile = yield* fs.open(firstPath, { flag: "r" });
+      const secondFile = yield* fs.open(secondPath, { flag: "r" });
+      const firstBuf = new Uint8Array(COMPARE_CHUNK_BYTES);
+      const secondBuf = new Uint8Array(COMPARE_CHUNK_BYTES);
+      for (;;) {
+        const [n1, n2] = yield* Effect.all([
+          readChunk(firstFile, firstBuf),
+          readChunk(secondFile, secondBuf),
+        ]);
+        if (n1 !== n2) return false;
+        if (n1 === 0) return true;
+        for (let i = 0; i < n1; i += 1) {
+          if (firstBuf[i] !== secondBuf[i]) return false;
+        }
+      }
+    }),
+  ).pipe(Effect.orElseSucceed(() => false));
 });
 
 // Keep a healthy recovering mount alive across polling deadlines until rclone finishes flushing
@@ -1593,8 +1622,14 @@ const snapshotDirtyFilesForReplay = Effect.fn("SandboxFiles.snapshotDirtyFilesFo
   ) {
     const fs = yield* FileSystem.FileSystem;
     const paths = yield* Path.Path;
-    const toCopy: Array<string> = [];
+    const entriesToCopy: Array<{
+      readonly rel: string;
+      readonly copyData: boolean;
+      readonly copyMeta: boolean;
+    }> = [];
     for (const rel of dirtySizes.keys()) {
+      let copyData = true;
+      let copyMeta = true;
       if (existingBackupSizes !== undefined && existingBackupSizes.has(rel)) {
         const [dataSame, metaSame] = yield* Effect.all([
           filesHaveIdenticalBytes(
@@ -1606,11 +1641,14 @@ const snapshotDirtyFilesForReplay = Effect.fn("SandboxFiles.snapshotDirtyFilesFo
             paths.join(replayBackupDir, "vfsMeta", rel),
           ),
         ]);
-        if (dataSame && metaSame) continue;
+        copyData = !dataSame;
+        copyMeta = !metaSame;
       }
-      toCopy.push(rel);
+      if (copyData || copyMeta) {
+        entriesToCopy.push({ rel, copyData, copyMeta });
+      }
     }
-    if (existingBackupSizes !== undefined && toCopy.length === 0) {
+    if (existingBackupSizes !== undefined && entriesToCopy.length === 0) {
       return;
     }
     const now = yield* Clock.currentTimeMillis;
@@ -1620,26 +1658,34 @@ const snapshotDirtyFilesForReplay = Effect.fn("SandboxFiles.snapshotDirtyFilesFo
     );
     yield* fs.makeDirectory(stageDir, { recursive: true });
     yield* Effect.gen(function* () {
-      for (const rel of toCopy) {
-        const srcData = paths.join(cacheDir, "vfs", rel);
-        const dstData = paths.join(stageDir, "vfs", rel);
-        yield* fs.makeDirectory(paths.dirname(dstData), { recursive: true });
-        yield* fs.copyFile(srcData, dstData);
-        const srcMeta = paths.join(cacheDir, "vfsMeta", rel);
-        const dstMeta = paths.join(stageDir, "vfsMeta", rel);
-        yield* fs.makeDirectory(paths.dirname(dstMeta), { recursive: true });
-        yield* fs.copyFile(srcMeta, dstMeta);
+      for (const entry of entriesToCopy) {
+        if (entry.copyData) {
+          const srcData = paths.join(cacheDir, "vfs", entry.rel);
+          const dstData = paths.join(stageDir, "vfs", entry.rel);
+          yield* fs.makeDirectory(paths.dirname(dstData), { recursive: true });
+          yield* fs.copyFile(srcData, dstData);
+        }
+        if (entry.copyMeta) {
+          const srcMeta = paths.join(cacheDir, "vfsMeta", entry.rel);
+          const dstMeta = paths.join(stageDir, "vfsMeta", entry.rel);
+          yield* fs.makeDirectory(paths.dirname(dstMeta), { recursive: true });
+          yield* fs.copyFile(srcMeta, dstMeta);
+        }
       }
       if (existingBackupSizes === undefined) {
         yield* fs.rename(stageDir, replayBackupDir);
       } else {
-        for (const rel of toCopy) {
-          const dstData = paths.join(replayBackupDir, "vfs", rel);
-          yield* fs.makeDirectory(paths.dirname(dstData), { recursive: true });
-          yield* fs.rename(paths.join(stageDir, "vfs", rel), dstData);
-          const dstMeta = paths.join(replayBackupDir, "vfsMeta", rel);
-          yield* fs.makeDirectory(paths.dirname(dstMeta), { recursive: true });
-          yield* fs.rename(paths.join(stageDir, "vfsMeta", rel), dstMeta);
+        for (const entry of entriesToCopy) {
+          if (entry.copyData) {
+            const dstData = paths.join(replayBackupDir, "vfs", entry.rel);
+            yield* fs.makeDirectory(paths.dirname(dstData), { recursive: true });
+            yield* fs.rename(paths.join(stageDir, "vfs", entry.rel), dstData);
+          }
+          if (entry.copyMeta) {
+            const dstMeta = paths.join(replayBackupDir, "vfsMeta", entry.rel);
+            yield* fs.makeDirectory(paths.dirname(dstMeta), { recursive: true });
+            yield* fs.rename(paths.join(stageDir, "vfsMeta", entry.rel), dstMeta);
+          }
         }
         yield* fs.remove(stageDir, { recursive: true }).pipe(Effect.ignore);
       }
@@ -1762,13 +1808,20 @@ export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCa
   }
   if (backupCheck.status === "pending") {
     for (const confirmed of backupCheck.newlyConfirmed) {
-      yield* persistConfirmedReplayEntry(
+      const persisted = yield* persistConfirmedReplayEntry(
         replayBackupDir,
         confirmed.rel,
         confirmed.size,
         mountPath,
         recoveryParentDir,
       );
+      if (!persisted) {
+        return yield* new SandboxFilesRecoveryError({
+          path: mountPath,
+          detail: `Could not persist upload confirmation for ${confirmed.rel}; refusing replay until disk is writable`,
+          fatal: false,
+        });
+      }
     }
   }
   if (backupCheck.status === "confirmed") {
@@ -1881,13 +1934,19 @@ export const finalizeWritableCacheDir = Effect.fn("SandboxFiles.finalizeWritable
     if (state.status === "dirty") {
       if (backupCheck.status === "pending") {
         for (const confirmed of backupCheck.newlyConfirmed) {
-          yield* persistConfirmedReplayEntry(
+          const persisted = yield* persistConfirmedReplayEntry(
             replayBackupDir,
             confirmed.rel,
             confirmed.size,
             mountPath,
             recoveryParentDir,
           );
+          if (!persisted) {
+            yield* Effect.logWarning(
+              "Could not persist upload confirmation during shutdown; deferring until next prepare",
+              { mount: mountPath, file: confirmed.rel },
+            );
+          }
         }
       }
       // Keep the deterministic cache directory (and any replay backup) in place so the next rclone

@@ -397,9 +397,9 @@ const program = Effect.gen(function* () {
       Effect.provideService(Path.Path, paths),
     );
 
-    // If a prior run or renewal left dirty entries in this mount's cache, keep the healthy mount
-    // alive until rclone flushes them to R2 (bounded by credential renewal, not a fixed 60s kill
-    // cycle), publishing only once writeback is confirmed clean.
+    // If a prior run or renewal left dirty entries in this mount's cache, keep this uncapped
+    // recovery mount alive (unpublished) until rclone flushes them to R2 and the replay backup is
+    // retired, then remount with the normal cache quota before publishing.
     if (hadPendingDirty) {
       yield* runWritableRecoveryWatcher({
         cacheDir: cacheDir!,
@@ -409,13 +409,10 @@ const program = Effect.gen(function* () {
         ...(replayBackupDir !== undefined ? { replayBackupDir } : {}),
         isHealthy: () => Ref.get(healthy),
         onClean: () =>
-          publish.pipe(
-            Effect.catch((error) =>
-              Effect.logError("Could not publish recovered sandbox outputs", error).pipe(
-                Effect.andThen(markUnhealthy),
-              ),
-            ),
-          ),
+          Effect.logInfo(
+            "Recovered pending sandbox outputs; remounting with normal cache quota before publication",
+            { mount: path },
+          ).pipe(Effect.andThen(markUnhealthy)),
         onCorrupt: () => Ref.set(releaseStatus, "corrupt").pipe(Effect.andThen(markUnhealthy)),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),

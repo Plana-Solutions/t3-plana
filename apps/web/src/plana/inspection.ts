@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { AuthOrchestrationInspectScope, type EnvironmentId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { environmentSession, sessionHasScope } from "../state/session";
@@ -20,11 +20,9 @@ export const chatViewMode = Atom.family((environmentId: EnvironmentId | null) =>
       !sessionHasScope(session, AuthOrchestrationInspectScope)
     )
       return "customer";
-    const remaining =
-      session.value.expiresAt.epochMilliseconds - DateTime.nowUnsafe().epochMilliseconds;
-    if (remaining <= 0) return "customer";
-    const expiry = setTimeout(() => get.refreshSelf(), remaining);
-    get.addFinalizer(() => clearTimeout(expiry));
+    const expiry = deadlineStore(session.value.expiresAt.epochMilliseconds);
+    if (expiry.getSnapshot()) return "customer";
+    get.addFinalizer(expiry.subscribe(() => get.refreshSelf()));
     return get(customerPreview(environmentId)) ? "preview" : "inspect";
   }),
 );

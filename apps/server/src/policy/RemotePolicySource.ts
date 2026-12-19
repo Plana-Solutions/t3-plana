@@ -1,7 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Atomic persisted policy cache writes use renameSync/mode 0600.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-
 import {
   ManagedPolicyDocument,
   PLANA_ANALYTICS_HEADER,
@@ -12,7 +8,9 @@ import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -57,8 +55,8 @@ const PersistedPolicyCacheSchema = Schema.fromJsonString(
   }),
 );
 type CacheEntry = typeof PersistedPolicyCacheSchema.Type;
-const decodePersistedCacheExit = Schema.decodeUnknownExit(PersistedPolicyCacheSchema);
-const encodePersistedCacheSync = Schema.encodeSync(PersistedPolicyCacheSchema);
+const decodePersistedCache = Schema.decodeEffect(PersistedPolicyCacheSchema);
+const encodePersistedCache = Schema.encodeEffect(PersistedPolicyCacheSchema);
 
 // Unconditional HTTPS so fork builds stamped with telemetryChannel="dev" never allow cleartext policy.
 export const isAllowedRemotePolicyUrl = (rawUrl: string): boolean => {
@@ -68,32 +66,6 @@ export const isAllowedRemotePolicyUrl = (rawUrl: string): boolean => {
     return false;
   }
 };
-
-function readPersistedCache(
-  cachePath: string | undefined,
-  expectedUrl: string,
-): CacheEntry | undefined {
-  if (!cachePath) return undefined;
-  try {
-    if (!NodeFS.existsSync(cachePath)) return undefined;
-    const decoded = decodePersistedCacheExit(NodeFS.readFileSync(cachePath, "utf8"));
-    return Exit.isSuccess(decoded) && decoded.value.url === expectedUrl ? decoded.value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function writePersistedCache(cachePath: string | undefined, entry: CacheEntry): void {
-  if (!cachePath) return;
-  try {
-    NodeFS.mkdirSync(NodePath.dirname(cachePath), { recursive: true, mode: 0o700 });
-    const tmpPath = `${cachePath}.tmp.${process.pid}`;
-    NodeFS.writeFileSync(tmpPath, encodePersistedCacheSync(entry), { mode: 0o600 });
-    NodeFS.renameSync(tmpPath, cachePath);
-  } catch {
-    // Best-effort cache write; never fail a live policy load because of disk IO.
-  }
-}
 
 const timed = <A, E>(
   effect: Effect.Effect<A, E>,
@@ -119,12 +91,34 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
   options: RemotePolicySourceOptions,
 ) {
   const client = yield* HttpClient.HttpClient;
+  const fs = yield* FileSystem.FileSystem;
+  const pathService = yield* Path.Path;
   const sandboxUpdates = (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1";
   let cache: CacheEntry | undefined;
   let hasCompletedInitialRead = false;
   const pollInterval = Duration.fromInputUnsafe(options.pollInterval ?? Duration.seconds(30));
   const bootRetries = options.bootRetries ?? 3;
   const bootRetryDelay = Duration.fromInputUnsafe(options.bootRetryDelay ?? Duration.seconds(1));
+
+  const readPersistedCache = (cachePath: string | undefined, expectedUrl: string) =>
+    cachePath
+      ? fs.readFileString(cachePath).pipe(
+          Effect.flatMap(decodePersistedCache),
+          Effect.map((entry) => (entry.url === expectedUrl ? entry : undefined)),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : Effect.undefined;
+
+  // Best-effort atomic write; never fail a live policy load because of disk IO.
+  const writePersistedCache = (cachePath: string | undefined, entry: CacheEntry) =>
+    cachePath
+      ? Effect.gen(function* () {
+          yield* fs.makeDirectory(pathService.dirname(cachePath), { recursive: true, mode: 0o700 });
+          const tmpPath = `${cachePath}.tmp.${process.pid}`;
+          yield* fs.writeFileString(tmpPath, yield* encodePersistedCache(entry), { mode: 0o600 });
+          yield* fs.rename(tmpPath, cachePath);
+        }).pipe(Effect.ignore)
+      : Effect.void;
 
   const fetchOnce = Effect.gen(function* (): Effect.fn.Return<
     FetchOutcome,
@@ -195,11 +189,11 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     path: entry.url,
     document: entry.document,
     analytics: entry.document.limits?.telemetry === false ? undefined : context,
-    accept: () => {
+    accept: Effect.suspend(() => {
       cache = entry;
       hasCompletedInitialRead = true;
-      if (origin === "network") writePersistedCache(options.cachePath, entry);
-    },
+      return origin === "network" ? writePersistedCache(options.cachePath, entry) : Effect.void;
+    }),
   });
 
   const read = Effect.gen(function* () {
@@ -251,7 +245,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         const persisted =
           cache || (sandboxUpdates && hasCompletedInitialRead)
             ? undefined
-            : readPersistedCache(options.cachePath, path);
+            : yield* readPersistedCache(options.cachePath, path);
         if (!persisted) {
           return yield* new ManagedPolicyFileError({
             path,

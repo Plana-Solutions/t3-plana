@@ -13,6 +13,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
@@ -56,19 +57,14 @@ import { managedTelemetryOffMessage } from "../state/managedPolicy";
 import { planaDataUse } from "./startingLook";
 import { PlanaOrganizationMembers } from "./PlanaOrganizationMembers";
 
-const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
+// A theme file carries its id, so its serialized form decodes straight into EnvironmentTheme.
+const decodeEnvironmentTheme = Schema.decodeUnknownOption(Schema.fromJsonString(EnvironmentTheme));
 const sectionPaths = settingsNavGroups(true, true).flatMap((group) => group.paths);
 const UNSET = "__unset";
 type OptionItem = { readonly value: string; readonly label: string };
 
 function toPolicyEnvironmentTheme(theme: ThemeDefinition): EnvironmentTheme | null {
-  try {
-    const parsed = JSON.parse(serializeThemeFile(theme)) as Record<string, unknown>;
-    const decoded = decodeEnvironmentTheme({ id: theme.id, ...parsed });
-    return decoded._tag === "Some" ? decoded.value : null;
-  } catch {
-    return null;
-  }
+  return Option.getOrNull(decodeEnvironmentTheme(serializeThemeFile(theme)));
 }
 
 const SURFACE_LABELS = {

@@ -78,6 +78,8 @@ export async function uploadFolder(
     for (const { file, path } of files.slice(added + skipped)) {
       if (!token) return 401;
       url.searchParams.set("path", path);
+      // Raw fetch, not PolicyHttpApi: HttpApiClient's binary payload buffers a
+      // Uint8Array, while a File body streams uploads of up to 100 MB.
       const put = (bearer: string) =>
         fetch(url, {
           method: "PUT",

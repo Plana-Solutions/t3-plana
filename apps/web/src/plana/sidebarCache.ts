@@ -1,4 +1,5 @@
 import { type EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useEffect } from "react";
 
@@ -30,17 +31,21 @@ export function sidebarCacheKey(
   return prefix(environmentId) + JSON.stringify([name, args]);
 }
 
+const CacheEntry = Schema.fromJsonString(
+  Schema.Struct({ savedAt: Schema.Number, value: Schema.Unknown }),
+);
+const decodeEntry = Schema.decodeUnknownOption(CacheEntry);
+const encodeEntry = Schema.encodeSync(CacheEntry);
+
 export function readCachedSidebarTool(key: string): unknown {
   const store = storage();
   if (!store) return null;
   try {
     const raw = store.getItem(key);
     if (!raw) return null;
-    const entry = JSON.parse(raw) as { savedAt?: unknown; value?: unknown } | null;
-    if (typeof entry?.savedAt !== "number" || Date.now() - entry.savedAt >= CACHE_TTL_MS) {
-      return null;
-    }
-    return entry.value;
+    const entry = decodeEntry(raw);
+    if (Option.isNone(entry) || Date.now() - entry.value.savedAt >= CACHE_TTL_MS) return null;
+    return entry.value.value;
   } catch {
     return null;
   }
@@ -73,7 +78,7 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
     const store = storage();
     if (!store) return;
     try {
-      const raw = JSON.stringify({ savedAt: Date.now(), value });
+      const raw = encodeEntry({ savedAt: Date.now(), value });
       try {
         store.setItem(key, raw);
       } catch (error) {

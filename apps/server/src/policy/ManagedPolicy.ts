@@ -72,7 +72,7 @@ interface AnalyticsBinding {
 export interface LoadedPolicySource {
   readonly analytics?: PlanaAnalyticsContext | undefined;
   /** Commit the source cache only once the snapshot is enforceable. */
-  readonly accept?: () => void;
+  readonly accept?: Effect.Effect<void>;
   readonly path: string;
   readonly document: ManagedPolicyDocument | undefined;
 }
@@ -379,7 +379,7 @@ export const layerFromSource = Layer.effect(
     const initial = yield* snapshotFromDocument(initialRead.path, initialRead.document).pipe(
       Effect.provideService(HostProcess.Platform, platform),
     );
-    initialRead.accept?.();
+    if (initialRead.accept) yield* initialRead.accept;
     yield* bind(initialRead.analytics);
     if (initial.summary !== undefined) {
       yield* Effect.logInfo("Managed policy applies.", {
@@ -450,7 +450,7 @@ export const layerFromSource = Layer.effect(
         const next = yield* snapshotFromDocument(path, withStartupBootOnlyLimits(document)).pipe(
           Effect.provideService(HostProcess.Platform, platform),
         );
-        accept?.();
+        if (accept) yield* accept;
         yield* bind(context);
         const nextSignature = snapshotSignature(next);
         if (nextSignature === currentSignature) return currentSnapshot;

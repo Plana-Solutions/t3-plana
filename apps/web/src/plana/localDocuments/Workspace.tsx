@@ -2,7 +2,11 @@ import "../pageLayout.css";
 import { SidebarMenu } from "~/components/ui/sidebar";
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { readCachedSidebarTool, sidebarCacheKey } from "../sidebarCache";
 import { authClient } from "~/auth/planaAuthClient";
 import { planaCatalog } from "../projectSidebarState";
@@ -10,7 +14,7 @@ import { OPEN_PROJECTS } from "../projectChat";
 import { decodeProperties, decodeProjectCases } from "../projectSidebar.logic";
 import { DocumentLibraryButton } from "./LocalDocumentsButton";
 import { ShareRevision } from "./ShareRevision";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -44,6 +48,11 @@ function download(part: Part) {
 }
 const errorText = (e: unknown) =>
   e instanceof Error ? e.message : m(msg("Something went wrong."));
+const libraryIndex = Atom.family((scope: string) =>
+  Atom.make(Effect.promise(() => documents(scope).library())).pipe(
+    Atom.withLabel(`plana:local-library:${scope}`),
+  ),
+);
 type Choice = { id: string; title: string; folder?: string };
 function Links({
   choices,
@@ -91,12 +100,11 @@ export function LocalLibrary({
     | undefined;
   close?: () => void;
 }) {
-  const [{ library, saveDocument, getDocument }] = useState(() => documents(scope));
+  const [{ saveDocument, getDocument }] = useState(() => documents(scope));
   const names = (ids: string[]) =>
     ids.map((id) => choices.find((c) => c.id === id)?.title ?? id).join(" · ");
   const gt = useGT();
   const [draft, setDraft] = useState<Draft | null>(example ?? null);
-  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof library>>>();
   const [archive, setArchive] = useState(false),
     [query, setQuery] = useState(""),
     [edit, setEdit] = useState(false),
@@ -108,21 +116,12 @@ export function LocalLibrary({
 
   const [epoch, setEpoch] = useState(0);
   const [showExample, setShowExample] = useState(!!example);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the browser document index when the library opens
-  useEffect(() => {
-    let active = true;
-    void library().then(
-      (v) => {
-        if (active) setCatalog(v);
-      },
-      (e) => {
-        if (active) setError(errorText(e));
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [library]);
+  const index = libraryIndex(scope);
+  const indexResult = useAtomValue(index);
+  const refreshIndex = useAtomRefresh(index);
+  const catalog = AsyncResult.getOrElse(indexResult, () => undefined);
+  const shownError =
+    error || (AsyncResult.isFailure(indexResult) ? errorText(Cause.squash(indexResult.cause)) : "");
   async function perform(task: () => Promise<void>) {
     if (busy) return;
     setError("");
@@ -149,7 +148,7 @@ export function LocalLibrary({
   const back = () => {
     if (busy || !leave()) return;
     show(null);
-    void perform(async () => setCatalog(await library()));
+    refreshIndex();
   };
   const open = (id: string, v: number, top?: number) => {
     if (leave()) void perform(async () => show(await getDocument(id, v), top));
@@ -280,9 +279,9 @@ export function LocalLibrary({
           <div
             className={`mx-auto space-y-(--section-gap) px-(--page-gutter) pt-(--page-top) pb-10 ${draft ? "max-w-3xl" : "max-w-(--page-width)"}`}
           >
-            {error && (
+            {shownError && (
               <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">
-                {error}
+                {shownError}
               </p>
             )}
             {!draft ? (

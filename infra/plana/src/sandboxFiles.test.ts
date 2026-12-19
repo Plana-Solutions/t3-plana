@@ -33,8 +33,10 @@ import {
   findGuardFuseMounts,
   findOrphanRclonePids,
   inspectWritableCacheDir,
+  inspectWritablePendingState,
   parseFuseMountedFromProcMounts,
   prepareWritableCacheDir,
+  reserveMountPath,
   runSandboxFiles,
   runWritableRecoveryWatcher,
   sandboxFilesExitCode,
@@ -82,6 +84,7 @@ const makeHarness = (
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>,
   options?: {
     readonly releaseStatus?: (label: string) => MountReleaseStatus;
+    readonly inspectPendingState?: () => Effect.Effect<MountReleaseStatus>;
     readonly onUnflushedExit?: (status: Exclude<MountReleaseStatus, "clean">) => void;
     readonly failHealth?: (label: string) => {
       readonly healthy: Ref.Ref<boolean>;
@@ -114,6 +117,9 @@ const makeHarness = (
         };
       }),
     fetchCredentials: () => Effect.suspend(() => fetchCredentials(fetches++)),
+    ...(options?.inspectPendingState
+      ? { inspectPendingState: () => options.inspectPendingState!() }
+      : {}),
     ...(options?.onUnflushedExit
       ? {
           onUnflushedExit: (_mount, status) => Effect.sync(() => options.onUnflushedExit?.(status)),
@@ -441,7 +447,9 @@ describe("superviseSandboxFilesMount", () => {
           expect(
             yield* fs.readFileString(`${orphanResult.recovery}/vfs/r2/bucket/outputs/orphan.bin`),
           ).toBe("bytes");
-          expect(yield* fs.exists(writableRecoveryMarkerFor(paths, corruptMount))).toBe(true);
+          expect(yield* fs.exists(writableRecoveryMarkerFor(paths, corruptMount, "cache"))).toBe(
+            true,
+          );
         }
         const blocked = yield* Effect.flip(
           prepareWritableCacheDir(orphanCache, corruptMount, root),
@@ -593,8 +601,53 @@ describe("superviseSandboxFilesMount", () => {
         expect(yield* fs.readFileString(paths.join(result.recovery, "stray.csv"))).toBe(
           "a,b\n1,2\n",
         );
-        expect(yield* fs.exists(writableRecoveryMarkerFor(paths, mountPath))).toBe(true);
+        expect(yield* fs.exists(writableRecoveryMarkerFor(paths, mountPath, "guard"))).toBe(true);
       }
+
+      // Corrupt cache quarantine followed by guard cleanup must keep separate recovery markers so
+      // reconciling only the guard files never unblocks mounting while the cache is unreconciled.
+      const bothMount = paths.join(root, "case-both");
+      const bothCache = writableCacheDirFor(paths, bothMount);
+      yield* fs.makeDirectory(`${bothCache}/vfs/r2/bucket/outputs`, { recursive: true });
+      yield* fs.writeFileString(`${bothCache}/vfs/r2/bucket/outputs/orphan.bin`, "cache-bytes");
+      const bothGuardDir = yield* fs.makeTempDirectory({
+        directory: root,
+        prefix: writableGuardPrefixFor(paths, bothMount),
+      });
+      const bothGuardMount = paths.join(bothGuardDir, "mount");
+      yield* fs.makeDirectory(bothGuardMount);
+      yield* fs.writeFileString(paths.join(bothGuardMount, "stray.txt"), "guard-bytes");
+
+      const cacheFinalized = yield* finalizeWritableCacheDir(bothCache, bothMount, root);
+      expect(cacheFinalized.status).toBe("corrupt");
+      const guardFinalized = yield* cleanupGuardTarget(
+        bothGuardDir,
+        bothGuardMount,
+        bothMount,
+        root,
+      );
+      expect(guardFinalized.preserved).toBe(true);
+      const cacheMarker = writableRecoveryMarkerFor(paths, bothMount, "cache", root);
+      const guardMarker = writableRecoveryMarkerFor(paths, bothMount, "guard", root);
+      expect(yield* fs.exists(cacheMarker)).toBe(true);
+      expect(yield* fs.exists(guardMarker)).toBe(true);
+
+      // Removing only the guard marker still leaves the cache marker blocking remounting.
+      yield* fs.remove(guardMarker);
+      expect(yield* inspectWritablePendingState(bothCache, bothMount, root)).toBe("corrupt");
+      expect(yield* Effect.flip(prepareWritableCacheDir(bothCache, bothMount, root))).toMatchObject(
+        {
+          _tag: "SandboxFilesRecoveryError",
+          fatal: true,
+        },
+      );
+
+      // Only after both markers are reconciled and removed does preparation succeed.
+      yield* fs.remove(cacheMarker);
+      expect(yield* inspectWritablePendingState(bothCache, bothMount, root)).toBe("clean");
+      expect(yield* prepareWritableCacheDir(bothCache, bothMount, root)).toEqual({
+        hadPendingDirty: false,
+      });
 
       // If marker creation fails (e.g. ENOSPC / unwritable parent), residual files in the guard
       // directory still block subsequent prepareWritableCacheDir on restart.
@@ -628,23 +681,165 @@ describe("superviseSandboxFilesMount", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect(
+    "reports unflushed exit on interrupt when a pre-existing dirty cache fails initial credentials",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const paths = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const mountPath = paths.join(root, "case-1");
+        const cacheDir = writableCacheDirFor(paths, mountPath);
+        yield* fs.makeDirectory(`${cacheDir}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${cacheDir}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(`${cacheDir}/vfs/r2/bucket/outputs/pending.txt`, "unsaved");
+        yield* fs.writeFileString(
+          `${cacheDir}/vfsMeta/r2/bucket/outputs/pending.txt`,
+          rcloneVfsMeta(true, 7),
+        );
+
+        const unflushed: Array<string> = [];
+        const harness = makeHarness(
+          () => Effect.fail(new SandboxFilesCredentialsError({ detail: "HTTP 403", denied: true })),
+          {
+            inspectPendingState: () =>
+              inspectWritablePendingState(cacheDir, mountPath, root).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+                Effect.provideService(Path.Path, paths),
+              ),
+            onUnflushedExit: (status) => unflushed.push(status),
+          },
+        );
+        const fiber = yield* supervise(harness, { ...outputsMount, path: mountPath });
+        yield* Fiber.interrupt(fiber);
+        expect(unflushed).toEqual(["dirty"]);
+
+        // Clean (empty) cache with initial 403 still exits cleanly on interrupt.
+        const cleanMountPath = paths.join(root, "case-clean");
+        const cleanCacheDir = writableCacheDirFor(paths, cleanMountPath);
+        const cleanUnflushed: Array<string> = [];
+        const cleanHarness = makeHarness(
+          () => Effect.fail(new SandboxFilesCredentialsError({ detail: "HTTP 403", denied: true })),
+          {
+            inspectPendingState: () =>
+              inspectWritablePendingState(cleanCacheDir, cleanMountPath, root).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+                Effect.provideService(Path.Path, paths),
+              ),
+            onUnflushedExit: (status) => cleanUnflushed.push(status),
+          },
+        );
+        const cleanFiber = yield* supervise(cleanHarness, {
+          ...outputsMount,
+          path: cleanMountPath,
+        });
+        yield* Fiber.interrupt(cleanFiber);
+        expect(cleanUnflushed).toEqual([]);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "reserves read-only mount paths including stale symlinks so outages reject local writes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const paths = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const filesPath = paths.join(root, "files");
+        const staleTarget = yield* fs.makeTempDirectoryScoped({
+          directory: root,
+          prefix: ".guard-files.",
+        });
+        const staleMount = paths.join(staleTarget, "mount");
+        yield* fs.makeDirectory(staleMount);
+        // Simulate a stale symlink left behind after SIGKILL pointing to an old guard target.
+        yield* fs.symlink(staleMount, filesPath);
+
+        yield* reserveMountPath(filesPath);
+        expect(yield* Effect.isFailure(fs.writeFileString(`${filesPath}/stray.txt`, "x"))).toBe(
+          true,
+        );
+        expect(
+          yield* Effect.isFailure(fs.makeDirectory(`${filesPath}/sub`, { recursive: true })),
+        ).toBe(true);
+
+        // Publish a guarded mount target and verify closing it withdraws back to unavailable.
+        const activeTarget = yield* fs.makeTempDirectoryScoped({
+          directory: root,
+          prefix: ".guard-files.",
+        });
+        const activeMount = paths.join(activeTarget, "mount");
+        yield* fs.makeDirectory(activeMount);
+        yield* fs.writeFileString(`${activeMount}/doc.txt`, "company-doc");
+        const scope = yield* Scope.make();
+        yield* publishOutputs(filesPath, activeMount).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
+        expect(yield* fs.readFileString(`${filesPath}/doc.txt`)).toBe("company-doc");
+        yield* Scope.close(scope, Exit.void);
+        expect(yield* Effect.isFailure(fs.writeFileString(`${filesPath}/stray.txt`, "x"))).toBe(
+          true,
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it("matches only orphaned rclone processes and guard FUSE mounts for the target mount", () => {
-    const cacheDir = "/mnt/plana/project-outputs/.cache-case-1";
+    const directory = "/mnt/plana/project-outputs";
+    const guardPrefix = ".guard-case-1.";
+    const cacheDir = `${directory}/.cache-case-1`;
+    const guardTarget = `${directory}/.guard-case-1.abcDEF/mount`;
     expect(
       findOrphanRclonePids(
         [
-          { pid: 10, cmdline: "/usr/bin/rclone\0mount\0r2:b\0/m\0--cache-dir\0" + cacheDir },
-          { pid: 11, cmdline: "rclone\0mount\0r2:b\0/m\0--cache-dir=" + cacheDir },
+          {
+            pid: 10,
+            cmdline: `/usr/bin/rclone\0mount\0r2:b\0${guardTarget}\0--cache-dir\0${cacheDir}`,
+          },
+          {
+            pid: 11,
+            cmdline: `rclone\0mount\0r2:b\0${guardTarget}\0--cache-dir=${cacheDir}`,
+          },
           {
             pid: 12,
-            cmdline:
-              "rclone\0mount\0r2:b\0/m\0--cache-dir\0/mnt/plana/project-outputs/.cache-case-2",
+            cmdline: `rclone\0mount\0r2:b\0${directory}/.guard-case-2.xyz123/mount\0--cache-dir\0${directory}/.cache-case-2`,
           },
-          { pid: 13, cmdline: "node\0helper.mjs\0" + cacheDir },
+          { pid: 13, cmdline: `node\0helper.mjs\0${cacheDir}` },
+          { pid: 14, cmdline: `rclone\0copy\0${cacheDir}\0/recovery` },
+          { pid: 15, cmdline: `rclone\0check\0backup:cache\0${cacheDir}` },
+          {
+            pid: 16,
+            cmdline: `rclone\0mount\0r2:b\0/tmp/other\0--cache-dir\0${cacheDir}`,
+          },
+          {
+            pid: 17,
+            cmdline: `rclone\0mount\0r2:b\0${guardTarget}\0--cache-dir\0${directory}/.cache-case-2`,
+          },
         ],
-        cacheDir,
+        { directory, guardPrefix, cacheDir },
       ),
     ).toEqual([10, 11]);
+
+    // Read-only mount orphan matching (without cacheDir) still requires `mount` + exact guard target.
+    expect(
+      findOrphanRclonePids(
+        [
+          {
+            pid: 20,
+            cmdline:
+              "/usr/bin/rclone\0mount\0r2:b/files\0/mnt/plana/.guard-files.abc123/mount\0--read-only",
+          },
+          {
+            pid: 21,
+            cmdline: "rclone\0mount\0r2:b/files\0/mnt/plana/.guard-files-extra.abc123/mount",
+          },
+          {
+            pid: 22,
+            cmdline: "rclone\0copy\0/mnt/plana/.guard-files.abc123/mount\0/tmp/backup",
+          },
+        ],
+        { directory: "/mnt/plana", guardPrefix: ".guard-files." },
+      ),
+    ).toEqual([20]);
 
     const procMounts = [
       "overlay /mnt/plana/project-outputs/.guard-case-1.abcDEF overlay ro 0 0",

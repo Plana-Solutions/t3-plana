@@ -3,11 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectSlug } from "@t3tools/contracts/sandbox";
-import {
-  SANDBOX_OUTPUTS_PATH,
-  publishOutputs,
-  reserveOutputs,
-} from "@t3tools/shared/sandboxOutputs";
+import { publishOutputs } from "@t3tools/shared/sandboxOutputs";
 import * as Alchemy from "alchemy";
 import { Self } from "alchemy/Self";
 import * as Deferred from "effect/Deferred";
@@ -28,6 +24,7 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import {
   type MountReleaseStatus,
   RCLONE_PDEATHSIG_PYTHON,
+  SANDBOX_FILES_MOUNTS,
   SandboxFilesMountLockError,
   SandboxFilesRecoveryError,
   acquireWritableMountLock,
@@ -36,9 +33,11 @@ import {
   finalizeWritableCacheDir,
   findGuardFuseMounts,
   findOrphanRclonePids,
+  inspectWritablePendingState,
   parseFuseMountedFromProcMounts,
   prepareWritableCacheDir,
   projectOutputsMount,
+  reserveMountPath,
   runSandboxFiles,
   runWritableRecoveryWatcher,
   sandboxFilesConfigFromEnv,
@@ -158,10 +157,10 @@ const readProcRcloneEntries = Effect.fn("SandboxFiles.readProcRcloneEntries")(fu
 const ensureNoOrphanRclone = Effect.fn("SandboxFiles.ensureNoOrphanRclone")(function* (
   fs: FileSystem.FileSystem,
   spawner: ChildProcessSpawner["Service"],
-  cacheDir: string,
   directory: string,
   guardPrefix: string,
   mountPath: string,
+  cacheDir?: string,
 ) {
   const hasProc = yield* fs.exists("/proc/mounts").pipe(Effect.orElseSucceed(() => false));
   if (!hasProc) return;
@@ -172,7 +171,11 @@ const ensureNoOrphanRclone = Effect.fn("SandboxFiles.ensureNoOrphanRclone")(func
       fs.readFileString("/proc/mounts").pipe(Effect.orElseSucceed(() => "")),
     ]);
     return {
-      pids: findOrphanRclonePids(entries, cacheDir),
+      pids: findOrphanRclonePids(entries, {
+        directory,
+        guardPrefix,
+        ...(cacheDir !== undefined ? { cacheDir } : {}),
+      }),
       mounts: findGuardFuseMounts(procMounts, directory, guardPrefix),
     };
   });
@@ -181,7 +184,7 @@ const ensureNoOrphanRclone = Effect.fn("SandboxFiles.ensureNoOrphanRclone")(func
   if (current.pids.length === 0 && current.mounts.length === 0) return;
 
   yield* Effect.logWarning(
-    "Found orphaned rclone process or FUSE mount for writable cache; terminating before reuse",
+    "Found orphaned rclone process or FUSE mount for sandbox guard; terminating before reuse",
     { mount: mountPath, cacheDir, pids: current.pids, mounts: current.mounts },
   );
   for (const pid of current.pids) {
@@ -206,7 +209,7 @@ const ensureNoOrphanRclone = Effect.fn("SandboxFiles.ensureNoOrphanRclone")(func
   }
   return yield* new SandboxFilesMountLockError({
     path: mountPath,
-    detail: `Orphaned rclone process (${current.pids.join(",") || "none"}) or mount (${current.mounts.join(",") || "none"}) still holds ${cacheDir}`,
+    detail: `Orphaned rclone process (${current.pids.join(",") || "none"}) or mount (${current.mounts.join(",") || "none"}) still holds ${cacheDir ?? mountPath}`,
   });
 });
 
@@ -219,12 +222,14 @@ const program = Effect.gen(function* () {
     return yield* Effect.die("Usage: plana-sandbox-files [--project <slug>]");
   }
   const project = slug === undefined ? undefined : yield* decodeProjectSlug(slug);
-  const writablePath =
-    project === undefined ? SANDBOX_OUTPUTS_PATH : projectOutputsMount(project).path;
-  // Hold an exclusive OS-backed lock on the writable output path before reservation and through
-  // finalization so concurrent helper invocations can never race on publication or VFS caches.
-  yield* acquireWritableMountLock(writablePath);
-  if (project !== undefined) yield* reserveOutputs(writablePath);
+  const mounts = project === undefined ? SANDBOX_FILES_MOUNTS : [projectOutputsMount(project)];
+  // Hold exclusive OS-backed locks on every managed mount path before reservation and through
+  // finalization so concurrent helpers never race on publication, guard dirs, or VFS caches,
+  // and reserve both read-only and read-write paths so outages never expose writable local dirs.
+  for (const item of mounts) {
+    yield* acquireWritableMountLock(item.path);
+    yield* reserveMountPath(item.path);
+  }
 
   const mountClient = yield* Cloudflare.R2.MountBucket();
   const httpClient = yield* HttpClient.HttpClient;
@@ -241,17 +246,19 @@ const program = Effect.gen(function* () {
     return parseFuseMountedFromProcMounts(contents, target);
   });
 
-  // Atomically swap a symlink for read-write mounts so renewal never exposes a local directory.
+  // Atomically swap a symlink over a root-resistant temporary guard target for both read-only and
+  // read-write mounts so outages, credential revocations, and renewals never expose local dirs.
   const mountFiles = Effect.fn("SandboxFiles.mount")(function* (
     options: Cloudflare.R2.MountAnyBucketOptions,
   ) {
     const path = options.path;
-    if (!path || options.mode !== "read-write") return yield* mount(options);
+    if (!path) return yield* mount(options);
+    const isWritable = options.mode === "read-write";
     const directory = paths.dirname(path);
     yield* fs.makeDirectory(directory, { recursive: true });
-    const cacheDir = writableCacheDirFor(paths, path);
     const guardPrefix = writableGuardPrefixFor(paths, path);
-    yield* ensureNoOrphanRclone(fs, spawner, cacheDir, directory, guardPrefix, path).pipe(
+    const cacheDir = isWritable ? writableCacheDirFor(paths, path) : undefined;
+    yield* ensureNoOrphanRclone(fs, spawner, directory, guardPrefix, path, cacheDir).pipe(
       Effect.mapError(
         (error) =>
           new SandboxFilesRecoveryError({
@@ -261,11 +268,13 @@ const program = Effect.gen(function* () {
           }),
       ),
     );
-    const { hadPendingDirty } = yield* prepareWritableCacheDir(cacheDir, path, directory).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, paths),
-    );
-    const releaseStatus = yield* Ref.make<MountReleaseStatus>("dirty");
+    const hadPendingDirty = isWritable
+      ? (yield* prepareWritableCacheDir(cacheDir!, path, directory).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, paths),
+        )).hadPendingDirty
+      : false;
+    const releaseStatus = yield* Ref.make<MountReleaseStatus>(isWritable ? "dirty" : "clean");
 
     // Protect the underlying mountpoint so even sandbox root gets EROFS/EPERM if FUSE unmounts
     // unexpectedly. Bind-mounting the parent guard dir (not `target` itself) keeps Alchemy's
@@ -300,7 +309,7 @@ const program = Effect.gen(function* () {
           return yield* new SandboxFilesRecoveryError({
             path,
             detail:
-              "Refusing writable mount: could not establish root-resistant read-only guard on mount target",
+              "Refusing mount: could not establish root-resistant read-only guard on mount target",
             fatal: true,
           });
         }
@@ -315,39 +324,44 @@ const program = Effect.gen(function* () {
           } else {
             yield* fs.chmod(mountTarget, 0o700).pipe(Effect.ignore);
           }
-          const guardCleanup = yield* cleanupGuardTarget(
-            guardDir,
-            mountTarget,
-            path,
-            directory,
-          ).pipe(
+          const guardCleanup = yield* cleanupGuardTarget(guardDir, mountTarget, path, directory, {
+            writeRecoveryMarker: isWritable,
+          }).pipe(
             Effect.provideService(FileSystem.FileSystem, fs),
             Effect.provideService(Path.Path, paths),
           );
-          if (guardCleanup.preserved) {
+          if (isWritable && guardCleanup.preserved) {
             yield* Ref.set(releaseStatus, "corrupt");
           }
         }),
     );
 
-    yield* Effect.addFinalizer(() =>
-      finalizeWritableCacheDir(cacheDir, path, directory).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, paths),
-        Effect.tap((result) => Ref.set(releaseStatus, result.status)),
-        Effect.asVoid,
-      ),
+    if (isWritable) {
+      yield* Effect.addFinalizer(() =>
+        finalizeWritableCacheDir(cacheDir!, path, directory).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, paths),
+          Effect.tap((result) => Ref.set(releaseStatus, result.status)),
+          Effect.asVoid,
+        ),
+      );
+    }
+    yield* mount(
+      cacheDir !== undefined
+        ? { ...options, path: target, cacheDir }
+        : { ...options, path: target },
     );
-    yield* mount({ ...options, path: target, cacheDir });
-    // Wait for rclone's VFS writeback to finish while the mount is still alive; any still-dirty
-    // cache after unmount stays in place for resumption (or is quarantined if corrupt).
-    yield* Effect.addFinalizer(() =>
-      waitForWritableCacheClean(cacheDir, path).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, paths),
-        Effect.asVoid,
-      ),
-    );
+    if (isWritable) {
+      // Wait for rclone's VFS writeback to finish while the mount is still alive; any still-dirty
+      // cache after unmount stays in place for resumption (or is quarantined if corrupt).
+      yield* Effect.addFinalizer(() =>
+        waitForWritableCacheClean(cacheDir!, path).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, paths),
+          Effect.asVoid,
+        ),
+      );
+    }
 
     const publishScope = yield* Scope.make();
     yield* Effect.addFinalizer(() => Scope.close(publishScope, Exit.void));
@@ -382,7 +396,7 @@ const program = Effect.gen(function* () {
     // cycle), publishing only once writeback is confirmed clean.
     if (hadPendingDirty) {
       yield* runWritableRecoveryWatcher({
-        cacheDir,
+        cacheDir: cacheDir!,
         mountPath: path,
         isHealthy: () => Ref.get(healthy),
         onClean: () =>
@@ -418,6 +432,17 @@ const program = Effect.gen(function* () {
         fetchSandboxFilesCredentials(config, m).pipe(
           Effect.provideService(HttpClient.HttpClient, httpClient),
         ),
+      inspectPendingState: (m) =>
+        m.mode === "read-write"
+          ? inspectWritablePendingState(
+              writableCacheDirFor(paths, m.path),
+              m.path,
+              paths.dirname(m.path),
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.provideService(Path.Path, paths),
+            )
+          : Effect.succeed<MountReleaseStatus>("clean"),
       onUnflushedExit: () => Effect.sync(markUnflushedShutdown),
     },
     project,

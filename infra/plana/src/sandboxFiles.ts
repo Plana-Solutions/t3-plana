@@ -2,7 +2,11 @@
 import * as NodeSqlite from "node:sqlite";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { type ProjectSlug, SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
-import { SANDBOX_FILES_ROOT, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
+import {
+  SANDBOX_FILES_ROOT,
+  SANDBOX_OUTPUTS_PATH,
+  reserveOutputs,
+} from "@t3tools/shared/sandboxOutputs";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -82,17 +86,70 @@ export type WritableCacheState =
       readonly dirtyFiles: ReadonlyArray<string>;
     };
 
+export type WritableRecoveryKind = "cache" | "guard";
+
+const SANDBOX_MOUNT_UNAVAILABLE = "/dev/null/plana-outputs-unavailable";
+
 export const writableMountLockPath = (paths: Path.Path, mountPath: string): string =>
   paths.join(paths.dirname(mountPath), `.lock-${paths.basename(mountPath)}.sqlite`);
 
 export const writableCacheDirFor = (paths: Path.Path, mountPath: string): string =>
   paths.join(paths.dirname(mountPath), `.cache-${paths.basename(mountPath)}`);
 
-export const writableRecoveryMarkerFor = (paths: Path.Path, mountPath: string): string =>
-  paths.join(paths.dirname(mountPath), `.recovery-required-${paths.basename(mountPath)}.json`);
+export const writableRecoveryMarkerFor = (
+  paths: Path.Path,
+  mountPath: string,
+  kind: WritableRecoveryKind = "cache",
+  directory: string = paths.dirname(mountPath),
+): string => paths.join(directory, `.recovery-required-${kind}-${paths.basename(mountPath)}.json`);
+
+const legacyRecoveryMarkerFor = (
+  paths: Path.Path,
+  mountPath: string,
+  directory: string = paths.dirname(mountPath),
+): string => paths.join(directory, `.recovery-required-${paths.basename(mountPath)}.json`);
+
+export const writableRecoveryMarkersFor = (
+  paths: Path.Path,
+  mountPath: string,
+  directory: string = paths.dirname(mountPath),
+): ReadonlyArray<string> => [
+  writableRecoveryMarkerFor(paths, mountPath, "cache", directory),
+  writableRecoveryMarkerFor(paths, mountPath, "guard", directory),
+  legacyRecoveryMarkerFor(paths, mountPath, directory),
+];
 
 export const writableGuardPrefixFor = (paths: Path.Path, mountPath: string): string =>
   `.guard-${paths.basename(mountPath)}.`;
+
+const replaceMountLink = Effect.fn("SandboxFiles.replaceMountLink")(function* (
+  path: string,
+  target: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const dir = yield* fs.makeTempDirectoryScoped({
+    directory: paths.dirname(path),
+    prefix: ".publish-",
+  });
+  const link = paths.join(dir, "link");
+  yield* fs.symlink(target, link);
+  yield* fs.rename(link, path);
+}, Effect.scoped);
+
+export const reserveMountPath = Effect.fn("SandboxFiles.reserveMountPath")(function* (
+  path: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* reserveOutputs(path);
+  // `reserveOutputs` returns early on existing symlinks for paths other than `/mnt/plana/outputs`.
+  // Once the exclusive mount lock is held, reset any stale symlink left by a crashed helper back
+  // to the non-directory sentinel so local writes fail until a fresh FUSE mount is published.
+  const current = yield* fs.readLink(path).pipe(Effect.orElseSucceed(() => undefined));
+  if (current !== SANDBOX_MOUNT_UNAVAILABLE) {
+    yield* replaceMountLink(path, SANDBOX_MOUNT_UNAVAILABLE);
+  }
+});
 
 // On Linux, bind every rclone child's lifetime to the helper via PR_SET_PDEATHSIG before
 // exec'ing rclone in-place so an abrupt SIGKILL cannot leave an orphaned rclone writing to
@@ -116,20 +173,47 @@ export const sandboxFilesExitCode = (
   return 1;
 };
 
+const isGuardMountTarget = (candidate: string, directory: string, guardPrefix: string): boolean => {
+  const normalizedDir = directory.length > 1 ? directory.replace(/\/+$/, "") : directory;
+  const targetPrefix = `${normalizedDir}/${guardPrefix}`;
+  if (!candidate.startsWith(targetPrefix)) return false;
+  const rest = candidate.slice(targetPrefix.length);
+  if (!rest.endsWith("/mount")) return false;
+  const suffix = rest.slice(0, -"/mount".length);
+  return suffix.length > 0 && !suffix.includes("/");
+};
+
 export const findOrphanRclonePids = (
   entries: ReadonlyArray<{ readonly pid: number; readonly cmdline: string }>,
-  cacheDir: string,
+  options: {
+    readonly directory: string;
+    readonly guardPrefix: string;
+    readonly cacheDir?: string;
+  },
 ): ReadonlyArray<number> => {
   const pids: Array<number> = [];
   for (const entry of entries) {
     const argv = entry.cmdline.split("\0").filter((arg) => arg.length > 0);
-    if (argv.length === 0) continue;
+    if (argv.length < 4) continue;
     const bin = argv[0]!;
     const isRclone = bin === "rclone" || bin.endsWith("/rclone");
-    if (!isRclone) continue;
-    if (argv.includes(cacheDir) || argv.some((arg) => arg === `--cache-dir=${cacheDir}`)) {
-      pids.push(entry.pid);
+    if (!isRclone || argv[1] !== "mount") continue;
+    if (!isGuardMountTarget(argv[3]!, options.directory, options.guardPrefix)) continue;
+    if (options.cacheDir !== undefined) {
+      let hasCacheDir = false;
+      for (let i = 4; i < argv.length; i += 1) {
+        if (argv[i] === `--cache-dir=${options.cacheDir}`) {
+          hasCacheDir = true;
+          break;
+        }
+        if (argv[i] === "--cache-dir" && argv[i + 1] === options.cacheDir) {
+          hasCacheDir = true;
+          break;
+        }
+      }
+      if (!hasCacheDir) continue;
     }
+    pids.push(entry.pid);
   }
   return pids;
 };
@@ -139,8 +223,6 @@ export const findGuardFuseMounts = (
   directory: string,
   guardPrefix: string,
 ): ReadonlyArray<string> => {
-  const normalizedDir = directory.length > 1 ? directory.replace(/\/+$/, "") : directory;
-  const targetPrefix = `${normalizedDir}/${guardPrefix}`;
   const mounts: Array<string> = [];
   for (const line of procMounts.split("\n")) {
     if (line.length === 0) continue;
@@ -151,13 +233,8 @@ export const findGuardFuseMounts = (
       .replaceAll("\\011", "\t")
       .replaceAll("\\012", "\n")
       .replaceAll("\\134", "\\");
-    if (!candidate.startsWith(targetPrefix)) continue;
-    const rest = candidate.slice(targetPrefix.length);
-    if (rest.endsWith("/mount")) {
-      const suffix = rest.slice(0, -"/mount".length);
-      if (suffix.length > 0 && !suffix.includes("/")) {
-        mounts.push(candidate);
-      }
+    if (isGuardMountTarget(candidate, directory, guardPrefix)) {
+      mounts.push(candidate);
     }
   }
   return mounts;
@@ -374,13 +451,14 @@ export const waitForWritableCacheClean = Effect.fn("SandboxFiles.waitForWritable
 const writeRecoveryMarkerAtomically = Effect.fn("SandboxFiles.writeRecoveryMarker")(function* (
   mountPath: string,
   recoveryParentDir: string,
+  kind: WritableRecoveryKind,
   recovery: string,
   dirtyFiles: ReadonlyArray<string>,
   now: number,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
-  const marker = writableRecoveryMarkerFor(paths, mountPath);
+  const marker = writableRecoveryMarkerFor(paths, mountPath, kind, recoveryParentDir);
   const payload = yield* encodeRecoveryMarker({
     mount: mountPath,
     recovery,
@@ -414,6 +492,7 @@ const quarantineCorruptCacheDir = Effect.fn("SandboxFiles.quarantineCorruptCache
   const markerResult = yield* writeRecoveryMarkerAtomically(
     mountPath,
     recoveryParentDir,
+    "cache",
     recovery,
     dirtyFiles,
     now,
@@ -429,7 +508,7 @@ const quarantineCorruptCacheDir = Effect.fn("SandboxFiles.quarantineCorruptCache
     );
     return {
       preservedPath: cacheDir,
-      marker: writableRecoveryMarkerFor(paths, mountPath),
+      marker: writableRecoveryMarkerFor(paths, mountPath, "cache", recoveryParentDir),
       markerWritten: false as const,
     };
   }
@@ -442,6 +521,7 @@ const quarantineCorruptCacheDir = Effect.fn("SandboxFiles.quarantineCorruptCache
     yield* writeRecoveryMarkerAtomically(
       mountPath,
       recoveryParentDir,
+      "cache",
       preservedPath,
       dirtyFiles,
       now,
@@ -461,6 +541,7 @@ export const cleanupGuardTarget = Effect.fn("SandboxFiles.cleanupGuardTarget")(f
   mountTarget: string,
   mountPath: string,
   recoveryParentDir: string,
+  options?: { readonly writeRecoveryMarker?: boolean },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
@@ -481,24 +562,28 @@ export const cleanupGuardTarget = Effect.fn("SandboxFiles.cleanupGuardTarget")(f
     recoveryParentDir,
     `.local-recovery-${now}-${paths.basename(mountPath)}`,
   );
-  const markerResult = yield* writeRecoveryMarkerAtomically(
-    mountPath,
-    recoveryParentDir,
-    recovery,
-    entries,
-    now,
-  ).pipe(Effect.result);
-  const preservedPath =
-    markerResult._tag === "Success"
-      ? yield* fs.rename(mountTarget, recovery).pipe(
-          Effect.as(recovery),
-          Effect.orElseSucceed(() => mountTarget),
-        )
-      : mountTarget;
-  if (markerResult._tag === "Success" && preservedPath !== recovery) {
+  const writeMarker = options?.writeRecoveryMarker ?? true;
+  const canRename = writeMarker
+    ? (yield* writeRecoveryMarkerAtomically(
+        mountPath,
+        recoveryParentDir,
+        "guard",
+        recovery,
+        entries,
+        now,
+      ).pipe(Effect.result))._tag === "Success"
+    : true;
+  const preservedPath = canRename
+    ? yield* fs.rename(mountTarget, recovery).pipe(
+        Effect.as(recovery),
+        Effect.orElseSucceed(() => mountTarget),
+      )
+    : mountTarget;
+  if (writeMarker && canRename && preservedPath !== recovery) {
     yield* writeRecoveryMarkerAtomically(
       mountPath,
       recoveryParentDir,
+      "guard",
       preservedPath,
       entries,
       now,
@@ -564,23 +649,12 @@ export const runWritableRecoveryWatcher = Effect.fn("SandboxFiles.runWritableRec
   },
 );
 
-export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCacheDir")(function* (
-  cacheDir: string,
+const findResidualGuardFiles = Effect.fn("SandboxFiles.findResidualGuardFiles")(function* (
   mountPath: string,
   recoveryParentDir: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
-  const marker = writableRecoveryMarkerFor(paths, mountPath);
-  if (yield* fs.exists(marker)) {
-    return yield* new SandboxFilesRecoveryError({
-      path: mountPath,
-      detail: `Unreconciled recovery marker exists at ${marker}; reconcile preserved files before remounting`,
-      fatal: true,
-    });
-  }
-  // Check for residual mount-specific guard directories left behind if a prior cleanup could
-  // not write a recovery marker (e.g. ENOSPC) or crashed with unexpected local files inside.
   const guardPrefix = writableGuardPrefixFor(paths, mountPath);
   const parentEntries = yield* fs.readDirectory(recoveryParentDir).pipe(
     Effect.catchIf(
@@ -600,12 +674,60 @@ export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCa
       Effect.orElseSucceed(() => ["<unreadable-guard-target>"] as Array<string>),
     );
     if (residual.length > 0) {
+      return { guardMount, residual } as const;
+    }
+  }
+  return undefined;
+});
+
+export const inspectWritablePendingState = Effect.fn("SandboxFiles.inspectWritablePendingState")(
+  function* (
+    cacheDir: string,
+    mountPath: string,
+    recoveryParentDir: string,
+  ): Effect.fn.Return<MountReleaseStatus, never, FileSystem.FileSystem | Path.Path> {
+    const fs = yield* FileSystem.FileSystem;
+    const paths = yield* Path.Path;
+    return yield* Effect.gen(function* () {
+      for (const marker of writableRecoveryMarkersFor(paths, mountPath, recoveryParentDir)) {
+        if (yield* fs.exists(marker)) {
+          return "corrupt" as const;
+        }
+      }
+      if ((yield* findResidualGuardFiles(mountPath, recoveryParentDir)) !== undefined) {
+        return "corrupt" as const;
+      }
+      const state = yield* inspectWritableCacheDir(cacheDir);
+      return state.status;
+    }).pipe(Effect.catchCause(() => Effect.succeed<MountReleaseStatus>("corrupt")));
+  },
+);
+
+export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCacheDir")(function* (
+  cacheDir: string,
+  mountPath: string,
+  recoveryParentDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  for (const marker of writableRecoveryMarkersFor(paths, mountPath, recoveryParentDir)) {
+    if (yield* fs.exists(marker)) {
       return yield* new SandboxFilesRecoveryError({
         path: mountPath,
-        detail: `Unreconciled local files remain in residual guard target ${guardMount} (${residual.join(", ")})`,
+        detail: `Unreconciled recovery marker exists at ${marker}; reconcile preserved files before remounting`,
         fatal: true,
       });
     }
+  }
+  // Check for residual mount-specific guard directories left behind if a prior cleanup could
+  // not write a recovery marker (e.g. ENOSPC) or crashed with unexpected local files inside.
+  const residualGuard = yield* findResidualGuardFiles(mountPath, recoveryParentDir);
+  if (residualGuard !== undefined) {
+    return yield* new SandboxFilesRecoveryError({
+      path: mountPath,
+      detail: `Unreconciled local files remain in residual guard target ${residualGuard.guardMount} (${residualGuard.residual.join(", ")})`,
+      fatal: true,
+    });
   }
   const state = yield* inspectWritableCacheDir(cacheDir);
   if (state.status === "corrupt") {
@@ -801,6 +923,7 @@ export interface SandboxFilesDeps {
   readonly fetchCredentials: (
     mount: SandboxFilesMount,
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>;
+  readonly inspectPendingState?: (mount: SandboxFilesMount) => Effect.Effect<MountReleaseStatus>;
   readonly onUnflushedExit?: (
     mount: SandboxFilesMount,
     status: Exclude<MountReleaseStatus, "clean">,
@@ -840,13 +963,16 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
     );
   }).pipe(Effect.uninterruptible);
   yield* Effect.addFinalizer(() =>
-    release.pipe(
-      Effect.flatMap((status) =>
-        status !== "clean" && deps.onUnflushedExit
-          ? deps.onUnflushedExit(mount, status)
-          : Effect.void,
-      ),
-    ),
+    Effect.gen(function* () {
+      const released = yield* release;
+      const status =
+        released === "clean" && deps.inspectPendingState
+          ? yield* deps.inspectPendingState(mount)
+          : released;
+      if (status !== "clean" && deps.onUnflushedExit) {
+        yield* deps.onUnflushedExit(mount, status);
+      }
+    }),
   );
 
   for (;;) {

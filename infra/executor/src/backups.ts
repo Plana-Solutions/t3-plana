@@ -4,6 +4,7 @@ import { protect } from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 
 const BACKUP_SECONDS = 30 * 86_400;
+const MULTIPART_ABORT_SECONDS = 7 * 86_400;
 
 export const executorName = (stage: string) => {
   if (stage === "prod") return "executor";
@@ -25,6 +26,12 @@ export const ExecutorBackups = Effect.gen(function* () {
       {
         id: "expire",
         deleteObjectsTransition: { condition: { type: "Age", maxAge: BACKUP_SECONDS } },
+      },
+      {
+        id: "abort-stale-uploads",
+        abortMultipartUploadsTransition: {
+          condition: { type: "Age", maxAge: MULTIPART_ABORT_SECONDS },
+        },
       },
     ],
     // Prevents a compromised upload token from deleting or overwriting recent backups.

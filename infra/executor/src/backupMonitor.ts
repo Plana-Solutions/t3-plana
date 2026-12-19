@@ -1,14 +1,20 @@
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 const ARCHIVE_PREFIX = "executor-";
 const ARCHIVE_SUFFIX = ".tar.zst.age";
 export const BACKUP_MAX_AGE_MS = 26 * 60 * 60 * 1000;
+export const MAX_CAPTURE_CLOCK_SKEW_MS = 5 * 60 * 1000;
+// A directory-only tar.zst.age archive is ~541 bytes; require at least 1 KiB so empty-volume
+// archives cannot suppress stale-backup alerts.
+export const BACKUP_MIN_ARCHIVE_BYTES = 1024;
 
 export const HttpsWebhookUrl = Schema.Trim.check(
   Schema.isNonEmpty(),
@@ -63,23 +69,56 @@ export type BackupCheck =
   | { readonly status: "missing" }
   | { readonly status: "error" };
 
+const ARCHIVE_KEY_PATTERN =
+  /^executor-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z\.tar\.zst\.age$/u;
+
+const parseArchiveCapturedAtMs = (key: string): number | undefined => {
+  const match = ARCHIVE_KEY_PATTERN.exec(key);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const ms = Date.UTC(year, month - 1, day, hour, minute, second);
+  const check = DateTime.toPartsUtc(DateTime.makeUnsafe(ms));
+  if (
+    check.year !== year ||
+    check.month !== month ||
+    check.day !== day ||
+    check.hour !== hour ||
+    check.minute !== minute ||
+    check.second !== second
+  ) {
+    return undefined;
+  }
+  return ms;
+};
+
 export const evaluateBackups = (
   objects: ReadonlyArray<BackupObject>,
   nowMs: number,
 ): BackupCheck => {
   let newest: BackupObject | undefined;
+  let newestCapturedMs = -Infinity;
   for (const obj of objects) {
-    if (
-      obj.key.startsWith(ARCHIVE_PREFIX) &&
-      obj.key.endsWith(ARCHIVE_SUFFIX) &&
-      obj.size > 0 &&
-      (!newest || obj.uploaded.getTime() > newest.uploaded.getTime())
-    ) {
+    if (obj.size < BACKUP_MIN_ARCHIVE_BYTES) continue;
+    const parsedMs = parseArchiveCapturedAtMs(obj.key);
+    if (parsedMs === undefined) continue;
+    const uploadedMs = obj.uploaded.getTime();
+    if (!Number.isFinite(uploadedMs)) continue;
+    // Reject archives whose capture timestamp is ahead of R2's upload timestamp beyond small
+    // clock skew so a forward-skewed host clock or future-dated key cannot mask a stale backup.
+    if (parsedMs > uploadedMs + MAX_CAPTURE_CLOCK_SKEW_MS) continue;
+    const effectiveMs = Math.min(parsedMs, uploadedMs);
+    if (effectiveMs > newestCapturedMs) {
       newest = obj;
+      newestCapturedMs = effectiveMs;
     }
   }
   if (!newest) return { status: "missing" };
-  const ageMs = Math.max(0, nowMs - newest.uploaded.getTime());
+  const ageMs = Math.max(0, nowMs - newestCapturedMs);
   return { status: ageMs > BACKUP_MAX_AGE_MS ? "stale" : "fresh", newest, ageMs };
 };
 
@@ -130,10 +169,12 @@ export const checkBackups = Effect.fn("ExecutorBackupMonitor.check")(function* <
     HttpClient.filterStatusOk,
     HttpClient.retryTransient({ schedule: Schedule.exponential("500 millis"), times: 2 }),
   );
-  yield* client.execute(
-    HttpClientRequest.post(Redacted.value(input.webhookUrl).trim()).pipe(
-      HttpClientRequest.bodyJsonUnsafe({ text: message, content: message }),
-    ),
-  );
+  yield* client
+    .execute(
+      HttpClientRequest.post(Redacted.value(input.webhookUrl).trim()).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ text: message, content: message }),
+      ),
+    )
+    .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
   return check;
 });

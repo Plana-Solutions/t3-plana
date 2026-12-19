@@ -1,35 +1,32 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   ProviderDriverKind,
-  TrimmedNonEmptyString,
   type ManagedPolicyDocument,
   type ManagedProviderInstance,
 } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic", "azure-openai"] as const;
+import { isDurableStage, isEphemeralPreviewStage } from "./stagePolicy.ts";
+
+const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic", "azure-openai"] as const;
 export type ManagedAiGatewayProvider = (typeof MANAGED_AI_GATEWAY_PROVIDERS)[number];
 
 const AI_GATEWAY_PROVIDER_ALIASES: Readonly<Record<string, ManagedAiGatewayProvider>> = {
   azure: "azure-openai",
 };
 
-export interface ResolveAiGatewayProvidersOptions {
-  readonly azureConfigured?: boolean;
-}
-
 export const resolveEnabledAiGatewayProviders = (
   raw: string | undefined,
-  options?: ResolveAiGatewayProvidersOptions,
 ): ReadonlyArray<ManagedAiGatewayProvider> => {
   if (!raw?.trim()) {
-    return options?.azureConfigured ? MANAGED_AI_GATEWAY_PROVIDERS : ["anthropic"];
+    return MANAGED_AI_GATEWAY_PROVIDERS;
   }
   const tokens = raw
     .split(",")
@@ -40,18 +37,21 @@ export const resolveEnabledAiGatewayProviders = (
   return MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => normalized.has(provider));
 };
 
-export const EnabledAiGatewayProviders = Config.all({
-  raw: Config.option(Config.String("PLANA_AI_GATEWAY_PROVIDERS")),
-  azureResourceName: Config.option(Config.String("AZURE_OPENAI_RESOURCE_NAME")),
-}).pipe(
-  Config.map(({ raw, azureResourceName }) =>
-    resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw), {
-      azureConfigured: Option.isSome(
-        Option.filter(azureResourceName, (value) => value.trim().length > 0),
-      ),
-    }),
-  ),
-);
+// Ephemeral preview stages disable managed AI Gateway by default because Cloudflare's
+// `AI Gateway Run` token is account-scoped and cannot be restricted to a single preview gateway.
+export const EnabledAiGatewayProviders = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
+  if (isEphemeralPreviewStage(stage)) {
+    const allowPreview = yield* Config.option(
+      Config.String("PLANA_PREVIEW_ALLOW_ACCOUNT_AI_GATEWAY"),
+    );
+    if (Option.isNone(allowPreview) || allowPreview.value !== "1") {
+      return [] as ReadonlyArray<ManagedAiGatewayProvider>;
+    }
+  }
+  const raw = yield* Config.option(Config.String("PLANA_AI_GATEWAY_PROVIDERS"));
+  return resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw));
+});
 
 export const AZURE_GPT63_ASTRA_MODEL = "gpt-6.3-astra";
 export const PLANA_AZURE_CODEX_PROVIDER_ID = "plana-azure";
@@ -62,6 +62,11 @@ export interface AzureOpenAiGatewayContext {
   readonly deploymentName: string;
 }
 
+export const PLANA_AZURE_OPENAI: AzureOpenAiGatewayContext = {
+  resourceName: "plana-solutions-1477-resource",
+  deploymentName: AZURE_GPT63_ASTRA_MODEL,
+};
+
 export interface AiGatewayRuntimeContext {
   readonly accountId: string;
   readonly gatewayId: string;
@@ -71,13 +76,6 @@ export interface AiGatewayRuntimeContext {
   readonly supportsLockedModel: boolean;
   readonly azureOpenAi?: AzureOpenAiGatewayContext;
 }
-
-export const PlanaAzureOpenAiConfig = Config.all({
-  resourceName: Config.schema(TrimmedNonEmptyString, "AZURE_OPENAI_RESOURCE_NAME"),
-  deploymentName: Config.option(Config.String("AZURE_OPENAI_DEPLOYMENT_NAME")).pipe(
-    Config.map((raw) => Option.getOrUndefined(raw)?.trim() || AZURE_GPT63_ASTRA_MODEL),
-  ),
-});
 
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
@@ -288,7 +286,11 @@ export const applyAiGatewayPolicy = (
   };
 };
 
-const PlanaAiGatewayStore = Cloudflare.SecretsStore.Store("PlanaAiGatewaySecretsStore");
+const retainInDurableStage = Effect.map(Alchemy.Stack, ({ stage }) => isDurableStage(stage));
+
+const PlanaAiGatewayStore = Cloudflare.SecretsStore.Store("PlanaAiGatewaySecretsStore").pipe(
+  RemovalPolicy.retain(retainInDurableStage),
+);
 
 export const PlanaAiGateway = Effect.gen(function* () {
   const store = yield* PlanaAiGatewayStore;
@@ -298,7 +300,7 @@ export const PlanaAiGateway = Effect.gen(function* () {
     collectLogs: true,
     logManagement: 100_000,
     logManagementStrategy: "DELETE_OLDEST",
-  });
+  }).pipe(RemovalPolicy.retain(retainInDurableStage));
 });
 
 export const PlanaAiGatewayRunToken = Effect.gen(function* () {

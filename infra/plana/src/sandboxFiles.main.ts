@@ -46,6 +46,7 @@ import {
   wrapRcloneSpawner,
   writableCacheDirFor,
   writableGuardPrefixFor,
+  writableReplayBackupDirFor,
 } from "./sandboxFiles.ts";
 
 const decodeProjectSlug = Schema.decodeUnknownEffect(ProjectSlug);
@@ -255,12 +256,17 @@ const program = Effect.gen(function* () {
           }),
       ),
     );
-    const hadPendingDirty = isWritable
-      ? (yield* prepareWritableCacheDir(cacheDir!, path, directory).pipe(
+    const prepared = isWritable
+      ? yield* prepareWritableCacheDir(cacheDir!, path, directory).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(Path.Path, paths),
-        )).hadPendingDirty
-      : false;
+        )
+      : undefined;
+    const hadPendingDirty = prepared?.hadPendingDirty ?? false;
+    const expectedDirtySizes = prepared?.expectedDirtySizes;
+    const replayBackupDir = isWritable
+      ? writableReplayBackupDirFor(paths, path, directory)
+      : undefined;
     const releaseStatus = yield* Ref.make<MountReleaseStatus>(isWritable ? "dirty" : "clean");
 
     // Protect the underlying mountpoint so even sandbox root gets EROFS/EPERM if FUSE unmounts
@@ -393,6 +399,8 @@ const program = Effect.gen(function* () {
       yield* runWritableRecoveryWatcher({
         cacheDir: cacheDir!,
         mountPath: path,
+        ...(expectedDirtySizes !== undefined ? { expectedDirtySizes } : {}),
+        ...(replayBackupDir !== undefined ? { replayBackupDir } : {}),
         isHealthy: () => Ref.get(healthy),
         onClean: () =>
           publish.pipe(

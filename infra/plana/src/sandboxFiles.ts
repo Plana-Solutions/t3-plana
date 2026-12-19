@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Sandbox files daemon runs under Node 22+ in the Daytona sandbox.
+import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { type ProjectSlug, SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
@@ -482,6 +483,12 @@ const previousKindRecoveryMarkerFor = (
 export const writableGuardPrefixFor = (paths: Path.Path, mountPath: string): string =>
   `.guard-${paths.basename(mountPath)}.`;
 
+export const writableReplayBackupDirFor = (
+  paths: Path.Path,
+  mountPath: string,
+  directory: string = paths.dirname(mountPath),
+): string => paths.join(directory, `.replay-backup-${paths.basename(mountPath)}.dir`);
+
 export interface SingleShotRcloneRegistry {
   readonly register: (
     target: string,
@@ -739,6 +746,28 @@ export const acquireWritableMountLock = Effect.fn("SandboxFiles.acquireWritableM
   },
 );
 
+export const hasInvalidUtf8Filename = (rawEntries: ReadonlyArray<Uint8Array>): boolean => {
+  for (const rawName of rawEntries) {
+    try {
+      strictUtf8Decoder.decode(rawName);
+    } catch {
+      return true;
+    }
+  }
+  return false;
+};
+
+const validateRealDirUtf8Names = (absDir: string): boolean => {
+  try {
+    return !hasInvalidUtf8Filename(NodeFS.readdirSync(absDir, { encoding: "buffer" }));
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+      return true;
+    }
+    return false;
+  }
+};
+
 const collectRelativeFiles = Effect.fn("SandboxFiles.collectRelativeFiles")(function* (
   root: string,
 ) {
@@ -751,6 +780,9 @@ const collectRelativeFiles = Effect.fn("SandboxFiles.collectRelativeFiles")(func
   while (stack.length > 0) {
     const relDir = stack.pop()!;
     const absDir = relDir === "" ? root : paths.join(root, relDir);
+    if (!validateRealDirUtf8Names(absDir)) {
+      return yield* Effect.fail("invalid-utf8-filename" as const);
+    }
     const entries = yield* fs.readDirectory(absDir).pipe(
       Effect.catchIf(
         (error) => error.reason._tag === "NotFound",
@@ -766,7 +798,12 @@ const collectRelativeFiles = Effect.fn("SandboxFiles.collectRelativeFiles")(func
           () => Effect.undefined,
         ),
       );
-      if (!info) continue;
+      if (!info) {
+        if (entry.includes("\uFFFD")) {
+          return yield* Effect.fail("invalid-utf8-filename" as const);
+        }
+        continue;
+      }
       if (info.type === "Directory") {
         stack.push(rel);
       } else {
@@ -794,16 +831,23 @@ const isValidDirtyDataFile = (
     return false;
   }
   // rclone's reload replaces recorded `Size` with the backing file's actual `st_size`; valid
-  // sparse files retain their full logical length, so any size mismatch risks truncating R2.
+  // files retain their full logical length, so any size mismatch risks truncating R2.
   if (actualSize !== meta.Size) {
     return false;
   }
   if (meta.Rs === undefined) {
     return false;
   }
-  if (meta.Rs === null || meta.Rs.length === 0) {
-    return true;
+  if (meta.Size === 0) {
+    if (meta.Rs === null || meta.Rs.length === 0) return true;
+    return meta.Rs.every((range) => range.Pos === 0 && range.Size === 0);
   }
+  if (meta.Rs === null || meta.Rs.length === 0) {
+    return false;
+  }
+  // Require cached ranges to completely cover `[0, meta.Size)` with no gaps: rclone's reload
+  // ignores remote lookup errors and can upload incomplete sparse files with missing bytes.
+  const ranges: Array<{ readonly pos: number; readonly end: number }> = [];
   for (const range of meta.Rs) {
     if (
       !Number.isSafeInteger(range.Pos) ||
@@ -817,85 +861,131 @@ const isValidDirtyDataFile = (
     if (!Number.isSafeInteger(end) || end > meta.Size) {
       return false;
     }
+    if (range.Size > 0) {
+      ranges.push({ pos: range.Pos, end });
+    }
   }
-  return true;
+  ranges.sort((a, b) => a.pos - b.pos);
+  let covered = 0;
+  for (const range of ranges) {
+    if (range.pos > covered) return false;
+    if (range.end > covered) covered = range.end;
+  }
+  return covered === meta.Size;
 };
+
+interface DetailedWritableCacheState {
+  readonly state: WritableCacheState;
+  readonly dirtySizes: ReadonlyMap<string, number>;
+  readonly cleanMetaSizes: ReadonlyMap<string, number | undefined>;
+}
+
+const inspectWritableCacheDirDetailed = Effect.fn("SandboxFiles.inspectWritableCacheDirDetailed")(
+  function* (
+    cacheDir: string,
+  ): Effect.fn.Return<DetailedWritableCacheState, never, FileSystem.FileSystem | Path.Path> {
+    const paths = yield* Path.Path;
+    return yield* Effect.gen(function* () {
+      const metaRoot = paths.join(cacheDir, "vfsMeta");
+      const dataRoot = paths.join(cacheDir, "vfs");
+      const metaFiles = yield* collectRelativeFiles(metaRoot);
+      const dataFiles = yield* collectRelativeFiles(dataRoot);
+      const validDirty = new Map<
+        string,
+        {
+          readonly Size?: number | undefined;
+          readonly Rs?:
+            | ReadonlyArray<{ readonly Pos: number; readonly Size: number }>
+            | null
+            | undefined;
+        }
+      >();
+      const cleanMetaSizes = new Map<string, number | undefined>();
+      const validMeta = new Set<string>();
+      const corrupt = new Set<string>();
+      for (const { rel } of metaFiles) {
+        const raw = yield* readStrictUtf8File(paths.join(metaRoot, rel));
+        if (raw === undefined) {
+          corrupt.add(rel);
+          continue;
+        }
+        const parsed = parseStrictVfsMeta(raw);
+        if (parsed === undefined) {
+          corrupt.add(rel);
+        } else {
+          validMeta.add(rel);
+          if (parsed.Dirty) {
+            validDirty.set(rel, parsed);
+          } else {
+            cleanMetaSizes.set(rel, parsed.Size);
+          }
+        }
+      }
+      const dataFileSizes = new Map(dataFiles.map((entry) => [entry.rel, entry.size]));
+      for (const { rel } of dataFiles) {
+        if (!validMeta.has(rel)) {
+          corrupt.add(rel);
+        }
+      }
+      const dirtySizes = new Map<string, number>();
+      for (const [rel, meta] of validDirty) {
+        const actualSize = dataFileSizes.get(rel);
+        if (!dataFileSizes.has(rel) || !isValidDirtyDataFile(meta, actualSize)) {
+          corrupt.add(rel);
+        } else {
+          dirtySizes.set(rel, actualSize!);
+        }
+      }
+      if (corrupt.size > 0) {
+        return {
+          state: {
+            status: "corrupt",
+            clean: false,
+            dirtyFiles: [...new Set([...corrupt, ...validDirty.keys()])].toSorted(),
+          },
+          dirtySizes,
+          cleanMetaSizes,
+        } satisfies DetailedWritableCacheState;
+      }
+      if (validDirty.size > 0) {
+        return {
+          state: {
+            status: "dirty",
+            clean: false,
+            dirtyFiles: [...validDirty.keys()].toSorted(),
+          },
+          dirtySizes,
+          cleanMetaSizes,
+        } satisfies DetailedWritableCacheState;
+      }
+      return {
+        state: { status: "clean", clean: true },
+        dirtySizes,
+        cleanMetaSizes,
+      } satisfies DetailedWritableCacheState;
+    }).pipe(
+      Effect.catchCause(() =>
+        Effect.succeed({
+          state: {
+            status: "corrupt",
+            clean: false,
+            dirtyFiles: ["<unreadable-cache>"],
+          },
+          dirtySizes: new Map<string, number>(),
+          cleanMetaSizes: new Map<string, number | undefined>(),
+        } satisfies DetailedWritableCacheState),
+      ),
+    );
+  },
+);
 
 // rclone's VFS full cache writes data under `<cacheDir>/vfs/...` and JSON metadata with
 // `Dirty: true` under `<cacheDir>/vfsMeta/...` until upload completes (`Dirty: false`).
-// Distinguish recoverable valid `Dirty: true` entries from corrupt/orphan/truncated cache files.
+// Distinguish recoverable valid `Dirty: true` entries from corrupt/orphan/truncated/incomplete files.
 export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCacheDir")(function* (
   cacheDir: string,
 ): Effect.fn.Return<WritableCacheState, never, FileSystem.FileSystem | Path.Path> {
-  const paths = yield* Path.Path;
-  return yield* Effect.gen(function* () {
-    const metaRoot = paths.join(cacheDir, "vfsMeta");
-    const dataRoot = paths.join(cacheDir, "vfs");
-    const metaFiles = yield* collectRelativeFiles(metaRoot);
-    const dataFiles = yield* collectRelativeFiles(dataRoot);
-    const validDirty = new Map<
-      string,
-      {
-        readonly Size?: number | undefined;
-        readonly Rs?:
-          | ReadonlyArray<{ readonly Pos: number; readonly Size: number }>
-          | null
-          | undefined;
-      }
-    >();
-    const validMeta = new Set<string>();
-    const corrupt = new Set<string>();
-    for (const { rel } of metaFiles) {
-      const raw = yield* readStrictUtf8File(paths.join(metaRoot, rel));
-      if (raw === undefined) {
-        corrupt.add(rel);
-        continue;
-      }
-      const parsed = parseStrictVfsMeta(raw);
-      if (parsed === undefined) {
-        corrupt.add(rel);
-      } else {
-        validMeta.add(rel);
-        if (parsed.Dirty) {
-          validDirty.set(rel, parsed);
-        }
-      }
-    }
-    const dataFileSizes = new Map(dataFiles.map((entry) => [entry.rel, entry.size]));
-    for (const { rel } of dataFiles) {
-      if (!validMeta.has(rel)) {
-        corrupt.add(rel);
-      }
-    }
-    for (const [rel, meta] of validDirty) {
-      if (!dataFileSizes.has(rel) || !isValidDirtyDataFile(meta, dataFileSizes.get(rel))) {
-        corrupt.add(rel);
-      }
-    }
-    if (corrupt.size > 0) {
-      return {
-        status: "corrupt",
-        clean: false,
-        dirtyFiles: [...new Set([...corrupt, ...validDirty.keys()])].toSorted(),
-      } satisfies WritableCacheState;
-    }
-    if (validDirty.size > 0) {
-      return {
-        status: "dirty",
-        clean: false,
-        dirtyFiles: [...validDirty.keys()].toSorted(),
-      } satisfies WritableCacheState;
-    }
-    return { status: "clean", clean: true } satisfies WritableCacheState;
-  }).pipe(
-    Effect.catchCause(() =>
-      Effect.succeed({
-        status: "corrupt",
-        clean: false,
-        dirtyFiles: ["<unreadable-cache>"],
-      } satisfies WritableCacheState),
-    ),
-  );
+  return (yield* inspectWritableCacheDirDetailed(cacheDir)).state;
 });
 
 export const waitForWritableCacheClean = Effect.fn("SandboxFiles.waitForWritableCacheClean")(
@@ -1104,12 +1194,15 @@ export const cleanupGuardTarget = Effect.fn("SandboxFiles.cleanupGuardTarget")(f
 });
 
 // Keep a healthy recovering mount alive across polling deadlines until rclone finishes flushing
-// pre-existing dirty entries, then publish. Only abort early if the cache turns corrupt or the
-// mount loses health (e.g. unexpected unmount or scope close at credential renewal).
+// pre-existing dirty entries, then publish. Confirm every expected dirty entry transitions to
+// valid `Dirty: false` metadata rather than disappearing silently on reload failure; only remove
+// the independent pre-replay backup after confirmation succeeds.
 export const runWritableRecoveryWatcher = Effect.fn("SandboxFiles.runWritableRecoveryWatcher")(
   function* (input: {
     readonly cacheDir: string;
     readonly mountPath: string;
+    readonly expectedDirtySizes?: ReadonlyMap<string, number>;
+    readonly replayBackupDir?: string;
     readonly pollInterval?: Duration.Input;
     readonly requiredCleanPolls?: number;
     readonly isHealthy: () => Effect.Effect<boolean>;
@@ -1117,14 +1210,17 @@ export const runWritableRecoveryWatcher = Effect.fn("SandboxFiles.runWritableRec
     readonly onCorrupt: (dirtyFiles: ReadonlyArray<string>) => Effect.Effect<void>;
     readonly onPoll?: (state: WritableCacheState) => Effect.Effect<void>;
   }) {
+    const fs = yield* FileSystem.FileSystem;
     const pollInterval = Duration.fromInputUnsafe(input.pollInterval ?? WRITABLE_CACHE_FLUSH_POLL);
     const requiredCleanPolls = input.requiredCleanPolls ?? WRITABLE_CACHE_CLEAN_POLLS;
+    const confirmedUploaded = new Set<string>();
     let consecutiveClean = 0;
     for (;;) {
       if (!(yield* input.isHealthy())) {
         return { outcome: "unhealthy" as const };
       }
-      const state = yield* inspectWritableCacheDir(input.cacheDir);
+      const detailed = yield* inspectWritableCacheDirDetailed(input.cacheDir);
+      const { state } = detailed;
       if (input.onPoll) {
         yield* input.onPoll(state);
       }
@@ -1132,11 +1228,33 @@ export const runWritableRecoveryWatcher = Effect.fn("SandboxFiles.runWritableRec
         yield* input.onCorrupt(state.dirtyFiles);
         return { outcome: "corrupt" as const, dirtyFiles: state.dirtyFiles };
       }
-      if (state.clean) {
+      if (input.expectedDirtySizes !== undefined) {
+        const missing: Array<string> = [];
+        for (const [rel, expectedSize] of input.expectedDirtySizes) {
+          if (confirmedUploaded.has(rel)) continue;
+          if (detailed.dirtySizes.get(rel) === expectedSize) continue;
+          if (detailed.cleanMetaSizes.get(rel) === expectedSize) {
+            confirmedUploaded.add(rel);
+            continue;
+          }
+          missing.push(rel);
+        }
+        if (missing.length > 0) {
+          yield* input.onCorrupt(missing);
+          return { outcome: "corrupt" as const, dirtyFiles: missing };
+        }
+      }
+      const allConfirmed =
+        input.expectedDirtySizes === undefined ||
+        confirmedUploaded.size === input.expectedDirtySizes.size;
+      if (state.clean && allConfirmed) {
         consecutiveClean += 1;
         if (consecutiveClean >= requiredCleanPolls) {
           if (!(yield* input.isHealthy())) {
             return { outcome: "unhealthy" as const };
+          }
+          if (input.replayBackupDir !== undefined) {
+            yield* fs.remove(input.replayBackupDir, { recursive: true }).pipe(Effect.ignore);
           }
           yield* input.onClean();
           return { outcome: "published" as const };
@@ -1253,12 +1371,149 @@ const findBlockingRecoveryMarker = Effect.fn("SandboxFiles.findBlockingRecoveryM
   return undefined;
 });
 
+type ReplayBackupStatus =
+  | { readonly status: "none" }
+  | { readonly status: "confirmed" }
+  | { readonly status: "pending"; readonly dirtySizes: ReadonlyMap<string, number> }
+  | { readonly status: "corrupt"; readonly files: ReadonlyArray<string> }
+  | { readonly status: "missing"; readonly files: ReadonlyArray<string> };
+
+const checkReplayBackupAgainstCache = Effect.fn("SandboxFiles.checkReplayBackupAgainstCache")(
+  function* (replayBackupDir: string, cacheDetailed: DetailedWritableCacheState) {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* Effect.gen(function* () {
+      if (!(yield* fs.exists(replayBackupDir))) {
+        return { status: "none" } satisfies ReplayBackupStatus;
+      }
+      const backupDetailed = yield* inspectWritableCacheDirDetailed(replayBackupDir);
+      if (backupDetailed.state.status === "corrupt") {
+        return {
+          status: "corrupt",
+          files: backupDetailed.state.dirtyFiles,
+        } satisfies ReplayBackupStatus;
+      }
+      if (backupDetailed.state.status === "clean") {
+        return { status: "confirmed" } satisfies ReplayBackupStatus;
+      }
+      const missing: Array<string> = [];
+      let hasPending = false;
+      for (const [rel, expectedSize] of backupDetailed.dirtySizes) {
+        if (cacheDetailed.dirtySizes.get(rel) === expectedSize) {
+          hasPending = true;
+        } else if (cacheDetailed.cleanMetaSizes.get(rel) !== expectedSize) {
+          missing.push(rel);
+        }
+      }
+      if (missing.length > 0) {
+        return { status: "missing", files: missing.toSorted() } satisfies ReplayBackupStatus;
+      }
+      if (hasPending) {
+        return {
+          status: "pending",
+          dirtySizes: backupDetailed.dirtySizes,
+        } satisfies ReplayBackupStatus;
+      }
+      return { status: "confirmed" } satisfies ReplayBackupStatus;
+    }).pipe(
+      Effect.catchCause(() =>
+        Effect.succeed({
+          status: "corrupt",
+          files: ["<unreadable-replay-backup>"],
+        } satisfies ReplayBackupStatus),
+      ),
+    );
+  },
+);
+
+const snapshotDirtyFilesForReplay = Effect.fn("SandboxFiles.snapshotDirtyFilesForReplay")(
+  function* (
+    cacheDir: string,
+    replayBackupDir: string,
+    mountPath: string,
+    recoveryParentDir: string,
+    dirtySizes: ReadonlyMap<string, number>,
+    existingBackupSizes?: ReadonlyMap<string, number>,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const paths = yield* Path.Path;
+    if (
+      existingBackupSizes !== undefined &&
+      existingBackupSizes.size === dirtySizes.size &&
+      [...dirtySizes.entries()].every(([rel, size]) => existingBackupSizes.get(rel) === size)
+    ) {
+      return;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const stageDir = paths.join(
+      recoveryParentDir,
+      `.replay-stage-${paths.basename(mountPath)}.${now}`,
+    );
+    yield* fs.makeDirectory(stageDir, { recursive: true });
+    yield* Effect.gen(function* () {
+      for (const rel of dirtySizes.keys()) {
+        if (existingBackupSizes?.get(rel) === dirtySizes.get(rel)) continue;
+        const srcData = paths.join(cacheDir, "vfs", rel);
+        const dstData = paths.join(stageDir, "vfs", rel);
+        yield* fs.makeDirectory(paths.dirname(dstData), { recursive: true });
+        yield* fs.copyFile(srcData, dstData);
+        const srcMeta = paths.join(cacheDir, "vfsMeta", rel);
+        const dstMeta = paths.join(stageDir, "vfsMeta", rel);
+        yield* fs.makeDirectory(paths.dirname(dstMeta), { recursive: true });
+        yield* fs.copyFile(srcMeta, dstMeta);
+      }
+      if (existingBackupSizes === undefined) {
+        yield* fs.rename(stageDir, replayBackupDir);
+      } else {
+        for (const rel of dirtySizes.keys()) {
+          if (existingBackupSizes.get(rel) === dirtySizes.get(rel)) continue;
+          const dstData = paths.join(replayBackupDir, "vfs", rel);
+          yield* fs.makeDirectory(paths.dirname(dstData), { recursive: true });
+          yield* fs.rename(paths.join(stageDir, "vfs", rel), dstData);
+          const dstMeta = paths.join(replayBackupDir, "vfsMeta", rel);
+          yield* fs.makeDirectory(paths.dirname(dstMeta), { recursive: true });
+          yield* fs.rename(paths.join(stageDir, "vfsMeta", rel), dstMeta);
+        }
+        yield* fs.remove(stageDir, { recursive: true }).pipe(Effect.ignore);
+      }
+    }).pipe(Effect.onError(() => fs.remove(stageDir, { recursive: true }).pipe(Effect.ignore)));
+  },
+);
+
+const quarantineReplayFailure = Effect.fn("SandboxFiles.quarantineReplayFailure")(function* (
+  cacheDir: string,
+  replayBackupDir: string,
+  mountPath: string,
+  recoveryParentDir: string,
+  dirtyFiles: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const hasBackup = yield* fs.exists(replayBackupDir).pipe(Effect.orElseSucceed(() => false));
+  if (hasBackup) {
+    const quarantined = yield* quarantineCorruptCacheDir(
+      replayBackupDir,
+      mountPath,
+      recoveryParentDir,
+      dirtyFiles,
+    );
+    const hasCache = yield* fs.exists(cacheDir).pipe(Effect.orElseSucceed(() => false));
+    if (quarantined.preservedPath !== replayBackupDir && hasCache) {
+      yield* fs
+        .rename(cacheDir, paths.join(quarantined.preservedPath, "corrupt-cache"))
+        .pipe(Effect.ignore);
+    }
+    return quarantined;
+  }
+  return yield* quarantineCorruptCacheDir(cacheDir, mountPath, recoveryParentDir, dirtyFiles);
+});
+
 export const inspectWritablePendingState = Effect.fn("SandboxFiles.inspectWritablePendingState")(
   function* (
     cacheDir: string,
     mountPath: string,
     recoveryParentDir: string,
   ): Effect.fn.Return<MountReleaseStatus, never, FileSystem.FileSystem | Path.Path> {
+    const paths = yield* Path.Path;
     return yield* Effect.gen(function* () {
       if ((yield* findBlockingRecoveryMarker(mountPath, recoveryParentDir)) !== undefined) {
         return "corrupt" as const;
@@ -1266,8 +1521,13 @@ export const inspectWritablePendingState = Effect.fn("SandboxFiles.inspectWritab
       if ((yield* findResidualGuardFiles(mountPath, recoveryParentDir)) !== undefined) {
         return "corrupt" as const;
       }
-      const state = yield* inspectWritableCacheDir(cacheDir);
-      return state.status;
+      const cacheDetailed = yield* inspectWritableCacheDirDetailed(cacheDir);
+      const replayBackupDir = writableReplayBackupDirFor(paths, mountPath, recoveryParentDir);
+      const backupCheck = yield* checkReplayBackupAgainstCache(replayBackupDir, cacheDetailed);
+      if (backupCheck.status === "corrupt" || backupCheck.status === "missing") {
+        return "corrupt" as const;
+      }
+      return cacheDetailed.state.status;
     }).pipe(Effect.catchCause(() => Effect.succeed<MountReleaseStatus>("corrupt")));
   },
 );
@@ -1278,6 +1538,7 @@ export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCa
   recoveryParentDir: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
   const marker = yield* findBlockingRecoveryMarker(mountPath, recoveryParentDir);
   if (marker !== undefined) {
     return yield* new SandboxFilesRecoveryError({
@@ -1296,13 +1557,30 @@ export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCa
       fatal: true,
     });
   }
-  const state = yield* inspectWritableCacheDir(cacheDir);
-  if (state.status === "corrupt") {
-    const { preservedPath } = yield* quarantineCorruptCacheDir(
+  const cacheDetailed = yield* inspectWritableCacheDirDetailed(cacheDir);
+  const replayBackupDir = writableReplayBackupDirFor(paths, mountPath, recoveryParentDir);
+  const backupCheck = yield* checkReplayBackupAgainstCache(replayBackupDir, cacheDetailed);
+  if (backupCheck.status === "corrupt" || backupCheck.status === "missing") {
+    const { preservedPath } = yield* quarantineReplayFailure(
       cacheDir,
+      replayBackupDir,
       mountPath,
       recoveryParentDir,
-      state.dirtyFiles,
+      backupCheck.files,
+    );
+    return yield* new SandboxFilesRecoveryError({
+      path: mountPath,
+      detail: `Pending dirty files vanished before upload confirmation; preserved backup at ${preservedPath}`,
+      fatal: true,
+    });
+  }
+  if (cacheDetailed.state.status === "corrupt") {
+    const { preservedPath } = yield* quarantineReplayFailure(
+      cacheDir,
+      replayBackupDir,
+      mountPath,
+      recoveryParentDir,
+      cacheDetailed.state.dirtyFiles,
     );
     return yield* new SandboxFilesRecoveryError({
       path: mountPath,
@@ -1310,8 +1588,36 @@ export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCa
       fatal: true,
     });
   }
+  if (backupCheck.status === "confirmed" && cacheDetailed.state.status === "clean") {
+    yield* fs.remove(replayBackupDir, { recursive: true }).pipe(Effect.ignore);
+  }
+  if (cacheDetailed.state.status === "dirty") {
+    const snapshotResult = yield* snapshotDirtyFilesForReplay(
+      cacheDir,
+      replayBackupDir,
+      mountPath,
+      recoveryParentDir,
+      cacheDetailed.dirtySizes,
+      backupCheck.status === "pending" ? backupCheck.dirtySizes : undefined,
+    ).pipe(Effect.result);
+    if (snapshotResult._tag === "Failure") {
+      return yield* new SandboxFilesRecoveryError({
+        path: mountPath,
+        detail: `Could not preserve independent backup of pending dirty cache before replay: ${String(snapshotResult.failure)}`,
+        fatal: true,
+      });
+    }
+    yield* fs.makeDirectory(cacheDir, { recursive: true });
+    return {
+      hadPendingDirty: true as const,
+      expectedDirtySizes: cacheDetailed.dirtySizes,
+    };
+  }
   yield* fs.makeDirectory(cacheDir, { recursive: true });
-  return { hadPendingDirty: state.status === "dirty" } as const;
+  return {
+    hadPendingDirty: false as const,
+    expectedDirtySizes: new Map<string, number>() as ReadonlyMap<string, number>,
+  };
 });
 
 export type FinalizeWritableCacheResult =
@@ -1337,14 +1643,37 @@ export const finalizeWritableCacheDir = Effect.fn("SandboxFiles.finalizeWritable
     recoveryParentDir: string,
   ): Effect.fn.Return<FinalizeWritableCacheResult, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
-    const state = yield* inspectWritableCacheDir(cacheDir);
+    const paths = yield* Path.Path;
+    const cacheDetailed = yield* inspectWritableCacheDirDetailed(cacheDir);
+    const replayBackupDir = writableReplayBackupDirFor(paths, mountPath, recoveryParentDir);
+    const backupCheck = yield* checkReplayBackupAgainstCache(replayBackupDir, cacheDetailed);
+    if (backupCheck.status === "corrupt" || backupCheck.status === "missing") {
+      const { preservedPath, marker } = yield* quarantineReplayFailure(
+        cacheDir,
+        replayBackupDir,
+        mountPath,
+        recoveryParentDir,
+        backupCheck.files,
+      );
+      return {
+        status: "corrupt",
+        preserved: true,
+        recovery: preservedPath,
+        marker,
+        dirtyFiles: backupCheck.files,
+      };
+    }
+    const { state } = cacheDetailed;
     if (state.status === "clean") {
+      if (backupCheck.status === "confirmed") {
+        yield* fs.remove(replayBackupDir, { recursive: true }).pipe(Effect.ignore);
+      }
       yield* fs.remove(cacheDir, { recursive: true }).pipe(Effect.ignore);
       return { status: "clean", preserved: false };
     }
     if (state.status === "dirty") {
-      // Keep the deterministic cache directory in place so the next rclone instance (on renewal
-      // or restart) resumes uploading valid Dirty: true items directly and never serves stale reads.
+      // Keep the deterministic cache directory (and any replay backup) in place so the next rclone
+      // instance resumes uploading valid complete Dirty: true items directly without serving stale reads.
       yield* Effect.logWarning(
         "Preserved dirty rclone VFS cache in place for automatic writeback resumption",
         { mount: mountPath, cacheDir, dirtyFiles: state.dirtyFiles },
@@ -1356,8 +1685,9 @@ export const finalizeWritableCacheDir = Effect.fn("SandboxFiles.finalizeWritable
         dirtyFiles: state.dirtyFiles,
       };
     }
-    const { preservedPath, marker } = yield* quarantineCorruptCacheDir(
+    const { preservedPath, marker } = yield* quarantineReplayFailure(
       cacheDir,
+      replayBackupDir,
       mountPath,
       recoveryParentDir,
       state.dirtyFiles,

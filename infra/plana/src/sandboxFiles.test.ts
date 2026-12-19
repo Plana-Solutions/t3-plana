@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
@@ -36,6 +37,7 @@ import {
   finalizeWritableCacheDir,
   findGuardFuseMounts,
   findOrphanRclonePids,
+  hasInvalidUtf8Filename,
   inspectWritableCacheDir,
   inspectWritablePendingState,
   makeSingleShotRcloneRegistry,
@@ -53,6 +55,7 @@ import {
   writableCacheDirFor,
   writableGuardPrefixFor,
   writableRecoveryMarkerFor,
+  writableReplayBackupDirFor,
 } from "./sandboxFiles.ts";
 
 const HOUR = 3_600_000;
@@ -436,10 +439,17 @@ describe("superviseSandboxFilesMount", () => {
           recovery: dirtyCache,
           dirtyFiles: ["r2/bucket/outputs/unsaved.txt"],
         });
-        expect(yield* prepareWritableCacheDir(dirtyCache, mountPath, root)).toEqual({
-          hadPendingDirty: true,
-        });
+        const preparedDirty = yield* prepareWritableCacheDir(dirtyCache, mountPath, root);
+        expect(preparedDirty.hadPendingDirty).toBe(true);
+        expect([...preparedDirty.expectedDirtySizes.entries()]).toEqual([
+          ["r2/bucket/outputs/unsaved.txt", 16],
+        ]);
         expect(yield* fs.readFileString(`${dirtyCache}/vfs/r2/bucket/outputs/unsaved.txt`)).toBe(
+          "important-output",
+        );
+        // Independent pre-replay backup also holds a copy of the pending dirty file.
+        const replayBackup = writableReplayBackupDirFor(paths, mountPath, root);
+        expect(yield* fs.readFileString(`${replayBackup}/vfs/r2/bucket/outputs/unsaved.txt`)).toBe(
           "important-output",
         );
 
@@ -613,35 +623,103 @@ describe("superviseSandboxFilesMount", () => {
           dirtyFiles: ["r2/bucket/outputs/bom.bin"],
         });
 
-        // Valid sparse partial-range dirty file (full logical length 4096) and 0-byte empty dirty
-        // file still classify as dirty.
-        const partialMount = paths.join(root, "case-partial");
-        const partialCache = writableCacheDirFor(paths, partialMount);
-        yield* fs.makeDirectory(`${partialCache}/vfs/r2/bucket/outputs`, { recursive: true });
-        yield* fs.makeDirectory(`${partialCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
-        const sparsePath = `${partialCache}/vfs/r2/bucket/outputs/patch.bin`;
-        yield* fs.writeFileString(sparsePath, "12345");
-        yield* fs.truncate(sparsePath, 4096);
+        // Case 3f: Incomplete dirty ranges (4,096-byte sparse file with only 5 cached bytes or a
+        // mid-file gap) are quarantined instead of letting rclone overwrite R2 with missing bytes.
+        for (const [label, ranges] of [
+          ["incomplete-prefix", [{ Pos: 0, Size: 5 }]],
+          [
+            "gap-middle",
+            [
+              { Pos: 0, Size: 2048 },
+              { Pos: 2049, Size: 2047 },
+            ],
+          ],
+          ["null-ranges-nonzero", null],
+        ] as const) {
+          const incompleteMount = paths.join(root, `case-${label}`);
+          const incompleteCache = writableCacheDirFor(paths, incompleteMount);
+          yield* fs.makeDirectory(`${incompleteCache}/vfs/r2/bucket/outputs`, { recursive: true });
+          yield* fs.makeDirectory(`${incompleteCache}/vfsMeta/r2/bucket/outputs`, {
+            recursive: true,
+          });
+          const sparsePath = `${incompleteCache}/vfs/r2/bucket/outputs/patch.bin`;
+          yield* fs.writeFileString(sparsePath, "12345");
+          yield* fs.truncate(sparsePath, 4096);
+          yield* fs.writeFileString(
+            `${incompleteCache}/vfsMeta/r2/bucket/outputs/patch.bin`,
+            JSON.stringify({
+              ModTime: "2026-12-18T12:00:00.123456789Z",
+              ATime: "0001-01-01T00:00:00Z",
+              Size: 4096,
+              Rs: ranges,
+              Fingerprint: "4096,2026-12-18T12:00:00Z",
+              Dirty: true,
+            }),
+          );
+          expect(yield* inspectWritableCacheDir(incompleteCache)).toEqual({
+            status: "corrupt",
+            clean: false,
+            dirtyFiles: ["r2/bucket/outputs/patch.bin"],
+          });
+        }
+
+        // Valid multi-chunk completely covered dirty file and 0-byte empty dirty file classify as dirty.
+        const completeMount = paths.join(root, "case-complete");
+        const completeCache = writableCacheDirFor(paths, completeMount);
+        yield* fs.makeDirectory(`${completeCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${completeCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        const fullPath = `${completeCache}/vfs/r2/bucket/outputs/full.bin`;
+        yield* fs.writeFileString(fullPath, "x".repeat(4096));
         yield* fs.writeFileString(
-          `${partialCache}/vfsMeta/r2/bucket/outputs/patch.bin`,
+          `${completeCache}/vfsMeta/r2/bucket/outputs/full.bin`,
           JSON.stringify({
             ModTime: "2026-12-18T12:00:00.123456789Z",
             ATime: "0001-01-01T00:00:00Z",
             Size: 4096,
-            Rs: [{ Pos: 0, Size: 5 }],
+            Rs: [
+              { Pos: 2048, Size: 2048 },
+              { Pos: 0, Size: 2048 },
+            ],
             Fingerprint: "4096,2026-12-18T12:00:00Z",
             Dirty: true,
           }),
         );
-        yield* fs.writeFileString(`${partialCache}/vfs/r2/bucket/outputs/empty.txt`, "");
+        yield* fs.writeFileString(`${completeCache}/vfs/r2/bucket/outputs/empty.txt`, "");
         yield* fs.writeFileString(
-          `${partialCache}/vfsMeta/r2/bucket/outputs/empty.txt`,
+          `${completeCache}/vfsMeta/r2/bucket/outputs/empty.txt`,
           JSON.stringify({ Size: 0, Rs: null, Dirty: true }),
         );
-        expect(yield* inspectWritableCacheDir(partialCache)).toEqual({
+        expect(yield* inspectWritableCacheDir(completeCache)).toEqual({
           status: "dirty",
           clean: false,
-          dirtyFiles: ["r2/bucket/outputs/empty.txt", "r2/bucket/outputs/patch.bin"],
+          dirtyFiles: ["r2/bucket/outputs/empty.txt", "r2/bucket/outputs/full.bin"],
+        });
+
+        // Case 3g: Invalid UTF-8 filenames fail closed instead of disappearing on NotFound lstat.
+        expect(hasInvalidUtf8Filename([new Uint8Array([0x66, 0x6f, 0x6f, 0xff])])).toBe(true);
+        expect(hasInvalidUtf8Filename([new TextEncoder().encode("valid-file.txt")])).toBe(false);
+        const mockFs = FileSystem.makeNoop({
+          exists: (p) => Effect.succeed(p === "/virtual-cache/vfs"),
+          readDirectory: (p) =>
+            Effect.succeed(p === "/virtual-cache/vfs" ? ["bad\uFFFDname.txt"] : []),
+          lstat: () =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: "NotFound",
+                module: "FileSystem",
+                method: "lstat",
+                description: "ENOENT",
+              }),
+            ),
+        });
+        expect(
+          yield* inspectWritableCacheDir("/virtual-cache").pipe(
+            Effect.provideService(FileSystem.FileSystem, mockFs),
+          ),
+        ).toEqual({
+          status: "corrupt",
+          clean: false,
+          dirtyFiles: ["<unreadable-cache>"],
         });
 
         // Case 4: if writing the recovery marker fails (e.g. ENOSPC / unwritable parent), the
@@ -671,8 +749,11 @@ describe("superviseSandboxFilesMount", () => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+        const paths = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped();
-        const cacheDir = `${root}/.cache-outputs`;
+        const mountPath = paths.join(root, "outputs");
+        const cacheDir = writableCacheDirFor(paths, mountPath);
+        const replayBackupDir = writableReplayBackupDirFor(paths, mountPath, root);
         const dataFile = `${cacheDir}/vfs/r2/bucket/outputs/big.bin`;
         const metaFile = `${cacheDir}/vfsMeta/r2/bucket/outputs/big.bin`;
         yield* fs.makeDirectory(`${cacheDir}/vfs/r2/bucket/outputs`, { recursive: true });
@@ -680,11 +761,17 @@ describe("superviseSandboxFilesMount", () => {
         yield* fs.writeFileString(dataFile, "large-payload");
         yield* fs.writeFileString(metaFile, rcloneVfsMeta(true, 13));
 
+        const prepared = yield* prepareWritableCacheDir(cacheDir, mountPath, root);
+        expect(prepared.hadPendingDirty).toBe(true);
+        expect(yield* fs.exists(replayBackupDir)).toBe(true);
+
         let publishedCount = 0;
         const polls = yield* Queue.unbounded<WritableCacheState>();
         const watcher = yield* runWritableRecoveryWatcher({
           cacheDir,
-          mountPath: "/mnt/plana/outputs",
+          mountPath,
+          expectedDirtySizes: prepared.expectedDirtySizes,
+          replayBackupDir,
           isHealthy: () => Effect.succeed(true),
           onClean: () => Effect.sync(() => void (publishedCount += 1)),
           onCorrupt: () => Effect.die("unexpected corrupt"),
@@ -706,6 +793,64 @@ describe("superviseSandboxFilesMount", () => {
         expect((yield* Queue.take(polls)).status).toBe("clean");
         expect(yield* Fiber.join(watcher)).toEqual({ outcome: "published" });
         expect(publishedCount).toBe(1);
+        // Replay backup is cleaned up only after upload confirmation succeeds.
+        expect(yield* fs.exists(replayBackupDir)).toBe(false);
+
+        // If rclone deletes both vfs and vfsMeta without writing Dirty: false, recovery must NOT
+        // publish or discard the pending bytes; finalize quarantines the preserved backup.
+        const vanishedMount = paths.join(root, "case-vanished");
+        const vanishedCache = writableCacheDirFor(paths, vanishedMount);
+        const vanishedBackup = writableReplayBackupDirFor(paths, vanishedMount, root);
+        yield* fs.makeDirectory(`${vanishedCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${vanishedCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(`${vanishedCache}/vfs/r2/bucket/outputs/lost.txt`, "precious");
+        yield* fs.writeFileString(
+          `${vanishedCache}/vfsMeta/r2/bucket/outputs/lost.txt`,
+          rcloneVfsMeta(true, 8),
+        );
+        const preparedVanished = yield* prepareWritableCacheDir(vanishedCache, vanishedMount, root);
+        expect(preparedVanished.hadPendingDirty).toBe(true);
+        // Simulate rclone removing both cache files after failing to reopen the dirty item.
+        yield* fs.remove(`${vanishedCache}/vfs/r2/bucket/outputs/lost.txt`);
+        yield* fs.remove(`${vanishedCache}/vfsMeta/r2/bucket/outputs/lost.txt`);
+
+        let vanishedPublished = 0;
+        const vanishedCorrupt: Array<ReadonlyArray<string>> = [];
+        const vanishedOutcome = yield* runWritableRecoveryWatcher({
+          cacheDir: vanishedCache,
+          mountPath: vanishedMount,
+          expectedDirtySizes: preparedVanished.expectedDirtySizes,
+          replayBackupDir: vanishedBackup,
+          isHealthy: () => Effect.succeed(true),
+          onClean: () => Effect.sync(() => void (vanishedPublished += 1)),
+          onCorrupt: (files) => Effect.sync(() => void vanishedCorrupt.push(files)),
+        });
+        expect(vanishedOutcome).toEqual({
+          outcome: "corrupt",
+          dirtyFiles: ["r2/bucket/outputs/lost.txt"],
+        });
+        expect(vanishedPublished).toBe(0);
+        expect(vanishedCorrupt).toEqual([["r2/bucket/outputs/lost.txt"]]);
+
+        const finalizedVanished = yield* finalizeWritableCacheDir(
+          vanishedCache,
+          vanishedMount,
+          root,
+        );
+        expect(finalizedVanished.status).toBe("corrupt");
+        if (finalizedVanished.status === "corrupt") {
+          expect(
+            yield* fs.readFileString(
+              `${finalizedVanished.recovery}/vfs/r2/bucket/outputs/lost.txt`,
+            ),
+          ).toBe("precious");
+          expect(
+            yield* fs.exists(writableRecoveryMarkerFor(paths, vanishedMount, "cache", root)),
+          ).toBe(true);
+        }
+        expect(
+          yield* Effect.flip(prepareWritableCacheDir(vanishedCache, vanishedMount, root)),
+        ).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -843,9 +988,9 @@ describe("superviseSandboxFilesMount", () => {
         const siblingMount = paths.join(root, sibling);
         const siblingCache = writableCacheDirFor(paths, siblingMount);
         expect(yield* inspectWritablePendingState(siblingCache, siblingMount, root)).toBe("clean");
-        expect(yield* prepareWritableCacheDir(siblingCache, siblingMount, root)).toEqual({
-          hadPendingDirty: false,
-        });
+        expect(
+          (yield* prepareWritableCacheDir(siblingCache, siblingMount, root)).hadPendingDirty,
+        ).toBe(false);
       }
 
       // Removing only the guard marker still leaves the cache marker blocking remounting.
@@ -861,9 +1006,9 @@ describe("superviseSandboxFilesMount", () => {
       // Only after both markers are reconciled and removed does preparation succeed.
       yield* fs.remove(cacheMarker);
       expect(yield* inspectWritablePendingState(bothCache, bothMount, root)).toBe("clean");
-      expect(yield* prepareWritableCacheDir(bothCache, bothMount, root)).toEqual({
-        hadPendingDirty: false,
-      });
+      expect((yield* prepareWritableCacheDir(bothCache, bothMount, root)).hadPendingDirty).toBe(
+        false,
+      );
 
       // Previous kind-prefixed markers (`.recovery-required-cache-<slug>.json` and
       // `.recovery-required-guard-<slug>.json`) still block their recorded mount while using the
@@ -891,9 +1036,9 @@ describe("superviseSandboxFilesMount", () => {
         expect(yield* inspectWritablePendingState(siblingCache, collidingSibling, root)).toBe(
           "clean",
         );
-        expect(yield* prepareWritableCacheDir(siblingCache, collidingSibling, root)).toEqual({
-          hadPendingDirty: false,
-        });
+        expect(
+          (yield* prepareWritableCacheDir(siblingCache, collidingSibling, root)).hadPendingDirty,
+        ).toBe(false);
         yield* fs.remove(prevMarker);
       }
 

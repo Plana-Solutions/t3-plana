@@ -14,12 +14,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { ChildProcess } from "effect/process";
+import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 export interface SandboxFilesMount {
   readonly path: string;
@@ -60,6 +62,11 @@ const WRITABLE_CACHE_CLEAN_POLLS = 2;
 
 const RFC3339_TIMESTAMP =
   /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
+const STRICT_INT64_TOKEN = /^-?(?:0|[1-9]\d*)$/u;
+const PROJECT_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,36}[a-z0-9]$/u;
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const MAX_VFS_META_JSON_DEPTH = 32;
 
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 
@@ -73,27 +80,315 @@ const isValidRfc3339Timestamp = (value: string): boolean => {
   return day <= maxDay;
 };
 
-const decodeVfsMeta = Schema.decodeUnknownExit(
-  Schema.fromJsonString(
-    Schema.Struct({
-      Dirty: Schema.Boolean,
-      ModTime: Schema.optional(Schema.NullOr(Schema.String)),
-      ATime: Schema.optional(Schema.NullOr(Schema.String)),
-      Fingerprint: Schema.optional(Schema.NullOr(Schema.String)),
-      Size: Schema.optional(Schema.Number),
-      Rs: Schema.optional(
-        Schema.NullOr(
-          Schema.Array(
-            Schema.Struct({
-              Pos: Schema.Number,
-              Size: Schema.Number,
-            }),
-          ),
-        ),
-      ),
-    }),
-  ),
-);
+// Match Go's `strings.EqualFold` on ASCII field names (including U+017F `ſ` -> `s` and U+212A `K` -> `k`).
+const foldGoJsonKey = (key: string): string =>
+  key.toLowerCase().replaceAll("\u017f", "s").replaceAll("\u212a", "k");
+
+const parseStrictGoInt64 = (rawToken: string): number | undefined => {
+  if (!STRICT_INT64_TOKEN.test(rawToken)) return undefined;
+  const value = BigInt(rawToken);
+  if (value < MIN_SAFE_BIGINT || value > MAX_SAFE_BIGINT) return undefined;
+  return Number(value);
+};
+
+type StrictJsonValue =
+  | { readonly kind: "null" }
+  | { readonly kind: "boolean"; readonly value: boolean }
+  | { readonly kind: "number"; readonly raw: string }
+  | { readonly kind: "string"; readonly value: string; readonly hasEscape: boolean }
+  | { readonly kind: "array"; readonly items: ReadonlyArray<StrictJsonValue> }
+  | {
+      readonly kind: "object";
+      readonly entries: ReadonlyArray<{ readonly key: string; readonly value: StrictJsonValue }>;
+    };
+
+const parseStrictJson = (raw: string): StrictJsonValue | undefined => {
+  let pos = 0;
+  const len = raw.length;
+
+  const skipWs = () => {
+    while (pos < len) {
+      const ch = raw.charCodeAt(pos);
+      if (ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d) {
+        pos += 1;
+      } else {
+        break;
+      }
+    }
+  };
+
+  const parseString = ():
+    | { readonly kind: "string"; readonly value: string; readonly hasEscape: boolean }
+    | undefined => {
+    if (raw.charCodeAt(pos) !== 0x22) return undefined;
+    pos += 1;
+    let out = "";
+    let hasEscape = false;
+    while (pos < len) {
+      const ch = raw.charCodeAt(pos);
+      if (ch === 0x22) {
+        pos += 1;
+        return { kind: "string", value: out, hasEscape };
+      }
+      if (ch < 0x20) return undefined;
+      if (ch === 0x5c) {
+        hasEscape = true;
+        pos += 1;
+        if (pos >= len) return undefined;
+        const esc = raw[pos]!;
+        pos += 1;
+        switch (esc) {
+          case '"':
+            out += '"';
+            break;
+          case "\\":
+            out += "\\";
+            break;
+          case "/":
+            out += "/";
+            break;
+          case "b":
+            out += "\b";
+            break;
+          case "f":
+            out += "\f";
+            break;
+          case "n":
+            out += "\n";
+            break;
+          case "r":
+            out += "\r";
+            break;
+          case "t":
+            out += "\t";
+            break;
+          case "u": {
+            const hex = raw.slice(pos, pos + 4);
+            if (!/^[0-9a-fA-F]{4}$/u.test(hex)) return undefined;
+            out += String.fromCharCode(Number.parseInt(hex, 16));
+            pos += 4;
+            break;
+          }
+          default:
+            return undefined;
+        }
+      } else {
+        out += raw[pos]!;
+        pos += 1;
+      }
+    }
+    return undefined;
+  };
+
+  const parseNumber = (): { readonly kind: "number"; readonly raw: string } | undefined => {
+    const start = pos;
+    if (raw[pos] === "-") pos += 1;
+    if (pos >= len) return undefined;
+    if (raw[pos] === "0") {
+      pos += 1;
+    } else if (raw[pos]! >= "1" && raw[pos]! <= "9") {
+      while (pos < len && raw[pos]! >= "0" && raw[pos]! <= "9") pos += 1;
+    } else {
+      return undefined;
+    }
+    if (pos < len && raw[pos] === ".") {
+      pos += 1;
+      const fracStart = pos;
+      while (pos < len && raw[pos]! >= "0" && raw[pos]! <= "9") pos += 1;
+      if (pos === fracStart) return undefined;
+    }
+    if (pos < len && (raw[pos] === "e" || raw[pos] === "E")) {
+      pos += 1;
+      if (pos < len && (raw[pos] === "+" || raw[pos] === "-")) pos += 1;
+      const expStart = pos;
+      while (pos < len && raw[pos]! >= "0" && raw[pos]! <= "9") pos += 1;
+      if (pos === expStart) return undefined;
+    }
+    return { kind: "number", raw: raw.slice(start, pos) };
+  };
+
+  const parseValue = (depth: number): StrictJsonValue | undefined => {
+    if (depth > MAX_VFS_META_JSON_DEPTH) return undefined;
+    skipWs();
+    if (pos >= len) return undefined;
+    const ch = raw[pos]!;
+    if (ch === "{") {
+      pos += 1;
+      skipWs();
+      const entries: Array<{ readonly key: string; readonly value: StrictJsonValue }> = [];
+      if (raw[pos] === "}") {
+        pos += 1;
+        return { kind: "object", entries };
+      }
+      for (;;) {
+        skipWs();
+        const keyNode = parseString();
+        if (!keyNode) return undefined;
+        skipWs();
+        if (raw[pos] !== ":") return undefined;
+        pos += 1;
+        const valNode = parseValue(depth + 1);
+        if (!valNode) return undefined;
+        entries.push({ key: keyNode.value, value: valNode });
+        skipWs();
+        if (raw[pos] === "}") {
+          pos += 1;
+          return { kind: "object", entries };
+        }
+        if (raw[pos] !== ",") return undefined;
+        pos += 1;
+      }
+    }
+    if (ch === "[") {
+      pos += 1;
+      skipWs();
+      const items: Array<StrictJsonValue> = [];
+      if (raw[pos] === "]") {
+        pos += 1;
+        return { kind: "array", items };
+      }
+      for (;;) {
+        const item = parseValue(depth + 1);
+        if (!item) return undefined;
+        items.push(item);
+        skipWs();
+        if (raw[pos] === "]") {
+          pos += 1;
+          return { kind: "array", items };
+        }
+        if (raw[pos] !== ",") return undefined;
+        pos += 1;
+      }
+    }
+    if (ch === '"') return parseString();
+    if (ch === "-" || (ch >= "0" && ch <= "9")) return parseNumber();
+    if (raw.startsWith("true", pos)) {
+      pos += 4;
+      return { kind: "boolean", value: true };
+    }
+    if (raw.startsWith("false", pos)) {
+      pos += 5;
+      return { kind: "boolean", value: false };
+    }
+    if (raw.startsWith("null", pos)) {
+      pos += 4;
+      return { kind: "null" };
+    }
+    return undefined;
+  };
+
+  const value = parseValue(0);
+  if (!value) return undefined;
+  skipWs();
+  return pos === len ? value : undefined;
+};
+
+interface ParsedVfsMeta {
+  readonly Dirty: boolean;
+  readonly Size?: number | undefined;
+  readonly Rs?: ReadonlyArray<{ readonly Pos: number; readonly Size: number }> | null | undefined;
+}
+
+const VFS_META_CANONICAL_KEYS: Readonly<Record<string, string>> = {
+  modtime: "ModTime",
+  atime: "ATime",
+  size: "Size",
+  rs: "Rs",
+  fingerprint: "Fingerprint",
+  dirty: "Dirty",
+};
+
+const VFS_RANGE_CANONICAL_KEYS: Readonly<Record<string, string>> = {
+  pos: "Pos",
+  size: "Size",
+};
+
+// Validate rclone's vfsMeta JSON using Go's `encoding/json` semantics: reject duplicate or
+// case-folded field collisions (e.g. `"Dirty":false,"dirty":true`), non-integer numeric tokens
+// (`5.0`, `5e0`), `\u`-escaped RFC 3339 timestamps, and invalid field types before reload.
+export const parseStrictVfsMeta = (raw: string): ParsedVfsMeta | undefined => {
+  const root = parseStrictJson(raw);
+  if (!root || root.kind !== "object") return undefined;
+
+  const seenFolded = new Set<string>();
+  let dirty: boolean | undefined;
+  let size: number | undefined;
+  let rs: ReadonlyArray<{ readonly Pos: number; readonly Size: number }> | null | undefined;
+
+  for (const { key, value } of root.entries) {
+    const folded = foldGoJsonKey(key);
+    if (seenFolded.has(folded)) return undefined;
+    seenFolded.add(folded);
+    const canonical = VFS_META_CANONICAL_KEYS[folded];
+    if (canonical !== undefined && key !== canonical) return undefined;
+
+    switch (canonical) {
+      case "Dirty": {
+        if (value.kind !== "boolean") return undefined;
+        dirty = value.value;
+        break;
+      }
+      case "ModTime":
+      case "ATime": {
+        if (value.kind === "null") break;
+        if (value.kind !== "string" || value.hasEscape || !isValidRfc3339Timestamp(value.value)) {
+          return undefined;
+        }
+        break;
+      }
+      case "Fingerprint": {
+        if (value.kind !== "null" && value.kind !== "string") return undefined;
+        break;
+      }
+      case "Size": {
+        if (value.kind !== "number") return undefined;
+        const parsedSize = parseStrictGoInt64(value.raw);
+        if (parsedSize === undefined) return undefined;
+        size = parsedSize;
+        break;
+      }
+      case "Rs": {
+        if (value.kind === "null") {
+          rs = null;
+          break;
+        }
+        if (value.kind !== "array") return undefined;
+        const ranges: Array<{ readonly Pos: number; readonly Size: number }> = [];
+        for (const item of value.items) {
+          if (item.kind !== "object") return undefined;
+          const seenRangeKeys = new Set<string>();
+          let rangePos: number | undefined;
+          let rangeSize: number | undefined;
+          for (const entry of item.entries) {
+            const rangeFolded = foldGoJsonKey(entry.key);
+            if (seenRangeKeys.has(rangeFolded)) return undefined;
+            seenRangeKeys.add(rangeFolded);
+            const rangeCanonical = VFS_RANGE_CANONICAL_KEYS[rangeFolded];
+            if (rangeCanonical !== undefined && entry.key !== rangeCanonical) return undefined;
+            if (rangeCanonical === "Pos") {
+              if (entry.value.kind !== "number") return undefined;
+              rangePos = parseStrictGoInt64(entry.value.raw);
+              if (rangePos === undefined) return undefined;
+            } else if (rangeCanonical === "Size") {
+              if (entry.value.kind !== "number") return undefined;
+              rangeSize = parseStrictGoInt64(entry.value.raw);
+              if (rangeSize === undefined) return undefined;
+            }
+          }
+          if (rangePos === undefined || rangeSize === undefined) return undefined;
+          ranges.push({ Pos: rangePos, Size: rangeSize });
+        }
+        rs = ranges;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  if (dirty === undefined) return undefined;
+  return { Dirty: dirty, Size: size, Rs: rs };
+};
 
 const decodeRecoveryMarker = Schema.decodeUnknownExit(
   Schema.fromJsonString(
@@ -153,20 +448,98 @@ const previousKindRecoveryMarkerFor = (
   directory: string = paths.dirname(mountPath),
 ): string => paths.join(directory, `.recovery-required-${kind}-${paths.basename(mountPath)}.json`);
 
-export const writableRecoveryMarkersFor = (
-  paths: Path.Path,
-  mountPath: string,
-  directory: string = paths.dirname(mountPath),
-): ReadonlyArray<string> => [
-  writableRecoveryMarkerFor(paths, mountPath, "cache", directory),
-  writableRecoveryMarkerFor(paths, mountPath, "guard", directory),
-  legacyRecoveryMarkerFor(paths, mountPath, directory),
-  previousKindRecoveryMarkerFor(paths, mountPath, "cache", directory),
-  previousKindRecoveryMarkerFor(paths, mountPath, "guard", directory),
-];
-
 export const writableGuardPrefixFor = (paths: Path.Path, mountPath: string): string =>
   `.guard-${paths.basename(mountPath)}.`;
+
+export interface SingleShotRcloneRegistry {
+  readonly register: (
+    target: string,
+    onRestartBlocked?: () => Effect.Effect<void>,
+  ) => Effect.Effect<void, never, Scope.Scope>;
+  readonly tryAcquire: (target: string) => {
+    readonly allowed: boolean;
+    readonly onRestartBlocked?: () => Effect.Effect<void>;
+  };
+}
+
+export const makeSingleShotRcloneRegistry = (): SingleShotRcloneRegistry => {
+  const active = new Map<
+    string,
+    { spawned: boolean; readonly onRestartBlocked?: () => Effect.Effect<void> }
+  >();
+  return {
+    register: (target, onRestartBlocked) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          active.set(target, {
+            spawned: false,
+            ...(onRestartBlocked ? { onRestartBlocked } : {}),
+          });
+        }),
+        () =>
+          Effect.sync(() => {
+            active.delete(target);
+          }),
+      ),
+    tryAcquire: (target) => {
+      const entry = active.get(target);
+      if (!entry) return { allowed: true };
+      if (entry.spawned) {
+        return {
+          allowed: false,
+          ...(entry.onRestartBlocked ? { onRestartBlocked: entry.onRestartBlocked } : {}),
+        };
+      }
+      entry.spawned = true;
+      return { allowed: true };
+    },
+  };
+};
+
+// Prevent Alchemy's internal crash-restart loop from launching a second rclone against an
+// unvalidated cache directory for the same guard target, and wrap Linux spawns with
+// PR_SET_PDEATHSIG when python3 is available.
+export const wrapRcloneSpawner = (
+  base: ChildProcessSpawner["Service"],
+  options: {
+    readonly registry: SingleShotRcloneRegistry;
+    readonly pdeathsig?: { readonly pid: () => number };
+  },
+): ChildProcessSpawner["Service"] => ({
+  ...base,
+  spawn: Effect.fn("ChildProcessSpawner.spawn")(function* (command) {
+    if (
+      command._tag === "StandardCommand" &&
+      command.command === "rclone" &&
+      command.args.every((arg): arg is string => typeof arg === "string")
+    ) {
+      const mountTarget = command.args[0] === "mount" ? command.args[2] : undefined;
+      if (mountTarget !== undefined) {
+        const decision = options.registry.tryAcquire(mountTarget);
+        if (!decision.allowed) {
+          if (decision.onRestartBlocked) {
+            yield* decision.onRestartBlocked().pipe(Effect.ignore);
+          }
+          return yield* PlatformError.badArgument({
+            module: "ChildProcessSpawner",
+            method: "spawn",
+            description: `Refusing internal rclone restart for ${mountTarget}; supervisor handles cache validation`,
+          });
+        }
+      }
+      if (options.pdeathsig) {
+        return yield* base.spawn(
+          ChildProcess.make(
+            "/usr/bin/python3",
+            ["-c", RCLONE_PDEATHSIG_PYTHON, String(options.pdeathsig.pid()), ...command.args],
+            command.options,
+          ),
+        );
+      }
+    }
+    return yield* base.spawn(command);
+  }),
+});
 
 const replaceMountLink = Effect.fn("SandboxFiles.replaceMountLink")(function* (
   path: string,
@@ -450,18 +823,13 @@ export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCa
         corrupt.add(rel);
         continue;
       }
-      const parsed = decodeVfsMeta(raw);
-      if (
-        Exit.isFailure(parsed) ||
-        (typeof parsed.value.ModTime === "string" &&
-          !isValidRfc3339Timestamp(parsed.value.ModTime)) ||
-        (typeof parsed.value.ATime === "string" && !isValidRfc3339Timestamp(parsed.value.ATime))
-      ) {
+      const parsed = parseStrictVfsMeta(raw);
+      if (parsed === undefined) {
         corrupt.add(rel);
       } else {
         validMeta.add(rel);
-        if (parsed.value.Dirty) {
-          validDirty.set(rel, parsed.value);
+        if (parsed.Dirty) {
+          validDirty.set(rel, parsed);
         }
       }
     }
@@ -784,6 +1152,32 @@ const findResidualGuardFiles = Effect.fn("SandboxFiles.findResidualGuardFiles")(
   return undefined;
 });
 
+const alternateOwnerForLegacyMarker = (
+  paths: Path.Path,
+  mountPath: string,
+  kind: "legacy" | "previous-cache" | "previous-guard",
+): string | undefined => {
+  const dir = paths.dirname(mountPath);
+  if (dir === SANDBOX_FILES_ROOT) return undefined;
+  const base = paths.basename(mountPath);
+  let alternateBase: string | undefined;
+  if (kind === "legacy") {
+    if (base.startsWith("cache-")) {
+      alternateBase = base.slice("cache-".length);
+    } else if (base.startsWith("guard-")) {
+      alternateBase = base.slice("guard-".length);
+    }
+  } else if (kind === "previous-cache") {
+    alternateBase = `cache-${base}`;
+  } else {
+    alternateBase = `guard-${base}`;
+  }
+  if (alternateBase === undefined || !PROJECT_SLUG_PATTERN.test(alternateBase)) {
+    return undefined;
+  }
+  return paths.join(dir, alternateBase);
+};
+
 const findBlockingRecoveryMarker = Effect.fn("SandboxFiles.findBlockingRecoveryMarker")(function* (
   mountPath: string,
   recoveryParentDir: string,
@@ -799,19 +1193,32 @@ const findBlockingRecoveryMarker = Effect.fn("SandboxFiles.findBlockingRecoveryM
       return marker;
     }
   }
-  const legacyMarkers = [
-    legacyRecoveryMarkerFor(paths, mountPath, recoveryParentDir),
-    previousKindRecoveryMarkerFor(paths, mountPath, "cache", recoveryParentDir),
-    previousKindRecoveryMarkerFor(paths, mountPath, "guard", recoveryParentDir),
+  const legacyCandidates: ReadonlyArray<{
+    readonly marker: string;
+    readonly kind: "legacy" | "previous-cache" | "previous-guard";
+  }> = [
+    { marker: legacyRecoveryMarkerFor(paths, mountPath, recoveryParentDir), kind: "legacy" },
+    {
+      marker: previousKindRecoveryMarkerFor(paths, mountPath, "cache", recoveryParentDir),
+      kind: "previous-cache",
+    },
+    {
+      marker: previousKindRecoveryMarkerFor(paths, mountPath, "guard", recoveryParentDir),
+      kind: "previous-guard",
+    },
   ];
-  for (const marker of legacyMarkers) {
+  for (const { marker, kind } of legacyCandidates) {
     if (!(yield* fs.exists(marker))) continue;
+    const alternateOwner = alternateOwnerForLegacyMarker(paths, mountPath, kind);
+    if (alternateOwner === undefined) {
+      return marker;
+    }
     const raw = yield* fs.readFileString(marker).pipe(Effect.catch(() => Effect.undefined));
     if (raw === undefined) {
       return marker;
     }
     const parsed = decodeRecoveryMarker(raw);
-    if (Exit.isFailure(parsed) || parsed.value.mount === mountPath) {
+    if (Exit.isFailure(parsed) || parsed.value.mount !== alternateOwner) {
       return marker;
     }
   }
@@ -1049,7 +1456,7 @@ export interface SandboxFilesDeps {
     options: Cloudflare.R2.MountAnyBucketOptions,
   ) => Effect.Effect<
     string | SandboxFilesMountHandle,
-    Cloudflare.R2.MountError | SandboxFilesRecoveryError | PlatformError,
+    Cloudflare.R2.MountError | SandboxFilesRecoveryError | PlatformError.PlatformError,
     Scope.Scope
   >;
   readonly fetchCredentials: (

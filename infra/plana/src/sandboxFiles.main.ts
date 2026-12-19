@@ -23,7 +23,6 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 import {
   type MountReleaseStatus,
-  RCLONE_PDEATHSIG_PYTHON,
   SANDBOX_FILES_MOUNTS,
   SandboxFilesMountLockError,
   SandboxFilesRecoveryError,
@@ -34,6 +33,7 @@ import {
   findGuardFuseMounts,
   findOrphanRclonePids,
   inspectWritablePendingState,
+  makeSingleShotRcloneRegistry,
   parseFuseMountedFromProcMounts,
   prepareWritableCacheDir,
   projectOutputsMount,
@@ -43,6 +43,7 @@ import {
   sandboxFilesConfigFromEnv,
   sandboxFilesExitCode,
   waitForWritableCacheClean,
+  wrapRcloneSpawner,
   writableCacheDirFor,
   writableGuardPrefixFor,
 } from "./sandboxFiles.ts";
@@ -70,42 +71,28 @@ const runtimeContext: Alchemy.BaseRuntimeContext = {
   set: (id) => Effect.succeed(id),
 };
 
-const PdeathsigSpawnerLayer = Layer.effect(
+const rcloneSpawnRegistry = makeSingleShotRcloneRegistry();
+
+const GuardedRcloneSpawnerLayer = Layer.effect(
   ChildProcessSpawner,
   Effect.gen(function* () {
     const base = yield* ChildProcessSpawner;
     const fs = yield* FileSystem.FileSystem;
-    const enabled =
+    const pdeathsigEnabled =
       (yield* fs.exists("/proc/self").pipe(Effect.orElseSucceed(() => false))) &&
       (yield* fs.exists("/usr/bin/python3").pipe(Effect.orElseSucceed(() => false)));
-    if (!enabled) return base;
-    return {
-      ...base,
-      spawn: Effect.fn("ChildProcessSpawner.spawn")(function* (command) {
-        if (
-          command._tag === "StandardCommand" &&
-          command.command === "rclone" &&
-          command.args.every((arg): arg is string => typeof arg === "string")
-        ) {
-          return yield* base.spawn(
-            ChildProcess.make(
-              "/usr/bin/python3",
-              ["-c", RCLONE_PDEATHSIG_PYTHON, String(currentProcessPid()), ...command.args],
-              command.options,
-            ),
-          );
-        }
-        return yield* base.spawn(command);
-      }),
-    };
+    return wrapRcloneSpawner(base, {
+      registry: rcloneSpawnRegistry,
+      ...(pdeathsigEnabled ? { pdeathsig: { pid: currentProcessPid } } : {}),
+    });
   }),
 );
 
-const PdeathsigNodeServices = PdeathsigSpawnerLayer.pipe(Layer.provideMerge(NodeServices.layer));
+const GuardedNodeServices = GuardedRcloneSpawnerLayer.pipe(Layer.provideMerge(NodeServices.layer));
 
 const MountBucketHost = Cloudflare.R2.MountBucketLive.pipe(
   Layer.provide(Layer.succeed(Self, { Type: "Plana.Sandbox", LogicalId: "SandboxFiles" })),
-  Layer.provideMerge(Layer.mergeAll(PdeathsigNodeServices, FetchHttpClient.layer)),
+  Layer.provideMerge(Layer.mergeAll(GuardedNodeServices, FetchHttpClient.layer)),
 );
 
 const runSystemCommand = Effect.fn("SandboxFiles.runSystemCommand")(function* (
@@ -336,6 +323,15 @@ const program = Effect.gen(function* () {
         }),
     );
 
+    const publishScope = yield* Scope.make();
+    const healthy = yield* Ref.make(true);
+    const unhealthySignal = yield* Deferred.make<void>();
+    const markUnhealthy = Effect.gen(function* () {
+      yield* Ref.set(healthy, false);
+      yield* Scope.close(publishScope, Exit.void);
+      yield* Deferred.succeed(unhealthySignal, undefined).pipe(Effect.ignore);
+    });
+
     if (isWritable) {
       yield* Effect.addFinalizer(() =>
         finalizeWritableCacheDir(cacheDir!, path, directory).pipe(
@@ -346,32 +342,31 @@ const program = Effect.gen(function* () {
         ),
       );
     }
+    // Register single-shot spawn enforcement BEFORE `mount` so its release runs AFTER Alchemy's
+    // mount finalizer has stopped its internal restart loop; unexpected rclone exits trigger
+    // `markUnhealthy` so Plana re-validates the cache before any replacement rclone starts.
+    yield* rcloneSpawnRegistry.register(target, () => markUnhealthy);
     yield* mount(
       cacheDir !== undefined
         ? { ...options, path: target, cacheDir }
         : { ...options, path: target },
     );
     if (isWritable) {
-      // Wait for rclone's VFS writeback to finish while the mount is still alive; any still-dirty
-      // cache after unmount stays in place for resumption (or is quarantined if corrupt).
+      // Wait for rclone's VFS writeback to finish while the mount is still alive; skip waiting if
+      // rclone has already exited unexpectedly so finalizeWritableCacheDir can run immediately.
       yield* Effect.addFinalizer(() =>
-        waitForWritableCacheClean(cacheDir!, path).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.provideService(Path.Path, paths),
-          Effect.asVoid,
-        ),
+        Effect.gen(function* () {
+          if (!(yield* Ref.get(healthy))) return;
+          yield* waitForWritableCacheClean(cacheDir!, path).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, paths),
+            Effect.asVoid,
+          );
+        }),
       );
     }
 
-    const publishScope = yield* Scope.make();
     yield* Effect.addFinalizer(() => Scope.close(publishScope, Exit.void));
-    const healthy = yield* Ref.make(true);
-    const unhealthySignal = yield* Deferred.make<void>();
-    const markUnhealthy = Effect.gen(function* () {
-      yield* Ref.set(healthy, false);
-      yield* Scope.close(publishScope, Exit.void);
-      yield* Deferred.succeed(unhealthySignal, undefined).pipe(Effect.ignore);
-    });
 
     if (hasProcMounts) {
       yield* Effect.gen(function* () {
@@ -413,7 +408,7 @@ const program = Effect.gen(function* () {
         Effect.provideService(Path.Path, paths),
         Effect.forkScoped,
       );
-    } else {
+    } else if (yield* Ref.get(healthy)) {
       yield* publish;
     }
 

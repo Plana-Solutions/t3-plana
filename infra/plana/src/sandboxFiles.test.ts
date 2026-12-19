@@ -17,6 +17,10 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as Sink from "effect/Sink";
+import { ChildProcess } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -34,7 +38,9 @@ import {
   findOrphanRclonePids,
   inspectWritableCacheDir,
   inspectWritablePendingState,
+  makeSingleShotRcloneRegistry,
   parseFuseMountedFromProcMounts,
+  parseStrictVfsMeta,
   prepareWritableCacheDir,
   reserveMountPath,
   runSandboxFiles,
@@ -42,6 +48,7 @@ import {
   sandboxFilesExitCode,
   superviseSandboxFilesMount,
   waitForWritableCacheClean,
+  wrapRcloneSpawner,
   writableCacheDirFor,
   writableGuardPrefixFor,
   writableRecoveryMarkerFor,
@@ -511,52 +518,75 @@ describe("superviseSandboxFilesMount", () => {
           dirtyFiles: ["r2/bucket/outputs/patch.bin"],
         });
 
-        // Case 3d: Malformed timestamps or non-string Fingerprint in vfsMeta classify as corrupt
-        // because rclone rejects undecodable metadata and deletes the backing cache file.
-        for (const [label, meta] of [
+        // Case 3d: Malformed timestamps, non-string Fingerprint, non-integer Go int64 tokens
+        // (`5.0`, `5e0`), `\u`-escaped timestamps, and duplicate/case-folded keys (`"Dirty":false,"dirty":true`)
+        // all classify as corrupt so rclone never reloads or deletes them.
+        for (const [label, rawMeta] of [
           [
             "bad-modtime",
-            {
+            JSON.stringify({
               ModTime: "not-a-date",
               ATime: "2026-12-18T12:00:00Z",
               Size: 5,
               Rs: [{ Pos: 0, Size: 5 }],
               Fingerprint: "fp",
               Dirty: true,
-            },
+            }),
           ],
           [
             "bad-atime",
-            {
+            JSON.stringify({
               ModTime: "2026-12-18T12:00:00Z",
               ATime: "2026-02-29T12:00:00Z",
               Size: 5,
               Rs: [{ Pos: 0, Size: 5 }],
               Fingerprint: "fp",
               Dirty: true,
-            },
+            }),
           ],
           [
             "bad-fingerprint",
-            {
+            JSON.stringify({
               ModTime: "2026-12-18T12:00:00Z",
               ATime: "2026-12-18T12:00:00Z",
               Size: 5,
               Rs: [{ Pos: 0, Size: 5 }],
               Fingerprint: 12345,
               Dirty: true,
-            },
+            }),
+          ],
+          [
+            "float-size",
+            '{"ModTime":"2026-12-18T12:00:00Z","ATime":"2026-12-18T12:00:00Z","Size":5.0,"Rs":[{"Pos":0,"Size":5}],"Fingerprint":"fp","Dirty":true}',
+          ],
+          [
+            "exp-range-size",
+            '{"ModTime":"2026-12-18T12:00:00Z","ATime":"2026-12-18T12:00:00Z","Size":5,"Rs":[{"Pos":0,"Size":5e0}],"Fingerprint":"fp","Dirty":true}',
+          ],
+          [
+            "escaped-timestamp",
+            '{"ModTime":"2026-12-18T12:00:00\\u005a","ATime":"2026-12-18T12:00:00Z","Size":5,"Rs":[{"Pos":0,"Size":5}],"Fingerprint":"fp","Dirty":true}',
+          ],
+          [
+            "case-folded-dirty-collision",
+            '{"ModTime":"2026-12-18T12:00:00Z","ATime":"2026-12-18T12:00:00Z","Size":5,"Rs":[{"Pos":0,"Size":5}],"Fingerprint":"fp","Dirty":false,"dirty":true}',
+          ],
+          [
+            "lowercase-dirty-only",
+            '{"ModTime":"2026-12-18T12:00:00Z","ATime":"2026-12-18T12:00:00Z","Size":5,"Rs":[{"Pos":0,"Size":5}],"Fingerprint":"fp","dirty":true}',
+          ],
+          [
+            "unicode-fold-size",
+            '{"ModTime":"2026-12-18T12:00:00Z","ATime":"2026-12-18T12:00:00Z","\\u017fize":5,"Rs":[{"Pos":0,"Size":5}],"Fingerprint":"fp","Dirty":true}',
           ],
         ] as const) {
+          expect(parseStrictVfsMeta(rawMeta)).toBeUndefined();
           const badMount = paths.join(root, `case-${label}`);
           const badCache = writableCacheDirFor(paths, badMount);
           yield* fs.makeDirectory(`${badCache}/vfs/r2/bucket/outputs`, { recursive: true });
           yield* fs.makeDirectory(`${badCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
           yield* fs.writeFileString(`${badCache}/vfs/r2/bucket/outputs/doc.bin`, "12345");
-          yield* fs.writeFileString(
-            `${badCache}/vfsMeta/r2/bucket/outputs/doc.bin`,
-            JSON.stringify(meta),
-          );
+          yield* fs.writeFileString(`${badCache}/vfsMeta/r2/bucket/outputs/doc.bin`, rawMeta);
           expect(yield* inspectWritableCacheDir(badCache)).toEqual({
             status: "corrupt",
             clean: false,
@@ -848,6 +878,36 @@ describe("superviseSandboxFilesMount", () => {
         yield* fs.remove(prevMarker);
       }
 
+      // Invalid or unrelated `mount` ownership inside legacy or previous markers must fail closed
+      // (only a valid colliding alternate owner that could have generated that filename is ignored).
+      for (const badOwner of ["", "/unrelated/mount", paths.join(root, "other-slug")]) {
+        const targetMount = paths.join(root, "case-invalid");
+        const targetCache = writableCacheDirFor(paths, targetMount);
+        for (const markerName of [
+          ".recovery-required-case-invalid.json",
+          ".recovery-required-cache-case-invalid.json",
+          ".recovery-required-guard-case-invalid.json",
+        ]) {
+          const badMarker = paths.join(root, markerName);
+          yield* fs.writeFileString(
+            badMarker,
+            JSON.stringify({
+              mount: badOwner,
+              recovery: paths.join(root, ".dirty-cache-recovery-1"),
+              dirtyFiles: ["file.txt"],
+              recordedAtMs: 1,
+            }),
+          );
+          expect(yield* inspectWritablePendingState(targetCache, targetMount, root)).toBe(
+            "corrupt",
+          );
+          expect(
+            yield* Effect.flip(prepareWritableCacheDir(targetCache, targetMount, root)),
+          ).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
+          yield* fs.remove(badMarker);
+        }
+      }
+
       // If marker creation fails (e.g. ENOSPC / unwritable parent), residual files in the guard
       // directory still block subsequent prepareWritableCacheDir on restart.
       const roParent = paths.join(root, "ro-guard-parent");
@@ -980,6 +1040,85 @@ describe("superviseSandboxFilesMount", () => {
           true,
         );
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "blocks internal rclone restarts for a registered guard target so supervisor revalidates cache",
+    () =>
+      Effect.gen(function* () {
+        const spawned: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
+          [];
+        const baseSpawner = ChildProcessSpawner.make((command) =>
+          Effect.sync(() => {
+            if (command._tag === "StandardCommand") {
+              spawned.push({
+                command: command.command,
+                args: command.args.map((arg) =>
+                  typeof arg === "string" ? arg : Redacted.value(arg),
+                ),
+              });
+            }
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(100),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(0),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.empty,
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }),
+        );
+
+        const registry = makeSingleShotRcloneRegistry();
+        const guarded = wrapRcloneSpawner(baseSpawner, {
+          registry,
+          pdeathsig: { pid: () => 4242 },
+        });
+        const target = "/mnt/plana/.guard-outputs.abc123/mount";
+        const mountCmd = ChildProcess.make("rclone", [
+          "mount",
+          "r2:bucket/outputs",
+          target,
+          "--cache-dir",
+          "/mnt/plana/.cache-outputs",
+        ]);
+
+        let restartBlockedCount = 0;
+        const mountScope = yield* Scope.make();
+        yield* registry
+          .register(target, () => Effect.sync(() => void (restartBlockedCount += 1)))
+          .pipe(Effect.provideService(Scope.Scope, mountScope));
+
+        // First spawn succeeds and applies the pdeathsig wrapper.
+        yield* guarded.spawn(mountCmd).pipe(Effect.provideService(Scope.Scope, mountScope));
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0]!.command).toBe("/usr/bin/python3");
+        expect(spawned[0]!.args.slice(0, 3)).toEqual(["-c", RCLONE_PDEATHSIG_PYTHON, "4242"]);
+        expect(spawned[0]!.args[3]).toBe("mount");
+        expect(restartBlockedCount).toBe(0);
+
+        // Simulated Alchemy internal crash-restart on the same guard target is refused without
+        // launching a second rclone process and notifies the supervisor to run recovery.
+        const secondAttempt = yield* guarded
+          .spawn(mountCmd)
+          .pipe(Effect.provideService(Scope.Scope, mountScope), Effect.result);
+        expect(Result.isFailure(secondAttempt)).toBe(true);
+        expect(spawned).toHaveLength(1);
+        expect(restartBlockedCount).toBe(1);
+
+        // Closing the mount scope cleans up the registry entry.
+        yield* Scope.close(mountScope, Exit.void);
+        expect(registry.tryAcquire(target)).toEqual({ allowed: true });
+      }),
   );
 
   it("matches only orphaned rclone processes and guard FUSE mounts for the target mount", () => {

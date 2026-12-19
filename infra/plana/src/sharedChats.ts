@@ -20,6 +20,8 @@ import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Layer from "effect/Layer";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import {
@@ -36,14 +38,12 @@ import {
 import { hmacSign } from "./sandboxBackup.ts";
 
 const organizationShareId = Schema.String.check(Schema.isPattern(/^org_[A-Za-z0-9_-]{22}$/));
-const registration = Schema.decodeUnknownOption(
-  Schema.Struct({
-    shareId: organizationShareId,
-    host: Schema.String,
-    title: Schema.String.check(Schema.isMaxLength(512)),
-    colleagues: PlanaChatRecipients,
-  }),
-);
+const Registration = Schema.Struct({
+  shareId: organizationShareId,
+  host: Schema.String,
+  title: Schema.String.check(Schema.isMaxLength(512)),
+  colleagues: PlanaChatRecipients,
+});
 const encodeColleagues = Schema.encodeEffect(Schema.fromJsonString(PlanaChatRecipients));
 const denied = HttpServerResponse.empty({ status: 403 });
 const noStore = { "cache-control": "private, no-store, no-transform" };
@@ -88,9 +88,8 @@ export const sharedChats = (config: {
     return managedEndpointHostname(stage, zone, hash);
   });
 
-  const register = Effect.fn("SharedChats.register")(function* (
-    request: HttpServerRequest.HttpServerRequest,
-  ) {
+  const register = Effect.fn("SharedChats.register")(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
     const token = request.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
     if (!token) return denied;
     const owner = yield* verifyProjectFilesToken(key, token);
@@ -108,7 +107,7 @@ export const sharedChats = (config: {
       return HttpServerResponse.empty({ status: 204 });
     }
     if (request.method !== "POST") return denied;
-    const body = registration(yield* request.json.pipe(Effect.orElseSucceed(() => null)));
+    const body = yield* HttpServerRequest.schemaBodyJson(Registration).pipe(Effect.option);
     if (Option.isNone(body) || body.value.host !== (yield* endpoint(owner))) return denied;
     const { shareId, title, colleagues } = body.value;
     const rows = yield* db
@@ -131,10 +130,9 @@ export const sharedChats = (config: {
     return HttpServerResponse.empty({ status: 204 });
   });
 
-  return Effect.gen(function* () {
+  const viewerRoute = Effect.fn("SharedChats.viewer")(function* (route?: string) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = new URL(request.url, origin);
-    if (url.pathname === "/v1/internal/share-chat") return yield* register(request);
     if (!(request.source instanceof Request)) return denied;
     const source = request.source;
     if (
@@ -149,7 +147,7 @@ export const sharedChats = (config: {
     const viewer = (yield* current)?.id;
     if (!viewer) return denied;
     const id = url.searchParams.get("share");
-    if (url.pathname === PLANA_SHARED_CHATS) {
+    if (route === undefined) {
       if (request.method !== "GET") return denied;
       const rows = yield* db
         .prepare(
@@ -161,7 +159,6 @@ export const sharedChats = (config: {
         .all();
       return HttpServerResponse.jsonUnsafe(rows.results, { headers: noStore });
     }
-    const route = url.pathname.slice(PLANA_SHARED_CHATS.length + 1);
     if (!id || !allowed.has(route) || request.method !== (route === "messages" ? "POST" : "GET"))
       return denied;
     const lookup = db
@@ -290,4 +287,14 @@ export const sharedChats = (config: {
       },
     });
   });
+
+  return Layer.mergeAll(
+    HttpRouter.add("*", "/v1/internal/share-chat", register()),
+    HttpRouter.add("*", PLANA_SHARED_CHATS, viewerRoute()),
+    HttpRouter.add(
+      "*",
+      `${PLANA_SHARED_CHATS}/*`,
+      Effect.flatMap(HttpRouter.params, (params) => viewerRoute(params["*"] ?? "")),
+    ),
+  );
 };

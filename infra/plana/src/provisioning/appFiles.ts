@@ -30,12 +30,10 @@ const command = Schema.Union([
   }),
 ]);
 const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(command));
-const envelope = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    message: Schema.String.check(Schema.isMaxLength(8192)),
-    signature: Schema.String.check(Schema.isPattern(/^[\w-]{86}$/)),
-  }),
-);
+const Envelope = Schema.Struct({
+  message: Schema.String.check(Schema.isMaxLength(8192)),
+  signature: Schema.String.check(Schema.isPattern(/^[\w-]{86}$/)),
+});
 const assignment = Schema.decodeUnknownEffect(
   Schema.Struct({
     orgId: OrgId,
@@ -109,10 +107,8 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     if (request.method !== "POST") return denied;
-    const body = yield* envelope(
-      yield* request.json.pipe(
-        Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(16)),
-      ),
+    const body = yield* HttpServerRequest.schemaBodyJson(Envelope).pipe(
+      Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(16)),
     );
     const { app } = yield* parse(body.message);
     const row = yield* assignment(

@@ -1,7 +1,7 @@
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { PLANA_SHARED_CHATS, type ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { sandboxReleasePath, tracePath } from "@t3tools/contracts/sandbox";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import { isPlainRecord } from "@t3tools/shared/managedPolicySettings";
@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as FindMyWay from "effect/http/FindMyWay";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
@@ -36,7 +37,7 @@ import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
-import { POLICY_PROD_DOMAIN, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
+import { POLICY_PROD_DOMAIN, policyOrigin, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 const DASHBOARD_ZONE = "planasolutions.ai";
@@ -254,10 +255,7 @@ export const layer = PolicyApi.make(
         ...(!isProd && { recipients: allowed }),
       });
     }
-    const authBaseUrl = Option.getOrElse(
-      configuredAuthBaseUrl,
-      () => `https://plana-policy-api-${stage}.planasolutions.workers.dev`,
-    )
+    const authBaseUrl = Option.getOrElse(configuredAuthBaseUrl, () => policyOrigin(stage))
       .trim()
       .replace(/\/+$/, "");
     const defaultAuthAudience =
@@ -447,11 +445,7 @@ export const layer = PolicyApi.make(
       const executor =
         runtime?.hasWorkspaceGrant && input.sandboxUser && Option.isSome(policySigningKey)
           ? {
-              url:
-                (isProd
-                  ? "https://" + POLICY_PROD_DOMAIN
-                  : "https://plana-policy-api-" + stage + ".plana-marketing-site.workers.dev") +
-                workspacePath,
+              url: policyOrigin(stage) + workspacePath,
               token: yield* workspaceToken(
                 policySigningKey.value,
                 { orgId: input.orgId, userId: input.sandboxUser },
@@ -614,58 +608,83 @@ export const layer = PolicyApi.make(
           ),
         })
       : undefined;
-    const fetch = Effect.gen(function* () {
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const { pathname } = new URL(request.url, "https://policy.plana.local");
-      if (pathname === workspacePath && Option.isSome(policySigningKey))
-        return yield* workspaceMcp(policySigningKey.value, resolveUserOrgRole, (id) =>
-          orgPolicyObjects
-            .jurisdiction("eu")
-            .getByName(id)
-            .workspaceAccess(id, stage)
-            .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
-        ).pipe(Effect.provide(FetchHttpClient.layer));
-      if (pathname === "/v1/app-files" && provisioningConfig)
-        return yield* fileApi(fileDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
-          Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-        );
-      if (
-        chats &&
-        (pathname === "/v1/internal/share-chat" ||
-          pathname === PLANA_SHARED_CHATS ||
-          pathname.startsWith(PLANA_SHARED_CHATS + "/"))
-      )
-        return yield* chats;
-      if (pathname.startsWith(sandboxReleasePath + "/") && Option.isSome(filesKey)) {
-        return yield* SandboxReleases.serve(
-          request,
-          pathname,
-          filesKey.value,
-          resolveUserOrgRole,
-          releases,
-        ).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
-      }
-      if (pathname === tracePath && braintrust && Option.isSome(filesKey)) {
-        return yield* AgentTraces.ingest(
-          request,
-          filesKey.value,
-          braintrust,
-          resolveUserOrgRole,
-          (orgId, revisions) =>
-            orgPolicyObjects
-              .jurisdiction("eu")
-              .getByName(orgId)
-              .promptVersions(revisions)
-              .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
-        ).pipe(Effect.provide(appLayer));
-      }
-      return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
-        ? yield* guardAuthRateLimit(request, pathname, {
-            allow: allowAuthRequest,
-            onAllow: auth.fetch,
-          })
-        : yield* policyFetch;
-    });
+    const rateLimitAuth = HttpRouter.middleware((onAllow) =>
+      Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+        guardAuthRateLimit(request, new URL(request.url, "https://policy.plana.local").pathname, {
+          allow: allowAuthRequest,
+          onAllow,
+        }),
+      ),
+    ).layer;
+    // Routes take every method and answer a wrong one themselves: falling through would reach the
+    // policy API's CORS router. Strict matching keeps the literal path checks these routes had.
+    const fetch = Layer.mergeAll(
+      Option.isSome(policySigningKey)
+        ? HttpRouter.add(
+            "*",
+            workspacePath,
+            workspaceMcp(policySigningKey.value, resolveUserOrgRole, (id) =>
+              orgPolicyObjects
+                .jurisdiction("eu")
+                .getByName(id)
+                .workspaceAccess(id, stage)
+                .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+            ).pipe(Effect.provide(FetchHttpClient.layer)),
+          )
+        : Layer.empty,
+      provisioningConfig
+        ? HttpRouter.add(
+            "*",
+            "/v1/app-files",
+            fileApi(fileDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
+              Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+            ),
+          )
+        : Layer.empty,
+      chats ?? Layer.empty,
+      Option.isSome(filesKey)
+        ? HttpRouter.add("*", `${sandboxReleasePath}/*`, (request) =>
+            HttpRouter.params.pipe(
+              Effect.flatMap((params) =>
+                SandboxReleases.serve(
+                  request,
+                  params["*"] ?? "",
+                  filesKey.value,
+                  resolveUserOrgRole,
+                  releases,
+                ),
+              ),
+              Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+            ),
+          )
+        : Layer.empty,
+      braintrust && Option.isSome(filesKey)
+        ? HttpRouter.add("*", tracePath, (request) =>
+            AgentTraces.ingest(
+              request,
+              filesKey.value,
+              braintrust,
+              resolveUserOrgRole,
+              (orgId, revisions) =>
+                orgPolicyObjects
+                  .jurisdiction("eu")
+                  .getByName(orgId)
+                  .promptVersions(revisions)
+                  .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+            ).pipe(Effect.provide(appLayer)),
+          )
+        : Layer.empty,
+      HttpRouter.add("*", `${PlanaAuth.PLANA_AUTH_BASE_PATH}/*`, auth.fetch).pipe(
+        Layer.provide(rateLimitAuth),
+      ),
+      HttpRouter.add("*", "/*", Effect.flatten(policyFetch)),
+    ).pipe(
+      HttpRouter.toHttpEffect,
+      Effect.provideService(HttpRouter.RouterConfig, {
+        ...FindMyWay.strictConfig,
+        maxParamLength: 512,
+      }),
+    );
 
     return { fetch };
   }).pipe(

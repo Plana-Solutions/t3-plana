@@ -14,6 +14,12 @@ import { PolicyControlPlane, computePolicyEtag, layer as policyLayer } from "./s
 
 function makeInMemoryOrgPolicyStorage() {
   const db = new NodeSqlite.DatabaseSync(":memory:");
+  db.exec(
+    NodeFS.readFileSync(
+      new URL("../org-policy-migrations/0001_tables.sql", import.meta.url),
+      "utf8",
+    ),
+  );
   const state = {
     storage: {
       sql: {

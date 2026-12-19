@@ -65,28 +65,6 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
     ...args: ReadonlyArray<unknown>
   ) => sql.exec<Row>(stmt, ...args).pipe(Effect.flatMap((c) => c.toArray()));
 
-  yield* sql
-    .exec(
-      `CREATE TABLE IF NOT EXISTS org_policy (
-        id INTEGER PRIMARY KEY CHECK (id = 1), org_id TEXT NOT NULL, version INTEGER NOT NULL,
-        etag TEXT NOT NULL, document_json TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
-      )`,
-    )
-    .pipe(Effect.asVoid);
-  yield* sql
-    .exec(
-      `CREATE TABLE IF NOT EXISTS audit_log (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, org_id TEXT NOT NULL, scope TEXT NOT NULL,
-        action TEXT NOT NULL, key TEXT NOT NULL, actor TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL
-      )`,
-    )
-    .pipe(Effect.asVoid);
-
-  yield* state.storage.sql
-    .exec(`CREATE TABLE IF NOT EXISTS company_runtime (
-    id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL, config TEXT NOT NULL
-  )`)
-    .pipe(Effect.asVoid);
   const getRuntime = Effect.fn("OrgPolicyObject.getRuntime")(function* () {
     const [row] = yield* query<{ config: string; granted: number }>(
       `SELECT r.config, g.id IS NOT NULL AS granted FROM company_runtime r
@@ -94,16 +72,6 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
     );
     return row ? { ...(yield* decodeRuntime(row.config)), hasWorkspaceGrant: !!row.granted } : null;
   }, Effect.orDie);
-  yield* sql
-    .exec(
-      "CREATE TABLE IF NOT EXISTS workspace_grant (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, data TEXT NOT NULL)",
-    )
-    .pipe(Effect.asVoid);
-  yield* sql
-    .exec(
-      "CREATE TABLE IF NOT EXISTS trace_prompts (revision TEXT PRIMARY KEY, claudeAgent TEXT NOT NULL, codex TEXT NOT NULL)",
-    )
-    .pipe(Effect.asVoid);
   const encodeGrant = Schema.encodeEffect(Schema.fromJsonString(WorkspaceGrant));
   const decodeGrant = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceGrant));
   const lock = yield* Semaphore.make(1);
@@ -277,7 +245,12 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
 });
 
 export const layerObject = OrgPolicyObject.make(
-  Effect.map(Cloudflare.DurableObjectState, makeOrgPolicyHandler),
+  Effect.gen(function* () {
+    // Relative to infra/plana, where Alchemy runs. Kept apart from the D1 `./migrations` dir.
+    const migrations = yield* Cloudflare.SqlMigrations("./org-policy-migrations");
+    const state = yield* Cloudflare.DurableObjectState;
+    return migrations.apply().pipe(Effect.orDie, Effect.andThen(makeOrgPolicyHandler(state)));
+  }),
 );
 
 export const layerPolicyStorage = (

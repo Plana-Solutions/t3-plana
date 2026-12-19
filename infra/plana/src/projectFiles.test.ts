@@ -84,7 +84,7 @@ describe("project files token", () => {
           yield* verifyProjectFilesToken(key, `${env}.${org}.${otherUser}.${mac}`),
         ).toBeUndefined();
         expect(yield* verifyProjectFilesToken(Redacted.make("other-key"), token)).toBeUndefined();
-        const backupToken = yield* signSandboxBackupToken(key, acme);
+        const backupToken = yield* signSandboxBackupToken(key, environmentId);
         expect(yield* verifyProjectFilesToken(key, backupToken)).toBeUndefined();
         for (const malformed of ["", token.slice(0, -2), `${token}.x`, `${env}.${org}.${mac}`]) {
           expect(yield* verifyProjectFilesToken(key, malformed)).toBeUndefined();

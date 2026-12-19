@@ -1,21 +1,15 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { sandboxReleasePath } from "@t3tools/contracts/sandbox";
-import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
 import { verifyProjectFilesToken } from "./projectFiles.ts";
-import { isDurableStage, isEphemeralPreviewStage } from "./stagePolicy.ts";
 
-export const bucket = Effect.gen(function* () {
-  const { stage } = yield* Alchemy.Stack;
-  return yield* Cloudflare.R2.Bucket("PlanaSandboxReleases", {
-    jurisdiction: "eu",
-    ...(isEphemeralPreviewStage(stage) ? { forceDestroy: true } : {}),
-  }).pipe(RemovalPolicy.retain(isDurableStage(stage)));
-});
+export const bucket = Cloudflare.R2.Bucket("PlanaSandboxReleases", {
+  jurisdiction: "eu",
+}).pipe(RemovalPolicy.retain());
 
 export const serve = Effect.fn("SandboxReleases.serve")(
   function* (

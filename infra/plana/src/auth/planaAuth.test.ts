@@ -20,11 +20,7 @@ import * as Schema from "effect/Schema";
 
 import * as PolicyHttp from "../http.ts";
 import { PolicyStorage, layer as policyLayer } from "../service.ts";
-import {
-  AccountEventNotDelivered,
-  makeAccountWebhookSender,
-  type AccountEvent,
-} from "./accountWebhook.ts";
+import { AccountEventNotDelivered, type AccountEvent } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
 import { inviteMember, isInviteError, type InviteContext } from "./invite.ts";
 import * as PlanaAuth from "./planaAuth.ts";
@@ -900,20 +896,6 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
           type: "user.deleted",
           data: { id: userId, email: "owner@deleteme.test" },
         });
-        const disabledWebhook = makeAccountWebhookSender({
-          relayUrl: undefined,
-          secret: undefined,
-        });
-        assert.isTrue(
-          Exit.isFailure(
-            yield* Effect.exit(
-              disabledWebhook({
-                type: "user.deleted",
-                data: { id: userId, email: "owner@deleteme.test" },
-              }),
-            ),
-          ),
-        );
       }),
   );
 

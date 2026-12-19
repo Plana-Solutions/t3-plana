@@ -61,7 +61,7 @@ export default Alchemy.Stack(
           repository_owner: "Plana-Solutions",
           repository: "Plana-Solutions/t3-plana",
           ref: "refs/heads/main",
-          event_name: "workflow_dispatch",
+          event_name: "workflow_run,workflow_dispatch",
           workflow: ".depot/workflows/deploy.yml,.depot/workflows/deploy-web.yml",
         },
         accessTokenTTL: 900,

@@ -27,17 +27,6 @@ const SERVER_TYPE = "cx23";
 // Encrypts the nightly backups. Its identity is EXECUTOR_BACKUP_AGE_KEY in INFISICAL_PATH, never on the server.
 const BACKUP_RECIPIENT = "age1w42ml2lf7zkx5uzsgtedd5vcnd5ddjuzwgfpksrn50qwqlp7rfrqe9e0w5";
 
-const assertExecutorStage = (stage: string) => {
-  if (stage.length > 48 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(stage)) {
-    throw new Error(`Invalid PlanaExecutor stage '${stage}'.`);
-  }
-  if (/^pr-[0-9]+$/u.test(stage)) {
-    throw new Error(
-      `PlanaExecutor is not supported on ephemeral preview stage '${stage}' (preview teardown does not manage Hetzner servers).`,
-    );
-  }
-};
-
 export default Alchemy.Stack(
   "PlanaExecutor",
   {
@@ -49,21 +38,17 @@ export default Alchemy.Stack(
     secrets: [
       // "/" holds the Cloudflare login, INFISICAL_PATH the Hetzner token.
       ...["/", INFISICAL_PATH].map((path) =>
-        Infisical.Secrets(({ stage }) => {
-          assertExecutorStage(stage);
-          return {
-            project: INFISICAL_PROJECT_ID,
-            environment: stage === "prod" ? "prod" : "dev",
-            path,
-          };
-        }),
+        Infisical.Secrets(({ stage }) => ({
+          project: INFISICAL_PROJECT_ID,
+          environment: stage === "prod" ? "prod" : "dev",
+          path,
+        })),
       ),
       Secrets.DotEnv(),
     ],
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
-    assertExecutorStage(stage);
     const prod = stage === "prod";
     const name = executorName(stage);
     const hostname = `${prod ? "executor-next" : `${name}-dev`}.planasolutions.ai`;
@@ -128,41 +113,6 @@ export default Alchemy.Stack(
       proxied: true,
     });
 
-    const provisioningAccessToken = yield* Cloudflare.Access.ServiceToken(
-      "ExecutorProvisioningAccessToken",
-      {
-        name: `${name}-provisioning`,
-      },
-    );
-    for (const [id, key, value] of [
-      [
-        "ProvisioningAccessClientIdCopy",
-        "PLANA_NEXT_ACCESS_CLIENT_ID",
-        provisioningAccessToken.clientId.pipe(Output.map(Redacted.make)),
-      ],
-      [
-        "ProvisioningAccessClientSecretCopy",
-        "PLANA_NEXT_ACCESS_CLIENT_SECRET",
-        provisioningAccessToken.clientSecret.pipe(
-          Output.mapEffect((secret) =>
-            secret === undefined
-              ? Effect.die(
-                  "ExecutorProvisioningAccessToken clientSecret unavailable; rotate clientSecretVersion to issue a new secret",
-                )
-              : Effect.succeed(secret),
-          ),
-        ),
-      ],
-    ] as const) {
-      yield* Infisical.Secret(id, {
-        project: INFISICAL_PROJECT_ID,
-        environment: prod ? "prod" : "dev",
-        path: INFISICAL_PATH,
-        name: prod ? key : `${key}_${stage.toUpperCase().replaceAll(/[^A-Z0-9]/g, "_")}`,
-        value,
-      });
-    }
-
     // People need a Plana email to reach the hostname. Agents, the CLI, webhooks and OAuth
     // providers reach the paths Executor's own sign-in guards, and the more specific path wins.
     // Upstream routes: apps/hosted/self-host/src/implementation/routes.ts.
@@ -171,21 +121,6 @@ export default Alchemy.Stack(
       name: `${name} (Plana only)`,
       domain: hostname,
       policies: [{ decision: "allow", include: [{ emailDomain: "planasolutions.ai" }] }],
-    });
-    yield* Cloudflare.Access.Application("ExecutorAccessProvisioningSettings", {
-      type: "self_hosted",
-      name: `${name} (app settings)`,
-      destinations: [
-        "/dashboard/api/apps-host/apps/*/settings",
-        "/dashboard/api/apps-host/apps/*/settings/*",
-      ].map((path) => ({ type: "public", uri: `${hostname}${path}` })),
-      policies: [
-        {
-          decision: "non_identity",
-          include: [{ serviceToken: { tokenId: provisioningAccessToken.serviceTokenId } }],
-        },
-        { decision: "allow", include: [{ emailDomain: "planasolutions.ai" }] },
-      ],
     });
     yield* Cloudflare.Access.Application("ExecutorAccessOpenPaths", {
       type: "self_hosted",
@@ -275,7 +210,6 @@ export default Alchemy.Stack(
     return {
       url,
       serverAddress: server.ipv4,
-      provisioningAccessClientId: provisioningAccessToken.clientId,
       backupBucket: backups.bucketName,
       backupMonitorWorker: backupMonitor.workerName,
     };

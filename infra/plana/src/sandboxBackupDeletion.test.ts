@@ -6,13 +6,10 @@ import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentI
 import * as Alchemy from "alchemy";
 import { R2Error } from "alchemy/Workers/Workerd/R2";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import type * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as RpcTest from "effect/rpc/RpcTest";
-import * as TestClock from "effect/testing/TestClock";
 import { expectTypeOf } from "vite-plus/test";
 
 import { makeDaytonaWakeHandlers } from "./daytonaWake.ts";
@@ -105,17 +102,9 @@ describe("sandbox backup deletion", () => {
         expect(yield* rpc.ensureSandbox({ userId, linked: true })).toEqual({
           status: "unavailable",
         });
-        const runDelete = () =>
-          Effect.gen(function* () {
-            const fiber = yield* Effect.result(rpc.deleteSandbox({ userId })).pipe(
-              Effect.forkChild,
-            );
-            yield* TestClock.adjust(Duration.seconds(25));
-            return yield* Fiber.join(fiber);
-          });
         for (const operation of ["sandbox", "list", "delete"] as const) {
           failure = operation;
-          const result = yield* runDelete();
+          const result = yield* Effect.result(rpc.deleteSandbox({ userId }));
           expect(Result.isFailure(result) && result.failure).toMatchObject({
             _tag: "SandboxEnsureRpcError",
             reason: operation === "sandbox" ? "delete_pending" : "delete_failed",
@@ -123,10 +112,10 @@ describe("sandbox backup deletion", () => {
           expect(keys.has(`${environmentId}/db`)).toBe(true);
         }
         failure = undefined;
-        expect(Result.isSuccess(yield* runDelete())).toBe(true);
+        yield* rpc.deleteSandbox({ userId });
         expect([...keys]).toEqual([`${environmentId}-other/db`, "other/db"]);
         expect(batchSizes).toEqual([1000, 3]);
-        expect(Result.isSuccess(yield* runDelete())).toBe(true);
+        yield* rpc.deleteSandbox({ userId });
         expect(batchSizes).toEqual([1000, 3]);
       }).pipe(Effect.provide(handlers), Effect.scoped);
     },

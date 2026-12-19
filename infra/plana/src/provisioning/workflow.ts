@@ -1,7 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { planaOrganizationId } from "@t3tools/shared/telemetryId";
 import * as Alchemy from "alchemy";
-import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Workflows from "alchemy/Workflows";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -15,7 +14,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Activity, DurableDeferred, Workflow } from "effect/workflow";
 
 import { companyFileId } from "../projectFiles.ts";
-import { isDurableStage, isEphemeralPreviewStage } from "../stagePolicy.ts";
 import * as OrgPolicyObject from "../orgPolicyObject.ts";
 import { reconcileExecutor } from "./executor.ts";
 import {
@@ -39,7 +37,7 @@ import { completeVerification, prepareConsent } from "./verify.ts";
 export const PlanaAuthDb = Cloudflare.D1.Database("PlanaAuthDb", {
   jurisdiction: "eu",
   migrations: "./migrations",
-}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => isDurableStage(stage))));
+});
 
 const Onboard = Workflow.make("PlanaOnboard", {
   payload: { orgId: OrgId, stage: Stage, generation: Schema.Int },
@@ -80,22 +78,12 @@ export const loadProvisioningConfig = Effect.gen(function* () {
   const nextDevelopers = yield* nonEmptyString("PLANA_NEXT_DEVELOPERS");
   const nextMaintainer = yield* nonEmptyString("PLANA_NEXT_MAINTAINER");
   const nextPassword = yield* nonEmptyRedacted("PLANA_NEXT_PASSWORD");
-  const nextAccessClientId = yield* nonEmptyString("PLANA_NEXT_ACCESS_CLIENT_ID");
-  const nextAccessClientSecret = yield* nonEmptyRedacted("PLANA_NEXT_ACCESS_CLIENT_SECRET");
   const propertyBase = yield* nonEmptyString("PLANA_PROPERTY_BASE");
   const propertyCommit = yield* nonEmptyString("PLANA_PROPERTY_COMMIT");
   const nextOrigin = Option.getOrElse(
     yield* nonEmptyString("PLANA_NEXT_ORIGIN"),
     () => executorNextOrigin,
   );
-  const hasAccessId = Option.isSome(nextAccessClientId);
-  const hasAccessSecret = Option.isSome(nextAccessClientSecret);
-  if (hasAccessId !== hasAccessSecret) {
-    return null;
-  }
-  if (nextOrigin === executorNextOrigin && !hasAccessId) {
-    return null;
-  }
   if (
     Option.isNone(accountId) ||
     Option.isNone(cloudflareToken) ||
@@ -118,12 +106,6 @@ export const loadProvisioningConfig = Effect.gen(function* () {
     nextDevelopers: nextDevelopers.value,
     nextMaintainer: nextMaintainer.value,
     nextPassword: nextPassword.value,
-    ...(hasAccessId && hasAccessSecret
-      ? {
-          nextAccessClientId: nextAccessClientId.value,
-          nextAccessClientSecret: nextAccessClientSecret.value,
-        }
-      : {}),
     propertyBase: propertyBase.value,
     propertyCommit: propertyCommit.value,
   } satisfies ProvisioningConfig;
@@ -176,16 +158,11 @@ const setBlocked = (
 const implementation = Workflows.layer(
   Onboard,
   Effect.gen(function* () {
-    const { stage } = yield* Alchemy.Stack;
-    const isPreview = isEphemeralPreviewStage(stage);
     const db = yield* Cloudflare.D1.QueryDatabase(yield* PlanaAuthDb);
     const objects = yield* OrgPolicyObject.OrgPolicyObject;
-    // Preview stages inherit dev Infisical secrets; never bind customer provisioning credentials onto them.
-    const config = isPreview ? null : yield* loadProvisioningConfig;
-    const parentToken = isPreview
-      ? undefined
-      : Option.getOrUndefined(yield* nonEmptyRedacted("PLANA_PARENT_READER"));
-    const legacyIds = isPreview ? new Set<string>() : yield* loadLegacyConnectionIds;
+    const config = yield* loadProvisioningConfig;
+    const parentToken = Option.getOrUndefined(yield* nonEmptyRedacted("PLANA_PARENT_READER"));
+    const legacyIds = yield* loadLegacyConnectionIds;
 
     return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }, execution) {
       if (!config || !parentToken) {
@@ -449,9 +426,6 @@ const implementation = Workflows.layer(
                 version: generation,
                 storage: row.storage,
                 ...(current.reportingId && { reportingId: current.reportingId }),
-                ...(challenge.origin !== executorNextOrigin
-                  ? { nextOrigin: challenge.origin }
-                  : {}),
                 executor: current.executor,
                 verifiedAt,
               },
@@ -491,7 +465,6 @@ export const make = Effect.fn("Provisioning.make")(function* (
   legacy: Readonly<Record<string, string>> | undefined,
   parentToken: Redacted.Redacted<string> | undefined,
   legacyBuckets: ReadonlySet<string>,
-  appFilesToken?: Redacted.Redacted<string> | undefined,
 ) {
   const db = yield* Cloudflare.D1.QueryDatabase(yield* PlanaAuthDb);
   const client = yield* Workflows.RunWorkflow(Onboard);
@@ -602,11 +575,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
       });
       if (
         row.step === "ready" &&
-        (!parentToken ||
-          !appFilesToken ||
-          !storage ||
-          !executor ||
-          legacyIds.has(executor.connection))
+        (!parentToken || !storage || !executor || legacyIds.has(executor.connection))
       ) {
         return {
           ...progress,

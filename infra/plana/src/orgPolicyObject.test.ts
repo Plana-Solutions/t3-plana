@@ -203,33 +203,6 @@ it.effect("activates only a newer runtime for the same company outside the edita
         resource: grant.resource,
         access: "access",
       });
-      const loopbackOrigin = "http://127.0.0.1:4400";
-      const loopbackGrant = {
-        ...grant,
-        resource: `${loopbackOrigin}/mcp?connection=conn`,
-      };
-      const prodStorage = makeInMemoryOrgPolicyStorage();
-      try {
-        const prodHandler = yield* prodStorage.makeHandler;
-        assert.isFalse(
-          yield* prodHandler.activate(
-            { ...runtime, stage: "prod", version: 1, nextOrigin: loopbackOrigin },
-            loopbackGrant,
-          ),
-        );
-      } finally {
-        prodStorage.db.close();
-      }
-      assert.isTrue(
-        yield* handler.activate(
-          { ...runtime, stage: "dev", version: 4, nextOrigin: loopbackOrigin },
-          loopbackGrant,
-        ),
-      );
-      assert.deepEqual(yield* (yield* makeHandler).workspaceAccess(runtime.orgId, runtime.stage), {
-        resource: loopbackGrant.resource,
-        access: "access",
-      });
     } finally {
       db.close();
     }

@@ -87,28 +87,7 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
       Effect.provide(FetchHttpClient.layer),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     );
-    if (response.status === 412) return 409;
-    // HTTP 409 (ConditionalRequestConflict) signals a concurrent write that may still fail;
-    // confirm the duplicate before skipping it. FolderImport reserves 503 for disconnected storage.
-    if (response.status === 409) {
-      const headSigned = yield* sign({
-        method: "HEAD",
-        url: `${grant.endpoint}/${grant.bucketName}/${path}`,
-        service: "s3",
-        region: "auto",
-        accessKeyId: grant.accessKeyId,
-        secretAccessKey: grant.secretAccessKey,
-        sessionToken: grant.sessionToken,
-      });
-      const head = yield* HttpClientRequest.head(headSigned.url, {
-        headers: headSigned.headers,
-      }).pipe(
-        HttpClient.execute,
-        Effect.provide(FetchHttpClient.layer),
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      );
-      return head.status === 200 ? 409 : 502;
-    }
+    if (response.status === 412 || response.status === 409) return 409;
     return response.status === 200 ? 201 : 502;
   },
   Effect.catchCause(() => Effect.succeed(502)),

@@ -14,7 +14,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Clock from "effect/Clock";
 import type { PromptVersions } from "./braintrust.ts";
 import { WorkspaceGrant, renewGrant } from "./provisioning/workspace.ts";
-import { executorNextOrigin, isAllowedNextOrigin, Runtime } from "./provisioning/model.ts";
+import { executorNextOrigin, Runtime } from "./provisioning/model.ts";
 import {
   PolicyStorage,
   PolicyStoreError,
@@ -107,14 +107,8 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
   const encodeGrant = Schema.encodeEffect(Schema.fromJsonString(WorkspaceGrant));
   const decodeGrant = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceGrant));
   const lock = yield* Semaphore.make(1);
-  const originFor = (runtime: Runtime): string | null => {
-    const origin = runtime.nextOrigin ?? executorNextOrigin;
-    return isAllowedNextOrigin(runtime.stage, origin) ? origin : null;
-  };
-  const resourceFor = (runtime: Runtime): string | null => {
-    const origin = originFor(runtime);
-    return origin ? origin + "/mcp?connection=" + runtime.executor.connection : null;
-  };
+  const resourceFor = (runtime: Runtime) =>
+    executorNextOrigin + "/mcp?connection=" + runtime.executor.connection;
   return {
     getRuntime,
     rememberPrompts: (revision: string, versions: PromptVersions) =>
@@ -141,14 +135,10 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
         );
         if (!row) return null;
         let grant = yield* decodeGrant(row.data);
-        const origin = originFor(runtime);
-        const expectedResource = resourceFor(runtime);
-        if (origin === null || expectedResource === null || grant.resource !== expectedResource) {
-          return null;
-        }
+        if (grant.resource !== resourceFor(runtime)) return null;
         const now = yield* Clock.currentTimeMillis;
         if (grant.expiresAt <= now + 30_000) {
-          grant = yield* renewGrant(grant, now, origin);
+          grant = yield* renewGrant(grant, now);
           yield* sql
             .exec(
               "UPDATE workspace_grant SET data=? WHERE id=1 AND version=?",
@@ -164,8 +154,7 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
     ),
     activate: Effect.fn("OrgPolicyObject.activate")(
       function* (runtime: Runtime, grant: WorkspaceGrant) {
-        const expectedResource = resourceFor(runtime);
-        if (expectedResource === null || grant.resource !== expectedResource) return false;
+        if (grant.resource !== resourceFor(runtime)) return false;
         const encoded = yield* encodeRuntime(runtime);
         return yield* state.storage.transaction(
           Effect.gen(function* () {

@@ -8,18 +8,12 @@ import * as Layer from "effect/Layer";
 
 import {
   aiGatewayAwsBedrockBaseUrl,
+  buildAwsBedrockBudgetNotifications,
   buildAwsBedrockInvokePolicy,
   encodeAwsBedrockByokSecret,
+  PlanaAiBedrockConfig,
 } from "./src/aiBedrock.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
-import { assertValidStageName, isEphemeralPreviewStage } from "./src/stagePolicy.ts";
-
-const BEDROCK_MODELS = [
-  "eu.anthropic.claude-opus-5-5",
-  "eu.anthropic.claude-sonnet-5-5",
-  "eu.anthropic.claude-haiku-5-5",
-  "global.openai.gpt-6.3-astra",
-] as const;
 
 // Separate from PlanaPolicy so AWS providers and IAM credentials stay out of policy deploys.
 export default Alchemy.Stack(
@@ -32,23 +26,14 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
-    assertValidStageName(stage);
-    if (isEphemeralPreviewStage(stage)) {
-      return yield* Effect.die(
-        `PlanaAiBedrock is not supported on ephemeral preview stage '${stage}' (preview teardown only manages sandbox-wake, policy, and relay).`,
-      );
-    }
     const { accountId, region } = yield* AWS.AWSEnvironment.current;
     const gateway = yield* Cloudflare.AI.Gateway.ref("PlanaAiGateway", { stack: "PlanaPolicy" });
+    const { models, budget } = yield* PlanaAiBedrockConfig;
 
     const user = yield* AWS.IAM.User("BedrockUser", {
       path: "/plana/",
       inlinePolicies: {
-        "bedrock-invoke": buildAwsBedrockInvokePolicy({
-          accountId,
-          region,
-          models: BEDROCK_MODELS,
-        }),
+        "bedrock-invoke": buildAwsBedrockInvokePolicy({ accountId, region, models }),
       },
     });
 
@@ -73,15 +58,24 @@ export default Alchemy.Stack(
       ),
     });
 
+    // Account-wide (no Service filter) because AWS bills third-party Bedrock models (e.g. Claude) under Marketplace.
+    const accountBudget =
+      budget === undefined
+        ? undefined
+        : yield* AWS.Budgets.Budget("AwsAccountBudget", {
+            budgetLimit: { amount: String(budget.amountUsd), unit: "USD" },
+            notifications: buildAwsBedrockBudgetNotifications(budget.alerts),
+          });
+
     return {
       region,
-      models: BEDROCK_MODELS,
       userArn: user.userArn,
       baseUrl: Output.all(gateway.accountId, gateway.gatewayId).pipe(
         Output.map(([cfAccountId, gatewayId]) =>
           aiGatewayAwsBedrockBaseUrl({ accountId: cfAccountId, gatewayId, region }),
         ),
       ),
+      ...(accountBudget === undefined ? {} : { budgetArn: accountBudget.budgetArn }),
     };
   }),
 );

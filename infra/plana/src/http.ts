@@ -42,12 +42,7 @@ import {
   projectOutputsPrefix,
   verifyProjectFilesToken,
 } from "./projectFiles.ts";
-import {
-  type BackupEnvironmentStatus,
-  type BackupIdentity,
-  tokensEqual,
-  verifySandboxBackupToken,
-} from "./sandboxBackup.ts";
+import { tokensEqual, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 const SandboxUser = Context.Reference<string | null>("Plana/SandboxUser", {
@@ -66,9 +61,6 @@ type ReadPolicyOverlay = (input: {
 export interface PolicyHttpR2Config {
   readonly tokenKey: Redacted.Redacted<string>;
   readonly getParentCredentials: Effect.Effect<Cloudflare.R2.S3CredentialsValue>;
-  readonly verifyEnvironmentActive: (
-    identity: BackupIdentity,
-  ) => Effect.Effect<BackupEnvironmentStatus>;
 }
 
 export interface OrgScopedTokens {
@@ -380,23 +372,13 @@ const backupRoute = (config: PolicyHttpAuthConfig["backup"]) =>
     Effect.gen(function* () {
       if (!config) return HttpServerResponse.text("backups are not configured", { status: 503 });
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const identity = yield* verifySandboxBackupToken(
+      const id = yield* verifySandboxBackupToken(
         config.tokenKey,
         request.headers.authorization ?? "",
       );
-      if (!identity) return HttpServerResponse.text("unknown sandbox", { status: 403 });
-      if (typeof config.verifyEnvironmentActive !== "function") {
-        return HttpServerResponse.text("backup authorization is not configured", { status: 503 });
-      }
-      const status = yield* config.verifyEnvironmentActive(identity);
-      if (status === "revoked") {
-        return HttpServerResponse.text("sandbox backup access revoked", { status: 403 });
-      }
-      if (status === "unavailable") {
-        return HttpServerResponse.text("backup authorization unavailable", { status: 503 });
-      }
+      if (!id) return HttpServerResponse.text("unknown sandbox", { status: 403 });
       return yield* issueGrant(yield* config.getParentCredentials, {
-        prefix: `${identity.environmentId}/`,
+        prefix: `${id}/`,
         scope: "object-read-write",
       });
     }),

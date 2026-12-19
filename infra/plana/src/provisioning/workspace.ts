@@ -29,25 +29,20 @@ export type WorkspaceGrant = typeof WorkspaceGrant.Type;
 export const renewGrant = Effect.fn("Workspace.renew")(function* (
   grant: WorkspaceGrant,
   now: number,
-  origin: string = executorNextOrigin,
 ) {
   const server = {
-    issuer: origin + "/api/auth",
-    token_endpoint: origin + "/api/auth/oauth2/token",
+    issuer: executorNextOrigin + "/api/auth",
+    token_endpoint: executorNextOrigin + "/api/auth/oauth2/token",
   };
   const client = { client_id: grant.clientId };
   const auth =
     grant.clientSecret === null ? OAuth.None() : OAuth.ClientSecretPost(grant.clientSecret);
-  const options = {
-    [OAuth.allowInsecureRequests]: /^http:\/\/127\.0\.0\.1:\d+$/.test(origin),
-  };
   const fresh = yield* Effect.tryPromise({
     try: async () =>
       OAuth.processRefreshTokenResponse(
         server,
         client,
         await OAuth.refreshTokenGrantRequest(server, client, auth, grant.refresh, {
-          ...options,
           additionalParameters: { resource: grant.resource },
         }),
       ),

@@ -59,9 +59,6 @@ export const signAccountWebhook = Effect.fn("AccountWebhook.sign")(function* (in
 
 const senderLayer = Layer.mergeAll(FetchHttpClient.layer, SecureRandom.layerWebCrypto);
 
-const requiresRelayAcceptance = (event: AccountEvent) =>
-  event.type === "member.removed" || event.type === "member.check" || event.type === "user.deleted";
-
 export const makeAccountWebhookSender = ({
   relayUrl,
   secret,
@@ -71,7 +68,7 @@ export const makeAccountWebhookSender = ({
 }): SendAccountEvent => {
   if (relayUrl === undefined || secret === undefined) {
     return Effect.fn("AccountWebhook.skip")(function* (event) {
-      if (requiresRelayAcceptance(event)) {
+      if (event.type === "member.removed" || event.type === "member.check") {
         return yield* new AccountEventNotDelivered({
           type: event.type,
           cause: "Relay webhook is disabled",
@@ -99,10 +96,9 @@ export const makeAccountWebhookSender = ({
         }),
         HttpClientRequest.bodyText(body, "application/json"),
         HttpClient.execute,
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
         Effect.flatMap(
-          // Older relays acknowledge unknown events with 204, which cannot authorize membership changes or deletions.
-          requiresRelayAcceptance(event)
+          // Older relays acknowledge unknown events with 204, which cannot authorize a membership change.
+          event.type === "member.removed" || event.type === "member.check"
             ? HttpClientResponse.filterStatus((status) => status === 200)
             : wake
               ? HttpClientResponse.filterStatus((status) => status === 200 || status === 202)

@@ -5,13 +5,6 @@
   "scripts": {
     "auth:setup": "node scripts/auth-setup.ts",
     "deploy": "alchemy deploy",
-    "deploy:drift": "node scripts/safe-deploy.ts drift",
-    "deploy:plan": "node scripts/safe-deploy.ts --dry-run",
-    "deploy:preview": "node scripts/safe-deploy.ts preview",
-    "deploy:preview:destroy": "node scripts/safe-deploy.ts preview-destroy",
-    "deploy:rollback": "node scripts/safe-deploy.ts rollback",
-    "deploy:safe": "node scripts/safe-deploy.ts",
-    "deploy:watch": "node scripts/safe-deploy.ts watch",
     "destroy": "alchemy destroy",
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "effect-tsgo tsrs --noEmit"

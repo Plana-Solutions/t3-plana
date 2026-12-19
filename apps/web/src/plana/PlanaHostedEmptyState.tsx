@@ -24,8 +24,7 @@ export function PlanaHostedEmptyState({
       </EmptyTitle>
       <EmptyDescription>
         <T>
-          Configure a Plana auth URL and Relay URL to test <Var>{appName}</Var> sign-in here, or
-          open the hosted app on its production domain.
+          Open <Var>{appName}</Var> using the link from your organization.
         </T>
       </EmptyDescription>
     </EmptyHeader>
@@ -129,7 +128,7 @@ function PlanaSandboxStatusCard() {
     case "unavailable":
       return (
         <StatusCard
-          message={<T>Cloud workspaces are unavailable on this relay.</T>}
+          message={<T>Workspaces are unavailable. Contact your administrator.</T>}
           onRetry={retry}
         />
       );
@@ -146,7 +145,10 @@ function PlanaSandboxStatusCard() {
       }
       if (discoveryState.error._tag === "Some") {
         return (
-          <StatusCard message={<T>Could not reach the workspace relay.</T>} onRetry={refresh} />
+          <StatusCard
+            message={<T>Could not connect to your workspace. Try again.</T>}
+            onRetry={refresh}
+          />
         );
       }
       return <StatusCard message={<T>Checking your workspace…</T>} />;

@@ -16,7 +16,7 @@ Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana
 - **Signing secret.** Alchemy provisions BetterAuth's secret on the first deploy and keeps it. Rotating it signs everyone out.
 - **Tokens.** The web app gets an EdDSA token from `/api/plana-auth/token` carrying `org_id` and `org_role`. The relay and the policy API verify it against `/api/plana-auth/jwks`. Owners and admins manage their organization's policy and members.
 - **Sandbox inspection.** When a client connects to its own sandbox, the relay also asks `GET /v1/internal/users/:userId/inspection` (same key). Only `{"inspect": true}` adds `orchestration:inspect` to that device's session; a missing route, an error or a slow answer connects without it. The session lasts 10 minutes, open sockets included, unless a reconnect is granted again, so withdrawing the permission takes effect within 12 minutes. A device still waiting for [connect approval](../user/remote-access.md) is not granted it until the reconnect after approval.
-- **Relay.** The relay asks the policy Worker for a user's current organizations (`GET /v1/internal/users/:userId/organizations`, authenticated with `PLANA_POLICY_SIGNING_KEY` over the `PlanaPolicyApi` service binding), so a removed member's sandbox stops getting the policy. The policy Worker tells the relay at `/v1/webhooks/plana` when an invite adds someone to an organization (the relay then makes and links their sandbox before first launch) and when a user is deleted.
+- **Relay.** The relay asks the policy Worker for a user's current organizations (`GET /v1/internal/users/:userId/organizations`, authenticated with the policy signing key over the `PlanaPolicyApi` service binding), so a removed member's sandbox stops getting the policy. The policy Worker tells the relay at `/v1/webhooks/plana` when an invite adds someone to an organization (the relay then makes and links their sandbox before first launch) and when a user is deleted.
 
 ## Configuration
 
@@ -29,6 +29,8 @@ Secrets are in Infisical project `plana-policy-d-yib`, per stage.
 | Web build (`apps/web`)        | build environment               | `VITE_PLANA_AUTH_URL` (same origin), `VITE_PLANA_POLICY_URL`                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 `PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `PLANA_RELAY_URL`, a new member gets their sandbox when the app first asks for it. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
+
+For `pr-<n>` previews, set the same nonempty `PLANA_PREVIEW_POLICY_SIGNING_KEY` in the dev Infisical paths `/` (Policy) and `/relay` (Relay). Keep it separate from `PLANA_POLICY_SIGNING_KEY`, which both services use outside previews.
 
 Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `CLERK_PUBLISHABLE_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (`/` and `/relay`), `CLERK_SECRET_KEY` in `/`, every `T3CODE_CLERK_*` (`/`, `/relay`, `/sandbox-wake`), and the whole `/clerk-prod-staging` folder. The relay's optional `CLERK_SECRET_KEY` stays only if T3 Chat linking is in use.
 

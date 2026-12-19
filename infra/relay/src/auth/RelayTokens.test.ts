@@ -142,6 +142,7 @@ describe("RelayTokens", () => {
         userId: "user_123",
         proofKeyThumbprint: "web-proof-key-thumbprint",
         jti: "web-access-token-1",
+        impersonating: true,
         issuedAtEpochSeconds: 100,
         expiresAtEpochSeconds: 200,
         clientId: "t3-web",
@@ -151,6 +152,8 @@ describe("RelayTokens", () => {
       yield* TestClock.setTime(150_000);
       expect(yield* relayTokens.verifyDpopAccessToken({ token })).toMatchObject({
         client_id: "t3-web",
+        impersonating: true,
+        exp: 200,
         scope: ["environment:connect", "environment:status"],
         cnf: { jkt: "web-proof-key-thumbprint" },
       });

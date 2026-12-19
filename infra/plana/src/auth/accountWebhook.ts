@@ -7,6 +7,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
@@ -18,7 +19,7 @@ export const AccountEvent = Schema.Union([
     data: Schema.Struct({ id: Schema.NonEmptyString }),
   }),
   Schema.Struct({
-    type: Schema.Literals(["user.created", "member.removed"]),
+    type: Schema.Literals(["user.created", "member.removed", "member.check"]),
     data: Schema.Struct({
       id: Schema.String,
       orgId: Schema.String,
@@ -36,7 +37,7 @@ const encodeAccountEvent = Schema.encodeEffect(Schema.fromJsonString(AccountEven
 
 export class AccountEventNotDelivered extends Schema.TaggedError<AccountEventNotDelivered>()(
   "AccountEventNotDelivered",
-  { type: Schema.String, cause: Schema.Defect() },
+  { type: Schema.String, status: Schema.optional(Schema.Number), cause: Schema.Defect() },
 ) {}
 
 export type SendAccountEvent = (
@@ -67,7 +68,7 @@ export const makeAccountWebhookSender = ({
 }): SendAccountEvent => {
   if (relayUrl === undefined || secret === undefined) {
     return Effect.fn("AccountWebhook.skip")(function* (event) {
-      if (event.type === "member.removed") {
+      if (event.type === "member.removed" || event.type === "member.check") {
         return yield* new AccountEventNotDelivered({
           type: event.type,
           cause: "Relay webhook is disabled",
@@ -96,8 +97,8 @@ export const makeAccountWebhookSender = ({
         HttpClientRequest.bodyText(body, "application/json"),
         HttpClient.execute,
         Effect.flatMap(
-          // Older relays acknowledge unknown events with 204, which cannot authorize removal.
-          event.type === "member.removed"
+          // Older relays acknowledge unknown events with 204, which cannot authorize a membership change.
+          event.type === "member.removed" || event.type === "member.check"
             ? HttpClientResponse.filterStatus((status) => status === 200)
             : wake
               ? HttpClientResponse.filterStatus((status) => status === 200 || status === 202)
@@ -112,7 +113,14 @@ export const makeAccountWebhookSender = ({
     (effect, event) =>
       effect.pipe(
         Effect.provide(senderLayer),
-        Effect.mapError((cause) => new AccountEventNotDelivered({ type: event.type, cause })),
+        Effect.mapError(
+          (cause) =>
+            new AccountEventNotDelivered({
+              type: event.type,
+              cause,
+              status: HttpClientError.isHttpClientError(cause) ? cause.response?.status : undefined,
+            }),
+        ),
         Effect.tapError((error) =>
           Effect.logWarning("Could not send an account event to the relay", {
             type: event.type,

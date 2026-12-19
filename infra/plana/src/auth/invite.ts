@@ -3,8 +3,10 @@ import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import type { SendAccountEvent } from "./accountWebhook.ts";
 import type { SendPlanaEmail } from "./email.ts";
 import { isOrgAdminRole, primaryRole } from "@t3tools/shared/planaRoles";
 
@@ -29,11 +31,7 @@ export interface InviteDeps {
   readonly sendEmail: SendPlanaEmail;
   /** Builds the emailed link to the web app's set-password page for a reset token. */
   readonly setPasswordLink: (token: string) => string;
-  /** Called once a person joins an organization; must not reject. */
-  readonly onMemberAdded?: (member: {
-    readonly userId: string;
-    readonly organizationId: string;
-  }) => Promise<void>;
+  readonly sendAccountEvent: SendAccountEvent;
 }
 
 export interface InviteInput {
@@ -70,7 +68,7 @@ export const isActivated = (found: {
 
 export const ensureInvitedUser = async (context: InviteContext, email: string) => {
   const existing = await context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
-  if (existing !== null) return existing;
+  if (existing !== null) return { ...existing, newUser: false };
   try {
     const user = await context.internalAdapter.createUser(
       {
@@ -80,11 +78,11 @@ export const ensureInvitedUser = async (context: InviteContext, email: string) =
       },
       { method: "plana-invite" },
     );
-    return { user, accounts: [] };
+    return { user, accounts: [], newUser: true };
   } catch (error) {
     // A concurrent invite for the same email may have won the unique-email insert.
     const winner = await context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
-    if (winner !== null) return winner;
+    if (winner !== null) return { ...winner, newUser: false };
     throw error;
   }
 };
@@ -106,7 +104,7 @@ export const inviteMember = async (
   });
   if (organization === null) throw new InviteError({ reason: "organization_not_found" });
 
-  const { user, accounts } = await ensureInvitedUser(context, email);
+  const { user, accounts, newUser } = await ensureInvitedUser(context, email);
   const memberships = await context.adapter.findMany<{
     id: string;
     organizationId: string;
@@ -137,6 +135,20 @@ export const inviteMember = async (
   let role = invitedRole(current?.role);
 
   if (current === undefined) {
+    const data = { id: user.id, orgId: organization.id };
+    // Removing a member deletes the auth row but retains the sandbox's company binding.
+    if (!newUser) {
+      const check = await Effect.runPromise(
+        deps.sendAccountEvent({ type: "member.check", data }).pipe(Effect.result),
+      );
+      if (Result.isFailure(check)) {
+        if (check.failure.status === 409)
+          throw new InviteError({ reason: "in_other_organization" });
+        throw new APIError("SERVICE_UNAVAILABLE", {
+          message: "Could not verify workspace access. Retry the invitation.",
+        });
+      }
+    }
     let created = false;
     let winner: { id: string; organizationId: string; role: string } | undefined;
     try {
@@ -183,7 +195,9 @@ export const inviteMember = async (
       winner = raced[0];
     }
     if (created) {
-      await deps.onMemberAdded?.({ userId: user.id, organizationId: organization.id });
+      await Effect.runPromise(
+        deps.sendAccountEvent({ type: "user.created", data }).pipe(Effect.ignore),
+      );
     } else if (winner !== undefined) {
       if (activated || initialOwner) throw new InviteError({ reason: "already_member" });
       role = invitedRole(winner.role);

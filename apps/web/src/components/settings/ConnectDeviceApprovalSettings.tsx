@@ -47,7 +47,7 @@ export function ConnectDeviceApprovalSettings({
 }: {
   readonly environmentId: EnvironmentId;
   readonly requests: ReadonlyArray<ServerPairingLinkRecord>;
-  readonly devices: ReadonlyArray<AuthConnectDevice>;
+  readonly devices: ReadonlyArray<AuthConnectDevice> | null;
   readonly canWrite: boolean;
   /** Revokes now, or first asks to turn approval on when it is off. */
   readonly requestRevoke: (title: string, revoke: () => Promise<void>) => void;
@@ -67,7 +67,10 @@ export function ConnectDeviceApprovalSettings({
   };
 
   return (
-    <SettingsSection id="connect-devices" title={gt`T3 Connect devices`}>
+    <SettingsSection
+      id="connect-devices"
+      title={devices === null ? gt`Waiting for approval` : gt`T3 Connect devices`}
+    >
       {requests.map((request) => {
         const connectRequest = request.connectDeviceRequest;
         if (!connectRequest) return null;
@@ -126,7 +129,7 @@ export function ConnectDeviceApprovalSettings({
           </div>
         );
       })}
-      {devices.map((device) => {
+      {devices?.map((device) => {
         const busy = busyId === device.proofKeyThumbprint;
         return (
           <div key={device.proofKeyThumbprint} className={ITEM_ROW_CLASSNAME}>
@@ -175,7 +178,7 @@ export function ConnectDeviceApprovalSettings({
           </div>
         );
       })}
-      {devices.length === 0 && requests.length === 0 ? (
+      {devices?.length === 0 && requests.length === 0 ? (
         <div className={ITEM_ROW_CLASSNAME}>
           <p className="text-xs text-muted-foreground/60">
             <T>No device has connected through T3 Connect yet.</T>

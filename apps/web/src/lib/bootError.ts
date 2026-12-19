@@ -276,8 +276,11 @@ export function showBootError(error: unknown) {
     announcement = setTimeout(() => (status.textContent = text), 100);
   };
 
+  const hosted = Boolean(import.meta.env.VITE_PLANA_POLICY_URL);
   const message = element("div", {}, [
-    element("h1", { textContent: "T3 Code failed to start" }),
+    element("h1", {
+      textContent: hosted ? "Could not open your workspace" : "T3 Code failed to start",
+    }),
     element("p", {
       textContent: offline
         ? "This browser appears to be offline. Check the connection, then reload."
@@ -292,6 +295,15 @@ export function showBootError(error: unknown) {
     textContent: "Reload",
   });
   reload.addEventListener("click", () => window.location.reload());
+  if (hosted) {
+    bootShell.replaceChildren(
+      element("div", { id: "boot-error" }, [
+        message,
+        element("div", { id: "boot-error-actions" }, [reload]),
+      ]),
+    );
+    return;
+  }
   const update = element("button", { id: "boot-error-update", type: "button", hidden: true });
   const updateNote = element("p", { id: "boot-error-update-note", hidden: true });
   if (bridge) mountUpdateButton(bridge, update, updateNote, announce);

@@ -23,6 +23,7 @@ export class SandboxWakeObject extends Cloudflare.DurableObject<
       orgId: string,
       linkGrant: string,
     ) => Call<SandboxWake.SandboxUnlinkedEnsureResult>;
+    readonly canJoin: (orgId: string) => Call<boolean | null>;
     readonly changeMembership: (change: SandboxWake.MembershipChange) => Call<boolean>;
     readonly getSelectedOrgId: () => Call<string | null>;
     readonly setSelectedOrgId: (orgId: string) => Call<void>;
@@ -54,6 +55,7 @@ export const layer = SandboxWakeObject.make(
             }),
           ensureUnlinked: () =>
             Effect.succeed<SandboxWake.SandboxUnlinkedEnsureResult>({ status: "unavailable" }),
+          canJoin: () => Effect.succeed(null),
           changeMembership: () => Effect.succeed(false),
           getSelectedOrgId,
           setSelectedOrgId,
@@ -104,6 +106,7 @@ export const layer = SandboxWakeObject.make(
         background: (effect) => state.waitUntil(effect),
       });
       return {
+        canJoin: access.canJoin,
         changeMembership: (change: SandboxWake.MembershipChange) =>
           access.changeMembership(
             change,

@@ -520,12 +520,20 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
       status: result.status === "ready" ? 200 : result.status === "starting" ? 202 : 503,
     });
   }
-  if (event.value.type === "user.created" || event.value.type === "member.removed") {
+  if (
+    event.value.type === "member.check" ||
+    event.value.type === "user.created" ||
+    event.value.type === "member.removed"
+  ) {
     const member = yield* SandboxEnsureQueue.decodeCreatedUser(event.value.data).pipe(
       Effect.option,
     );
     if (member._tag === "None") return HttpServerResponse.empty({ status: 400 });
     const { id: userId, orgId } = member.value;
+    if (event.value.type === "member.check") {
+      const allowed = yield* (yield* SandboxWake.SandboxWake).canJoin(userId, orgId);
+      return HttpServerResponse.empty({ status: allowed === null ? 503 : allowed ? 200 : 409 });
+    }
     const removed = event.value.type === "member.removed";
     const updated = yield* (yield* SandboxWake.SandboxWake).changeMembership({
       userId,

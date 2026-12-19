@@ -178,6 +178,7 @@ function layerConnectorTest(
         options?.sandboxWake ?? {
           awaitReady: () => Effect.die("unexpected sandbox wake"),
           ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+          canJoin: () => Effect.succeed(true),
           changeMembership: () => Effect.succeed(true),
           clear: () => Effect.void,
         },
@@ -565,6 +566,7 @@ describe("EnvironmentConnector", () => {
           return { status: "ready" };
         }),
       ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+      canJoin: () => Effect.succeed(true),
       changeMembership: () => Effect.succeed(true),
       clear: () => Effect.void,
     };
@@ -629,6 +631,7 @@ describe("EnvironmentConnector", () => {
               sandboxWake: {
                 awaitReady: () => Effect.succeed({ status: "ready" }),
                 ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+                canJoin: () => Effect.succeed(true),
                 changeMembership: () => Effect.succeed(true),
                 clear: () => Effect.void,
               },
@@ -675,6 +678,7 @@ describe("EnvironmentConnector", () => {
             sandboxWake: {
               awaitReady: () => Effect.succeed(readiness),
               ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+              canJoin: () => Effect.succeed(true),
               changeMembership: () => Effect.succeed(true),
               clear: () => Effect.void,
             },

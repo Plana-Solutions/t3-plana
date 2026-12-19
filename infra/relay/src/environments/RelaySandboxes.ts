@@ -13,6 +13,7 @@ import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Stream from "effect/Stream";
 
+import { isPreviewStage } from "../previewStages.ts";
 import { RelaySandboxEnsureDeadLetterQueue, RelaySandboxEnsureQueue } from "../queues.ts";
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
@@ -85,8 +86,12 @@ const layerPolicyBinding = Layer.effect(
       "RELAY_POLICY_STACK",
       yield* Cloudflare.Worker,
     );
+    const { stage } = yield* Alchemy.Stack;
+    const keyName = isPreviewStage(stage)
+      ? "PLANA_PREVIEW_POLICY_SIGNING_KEY"
+      : "PLANA_POLICY_SIGNING_KEY";
     const signingKey = Option.filter(
-      yield* Config.option(Config.Redacted("PLANA_POLICY_SIGNING_KEY")),
+      yield* Config.option(Config.Redacted(keyName)),
       (v) => Redacted.value(v).trim().length > 0,
     );
     if (Option.isNone(policyClientOption) || Option.isNone(signingKey)) {
@@ -222,6 +227,9 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
         }
         return result;
       }),
+      canJoin: Effect.fn("SandboxWake.canJoin")((userId, orgId) =>
+        callObj(userId, (o) => o.canJoin(orgId), "Sandbox membership check failed", null),
+      ),
       changeMembership: Effect.fn("SandboxWake.changeMembership")((change) =>
         callObj(
           change.userId,

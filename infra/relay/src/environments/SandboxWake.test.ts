@@ -95,6 +95,9 @@ it.effect(
       const access = load();
       expect(yield* Effect.isFailure(access.whenActive(Effect.die("unexpected wake")))).toBe(true);
       expect(yield* access.changeMembership(removed, Effect.void)).toBe(true);
+      expect(yield* access.canJoin("other")).toBe(false);
+      expect(yield* access.canJoin("acme")).toBe(true);
+      expect(saved).toEqual(removed);
       const invite = { ...removed, removed: false };
       expect(yield* access.changeMembership(invite, stop)).toBe(false);
       expect(

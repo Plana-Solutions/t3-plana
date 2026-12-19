@@ -179,7 +179,7 @@ describe("HostedEmptyState", () => {
     await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
 
     await expect
-      .element(page.getByText("Cloud workspaces are unavailable on this relay."))
+      .element(page.getByText("Workspaces are unavailable. Contact your administrator."))
       .toBeVisible();
     await page.getByRole("button", { name: "Retry" }).click();
     expect(mockRetrySandbox).toHaveBeenCalledTimes(1);
@@ -200,7 +200,9 @@ describe("HostedEmptyState", () => {
 
     await using _screen = await render(<HostedEmptyStateHarness />, { router: "/" });
 
-    await expect.element(page.getByText("Could not reach the workspace relay.")).toBeVisible();
+    await expect
+      .element(page.getByText("Could not connect to your workspace. Try again."))
+      .toBeVisible();
     await page.getByRole("button", { name: "Retry" }).click();
     expect(mockRefreshDiscovery).toHaveBeenCalledTimes(1);
   });

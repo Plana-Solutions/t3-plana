@@ -69,9 +69,11 @@ import { useThreadActions } from "../hooks/useThreadActions";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { ThreadRenameInput } from "../components/sidebar/SidebarThreadRow";
+import { SidebarSection } from "../components/sidebar/SidebarSection";
 import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
@@ -95,7 +97,7 @@ import { issueEnvironment } from "../state/issues";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
-import { ProjectPropertyAction } from "./ProjectPropertyAction";
+import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
 import { OPEN_PROJECTS, planaDeskProjects, selectedProject, startProjectChat } from "./projectChat";
 import {
@@ -117,7 +119,7 @@ import {
   documentApp,
   showMoreItems,
   createBlankProject,
-  createProperty,
+  saveProperty,
   changeProject,
   type ProjectLifecycleChange,
   caseLinks,
@@ -242,17 +244,6 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   return { title: `${project.displayKey} ${current?.title ?? project.title}` };
 }
 
-function SectionLabel(props: { readonly children: ReactNode; readonly action?: ReactNode }) {
-  return (
-    <div className="flex h-7 items-center justify-between px-2">
-      <h2 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
-        {props.children}
-      </h2>
-      {props.action}
-    </div>
-  );
-}
-
 function EmptyRow(props: { readonly children: ReactNode }) {
   return <p className="px-2 py-1 text-muted-foreground text-xs">{props.children}</p>;
 }
@@ -260,6 +251,45 @@ function EmptyRow(props: { readonly children: ReactNode }) {
 function isReadOnlyPageTool(apps: ReadonlyArray<McpAppPagesApp>, pageTool: string): boolean {
   return apps.some((app) =>
     app.pages.some((page) => page.pageTool === pageTool && page.readOnly === true),
+  );
+}
+
+function useRowMenu() {
+  const [open, onOpenChange] = useState(false);
+  return {
+    menu: { open, onOpenChange },
+    onContextMenu(event: React.MouseEvent) {
+      if (!event.currentTarget.querySelector('button[aria-haspopup="menu"]:enabled')) return;
+      event.preventDefault();
+      onOpenChange(true);
+    },
+  };
+}
+
+function RowMenu({
+  menu,
+  label,
+  disabled,
+  children,
+}: {
+  readonly menu: ReturnType<typeof useRowMenu>["menu"];
+  readonly label: string;
+  readonly disabled?: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="shrink-0 pointer-fine:opacity-0 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 has-[[data-popup-open]]:opacity-100">
+      <Menu open={menu.open} onOpenChange={menu.onOpenChange}>
+        <MenuTrigger
+          render={<Button size="icon-xs" variant="ghost" />}
+          aria-label={label}
+          disabled={disabled ?? false}
+        >
+          <EllipsisIcon className="size-4" />
+        </MenuTrigger>
+        <MenuPopup align="end">{children}</MenuPopup>
+      </Menu>
+    </div>
   );
 }
 
@@ -271,6 +301,7 @@ function PageRow(props: {
   readonly icon: ReactNode;
   readonly label: string;
   readonly action?: ReactNode;
+  readonly onContextMenu?: React.MouseEventHandler | undefined;
   readonly detail?: string | undefined;
   readonly onClick?: () => void;
 }) {
@@ -289,7 +320,10 @@ function PageRow(props: {
     });
   };
   return (
-    <SidebarMenuItem className={props.action ? "flex items-center" : undefined}>
+    <SidebarMenuItem
+      onContextMenu={props.onContextMenu}
+      className={props.action ? "flex items-center" : undefined}
+    >
       <SidebarMenuButton size="sm" {...target} onFocus={prefetch} onPointerEnter={prefetch}>
         {props.icon}
         <span className="min-w-0 flex-1 truncate">{props.label}</span>
@@ -345,6 +379,7 @@ function ChatRow(props: {
   readonly onNavigate: () => void;
 }) {
   const { chat, actions } = props;
+  const row = useRowMenu();
   const gt = useGT();
   const [editing, setEditing] = useState<string | null>(null);
   if (editing !== null && actions) {
@@ -363,7 +398,10 @@ function ChatRow(props: {
     );
   }
   return (
-    <SidebarMenuItem className="flex items-center">
+    <SidebarMenuItem
+      className="flex items-center"
+      onContextMenu={actions ? row.onContextMenu : undefined}
+    >
       <SidebarMenuButton
         size="sm"
         render={
@@ -381,22 +419,13 @@ function ChatRow(props: {
         <span className="min-w-0 flex-1 truncate">{chat.title}</span>
       </SidebarMenuButton>
       {actions && (
-        <div className="shrink-0 pointer-fine:opacity-0 group-hover/menu-item:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100">
-          <Menu>
-            <MenuTrigger
-              render={<Button size="icon-xs" variant="ghost" />}
-              aria-label={gt`Thread actions for ${{ title: chat.title }}`}
-            >
-              <EllipsisIcon className="size-4" />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuItem onClick={() => setEditing(chat.title)}>{gt`Rename`}</MenuItem>
-              <MenuItem variant="destructive" onClick={() => void actions.remove(chat)}>{gt({
-                context: "verb, delete the thread",
-              })`Delete`}</MenuItem>
-            </MenuPopup>
-          </Menu>
-        </div>
+        <RowMenu menu={row.menu} label={gt`Thread actions for ${{ title: chat.title }}`}>
+          <MenuItem onClick={() => setEditing(chat.title)}>{gt`Rename`}</MenuItem>
+          <MenuSeparator />
+          <MenuItem variant="destructive" onClick={() => void actions.remove(chat)}>{gt({
+            context: "verb, delete the thread",
+          })`Delete`}</MenuItem>
+        </RowMenu>
       )}
     </SidebarMenuItem>
   );
@@ -454,10 +483,7 @@ function ProjectApps(props: {
   if (pages.length === 0 && !documents) return null;
   const project = { app: target.app.id, desk: props.desk, key: props.caseKey };
   return (
-    <SidebarGroup>
-      <SectionLabel>
-        <T>Apps</T>
-      </SectionLabel>
+    <SidebarSection section="project-apps" title={<T>Apps</T>}>
       <SidebarMenu>
         {pages.map((page) => (
           <PageRow
@@ -473,7 +499,7 @@ function ProjectApps(props: {
         ))}
         {documents?.item}
       </SidebarMenu>
-    </SidebarGroup>
+    </SidebarSection>
   );
 }
 
@@ -485,19 +511,18 @@ function AppsSection(props: {
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const documents = browserDocuments(props.target, canOpenPages);
   return (
-    <SidebarGroup>
-      <SectionLabel
-        action={
-          <ManageAppsButton
-            environmentId={environmentId}
-            server={props.target.server}
-            apps={props.target.apps}
-            hidden={props.target.hidden}
-          />
-        }
-      >
-        <T>Apps</T>
-      </SectionLabel>
+    <SidebarSection
+      section="apps"
+      title={<T>Apps</T>}
+      action={
+        <ManageAppsButton
+          environmentId={environmentId}
+          server={props.target.server}
+          apps={props.target.apps}
+          hidden={props.target.hidden}
+        />
+      }
+    >
       <AppPagesMenu
         environmentId={environmentId}
         apps={
@@ -514,7 +539,7 @@ function AppsSection(props: {
         {documents?.item}
         {canOpenPages && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
       </AppPagesMenu>
-    </SidebarGroup>
+    </SidebarSection>
   );
 }
 
@@ -649,15 +674,41 @@ function useOpenProject(
   };
 }
 
+function useCanRestore() {
+  const ui = usePrimaryUiSurfaces();
+  return isPlanaAuthConfigured() && ui.settingsSectionVisible("/settings/organization");
+}
+
+function usePropertyList(target: PlanaSidebarTarget, includeArchived = false) {
+  const list = useAppItems(
+    target,
+    `${target.app.id}.properties.list`,
+    includeArchived ? { includeArchived: true } : {},
+    decodeProperties,
+  );
+  // Older property apps expose the archive state on records instead of a list flag.
+  const supportsUpdates =
+    list.page && typeof list.page === "object" && "supportsPropertyUpdates" in list.page
+      ? list.page.supportsPropertyUpdates === true
+      : list.items.some((item) => typeof item.archived === "boolean");
+  return { ...list, supportsUpdates };
+}
+
 export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }) {
   const { app } = target;
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const [expanded, setExpanded] = useState(false);
+  const properties = usePropertyList(target, true);
+  const supportsProjects =
+    cases.page &&
+    typeof cases.page === "object" &&
+    "supportsProjectDeletion" in cases.page &&
+    cases.page.supportsProjectDeletion === true;
   if (
-    !cases.page ||
-    typeof cases.page !== "object" ||
-    !("supportsProjectDeletion" in cases.page) ||
-    cases.page.supportsProjectDeletion !== true
+    !cases.unavailable &&
+    !supportsProjects &&
+    !properties.supportsUpdates &&
+    !properties.unavailable
   )
     return null;
   return (
@@ -673,7 +724,32 @@ export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }
           <T>Trash</T>
         </Button>
       </h2>
-      {expanded && <DeletedProjects target={target} />}
+      {expanded && (
+        <>
+          {supportsProjects || cases.unavailable ? (
+            <>
+              <h3 className="mt-3 text-sm font-medium">
+                <T>Projects</T>
+              </h3>
+              {cases.unavailable ? (
+                <EmptyRow>
+                  <T>Could not load projects.</T>
+                </EmptyRow>
+              ) : (
+                <DeletedProjects target={target} />
+              )}
+            </>
+          ) : null}
+          {(properties.supportsUpdates || properties.unavailable) && (
+            <>
+              <h3 className="mt-3 text-sm font-medium">
+                <T>Properties</T>
+              </h3>
+              <DeletedProperties target={target} properties={properties} />
+            </>
+          )}
+        </>
+      )}
     </section>
   );
 }
@@ -722,6 +798,103 @@ function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
   );
 }
 
+function DeletedProperties({
+  target,
+  properties,
+}: {
+  readonly target: PlanaSidebarTarget;
+  readonly properties: ReturnType<typeof usePropertyList>;
+}) {
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  if (properties.unavailable)
+    return (
+      <EmptyRow>
+        <T>Could not load properties.</T>
+      </EmptyRow>
+    );
+  const deleted = properties.items.filter((item) => item.archived);
+  return (
+    <>
+      {deleted.length > 0 && (
+        <ul className="divide-y divide-border">
+          {deleted.map((property) => (
+            <li key={property.id} className="flex items-center justify-between gap-2 py-1">
+              <span className="min-w-0 truncate text-sm">{property.title}</span>
+              {canOperate && <RestoreProperty target={target} property={property} />}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!deleted.length && properties.more && (
+        <EmptyRow>
+          <T>Load more to look for deleted properties.</T>
+        </EmptyRow>
+      )}
+      {!deleted.length && !properties.more && (
+        <EmptyRow>
+          <T>No deleted properties.</T>
+        </EmptyRow>
+      )}
+      {properties.more && (
+        <Button
+          variant="ghost"
+          disabled={properties.more.disabled}
+          onClick={properties.more.onClick}
+        >
+          {properties.more.label}
+        </Button>
+      )}
+    </>
+  );
+}
+
+function usePropertyArchive(
+  target: PlanaSidebarTarget,
+  property: PropertySelection,
+  archived: boolean,
+) {
+  const gt = useGT();
+  const [saving, setSaving] = useState(false);
+  const toggleArchive = async () => {
+    if (saving) return;
+    if (
+      !archived &&
+      !(await requestConfirmDialog(
+        [
+          gt`Delete property?`,
+          property.title,
+          gt`This property will be removed for everyone in your organization. You can restore it in Settings → Organization → Trash.`,
+        ].join("\n\n"),
+        { variant: "destructive" },
+      ))
+    )
+      return;
+    setSaving(true);
+    const ok = await saveProperty(appAtomRegistry, target.environmentId, target.app, {
+      id: property.id,
+      archived: !archived,
+    });
+    setSaving(false);
+    if (!ok) toastManager.add({ type: "error", title: gt`Could not update property.` });
+  };
+  return { saving, toggleArchive };
+}
+
+function RestoreProperty({
+  target,
+  property,
+}: {
+  readonly target: PlanaSidebarTarget;
+  readonly property: PropertySelection;
+}) {
+  const { saving, toggleArchive } = usePropertyArchive(target, property, true);
+  return (
+    <Button size="xs" variant="outline" disabled={saving} onClick={() => void toggleArchive()}>
+      <T>Restore property</T>
+    </Button>
+  );
+}
+
 function propertyReference(
   { environmentId, app }: PlanaSidebarTarget,
   property: PropertySelection,
@@ -739,6 +912,7 @@ function propertyReference(
 }
 
 function PropertyRow({
+  supportsUpdates,
   target,
   property,
   project,
@@ -746,6 +920,7 @@ function PropertyRow({
 }: {
   target: PlanaSidebarTarget;
   project?: ProjectCase | undefined;
+  supportsUpdates: boolean;
   property: PropertySelection & { readonly subtitle?: string | null | undefined };
   onNavigate: () => void;
 }) {
@@ -769,69 +944,120 @@ function PropertyRow({
       state.getComposerDraft(draft)?.environmentContexts.some((r) => r.contextId === ref.contextId),
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const row = useRowMenu();
+  const [dialog, setDialog] = useState<"rename" | "unlink" | null>(null);
+  const { saving, toggleArchive } = usePropertyArchive(target, property, false);
+  const editable = canOperate && !project?.deletedAt;
+  const canRestore = useCanRestore();
+  const showMenu =
+    (editable && (supportsUpdates || project?.supportsPropertyLinks)) ||
+    (canOperate && draft !== null);
   return (
-    <PageRow
-      environmentId={environmentId}
-      pageTool={app.showPropertyTool}
-      args={ref.arguments}
-      readOnly={isReadOnlyPageTool(target.apps, app.showPropertyTool)}
-      icon={<Building2Icon className="size-4" />}
-      label={property.title}
-      detail={property.subtitle ?? undefined}
-      onClick={onNavigate}
-      action={
-        <>
-          {draft !== null && canOperate ? (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Add to chat` + " · " + property.title}
-              title={gt`Add to chat`}
-              disabled={attached}
-              onClick={() => {
-                useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
-                onNavigate();
-              }}
+    <>
+      <PageRow
+        environmentId={environmentId}
+        pageTool={app.showPropertyTool}
+        args={ref.arguments}
+        readOnly={isReadOnlyPageTool(target.apps, app.showPropertyTool)}
+        icon={<Building2Icon className="size-4" />}
+        label={property.title}
+        detail={property.subtitle ?? undefined}
+        onClick={onNavigate}
+        onContextMenu={showMenu && !saving ? row.onContextMenu : undefined}
+        action={
+          showMenu && (
+            <RowMenu
+              menu={row.menu}
+              label={gt`Property actions` + " · " + property.title}
+              disabled={saving}
             >
-              <PlusIcon className="size-3.5" />
-            </Button>
-          ) : null}
-          {project?.supportsPropertyLinks && !project.deletedAt && canOperate && (
-            <ProjectPropertyAction
-              environmentId={environmentId}
-              appId={app.id}
-              project={project}
-              unlink={property}
-            />
-          )}
-        </>
-      }
-    />
+              {draft !== null && (
+                <MenuItem
+                  disabled={!!attached}
+                  onClick={() => {
+                    useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
+                    onNavigate();
+                  }}
+                >{gt`Add to chat`}</MenuItem>
+              )}
+              {editable && (
+                <>
+                  {supportsUpdates && (
+                    <MenuItem onClick={() => setDialog("rename")}>
+                      <T>Rename</T>
+                    </MenuItem>
+                  )}
+                  {project?.supportsPropertyLinks && (
+                    <MenuItem onClick={() => setDialog("unlink")}>{gt`Unlink property`}</MenuItem>
+                  )}
+                  {supportsUpdates && canRestore && (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem variant="destructive" onClick={() => void toggleArchive()}>
+                        <T>Delete property</T>
+                      </MenuItem>
+                    </>
+                  )}
+                </>
+              )}
+            </RowMenu>
+          )
+        }
+      />
+      {editable && supportsUpdates && dialog === "rename" && (
+        <ItemDialog
+          kind="property"
+          property={property}
+          target={target}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {editable && project?.supportsPropertyLinks && dialog === "unlink" && (
+        <PropertyDialog
+          environmentId={environmentId}
+          appId={app.id}
+          project={project}
+          unlink={property}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </>
   );
 }
 
-function NewItemDialog(props: {
-  readonly kind: "project" | "property";
-  readonly target: PlanaSidebarTarget;
-  readonly onClose: () => void;
-  readonly onCreate: (project: ProjectCase) => void;
-}) {
+function ItemDialog(
+  props: {
+    readonly target: PlanaSidebarTarget;
+    readonly onClose: () => void;
+  } & (
+    | { readonly kind: "project"; readonly onCreate: (project: ProjectCase) => void }
+    | { readonly kind: "property"; readonly property?: PropertySelection }
+  ),
+) {
   const gt = useGT();
   const formId = useId();
-  const [name, setName] = useState("");
+  const existing = props.kind === "property" ? props.property : undefined;
+  const [name, setName] = useState(existing?.title ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const property = props.kind === "property";
   const label = property ? gt`Property name or designation` : gt`Project name`;
   const { environmentId, app } = props.target;
   const submit = async () => {
-    if (saving || !name.trim()) return;
+    if (saving || !name.trim() || name.trim() === existing?.title) return;
     setSaving(true);
     setError(null);
     if (property) {
-      if (await createProperty(appAtomRegistry, environmentId, app, name.trim()))
+      if (
+        await saveProperty(
+          appAtomRegistry,
+          environmentId,
+          app,
+          existing ? { id: existing.id, title: name.trim() } : { title: name.trim() },
+        )
+      )
         return props.onClose();
-      setError(gt`Could not create property.`);
+      setError(existing ? gt`Could not update property.` : gt`Could not create property.`);
     } else {
       const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
       if (project) {
@@ -852,7 +1078,9 @@ function NewItemDialog(props: {
     >
       <DialogPopup showCloseButton={!saving}>
         <DialogHeader>
-          <DialogTitle>{property ? gt`New property` : gt`New project`}</DialogTitle>
+          <DialogTitle>
+            {existing ? gt`Rename` : property ? gt`New property` : gt`New project`}
+          </DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <form
@@ -884,8 +1112,12 @@ function NewItemDialog(props: {
           <Button type="button" variant="outline" disabled={saving} onClick={props.onClose}>
             <T>Cancel</T>
           </Button>
-          <Button type="submit" form={formId} disabled={saving || !name.trim()}>
-            <T>Create</T>
+          <Button
+            type="submit"
+            form={formId}
+            disabled={saving || !name.trim() || name.trim() === existing?.title}
+          >
+            {existing ? <T>Save changes</T> : <T>Create</T>}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -916,10 +1148,7 @@ function SharedChatRows({ userId }: { readonly userId: string }) {
   const list = useAtomValue(sharedChats(userId));
   if (!AsyncResult.isSuccess(list) || list.value.length === 0) return null;
   return (
-    <SidebarGroup>
-      <SectionLabel>
-        <T>Shared with me</T>
-      </SectionLabel>
+    <SidebarSection section="shared-chats" title={<T>Shared with me</T>}>
       <SidebarMenu>
         {list.value.map(({ shareId, owner, title }) => (
           <SidebarMenuItem key={shareId}>
@@ -934,7 +1163,7 @@ function SharedChatRows({ userId }: { readonly userId: string }) {
           </SidebarMenuItem>
         ))}
       </SidebarMenu>
-    </SidebarGroup>
+    </SidebarSection>
   );
 }
 
@@ -961,10 +1190,7 @@ function LooseChats(props: {
     (shelf.environments.get(environmentId)?.pages.frontier != null &&
       shelf.unloadedCount(shells) > 0);
   return (
-    <SidebarGroup>
-      <SectionLabel>
-        <T>Chats</T>
-      </SectionLabel>
+    <SidebarSection section="chats" title={<T>Chats</T>}>
       <SidebarMenu>
         {chats.slice(0, chatLimit).map((chat) => (
           <ChatRow
@@ -997,7 +1223,7 @@ function LooseChats(props: {
           </EmptyRow>
         ) : null}
       </SidebarMenu>
-    </SidebarGroup>
+    </SidebarSection>
   );
 }
 
@@ -1021,7 +1247,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const [creating, setCreating] = useState<"project" | "property" | null>(null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
-  const properties = useAppItems(target, `${app.id}.properties.list`, {}, decodeProperties);
+  const properties = usePropertyList(target);
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
   const showCaseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
   const prefetchProject = (project: ProjectCase) => {
@@ -1036,29 +1262,28 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   return (
     <>
       {creating ? (
-        <NewItemDialog
+        <ItemDialog
           kind={creating}
           target={target}
           onClose={() => setCreating(null)}
           onCreate={openProject}
         />
       ) : null}
-      <SidebarGroup>
-        <SectionLabel
-          action={
-            <Button
-              aria-label={gt`New project`}
-              size="icon-xs"
-              variant="ghost"
-              disabled={!canOperate}
-              onClick={() => setCreating("project")}
-            >
-              <PlusIcon className="size-3.5" />
-            </Button>
-          }
-        >
-          <T>Projects</T>
-        </SectionLabel>
+      <SidebarSection
+        section="projects"
+        title={<T>Projects</T>}
+        action={
+          <Button
+            aria-label={gt`New project`}
+            size="icon-xs"
+            variant="ghost"
+            disabled={!canOperate}
+            onClick={() => setCreating("project")}
+          >
+            <PlusIcon className="size-3.5" />
+          </Button>
+        }
+      >
         {cases.loading && cases.items.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
           {app.overviewTool ? (
@@ -1087,28 +1312,28 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
           ) : null}
           <ClosedProjects target={target} onOpen={openProject} />
         </SidebarMenu>
-      </SidebarGroup>
-      <SidebarGroup>
-        <SectionLabel
-          action={
-            <Button
-              aria-label={gt`New property`}
-              title={gt`New property`}
-              size="icon-xs"
-              variant="ghost"
-              disabled={!canOperate}
-              onClick={() => setCreating("property")}
-            >
-              <PlusIcon className="size-3.5" />
-            </Button>
-          }
-        >
-          <T>Properties</T>
-        </SectionLabel>
+      </SidebarSection>
+      <SidebarSection
+        section="properties"
+        title={<T>Properties</T>}
+        action={
+          <Button
+            aria-label={gt`New property`}
+            title={gt`New property`}
+            size="icon-xs"
+            variant="ghost"
+            disabled={!canOperate}
+            onClick={() => setCreating("property")}
+          >
+            <PlusIcon className="size-3.5" />
+          </Button>
+        }
+      >
         {properties.loading && properties.items.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
           {properties.items.map((property) => (
             <PropertyRow
+              supportsUpdates={properties.supportsUpdates}
               key={property.id}
               target={target}
               property={property}
@@ -1122,8 +1347,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
             </EmptyRow>
           ) : null}
         </SidebarMenu>
-      </SidebarGroup>
-
+      </SidebarSection>
       <AppsSection target={target} onNavigate={props.onNavigate} />
       <PlanaSharedChats />
       <LooseChats
@@ -1143,18 +1367,29 @@ const sectionIcons = new Map([
   ["details", InfoIcon],
 ]);
 
+function nextProjectState(project: ProjectCase) {
+  return project.state.category === "open"
+    ? (project.states?.find(
+        (state) => state.category === "closed" && state.closeReason === "completed",
+      ) ?? project.states?.find((state) => state.category === "closed" && !state.closeReason))
+    : project.states?.find((state) => state.category === "open");
+}
+
 function ProjectActions({
   target: { environmentId, app },
   project,
   onDeleted,
+  menu,
 }: {
   readonly target: PlanaSidebarTarget;
   readonly project: ProjectCase;
+  readonly menu: ReturnType<typeof useRowMenu>["menu"];
   readonly onDeleted: () => void;
 }) {
   const gt = useGT();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
+  const canRestore = useCanRestore();
   const update = async (change: ProjectLifecycleChange) => {
     if (saving) return;
     const location = router.state.location;
@@ -1191,37 +1426,25 @@ function ProjectActions({
     ) : null;
   }
   const open = project.state.category === "open";
-  const next = open
-    ? (project.states?.find(
-        (state) => state.category === "closed" && state.closeReason === "completed",
-      ) ?? project.states?.find((state) => state.category === "closed" && !state.closeReason))
-    : project.states?.find((state) => state.category === "open");
-  if (!next && !project.supportsProjectDeletion) return null;
+  const next = nextProjectState(project);
+  const canDelete = project.supportsProjectDeletion && canRestore;
+  if (!next && !canDelete) return null;
   return (
-    <Menu>
-      <MenuTrigger
-        render={<Button size="icon-xs" variant="ghost" />}
-        aria-label={gt`Project actions`}
-        disabled={saving}
-      >
-        <EllipsisIcon className="size-4" />
-      </MenuTrigger>
-      <MenuPopup align="end">
-        {next && (
-          <MenuItem onClick={() => void update({ action: "setState", state: next.name })}>
-            {open ? <T>Close project</T> : <T>Reopen project</T>}
+    <RowMenu menu={menu} label={gt`Project actions`} disabled={saving}>
+      {next && (
+        <MenuItem onClick={() => void update({ action: "setState", state: next.name })}>
+          {open ? <T>Close project</T> : <T>Reopen project</T>}
+        </MenuItem>
+      )}
+      {canDelete && (
+        <>
+          {next && <MenuSeparator />}
+          <MenuItem variant="destructive" onClick={() => void update({ action: "delete" })}>
+            <T>Delete project</T>
           </MenuItem>
-        )}
-        {project.supportsProjectDeletion && (
-          <>
-            {next && <MenuSeparator />}
-            <MenuItem variant="destructive" onClick={() => void update({ action: "delete" })}>
-              <T>Delete project</T>
-            </MenuItem>
-          </>
-        )}
-      </MenuPopup>
-    </Menu>
+        </>
+      )}
+    </RowMenu>
   );
 }
 
@@ -1234,6 +1457,7 @@ function ProjectView(props: {
   readonly onNavigate: () => void;
 }) {
   const { target, project } = props;
+  const row = useRowMenu();
   const { openScratchProject } = useScratchProject();
   const { environmentId, app } = target;
   const gt = useGT();
@@ -1269,6 +1493,7 @@ function ProjectView(props: {
             hidingAnywhere,
           ),
         });
+  const { supportsUpdates } = usePropertyList(target);
   const properties = project?.properties ?? [];
   const linkProperty =
     project?.supportsPropertyLinks && !project.deletedAt && canOperate ? (
@@ -1325,12 +1550,20 @@ function ProjectView(props: {
           />
         </SidebarMenu>
         <div className="flex flex-col items-start gap-1 px-2 pt-1.5 pb-2">
-          <div className="flex w-full items-start justify-between gap-1">
+          <div
+            className="group/menu-item flex w-full items-start justify-between gap-1"
+            onContextMenu={row.onContextMenu}
+          >
             <span className="wrap-anywhere min-w-0 font-semibold text-sm leading-tight">
               {project?.title ?? props.title}
             </span>
             {project && canOperate && !project.deletedAt && (
-              <ProjectActions project={project} target={target} onDeleted={backToProjects} />
+              <ProjectActions
+                menu={row.menu}
+                project={project}
+                target={target}
+                onDeleted={backToProjects}
+              />
             )}
           </div>
           {project && (
@@ -1350,7 +1583,12 @@ function ProjectView(props: {
                 <T>Deleted</T>
               </Badge>
               {canOperate && (
-                <ProjectActions project={project} target={target} onDeleted={backToProjects} />
+                <ProjectActions
+                  menu={row.menu}
+                  project={project}
+                  target={target}
+                  onDeleted={backToProjects}
+                />
               )}
             </div>
           ) : !project ? null : (
@@ -1386,10 +1624,7 @@ function ProjectView(props: {
           })}
         </SidebarMenu>
       </SidebarGroup>
-      <SidebarGroup>
-        <SectionLabel>
-          <T>Chats</T>
-        </SectionLabel>
+      <SidebarSection section="project-chats" title={<T>Chats</T>}>
         <SidebarMenu>
           {chats.map((chat) => (
             <ChatRow
@@ -1414,17 +1649,19 @@ function ProjectView(props: {
             </>
           )}
         </SidebarMenu>
-      </SidebarGroup>
-      <SidebarGroup>
-        <SectionLabel action={properties.length > 0 ? linkProperty : null}>
-          <T>Properties</T>
-        </SectionLabel>
+      </SidebarSection>
+      <SidebarSection
+        section="project-properties"
+        title={<T>Properties</T>}
+        action={properties.length > 0 ? linkProperty : null}
+      >
         {properties.length === 0 && linkProperty ? (
           <div className="px-2 py-1">{linkProperty}</div>
         ) : null}
         <SidebarMenu>
           {properties.map((property) => (
             <PropertyRow
+              supportsUpdates={supportsUpdates}
               key={property.id}
               target={target}
               property={property}
@@ -1445,7 +1682,7 @@ function ProjectView(props: {
             </EmptyRow>
           ) : null}
         </SidebarMenu>
-      </SidebarGroup>
+      </SidebarSection>
       <ProjectApps
         target={target}
         desk={props.desk}
@@ -1489,24 +1726,15 @@ export function PlanaProjectSidebar(props: {
     <>
       {target.loading ? (
         <div role="status" className="flex flex-col gap-2">
-          <SidebarGroup>
-            <SectionLabel>
-              <T>Projects</T>
-            </SectionLabel>
+          <SidebarSection section="projects" title={<T>Projects</T>}>
             <LoadingRows />
-          </SidebarGroup>
-          <SidebarGroup>
-            <SectionLabel>
-              <T>Properties</T>
-            </SectionLabel>
+          </SidebarSection>
+          <SidebarSection section="properties" title={<T>Properties</T>}>
             <LoadingRows />
-          </SidebarGroup>
-          <SidebarGroup>
-            <SectionLabel>
-              <T>Apps</T>
-            </SectionLabel>
+          </SidebarSection>
+          <SidebarSection section="apps" title={<T>Apps</T>}>
             <LoadingRows />
-          </SidebarGroup>
+          </SidebarSection>
         </div>
       ) : (
         <McpAppPagesSidebarGroup

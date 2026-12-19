@@ -1258,7 +1258,7 @@ it.effect(
       };
       const { layer } = makeTestLayer();
       let partial = false;
-      let exportStatus = 204;
+      let exportStatus = 200;
       let nativeStatus = 200;
       const background: Promise<unknown>[] = [];
       const insert = yield* Latch.make();
@@ -1323,13 +1323,12 @@ it.effect(
               );
             }
             sent.push(outbound);
-            if (exportStatus === 307)
-              return new Response("redirect", {
+            if (exportStatus !== 200)
+              return new Response(null, {
                 status: exportStatus,
                 headers: { location: "https://redirect.invalid/" },
               });
-            if (partial) return new Response(new Uint8Array([10, 2, 8, 1]));
-            return new Response(null, { status: 204 });
+            return Response.json(partial ? { partialSuccess: { rejectedSpans: 1 } } : {});
           }),
           Effect.map((response) => response.status),
         );
@@ -1353,8 +1352,10 @@ it.effect(
         assert.equal(request.redirect, "manual");
         assert.equal(request.headers.get("x-bt-parent"), "project_id:" + project.projectId);
         assert.equal(request.headers.get("authorization"), "Bearer test-writer");
-        assert.equal(request.headers.get("content-type"), "application/x-protobuf");
+        assert.equal(request.headers.get("content-type"), "application/json");
         const body = yield* Effect.promise(() => request.text());
+        assert.include(body, agentTraceId(view.document.agentTraceRevision!, span.runHash));
+        assert.include(body, span.spanId);
         assert.include(body, "braintrust.metadata.organization_id");
         assert.include(body, view.organizationId);
         assert.include(body, hashTelemetryId(view.organizationId + ":" + span.conversationId));
@@ -1478,10 +1479,12 @@ it.effect(
       );
       partial = true;
       assert.equal(yield* send(token, previous), 202);
-      exportStatus = 307;
-      const exports = sent.length;
-      assert.equal(yield* send(token, previous), 502);
-      assert.lengthOf(sent, exports + 1);
+      for (const status of [307, 503]) {
+        exportStatus = status;
+        const exports = sent.length;
+        assert.equal(yield* send(token, previous), 502);
+        assert.lengthOf(sent, exports + 1);
+      }
       assert.lengthOf(background, 1);
       assert.lengthOf(native, 2);
       const before = sent.length;

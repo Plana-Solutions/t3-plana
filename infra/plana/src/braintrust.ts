@@ -1,6 +1,10 @@
-import * as Braintrust from "@alchemy.run/braintrust";
+import { runtimeCredentials } from "@alchemy.run/braintrust/BraintrustBindings";
+import * as Parameters from "@alchemy.run/braintrust/Parameters";
+import { Project as BraintrustProject } from "@alchemy.run/braintrust/Project";
+import * as Prompts from "@alchemy.run/braintrust/Prompts";
+import * as Traces from "@alchemy.run/braintrust/Traces";
+import { transport } from "@alchemy.run/braintrust/Transport";
 import type * as PromptApi from "@distilled.cloud/braintrust/prompts";
-import { rejectRedirects } from "@distilled.cloud/core/send";
 import * as Output from "alchemy/Output";
 import * as Clock from "effect/Clock";
 import * as Layer from "effect/Layer";
@@ -50,7 +54,7 @@ export const projectId = Config.schema(
 export const resolvedPrompts = Schema.fromJsonString(
   Schema.Struct({ claudeAgent: resolved, codex: resolved }),
 );
-type Prompts = typeof resolvedPrompts.Type;
+type ResolvedPrompts = typeof resolvedPrompts.Type;
 
 export const projectForStage = Effect.fn("Braintrust.projectForStage")(function* (stage: string) {
   // Preview stacks fall back to dev secrets. They must never write to the dev project.
@@ -58,22 +62,19 @@ export const projectForStage = Effect.fn("Braintrust.projectForStage")(function*
   const id = yield* Config.option(projectId);
   if (Option.isNone(id)) return;
   // Neither scoped key can read project settings. Bind the existing ID directly.
-  const target = { id: Output.named(Output.literal(id.value), "BRAINTRUST_PROJECT_ID") };
+  const target = BraintrustProject.external(
+    Output.named(Output.literal(id.value), "BRAINTRUST_PROJECT_ID"),
+  );
   const credentials = Effect.fnUntraced(function* (apiKeyBinding: string) {
     const apiKey = yield* Config.Redacted(apiKeyBinding);
-    return Braintrust.runtimeCredentials({ apiKey, apiKeyBinding, apiBaseUrl });
+    return runtimeCredentials({ apiKey, apiKeyBinding, apiBaseUrl });
   });
-  const writer = yield* Effect.all({
-    exportTraces: Braintrust.Traces.Export<never>(target),
-    insert: Braintrust.Logs.Insert<never>(target),
-    feedback: Braintrust.Logs.Feedback<never>(target),
-  }).pipe(
+  const writer = yield* Traces.Write<never>(target).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        Braintrust.Traces.ExportHttp,
-        Braintrust.Logs.InsertHttp,
-        Braintrust.Logs.FeedbackHttp,
-      ).pipe(Layer.provide(yield* credentials("BRAINTRUST_TRACE_TOKEN"))),
+      Traces.WriteHttp.pipe(
+        Layer.provide(yield* credentials("BRAINTRUST_TRACE_TOKEN")),
+        Layer.provide(transport({ retry: false, timeout: "4 seconds" })),
+      ),
     ),
   );
   const prompts = yield* Config.schema(resolvedPrompts, "PLANA_RESOLVED_PROMPTS").pipe(
@@ -84,12 +85,13 @@ export const projectForStage = Effect.fn("Braintrust.projectForStage")(function*
   );
   const reader = live
     ? yield* Effect.all({
-        prompt: Braintrust.Prompts.Get<never>(target),
-        parameters: Braintrust.Parameters.Get<never>(target),
+        prompts: Prompts.Read<never>(target),
+        parameters: Parameters.Read<never>(target),
       }).pipe(
         Effect.provide(
-          Layer.merge(Braintrust.Prompts.GetHttp, Braintrust.Parameters.GetHttp).pipe(
+          Layer.merge(Prompts.ReadHttp, Parameters.ReadHttp).pipe(
             Layer.provide(yield* credentials("BRAINTRUST_API_KEY")),
+            Layer.provide(transport({ redirects: "reject", timeout: "2 seconds" })),
           ),
         ),
       )
@@ -146,7 +148,7 @@ export function applyBraintrustPolicy(
     };
     pinned = true;
   }
-  const versions = (pins: Prompts["codex"]) =>
+  const versions = (pins: ResolvedPrompts["codex"]) =>
     pins.flatMap(({ id, version, parameters }) => [
       [id, version],
       ...(parameters ? [[parameters.id, parameters.version]] : []),
@@ -157,7 +159,7 @@ export function applyBraintrustPolicy(
   // Older workspaces drop active spans on any revision change, even when only the format changed.
   const revision =
     traceHistory && project.reader ? organizationId.slice(0, 32) + digest.slice(32) : digest;
-  const labels = (pins: Prompts["codex"]) =>
+  const labels = (pins: ResolvedPrompts["codex"]) =>
     pins
       .map(
         ({ id, version, parameters }) =>
@@ -177,7 +179,6 @@ export function applyBraintrustPolicy(
 }
 
 export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* <E, R>(
-  project: string,
   read: (request: PromptApi.GetPromptByPromptIdRequest) => Effect.Effect<PromptApi.Prompt, E, R>,
   pins: typeof PromptPins.Type = [],
 ) {
@@ -195,8 +196,6 @@ export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* <E, R>(
             ? message.content
             : undefined;
       if (
-        result.project_id !== project ||
-        result.id !== pin.id ||
         ("version" in pin && result._xact_id !== pin.version) ||
         typeof text !== "string" ||
         !text.trim() ||
@@ -222,7 +221,7 @@ export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* <E, R>(
 });
 
 // Cloudflare isolates can reuse completed values, but cannot share in-flight I/O between requests.
-type Resolved = Prompts["claudeAgent"][number];
+type Resolved = ResolvedPrompts["claudeAgent"][number];
 const instructionsSlot = "{{organization_instructions}}";
 type Instructions = { id: string; version: string; text: string };
 // Order successful reads by request start, even within the same clock tick.
@@ -251,7 +250,7 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
   cached.readers++;
   const sequence = ++refreshSequence;
   const load = Effect.gen(function* () {
-    const row = yield* reader.parameters(slug);
+    const row = yield* reader.parameters.get(slug);
     if (!row) return undefined;
     if (!Schema.is(pin)(row)) return yield* Effect.fail("Invalid organization parameters");
     const text = row.data.organization_instructions ?? "";
@@ -265,8 +264,6 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
     return { id: row.id, version: row.version, text };
   });
   return yield* load.pipe(
-    rejectRedirects,
-    Effect.timeout("2 seconds"),
     Effect.catchCause(() =>
       Effect.logWarning("Braintrust organization parameters unavailable").pipe(Effect.as(null)),
     ),
@@ -312,13 +309,11 @@ export const refreshProject = Effect.fn("Braintrust.refreshProject")(function* (
           const cached = cache.get(key);
           if (cached && cached.until > now) return cached.pin;
           const sequence = ++refreshSequence;
-          const [fresh] = yield* resolvePins(project.projectId, reader.prompt, [
+          const [fresh] = yield* resolvePins(reader.prompts.get, [
             pin.environment
               ? { id: pin.id, environment: pin.environment }
               : { id: pin.id, latest: true },
           ]).pipe(
-            rejectRedirects,
-            Effect.timeout("2 seconds"),
             Effect.catchCause(() =>
               Effect.logWarning("Braintrust prompt refresh failed", { id: pin.id }).pipe(
                 Effect.as([]),

@@ -1,7 +1,4 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Retry from "@distilled.cloud/braintrust/Retry";
-import { rejectRedirects } from "@distilled.cloud/core/send";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { agentTraceRevisionFor, allowsTraceRevision } from "@t3tools/contracts";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Schema from "effect/Schema";
@@ -157,9 +154,6 @@ function traceData(
   };
 }
 
-const write = <A, E>(operation: Effect.Effect<A, E, RuntimeContext>) =>
-  operation.pipe(rejectRedirects, Retry.none, Effect.timeout("2 seconds"));
-
 const denied = Response.empty({ status: 403 });
 export const ingest = Effect.fn("AgentTraces.ingest")(
   function* (
@@ -220,26 +214,29 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     if ("comment" in batch) {
       const traceId = agentTraceId(batch.revision, hashTelemetryId(batch.runId));
       const id = hashTelemetryId(traceId + ":t3.run:" + batch.runId).slice(0, 16);
-      yield* write(
-        project.writer.feedback({
+      yield* project.writer
+        .feedback({
           feedback: [{ id, comment: batch.comment, source: "external" }],
-        }),
-      );
+        })
+        .pipe(Effect.timeout("2 seconds"));
       return Response.empty({ status: 204 });
     }
     const version = request.headers["x-t3-server-version"]?.match(
       /^\d+\.\d+\.\d+-plana(?:\.\d{1,16})?$/,
     )?.[0];
-    const result = yield* project.writer
-      .exportTraces(traceData(project, policyView.organizationId, versions, batch, version))
+    const status = yield* project.writer
+      .export(traceData(project, policyView.organizationId, versions, batch, version))
       .pipe(
-        Effect.timeout("4 seconds"),
-        Effect.catchReason("HttpClientError", "StatusCodeError", () =>
-          Effect.succeed("rejected" as const),
-        ),
+        Effect.match({
+          onFailure: (error) =>
+            error._tag === "TimeoutError" ||
+            (error._tag === "HttpClientError" && error.reason._tag !== "StatusCodeError")
+              ? 503
+              : 502,
+          onSuccess: (ack) => (ack._tag === "Partial" ? 202 : 204),
+        }),
       );
-    if (result === "rejected") return Response.empty({ status: 502 });
-    if (result === "partial") return Response.empty({ status: 202 });
+    if (status !== 204) return Response.empty({ status });
     const events = batch.flatMap((span) => {
       if (
         !["chat", "agent.turn", "t3.run"].includes(span.name) ||
@@ -261,7 +258,8 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     // The exporter needs the OTLP acknowledgement before its five-second deadline.
     if (events.length) {
       yield* Cloudflare.waitUntil(
-        write(project.writer.insert({ events })).pipe(
+        project.writer.insert({ events }).pipe(
+          Effect.timeout("2 seconds"),
           Effect.catchCause(() => Effect.logWarning("Braintrust prompt origin unavailable")),
         ),
       );

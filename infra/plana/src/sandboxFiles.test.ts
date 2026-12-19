@@ -492,15 +492,97 @@ describe("superviseSandboxFilesMount", () => {
           yield* Effect.flip(prepareWritableCacheDir(truncatedCache, truncatedMount, root)),
         ).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
 
-        // Valid partial-range dirty file and empty 0-byte dirty file still classify as dirty.
+        // Case 3c: Truncated partial cache (5-byte file declaring Size: 4096 with Rs ending at 5)
+        // is classified as corrupt because rclone reload replaces recorded Size with st_size.
+        const partialTruncMount = paths.join(root, "case-partial-trunc");
+        const partialTruncCache = writableCacheDirFor(paths, partialTruncMount);
+        yield* fs.makeDirectory(`${partialTruncCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${partialTruncCache}/vfsMeta/r2/bucket/outputs`, {
+          recursive: true,
+        });
+        yield* fs.writeFileString(`${partialTruncCache}/vfs/r2/bucket/outputs/patch.bin`, "12345");
+        yield* fs.writeFileString(
+          `${partialTruncCache}/vfsMeta/r2/bucket/outputs/patch.bin`,
+          JSON.stringify({ Size: 4096, Rs: [{ Pos: 0, Size: 5 }], Dirty: true }),
+        );
+        expect(yield* inspectWritableCacheDir(partialTruncCache)).toEqual({
+          status: "corrupt",
+          clean: false,
+          dirtyFiles: ["r2/bucket/outputs/patch.bin"],
+        });
+
+        // Case 3d: Malformed timestamps or non-string Fingerprint in vfsMeta classify as corrupt
+        // because rclone rejects undecodable metadata and deletes the backing cache file.
+        for (const [label, meta] of [
+          [
+            "bad-modtime",
+            {
+              ModTime: "not-a-date",
+              ATime: "2026-12-18T12:00:00Z",
+              Size: 5,
+              Rs: [{ Pos: 0, Size: 5 }],
+              Fingerprint: "fp",
+              Dirty: true,
+            },
+          ],
+          [
+            "bad-atime",
+            {
+              ModTime: "2026-12-18T12:00:00Z",
+              ATime: "2026-02-29T12:00:00Z",
+              Size: 5,
+              Rs: [{ Pos: 0, Size: 5 }],
+              Fingerprint: "fp",
+              Dirty: true,
+            },
+          ],
+          [
+            "bad-fingerprint",
+            {
+              ModTime: "2026-12-18T12:00:00Z",
+              ATime: "2026-12-18T12:00:00Z",
+              Size: 5,
+              Rs: [{ Pos: 0, Size: 5 }],
+              Fingerprint: 12345,
+              Dirty: true,
+            },
+          ],
+        ] as const) {
+          const badMount = paths.join(root, `case-${label}`);
+          const badCache = writableCacheDirFor(paths, badMount);
+          yield* fs.makeDirectory(`${badCache}/vfs/r2/bucket/outputs`, { recursive: true });
+          yield* fs.makeDirectory(`${badCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+          yield* fs.writeFileString(`${badCache}/vfs/r2/bucket/outputs/doc.bin`, "12345");
+          yield* fs.writeFileString(
+            `${badCache}/vfsMeta/r2/bucket/outputs/doc.bin`,
+            JSON.stringify(meta),
+          );
+          expect(yield* inspectWritableCacheDir(badCache)).toEqual({
+            status: "corrupt",
+            clean: false,
+            dirtyFiles: ["r2/bucket/outputs/doc.bin"],
+          });
+        }
+
+        // Valid sparse partial-range dirty file (full logical length 4096) and 0-byte empty dirty
+        // file still classify as dirty.
         const partialMount = paths.join(root, "case-partial");
         const partialCache = writableCacheDirFor(paths, partialMount);
         yield* fs.makeDirectory(`${partialCache}/vfs/r2/bucket/outputs`, { recursive: true });
         yield* fs.makeDirectory(`${partialCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
-        yield* fs.writeFileString(`${partialCache}/vfs/r2/bucket/outputs/patch.bin`, "12345");
+        const sparsePath = `${partialCache}/vfs/r2/bucket/outputs/patch.bin`;
+        yield* fs.writeFileString(sparsePath, "12345");
+        yield* fs.truncate(sparsePath, 4096);
         yield* fs.writeFileString(
           `${partialCache}/vfsMeta/r2/bucket/outputs/patch.bin`,
-          JSON.stringify({ Size: 4096, Rs: [{ Pos: 0, Size: 5 }], Dirty: true }),
+          JSON.stringify({
+            ModTime: "2026-12-18T12:00:00.123456789Z",
+            ATime: "0001-01-01T00:00:00Z",
+            Size: 4096,
+            Rs: [{ Pos: 0, Size: 5 }],
+            Fingerprint: "4096,2026-12-18T12:00:00Z",
+            Dirty: true,
+          }),
         );
         yield* fs.writeFileString(`${partialCache}/vfs/r2/bucket/outputs/empty.txt`, "");
         yield* fs.writeFileString(
@@ -733,6 +815,38 @@ describe("superviseSandboxFilesMount", () => {
       expect(yield* prepareWritableCacheDir(bothCache, bothMount, root)).toEqual({
         hadPendingDirty: false,
       });
+
+      // Previous kind-prefixed markers (`.recovery-required-cache-<slug>.json` and
+      // `.recovery-required-guard-<slug>.json`) still block their recorded mount while using the
+      // persisted `mount` field so `cache-<slug>` / `guard-<slug>` are never falsely blocked.
+      for (const kind of ["cache", "guard"] as const) {
+        const prevMount = paths.join(root, "case-prev");
+        const prevCache = writableCacheDirFor(paths, prevMount);
+        const prevMarker = paths.join(root, `.recovery-required-${kind}-case-prev.json`);
+        yield* fs.writeFileString(
+          prevMarker,
+          JSON.stringify({
+            mount: prevMount,
+            recovery: paths.join(root, `.dirty-cache-recovery-1-${kind}`),
+            dirtyFiles: ["file.txt"],
+            recordedAtMs: 1,
+          }),
+        );
+        expect(yield* inspectWritablePendingState(prevCache, prevMount, root)).toBe("corrupt");
+        expect(
+          yield* Effect.flip(prepareWritableCacheDir(prevCache, prevMount, root)),
+        ).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
+
+        const collidingSibling = paths.join(root, `${kind}-case-prev`);
+        const siblingCache = writableCacheDirFor(paths, collidingSibling);
+        expect(yield* inspectWritablePendingState(siblingCache, collidingSibling, root)).toBe(
+          "clean",
+        );
+        expect(yield* prepareWritableCacheDir(siblingCache, collidingSibling, root)).toEqual({
+          hadPendingDirty: false,
+        });
+        yield* fs.remove(prevMarker);
+      }
 
       // If marker creation fails (e.g. ENOSPC / unwritable parent), residual files in the guard
       // directory still block subsequent prepareWritableCacheDir on restart.

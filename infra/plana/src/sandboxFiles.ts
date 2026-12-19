@@ -58,10 +58,28 @@ const WRITABLE_CACHE_FLUSH_POLL = Duration.millis(500);
 const WRITABLE_CACHE_FLUSH_TIMEOUT = Duration.seconds(60);
 const WRITABLE_CACHE_CLEAN_POLLS = 2;
 
+const RFC3339_TIMESTAMP =
+  /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
+
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+const isValidRfc3339Timestamp = (value: string): boolean => {
+  if (!RFC3339_TIMESTAMP.test(value)) return false;
+  const year = Number.parseInt(value.slice(0, 4), 10);
+  const month = Number.parseInt(value.slice(5, 7), 10);
+  const day = Number.parseInt(value.slice(8, 10), 10);
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const maxDay = month === 2 && isLeap ? 29 : DAYS_IN_MONTH[month - 1]!;
+  return day <= maxDay;
+};
+
 const decodeVfsMeta = Schema.decodeUnknownExit(
   Schema.fromJsonString(
     Schema.Struct({
       Dirty: Schema.Boolean,
+      ModTime: Schema.optional(Schema.NullOr(Schema.String)),
+      ATime: Schema.optional(Schema.NullOr(Schema.String)),
+      Fingerprint: Schema.optional(Schema.NullOr(Schema.String)),
       Size: Schema.optional(Schema.Number),
       Rs: Schema.optional(
         Schema.NullOr(
@@ -73,6 +91,14 @@ const decodeVfsMeta = Schema.decodeUnknownExit(
           ),
         ),
       ),
+    }),
+  ),
+);
+
+const decodeRecoveryMarker = Schema.decodeUnknownExit(
+  Schema.fromJsonString(
+    Schema.Struct({
+      mount: Schema.String,
     }),
   ),
 );
@@ -120,6 +146,13 @@ const legacyRecoveryMarkerFor = (
   directory: string = paths.dirname(mountPath),
 ): string => paths.join(directory, `.recovery-required-${paths.basename(mountPath)}.json`);
 
+const previousKindRecoveryMarkerFor = (
+  paths: Path.Path,
+  mountPath: string,
+  kind: WritableRecoveryKind,
+  directory: string = paths.dirname(mountPath),
+): string => paths.join(directory, `.recovery-required-${kind}-${paths.basename(mountPath)}.json`);
+
 export const writableRecoveryMarkersFor = (
   paths: Path.Path,
   mountPath: string,
@@ -128,6 +161,8 @@ export const writableRecoveryMarkersFor = (
   writableRecoveryMarkerFor(paths, mountPath, "cache", directory),
   writableRecoveryMarkerFor(paths, mountPath, "guard", directory),
   legacyRecoveryMarkerFor(paths, mountPath, directory),
+  previousKindRecoveryMarkerFor(paths, mountPath, "cache", directory),
+  previousKindRecoveryMarkerFor(paths, mountPath, "guard", directory),
 ];
 
 export const writableGuardPrefixFor = (paths: Path.Path, mountPath: string): string =>
@@ -354,16 +389,17 @@ const isValidDirtyDataFile = (
   if (meta.Size === undefined || !Number.isSafeInteger(meta.Size) || meta.Size < 0) {
     return false;
   }
-  if (actualSize > meta.Size) {
+  // rclone's reload replaces recorded `Size` with the backing file's actual `st_size`; valid
+  // sparse files retain their full logical length, so any size mismatch risks truncating R2.
+  if (actualSize !== meta.Size) {
     return false;
   }
   if (meta.Rs === undefined) {
     return false;
   }
   if (meta.Rs === null || meta.Rs.length === 0) {
-    return actualSize === meta.Size;
+    return true;
   }
-  let maxRangeEnd = 0;
   for (const range of meta.Rs) {
     if (
       !Number.isSafeInteger(range.Pos) ||
@@ -377,11 +413,8 @@ const isValidDirtyDataFile = (
     if (!Number.isSafeInteger(end) || end > meta.Size) {
       return false;
     }
-    if (end > maxRangeEnd) {
-      maxRangeEnd = end;
-    }
   }
-  return maxRangeEnd > 0 ? actualSize >= maxRangeEnd : actualSize === meta.Size;
+  return true;
 };
 
 // rclone's VFS full cache writes data under `<cacheDir>/vfs/...` and JSON metadata with
@@ -418,7 +451,12 @@ export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCa
         continue;
       }
       const parsed = decodeVfsMeta(raw);
-      if (Exit.isFailure(parsed)) {
+      if (
+        Exit.isFailure(parsed) ||
+        (typeof parsed.value.ModTime === "string" &&
+          !isValidRfc3339Timestamp(parsed.value.ModTime)) ||
+        (typeof parsed.value.ATime === "string" && !isValidRfc3339Timestamp(parsed.value.ATime))
+      ) {
         corrupt.add(rel);
       } else {
         validMeta.add(rel);
@@ -746,19 +784,49 @@ const findResidualGuardFiles = Effect.fn("SandboxFiles.findResidualGuardFiles")(
   return undefined;
 });
 
+const findBlockingRecoveryMarker = Effect.fn("SandboxFiles.findBlockingRecoveryMarker")(function* (
+  mountPath: string,
+  recoveryParentDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const currentMarkers = [
+    writableRecoveryMarkerFor(paths, mountPath, "cache", recoveryParentDir),
+    writableRecoveryMarkerFor(paths, mountPath, "guard", recoveryParentDir),
+  ];
+  for (const marker of currentMarkers) {
+    if (yield* fs.exists(marker)) {
+      return marker;
+    }
+  }
+  const legacyMarkers = [
+    legacyRecoveryMarkerFor(paths, mountPath, recoveryParentDir),
+    previousKindRecoveryMarkerFor(paths, mountPath, "cache", recoveryParentDir),
+    previousKindRecoveryMarkerFor(paths, mountPath, "guard", recoveryParentDir),
+  ];
+  for (const marker of legacyMarkers) {
+    if (!(yield* fs.exists(marker))) continue;
+    const raw = yield* fs.readFileString(marker).pipe(Effect.catch(() => Effect.undefined));
+    if (raw === undefined) {
+      return marker;
+    }
+    const parsed = decodeRecoveryMarker(raw);
+    if (Exit.isFailure(parsed) || parsed.value.mount === mountPath) {
+      return marker;
+    }
+  }
+  return undefined;
+});
+
 export const inspectWritablePendingState = Effect.fn("SandboxFiles.inspectWritablePendingState")(
   function* (
     cacheDir: string,
     mountPath: string,
     recoveryParentDir: string,
   ): Effect.fn.Return<MountReleaseStatus, never, FileSystem.FileSystem | Path.Path> {
-    const fs = yield* FileSystem.FileSystem;
-    const paths = yield* Path.Path;
     return yield* Effect.gen(function* () {
-      for (const marker of writableRecoveryMarkersFor(paths, mountPath, recoveryParentDir)) {
-        if (yield* fs.exists(marker)) {
-          return "corrupt" as const;
-        }
+      if ((yield* findBlockingRecoveryMarker(mountPath, recoveryParentDir)) !== undefined) {
+        return "corrupt" as const;
       }
       if ((yield* findResidualGuardFiles(mountPath, recoveryParentDir)) !== undefined) {
         return "corrupt" as const;
@@ -775,15 +843,13 @@ export const prepareWritableCacheDir = Effect.fn("SandboxFiles.prepareWritableCa
   recoveryParentDir: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const paths = yield* Path.Path;
-  for (const marker of writableRecoveryMarkersFor(paths, mountPath, recoveryParentDir)) {
-    if (yield* fs.exists(marker)) {
-      return yield* new SandboxFilesRecoveryError({
-        path: mountPath,
-        detail: `Unreconciled recovery marker exists at ${marker}; reconcile preserved files before remounting`,
-        fatal: true,
-      });
-    }
+  const marker = yield* findBlockingRecoveryMarker(mountPath, recoveryParentDir);
+  if (marker !== undefined) {
+    return yield* new SandboxFilesRecoveryError({
+      path: mountPath,
+      detail: `Unreconciled recovery marker exists at ${marker}; reconcile preserved files before remounting`,
+      fatal: true,
+    });
   }
   // Check for residual mount-specific guard directories left behind if a prior cleanup could
   // not write a recovery marker (e.g. ENOSPC) or crashed with unexpected local files inside.

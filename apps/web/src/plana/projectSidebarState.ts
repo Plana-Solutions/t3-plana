@@ -108,11 +108,15 @@ export function createCaseLinkAtoms(options: {
     },
   ).pipe(Atom.keepAlive, Atom.withLabel("plana:case-links:pending"));
 
-  const clear = (registry: AtomRegistry.AtomRegistry, threadRef: ScopedThreadRef) => {
+  const clear = (
+    registry: AtomRegistry.AtomRegistry,
+    threadRef: ScopedThreadRef,
+    before?: StoredCaseLinks,
+  ) => {
     const id = scopedThreadKey(threadRef);
-    failures.delete(id);
     const current = registry.get(pending);
-    if (current.some((entry) => linkId(entry.link) === id)) {
+    if (current.some((entry) => linkId(entry.link) === id && (!before || before.includes(entry)))) {
+      failures.delete(id);
       registry.set(
         pending,
         current.filter((entry) => linkId(entry.link) !== id),
@@ -279,8 +283,15 @@ export function enterPlanaPage(
 
 const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
-export const planaCatalog = Atom.make((get) => {
-  const environmentId = get(globalEnvironmentIdAtom);
+export const planaCatalogFor = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) => readPlanaCatalog(get, environmentId)),
+);
+
+export const planaCatalog = Atom.make((get) =>
+  get(planaCatalogFor(get(globalEnvironmentIdAtom))),
+).pipe(Atom.withLabel("plana:catalog"));
+
+function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | null) {
   if (environmentId === null) {
     if (!STARTING_LOOK) return null;
     const [only, other] = enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom));
@@ -347,7 +358,7 @@ export const planaCatalog = Atom.make((get) => {
         )
       : visible;
   return { environmentId, pages, hidden, shown, app, livePages };
-}).pipe(Atom.withLabel("plana:catalog"));
+}
 
 export const planaChatEnvironment = Atom.map(
   planaCatalog,
@@ -399,6 +410,18 @@ const appToolResult = Atom.family((request: PageRequest) =>
     );
   }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),
 );
+
+export function projectCaseRead(
+  environmentId: EnvironmentId,
+  app: { id: string; showCaseTool: string },
+  desk: string,
+  key: string,
+) {
+  return appToolResult({
+    environmentId,
+    input: { pageTool: app.showCaseTool, name: app.id + ".cases.get", arguments: { desk, key } },
+  });
+}
 
 export function projectFilesRead(
   environmentId: EnvironmentId,

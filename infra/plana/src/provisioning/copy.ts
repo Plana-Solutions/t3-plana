@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { policyWorkersDevOrigin } from "../stagePolicy.ts";
+
 const files = Schema.NonEmptyArray(
   Schema.Struct({
     path: Schema.NonEmptyString,
@@ -105,7 +107,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
           ...file,
           content: file.content.replace(
             "https://policy.planasolutions.ai",
-            "https://plana-policy-api-" + input.stage + ".plana-marketing-site.workers.dev",
+            policyWorkersDevOrigin(input.stage),
           ),
         }
       : file,

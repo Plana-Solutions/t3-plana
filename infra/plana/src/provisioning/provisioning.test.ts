@@ -4,6 +4,7 @@ import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { workspaceMcp, workspaceToken } from "./workspace.ts";
 import { allowedFilePath, authenticateFileRequest } from "./appFiles.ts";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -12,9 +13,11 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
 import { ensureCopy } from "./copy.ts";
-import { ensureCompanyConnection } from "./executor.ts";
+import { ensureCompanyConnection, reconcileExecutor, type ExecutorConfig } from "./executor.ts";
+import { executorNextOrigin } from "./model.ts";
 import { provisionStorage, verifyAccess, type StorageConfig } from "./storage.ts";
 import { matchesReader } from "./verify.ts";
+import { loadProvisioningConfig } from "./workflow.ts";
 
 const company = {
   api: "/api/organizations/test",
@@ -608,4 +611,200 @@ it.effect("only a current workspace member can forward MCP to the assigned compa
     assert.equal((yield* run(token)).status, 403);
     assert.deepEqual(seen, [resource, "Bearer scoped", "client", "", traceparent]);
   }),
+);
+
+it.effect(
+  "requires Access service-token config for prod Executor and allows omitting it on dev loopback",
+  () =>
+    Effect.gen(function* () {
+      const base = {
+        PLANA_PROVISION_CF_ACCOUNT_ID: "acc_123",
+        PLANA_PROVISION_CF_TOKEN: "cf_tok",
+        PLANA_PROVISION_INFISICAL_TOKEN: "inf_tok",
+        PLANA_NEXT_ORG: "org_plana",
+        PLANA_NEXT_DEVELOPERS: "grp_dev",
+        PLANA_NEXT_MAINTAINER: "owner@planasolutions.ai",
+        PLANA_NEXT_PASSWORD: "pw",
+        PLANA_PROPERTY_BASE: "app_base",
+        PLANA_PROPERTY_COMMIT: "commit_1",
+      };
+      const load = (env: Record<string, string>) =>
+        loadProvisioningConfig.pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        );
+
+      assert.isNull(yield* load(base));
+      assert.isNull(
+        yield* load({
+          ...base,
+          PLANA_NEXT_ACCESS_CLIENT_ID: "cf-id.access",
+        }),
+      );
+      const prod = yield* load({
+        ...base,
+        PLANA_NEXT_ACCESS_CLIENT_ID: "cf-id.access",
+        PLANA_NEXT_ACCESS_CLIENT_SECRET: "cf-secret",
+      });
+      assert.isNotNull(prod);
+      assert.equal(prod?.nextAccessClientId, "cf-id.access");
+      assert.equal(Redacted.value(prod!.nextAccessClientSecret!), "cf-secret");
+
+      const loopback = yield* load({
+        ...base,
+        PLANA_NEXT_ORIGIN: "http://127.0.0.1:4400",
+      });
+      assert.isNotNull(loopback);
+      assert.isUndefined(loopback?.nextAccessClientId);
+    }),
+);
+
+it.effect(
+  "sends Cloudflare Access service-token headers only on Executor app settings requests",
+  () =>
+    Effect.gen(function* () {
+      const id = yield* companyFileId("org_north");
+      const key = `plana-prod-${id}`;
+      const email = `${key}@bots.plana.invalid`;
+      const seenAccessHeaders: Array<{
+        path: string;
+        id: string | undefined;
+        secret: string | undefined;
+      }> = [];
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const url = new URL(request.url);
+          const json = (status: number, body: unknown) =>
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify(body), {
+                status,
+                headers: { "content-type": "application/json" },
+              }),
+            );
+          if (url.hostname === "eu.infisical.com") {
+            const name = url.pathname.split("/").pop()!;
+            if (name === `BOT_${id.toUpperCase()}`) {
+              return json(200, { secret: { secretValue: "bot-pw" } });
+            }
+            if (name === `COPY_${id.toUpperCase()}`) {
+              return json(404, { message: "not found" });
+            }
+            return json(404, { message: "not found" });
+          }
+          seenAccessHeaders.push({
+            path: url.pathname,
+            id: request.headers["cf-access-client-id"],
+            secret: request.headers["cf-access-client-secret"],
+          });
+          if (url.pathname === "/api/auth/sign-in/email") {
+            const body = JSON.parse(
+              new TextDecoder().decode(
+                request.body._tag === "Uint8Array" ? request.body.body : new Uint8Array(),
+              ),
+            ) as { email: string };
+            return json(200, {
+              user: {
+                id: body.email === email ? "u_bot" : "u_owner",
+                email: body.email,
+              },
+            });
+          }
+          if (url.pathname === "/api/organizations/org_plana/groups") {
+            return json(200, {
+              groups: [
+                { id: "grp_dev", name: "developers", description: "devs", memberIds: ["m_owner"] },
+                { id: "grp_co", name: key, description: "prod/org_north", memberIds: ["m_bot"] },
+              ],
+              members: [
+                { id: "m_owner", email: "owner@planasolutions.ai", userId: "u_owner" },
+                { id: "m_bot", email, userId: "u_bot" },
+              ],
+            });
+          }
+          if (url.pathname === "/api/auth/organization/list-members") {
+            return json(200, { members: [{ id: "m_bot", role: "member" }] });
+          }
+          if (url.pathname === "/dashboard/api/apps-host/apps/app_base/settings") {
+            if (
+              request.headers["cf-access-client-id"] !== "cf-id.access" ||
+              request.headers["cf-access-client-secret"] !== "cf-secret"
+            ) {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response("", {
+                  status: 302,
+                  headers: { location: "https://plana.cloudflareaccess.com/login" },
+                }),
+              );
+            }
+            return json(200, { settings: [] });
+          }
+          return json(404, { error: "unexpected" });
+        }),
+      );
+
+      const baseConfig: ExecutorConfig = {
+        infisicalToken: Redacted.make("inf-token"),
+        nextOrigin: executorNextOrigin,
+        nextOrg: "org_plana",
+        nextDevelopers: "grp_dev",
+        nextMaintainer: "owner@planasolutions.ai",
+        nextPassword: Redacted.make("owner-pw"),
+        propertyBase: "app_base",
+        propertyCommit: "commit_1",
+      };
+      const input = {
+        stage: "prod" as const,
+        orgId: "org_north",
+        storage: {
+          account: "acc",
+          bucket: "bucket",
+          parent: "parent",
+          reader: "reader",
+          secret: `R2_${id.toUpperCase()}`,
+        },
+        executor: null,
+        outcomeProfile: "property" as const,
+      };
+
+      // Missing Access credentials against prod origin fails closed at the settings step before hitting Access.
+      const missing = yield* Effect.flip(
+        reconcileExecutor(baseConfig, input).pipe(
+          Effect.provideService(HttpClient.HttpClient, client),
+        ),
+      );
+      assert.equal(missing, "settings");
+      assert.isFalse(
+        seenAccessHeaders.some((entry) => entry.path.startsWith("/dashboard/")),
+        "should not even send unauthenticated settings request to prod origin",
+      );
+
+      // With Access credentials, only /dashboard/api/apps-host/apps/*/settings receives CF-Access headers.
+      seenAccessHeaders.length = 0;
+      const incompatible = yield* Effect.flip(
+        reconcileExecutor(
+          {
+            ...baseConfig,
+            nextAccessClientId: "cf-id.access",
+            nextAccessClientSecret: Redacted.make("cf-secret"),
+          },
+          input,
+        ).pipe(Effect.provideService(HttpClient.HttpClient, client)),
+      );
+      assert.equal(incompatible, "settings");
+      const settingsCall = seenAccessHeaders.find(
+        (entry) => entry.path === "/dashboard/api/apps-host/apps/app_base/settings",
+      );
+      assert.deepEqual(settingsCall, {
+        path: "/dashboard/api/apps-host/apps/app_base/settings",
+        id: "cf-id.access",
+        secret: "cf-secret",
+      });
+      for (const entry of seenAccessHeaders.filter(
+        (item) => !item.path.startsWith("/dashboard/"),
+      )) {
+        assert.isUndefined(entry.id);
+        assert.isUndefined(entry.secret);
+      }
+    }),
 );

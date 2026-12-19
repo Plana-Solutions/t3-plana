@@ -483,7 +483,9 @@ export const layer = PolicyApi.make(
       if (braintrust && input.orgScoped && input.agentTraces) {
         const view = Braintrust.applyBraintrustPolicy(
           document,
-          yield* Braintrust.refreshProject(braintrust, input.orgId),
+          yield* Braintrust.refreshProject(braintrust, input.orgId).pipe(
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+          ),
           input.orgId,
           input.traceHistory,
         );
@@ -657,7 +659,10 @@ export const layer = PolicyApi.make(
               .getByName(orgId)
               .promptVersions(revisions)
               .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
-        ).pipe(Effect.provide(appLayer));
+        ).pipe(
+          Effect.provide(appLayer),
+          Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+        );
       }
       return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
         ? yield* guardAuthRateLimit(request, pathname, {

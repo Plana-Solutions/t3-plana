@@ -104,6 +104,15 @@
         },
         "overrides": [
           {
+            // Braintrust needs rc.24's redirect policy. AWS and S3 still require rc.23's label API.
+            "include": [
+              "**/infra/plana/**/*.ts",
+              "**/infra/relay/src/deploymentConfig.ts",
+              "**/scripts/lib/cli-external-packages.ts"
+            ],
+            "options": { "allowedDuplicatedPackages": ["@distilled.cloud/core"] }
+          },
+          {
             "include": ["**/*.test.ts", "**/*.test.tsx"],
             "options": {
               "diagnosticSeverity": {

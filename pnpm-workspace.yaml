@@ -139,10 +139,13 @@ overrides:
   "@distilled.cloud/aws": "file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz"
   "@distilled.cloud/aws4signer": "file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz"
   "@distilled.cloud/axiom": "file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz"
-  # Plana-Solutions/alchemy@a7f0872, shared with the deployment-only Braintrust provider.
-  "@distilled.cloud/braintrust": "file:packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz"
+  # Keep the Braintrust preview and its transport on the same Plana-Solutions/alchemy commit.
+  "@distilled.cloud/braintrust": "file:packages/sandbox-core/deps/distilled-braintrust-a1d4ba8.tgz"
   "@distilled.cloud/cloudflare": "file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz"
   "@distilled.cloud/core": "file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz"
+  "t3code-plana-policy>@distilled.cloud/core": "file:packages/sandbox-core/deps/distilled-core-a1d4ba8.tgz"
+  "@distilled.cloud/braintrust>@distilled.cloud/core": "file:packages/sandbox-core/deps/distilled-core-a1d4ba8.tgz"
+  "@alchemy.run/braintrust>@distilled.cloud/core": "file:packages/sandbox-core/deps/distilled-core-a1d4ba8.tgz"
   "@distilled.cloud/daytona": "file:packages/sandbox-core/deps/distilled-daytona-9d6ed7b.tgz"
   "@distilled.cloud/iceberg": "file:packages/sandbox-core/deps/distilled-iceberg-9d6ed7b.tgz"
   "@distilled.cloud/infisical": "file:packages/sandbox-core/deps/distilled-infisical-346a99f.tgz"

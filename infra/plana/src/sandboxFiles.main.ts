@@ -354,7 +354,12 @@ const program = Effect.gen(function* () {
     yield* rcloneSpawnRegistry.register(target, () => markUnhealthy);
     yield* mount(
       cacheDir !== undefined
-        ? { ...options, path: target, cacheDir }
+        ? {
+            ...options,
+            path: target,
+            cacheDir,
+            ...(hadPendingDirty ? { cacheMaxSize: "off" } : {}),
+          }
         : { ...options, path: target },
     );
     if (isWritable) {
@@ -399,6 +404,7 @@ const program = Effect.gen(function* () {
       yield* runWritableRecoveryWatcher({
         cacheDir: cacheDir!,
         mountPath: path,
+        recoveryParentDir: directory,
         ...(expectedDirtySizes !== undefined ? { expectedDirtySizes } : {}),
         ...(replayBackupDir !== undefined ? { replayBackupDir } : {}),
         isHealthy: () => Ref.get(healthy),

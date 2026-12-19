@@ -56,6 +56,7 @@ import {
   writableGuardPrefixFor,
   writableRecoveryMarkerFor,
   writableReplayBackupDirFor,
+  writableReplayStagePrefixFor,
 } from "./sandboxFiles.ts";
 
 const HOUR = 3_600_000;
@@ -851,6 +852,168 @@ describe("superviseSandboxFilesMount", () => {
         expect(
           yield* Effect.flip(prepareWritableCacheDir(vanishedCache, vanishedMount, root)),
         ).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
+
+        // Multi-file recovery: once A is confirmed Dirty: false, its confirmation is persisted
+        // durably in the replay backup so subsequent eviction of A while B is still dirty never
+        // falsely quarantines the mount across renewal or restart.
+        const multiMount = paths.join(root, "case-multi");
+        const multiCache = writableCacheDirFor(paths, multiMount);
+        const multiBackup = writableReplayBackupDirFor(paths, multiMount, root);
+        yield* fs.makeDirectory(`${multiCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${multiCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(`${multiCache}/vfs/r2/bucket/outputs/a.txt`, "alpha");
+        yield* fs.writeFileString(
+          `${multiCache}/vfsMeta/r2/bucket/outputs/a.txt`,
+          rcloneVfsMeta(true, 5),
+        );
+        yield* fs.writeFileString(`${multiCache}/vfs/r2/bucket/outputs/b.txt`, "bravo");
+        yield* fs.writeFileString(
+          `${multiCache}/vfsMeta/r2/bucket/outputs/b.txt`,
+          rcloneVfsMeta(true, 5),
+        );
+        const preparedMulti = yield* prepareWritableCacheDir(multiCache, multiMount, root);
+        expect(preparedMulti.hadPendingDirty).toBe(true);
+
+        // File A uploads and transitions to Dirty: false while B remains dirty.
+        yield* fs.writeFileString(
+          `${multiCache}/vfsMeta/r2/bucket/outputs/a.txt`,
+          rcloneVfsMeta(false, 5),
+        );
+        let multiHealthy = true;
+        const multiPolls = yield* Queue.unbounded<WritableCacheState>();
+        const multiWatcher = yield* runWritableRecoveryWatcher({
+          cacheDir: multiCache,
+          mountPath: multiMount,
+          recoveryParentDir: root,
+          expectedDirtySizes: preparedMulti.expectedDirtySizes,
+          replayBackupDir: multiBackup,
+          isHealthy: () => Effect.sync(() => multiHealthy),
+          onClean: () => Effect.die("should not publish while B is dirty"),
+          onCorrupt: () => Effect.die("unexpected corrupt"),
+          onPoll: (state) => Queue.offer(multiPolls, state).pipe(Effect.asVoid),
+        }).pipe(Effect.forkChild);
+        expect((yield* Queue.take(multiPolls)).status).toBe("dirty");
+
+        // Now rclone evicts A from the cache, then credential renewal stops the mount.
+        yield* fs.remove(`${multiCache}/vfs/r2/bucket/outputs/a.txt`);
+        yield* fs.remove(`${multiCache}/vfsMeta/r2/bucket/outputs/a.txt`);
+        multiHealthy = false;
+        yield* TestClock.adjust(500);
+        expect(yield* Fiber.join(multiWatcher)).toEqual({ outcome: "unhealthy" });
+
+        // Finalize and restart must still see dirty B (not falsely quarantine evicted A).
+        const finalizedMulti = yield* finalizeWritableCacheDir(multiCache, multiMount, root);
+        expect(finalizedMulti.status).toBe("dirty");
+        const preparedMulti2 = yield* prepareWritableCacheDir(multiCache, multiMount, root);
+        expect(preparedMulti2.hadPendingDirty).toBe(true);
+        expect([...preparedMulti2.expectedDirtySizes.entries()]).toEqual([
+          ["r2/bucket/outputs/b.txt", 5],
+        ]);
+
+        // Finish uploading B and confirm clean publication & backup retirement.
+        yield* fs.writeFileString(
+          `${multiCache}/vfsMeta/r2/bucket/outputs/b.txt`,
+          rcloneVfsMeta(false, 5),
+        );
+        let multiPublished = 0;
+        const multiPolls2 = yield* Queue.unbounded<WritableCacheState>();
+        const multiWatcher2 = yield* runWritableRecoveryWatcher({
+          cacheDir: multiCache,
+          mountPath: multiMount,
+          recoveryParentDir: root,
+          expectedDirtySizes: preparedMulti2.expectedDirtySizes,
+          replayBackupDir: multiBackup,
+          isHealthy: () => Effect.succeed(true),
+          onClean: () => Effect.sync(() => void (multiPublished += 1)),
+          onCorrupt: () => Effect.die("unexpected corrupt"),
+          onPoll: (state) => Queue.offer(multiPolls2, state).pipe(Effect.asVoid),
+        }).pipe(Effect.forkChild);
+        expect((yield* Queue.take(multiPolls2)).status).toBe("clean");
+        yield* TestClock.adjust(500);
+        expect((yield* Queue.take(multiPolls2)).status).toBe("clean");
+        expect(yield* Fiber.join(multiWatcher2)).toEqual({ outcome: "published" });
+        expect(multiPublished).toBe(1);
+        expect(yield* fs.exists(multiBackup)).toBe(false);
+
+        // Failed backup retirement must refuse publication, and stale backups with same filename &
+        // size must be refreshed with newer bytes (FIRST -> LATER) instead of reused blindly.
+        const staleParent = paths.join(root, "stale-parent");
+        yield* fs.makeDirectory(staleParent, { recursive: true });
+        const staleMount = paths.join(staleParent, "case-stale");
+        const staleCache = writableCacheDirFor(paths, staleMount);
+        const staleBackup = writableReplayBackupDirFor(paths, staleMount, staleParent);
+        yield* fs.makeDirectory(`${staleCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${staleCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(`${staleCache}/vfs/r2/bucket/outputs/doc.txt`, "FIRST");
+        yield* fs.writeFileString(
+          `${staleCache}/vfsMeta/r2/bucket/outputs/doc.txt`,
+          rcloneVfsMeta(true, 5),
+        );
+        const preparedFirst = yield* prepareWritableCacheDir(staleCache, staleMount, staleParent);
+        // Simulate same-size overwrite (FIRST -> LATER) while a stale backup still holds FIRST.
+        yield* fs.writeFileString(`${staleCache}/vfs/r2/bucket/outputs/doc.txt`, "LATER");
+        const preparedLater = yield* prepareWritableCacheDir(staleCache, staleMount, staleParent);
+        expect(preparedLater.hadPendingDirty).toBe(true);
+        expect(yield* fs.readFileString(`${staleBackup}/vfs/r2/bucket/outputs/doc.txt`)).toBe(
+          "LATER",
+        );
+
+        // Confirm upload on poll 1, then make parent read-only before poll 2 so atomic retirement
+        // fails: watcher must refuse publication and report corrupt.
+        yield* fs.writeFileString(
+          `${staleCache}/vfsMeta/r2/bucket/outputs/doc.txt`,
+          rcloneVfsMeta(false, 5),
+        );
+        let stalePublished = 0;
+        const staleCorrupt: Array<ReadonlyArray<string>> = [];
+        const stalePolls = yield* Queue.unbounded<WritableCacheState>();
+        const staleWatcher = yield* runWritableRecoveryWatcher({
+          cacheDir: staleCache,
+          mountPath: staleMount,
+          recoveryParentDir: staleParent,
+          expectedDirtySizes: preparedFirst.expectedDirtySizes,
+          replayBackupDir: staleBackup,
+          isHealthy: () => Effect.succeed(true),
+          onClean: () => Effect.sync(() => void (stalePublished += 1)),
+          onCorrupt: (files) => Effect.sync(() => void staleCorrupt.push(files)),
+          onPoll: (state) => Queue.offer(stalePolls, state).pipe(Effect.asVoid),
+        }).pipe(Effect.forkChild);
+        expect((yield* Queue.take(stalePolls)).status).toBe("clean");
+        yield* fs.chmod(staleParent, 0o555);
+        yield* Effect.gen(function* () {
+          yield* TestClock.adjust(500);
+          expect((yield* Queue.take(stalePolls)).status).toBe("clean");
+          const outcome = yield* Fiber.join(staleWatcher);
+          expect(outcome).toEqual({
+            outcome: "corrupt",
+            dirtyFiles: ["<replay-backup-retirement-failed>"],
+          });
+          expect(stalePublished).toBe(0);
+          expect(staleCorrupt).toEqual([["<replay-backup-retirement-failed>"]]);
+        }).pipe(Effect.ensuring(fs.chmod(staleParent, 0o700).pipe(Effect.ignore)));
+
+        // Reclaim abandoned mount-specific staging dirs without touching sibling slugs.
+        const reclaimMount = paths.join(root, "case-reclaim");
+        const reclaimSibling = paths.join(root, "case-reclaim-east");
+        const abandonedOwn = paths.join(
+          root,
+          `${writableReplayStagePrefixFor(paths, reclaimMount)}999`,
+        );
+        const siblingStage = paths.join(
+          root,
+          `${writableReplayStagePrefixFor(paths, reclaimSibling)}999`,
+        );
+        yield* fs.makeDirectory(abandonedOwn, { recursive: true });
+        yield* fs.writeFileString(paths.join(abandonedOwn, "leftover.bin"), "junk");
+        yield* fs.makeDirectory(siblingStage, { recursive: true });
+        yield* fs.writeFileString(paths.join(siblingStage, "keep.bin"), "keep");
+        yield* prepareWritableCacheDir(
+          writableCacheDirFor(paths, reclaimMount),
+          reclaimMount,
+          root,
+        );
+        expect(yield* fs.exists(abandonedOwn)).toBe(false);
+        expect(yield* fs.exists(siblingStage)).toBe(true);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

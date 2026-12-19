@@ -67,6 +67,7 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
     searchStatuses: new Map<string, string>(),
     searchPageSize: undefined as number | undefined,
     searchCalls: 0,
+    waits: [] as Array<{ ids: string; wait?: string; wait_exact?: string; timeout_ms?: number }>,
     findFails: false,
     idleResets: 0,
     bootStatusFile: undefined as string | undefined,
@@ -179,6 +180,14 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
         if (state.findFails) return yield* new DaytonaUnavailable();
         const status = state.foundSequence.length > 0 ? state.foundSequence.shift() : state.found;
         return name === ENVIRONMENT_ID && status !== undefined ? { status, sandbox } : undefined;
+      }),
+    // Daytona's long-poll: the next queued status stands in for the settled one.
+    waitMany: (input: { ids: string; wait?: string; wait_exact?: string; timeout_ms?: number }) =>
+      Effect.gen(function* () {
+        expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
+        state.waits.push(input);
+        const status = state.foundSequence.length > 0 ? state.foundSequence.shift() : state.found;
+        return { sandboxes: status === undefined ? [] : [{ id: input.ids, status }] };
       }),
     delete: (sandboxId: string) =>
       Effect.gen(function* () {
@@ -366,7 +375,11 @@ describe("daytonaWake", () => {
       yield* TestClock.adjust(Duration.seconds(2));
       yield* Fiber.join(stopping);
       expect(state.found).toBe("stopped");
+      expect(state.waits).toEqual([
+        { ids: "sbx_acme_1", wait_exact: "stopped", timeout_ms: 60_000 },
+      ]);
       yield* rpc.stopSandbox({ userId: USER_ID });
+      expect(state.waits).toHaveLength(1);
       expect(state.deleted).toEqual([]);
       expect(state.backupDeleteCalls).toBe(0);
     }).pipe(Effect.provide(handlers), Effect.scoped);
@@ -399,27 +412,24 @@ describe("daytonaWake", () => {
         expect(state.waitedRunning).toEqual(["sbx_acme_1", "sbx_acme_1"]);
 
         // Transitional pausing/stopping settles before calling resumeSandbox/startSandbox.
+        expect(state.waits).toEqual([]);
         state.foundSequence = ["pausing", "paused"];
-        const pausingFiber = yield* Effect.forkChild(
-          rpc.ensureSandbox({ userId: USER_ID, linked: true }),
-        );
-        yield* TestClock.adjust(Duration.millis(500));
-        expect(yield* Fiber.join(pausingFiber)).toEqual({
+        expect(yield* rpc.ensureSandbox({ userId: USER_ID, linked: true })).toEqual({
           status: "ready",
           environmentId: ENVIRONMENT_ID,
         });
         expect(state.resumes).toBe(2);
 
         state.foundSequence = ["stopping", "stopped"];
-        const stoppingFiber = yield* Effect.forkChild(
-          rpc.ensureSandbox({ userId: USER_ID, linked: true }),
-        );
-        yield* TestClock.adjust(Duration.millis(500));
-        expect(yield* Fiber.join(stoppingFiber)).toEqual({
+        expect(yield* rpc.ensureSandbox({ userId: USER_ID, linked: true })).toEqual({
           status: "ready",
           environmentId: ENVIRONMENT_ID,
         });
         expect(state.starts).toBe(2);
+        expect(state.waits).toEqual([
+          { ids: "sbx_acme_1", wait: "running", timeout_ms: 60_000 },
+          { ids: "sbx_acme_1", wait: "running", timeout_ms: 60_000 },
+        ]);
       }).pipe(Effect.provide(handlers), Effect.scoped);
     },
   );

@@ -7,13 +7,13 @@ import type * as Cookies from "effect/http/Cookies";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { createSecret, readSecret } from "../infisical.ts";
 import { companyFileId } from "../projectFiles.ts";
 import { readFileCredential } from "./storage.ts";
 import { ensureCopy } from "./copy.ts";
 import {
   Executor,
   executorNextOrigin,
-  projectId,
   type Block,
   type ProvisioningConfig,
   type OutcomeProfile,
@@ -84,9 +84,6 @@ const connections = Schema.decodeUnknownEffect(
     }),
   ),
 );
-const secretResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ secret: Schema.Struct({ secretValue: Schema.NonEmptyString }) }),
-);
 const signedIn = Schema.decodeUnknownEffect(
   Schema.Struct({ user: Schema.Struct({ id: Schema.String, email: Schema.String }) }),
 );
@@ -119,28 +116,16 @@ export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function*
 
 const vault = (token: Redacted.Redacted<string>, stage: Stage) =>
   Effect.fn("Provisioning.secret")(function* (path: string, name: string, create?: string) {
-    const params = { projectId, environment: stage, secretPath: path };
-    const url = `https://eu.infisical.com/api/v4/secrets/${name}`;
-    const request =
-      create === undefined
-        ? HttpClientRequest.get(url).pipe(
-            HttpClientRequest.setUrlParams({ ...params, expandSecretReferences: false }),
-          )
-        : HttpClientRequest.post(url).pipe(
-            HttpClientRequest.bodyJsonUnsafe({
-              ...params,
-              secretValue: create,
-              skipMultilineEncoding: true,
-            }),
-          );
-    const response = yield* request.pipe(
-      HttpClientRequest.bearerToken(Redacted.value(token)),
-      HttpClient.execute,
-    );
-    if (response.status === 404 && create === undefined) return null;
-    if (response.status !== 200 && response.status !== 201)
-      return yield* Effect.fail("Secret unavailable");
-    return (yield* secretResponse(yield* response.json)).secret.secretValue;
+    const ref = { environment: stage, path, name };
+    if (create !== undefined) {
+      if (!(yield* createSecret(token, ref, create)))
+        return yield* Effect.fail("Secret unavailable");
+      return create;
+    }
+    const value = yield* readSecret(token, ref);
+    if (value === null) return null;
+    if (!value) return yield* Effect.fail("Secret unavailable");
+    return value;
   });
 
 const session = Effect.fn("Provisioning.session")(function* (origin: string, org: string) {

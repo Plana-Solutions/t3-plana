@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { projectId } from "./src/provisioning/model.ts";
+import { INFISICAL_PROJECT_ID } from "./src/infisicalProject.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
 
 const taskCacheLogins = [
@@ -49,7 +49,7 @@ export default Alchemy.Stack(
     const variantName = "plana-solutions-t3-plana";
     const attributes = [{ key: "repository", value: "plana-solutions/t3-plana" }];
     const identity = yield* Infisical.ProjectIdentity("DeployIdentity", {
-      project: projectId,
+      project: INFISICAL_PROJECT_ID,
       name: "depot-ci-deploy",
       roles: ["viewer"],
       oidcAuth: {

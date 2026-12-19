@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { policyOrigin } from "../sandboxBackup.ts";
+
 const files = Schema.NonEmptyArray(
   Schema.Struct({
     path: Schema.NonEmptyString,
@@ -103,10 +105,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
     file.path === "policy.ts" && input.stage && input.stage !== "prod"
       ? {
           ...file,
-          content: file.content.replace(
-            "https://policy.planasolutions.ai",
-            "https://plana-policy-api-" + input.stage + ".plana-marketing-site.workers.dev",
-          ),
+          content: file.content.replace(policyOrigin("prod"), policyOrigin(input.stage)),
         }
       : file,
   );

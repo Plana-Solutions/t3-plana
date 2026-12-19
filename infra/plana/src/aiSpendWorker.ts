@@ -2,7 +2,6 @@
 import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Output from "alchemy/Output";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -42,7 +41,14 @@ export default AiSpendWorker.make(
     const token = yield* analytics.value;
     const edge = yield* dataset.edgeDeploymentUrl;
     const name = yield* dataset.name;
-    const ingestToken = yield* Config.Redacted("AI_SPEND_INGEST_TOKEN");
+    const ingest = yield* Axiom.ApiToken("AiSpendIngestToken", {
+      name: "plana-ai-spend-ingest",
+      description: "Owned by Alchemy. Ingest-only token for plana-ai-spend.",
+      datasetCapabilities: Output.map(dataset.name, (dataset) => ({
+        [dataset]: { ingest: ["create" as const] },
+      })),
+    });
+    const ingestToken = yield* ingest.token;
     const client = yield* HttpClient.HttpClient;
     yield* Cloudflare.Workers.cron("*/15 * * * *", ({ scheduledTime }) =>
       Effect.gen(function* () {
@@ -52,7 +58,7 @@ export default AiSpendWorker.make(
           gateway: yield* gatewayId,
           token: yield* token,
           ingestUrl: new URL(`/v1/ingest/${yield* name}`, yield* edge).href,
-          ingestToken,
+          ingestToken: yield* ingestToken,
         });
       }).pipe(
         // Alchemy's scheduled handler discards failures. Keep request headers out of logs.

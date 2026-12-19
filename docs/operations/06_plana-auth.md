@@ -140,7 +140,7 @@ Older dev sandboxes can still point to production. Wake reuses an existing sandb
 
 ## Monthly AI spend warnings
 
-Deploy `alchemy deploy aiSpend.run.ts --stage prod` from `infra/plana` after the production policy stack exists. The separate stack reads the managed gateway ID from `PlanaPolicy`. Provide Cloudflare deploy credentials and Infisical EU access. In the policy project's production `/ai-spend` folder, keep `AXIOM_ORG_ID` and `AXIOM_TOKEN` for deploying the dataset and monitors in `plana-lpin`, plus `AI_SPEND_INGEST_TOKEN` with ingest-only access to `plana-ai-spend`. Unset inherited Axiom variables before deploying, particularly the task-cache credentials from the project root.
+Deploy `alchemy deploy aiSpend.run.ts --stage prod` from `infra/plana` after the production policy stack exists. The separate stack reads the managed gateway ID from `PlanaPolicy`. Provide Cloudflare deploy credentials and Infisical EU access. In the policy project's production `/ai-spend` folder, keep `AXIOM_ORG_ID` and `AXIOM_TOKEN` for deploying the dataset, monitors and the Worker's ingest-only token in `plana-lpin`. `AXIOM_TOKEN` therefore needs permission to create API tokens. Unset inherited Axiom variables before deploying, particularly the task-cache credentials from the project root.
 
 The Worker samples month-to-date estimates every 15 minutes. Use the latest value by `orgId` and UTC month. Summing snapshots counts the same usage repeatedly. Empty IDs are unattributed and excluded from company alerts. Gateway metadata is supplied by the sandbox and costs are estimates, so keep these figures out of customer billing.
 

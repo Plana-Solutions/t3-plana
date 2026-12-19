@@ -5,6 +5,8 @@
 //     --org <orgId> [--project case-1] "Genova - Piloter" a.pdf
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
+import * as r2 from "@distilled.cloud/cloudflare/r2";
 import { ProjectSlug } from "@t3tools/contracts/sandbox";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -17,8 +19,6 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import {
   companyFileId,
@@ -26,16 +26,6 @@ import {
   projectFileKey,
   projectFilesPrefix,
 } from "../src/projectFiles.ts";
-
-export class SeedUploadError extends Schema.TaggedError<SeedUploadError>()("SeedUploadError", {
-  key: Schema.String,
-  status: Schema.Number,
-  body: Schema.String,
-}) {
-  override get message(): string {
-    return `PUT ${this.key}: HTTP ${this.status} ${this.body}`;
-  }
-}
 
 export interface SeedFile {
   readonly path: string;
@@ -88,7 +78,6 @@ export interface SeedTarget {
   readonly slug?: ProjectSlug | undefined;
   readonly bucket: string;
   readonly accountId: string;
-  readonly apiToken: Redacted.Redacted<string>;
 }
 
 export const seedProjectFiles = Effect.fn("SeedProjectFiles.seed")(function* (
@@ -96,29 +85,18 @@ export const seedProjectFiles = Effect.fn("SeedProjectFiles.seed")(function* (
   inputs: ReadonlyArray<string>,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const client = yield* HttpClient.HttpClient;
   let count = 0;
   for (const input of inputs) {
     for (const file of yield* collectFiles(input)) {
       const key = projectFileKey(target.orgId, target.slug, file.relativePath);
-      const response = yield* HttpClientRequest.put(
-        `https://api.cloudflare.com/client/v4/accounts/${target.accountId}/r2/buckets/${target.bucket}/objects/${encodeURIComponent(key)}`,
-      ).pipe(
-        HttpClientRequest.bearerToken(Redacted.value(target.apiToken)),
-        HttpClientRequest.setHeader("cf-r2-jurisdiction", "eu"),
-        HttpClientRequest.bodyUint8Array(
-          yield* fs.readFile(file.path),
-          contentTypeFor(file.relativePath),
-        ),
-        client.execute,
-      );
-      if (response.status < 200 || response.status >= 300) {
-        return yield* new SeedUploadError({
-          key,
-          status: response.status,
-          body: yield* response.text,
-        });
-      }
+      yield* r2.putObject({
+        accountId: target.accountId,
+        bucketName: target.bucket,
+        jurisdiction: "eu",
+        objectName: key,
+        body: yield* fs.readFile(file.path),
+        contentType: contentTypeFor(file.relativePath),
+      });
       count += 1;
       yield* Console.log(`uploaded ${file.path} -> ${key}`);
     }
@@ -166,9 +144,12 @@ const command = Command.make(
           slug: Option.getOrUndefined(project),
           bucket: target.value.R2_BUCKET,
           accountId: yield* Config.NonEmptyString("CLOUDFLARE_ACCOUNT_ID"),
-          apiToken: yield* Config.Redacted("CLOUDFLARE_API_TOKEN"),
         },
         inputs,
+      ).pipe(
+        Effect.provide(
+          Credentials.fromApiToken({ apiToken: yield* Config.Redacted("CLOUDFLARE_API_TOKEN") }),
+        ),
       );
     }),
 );

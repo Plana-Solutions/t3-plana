@@ -11,6 +11,12 @@ import * as Schema from "effect/Schema";
 
 export const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
 
+/** Default public origin of the stage's PolicyApi Worker; `.depot/workflows/deploy.yml` asserts it. */
+export const policyOrigin = (stage: string) =>
+  stage === "prod"
+    ? "https://" + POLICY_PROD_DOMAIN
+    : `https://plana-policy-api-${stage}.planasolutions.workers.dev`;
+
 // Both stacks must pin the same Worker origin without a circular Worker.ref.
 export const sandboxBackupCredentialsUrl = Effect.fn("SandboxBackup.credentialsUrl")(function* (
   stage: string,
@@ -20,12 +26,7 @@ export const sandboxBackupCredentialsUrl = Effect.fn("SandboxBackup.credentialsU
   );
   if (configured.trim()) return configured.trim();
   const policy = yield* Config.String("PLANA_POLICY_URL").pipe(Config.withDefault(""));
-  const origin =
-    policy.trim() ||
-    (stage === "prod"
-      ? "https://" + POLICY_PROD_DOMAIN
-      : `https://plana-policy-api-${stage}.planasolutions.workers.dev`);
-  return new URL("/v1/sandbox-backup-credentials", origin).href;
+  return new URL("/v1/sandbox-backup-credentials", policy.trim() || policyOrigin(stage)).href;
 });
 
 export const PlanaSandboxBackups = Cloudflare.R2.Bucket("PlanaSandboxBackups", {

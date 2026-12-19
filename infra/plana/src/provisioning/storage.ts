@@ -2,17 +2,16 @@ import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
 import * as Retry from "@distilled.cloud/cloudflare/Retry";
 import * as accounts from "@distilled.cloud/cloudflare/accounts";
 import * as r2 from "@distilled.cloud/cloudflare/r2";
-import * as infisical from "@distilled.cloud/infisical";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import { createSecret, readSecret } from "../infisical.ts";
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
 import {
   ParentSecret,
-  projectId,
   Storage,
   StorageBlock,
   type ProvisioningConfig,
@@ -70,49 +69,17 @@ const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
   name: string,
   create?: string,
 ) {
-  const params = {
-    projectId,
-    environment: stage,
-    secretPath: path,
-    secretName: name,
-    type: "shared" as const,
-  };
-  const credentials = infisical.fromApiKey({
-    apiKey: token,
-    apiBaseUrl: "https://eu.infisical.com",
-  });
+  const ref = { environment: stage, path, name };
   if (create !== undefined) {
-    const result = yield* infisical
-      .createSecretV4({
-        ...params,
-        secretValue: Redacted.make(create),
-        skipMultilineEncoding: true,
-      })
-      .pipe(
-        infisical.Retry.none,
-        Effect.provide(credentials),
-        storageFailure("Infisical secret creation"),
-      );
-    if ("approval" in result) return yield* Effect.fail("Secret approval pending");
+    const applied = yield* createSecret(token, ref, create).pipe(
+      storageFailure("Infisical secret creation"),
+    );
+    if (!applied) return yield* Effect.fail("Secret approval pending");
     return create;
   }
-  const result = yield* infisical
-    .getSecretByNameV4({
-      ...params,
-      viewSecretValue: true,
-      expandSecretReferences: false,
-      includeImports: false,
-    })
-    .pipe(
-      Effect.catchTags({ NotFound: () => Effect.succeed(null) }),
-      infisical.Retry.none,
-      Effect.provide(credentials),
-      storageFailure("Infisical secret lookup"),
-    );
-  if (!result) return null;
-  if (result.secret.secretValueHidden) return yield* Effect.fail("Secret unavailable");
-  const value = result.secret.secretValue;
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
+  const value = yield* readSecret(token, ref).pipe(storageFailure("Infisical secret lookup"));
+  if (value === undefined) return yield* Effect.fail("Secret unavailable");
+  return value;
 });
 
 const ensureEuBucket = Effect.fn("Storage.ensureEuBucket")(function* (

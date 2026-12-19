@@ -13,13 +13,13 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
 import BackupMonitorLayer, { BackupMonitor } from "./src/backupMonitorWorker.ts";
+import { INFISICAL_PROJECT_ID } from "../plana/src/infisicalProject.ts";
 import { ExecutorBackups, executorName } from "./src/backups.ts";
 
 // Upstream's published self-host image, run as upstream documents it. Bump the tag to upgrade.
 const EXECUTOR_IMAGE = "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.83";
 const CLOUDFLARED_IMAGE = "cloudflare/cloudflared:2026.11.0";
 const PORT = 4400;
-const INFISICAL_PROJECT_ID = "44700023-a45c-40a7-9f95-2ca69713cce2";
 const INFISICAL_PATH = "/executor-server";
 const LOCATION = "hel1";
 // 2 vCPU, 4 GB.

@@ -1095,6 +1095,38 @@ describe("superviseSandboxFilesMount", () => {
           );
           expect(refused).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: false });
         }).pipe(Effect.ensuring(fs.chmod(confirmFailParent, 0o700).pipe(Effect.ignore)));
+
+        // An injected I/O error from fs.exists on the backup metadata path must also refuse replay
+        // instead of treating the error as "not found" and skipping confirmation persistence.
+        const confirmFailBackup = writableReplayBackupDirFor(
+          paths,
+          confirmFailMount,
+          confirmFailParent,
+        );
+        const backupMetaA = `${confirmFailBackup}/vfsMeta/r2/bucket/outputs/a.txt`;
+        const failingExistsFs: FileSystem.FileSystem = {
+          ...fs,
+          exists: (p) =>
+            p === backupMetaA
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Unknown",
+                    module: "FileSystem",
+                    method: "exists",
+                    description: "EIO",
+                  }),
+                )
+              : fs.exists(p),
+        };
+        const refusedOnExistsError = yield* Effect.flip(
+          prepareWritableCacheDir(confirmFailCache, confirmFailMount, confirmFailParent).pipe(
+            Effect.provideService(FileSystem.FileSystem, failingExistsFs),
+          ),
+        );
+        expect(refusedOnExistsError).toMatchObject({
+          _tag: "SandboxFilesRecoveryError",
+          fatal: false,
+        });
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

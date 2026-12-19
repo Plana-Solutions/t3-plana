@@ -1261,8 +1261,9 @@ const persistConfirmedReplayEntry = Effect.fn("SandboxFiles.persistConfirmedRepl
     const fs = yield* FileSystem.FileSystem;
     const paths = yield* Path.Path;
     const backupMetaPath = paths.join(replayBackupDir, "vfsMeta", rel);
-    const metaExists = yield* fs.exists(backupMetaPath).pipe(Effect.orElseSucceed(() => false));
-    if (!metaExists) return true;
+    const metaExists = yield* fs.exists(backupMetaPath).pipe(Effect.result);
+    if (metaExists._tag === "Failure") return false;
+    if (!metaExists.success) return true;
     const payloadResult = yield* encodeConfirmedVfsMeta({
       Size: expectedSize,
       Rs: null,
@@ -1333,9 +1334,9 @@ const filesHaveIdenticalBytes = Effect.fn("SandboxFiles.filesHaveIdenticalBytes"
 });
 
 // Keep a healthy recovering mount alive across polling deadlines until rclone finishes flushing
-// pre-existing dirty entries, then publish. Durably confirm every expected dirty entry in the
-// replay backup once rclone records valid `Dirty: false` metadata, and atomically retire the
-// backup before publication (failing closed if retirement fails).
+// pre-existing dirty entries, then invoke `onClean`. Durably confirm every expected dirty entry in
+// the replay backup once rclone records valid `Dirty: false` metadata, and atomically retire the
+// backup before `onClean` (failing closed if retirement fails).
 export const runWritableRecoveryWatcher = Effect.fn("SandboxFiles.runWritableRecoveryWatcher")(
   function* (input: {
     readonly cacheDir: string;

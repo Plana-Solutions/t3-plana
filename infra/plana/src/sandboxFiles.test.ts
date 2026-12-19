@@ -40,6 +40,7 @@ import {
   inspectWritablePendingState,
   makeSingleShotRcloneRegistry,
   parseFuseMountedFromProcMounts,
+  parseStrictRecoveryMarkerMount,
   parseStrictVfsMeta,
   prepareWritableCacheDir,
   reserveMountPath,
@@ -594,6 +595,24 @@ describe("superviseSandboxFilesMount", () => {
           });
         }
 
+        // Case 3e: UTF-8 BOM-prefixed vfsMeta bytes are rejected because Go's JSON decoder rejects
+        // leading BOM bytes and rclone would delete the backing file on reload.
+        const bomMount = paths.join(root, "case-bom");
+        const bomCache = writableCacheDirFor(paths, bomMount);
+        yield* fs.makeDirectory(`${bomCache}/vfs/r2/bucket/outputs`, { recursive: true });
+        yield* fs.makeDirectory(`${bomCache}/vfsMeta/r2/bucket/outputs`, { recursive: true });
+        yield* fs.writeFileString(`${bomCache}/vfs/r2/bucket/outputs/bom.bin`, "12345");
+        const validBytes = new TextEncoder().encode(rcloneVfsMeta(true, 5));
+        const bomBytes = new Uint8Array(3 + validBytes.length);
+        bomBytes.set([0xef, 0xbb, 0xbf], 0);
+        bomBytes.set(validBytes, 3);
+        yield* fs.writeFile(`${bomCache}/vfsMeta/r2/bucket/outputs/bom.bin`, bomBytes);
+        expect(yield* inspectWritableCacheDir(bomCache)).toEqual({
+          status: "corrupt",
+          clean: false,
+          dirtyFiles: ["r2/bucket/outputs/bom.bin"],
+        });
+
         // Valid sparse partial-range dirty file (full logical length 4096) and 0-byte empty dirty
         // file still classify as dirty.
         const partialMount = paths.join(root, "case-partial");
@@ -906,6 +925,38 @@ describe("superviseSandboxFilesMount", () => {
           ).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
           yield* fs.remove(badMarker);
         }
+      }
+
+      // Duplicate or escaped-duplicate `mount` keys (and BOM-prefixed markers) must also fail
+      // closed even when the last key names the valid colliding alternate mount.
+      {
+        const dupMount = paths.join(root, "case-dup");
+        const dupCache = writableCacheDirFor(paths, dupMount);
+        const altMount = paths.join(root, "cache-case-dup");
+        const dupMarker = paths.join(root, ".recovery-required-cache-case-dup.json");
+        for (const rawPayload of [
+          `{"mount":${JSON.stringify(dupMount)},"mount":${JSON.stringify(altMount)}}`,
+          `{"mount":${JSON.stringify(dupMount)},"\\u006dount":${JSON.stringify(altMount)}}`,
+          `{"Mount":${JSON.stringify(dupMount)},"mount":${JSON.stringify(altMount)}}`,
+        ]) {
+          expect(parseStrictRecoveryMarkerMount(rawPayload)).toBeUndefined();
+          yield* fs.writeFileString(dupMarker, rawPayload);
+          expect(yield* inspectWritablePendingState(dupCache, dupMount, root)).toBe("corrupt");
+          expect(
+            yield* Effect.flip(prepareWritableCacheDir(dupCache, dupMount, root)),
+          ).toMatchObject({ _tag: "SandboxFilesRecoveryError", fatal: true });
+          yield* fs.remove(dupMarker);
+        }
+        const bomMarkerPayload = new TextEncoder().encode(JSON.stringify({ mount: altMount }));
+        const bomMarkerBytes = new Uint8Array(3 + bomMarkerPayload.length);
+        bomMarkerBytes.set([0xef, 0xbb, 0xbf], 0);
+        bomMarkerBytes.set(bomMarkerPayload, 3);
+        yield* fs.writeFile(dupMarker, bomMarkerBytes);
+        expect(yield* inspectWritablePendingState(dupCache, dupMount, root)).toBe("corrupt");
+        expect(yield* Effect.flip(prepareWritableCacheDir(dupCache, dupMount, root))).toMatchObject(
+          { _tag: "SandboxFilesRecoveryError", fatal: true },
+        );
+        yield* fs.remove(dupMarker);
       }
 
       // If marker creation fails (e.g. ENOSPC / unwritable parent), residual files in the guard

@@ -390,13 +390,44 @@ export const parseStrictVfsMeta = (raw: string): ParsedVfsMeta | undefined => {
   return { Dirty: dirty, Size: size, Rs: rs };
 };
 
-const decodeRecoveryMarker = Schema.decodeUnknownExit(
-  Schema.fromJsonString(
-    Schema.Struct({
-      mount: Schema.String,
-    }),
-  ),
-);
+const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+const decodeStrictUtf8 = (bytes: Uint8Array): string | undefined => {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return undefined;
+  }
+  try {
+    return strictUtf8Decoder.decode(bytes);
+  } catch {
+    return undefined;
+  }
+};
+
+const readStrictUtf8File = Effect.fn("SandboxFiles.readStrictUtf8File")(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const bytes = yield* fs.readFile(path).pipe(Effect.catch(() => Effect.undefined));
+  if (bytes === undefined) return undefined;
+  return decodeStrictUtf8(bytes);
+});
+
+export const parseStrictRecoveryMarkerMount = (raw: string): string | undefined => {
+  const root = parseStrictJson(raw);
+  if (!root || root.kind !== "object") return undefined;
+  const seenFolded = new Set<string>();
+  let mount: string | undefined;
+  for (const { key, value } of root.entries) {
+    const folded = foldGoJsonKey(key);
+    if (seenFolded.has(folded)) return undefined;
+    seenFolded.add(folded);
+    if (folded === "mount") {
+      if (key !== "mount" || value.kind !== "string" || value.value.length === 0) {
+        return undefined;
+      }
+      mount = value.value;
+    }
+  }
+  return mount;
+};
 
 const encodeRecoveryMarker = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -796,7 +827,6 @@ const isValidDirtyDataFile = (
 export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCacheDir")(function* (
   cacheDir: string,
 ): Effect.fn.Return<WritableCacheState, never, FileSystem.FileSystem | Path.Path> {
-  const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   return yield* Effect.gen(function* () {
     const metaRoot = paths.join(cacheDir, "vfsMeta");
@@ -816,9 +846,7 @@ export const inspectWritableCacheDir = Effect.fn("SandboxFiles.inspectWritableCa
     const validMeta = new Set<string>();
     const corrupt = new Set<string>();
     for (const { rel } of metaFiles) {
-      const raw = yield* fs
-        .readFileString(paths.join(metaRoot, rel))
-        .pipe(Effect.catch(() => Effect.undefined));
+      const raw = yield* readStrictUtf8File(paths.join(metaRoot, rel));
       if (raw === undefined) {
         corrupt.add(rel);
         continue;
@@ -1213,12 +1241,12 @@ const findBlockingRecoveryMarker = Effect.fn("SandboxFiles.findBlockingRecoveryM
     if (alternateOwner === undefined) {
       return marker;
     }
-    const raw = yield* fs.readFileString(marker).pipe(Effect.catch(() => Effect.undefined));
+    const raw = yield* readStrictUtf8File(marker);
     if (raw === undefined) {
       return marker;
     }
-    const parsed = decodeRecoveryMarker(raw);
-    if (Exit.isFailure(parsed) || parsed.value.mount !== alternateOwner) {
+    const recordedMount = parseStrictRecoveryMarkerMount(raw);
+    if (recordedMount !== alternateOwner) {
       return marker;
     }
   }

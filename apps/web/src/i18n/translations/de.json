@@ -23458,5 +23458,17 @@
   "048211f148cc6062": "Gäste können einen Thread verfolgen und Nachrichten senden, die du freigibst. Beim Ausschalten werden alle Gastlinks ungültig.",
   "98c886715336e9cd": "Lass Agenten auf verknüpften Computern arbeiten. Beim Ausschalten werden keine neuen Aufgaben gestartet. Laufende Aufgaben werden abgeschlossen.",
   "3d5b8dde6a4bee39": "Nutze deinen eigenen Simlock-Pool für Simulatoren und Emulatoren. Diese experimentelle Funktion installiert Simlock nicht.",
-  "d50bfefe9b7076c2": "Das MCP-Gateway ist aus. Du kannst dich hier nicht anmelden und Agenten können diese Anmeldungen nicht nutzen."
+  "d50bfefe9b7076c2": "Das MCP-Gateway ist aus. Du kannst dich hier nicht anmelden und Agenten können diese Anmeldungen nicht nutzen.",
+  "9e7b685e8a85890f": "Hochgeladenen Ordner prüfen",
+  "e9c89ccc4c57818c": "Dieser Ordner ist zu groß für die automatische Prüfung. Lade kleinere Ordner zur Prüfung hoch oder speichere nur die Dateien.",
+  "5dea671dffeff81a": "In Prüfung einbeziehen",
+  "a7fb3c4a87763816": [
+    "Beim erneuten Versuch wurde ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " gefunden. Die Datei war möglicherweise schon vorher vorhanden. Soll sie geprüft werden?"
+  ],
+  "19ee56eba78b72da": "Die Prüfung konnte nicht bestätigt werden. Ohne erneutes Hochladen wiederholen."
 }

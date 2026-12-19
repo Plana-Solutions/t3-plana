@@ -23399,5 +23399,17 @@
   "048211f148cc6062": "Convidados podem acompanhar uma conversa e enviar mensagens que você aprova. Desativar esta opção invalida todos os links de convidados.",
   "98c886715336e9cd": "Permita que agentes trabalhem em máquinas vinculadas. Desativar impede novas tarefas, mas permite concluir as que estão em andamento.",
   "3d5b8dde6a4bee39": "Use seu próprio pool do Simlock para simuladores e emuladores. Este recurso experimental não instala o Simlock.",
-  "d50bfefe9b7076c2": "O gateway MCP está desativado. Você não pode entrar aqui e os agentes não podem usar essas credenciais."
+  "d50bfefe9b7076c2": "O gateway MCP está desativado. Você não pode entrar aqui e os agentes não podem usar essas credenciais.",
+  "9e7b685e8a85890f": "Analisar pasta enviada",
+  "e9c89ccc4c57818c": "A pasta é grande demais para a análise automática. Envie pastas menores para análise ou continue apenas com o armazenamento.",
+  "5dea671dffeff81a": "Incluir na análise",
+  "a7fb3c4a87763816": [
+    "Ao tentar novamente, encontramos ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Esse arquivo pode já ter existido antes do envio. Deseja incluí-lo na análise?"
+  ],
+  "19ee56eba78b72da": "Não foi possível confirmar a análise. Tente novamente sem reenviar os arquivos."
 }

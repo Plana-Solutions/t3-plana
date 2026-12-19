@@ -23497,5 +23497,17 @@
   "048211f148cc6062": "Les invités peuvent suivre une discussion et envoyer des messages que vous approuvez. La désactivation invalide tous les liens invités.",
   "98c886715336e9cd": "Autorisez les agents à travailler sur les machines liées. La désactivation empêche de lancer de nouvelles tâches, mais laisse les tâches en cours se terminer.",
   "3d5b8dde6a4bee39": "Utilisez votre propre pool Simlock pour les simulateurs et émulateurs. Cette fonctionnalité expérimentale n’installe pas Simlock.",
-  "d50bfefe9b7076c2": "La passerelle MCP est désactivée. Vous ne pouvez pas vous connecter ici et les agents ne peuvent pas utiliser ces connexions."
+  "d50bfefe9b7076c2": "La passerelle MCP est désactivée. Vous ne pouvez pas vous connecter ici et les agents ne peuvent pas utiliser ces connexions.",
+  "9e7b685e8a85890f": "Examiner le dossier importé",
+  "e9c89ccc4c57818c": "Ce dossier est trop volumineux pour l’examen automatique. Importez de plus petits dossiers ou continuez sans examen.",
+  "5dea671dffeff81a": "Inclure dans l’examen",
+  "a7fb3c4a87763816": [
+    "Nous avons trouvé ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " au nouvel essai. Ce fichier existait peut-être déjà. Voulez-vous l’inclure dans l’examen ?"
+  ],
+  "19ee56eba78b72da": "Impossible de confirmer l’examen. Réessayez sans les importer à nouveau."
 }

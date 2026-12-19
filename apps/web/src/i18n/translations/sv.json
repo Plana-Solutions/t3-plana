@@ -23231,5 +23231,17 @@
   "048211f148cc6062": "Gäster kan följa en tråd och skicka meddelanden som du godkänner. När du stänger av funktionen slutar alla gästlänkar att fungera.",
   "98c886715336e9cd": "Låt agenter arbeta på länkade datorer. När du stänger av funktionen kan inga nya uppgifter startas, men pågående uppgifter slutförs.",
   "3d5b8dde6a4bee39": "Använd din egen Simlock-pool för simulatorer och emulatorer. Den här experimentella funktionen installerar inte Simlock.",
-  "d50bfefe9b7076c2": "MCP-gatewayen är avstängd. Du kan inte logga in här och agenter kan inte använda de här inloggningarna."
+  "d50bfefe9b7076c2": "MCP-gatewayen är avstängd. Du kan inte logga in här och agenter kan inte använda de här inloggningarna.",
+  "9e7b685e8a85890f": "Granska uppladdad mapp",
+  "e9c89ccc4c57818c": "Mappen är för stor för automatisk granskning. Ladda upp mindre mappar för granskning eller fortsätt med enbart lagring.",
+  "5dea671dffeff81a": "Ta med i granskningen",
+  "a7fb3c4a87763816": [
+    "Vi hittade ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vid det nya försöket. Filen kan ha funnits där sedan tidigare. Vill du ta med den i granskningen?"
+  ],
+  "19ee56eba78b72da": "Granskningen kunde inte bekräftas. Försök igen utan att ladda upp på nytt."
 }

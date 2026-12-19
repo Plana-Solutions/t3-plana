@@ -23082,5 +23082,17 @@
   "048211f148cc6062": "Guests can follow a thread and send messages you approve. Turning this off stops every guest link.",
   "98c886715336e9cd": "Let agents work across linked machines. Turning this off prevents new tasks but lets running tasks finish.",
   "3d5b8dde6a4bee39": "Use your own Simlock pool for simulators and emulators. This experimental feature does not install Simlock.",
-  "d50bfefe9b7076c2": "The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins."
+  "d50bfefe9b7076c2": "The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins.",
+  "9e7b685e8a85890f": "Review uploaded folder",
+  "e9c89ccc4c57818c": "This folder is too large for automatic review. Upload smaller folders for review or continue with file storage only.",
+  "5dea671dffeff81a": "Include in review",
+  "a7fb3c4a87763816": [
+    "We found ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " after retrying. It may have been there before this upload. Include it in the review?"
+  ],
+  "19ee56eba78b72da": "Could not confirm the review. Retry without uploading again."
 }

@@ -25023,5 +25023,17 @@
   "048211f148cc6062": "Goście mogą śledzić wątek i wysyłać zatwierdzane przez Ciebie wiadomości. Wyłączenie tej opcji dezaktywuje wszystkie linki dla gości.",
   "98c886715336e9cd": "Pozwól agentom pracować na połączonych komputerach. Po wyłączeniu nowe zadania nie będą uruchamiane, a trwające zostaną dokończone.",
   "3d5b8dde6a4bee39": "Użyj własnej puli Simlock dla symulatorów i emulatorów. Ta eksperymentalna funkcja nie instaluje Simlock.",
-  "d50bfefe9b7076c2": "Brama MCP jest wyłączona. Nie możesz się tutaj zalogować, a agenci nie mogą używać tych danych logowania."
+  "d50bfefe9b7076c2": "Brama MCP jest wyłączona. Nie możesz się tutaj zalogować, a agenci nie mogą używać tych danych logowania.",
+  "9e7b685e8a85890f": "Sprawdź przesłany folder",
+  "e9c89ccc4c57818c": "Folder jest za duży do automatycznego przeglądu. Prześlij mniejsze foldery lub kontynuuj bez przeglądu.",
+  "5dea671dffeff81a": "Uwzględnij w przeglądzie",
+  "a7fb3c4a87763816": [
+    "Po ponownej próbie znaleziono plik ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Być może istniał już wcześniej. Uwzględnić go w przeglądzie?"
+  ],
+  "19ee56eba78b72da": "Nie udało się potwierdzić przeglądu. Spróbuj ponownie bez przesyłania plików."
 }

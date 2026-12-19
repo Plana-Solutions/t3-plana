@@ -277,6 +277,10 @@ function stop(){
 window.addEventListener("pagehide",function(event){
   if(event.isTrusted)stop();
 },true);
+window.addEventListener("click",function(event){
+  if(live&&event.isTrusted&&event.target.closest?.("button,input[type=submit],input[type=button]"))post({clicked:true});
+},true);
+var sheet;
 port.onmessage=function(event){
   var data=event.data;
   if(!live||!data)return;
@@ -284,9 +288,16 @@ port.onmessage=function(event){
   checkDocument(check);
   if(!confirmed){stop();return;}
   if("alive" in data)post({alive:data.alive});
+  else if(typeof data.documentCss==="string"){
+    if(!sheet){
+      sheet=new CSSStyleSheet();
+      document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet];
+    }
+    sheet.replaceSync(data.documentCss);
+  }
   else window.dispatchEvent(new MessageEvent("message",{data:data.message,origin:data.origin,source:host}));
 };
-host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
+host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},documentCss:"adoptedStyleSheets" in document,proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
 })();</script>`;
   // Preserve captured CSP ahead of executable code, including this bootstrap.
   const prefix =
@@ -314,3 +325,9 @@ export function mcpAppFileName(reference: McpAppReference): string {
   const name = reference.tool.replace(/[^\w.-]+/g, "-").slice(0, 80) || "app";
   return `${name}.html`;
 }
+
+/** The app a page tool belongs to: its prefix before the first ".", Executor's slug. */
+export const pageAppId = (pageTool: string) => {
+  const dot = pageTool.indexOf(".");
+  return dot <= 0 ? pageTool : pageTool.slice(0, dot);
+};

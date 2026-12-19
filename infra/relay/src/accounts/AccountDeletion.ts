@@ -1,3 +1,4 @@
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { RelayApi } from "@t3tools/contracts/relay";
 import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
@@ -21,6 +22,9 @@ import * as RelayDb from "../db.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
+import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
+import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
+import * as SandboxWake from "../environments/SandboxWake.ts";
 import { unlinkEnvironmentRecord } from "../http/Api.ts";
 import {
   relayAccountDeletions,
@@ -47,6 +51,7 @@ export class AccountDeletionFailed extends Schema.TaggedError<AccountDeletionFai
       "deprovision",
       "delete-rows",
       "unlink-t3chat",
+      "delete-sandbox",
     ]),
     cause: Schema.Defect(),
   },
@@ -70,6 +75,7 @@ const DELETION_SETTLE = Duration.sum(
   Duration.minutes(5),
 );
 const PENDING_BATCH_SIZE = 25;
+const isSandboxEnsureError = Schema.is(EnvironmentWakeClient.SandboxEnsureError);
 // A notice that keeps failing (for example, a dead address) stops being retried after this.
 const NOTICE_GIVE_UP = Duration.days(1);
 
@@ -87,6 +93,7 @@ export class AccountDeletion extends Context.Service<
       readonly userId: string;
       readonly notifyEmail?: string | undefined;
     }) => Effect.Effect<void, AccountDeletionFailed>;
+    readonly unlinkSandbox: (userId: string) => Effect.Effect<void, AccountDeletionFailed>;
     readonly deleteAccount: (input: {
       readonly userId: string;
     }) => Effect.Effect<void, AccountDeletionFailed>;
@@ -105,9 +112,27 @@ const make = Effect.gen(function* () {
   const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
   const inbox = yield* HookInbox.HookInbox;
   const emails = yield* AccountEmails.AccountEmails;
+  const sandboxes = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+  const sandboxWake = yield* SandboxWake.SandboxWake;
   // unlinkEnvironmentRecord reads these from context; capture them once for the service.
   const unlinkContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof unlinkEnvironmentRecord>>>();
+
+  const unlinkSandbox = Effect.fn("relay.account_deletion.unlink_sandbox")(function* (
+    userId: string,
+  ) {
+    yield* unlinkEnvironmentRecord({
+      userId,
+      environmentId: sandboxEnvironmentIdForUser(userId),
+      managedEndpointNamespace: config.managedEndpointNamespace,
+      forceDisconnect: true,
+    }).pipe(
+      Effect.provideContext(unlinkContext),
+      Effect.mapError(
+        (cause) => new AccountDeletionFailed({ userId, stage: "deprovision", cause }),
+      ),
+    );
+  });
 
   const deleteAccount = Effect.fn("relay.account_deletion.delete_account")(function* (input: {
     readonly userId: string;
@@ -258,6 +283,10 @@ const make = Effect.gen(function* () {
         Effect.mapError(fail("unlink-t3chat")),
       );
     }
+
+    // Every pass deletes it again, so a sandbox an old token recreated mid-deletion goes too.
+    yield* sandboxes.deleteSandbox({ userId }).pipe(Effect.mapError(fail("delete-sandbox")));
+    yield* sandboxWake.clear(userId);
   });
 
   const request = Effect.fn("relay.account_deletion.request")(function* (input: {
@@ -295,7 +324,19 @@ const make = Effect.gen(function* () {
     let completed = 0;
     let failed = 0;
     for (const row of pending) {
-      const result = yield* Effect.exit(deleteAccount({ userId: row.userId }));
+      const result = yield* deleteAccount({ userId: row.userId }).pipe(
+        Effect.as("deleted" as const),
+        Effect.catchTags({
+          AccountDeletionFailed: (error) =>
+            row.requestedAt > settledBefore &&
+            error.stage === "delete-sandbox" &&
+            isSandboxEnsureError(error.cause) &&
+            error.cause.reason === "delete_pending"
+              ? Effect.succeed("pending" as const)
+              : Effect.fail(error),
+        }),
+        Effect.exit,
+      );
       if (result._tag === "Failure") {
         failed += 1;
         yield* Effect.logWarning("Account deletion attempt failed; retrying next sweep", {
@@ -308,7 +349,7 @@ const make = Effect.gen(function* () {
           .set({ attempts: sql`${relayAccountDeletions.attempts} + 1` })
           .where(eq(relayAccountDeletions.userId, row.userId))
           .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-      } else if (row.requestedAt <= settledBefore) {
+      } else if (result.value === "deleted" && row.requestedAt <= settledBefore) {
         completed += 1;
         yield* db
           .update(relayAccountDeletions)
@@ -390,30 +431,30 @@ const make = Effect.gen(function* () {
     return { completed, failed };
   }).pipe(Effect.withSpan("relay.account_deletion.process_pending"));
 
-  return AccountDeletion.of({ request, deleteAccount, processPending });
+  return AccountDeletion.of({ request, unlinkSandbox, deleteAccount, processPending });
 });
 
 export const layer = Layer.effect(AccountDeletion, make);
 
-// Svix, which signs Clerk webhooks, rejects timestamps more than five minutes off.
-const SVIX_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
+// Standard Webhooks receivers reject timestamps more than five minutes off.
+const WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
 
-/** Verifies Svix's `v1` HMAC-SHA256 signature over `<id>.<timestamp>.<body>`. */
-const verifyClerkSignature = Effect.fn("relay.account_deletion.verify_clerk_signature")(
+/** Verifies a Standard Webhooks `v1` HMAC-SHA256 signature over `<id>.<timestamp>.<body>`. */
+const verifyWebhookSignature = Effect.fn("relay.account_webhook.verify_signature")(
   function* (
     signingSecret: Redacted.Redacted<string>,
     headers: HttpServerRequest.HttpServerRequest["headers"],
     body: string,
   ) {
-    const id = headers["svix-id"];
-    const timestamp = headers["svix-timestamp"];
-    const signatures = headers["svix-signature"];
+    const id = headers["webhook-id"];
+    const timestamp = headers["webhook-timestamp"];
+    const signatures = headers["webhook-signature"];
     if (!id || !timestamp || !signatures) return false;
     const signedAtSeconds = Number(timestamp);
     const nowSeconds = (yield* Clock.currentTimeMillis) / 1_000;
     if (
       !Number.isInteger(signedAtSeconds) ||
-      Math.abs(nowSeconds - signedAtSeconds) > SVIX_TIMESTAMP_TOLERANCE_SECONDS
+      Math.abs(nowSeconds - signedAtSeconds) > WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS
     ) {
       return false;
     }
@@ -434,29 +475,22 @@ const verifyClerkSignature = Effect.fn("relay.account_deletion.verify_clerk_sign
   Effect.orElseSucceed(() => false),
 );
 
-const ClerkEvent = Schema.fromJsonString(
+const AccountEvent = Schema.fromJsonString(
   Schema.Struct({ type: Schema.String, data: Schema.Unknown }),
 );
-const decodeClerkEvent = Schema.decodeUnknownEffect(ClerkEvent);
-// Clerk added the full user under `data.user` in November 2026; older deliveries carry only the id.
-const ClerkDeletedUser = Schema.Struct({
+const decodeAccountEvent = Schema.decodeUnknownEffect(AccountEvent);
+const AccountUser = Schema.Struct({
   id: Schema.String.check(Schema.isNonEmpty()),
-  user: Schema.optional(
-    Schema.Struct({
-      primary_email_address_id: Schema.optional(Schema.NullOr(Schema.String)),
-      email_addresses: Schema.optional(
-        Schema.Array(Schema.Struct({ id: Schema.String, email_address: Schema.String })),
-      ),
-    }),
-  ),
+  email: Schema.optional(Schema.String),
 });
-const decodeClerkDeletedUser = Schema.decodeUnknownEffect(ClerkDeletedUser);
+const decodeAccountUser = Schema.decodeUnknownEffect(AccountUser);
 
-export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhook")(function* (
+/** Signed account events and linked sandbox wakes from the Plana policy Worker. */
+export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(function* (
   request: HttpServerRequest.HttpServerRequest,
 ) {
   const config = yield* RelayConfiguration.RelayConfiguration;
-  const signingSecret = config.clerkWebhookSigningSecret;
+  const signingSecret = config.planaAccountWebhookSecret;
   if (signingSecret === undefined) {
     return HttpServerResponse.empty({ status: 404 });
   }
@@ -464,29 +498,65 @@ export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhoo
   if (body === null) {
     return HttpServerResponse.empty({ status: 400 });
   }
-  if (!(yield* verifyClerkSignature(signingSecret, request.headers, body))) {
-    yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.rejected": true });
+  if (!(yield* verifyWebhookSignature(signingSecret, request.headers, body))) {
+    yield* Effect.annotateCurrentSpan({ "relay.account_webhook.rejected": true });
     return HttpServerResponse.empty({ status: 401 });
   }
-  const event = yield* decodeClerkEvent(body).pipe(Effect.option);
+  const event = yield* decodeAccountEvent(body).pipe(Effect.option);
   if (event._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
-  yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.type": event.value.type });
+  yield* Effect.annotateCurrentSpan({ "relay.account_webhook.type": event.value.type });
+  if (event.value.type === "sandbox.wake") {
+    const owner = yield* decodeAccountUser(event.value.data).pipe(Effect.option);
+    if (owner._tag === "None") return HttpServerResponse.empty({ status: 400 });
+    // No orgId: a share may wake an existing link, never create one or change its organization.
+    const result = yield* SandboxEnsureQueue.ensureForAccount({
+      userId: owner.value.id,
+      // Return 202 before the relay deadline so shared chats can retry the same wake.
+      waitBudgetMs: 5_000,
+    }).pipe(Effect.orElseSucceed(() => ({ status: "unavailable" as const })));
+    return HttpServerResponse.empty({
+      status: result.status === "ready" ? 200 : result.status === "starting" ? 202 : 503,
+    });
+  }
+  if (
+    event.value.type === "member.check" ||
+    event.value.type === "user.created" ||
+    event.value.type === "member.removed"
+  ) {
+    const member = yield* SandboxEnsureQueue.decodeCreatedUser(event.value.data).pipe(
+      Effect.option,
+    );
+    if (member._tag === "None") return HttpServerResponse.empty({ status: 400 });
+    const { id: userId, orgId } = member.value;
+    if (event.value.type === "member.check") {
+      const allowed = yield* (yield* SandboxWake.SandboxWake).canJoin(userId, orgId);
+      return HttpServerResponse.empty({ status: allowed === null ? 503 : allowed ? 200 : 409 });
+    }
+    const removed = event.value.type === "member.removed";
+    const updated = yield* (yield* SandboxWake.SandboxWake).changeMembership({
+      userId,
+      orgId,
+      removed,
+      memberId: member.value.memberId,
+      signedAt: Number(request.headers["webhook-timestamp"]),
+    });
+    if (!updated) return HttpServerResponse.empty({ status: 503 });
+    if (!removed) return yield* SandboxEnsureQueue.handleUserCreated({ userId, orgId });
+    const unlinked = yield* (yield* AccountDeletion).unlinkSandbox(userId).pipe(Effect.isSuccess);
+    return HttpServerResponse.empty({ status: unlinked ? 200 : 503 });
+  }
   if (event.value.type !== "user.deleted") {
     return HttpServerResponse.empty({ status: 204 });
   }
-  const user = yield* decodeClerkDeletedUser(event.value.data).pipe(Effect.option);
+  const user = yield* decodeAccountUser(event.value.data).pipe(Effect.option);
   if (user._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
-  const { id, user: deletedUser } = user.value;
-  const notifyEmail = deletedUser?.email_addresses?.find(
-    (address) => address.id === deletedUser.primary_email_address_id,
-  )?.email_address;
   const accounts = yield* AccountDeletion;
-  // Once recorded, the deletion is ours to retry. Clerk retries only if recording fails.
-  return yield* accounts.request({ userId: id, notifyEmail }).pipe(
+  // Once recorded, the deletion is ours to retry. The sender retries only if recording fails.
+  return yield* accounts.request({ userId: user.value.id, notifyEmail: user.value.email }).pipe(
     Effect.as(HttpServerResponse.empty({ status: 200 })),
     Effect.catch((error) =>
       Effect.logError("Could not record account deletion", { cause: error.cause }).pipe(
@@ -500,15 +570,10 @@ export const layerApi = HttpApiBuilder.group(
   RelayApi,
   "accountWebhooks",
   Effect.fnUntraced(function* (handlers) {
-    const config = yield* RelayConfiguration.RelayConfiguration;
-    const accounts = yield* AccountDeletion;
-    const mac = yield* Mac.Mac;
-    return handlers.handleRaw("clerk", ({ request }) =>
-      handleClerkWebhook(request).pipe(
-        Effect.provideService(RelayConfiguration.RelayConfiguration, config),
-        Effect.provideService(AccountDeletion, accounts),
-        Effect.provideService(Mac.Mac, mac),
-      ),
+    const services =
+      yield* Effect.context<Effect.Services<ReturnType<typeof handleAccountWebhook>>>();
+    return handlers.handleRaw("plana", ({ request }) =>
+      handleAccountWebhook(request).pipe(Effect.provide(services)),
     );
   }),
 );

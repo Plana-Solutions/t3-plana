@@ -352,10 +352,13 @@ const make = Effect.gen(function* () {
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
+    // Query parameters can select a distinct OAuth resource at the same path.
+    const scopedMetadata = resource.search ? yield* challengedMetadata(resource) : undefined;
     const protectedResource =
+      scopedMetadata ??
       (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
       (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
-      (yield* challengedMetadata(resource));
+      (resource.search ? undefined : yield* challengedMetadata(resource));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {

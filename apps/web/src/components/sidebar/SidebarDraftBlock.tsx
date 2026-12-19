@@ -298,6 +298,7 @@ export function useSidebarDrafts(
   scopedProjectKeys: ReadonlySet<string> | null,
   routeDraftId: string | null,
   terminalLabels: ReadonlyMap<string, string>,
+  environmentId?: EnvironmentId,
 ): { draftIds: readonly DraftId[]; routeDraftComposer: ComposerThreadDraftState | null } {
   const [frozenRoute, setFrozenRoute] = useState<{
     routeDraftId: string | null;
@@ -313,6 +314,7 @@ export function useSidebarDrafts(
       const listed: [string, DraftSessionState][] = [];
       for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
         if (session.promotedTo != null) continue;
+        if (environmentId !== undefined && session.environmentId !== environmentId) continue;
         if (
           scopedProjectKeys !== null &&
           !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
@@ -342,6 +344,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   projectByKey: ReadonlyMap<string, EnvironmentProject>;
   projectIconFallbacksByKey?: ReadonlyMap<string, ReadonlyArray<EnvironmentProject>>;
   projectDisplayNameByKey: ReadonlyMap<string, string>;
+  draftLabel?: (session: DraftSessionState) => string;
   routeDraftId: string | null;
   layout: SidebarRowLayout;
   onNavigateToDraft: (draftId: DraftId) => void;
@@ -381,11 +384,13 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             draftId={draftId}
             composer={composer}
             terminalLabel={draftTerminalLabel(session, props.terminalLabels)}
-            project={props.projectByKey.get(projectKey) ?? null}
+            project={props.draftLabel ? null : (props.projectByKey.get(projectKey) ?? null)}
             projectIconFallbacks={
               props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
             }
-            projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
+            projectDisplayName={
+              props.draftLabel?.(session) ?? props.projectDisplayNameByKey.get(projectKey) ?? null
+            }
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}
             cardHeight={cardHeight}

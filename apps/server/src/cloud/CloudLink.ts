@@ -38,6 +38,7 @@ import {
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1733,7 +1734,15 @@ const make = Effect.gen(function* () {
         proofOption.value.sub !== linkedCloudUserId ||
         proofOption.value.cnf.jkt !== proofOption.value.clientProofKeyThumbprint ||
         !hasBoundedCloudProofLifetime({ ...proofOption.value, nowSeconds }) ||
-        !hasExactScope({ scopes: proofOption.value.scope, expected: "environment:connect" })
+        (proofOption.value.impersonationExpiresAt !== undefined &&
+          proofOption.value.impersonationExpiresAt <= nowSeconds) ||
+        !hasExactScope({
+          scopes: proofOption.value.scope,
+          expected:
+            proofOption.value.impersonationExpiresAt === undefined
+              ? "environment:connect"
+              : "environment:impersonate",
+        })
       ) {
         return yield* new CloudLinkProofRejectedError({ request: "mint" });
       }
@@ -1756,6 +1765,12 @@ const make = Effect.gen(function* () {
       const issued = yield* environmentAuth.issueConnectCredential({
         proofKeyThumbprint: proof.clientProofKeyThumbprint,
         requireApproval: settings.requireConnectDeviceApproval,
+        ...(proof.impersonationExpiresAt !== undefined
+          ? { sessionDeadline: DateTime.makeUnsafe(proof.impersonationExpiresAt * 1_000) }
+          : {}),
+        inspect:
+          proof.inspect === true &&
+          environmentId === sandboxEnvironmentIdForUser(linkedCloudUserId),
       });
       const responsePayload = {
         iss: `t3-env:${environmentId}`,

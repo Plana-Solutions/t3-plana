@@ -23,6 +23,15 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
+  McpAppListPagesInput,
+  McpAppOpenPageInput,
+  McpAppPageOpened,
+  McpAppPageVisit,
+  McpAppPagesChangedEvent,
+  McpAppPagesState,
+  McpAppSubscribePagesChangedInput,
+} from "./mcpAppPages.ts";
+import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -550,6 +559,11 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
+  mcpAppsListPages: "mcpApps.listPages",
+  mcpAppsOpenPage: "mcpApps.openPage",
+  planaSubmitFeedback: "plana.submitFeedback",
+  mcpAppsPageVisited: "mcpApps.pageVisited",
+  mcpAppsPagesChanged: "mcpApps.pagesChanged",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -1951,6 +1965,53 @@ const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsMcpAppsListPagesRpc = Rpc.make(WS_METHODS.mcpAppsListPages, {
+  payload: McpAppListPagesInput,
+  success: McpAppPagesState,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
+  payload: McpAppOpenPageInput,
+  success: McpAppPageOpened,
+  error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
+});
+
+const PlanaFeedbackInput = Schema.Struct({
+  feedbackScope: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
+  answer: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      runId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+      itemId: TurnItemId,
+    }),
+  ),
+  submissionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+  category: Schema.Literals(["problem", "idea", "other"]),
+  message: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
+  page: Schema.Literals(["chat", "app", "settings", "dashboard"]),
+  version: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+});
+export type PlanaFeedbackInput = typeof PlanaFeedbackInput.Type;
+
+const WsPlanaSubmitFeedbackRpc = Rpc.make(WS_METHODS.planaSubmitFeedback, {
+  payload: PlanaFeedbackInput,
+  success: Schema.Boolean,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsMcpAppsPageVisitedRpc = Rpc.make(WS_METHODS.mcpAppsPageVisited, {
+  payload: McpAppPageVisit,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsMcpAppsPagesChangedRpc = Rpc.make(WS_METHODS.mcpAppsPagesChanged, {
+  payload: McpAppSubscribePagesChangedInput,
+  success: McpAppPagesChangedEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
   success: ProviderUploadFeedbackResult,
@@ -2513,6 +2574,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     providerCatalogDigests: Schema.optional(Schema.Boolean),
     /** Send provider changes as `providerStatusDeltas`; older clients reject the event type. */
     providerStatusDeltas: Schema.optional(Schema.Boolean),
+    /** Opt-in for live `managedPolicyUpdated` events; older clients reject unknown event types. */
+    managedPolicyUpdates: Schema.optional(Schema.Boolean),
     /**
      * Send model option descriptors that repeat once, in `modelCapabilityProfiles`, with the models
      * pointing at them by `optionProfileId`. A snapshot that uses it arrives as `compactSnapshot`.
@@ -2876,6 +2939,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
+  WsMcpAppsListPagesRpc,
+  WsMcpAppsOpenPageRpc,
+  WsPlanaSubmitFeedbackRpc,
+  WsMcpAppsPageVisitedRpc,
+  WsMcpAppsPagesChangedRpc,
   WsMcpAppsUpdateModelContextRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,

@@ -1,3 +1,4 @@
+import { McpAppResourceChip } from "./McpAppResourceChip";
 import ChatMarkdown from "./ChatMarkdown";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
@@ -5,6 +6,8 @@ import type {
   ChatAttachment,
   ComposerContextId,
   EnvironmentContextRecord,
+  EnvironmentReferenceRecord,
+  McpAppResourceContextRecord,
   EnvironmentId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
@@ -91,6 +94,7 @@ export type ComposerDraftContextRecord =
       contextId?: ComposerContextId | undefined;
     }
   | { kind: "thread"; record: ThreadContextRecord }
+  | { kind: "mcp-app-resource"; record: McpAppResourceContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord };
 
 export {
@@ -116,7 +120,7 @@ export function composerContextRecordsFromDraft(input: {
   reviewComments?: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
-  environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  environmentContexts?: ReadonlyArray<EnvironmentReferenceRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
   existingAttachments?:
@@ -189,7 +193,12 @@ export function composerContextRecordsFromDraft(input: {
     records.set(record.contextId, { kind: "thread", record });
   }
   for (const record of input.environmentContexts ?? []) {
-    records.set(record.contextId, { kind: "environment", record });
+    records.set(
+      record.contextId,
+      record.kind === "environment"
+        ? { kind: "environment", record }
+        : { kind: "mcp-app-resource", record },
+    );
   }
   return records;
 }
@@ -548,6 +557,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "preview-annotation",
     "thread",
     "environment",
+    "mcp-app-resource",
   ],
   handlers: [
     {
@@ -630,6 +640,16 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context) =>
         entry.kind === "thread" ? (
           <ComposerThreadContextChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    {
+      kind: "mcp-app-resource",
+      canRender: (entry) => entry.kind === "mcp-app-resource",
+      render: (entry, context) =>
+        entry.kind === "mcp-app-resource" ? (
+          <McpAppResourceChip record={entry.record} draft />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

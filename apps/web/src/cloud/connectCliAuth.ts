@@ -7,16 +7,20 @@ import {
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 
 import { isHostedStaticApp } from "../hostedPairing";
-import { hasCloudPublicConfig, resolveCloudPublicConfig, trimNonEmpty } from "./publicConfig";
+import { hasCloudPublicConfig, trimNonEmpty } from "./publicConfig";
+
+// The `t3 connect` CLI sign-in still goes through a Clerk OAuth app. Plana sets neither variable,
+// so these routes stay off until the CLI link moves to Plana auth.
+function resolveClerkPublishableKey(): string | null {
+  return trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined);
+}
 
 function resolveConnectCliOAuthClientId(): string | null {
   return trimNonEmpty(import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID as string | undefined);
 }
 
 function hasConnectCliAuthConfig(): boolean {
-  return Boolean(
-    resolveCloudPublicConfig().clerkPublishableKey && resolveConnectCliOAuthClientId(),
-  );
+  return Boolean(resolveClerkPublishableKey() && resolveConnectCliOAuthClientId());
 }
 
 export function connectCliAuthRoutesEnabled(): boolean {
@@ -24,7 +28,7 @@ export function connectCliAuthRoutesEnabled(): boolean {
 }
 
 export function buildConnectCliClerkAuthorizeUrl(request: ConnectAuthorizeRequest): string | null {
-  const { clerkPublishableKey } = resolveCloudPublicConfig();
+  const clerkPublishableKey = resolveClerkPublishableKey();
   const clientId = resolveConnectCliOAuthClientId();
   if (!clerkPublishableKey || !clientId) {
     return null;
@@ -37,12 +41,4 @@ export function buildConnectCliClerkAuthorizeUrl(request: ConnectAuthorizeReques
     state: request.state,
     challenge: request.challenge,
   });
-}
-
-/** Force a new document: fragment revisits do not reload, and Clerk suppresses post-sign-in session updates. */
-export function connectCliSignInRedirectUrl(
-  request: ConnectAuthorizeRequest,
-  currentHref: string,
-): string {
-  return buildConnectCliClerkAuthorizeUrl(request) ?? currentHref;
 }

@@ -16,6 +16,11 @@ import { BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import {
+  McpAppPagesServerBadge,
+  McpAppPagesServerMenuItem,
+  useCanSelectMcpAppPagesServer,
+} from "../../mcpAppPages/McpAppPagesServerControls";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -41,7 +46,12 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+  useSettingsLinkVisible,
+} from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   classifyMcpServerGroup,
@@ -327,6 +337,7 @@ function McpGatewayOffRow({
   readonly environmentId: EnvironmentId;
   readonly impact: "sign-in-and-use" | "sign-in" | "use";
 }) {
+  const showLabs = useSettingsLinkVisible("/settings/labs", "mcp-gateway-beta");
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl">
       <p className="min-w-0 text-xs text-muted-foreground">
@@ -334,19 +345,25 @@ function McpGatewayOffRow({
           <T>The MCP gateway is off, so you can't sign in here.</T>
         ) : impact === "use" ? (
           <T>The MCP gateway is off, so agents don't use these sign-ins.</T>
+        ) : !showLabs ? (
+          <T>
+            The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins.
+          </T>
         ) : (
           <T>The MCP gateway is off. Turn it on in Labs to use sign-ins here.</T>
         )}
       </p>
-      <Button
-        variant="outline"
-        size="sm"
-        render={
-          <Link to="/settings/labs" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
-        }
-      >
-        <T>Open Labs</T>
-      </Button>
+      {showLabs ? (
+        <Button
+          variant="outline"
+          size="sm"
+          render={
+            <Link to="/settings/labs" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
+          }
+        >
+          <T>Open Labs</T>
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -508,6 +525,8 @@ function McpGatewayServerRow({
       </Button>
     ) : null;
 
+  const canSelectPagesServer = useCanSelectMcpAppPagesServer(environmentId, config);
+  const menuLockedReason = canSelectPagesServer ? undefined : lockedReason;
   const actions = !canManage ? null : (
     <div className="flex items-center justify-end gap-1.5">
       {signInControl}
@@ -515,7 +534,7 @@ function McpGatewayServerRow({
         <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
       ) : (
         <Menu>
-          <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
+          <EditControl lockedReason={menuLockedReason} disabledReason={editDisabledReason}>
             <MenuTrigger
               render={
                 <Button
@@ -530,10 +549,22 @@ function McpGatewayServerRow({
             </MenuTrigger>
           </EditControl>
           <MenuPopup align="end">
-            <MenuItem onClick={() => onEdit(server.name, config)}>
+            <MenuItem
+              disabled={lockedReason !== undefined}
+              onClick={() => onEdit(server.name, config)}
+            >
               <T>Edit</T>
             </MenuItem>
-            <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
+            <McpAppPagesServerMenuItem
+              environmentId={environmentId}
+              server={server.name}
+              config={config}
+            />
+            <MenuItem
+              variant="destructive"
+              disabled={lockedReason !== undefined}
+              onClick={() => setRemoving("confirm")}
+            >
               <T>Remove</T>
             </MenuItem>
           </MenuPopup>
@@ -575,6 +606,7 @@ function McpGatewayServerRow({
               <BuildingIcon aria-hidden className="size-3.5" />
             </SharedTooltipTrigger>
           )}
+          <McpAppPagesServerBadge environmentId={environmentId} server={server.name} />
           {note === null ? null : (
             <span className="inline-flex shrink-0 @min-[42rem]/tools-table:hidden">
               <McpServerNoteBadge note={note} />
@@ -615,9 +647,9 @@ function McpGatewayServerRow({
             <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
-                <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
+                <T>The app signs out of this server and stops providing it to agents.</T>
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                <T>The app stops providing this server to agents.</T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -683,17 +715,17 @@ function mcpServerNoteCopy(
     case "signed-in-turned-off":
       return {
         label: gt({ context: "MCP server status" })`Turned off`,
-        detail: gt`Turned off in settings. T3 Code still holds its sign-in.`,
+        detail: gt`Turned off in settings. The app retains its sign-in.`,
       };
     case "signed-in-local":
       return {
         label: gt({ context: "MCP server runs locally as a command" })`Local`,
-        detail: gt`Runs on this machine. T3 Code still holds its sign-in.`,
+        detail: gt`Runs on this machine. The app retains its sign-in.`,
       };
     case "signed-in-insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.`,
+        detail: gt`The app keeps your sign-in but won't send it to another machine over plain HTTP.`,
       };
     case "unreachable":
       return {
@@ -718,7 +750,7 @@ function mcpServerNoteCopy(
     case "insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in.`,
+        detail: gt`The app won't send your sign-in to another machine over plain HTTP.`,
       };
     case "turned-off":
       return {
@@ -802,8 +834,8 @@ function AgentMcpServerRows({
       title={gt`Found in your agents`}
       description={
         <T>
-          Servers from your agents' own configs. Adding one copies it to T3 Code without changing
-          their files.
+          Servers from your agents' own configs. Adding one copies it here without changing their
+          files.
         </T>
       }
       headerAction={filter}
@@ -975,7 +1007,7 @@ function AgentMcpServerRows({
                     render={
                       <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
                     }
-                    label={gt`Already in T3 Code.`}
+                    label={gt`Already added.`}
                   >
                     <CheckIcon aria-hidden className="size-3.5 shrink-0" />
                     <T context="agent MCP server already added to T3 Code">Added</T>
@@ -988,7 +1020,7 @@ function AgentMcpServerRows({
                         className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
-                    label={gt`Uses SSE, which T3 Code doesn't support.`}
+                    label={gt`Uses SSE, which is unsupported.`}
                   >
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
                     <T context="agent MCP server uses unsupported transport">Unsupported</T>
@@ -998,7 +1030,7 @@ function AgentMcpServerRows({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+                      aria-label={gt`Add ${{ server: server.name }}`}
                       disabled={!canAdd}
                       onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
                     >

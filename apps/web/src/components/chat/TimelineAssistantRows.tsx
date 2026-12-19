@@ -1,3 +1,4 @@
+import { useAppName } from "../../hooks/useAppName";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -16,10 +17,16 @@ import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
+import { AnswerFeedback } from "../../plana/PlanaFeedback";
+import {
+  documentSaveEnabled,
+  LocalDocumentsButton,
+} from "../../plana/localDocuments/LocalDocumentsButton";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
+import { McpAppResourceChip } from "../McpAppResourceChip";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -31,6 +38,10 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+function AssistantHeading() {
+  return <MessageAuthorHeading>{useAppName()}</MessageAuthorHeading>;
+}
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -50,7 +61,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        <AssistantHeading />
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}
@@ -91,6 +102,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        {row.resources && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {row.resources.map((record) => (
+              <McpAppResourceChip key={record.contextId} record={record} />
+            ))}
+          </div>
+        )}
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
@@ -120,7 +138,7 @@ export function SentMessageTimelineRow({
 
   return (
     <div className="min-w-0 px-1 py-0.5">
-      <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+      <AssistantHeading />
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
         messageId={MessageId.make(row.id)}
@@ -246,11 +264,38 @@ function AssistantMessageMeta({
       {projectedItem && projectedItem.item.status !== "completed" ? (
         <AssistantStatusBadge status={projectedItem.item.status} />
       ) : null}
+      {ctx.threadRef &&
+      !message.streaming &&
+      projectedItem?.item.type === "assistant_message" &&
+      projectedItem.item.runId &&
+      message.text?.trim() ? (
+        <AnswerFeedback
+          environmentId={ctx.threadRef.environmentId}
+          answer={{
+            threadId: projectedItem.sourceThreadId,
+            runId: projectedItem.item.runId,
+            itemId: projectedItem.sourceItemId,
+          }}
+          preview={message.text}
+        />
+      ) : null}
       <AssistantCopyButton
         message={message}
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
+      {documentSaveEnabled && !copyStreaming && !message.streaming && message.text?.trim() && (
+        <LocalDocumentsButton
+          source={{
+            kind: "answer",
+            environmentId: ctx.activeThreadEnvironmentId,
+            messageId: message.id,
+            text: message.text,
+            thread: ctx.threadRef ?? null,
+            run: projectedItem?.item.runId ?? message.runId ?? null,
+          }}
+        />
+      )}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
@@ -407,6 +452,12 @@ export function HtmlRenderTimelineRow({
 export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mcp-app" }> }) {
   const ctx = use(TimelineRowCtx);
   const { awaitingUser } = use(TimelineRowActivityCtx);
+  if (row.resource)
+    return (
+      <div className="min-w-0 px-1">
+        <McpAppResourceChip record={row.resource} />
+      </div>
+    );
 
   return (
     <div className="min-w-0 px-1">

@@ -64,6 +64,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import { worktreeExecutor } from "../mcp/worktreeExecutor.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -90,6 +91,7 @@ import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { ResponseObservers } from "../telemetry/ModelResponses.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -558,6 +560,7 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
+      const observers = yield* ResponseObservers;
       // Read per turn, so the feedback instruction follows the setting without a restart.
       const agentFeedbackMode = Option.isNone(serverSettings)
         ? Effect.succeed("off" as const)
@@ -576,6 +579,33 @@ export const layerWithOptions = (
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
             const thread = yield* projectionStore.getThread(threadId);
+            const effective = resolveProjectSettings(settings, thread.projectId).settings;
+            const enabled =
+              thread.toolOverrides?.mcpServers?.executor ??
+              effective.mcpServers.executor?.enabled ??
+              true;
+            const local = enabled
+              ? yield* worktreeExecutor(
+                  fileSystem,
+                  thread.worktreePath,
+                  serverSettings.value.managedPolicy,
+                  "prepare",
+                )
+              : undefined;
+            const resolved = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+            // Generated loopback credentials are literal, even if they contain shell syntax.
+            const expanded = yield* withEnvironmentReferences(
+              threadId,
+              local === undefined
+                ? resolved
+                : agentTools(
+                    resolved.servers.filter((server) => server.name !== "executor"),
+                    resolved.disabledSkills,
+                  ),
+            );
+            const tools = local
+              ? agentTools([...expanded.servers, local], expanded.disabledSkills)
+              : expanded;
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,
@@ -595,20 +625,13 @@ export const layerWithOptions = (
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
                   // Project tool settings are keyed by id, so they apply without the project.
-                  tools: yield* withEnvironmentReferences(
-                    threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-                  ),
+                  tools,
                 };
             }
-            const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
-              tools: yield* withEnvironmentReferences(
-                threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-              ),
+              tools,
             };
           }).pipe(
             Effect.catch((cause) =>
@@ -3114,7 +3137,13 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.flatMap((agentFeedback) =>
+                  runtime.startTurn({
+                    ...input,
+                    agentFeedback,
+                    onModelResponse: observers?.forTurn?.(input, runtime.driver),
+                  }),
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3123,9 +3152,10 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
-                      turnMetrics("resume", input.modelSelection.model),
-                    ),
+                    runtime.resumeTurn!({
+                      ...input,
+                      onModelResponse: observers?.forTurn?.(input, runtime.driver),
+                    }).pipe(turnMetrics("resume", input.modelSelection.model)),
                   ),
               }),
           ...(runtime.compactThread === undefined
@@ -3133,9 +3163,10 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!(input).pipe(
-                      turnMetrics("compact", input.modelSelection.model),
-                    ),
+                    runtime.compactThread!({
+                      ...input,
+                      onModelResponse: observers?.forTurn?.(input, runtime.driver),
+                    }).pipe(turnMetrics("compact", input.modelSelection.model)),
                   ),
               }),
           steerTurn: (input) =>

@@ -1,4 +1,10 @@
-import type { ServerSettings, ThreadToolOverrides, ProjectId } from "@t3tools/contracts";
+import * as NodeUtil from "node:util";
+import type {
+  ResolvedMcpServer,
+  ServerSettings,
+  ThreadToolOverrides,
+  ProjectId,
+} from "@t3tools/contracts";
 
 import type { McpGatewayUpstream } from "./McpGateway.ts";
 import { REFERENCE } from "./mcpEnvironmentReferences.ts";
@@ -57,16 +63,23 @@ const expandsTo = (configured: unknown, routed: unknown): boolean => {
 export const gatewayStillAllows = (
   settings: ServerSettings,
   thread: {
+    readonly localExecutor?: ResolvedMcpServer | null | undefined;
     readonly projectId: ProjectId | null;
     readonly toolOverrides?: ThreadToolOverrides | undefined;
   } | null,
   upstream: McpGatewayUpstream,
 ): boolean => {
   if (!settings.mcpGatewayEnabled || thread === null) return false;
-  const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
-    (candidate) => candidate.name === upstream.name,
-  );
+  const local = upstream.name === "executor" ? thread.localExecutor : undefined;
+  if (local === null) return false;
+  const server = resolveAgentTools(
+    settings,
+    thread.projectId,
+    thread.toolOverrides,
+    local,
+  ).servers.find((candidate) => candidate.name === upstream.name);
   if (server?.transport.type !== "http") return false;
+  if (local) return NodeUtil.isDeepStrictEqual(server.transport, upstream.transport);
   // The whole effective configuration, secrets included: a rotated or removed header or client
   // secret ends the route just as a new address does, so a route never outlives its credentials.
   // Routes hold the expanded config sessions use; settings keep the `${NAME}` references.
@@ -84,6 +97,8 @@ export const gatewayCandidate = (
   name: string,
 ): McpGatewayUpstream | undefined => {
   if (!settings.mcpGatewayEnabled || thread === null) return undefined;
+  // Worktree bearer credentials never participate in hosted OAuth sign-in.
+  if (name === "executor" && thread.localExecutor !== undefined) return undefined;
   const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
     (candidate) => candidate.name === name,
   );

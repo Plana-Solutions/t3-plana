@@ -61,6 +61,7 @@ import {
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type MessageId,
+  type McpAppResourceContextRecord,
   type OrchestrationV2IdleCompaction,
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
@@ -672,6 +673,7 @@ type MessagesTimelineRowContent =
       projectedItem?: OrchestrationV2ProjectedTurnItem;
       showAssistantMeta: boolean;
       suppressEmptyResponse?: boolean;
+      resources?: readonly McpAppResourceContextRecord[];
       showAssistantCopyButton: boolean;
       assistantCopyStreaming: boolean;
       revertTurnCount?: number | undefined;
@@ -725,6 +727,8 @@ type MessagesTimelineRowContent =
       itemId: TurnItemId;
       revision: string;
       mcpApp: McpAppReference;
+      runId: RunId | null;
+      resource?: McpAppResourceContextRecord;
     };
 
 export interface StableMessagesTimelineRowsState {
@@ -1764,6 +1768,11 @@ function deriveTimelineTurnFolds(
 export function deriveMessagesTimelineRows(
   input: {
     timelineEntries: ReadonlyArray<TimelineEntry>;
+    resolveAppLink?:
+      | ((
+          entry: Extract<TimelineEntry, { kind: "mcp-app" }>,
+        ) => McpAppResourceContextRecord | null | undefined)
+      | undefined;
     pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
     latestRun?: TimelineLatestRun | null;
     /** The usage-limited run whose failure row the recovery notice replaces. */
@@ -1772,6 +1781,7 @@ export function deriveMessagesTimelineRows(
     expandedRunIds?: ReadonlySet<RunId>;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
+    compactActivity?: boolean;
     isWorking: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
@@ -2428,6 +2438,8 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "mcp-app") {
+      const resource = input.resolveAppLink?.(timelineEntry);
+      if (resource === null) continue;
       nextRows.push({
         kind: "mcp-app",
         id: timelineEntry.id,
@@ -2437,6 +2449,8 @@ export function deriveMessagesTimelineRows(
         itemId: timelineEntry.itemId,
         revision: timelineEntry.revision,
         mcpApp: timelineEntry.mcpApp,
+        ...(resource && { resource }),
+        runId: timelineEntry.runId,
       });
       continue;
     }
@@ -2625,17 +2639,43 @@ export function deriveMessagesTimelineRows(
         unsettledRunId === null
           ? 0
           : runningSubagentsAtRunTail(input.timelineEntries, unsettledRunId);
+      let groupId: string | undefined;
+      let expanded = false;
+      const details: WorkLogEntry[] = [];
+      if (input.compactActivity && input.toolCallVisibility === "zen") {
+        const entries = input.timelineEntries;
+        for (let index = lastResponseBoundaryIndex(entries) + 1; index < entries.length; index++) {
+          const entry = entries[index]!;
+          if (
+            entry.kind === "work" &&
+            (entry.entry.runId ?? null) === unsettledRunId &&
+            !workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds) &&
+            workEntryIsVisibleInGroup(entry.entry, true)
+          ) {
+            if (groupId === undefined) {
+              groupId = workGroupId(entry.id);
+              expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
+              if (!expanded) break;
+            }
+            details.push(entry.entry);
+          }
+        }
+      }
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
         createdAt: input.activeTurnStartedAt ?? null,
+        ...(groupId ? { groupId, expanded } : {}),
         ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn, resolve) } : {}),
       });
+      if (groupId && details[0]) {
+        nextRows.push(expandedWorkGroupRow(groupId, details[0].createdAt, details));
+      }
     }
   }
 
   const result = attachTrailingToolGroupsToAssistant(
-    attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
+    attachResponseSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
@@ -2676,16 +2716,22 @@ function timelineRowIsWorkLog(row: MessagesTimelineRow | undefined): boolean {
   );
 }
 
-function attachCreatedThreadSummaries(
+function attachResponseSummaries(
   rows: MessagesTimelineRow[],
   timelineEntries: ReadonlyArray<TimelineEntry>,
   collapsedFoldMemberIds: ReadonlySet<string>,
 ): MessagesTimelineRow[] {
   const terminalIndexes = new Map<RunId, number>();
+  const links = new Map<RunId, Map<string, McpAppResourceContextRecord>>();
   const createdByRun = new Map<RunId, Array<Extract<MessagesTimelineRow, { kind: "event" }>>>();
   for (const [index, row] of rows.entries()) {
     if (row.kind === "message" && row.showAssistantMeta && row.message.runId) {
       terminalIndexes.set(row.message.runId, index);
+    }
+    if (row.kind === "mcp-app" && row.resource && row.runId) {
+      const group = links.get(row.runId) ?? new Map<string, McpAppResourceContextRecord>();
+      group.set(row.resource.contextId, row.resource);
+      links.set(row.runId, group);
     }
   }
   for (const entry of timelineEntries) {
@@ -2703,6 +2749,9 @@ function attachCreatedThreadSummaries(
     }
   }
   return rows.flatMap((row, index): MessagesTimelineRow[] => {
+    if (row.kind === "mcp-app" && row.resource && row.runId && terminalIndexes.has(row.runId)) {
+      return [];
+    }
     if (row.kind === "event" && row.projectedItem.item.type === "thread_created") {
       const runId = row.projectedItem.item.runId;
       const terminalIndex = runId === null ? undefined : terminalIndexes.get(runId);
@@ -2713,8 +2762,9 @@ function attachCreatedThreadSummaries(
         return [];
     }
     if (row.kind === "message" && row.showAssistantMeta && row.message.runId) {
+      const group = links.get(row.message.runId);
       return [
-        row,
+        group ? { ...row, resources: [...group.values()] } : row,
         ...(createdByRun.get(row.message.runId) ?? []).map((entry) => ({
           ...entry,
           id: `summary:${entry.id}`,
@@ -3070,6 +3120,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.createdAt === bm.createdAt &&
         a.revision === bm.revision &&
+        Equal.equals(a.resource, bm.resource) &&
         mcpAppReferencesEqual(a.mcpApp, bm.mcpApp)
       );
     }
@@ -3124,6 +3175,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.message === bm.message &&
         a.projectedItem === bm.projectedItem &&
         a.showAssistantMeta === bm.showAssistantMeta &&
+        Equal.equals(a.resources, bm.resources) &&
         a.suppressEmptyResponse === bm.suppressEmptyResponse &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming &&

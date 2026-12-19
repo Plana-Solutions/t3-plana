@@ -1,6 +1,8 @@
+import { isPlanaAuthConfigured } from "~/auth/planaAuthConfig";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -135,6 +137,8 @@ import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import { planaChatEnvironment } from "../plana/projectSidebarState";
+import { planaNewChat, startPlanaChat } from "../plana/projectChat";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
@@ -239,6 +243,7 @@ import {
   remoteProjectInputPlaceholder,
   reduceCommandPaletteSearchState,
   type SearchOverlayMode,
+  withoutHiddenSurfaces,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
@@ -520,7 +525,9 @@ function OpenCommandPaletteDialog(props: {
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
+  const scratch = useScratchProject();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = scratch;
+  const chatTarget = useAtomValue(planaNewChat);
   const startTriage = useStartTriage();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
@@ -869,7 +876,9 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
-  const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
+  const plana = useAtomValue(planaChatEnvironment);
+  const canStartPlanaChat = useEnvironmentScope(plana, AuthOrchestrationOperateScope);
+  const scratchTargetEnvironmentId = plana ?? scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
       ?.environment.capabilities.triage === true;
@@ -1500,7 +1509,7 @@ function OpenCommandPaletteDialog(props: {
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
-  if (projects.length > 0) {
+  if (!plana && projects.length > 0) {
     const activeProjectTitle =
       projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
       currentProject?.title ??
@@ -1544,7 +1553,21 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (scratchTargetEnvironmentId !== null) {
+  if (chatTarget) {
+    actionItems.push({
+      kind: "action",
+      value: "action:new-thread",
+      searchTerms: ["new thread", "chat", "create", "draft"],
+      title: gt`New chat`,
+      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "chat.new",
+      run: () => startPlanaChat(chatTarget, { ...scratch, router, handleNewThread }),
+    });
+  }
+  if (
+    scratchTargetEnvironmentId !== null &&
+    (!plana || (canStartPlanaChat && chatTarget?.project !== null))
+  ) {
     actionItems.push({
       kind: "action",
       value: "action:new-thread-without-project",
@@ -1701,9 +1724,11 @@ function OpenCommandPaletteDialog(props: {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",
-      value: "action:share-thread-with-guest",
-      searchTerms: ["share", "guest", "invite", "link", "teammate"],
-      title: gt`Share with guest`,
+      value: isPlanaAuthConfigured()
+        ? "action:share-thread-with-colleagues"
+        : "action:share-thread-with-guest",
+      searchTerms: ["share", "guest", "invite", "link", "teammate", "colleague"],
+      title: isPlanaAuthConfigured() ? gt`Share with colleagues` : gt`Share with guest`,
       icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openGuestShareDialog(threadRef);
@@ -2022,7 +2047,13 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const uiSurfaces = usePrimaryUiSurfaces();
+  const visibleActionItems = withoutHiddenSurfaces(actionItems, uiSurfaces.visible);
+
+  const rootGroups = buildRootGroups(
+    { actionItems: visibleActionItems, recentThreadItems },
+    messages,
+  );
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2065,7 +2096,7 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
+              nestedItems: buildNestedSearchItems(visibleActionItems, deferredQuery),
             },
           }
         : {}),
@@ -3011,11 +3042,15 @@ function OpenCommandPaletteDialog(props: {
       (command === "chat.new" ||
         command === "chat.newLocal" ||
         command === "chat.newWithoutProject");
+    const shortcut =
+      plana && isNewThread && (command !== "chat.newWithoutProject" || chatTarget?.project === null)
+        ? "chat.new"
+        : command;
     const matchingItem =
       isJump || isNewThread
         ? displayedGroups
             .flatMap((group) => group.items)
-            .find((item) => item.shortcutCommand === command)
+            .find((item) => item.shortcutCommand === shortcut)
         : undefined;
     if (isJump || matchingItem) {
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();

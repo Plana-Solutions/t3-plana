@@ -1,3 +1,5 @@
+> **Plana fork:** Read [PLANA.md](PLANA.md) before explaining, designing, changing or reviewing Plana behavior, touching upstream seams or syncing upstream.
+
 # T3 Code
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
@@ -43,7 +45,7 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 ## Terminology
 
 - **you** = the agent reading this file. **we / us / maintainers** = Theo, Julius, and the people building T3 Code. **user** = person driving coding agents in T3 Code. **agent** = coding agent running inside T3 Code.
-- Domain terms (environment, project, thread, turn, provider, checkpoint, etc.): [00_glossary.md](docs/internals/00_glossary.md).
+- Use the shared glossary for [T3 terms](docs/internals/00_glossary.md#workspace-and-conversation) and [Plana terms](docs/internals/00_glossary.md#plana).
 
 ## The three ways to hurt yourself
 

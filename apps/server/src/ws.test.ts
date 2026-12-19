@@ -5,10 +5,12 @@ import { WebSocket } from "@effect/platform-node/NodeWS";
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { threadVisibility } from "./orchestration-v2/ThreadVisibility.ts";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
+  AuthOrchestrationInspectScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
@@ -91,6 +93,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
@@ -139,6 +142,7 @@ import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
+import * as McpAppPages from "./mcpApps/McpAppPages.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
@@ -1619,7 +1623,10 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
   Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
-  Layer.mock(AnalyticsService.AnalyticsService)({}),
+  Layer.mock(AnalyticsService.AnalyticsService)({
+    feedbackScope: Effect.undefined,
+    feedbackAvailability: Stream.empty,
+  }),
   Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: "/unused",
     supported: true,
@@ -1635,6 +1642,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(HostResources.HostResources)({}),
   Layer.mock(McpAppRequests.McpAppRequests)({}),
+  Layer.mock(McpAppPages.McpAppPages)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
   Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
@@ -2147,8 +2155,13 @@ it.effect(
         { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
       ];
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const feedback = yield* SubscriptionRef.make<string | undefined>(undefined);
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        Layer.mock(AnalyticsService.AnalyticsService)({
+          feedbackScope: SubscriptionRef.get(feedback),
+          feedbackAvailability: SubscriptionRef.changes(feedback),
+        }),
         Layer.mock(ExternalLauncher.ExternalLauncher)({
           resolveAvailableEditors: () =>
             Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
@@ -2269,6 +2282,24 @@ it.effect(
 
       const deltaBytes = JSON.stringify([remoteEvent, directEvent, editorsEvent]).length;
       assert.isBelow(deltaBytes, snapshotBytes * 0.25);
+
+      for (const available of ["first", "second", undefined]) {
+        yield* SubscriptionRef.set(feedback, available);
+        const update = yield* Queue.take(responses);
+        if (update.type !== "snapshot") return yield* Effect.die("Missing feedback snapshot");
+        assert.deepEqual(update.config.environment.capabilities, {
+          repositoryIdentity: false,
+          ...(available
+            ? {
+                planaSubmitFeedback: true,
+                planaFeedbackAnswer: true,
+                planaFeedbackScope: available,
+              }
+            : {}),
+        });
+        assert.deepEqual(update.config.directEndpoints, endpoints);
+        yield* acknowledge;
+      }
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(
@@ -3721,6 +3752,7 @@ it.effect(
       const reasoning = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
         id: itemId,
         type: "reasoning" as const,
+        providerSummary: true as const,
         threadId,
         runId: null,
         nodeId: null,
@@ -3741,14 +3773,20 @@ it.effect(
         { occurredAt: now, payload: reasoning(streamedText, true, now) },
         { occurredAt: later, payload: reasoning(`${streamedText}Final tail.`, false, later) },
       ];
-      const subscribe = (live: ReadonlyArray<OrchestrationV2StoredEvent>) =>
-        subscribeOrchestrationV2Thread({
-          threadId,
-          afterSequence: 0,
-          acceptDedupedBodies: true,
-          acceptTextDeltas: true,
-          acceptCompactItemBodies: true,
-        }).pipe(
+      const subscribe = (
+        live: ReadonlyArray<OrchestrationV2StoredEvent>,
+        viewer = threadVisibility(false),
+      ) =>
+        subscribeOrchestrationV2Thread(
+          {
+            threadId,
+            afterSequence: 0,
+            acceptDedupedBodies: true,
+            acceptTextDeltas: true,
+            acceptCompactItemBodies: true,
+          },
+          viewer,
+        ).pipe(
           Effect.flatMap(Stream.runCollect),
           Effect.map((items) => Array.from(items)),
           Effect.provideService(ThreadManagement.ThreadManagementService, {
@@ -3767,19 +3805,39 @@ it.effect(
         done: true as const,
       });
 
-      const liveItems = yield* subscribe(
-        events.map((event, index) => ({
-          sequence: index + 1,
-          commandId: null,
-          event: {
-            id: EventId.make(`reasoning-delta:${index}`),
-            threadId,
-            type: "turn-item.updated" as const,
-            ...event,
-          },
-        })),
-      );
+      const live = events.map((event, index) => ({
+        sequence: index + 1,
+        commandId: null,
+        event: {
+          id: EventId.make(`reasoning-delta:${index}`),
+          threadId,
+          type: "turn-item.updated" as const,
+          ...event,
+        },
+      }));
+      const customer = threadVisibility(true, [
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+      ]);
+      const inspector = threadVisibility(true, [
+        AuthOrchestrationReadScope,
+        AuthOrchestrationInspectScope,
+      ]);
+      const safe = yield* subscribe(live, customer);
+      assert.isFalse(JSON.stringify(safe).includes("Reasoning step"));
+      assert.isFalse(JSON.stringify(safe).includes("Final tail."));
+      assert.include(safe.at(-1), { sequence: 2 });
+      const liveItems = yield* subscribe(live);
       assert.deepEqual(liveItems.at(-1), finalDelta(2));
+      assert.deepEqual(yield* subscribe(live, inspector), liveItems);
+      const { providerSummary: _summary, ...unmarked } = events[0]!.payload;
+      assert.deepEqual(inspector.detail({ item: events[0]!.payload }).item, events[0]!.payload);
+      assert.isFalse(
+        JSON.stringify(customer.detail({ item: events[0]!.payload })).includes("Reasoning step"),
+      );
+      assert.isFalse(
+        JSON.stringify(inspector.detail({ item: unmarked })).includes("Reasoning step"),
+      );
 
       let lastSequence = 0;
       for (const [version, event] of events.entries()) {
@@ -3797,6 +3855,11 @@ it.effect(
       }
       const replayItems = yield* subscribe([]);
       assert.deepEqual(replayItems.at(-1), finalDelta(lastSequence));
+      const replay = yield* subscribe([], customer);
+      assert.include(replay.at(-1), { sequence: lastSequence });
+      assert.isFalse(JSON.stringify(replay).includes("Reasoning step"));
+      assert.isFalse(JSON.stringify(replay).includes("Final tail."));
+      assert.deepEqual(yield* subscribe([], inspector), replayItems);
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

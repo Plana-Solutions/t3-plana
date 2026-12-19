@@ -7,12 +7,15 @@ export function attachMcpAppDocumentLink(
   proof: string,
   deliver: (data: unknown) => void,
   onStop: (reason: "missing" | "navigated") => void,
+  documentCss?: string,
 ) {
   let port: MessagePort | undefined;
+  let supportsDocumentCss = false;
   let disposed = false;
   let loaded = false;
   let handshakeTimeout: ReturnType<typeof setTimeout> | undefined;
   let nextProbe = 0;
+  let clickedAt = Number.NEGATIVE_INFINITY;
   const unconfirmed = new Map<number, unknown>();
 
   const dispose = () => {
@@ -47,8 +50,14 @@ export function attachMcpAppDocumentLink(
       }
       clearTimeout(handshakeTimeout);
       port = candidate;
+      supportsDocumentCss = event.data.documentCss === true;
+      if (supportsDocumentCss && documentCss) port.postMessage({ documentCss });
       port.onmessage = (reply: MessageEvent) => {
         if (disposed) return;
+        if (reply.data?.clicked === true) {
+          clickedAt = performance.now();
+          return;
+        }
         if (reply.data?.closed === true) {
           stop("navigated");
           return;
@@ -79,6 +88,17 @@ export function attachMcpAppDocumentLink(
   frame.addEventListener("load", onLoad);
   return {
     dispose,
+    setDocumentCss: (css: string | undefined) => {
+      // A pending catalog has no opinion on a pooled document. Only an explicit empty string clears it.
+      if (css === undefined || css === (documentCss ?? "")) return;
+      documentCss = css;
+      if (supportsDocumentCss) port?.postMessage({ documentCss: css });
+    },
+    consumeClick: () => {
+      const recent = performance.now() - clickedAt < 1_000;
+      clickedAt = Number.NEGATIVE_INFINITY;
+      return recent;
+    },
     post: (message: unknown) => {
       port?.postMessage({ message, origin: window.location.origin });
     },

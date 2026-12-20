@@ -76,7 +76,7 @@ site's HTML fallback if the auth route is missing.
   export NODE_ENV=production
   export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
   export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
-  export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.planasolutions.workers.dev
+  export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
   export T3CODE_RELAY_URL=https://relay-dev.planasolutions.ai
   node --input-type=module -e '
     const res = await fetch(process.env.VITE_PLANA_AUTH_URL + "/api/plana-auth/jwks")

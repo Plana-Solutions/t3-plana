@@ -252,7 +252,7 @@ jobs:
               echo "Could not determine Plana Policy Worker URL from Alchemy output for stage $STAGE." >&2
               exit 1
             fi
-            expected_nonprod_url="https://plana-policy-api-${STAGE}.planasolutions.workers.dev"
+            expected_nonprod_url="https://plana-policy-api-${STAGE}.plana-marketing-site.workers.dev"
             if [[ "${policy_url%/}" != "$expected_nonprod_url" ]]; then
               echo "Deployed Plana Policy URL (${policy_url%/}) does not match default non-prod issuer ($expected_nonprod_url)." >&2
               exit 1

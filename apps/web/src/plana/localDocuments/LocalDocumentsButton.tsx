@@ -18,6 +18,8 @@ import {
   planaCatalog,
   devDocumentAppId,
   documentApp,
+  documentLibraryTool,
+  hasDocumentLibrary,
   readThreadProject,
   saveAnswer,
 } from "../projectSidebarState";
@@ -60,16 +62,14 @@ export function useDocumentTarget(environmentId: EnvironmentId) {
     !app &&
     catalog.pages.apps.some(
       (candidate) =>
-        candidate.pages.some(
-          (page) => page.sidebar && page.pageTool === candidate.id + ".artifacts.library",
-        ) && !catalog.shown.some((shown) => shown.id === candidate.id),
+        hasDocumentLibrary(candidate) && !catalog.shown.some((shown) => shown.id === candidate.id),
     )
   )
     return null;
   return {
     appId: catalog.app.id,
     shown: catalog.shown,
-    projectTool: app && app.projectTool === app.id + ".artifacts.library" ? app.projectTool : null,
+    projectTool: app && app.projectTool === documentLibraryTool(app) ? app.projectTool : null,
     scope: JSON.stringify([orgId, userId, environmentId, catalog.app.id]),
     app,
   };

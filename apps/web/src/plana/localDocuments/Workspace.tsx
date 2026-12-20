@@ -3,6 +3,7 @@ import { SidebarMenu } from "~/components/ui/sidebar";
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
+import { groupBy } from "effect/Array";
 import { readCachedSidebarTool, sidebarCacheKey } from "../sidebarCache";
 import { authClient } from "~/auth/planaAuthClient";
 import { planaCatalog } from "../projectSidebarState";
@@ -118,7 +119,7 @@ export function LocalLibrary({
     [latest, setLatest] = useState(example?.version ?? 0);
 
   const [projectId, setProjectId] = useState(initialProject);
-  const byId = new Map(available.map((choice) => [choice.id, choice]));
+  const byId = new Map(available.map((choice) => [choice.id, { ...choice }]));
   function includeProject(id: string) {
     if (!id.startsWith("c:") || byId.has(id)) return;
     byId.set(id, { id, title: projectLabel(id) });
@@ -126,17 +127,13 @@ export function LocalLibrary({
   includeProject(projectId);
   draft?.links.forEach(includeProject);
   for (const entry of catalog ?? []) entry.links.forEach(includeProject);
-  const titles = new Map<string, number>();
-  for (const { id, title } of byId.values()) {
-    if (id.startsWith("c:")) titles.set(title, (titles.get(title) ?? 0) + 1);
-  }
-  for (const [id, choice] of byId) {
-    if (id.startsWith("c:") && (titles.get(choice.title) ?? 0) > 1)
-      byId.set(id, { ...choice, title: choice.title + " · " + projectLabel(id) });
-  }
-  const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title ?? id).join(" · ");
   const choices = Array.from(byId.values());
   const projects = choices.filter((choice) => choice.id.startsWith("c:"));
+  for (const group of Object.values(groupBy(projects, (choice) => choice.title))) {
+    if (group.length < 2) continue;
+    for (const choice of group) choice.title += " · " + projectLabel(choice.id);
+  }
+  const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title ?? id).join(" · ");
   const [epoch, setEpoch] = useState(0);
   const [showExample, setShowExample] = useState(!!example);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the browser document index when the library opens
@@ -594,8 +591,9 @@ export default function Workspace({
           ).map((c) => ({ id: projectLink(c), title: c.title })),
         ]
       : [];
-  if (project && !choices.some((c) => c.id === projectLink(project, app?.id)))
-    choices.push({ id: projectLink(project, app?.id), title: project.title });
+  const initialProject = project ? projectLink(project, app?.id) : "";
+  if (project && !choices.some((c) => c.id === initialProject))
+    choices.push({ id: initialProject, title: project.title });
   return (
     <Dialog
       open
@@ -613,7 +611,7 @@ export default function Workspace({
           onDirty={setDirty}
           close={close}
           scope={scope}
-          initialProject={project ? projectLink(project, app?.id) : ""}
+          initialProject={initialProject}
           choices={choices}
           share={
             org && app?.filesTool && environmentId ? { org, environmentId, app: app.id } : undefined

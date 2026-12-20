@@ -546,11 +546,18 @@ export const devDocumentAppId =
     ? "cpamp-trial"
     : null;
 
+export const documentLibraryTool = (app: McpAppPagesApp) => app.id + ".artifacts.library";
+
+export function hasDocumentLibrary(app: McpAppPagesApp) {
+  const tool = documentLibraryTool(app);
+  return app.pages.some((page) => page.sidebar && page.pageTool === tool);
+}
+
 export function documentApp(apps: ReadonlyArray<McpAppPagesApp>) {
   return apps.find(
     (app) =>
       app.id === (devDocumentAppId ?? "arbetsdokument-local") &&
-      app.pages.some((page) => page.pageTool === app.id + ".artifacts.library" && page.sidebar) &&
+      hasDocumentLibrary(app) &&
       app.pages.some((page) => page.pageTool === app.id + ".artifacts.open" && page.readOnly),
   );
 }
@@ -619,7 +626,7 @@ export async function saveAnswer(
   const result = await invoke(registry, {
     environmentId,
     input: {
-      pageTool: app.id + ".artifacts.library",
+      pageTool: documentLibraryTool(app),
       name: app.id + ".artifacts.save_answer",
       arguments: app.id === devDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
     },

@@ -126,6 +126,8 @@ import {
 import {
   appTool,
   documentApp,
+  documentLibraryTool,
+  hasDocumentLibrary,
   showMoreItems,
   createBlankProject,
   saveProperty,
@@ -487,12 +489,10 @@ function browserDocuments(
   project?: Pick<ProjectCase, "desk" | "key" | "title">,
 ) {
   if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
-  const library = target.apps.find((app) =>
-    app.pages.some((page) => page.sidebar && page.pageTool === app.id + ".artifacts.library"),
-  );
+  const library = target.apps.find(hasDocumentLibrary);
   if (library && target.hidden.includes(library.id)) return null;
   return {
-    pageTool: library ? library.id + ".artifacts.library" : null,
+    pageTool: library ? documentLibraryTool(library) : null,
     item: <DocumentSidebar environmentId={target.environmentId} project={project} />,
   };
 }

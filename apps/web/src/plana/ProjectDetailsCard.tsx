@@ -3,9 +3,7 @@ import { useGT } from "gt-react";
 import { AppWindowIcon, Building2Icon, FilesIcon, LayoutDashboardIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { cn } from "../lib/utils";
-import { useEnvironmentScope } from "../state/session";
 import {
   LibraryLauncher,
   useDocumentTarget,
@@ -28,9 +26,8 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const { environmentId } = card.threadRef;
   const { desk, key, title, state, properties, sidebarSections } = project;
   const files = sidebarSections?.find((section) => section.id === "files");
-  const canOpen = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const documents = useDocumentTarget(environmentId);
-  const library = canOpen && documents?.projectTool;
+  const library = documents?.projectTool;
   const params = { environmentId, pageTool: app.showCaseTool };
   const to = "/$environmentId/pages/$pageTool";
   const closePopover = () =>
@@ -122,7 +119,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
       )}
     </ThreadDetailsCard>
   );
-  return canOpen && documents && !documents.app && localDocumentsEnabled ? (
+  return documents && !documents.app && localDocumentsEnabled ? (
     <LibraryLauncher
       key={documents.scope}
       scope={documents.scope}

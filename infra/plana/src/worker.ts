@@ -37,7 +37,7 @@ import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
-import { POLICY_PROD_DOMAIN, policyOrigin } from "./policyOrigin.ts";
+import { POLICY_PROD_DOMAIN, policyOrigin, relayAudience } from "./policyOrigin.ts";
 import { sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
@@ -262,11 +262,9 @@ export const layer = PolicyApi.make(
     const authBaseUrl = Option.getOrElse(configuredAuthBaseUrl, () => policyOrigin(stage))
       .trim()
       .replace(/\/+$/, "");
-    const defaultAuthAudience =
-      stage === "staging"
-        ? "https://relay-staging.planasolutions.ai"
-        : "https://relay-dev.planasolutions.ai";
-    const authAudience = Option.getOrElse(configuredAuthAudience, () => defaultAuthAudience).trim();
+    const authAudience = Option.getOrElse(configuredAuthAudience, () =>
+      relayAudience(stage),
+    ).trim();
     const policySigningKey = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
     const readToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_READ_TOKEN");
     const orgTokens = yield* parseOrgTokens(

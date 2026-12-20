@@ -6,3 +6,7 @@ export const policyOrigin = (stage: string) =>
   stage === "prod"
     ? "https://" + POLICY_PROD_DOMAIN
     : `https://plana-policy-api-${stage}.planasolutions.workers.dev`;
+
+/** Default audience of Plana tokens; the policy Worker signs for it and the relay checks it. */
+export const relayAudience = (stage: string) =>
+  `https://relay-${stage === "staging" ? "staging" : "dev"}.planasolutions.ai`;

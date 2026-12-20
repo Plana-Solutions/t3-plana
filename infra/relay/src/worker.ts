@@ -88,7 +88,7 @@ import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
 import * as HookInboxObject from "./hooks/HookInboxObject.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
-import { policyOrigin } from "../../plana/src/policyOrigin.ts";
+import { policyOrigin, relayAudience } from "../../plana/src/policyOrigin.ts";
 
 const layerWebcrypto = Layer.mergeAll(
   Digest.layerWebCrypto,
@@ -198,9 +198,8 @@ export const layer = Api.make(
     const planaAuthIssuer = Option.getOrElse(configuredPlanaAuthIssuer, () =>
       policyOrigin(pairedStage),
     ).trim();
-    const planaAuthAudience = Option.getOrElse(
-      configuredPlanaAuthAudience,
-      () => `https://relay-${pairedStage}.planasolutions.ai`,
+    const planaAuthAudience = Option.getOrElse(configuredPlanaAuthAudience, () =>
+      relayAudience(pairedStage),
     ).trim();
     const planaAccountWebhookSecret = Option.getOrUndefined(
       yield* optRedacted("PLANA_ACCOUNT_WEBHOOK_SECRET"),

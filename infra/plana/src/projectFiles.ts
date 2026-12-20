@@ -41,6 +41,10 @@ export const companyFileBuckets = Effect.gen(function* () {
   );
 });
 
+export const companyFileBucketName = (stage: string, id: string) => `plana-files-${stage}-${id}`;
+export const companyFileSecretName = (id: string) => `R2_${id.toUpperCase()}`;
+export const euR2Endpoint = (account: string) => `https://${account}.eu.r2.cloudflarestorage.com`;
+
 export const orgPrefix = (orgId: string) => {
   if (!orgId.trim() || /[/\\]/.test(orgId) || orgId === "." || orgId === "..") {
     throw new Error("invalid organization id");

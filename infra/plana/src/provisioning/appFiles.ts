@@ -13,7 +13,12 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { companyFileId, orgPrefix } from "../projectFiles.ts";
+import {
+  companyFileBucketName,
+  companyFileId,
+  companyFileSecretName,
+  orgPrefix,
+} from "../projectFiles.ts";
 import { Executor, OrgId, Stage, Storage, type Runtime } from "./model.ts";
 import { readFileCredential } from "./storage.ts";
 
@@ -136,8 +141,8 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
     const environment = yield* stageOf(stage);
     const id = yield* companyFileId(row.orgId);
     if (
-      row.storage.bucket !== "plana-files-" + stage + "-" + id ||
-      row.storage.secret !== "R2_" + id.toUpperCase()
+      row.storage.bucket !== companyFileBucketName(stage, id) ||
+      row.storage.secret !== companyFileSecretName(id)
     )
       return denied;
     const active = yield* runtimeFor(row.orgId);

@@ -6,7 +6,7 @@ import * as Clock from "effect/Clock";
 
 import * as OAuth from "oauth4webapi";
 
-import { orgPrefix } from "../projectFiles.ts";
+import { euR2Endpoint, orgPrefix } from "../projectFiles.ts";
 import {
   ConsentChallenge,
   FileKey,
@@ -46,7 +46,7 @@ export const matchesReader = (orgId: string, storage: Storage | null, value: unk
   const { account, bucket, reader } = storage;
   return (
     !!url &&
-    url.origin === "https://" + account + ".eu.r2.cloudflarestorage.com" &&
+    url.origin === euR2Endpoint(account) &&
     url.pathname === "/" + bucket + "/" + orgPrefix(orgId) + "files/plana-verification" &&
     url.searchParams.get("X-Amz-Credential")?.split("/")[0] === reader
   );

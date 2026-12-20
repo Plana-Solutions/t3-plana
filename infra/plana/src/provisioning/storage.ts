@@ -9,7 +9,13 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { createSecret, readSecret } from "../infisical.ts";
-import { companyFileId, orgPrefix } from "../projectFiles.ts";
+import {
+  companyFileBucketName,
+  companyFileId,
+  companyFileSecretName,
+  euR2Endpoint,
+  orgPrefix,
+} from "../projectFiles.ts";
 import {
   ParentSecret,
   Storage,
@@ -27,7 +33,6 @@ const tokenName = (stage: Stage, id: string, role: "reader" | "parent") =>
   `plana-${stage}-${id}-${role}`;
 const bucketResource = (account: string, bucket: string) =>
   `com.cloudflare.edge.r2.bucket.${account}_eu_${bucket}`;
-const euEndpoint = (account: string) => `https://${account}.eu.r2.cloudflarestorage.com`;
 
 const ReaderSecret = Schema.fromJsonString(
   Schema.Struct({
@@ -162,7 +167,7 @@ const matchesSavedSecret = (
   raw: string,
   expected: { account: string; bucket: string; orgId: string; tokenId: string },
 ) => {
-  const endpoint = euEndpoint(expected.account);
+  const endpoint = euR2Endpoint(expected.account);
   if (role === "reader") {
     const parsed = decodeReaderSecret(raw);
     return (
@@ -188,8 +193,8 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
   input: { readonly orgId: string; readonly stage: Stage },
 ) {
   const id = yield* companyFileId(input.orgId);
-  const bucket = `plana-files-${input.stage}-${id}`;
-  const secret = `R2_${id.toUpperCase()}`;
+  const bucket = companyFileBucketName(input.stage, id);
+  const secret = companyFileSecretName(id);
   const { tokens } = yield* inventory(config);
 
   const planRole = Effect.fn("Storage.planRole")(function* (role: "reader" | "parent") {
@@ -251,7 +256,7 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
     const secretAccessKey = yield* sha256(
       Redacted.isRedacted(created.value) ? Redacted.value(created.value) : created.value,
     );
-    const endpoint = euEndpoint(config.accountId);
+    const endpoint = euR2Endpoint(config.accountId);
     const payload =
       role === "reader"
         ? yield* encodeReaderSecret({

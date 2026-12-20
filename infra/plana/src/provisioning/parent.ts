@@ -11,7 +11,13 @@ import * as S3 from "@distilled.cloud/s3";
 import { Credentials as S3Credentials } from "@distilled.cloud/s3/Credentials";
 import { Endpoint } from "@distilled.cloud/s3/Endpoint";
 import { R2 } from "@alchemy.run/cloudflare";
-import { companyFileId, projectFilesPrefix, projectOutputsPrefix } from "../projectFiles.ts";
+import {
+  companyFileId,
+  companyFileSecretName,
+  euR2Endpoint,
+  projectFilesPrefix,
+  projectOutputsPrefix,
+} from "../projectFiles.ts";
 import { readSecret } from "../infisical.ts";
 import { ParentSecret, type Runtime } from "./model.ts";
 
@@ -23,7 +29,7 @@ export const readParent = Effect.fn("Provisioning.readParent")(
     { orgId, stage, storage }: Pick<Runtime, "orgId" | "stage" | "storage">,
     token: Redacted.Redacted<string>,
   ) {
-    const name = `R2_${(yield* companyFileId(orgId)).toUpperCase()}`;
+    const name = companyFileSecretName(yield* companyFileId(orgId));
     if (name !== storage.secret) return yield* Effect.fail("Invalid credential reference");
     const raw = yield* readSecret(token, {
       environment: stage,
@@ -40,7 +46,7 @@ export const readParent = Effect.fn("Provisioning.readParent")(
       value.bucketName !== storage.bucket ||
       value.accessKeyId !== storage.parent ||
       value.accessKeyId === storage.reader ||
-      value.endpoint !== `https://${storage.account}.eu.r2.cloudflarestorage.com`
+      value.endpoint !== euR2Endpoint(storage.account)
     ) {
       return yield* Effect.fail("Credential mismatch");
     }

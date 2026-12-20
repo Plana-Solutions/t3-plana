@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Activity, DurableDeferred, Workflow } from "effect/workflow";
 
-import { companyFileId } from "../projectFiles.ts";
+import { companyFileBucketName, companyFileId, companyFileSecretName } from "../projectFiles.ts";
 import * as OrgPolicyObject from "../orgPolicyObject.ts";
 import { reconcileExecutor } from "./executor.ts";
 import {
@@ -205,8 +205,8 @@ const implementation = Workflows.layer(
           if (!outcome.ok) return yield* setBlocked(db, orgId, generation, outcome.reason);
           const { storage } = outcome;
           if (
-            storage.bucket !== `plana-files-${stage}-${id}` ||
-            storage.secret !== `R2_${id.toUpperCase()}` ||
+            storage.bucket !== companyFileBucketName(stage, id) ||
+            storage.secret !== companyFileSecretName(id) ||
             storage.reader === storage.parent
           ) {
             return yield* setBlocked(db, orgId, generation, "conflict");

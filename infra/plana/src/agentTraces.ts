@@ -1,3 +1,6 @@
+import * as Braintrust from "@distilled.cloud/braintrust/Credentials";
+import * as Logs from "@distilled.cloud/braintrust/logs";
+import * as Retry from "@distilled.cloud/braintrust/Retry";
 import { agentTraceRevisionFor, allowsTraceRevision } from "@t3tools/contracts";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Schema from "effect/Schema";
@@ -7,7 +10,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Request from "effect/http/HttpClientRequest";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -159,20 +161,14 @@ function traceData(
   };
 }
 
-const writeNative = Effect.fn("AgentTraces.writeNative")(function* (
-  project: Project,
-  operation: "feedback" | "insert",
-  body: object,
-) {
-  yield* Request.post(apiBaseUrl + "/v1/project_logs/" + project.projectId + "/" + operation).pipe(
-    Request.bearerToken(Redacted.value(project.token)),
-    Request.bodyJson(body),
-    Effect.flatMap(HttpClient.execute),
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
+const writeNative = <A, E, R>(project: Project, write: Effect.Effect<A, E, R>) =>
+  write.pipe(
+    Retry.none,
+    Effect.provide(Braintrust.fromApiKey({ apiKey: project.token, apiBaseUrl })),
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
     Effect.timeout("2 seconds"),
+    Effect.withSpan("AgentTraces.writeNative"),
   );
-});
 const denied = Response.empty({ status: 403 });
 export const ingest = Effect.fn("AgentTraces.ingest")(
   function* (
@@ -233,9 +229,13 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     if ("comment" in batch) {
       const traceId = agentTraceId(batch.revision, hashTelemetryId(batch.runId));
       const id = hashTelemetryId(traceId + ":t3.run:" + batch.runId).slice(0, 16);
-      yield* writeNative(project, "feedback", {
-        feedback: [{ id, comment: batch.comment, source: "external" }],
-      });
+      yield* writeNative(
+        project,
+        Logs.createProjectLogFeedback({
+          project_id: project.projectId,
+          feedback: [{ id, comment: batch.comment, source: "external" }],
+        }),
+      );
       return Response.empty({ status: 204 });
     }
     const version = request.headers["x-t3-server-version"]?.match(
@@ -271,7 +271,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
         return [];
       const label = versions.get(span.revision)?.[span.driver];
       if (!label || label.includes(",")) return [];
-      const [id, version] = label.split(/[+@]/);
+      const [id = "", version] = label.split(/[+@]/);
       return [
         {
           id: span.spanId,
@@ -281,9 +281,10 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       ];
     });
     if (events.length)
-      yield* writeNative(project, "insert", { events }).pipe(
-        Effect.catch(() => Effect.logWarning("Braintrust prompt origin unavailable")),
-      );
+      yield* writeNative(
+        project,
+        Logs.createProjectLogInsert({ project_id: project.projectId, events }),
+      ).pipe(Effect.catch(() => Effect.logWarning("Braintrust prompt origin unavailable")));
     return Response.empty({ status: 204 });
   },
   Effect.provide([FetchHttpClient.layer, OtlpSerialization.layerProtobuf]),

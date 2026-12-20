@@ -1,3 +1,4 @@
+import { verifyStandardWebhook } from "@t3tools/shared/planaWebhook";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { RelayApi } from "@t3tools/contracts/relay";
 import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
@@ -5,13 +6,10 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
-import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Base64 from "effect/encoding/Base64";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -436,45 +434,6 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(AccountDeletion, make);
 
-// Standard Webhooks receivers reject timestamps more than five minutes off.
-const WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
-
-/** Verifies a Standard Webhooks `v1` HMAC-SHA256 signature over `<id>.<timestamp>.<body>`. */
-const verifyWebhookSignature = Effect.fn("relay.account_webhook.verify_signature")(
-  function* (
-    signingSecret: Redacted.Redacted<string>,
-    headers: HttpServerRequest.HttpServerRequest["headers"],
-    body: string,
-  ) {
-    const id = headers["webhook-id"];
-    const timestamp = headers["webhook-timestamp"];
-    const signatures = headers["webhook-signature"];
-    if (!id || !timestamp || !signatures) return false;
-    const signedAtSeconds = Number(timestamp);
-    const nowSeconds = (yield* Clock.currentTimeMillis) / 1_000;
-    if (
-      !Number.isInteger(signedAtSeconds) ||
-      Math.abs(nowSeconds - signedAtSeconds) > WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS
-    ) {
-      return false;
-    }
-    const keyBytes = Base64.decode(Redacted.value(signingSecret).replace(/^whsec_/, ""));
-    if (Result.isFailure(keyBytes)) return false;
-    const mac = yield* Mac.Mac;
-    const key = yield* Mac.key(Mac.hmacSha256, keyBytes.success);
-    const signed = new TextEncoder().encode(`${id}.${timestamp}.${body}`);
-    // The header lists space-separated `<version>,<base64 tag>` entries, one per active secret.
-    for (const entry of signatures.split(" ")) {
-      const [version, encoded] = entry.split(",");
-      if (version !== "v1" || encoded === undefined) continue;
-      const tag = Base64.decode(encoded);
-      if (Result.isSuccess(tag) && (yield* mac.verify(key, tag.success, signed))) return true;
-    }
-    return false;
-  },
-  Effect.orElseSucceed(() => false),
-);
-
 const AccountEvent = Schema.fromJsonString(
   Schema.Struct({ type: Schema.String, data: Schema.Unknown }),
 );
@@ -498,7 +457,15 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
   if (body === null) {
     return HttpServerResponse.empty({ status: 400 });
   }
-  if (!(yield* verifyWebhookSignature(signingSecret, request.headers, body))) {
+  const verified = yield* verifyStandardWebhook({
+    secret: Redacted.value(signingSecret),
+    webhookId: request.headers["webhook-id"],
+    webhookTimestamp: request.headers["webhook-timestamp"],
+    webhookSignature: request.headers["webhook-signature"],
+    rawBody: body,
+    nowSeconds: (yield* Clock.currentTimeMillis) / 1_000,
+  });
+  if (!verified) {
     yield* Effect.annotateCurrentSpan({ "relay.account_webhook.rejected": true });
     return HttpServerResponse.empty({ status: 401 });
   }

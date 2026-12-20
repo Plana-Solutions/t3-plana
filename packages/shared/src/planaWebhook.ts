@@ -3,11 +3,17 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 // Standard Webhooks receivers reject timestamps more than five minutes off.
 const MAX_AGE_SECONDS = 300;
 const encoder = new TextEncoder();
 const layerMac = Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
+
+export class StandardWebhookSignError extends Schema.TaggedError<StandardWebhookSignError>()(
+  "StandardWebhookSignError",
+  { cause: Schema.Defect() },
+) {}
 
 export interface StandardWebhookMessage {
   /** `whsec_`-prefixed or bare base64 HMAC key. */
@@ -34,7 +40,7 @@ export const signStandardWebhook = Effect.fn("PlanaWebhook.sign")(
     return `v1,${yield* tagOf(input)}`;
   },
   Effect.provide(layerMac),
-  Effect.orDie,
+  Effect.mapError((cause) => new StandardWebhookSignError({ cause })),
 );
 
 /** Checks the `webhook-*` headers against `secret`, rejecting timestamps over five minutes off. */

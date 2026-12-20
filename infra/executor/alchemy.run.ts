@@ -14,7 +14,8 @@ import * as Redacted from "effect/Redacted";
 
 import BackupMonitorLayer, { BackupMonitor } from "./src/backupMonitorWorker.ts";
 import { INFISICAL_PROJECT_ID } from "../plana/src/infisicalProject.ts";
-import { ExecutorBackups, executorName } from "./src/backups.ts";
+import { ExecutorBackups } from "./src/backups.ts";
+import { executorHostname, executorName, executorOrigin } from "./src/origin.ts";
 
 // Upstream's published self-host image, run as upstream documents it. Bump the tag to upgrade.
 const EXECUTOR_IMAGE = "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.83";
@@ -51,8 +52,8 @@ export default Alchemy.Stack(
     const { stage } = yield* Alchemy.Stack;
     const prod = stage === "prod";
     const name = executorName(stage);
-    const hostname = `${prod ? "executor-next" : `${name}-dev`}.planasolutions.ai`;
-    const url = `https://${hostname}`;
+    const hostname = executorHostname(stage);
+    const url = executorOrigin(stage);
 
     // Executor would make its own keys on the disk. We make them here so Infisical holds a copy
     // that survives the disk, which upstream asks for with supplied keys. In prod a destroy or

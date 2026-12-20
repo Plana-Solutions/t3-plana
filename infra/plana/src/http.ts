@@ -1,7 +1,12 @@
 import * as Context from "effect/Context";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
-import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
+import {
+  ProjectSlug,
+  projectFilesCredentialsPaths,
+  sandboxBackupCredentialsPath,
+  type SandboxBackupCredentials,
+} from "@t3tools/contracts/sandbox";
 import {
   isTemporaryPlanaUpload,
   PLANA_REPORTING_HEADER,
@@ -368,7 +373,7 @@ const issueGrant = Effect.fn("PolicyHttp.issueGrant")(
 const backupRoute = (config: PolicyHttpAuthConfig["backup"]) =>
   HttpRouter.add(
     "GET",
-    "/v1/sandbox-backup-credentials",
+    sandboxBackupCredentialsPath,
     Effect.gen(function* () {
       if (!config) return HttpServerResponse.text("backups are not configured", { status: 503 });
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -533,19 +538,19 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       Layer.provide([Http.Platform, layerCors]),
     ),
     backupRoute(auth.backup),
-    projectFilesRoute("/v1/project-files/r2-credentials", auth, (orgId) => ({
+    projectFilesRoute(projectFilesCredentialsPaths.projects, auth, (orgId) => ({
       prefix: orgProjectsPrefix(orgId),
       scope: "object-read-only",
     })),
-    projectFilesRoute("/v1/project-files/files/r2-credentials", auth, (orgId) => ({
+    projectFilesRoute(projectFilesCredentialsPaths.files, auth, (orgId) => ({
       prefix: projectFilesPrefix(orgId),
       scope: "object-read-only",
     })),
-    projectFilesRoute("/v1/project-files/outputs/r2-credentials", auth, (orgId) => ({
+    projectFilesRoute(projectFilesCredentialsPaths.outputs, auth, (orgId) => ({
       prefix: projectOutputsPrefix(orgId),
       scope: "object-read-write",
     })),
-    projectFilesRoute("/v1/project-files/:slug/outputs/r2-credentials", auth, (orgId, params) =>
+    projectFilesRoute(projectFilesCredentialsPaths.projectOutputs(":slug"), auth, (orgId, params) =>
       Option.match(decodeProjectSlug(params.slug), {
         onNone: () => undefined,
         onSome: (slug) => ({

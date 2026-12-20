@@ -1,4 +1,5 @@
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import { executorOrigin } from "../../../executor/src/origin.ts";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -6,7 +7,7 @@ export const decodeExecutorConnections = Schema.decodeUnknownExit(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.NonEmptyString)),
 );
 
-export const executorNextOrigin = "https://executor-next.planasolutions.ai";
+export const executorNextOrigin = executorOrigin("prod");
 export const Stage = Schema.Literals(["dev", "staging", "prod"]);
 export type Stage = typeof Stage.Type;
 export const OrgId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/));

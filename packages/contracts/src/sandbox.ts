@@ -119,6 +119,14 @@ export class EnvironmentWakeRpcs extends RpcGroup.make(
 ) {}
 
 export const tracePath = "/v1/internal/agent-traces";
+export const shareChatPath = "/v1/internal/share-chat";
+export const sandboxBackupCredentialsPath = "/v1/sandbox-backup-credentials";
+export const projectFilesCredentialsPaths = {
+  projects: "/v1/project-files/r2-credentials",
+  files: "/v1/project-files/files/r2-credentials",
+  outputs: "/v1/project-files/outputs/r2-credentials",
+  projectOutputs: (slug: string) => `/v1/project-files/${slug}/outputs/r2-credentials` as const,
+} as const;
 export const traceBatchSize = 32;
 // Only public driver names cross the sandbox boundary. A custom driver can be user-named.
 export const TraceDriver = Schema.Literals([

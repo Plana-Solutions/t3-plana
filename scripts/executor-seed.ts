@@ -19,7 +19,9 @@ import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-export const DEFAULT_SOURCE_HOST = "https://executor-next.planasolutions.ai";
+import { executorOrigin } from "../infra/executor/src/origin.ts";
+
+export const DEFAULT_SOURCE_HOST = executorOrigin("prod");
 // Every Executor ships its own `executor` app, so copying it would only add a duplicate.
 const BUILT_IN_APP = "executor";
 const SERVICE_ENV = {

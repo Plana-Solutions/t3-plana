@@ -1,5 +1,9 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
-import { type ProjectSlug, SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
+import {
+  projectFilesCredentialsPaths,
+  type ProjectSlug,
+  SandboxBackupCredentials,
+} from "@t3tools/contracts/sandbox";
 import { SANDBOX_FILES_ROOT, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -22,24 +26,24 @@ export const SANDBOX_FILES_MOUNTS: ReadonlyArray<SandboxFilesMount> = [
   {
     path: `${SANDBOX_FILES_ROOT}/files`,
     mode: "read-only",
-    credentialsPath: "/v1/project-files/files/r2-credentials",
+    credentialsPath: projectFilesCredentialsPaths.files,
   },
   {
     path: SANDBOX_OUTPUTS_PATH,
     mode: "read-write",
-    credentialsPath: "/v1/project-files/outputs/r2-credentials",
+    credentialsPath: projectFilesCredentialsPaths.outputs,
   },
   {
     path: `${SANDBOX_FILES_ROOT}/projects`,
     mode: "read-only",
-    credentialsPath: "/v1/project-files/r2-credentials",
+    credentialsPath: projectFilesCredentialsPaths.projects,
   },
 ];
 
 export const projectOutputsMount = (slug: ProjectSlug): SandboxFilesMount => ({
   path: `${SANDBOX_FILES_ROOT}/project-outputs/${slug}`,
   mode: "read-write",
-  credentialsPath: `/v1/project-files/${slug}/outputs/r2-credentials`,
+  credentialsPath: projectFilesCredentialsPaths.projectOutputs(slug),
 });
 
 const RENEW_MARGIN = Duration.minutes(10);

@@ -7,6 +7,9 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schema from "effect/Schema";
 
 import { sign } from "@distilled.cloud/aws4signer";
+import * as S3 from "@distilled.cloud/s3";
+import { Credentials as S3Credentials } from "@distilled.cloud/s3/Credentials";
+import { Endpoint } from "@distilled.cloud/s3/Endpoint";
 import { R2 } from "@alchemy.run/cloudflare";
 import { companyFileId, projectFilesPrefix, projectOutputsPrefix } from "../projectFiles.ts";
 import { readSecret } from "../infisical.ts";
@@ -46,6 +49,27 @@ export const readParent = Effect.fn("Provisioning.readParent")(
   Effect.catchCause(() => Effect.undefined),
 );
 
+type Grant = Effect.Success<ReturnType<typeof R2.signTempCredentials>>;
+
+const withGrant = <A, E>(
+  grant: Grant,
+  effect: Effect.Effect<A, E, S3Credentials | HttpClient.HttpClient>,
+) =>
+  effect.pipe(
+    Effect.provideService(
+      S3Credentials,
+      Effect.succeed({
+        accessKeyId: Redacted.make(grant.accessKeyId),
+        secretAccessKey: grant.secretAccessKey,
+        sessionToken: grant.sessionToken,
+        region: "auto",
+      }),
+    ),
+    Effect.provideService(Endpoint, Effect.succeed(grant.endpoint.replace(/\/+$/, ""))),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+  );
+
 export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
   function* (
     parent: NonNullable<Effect.Success<ReturnType<typeof readParent>>>,
@@ -59,6 +83,8 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
       prefix,
       permission: "object-read-write",
     });
+    // Signed by hand: the S3 client's FetchHttpClient re-wraps stream bodies without a length,
+    // which R2 rejects, and buffering a whole folder can exhaust the isolate.
     const path = key.split("/").map(encodeURIComponent).join("/");
     const signed = yield* sign({
       method: "PUT",
@@ -70,7 +96,6 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
       secretAccessKey: grant.secretAccessKey,
       sessionToken: grant.sessionToken,
     });
-    // Keep the incoming fixed-length stream intact. Buffering a whole folder can exhaust the isolate.
     const response = yield* HttpClientRequest.put(signed.url, {
       body: HttpBody.raw(body ?? new Uint8Array(), { contentType }),
       headers: signed.headers,
@@ -85,8 +110,6 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
   Effect.catchCause(() => Effect.succeed(502)),
 );
 
-// Prove the same short-lived grant path as the sandbox. A configured
-// binding or a Cloudflare token record does not establish access to R2.
 export const checkParent = Effect.fn("Provisioning.checkParent")(
   function* (
     runtime: Pick<Runtime, "orgId" | "stage" | "storage">,
@@ -99,27 +122,11 @@ export const checkParent = Effect.fn("Provisioning.checkParent")(
       prefix,
       permission: "object-read-write",
     });
-    const url = new URL(grant.endpoint + "/" + grant.bucketName);
-    url.search = new URLSearchParams({
-      "list-type": "2",
-      prefix,
-      "max-keys": "1",
-    }).toString();
-    const signed = yield* sign({
-      url: url.href,
-      service: "s3",
-      region: "auto",
-      accessKeyId: grant.accessKeyId,
-      secretAccessKey: grant.secretAccessKey,
-      sessionToken: grant.sessionToken,
-    });
-    const res = yield* HttpClientRequest.get(signed.url).pipe(
-      HttpClientRequest.setHeaders(signed.headers),
-      HttpClient.execute,
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    yield* withGrant(
+      grant,
+      S3.listObjectsV2({ Bucket: grant.bucketName, Prefix: prefix, MaxKeys: 1 }),
     );
-    return res.status === 200;
+    return true;
   },
   Effect.catchCause(() => Effect.succeed(false)),
 );

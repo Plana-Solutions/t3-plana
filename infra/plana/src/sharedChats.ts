@@ -7,6 +7,7 @@ import {
   PLANA_SHARED_CHATS,
   PlanaChatRecipients,
 } from "@t3tools/contracts";
+import { shareChatPath } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Stream from "effect/Stream";
@@ -289,7 +290,7 @@ export const sharedChats = (config: {
   });
 
   return Layer.mergeAll(
-    HttpRouter.add("*", "/v1/internal/share-chat", register()),
+    HttpRouter.add("*", shareChatPath, register()),
     HttpRouter.add("*", PLANA_SHARED_CHATS, viewerRoute()),
     HttpRouter.add(
       "*",

@@ -22,6 +22,7 @@
     "@distilled.cloud/braintrust": "file:../../packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz",
     "@distilled.cloud/cloudflare": "catalog:",
     "@distilled.cloud/infisical": "file:../../packages/sandbox-core/deps/distilled-infisical-346a99f.tgz",
+    "@distilled.cloud/s3": "file:../../packages/sandbox-core/deps/distilled-s3-9d6ed7b.tgz",
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",

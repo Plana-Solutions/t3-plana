@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { policyOrigin } from "../sandboxBackup.ts";
+import { policyOrigin } from "../policyOrigin.ts";
 
 const files = Schema.NonEmptyArray(
   Schema.Struct({

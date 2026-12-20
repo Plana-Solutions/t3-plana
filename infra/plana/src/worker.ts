@@ -37,7 +37,8 @@ import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
-import { POLICY_PROD_DOMAIN, policyOrigin, sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
+import { POLICY_PROD_DOMAIN, policyOrigin } from "./policyOrigin.ts";
+import { sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
 const DASHBOARD_ZONE = "planasolutions.ai";

@@ -88,6 +88,7 @@ import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
 import * as HookInboxObject from "./hooks/HookInboxObject.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
+import { policyOrigin } from "../../plana/src/policyOrigin.ts";
 
 const layerWebcrypto = Layer.mergeAll(
   Digest.layerWebCrypto,
@@ -194,9 +195,8 @@ export const layer = Api.make(
       return yield* Effect.die("PLANA_AUTH_AUDIENCE is required and must be non-empty in prod");
     }
     const pairedStage = stage === "staging" ? "staging" : "dev";
-    const planaAuthIssuer = Option.getOrElse(
-      configuredPlanaAuthIssuer,
-      () => `https://plana-policy-api-${pairedStage}.planasolutions.workers.dev`,
+    const planaAuthIssuer = Option.getOrElse(configuredPlanaAuthIssuer, () =>
+      policyOrigin(pairedStage),
     ).trim();
     const planaAuthAudience = Option.getOrElse(
       configuredPlanaAuthAudience,

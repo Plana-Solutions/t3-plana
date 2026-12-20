@@ -14,13 +14,7 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-export const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
-
-/** Default public origin of the stage's PolicyApi Worker; `.depot/workflows/deploy.yml` asserts it. */
-export const policyOrigin = (stage: string) =>
-  stage === "prod"
-    ? "https://" + POLICY_PROD_DOMAIN
-    : `https://plana-policy-api-${stage}.planasolutions.workers.dev`;
+import { policyOrigin } from "./policyOrigin.ts";
 
 // Both stacks must pin the same Worker origin without a circular Worker.ref.
 export const sandboxBackupCredentialsUrl = Effect.fn("SandboxBackup.credentialsUrl")(function* (

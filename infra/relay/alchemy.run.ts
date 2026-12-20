@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Planetscale from "@alchemy.run/planetscale";
 
-import { infisicalEnvironment, INFISICAL_PROJECT_SLUG } from "../plana/src/infisicalProject.ts";
+import { infisicalEnvironment, INFISICAL_PROJECT_ID } from "../plana/src/infisicalProject.ts";
 import { PublishClientConfig, tokenDigest } from "./src/clientConfig.ts";
 import * as RelayDb from "./src/db.ts";
 import { MobileSourceMapsUploadCredentials, RelayObservability } from "./src/observability.ts";
@@ -33,7 +33,7 @@ export default Alchemy.Stack(
     state: Cloudflare.state(),
     secrets: [
       Infisical.Secrets(({ stage }) => ({
-        project: INFISICAL_PROJECT_SLUG,
+        project: INFISICAL_PROJECT_ID,
         environment: infisicalEnvironment(stage),
         path: "/relay",
       })),

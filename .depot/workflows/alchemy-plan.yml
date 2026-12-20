@@ -1,8 +1,8 @@
 name: Alchemy Plan
 
 # Dry-run Alchemy deploy checks for PRs touching infrastructure or shared runtime packages.
-# Uses a dedicated dev-scoped Infisical OIDC identity (`INFISICAL_DEV_IDENTITY_ID`) so PR code
-# never receives production deploy credentials. Skips cleanly until that identity is configured.
+# Logs in as the plan identity declared in infra/plana/ci.run.ts (`INFISICAL_DEV_IDENTITY_ID`), which
+# only trusts this workflow and never deploys. Skips cleanly until PlanaCi has been deployed.
 on:
   pull_request:
     paths:
@@ -29,7 +29,7 @@ concurrency:
 env:
   INFISICAL_API_URL: https://eu.infisical.com
   INFISICAL_OIDC_AUDIENCE: infisical
-  INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_DEV_IDENTITY_ID || secrets.INFISICAL_DEV_IDENTITY_ID }}
+  INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_DEV_IDENTITY_ID }}
   ALCHEMY_TELEMETRY_DISABLED: "1"
 
 jobs:
@@ -72,7 +72,7 @@ jobs:
           sandbox_wake=false
 
           if [[ -z "$DEV_IDENTITY_ID" ]]; then
-            echo "INFISICAL_DEV_IDENTITY_ID is not configured; skipping dev Alchemy dry-run plans to avoid using prod credentials on PRs."
+            echo "INFISICAL_DEV_IDENTITY_ID is not configured (deploy infra/plana/ci.run.ts); skipping dev Alchemy dry-run plans."
           elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             plana_policy=true
             relay=true

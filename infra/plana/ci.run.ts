@@ -6,9 +6,7 @@ import * as Infisical from "@alchemy.run/infisical";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 
 import { INFISICAL_PROJECT_ID } from "./src/infisicalProject.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
@@ -17,22 +15,16 @@ const taskCacheLogins = [
   {
     id: "TaskCacheReadToken",
     name: "T3_TASK_CACHE_READ_TOKEN",
-    file: "ci-reader.json",
+    token: "CiReaderToken",
     description: "Read-only ci-reader login for the Plana task cache (infra/task-cache)",
   },
   {
     id: "TaskCacheWriteToken",
     name: "T3_TASK_CACHE_WRITE_TOKEN",
-    file: "ci-depot.json",
+    token: "CiDepotToken",
     description: "ci-depot writer login for the Plana task cache (infra/task-cache)",
   },
 ];
-
-const decodeCredential = Schema.decodeEffect(
-  Schema.fromJsonString(
-    Schema.Struct({ token: Schema.RedactedFromValue(Schema.String.check(Schema.isMinLength(32))) }),
-  ),
-);
 
 export default Alchemy.Stack(
   "PlanaCi",
@@ -97,21 +89,15 @@ export default Alchemy.Stack(
       description:
         "Infisical identity used by Depot CI to dry-run t3-plana's Alchemy stacks on PRs.",
     });
-    const fs = yield* FileSystem.FileSystem;
-    const home = yield* Config.String("HOME");
-    // Rotation steps are in docs/operations/06_plana-auth.md.
+    // The T3TaskCache stack mints these logins; rotation is in docs/operations/06_plana-auth.md.
     for (const login of taskCacheLogins) {
-      const credential = yield* decodeCredential(
-        yield* fs.readFileString(`${home}/.config/t3-task-cache/${login.file}`).pipe(Effect.orDie),
-      ).pipe(
-        Effect.catch(() => Effect.die(new Error(`Invalid task-cache credential: ${login.file}`))),
-      );
+      const token = yield* Alchemy.Random.ref(login.token, { stack: "T3TaskCache", stage: "prod" });
       yield* Depot.CI.Secret(login.id, {
         name: login.name,
         variantName,
         attributes,
         description: login.description,
-        value: credential.token,
+        value: token.text,
       });
     }
     return { identityId: identity.id, planIdentityId: planIdentity.id };

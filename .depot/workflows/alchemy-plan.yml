@@ -128,6 +128,9 @@ jobs:
               - --filter=t3code-plana-policy...
       - name: Dry-run Plana Policy deploy
         run: vp run --filter t3code-plana-policy deploy --stage dev --dry-run --no-input
+      # A plan never runs the web build, so this needs no web dependencies.
+      - name: Dry-run Plana Web deploy
+        run: vp run --filter t3code-plana-policy deploy web.run.ts --stage dev --dry-run --no-input
 
   plan_relay:
     name: Alchemy Plan — T3 Code Relay (dev)

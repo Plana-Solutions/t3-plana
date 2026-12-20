@@ -37,11 +37,15 @@ import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
-import { POLICY_PROD_DOMAIN, policyOrigin, relayAudience } from "./policyOrigin.ts";
+import {
+  DASHBOARD_ZONE,
+  dashboardHost,
+  POLICY_PROD_DOMAIN,
+  policyOrigin,
+  relayAudience,
+} from "./policyOrigin.ts";
 import { sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
-
-const DASHBOARD_ZONE = "planasolutions.ai";
 
 // Keep console/exception logs without recording per-request invocation URLs/headers.
 const POLICY_WORKER_OBSERVABILITY = {
@@ -203,7 +207,7 @@ export const layer = PolicyApi.make(
             // Sign-in is served from the dashboard host too, so its cookie is first-party there.
             routes: [
               {
-                pattern: `dashboard.${DASHBOARD_ZONE}${PlanaAuth.PLANA_AUTH_BASE_PATH}/*`,
+                pattern: `${dashboardHost("prod")}${PlanaAuth.PLANA_AUTH_BASE_PATH}/*`,
                 zoneName: DASHBOARD_ZONE,
               },
             ],

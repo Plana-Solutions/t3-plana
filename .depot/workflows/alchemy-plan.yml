@@ -92,7 +92,7 @@ jobs:
               if grep -Eq '^(apps/server/|packages/sandbox-core/|scripts/lib/cli-external-packages\.ts$)' <<<"$changed"; then
                 sandbox_wake=true
               fi
-              if grep -Eq '^(infra/relay/|packages/(client-runtime|contracts|shared)/)' <<<"$changed"; then
+              if grep -Eq '^(infra/relay/|infra/plana/src/(policyOrigin|infisicalProject)\.ts$|packages/(client-runtime|contracts|shared)/)' <<<"$changed"; then
                 relay=true
               fi
             fi

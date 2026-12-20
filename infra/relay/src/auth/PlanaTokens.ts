@@ -5,6 +5,8 @@ import * as Schema from "effect/Schema";
 import * as Signature from "effect/crypto/Signature";
 import { Jwks, Jwt } from "effect/jose";
 
+import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
+
 import * as RelayConfiguration from "../Config.ts";
 
 export class PlanaTokenRejected extends Schema.TaggedError<PlanaTokenRejected>()(
@@ -31,7 +33,8 @@ const Claims = Schema.Struct({
   org_role: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-export const jwksUrl = (issuer: string) => `${issuer.replace(/\/+$/, "")}/api/plana-auth/jwks`;
+export const jwksUrl = (issuer: string) =>
+  `${issuer.replace(/\/+$/, "")}${PLANA_AUTH_BASE_PATH}/jwks`;
 
 export class PlanaTokens extends Context.Service<
   PlanaTokens,

@@ -15,7 +15,8 @@ import type { SendPlanaEmail } from "./email.ts";
 import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
 import { primaryRole } from "@t3tools/shared/planaRoles";
 
-export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
+export { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
+import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
 
 // Use `?reset=` rather than `?token=`, which T3's client consumes and strips as a pairing token.
 export const setPasswordLink = (baseURL: string, token: string) =>

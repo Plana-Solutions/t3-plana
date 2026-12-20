@@ -120,7 +120,8 @@ export const GuestAttributionName = Schema.Union([
   TrimmedNonEmptyString.check(Schema.isMaxLength(GUEST_NAME_MAX_LENGTH)),
   PlanaChatRecipient,
 ]);
-export const PLANA_SHARED_CHATS = "/api/plana-auth/shared-chats";
+export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
+export const PLANA_SHARED_CHATS = `${PLANA_AUTH_BASE_PATH}/shared-chats` as const;
 export const PlanaSharedChat = Schema.Struct({
   shareId: GuestShareId,
   title: Schema.String,

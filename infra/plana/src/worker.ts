@@ -201,7 +201,10 @@ export const layer = PolicyApi.make(
             workersDev: false,
             // Sign-in is served from the dashboard host too, so its cookie is first-party there.
             routes: [
-              { pattern: `dashboard.${DASHBOARD_ZONE}/api/plana-auth/*`, zoneName: DASHBOARD_ZONE },
+              {
+                pattern: `dashboard.${DASHBOARD_ZONE}${PlanaAuth.PLANA_AUTH_BASE_PATH}/*`,
+                zoneName: DASHBOARD_ZONE,
+              },
             ],
           }
         : {}),

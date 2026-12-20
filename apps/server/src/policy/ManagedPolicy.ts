@@ -11,6 +11,7 @@ import {
   type PlanaAnalyticsContext,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
+import { RELAY_HOST_POLICY_PATH } from "@t3tools/contracts/relay";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import * as Config from "effect/Config";
@@ -527,7 +528,7 @@ const defaultPolicySourceLayer = Layer.effect(
       envString("T3CODE_RELAY_URL"),
     ]);
     const useRelayPolicy = !explicitUrl && relayPolicyFlag === "1" && Boolean(relayUrl);
-    const url = useRelayPolicy ? new URL("/v1/host/policy", relayUrl).href : explicitUrl;
+    const url = useRelayPolicy ? new URL(RELAY_HOST_POLICY_PATH, relayUrl).href : explicitUrl;
     if (!url) return osSource;
     // OS MDM/file policy always takes precedence over env vars.
     const existingOs = yield* osSource.read;

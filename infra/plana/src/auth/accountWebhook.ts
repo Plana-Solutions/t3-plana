@@ -11,6 +11,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { RELAY_ACCOUNT_WEBHOOK_PATH } from "@t3tools/contracts/relay";
 import { signStandardWebhook } from "@t3tools/shared/planaWebhook";
 
 export const AccountEvent = Schema.Union([
@@ -44,7 +45,7 @@ export type SendAccountEvent = (
   event: AccountEvent,
 ) => Effect.Effect<void, AccountEventNotDelivered>;
 
-export const ACCOUNT_WEBHOOK_PATH = "/v1/webhooks/plana";
+export const ACCOUNT_WEBHOOK_PATH = RELAY_ACCOUNT_WEBHOOK_PATH;
 
 export const signAccountWebhook = Effect.fn("AccountWebhook.sign")(function* (input: {
   readonly secret: Redacted.Redacted<string>;

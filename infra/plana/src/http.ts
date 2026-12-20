@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts/sandbox";
 import {
   isTemporaryPlanaUpload,
+  orgFilesPath,
   PLANA_REPORTING_HEADER,
   PolicyAccessLevel,
   PolicyActor,
@@ -22,6 +23,8 @@ import {
   PolicyReadAccess,
   PolicyRequestErrors,
   PolicyUnauthorized,
+  userInspectionPath,
+  userOrganizationsPath,
 } from "@t3tools/contracts";
 import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Http from "alchemy/Http";
@@ -445,7 +448,7 @@ const unauthorized = HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { 
 const layerUserInspectionRoute = (auth: PolicyHttpAuthConfig) =>
   HttpRouter.add(
     "GET",
-    "/v1/internal/users/:userId/inspection",
+    userInspectionPath(":userId"),
     Effect.gen(function* () {
       if (!(yield* fromRelay(auth))) return unauthorized;
       const { params } = yield* HttpRouter.RouteContext;
@@ -457,7 +460,7 @@ const layerUserInspectionRoute = (auth: PolicyHttpAuthConfig) =>
 const layerUserOrganizationsRoute = (auth: PolicyHttpAuthConfig) =>
   HttpRouter.add(
     "GET",
-    "/v1/internal/users/:userId/organizations",
+    userOrganizationsPath(":userId"),
     Effect.gen(function* () {
       if (!(yield* fromRelay(auth))) return unauthorized;
       if (!auth.listUserOrganizations) {
@@ -474,7 +477,7 @@ const layerUserOrganizationsRoute = (auth: PolicyHttpAuthConfig) =>
 const uploadSource = (auth: PolicyHttpAuthConfig) =>
   HttpRouter.add(
     "PUT",
-    "/v1/orgs/:orgId/files",
+    orgFilesPath(":orgId"),
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { params } = yield* HttpRouter.RouteContext;

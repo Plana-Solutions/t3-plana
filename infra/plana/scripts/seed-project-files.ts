@@ -22,6 +22,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import {
   companyFileId,
+  companyFileSecretName,
   orgPrefix,
   projectFileKey,
   projectFilesPrefix,
@@ -133,7 +134,7 @@ const command = Command.make(
   ({ org, project, inputs }) =>
     Effect.gen(function* () {
       const id = yield* companyFileId(org);
-      const settings = yield* Config.Redacted(`R2_${id.toUpperCase()}`);
+      const settings = yield* Config.Redacted(companyFileSecretName(id));
       const target = decodeFileTarget(Redacted.value(settings));
       if (Option.isNone(target) || target.value.R2_ORG_PREFIX !== orgPrefix(org)) {
         return yield* Effect.die("Invalid company file settings");

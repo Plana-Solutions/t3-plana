@@ -1,4 +1,4 @@
-import { isTemporaryPlanaUpload, type EnvironmentId } from "@t3tools/contracts";
+import { isTemporaryPlanaUpload, orgFilesPath, type EnvironmentId } from "@t3tools/contracts";
 import { T, Var, useGT } from "gt-react";
 import { FolderUpIcon } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
@@ -74,7 +74,7 @@ export async function uploadFolder(
 ) {
   try {
     let token = await getBearerToken();
-    const url = new URL(`/v1/orgs/${encodeURIComponent(orgId)}/files`, apiUrl);
+    const url = new URL(orgFilesPath(encodeURIComponent(orgId)), apiUrl);
     for (const { file, path } of files.slice(added + skipped)) {
       if (!token) return 401;
       url.searchParams.set("path", path);

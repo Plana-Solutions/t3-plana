@@ -4,6 +4,8 @@ import {
   ManagedPolicyDocument,
   orgPolicyPath,
   PlanaAnalyticsContext,
+  userInspectionPath,
+  userOrganizationsPath,
 } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Clock from "effect/Clock";
@@ -182,10 +184,7 @@ export const makeLive = (options: {
       function* (userId: string) {
         const response = yield* executePolicyGet(
           options.policyClient,
-          new URL(
-            `/v1/internal/users/${encodeURIComponent(userId)}/inspection`,
-            options.policyBaseUrl,
-          ).href,
+          new URL(userInspectionPath(encodeURIComponent(userId)), options.policyBaseUrl).href,
           Redacted.value(options.policySigningKey),
           "inspection lookup failed",
         );
@@ -235,8 +234,7 @@ export const makeOrgMembershipsResolver = (input: {
   Effect.fn("RelayPolicyProxy.resolveOrgMemberships")(function* (userId: string) {
     const response = yield* executePolicyGet(
       input.policyClient,
-      new URL(`/v1/internal/users/${encodeURIComponent(userId)}/organizations`, input.policyBaseUrl)
-        .href,
+      new URL(userOrganizationsPath(encodeURIComponent(userId)), input.policyBaseUrl).href,
       Redacted.value(input.policyToken),
       "org membership lookup failed",
     );

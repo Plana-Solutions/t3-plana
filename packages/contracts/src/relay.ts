@@ -1038,6 +1038,8 @@ export const RelayHealthResponse = Schema.Struct({
 });
 export type RelayHealthResponse = typeof RelayHealthResponse.Type;
 
+export const RELAY_HOST_POLICY_PATH = "/v1/host/policy";
+
 const RelayHealthGroup = HttpApiGroup.make("health")
   .add(
     HttpApiEndpoint.get("health", "/health", {
@@ -1357,7 +1359,7 @@ const RelayServerGroup = HttpApiGroup.make("server")
       OpenApi.Summary,
       "Deliver webhook requests held while the environment was offline now",
     ),
-    HttpApiEndpoint.get("getHostPolicy", "/v1/host/policy", {
+    HttpApiEndpoint.get("getHostPolicy", RELAY_HOST_POLICY_PATH, {
       headers: {
         "if-none-match": Schema.optionalKey(Schema.String),
         "x-t3-agent-traces": Schema.optionalKey(Schema.String),
@@ -1457,9 +1459,11 @@ const RelayMobileTelemetryGroup = HttpApiGroup.make("mobileTelemetry")
   )
   .annotate(OpenApi.Description, "Receive mobile app telemetry from expo-observe.");
 
+export const RELAY_ACCOUNT_WEBHOOK_PATH = "/v1/webhooks/plana";
+
 // Signed with Standard Webhooks headers; the handler reads raw bytes to verify the signature.
 const RelayAccountWebhooksGroup = HttpApiGroup.make("accountWebhooks")
-  .add(HttpApiEndpoint.post("plana", "/v1/webhooks/plana"))
+  .add(HttpApiEndpoint.post("plana", RELAY_ACCOUNT_WEBHOOK_PATH))
   .annotate(OpenApi.Description, "Receive Plana account lifecycle events.");
 
 export const RelayApi = HttpApi.make("RelayApi")

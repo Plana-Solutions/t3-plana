@@ -74,6 +74,13 @@ export class PolicyRequestErrors extends HttpApiMiddleware.Service<PolicyRequest
 ) {}
 
 export const orgPolicyPath = (orgId: string) => `/v1/orgs/${encodeURIComponent(orgId)}/policy`;
+// Segments are inserted as-is so the policy Worker can pass `:param` route patterns; callers encode.
+export const orgFilesPath = <S extends string>(orgSegment: S) =>
+  `/v1/orgs/${orgSegment}/files` as const;
+export const userInspectionPath = <S extends string>(userSegment: S) =>
+  `/v1/internal/users/${userSegment}/inspection` as const;
+export const userOrganizationsPath = <S extends string>(userSegment: S) =>
+  `/v1/internal/users/${userSegment}/organizations` as const;
 
 const StoredOrgPolicy = Schema.Struct({
   orgId: Schema.String,

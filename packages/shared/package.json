@@ -784,6 +784,10 @@
       "types": "./src/planaPolicyToken.ts",
       "import": "./src/planaPolicyToken.ts"
     },
+    "./planaWebhook": {
+      "types": "./src/planaWebhook.ts",
+      "import": "./src/planaWebhook.ts"
+    },
     "./planaConfig": {
       "types": "./src/planaConfig.ts",
       "import": "./src/planaConfig.ts"

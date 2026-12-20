@@ -16,14 +16,11 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import { signStandardWebhook } from "@t3tools/shared/planaWebhook";
+
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import {
-  makeMcpAppEvents,
-  matchMcpAppPageToolCall,
-  signStandardWebhook,
-  type McpAppEvents,
-} from "./McpAppEvents.ts";
+import { makeMcpAppEvents, matchMcpAppPageToolCall, type McpAppEvents } from "./McpAppEvents.ts";
 import { McpAppPages, type McpAppPagesResolvedServer } from "./McpAppPages.ts";
 
 const TEST_SERVER: McpAppPagesResolvedServer = {
@@ -370,7 +367,7 @@ describe("McpAppEvents", () => {
           rawBody: challengeBody,
           webhookId: "msg_1",
           webhookTimestamp: ts,
-          webhookSignature: signStandardWebhook({
+          webhookSignature: yield* signStandardWebhook({
             secret: capturedSecret,
             webhookId: "msg_1",
             webhookTimestamp: ts,
@@ -395,7 +392,7 @@ describe("McpAppEvents", () => {
           rawBody: challengeBody,
           webhookId: "msg_3",
           webhookTimestamp: staleTs,
-          webhookSignature: signStandardWebhook({
+          webhookSignature: yield* signStandardWebhook({
             secret: capturedSecret,
             webhookId: "msg_3",
             webhookTimestamp: staleTs,
@@ -414,7 +411,7 @@ describe("McpAppEvents", () => {
           rawBody: eventBody,
           webhookId: "msg_4",
           webhookTimestamp: ts,
-          webhookSignature: signStandardWebhook({
+          webhookSignature: yield* signStandardWebhook({
             secret: capturedSecret,
             webhookId: "msg_4",
             webhookTimestamp: ts,
@@ -711,7 +708,7 @@ describe("McpAppEvents", () => {
           rawBody: eventBody,
           webhookId: "msg_sse_1",
           webhookTimestamp: ts,
-          webhookSignature: signStandardWebhook({
+          webhookSignature: yield* signStandardWebhook({
             secret: capturedSecret,
             webhookId: "msg_sse_1",
             webhookTimestamp: ts,

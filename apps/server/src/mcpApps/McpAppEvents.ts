@@ -25,6 +25,8 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
+import { verifyStandardWebhook } from "@t3tools/shared/planaWebhook";
+
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -32,7 +34,6 @@ import { McpAppPages, type McpAppPagesResolvedServer } from "./McpAppPages.ts";
 
 const MCP_APP_EVENTS_WEBHOOK_PATH = "/api/mcp-apps/events";
 const MCP_EVENTS_PROTOCOL_VERSION = "2026-07-28";
-const WEBHOOK_MAX_AGE_SECONDS = 300;
 const RENEW_LEAD_MS = 60_000;
 const MIN_RENEW_DELAY_MS = 10_000;
 const DEFAULT_RENEW_DELAY_MS = 15 * 60_000;
@@ -98,44 +99,6 @@ export function matchMcpAppPageToolCall(
     return { matched: true };
   }
   return { matched: false };
-}
-
-export function signStandardWebhook(input: {
-  readonly secret: string;
-  readonly webhookId: string;
-  readonly webhookTimestamp: string;
-  readonly rawBody: string;
-}): string {
-  const key = Buffer.from(input.secret.replace(/^whsec_/, ""), "base64");
-  const digest = NodeCrypto.createHmac("sha256", key)
-    .update(`${input.webhookId}.${input.webhookTimestamp}.${input.rawBody}`)
-    .digest("base64");
-  return `v1,${digest}`;
-}
-
-function verifyStandardWebhook(input: {
-  readonly secret: string;
-  readonly webhookId: string | undefined;
-  readonly webhookTimestamp: string | undefined;
-  readonly webhookSignature: string | undefined;
-  readonly rawBody: string;
-  readonly nowSeconds: number;
-}): boolean {
-  const { webhookId, webhookTimestamp, webhookSignature, nowSeconds } = input;
-  if (!webhookId || !webhookTimestamp || !webhookSignature || !/^\d+$/.test(webhookTimestamp)) {
-    return false;
-  }
-  const ts = Number(webhookTimestamp);
-  if (!Number.isFinite(ts) || Math.abs(nowSeconds - ts) > WEBHOOK_MAX_AGE_SECONDS) return false;
-  const expectedBuf = Buffer.from(
-    signStandardWebhook({ ...input, webhookId, webhookTimestamp }).slice(3),
-    "utf8",
-  );
-  return webhookSignature.split(/\s+/).some((part) => {
-    if (!part.startsWith("v1,")) return false;
-    const buf = Buffer.from(part.slice(3), "utf8");
-    return buf.length === expectedBuf.length && NodeCrypto.timingSafeEqual(buf, expectedBuf);
-  });
 }
 
 function extractAppFromEventPayload(payload: unknown): string | undefined {
@@ -545,7 +508,14 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         return { status: 401, body: { error: "No active event subscription" } };
       }
       const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-      if (!secrets.some((secret) => verifyStandardWebhook({ ...input, secret, nowSeconds }))) {
+      let verified = false;
+      for (const secret of secrets) {
+        if (yield* verifyStandardWebhook({ ...input, secret, nowSeconds })) {
+          verified = true;
+          break;
+        }
+      }
+      if (!verified) {
         return { status: 401, body: { error: "Invalid webhook signature" } };
       }
       const parsed = decodeUnknownJson(input.rawBody);

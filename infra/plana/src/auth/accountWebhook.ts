@@ -11,7 +11,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { hmacSign } from "../sandboxBackup.ts";
+import { signStandardWebhook } from "@t3tools/shared/planaWebhook";
 
 export const AccountEvent = Schema.Union([
   Schema.Struct({
@@ -52,9 +52,12 @@ export const signAccountWebhook = Effect.fn("AccountWebhook.sign")(function* (in
   readonly timestamp: number;
   readonly body: string;
 }) {
-  const keyBytes = Buffer.from(Redacted.value(input.secret).replace(/^whsec_/, ""), "base64");
-  const tag = yield* hmacSign(keyBytes, `${input.id}.${input.timestamp}.${input.body}`);
-  return `v1,${Buffer.from(tag).toString("base64")}`;
+  return yield* signStandardWebhook({
+    secret: Redacted.value(input.secret),
+    webhookId: input.id,
+    webhookTimestamp: input.timestamp,
+    rawBody: input.body,
+  });
 });
 
 const senderLayer = Layer.mergeAll(FetchHttpClient.layer, SecureRandom.layerWebCrypto);

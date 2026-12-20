@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -93,10 +94,10 @@ export const computePolicyEtag = Effect.fn("PolicyControlPlane.computePolicyEtag
   document: ManagedPolicyDocument,
 ) {
   const json = yield* encodePolicyJson(document).pipe(Effect.orDie);
-  const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", encoder.encode(json)));
-  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  const digest = yield* Digest.Digest;
+  const hex = yield* digest.digestHex(Digest.sha256, encoder.encode(json));
   return `"${hex.slice(0, 24)}"`;
-});
+}, Effect.provide(Digest.layerWebCrypto));
 
 const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolicyDocument")(
   function* (raw: unknown) {

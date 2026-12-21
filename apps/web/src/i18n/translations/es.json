@@ -23386,5 +23386,15 @@
   "048211f148cc6062": "Los invitados pueden seguir un hilo y enviar mensajes que tú apruebas. Al desactivar esta opción, dejan de funcionar todos los enlaces de invitado.",
   "98c886715336e9cd": "Permite que los agentes trabajen en equipos vinculados. Al desactivar esta opción, no se inician tareas nuevas y las que están en curso terminan.",
   "3d5b8dde6a4bee39": "Usa tu propio grupo de Simlock para simuladores y emuladores. Esta función experimental no instala Simlock.",
-  "d50bfefe9b7076c2": "La pasarela MCP está desactivada. No puedes iniciar sesión aquí y los agentes no pueden usar estos inicios de sesión."
+  "d50bfefe9b7076c2": "La pasarela MCP está desactivada. No puedes iniciar sesión aquí y los agentes no pueden usar estos inicios de sesión.",
+  "61d093acaff46f0e": [
+    "Busca la propiedad «",
+    ["designation"],
+    "». Si hay varias coincidencias, pregúntame primero. Créala si falta, guarda los datos verificados y resume lo que has encontrado."
+  ],
+  "bb7e4250d6d51a38": "No se pudo iniciar el chat.",
+  "2de190ba6c55e853": "El chat es privado. Tu organización podrá ver la propiedad guardada.",
+  "239bb326a6289475": "Crear en el chat",
+  "6247e5959de5c40b": "Revisa tus chats antes de volver a intentarlo. Puede que la solicitud se haya enviado.",
+  "15670168db4b70b3": "Chat iniciado. Ábrelo en Chats."
 }

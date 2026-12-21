@@ -176,6 +176,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   of age, including after undoing a discard. `apps/web/src/lib/discardComposerDraft.test.ts`,
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
   and `apps/web/src/plana/projectSidebarState.test.ts`.
+- **Creating a property in chat is explicit.** The dialog hands the displayed request to
+  chat without also creating a property directly. Manual creation stays available.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
 - **Property links belong to the selected project.** Linking and unlinking send only the
   chosen property IDs to the current app, desk and case. A missing property can be created
   and linked in a single action. `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.

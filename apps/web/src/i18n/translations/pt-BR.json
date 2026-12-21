@@ -23399,5 +23399,15 @@
   "048211f148cc6062": "Convidados podem acompanhar uma conversa e enviar mensagens que você aprova. Desativar esta opção invalida todos os links de convidados.",
   "98c886715336e9cd": "Permita que agentes trabalhem em máquinas vinculadas. Desativar impede novas tarefas, mas permite concluir as que estão em andamento.",
   "3d5b8dde6a4bee39": "Use seu próprio pool do Simlock para simuladores e emuladores. Este recurso experimental não instala o Simlock.",
-  "d50bfefe9b7076c2": "O gateway MCP está desativado. Você não pode entrar aqui e os agentes não podem usar essas credenciais."
+  "d50bfefe9b7076c2": "O gateway MCP está desativado. Você não pode entrar aqui e os agentes não podem usar essas credenciais.",
+  "61d093acaff46f0e": [
+    "Encontre o imóvel “",
+    ["designation"],
+    "”. Se houver dúvidas, pergunte antes. Crie o imóvel se ainda não existir, salve os dados verificados e resuma o que encontrou."
+  ],
+  "bb7e4250d6d51a38": "Não foi possível iniciar o chat.",
+  "2de190ba6c55e853": "O chat é privado. O imóvel salvo ficará visível para sua organização.",
+  "239bb326a6289475": "Criar no chat",
+  "6247e5959de5c40b": "Confira seus chats antes de tentar novamente. A solicitação pode ter sido enviada.",
+  "15670168db4b70b3": "Chat iniciado. Abra-o em Chats."
 }

@@ -23458,5 +23458,15 @@
   "048211f148cc6062": "Gäste können einen Thread verfolgen und Nachrichten senden, die du freigibst. Beim Ausschalten werden alle Gastlinks ungültig.",
   "98c886715336e9cd": "Lass Agenten auf verknüpften Computern arbeiten. Beim Ausschalten werden keine neuen Aufgaben gestartet. Laufende Aufgaben werden abgeschlossen.",
   "3d5b8dde6a4bee39": "Nutze deinen eigenen Simlock-Pool für Simulatoren und Emulatoren. Diese experimentelle Funktion installiert Simlock nicht.",
-  "d50bfefe9b7076c2": "Das MCP-Gateway ist aus. Du kannst dich hier nicht anmelden und Agenten können diese Anmeldungen nicht nutzen."
+  "d50bfefe9b7076c2": "Das MCP-Gateway ist aus. Du kannst dich hier nicht anmelden und Agenten können diese Anmeldungen nicht nutzen.",
+  "61d093acaff46f0e": [
+    "Finde die Immobilie „",
+    ["designation"],
+    "“. Frag mich bei mehreren Treffern. Lege sie an, falls sie fehlt, speichere bestätigte Angaben und fasse die Ergebnisse zusammen."
+  ],
+  "bb7e4250d6d51a38": "Der Chat konnte nicht gestartet werden.",
+  "2de190ba6c55e853": "Der Chat ist privat. Die gespeicherte Immobilie ist für deine Organisation sichtbar.",
+  "239bb326a6289475": "Im Chat erstellen",
+  "6247e5959de5c40b": "Prüfe vor einem erneuten Versuch deine Chats. Die Anfrage wurde möglicherweise gesendet.",
+  "15670168db4b70b3": "Chat gestartet. Öffne ihn unter Chats."
 }

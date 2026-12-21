@@ -98,6 +98,7 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/older
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
+import { usePropertyChat } from "./usePropertyChat";
 import { FolderImport } from "./FolderImport";
 import {
   OPEN_PROJECTS,
@@ -1085,6 +1086,20 @@ function ItemDialog(
   const property = props.kind === "property";
   const label = property ? gt`Property name or designation` : gt`Project name`;
   const { environmentId, app } = props.target;
+  const startChat = usePropertyChat(environmentId);
+  const designation = name.trim();
+  const prompt =
+    property && !existing && designation && startChat
+      ? gt`Find the property “${{ designation }}”. If the match is ambiguous, ask me first. Create it if missing, save verified details and summarize what you found.`
+      : null;
+  const createInChat = async () => {
+    if (saving || !startChat || !prompt) return;
+    setSaving(true);
+    setError(null);
+    if (await startChat(designation, prompt)) return props.onClose();
+    setError(gt`Could not start the chat.`);
+    setSaving(false);
+  };
   const submit = async () => {
     if (saving || !name.trim() || name.trim() === existing?.title) return;
     setSaving(true);
@@ -1144,6 +1159,18 @@ function ItemDialog(
               required
             />
           </form>
+          {prompt && (
+            <div className="mt-4 flex flex-col gap-2 text-sm">
+              <p className="text-muted-foreground">
+                <T>The chat is private. The saved property is visible to your organization.</T>
+              </p>
+              <blockquote className="border-l-2 pl-3 wrap-anywhere">{prompt}</blockquote>
+              <Button type="button" disabled={saving} onClick={createInChat}>
+                <MessageSquareIcon />
+                <T>Create in chat</T>
+              </Button>
+            </div>
+          )}
           {error ? (
             <Alert variant="error">
               <AlertDescription>{error}</AlertDescription>
@@ -1157,6 +1184,7 @@ function ItemDialog(
           <Button
             type="submit"
             form={formId}
+            variant={prompt ? "secondary" : "default"}
             disabled={saving || !name.trim() || name.trim() === existing?.title}
           >
             {existing ? <T>Save changes</T> : <T>Create</T>}

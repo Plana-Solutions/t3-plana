@@ -66,6 +66,7 @@ export function createScratchProjectActions(input: {
   const openScratchProject = async (
     environmentId: EnvironmentId,
     failureTitle = m(msg("Could not start without a project")),
+    isCurrent?: () => boolean,
   ): Promise<EnvironmentProject | null> => {
     const command = projectEnvironment.openScratch;
     const result = await runAtomCommand(
@@ -75,26 +76,38 @@ export function createScratchProjectActions(input: {
       { label: command.label, reportFailure: false, reportDefect: true },
     );
     if (result._tag === "Success") return result.value;
-    if (!isAtomCommandInterrupted(result)) {
+    if (!isAtomCommandInterrupted(result) && isCurrent?.() !== false) {
       reportScratchFailure(failureTitle, squashAtomCommandFailure(result));
     }
     return null;
   };
 
   const startUnlinkedThread: NewThreadHandler = async (project, options) => {
+    const pending = input.registry.get(caseLinks.pending);
     const started = await input.handleNewThread(project, options);
     if (started)
-      caseLinks.clear(input.registry, scopeThreadRef(project.environmentId, started.threadId));
+      caseLinks.clear(
+        input.registry,
+        scopeThreadRef(project.environmentId, started.threadId),
+        pending,
+      );
     return started;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId) => {
-    const project = await openScratchProject(environmentId);
-    if (project) {
-      await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id)).catch(
-        (error: unknown) =>
-          reportScratchFailure(m(msg("Could not start without a project")), error),
-      );
+  const startScratchThread = async (
+    environmentId: EnvironmentId,
+    isCurrent?: () => boolean,
+    onStarted?: () => void,
+  ) => {
+    const project = await openScratchProject(environmentId, undefined, isCurrent);
+    if (project && isCurrent?.() !== false) {
+      const started = await startUnlinkedThread(
+        scopeProjectRef(project.environmentId, project.id),
+      ).catch((error: unknown) => {
+        if (isCurrent?.() !== false)
+          reportScratchFailure(m(msg("Could not start without a project")), error);
+      });
+      if (started && isCurrent?.() !== false) onStarted?.();
     }
   };
 

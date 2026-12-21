@@ -147,6 +147,7 @@ function FolderPicker(
   const [selection, setSelection] = useState<ReturnType<typeof prepareFolder> | null>(null);
   const [progress, setProgress] = useState<Progress>({ added: 0, skipped: 0 });
   const [busy, setBusy] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [failure, setFailure] = useState<number | null>(null);
   const files = selection?.files ?? [];
   const done = progress.added + progress.skipped;
@@ -267,14 +268,27 @@ function FolderPicker(
             </p>
             {destination && (
               <div
-                className="my-4 flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm"
+                className="my-4 flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm data-dragging:border-primary data-dragging:bg-primary/10"
+                data-dragging={dragActive ? "" : undefined}
                 onDragOver={(event) => {
                   event.preventDefault();
-                  event.dataTransfer.dropEffect = busy ? "none" : "copy";
+                  const allowed = !busy && event.dataTransfer.types.includes("Files");
+                  event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+                  setDragActive(allowed);
+                }}
+                onDragLeave={(event) => {
+                  if (
+                    event.relatedTarget instanceof Node &&
+                    event.currentTarget.contains(event.relatedTarget)
+                  )
+                    return;
+                  setDragActive(false);
                 }}
                 onDrop={(event) => {
+                  setDragActive(false);
                   event.preventDefault();
                   event.stopPropagation();
+                  if (busy || !event.dataTransfer.files.length) return;
                   if (
                     Array.from(event.dataTransfer.items).some(
                       (item) => item.webkitGetAsEntry?.()?.isDirectory,

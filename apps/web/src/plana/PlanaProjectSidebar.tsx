@@ -99,14 +99,23 @@ import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
-import { OPEN_PROJECTS, planaDeskProjects, selectedProject, startProjectChat } from "./projectChat";
+import {
+  OPEN_PROJECTS,
+  planaDeskProjects,
+  projectChatTarget,
+  selectedProject,
+  beginProjectNavigation,
+  startProjectChat,
+} from "./projectChat";
 import {
   isExecutorAppLink,
+  linkedCase,
   caseIssueKey,
   decodeListPage,
   decodeProjectCase,
   decodeProjectCases,
   decodeProperties,
+  findPropertyApp,
   looseChats,
   openProjectView,
   projectChats,
@@ -118,6 +127,8 @@ import {
 import {
   appTool,
   documentApp,
+  documentLibraryTool,
+  hasDocumentLibrary,
   showMoreItems,
   createBlankProject,
   saveProperty,
@@ -125,7 +136,9 @@ import {
   type ProjectLifecycleChange,
   caseLinks,
   planaCatalog,
+  planaCatalogFor,
   planaSidebarView,
+  projectCaseRead,
 } from "./projectSidebarState";
 import {
   readCachedSidebarTool,
@@ -183,12 +196,8 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   };
 }
 
-function linkedCase(thread: EnvironmentThreadShell, appId: string | null) {
-  const links = thread.issues?.filter((link) => isExecutorAppLink(link, appId));
-  return links?.length === 1 ? links[0] : undefined;
-}
-
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
+  const gt = useGT();
   const target = useAtomValue(planaCatalog);
   const pending = useAtomValue(caseLinks.pending);
   const appId = target?.app?.id ?? null;
@@ -199,50 +208,68 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
         link.threadRef.environmentId === thread.environmentId &&
         link.threadRef.threadId === thread.id &&
         link.projectId === thread.projectId &&
-        isExecutorAppLink(link.key, appId),
+        isExecutorAppLink(link.key, null),
     )?.link;
-  const project = thread && (linkedCase(thread, appId) ?? (draft && { ...draft, ...draft.key }));
+  const links = thread?.issues?.filter((link) => isExecutorAppLink(link, null));
+  const catalog = useAtomValue(
+    thread && (links?.length || draft) && thread.environmentId !== target?.environmentId
+      ? planaCatalogFor(thread.environmentId)
+      : planaCatalog,
+  );
+  const project =
+    linkedCase(links, catalog?.app?.id ?? null) ?? (draft && { ...draft, ...draft.key });
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =
-    !background &&
-    thread &&
-    target?.environmentId === thread.environmentId &&
-    target.app?.overviewTool
+    thread && target?.environmentId === thread.environmentId && target.app
       ? target.environmentId
       : null;
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const desk = scope?.desk;
+  const canOperate = useEnvironmentScope(
+    thread?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const desk = scope?.app === appId ? scope?.desk : undefined;
   const key = project?.key;
   const title = project?.title;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the router owns the foreground chat; projectSidebarState.planaSidebarView keeps its case selected after a property chip leaves the chat route
   useLayoutEffect(() => {
-    if (!environmentId || !appId || !canOperate) return;
+    if (background || !environmentId || !appId || !canOperate) return;
     appAtomRegistry.set(
       planaSidebarView(environmentId, appId),
       desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
     );
-  }, [environmentId, appId, canOperate, desk, key, title]);
+  }, [background, environmentId, appId, canOperate, desk, key, title]);
+  const app =
+    scope && catalog?.app && scope.app !== catalog.app.id
+      ? findPropertyApp(catalog.shown, scope.app)
+      : catalog?.app;
   const projects = useEnvironmentQuery(
-    project &&
-      target?.app &&
-      thread?.environmentId === target.environmentId &&
-      scope?.app === target.app.id
-      ? appTool(target.environmentId, target.app.showCaseTool, `${target.app.id}.cases.get`, {
-          desk: scope.desk,
-          key: project.key,
-        })
+    project && app && scope && catalog && thread?.environmentId === catalog.environmentId
+      ? projectCaseRead(catalog.environmentId, app, scope.desk, project.key)
       : null,
   );
-  if (!target || !thread || target.environmentId !== thread.environmentId) return null;
+  if (!catalog || !thread || catalog.environmentId !== thread.environmentId)
+    return draft ? { title: draft.title, sendBlock: gt`Unavailable` } : null;
   if (!project) return { title: null };
-  const app = target.app;
   const current =
     app &&
-    decodeProjectCase(projects.data).find(
+    decodeProjectCase(projects.data?.structuredContent).find(
       (item) => item.key === project.key && executorDeskScope(app.id, item.desk) === project.scope,
     );
-  return { title: `${project.displayKey} ${current?.title ?? project.title}` };
+  const loading = app ? projects.isPending : catalog.loading;
+  const sendBlock = loading ? gt`Loading…` : current && !current.deletedAt ? null : gt`Unavailable`;
+  return {
+    title: `${project.displayKey} ${current?.title ?? project.title}`,
+    sendBlock,
+    retryRow:
+      !current && !loading && app && scope?.app === app.id ? (
+        <div className="flex items-center justify-center gap-2 py-2 text-sm">
+          {sendBlock}
+          <Button variant="outline" size="compact" onClick={projects.refresh}>{gt`Retry`}</Button>
+        </div>
+      ) : null,
+    details: canOperate && app && current && !current.deletedAt ? { app, project: current } : null,
+  };
 }
 
 function EmptyRow(props: { readonly children: ReactNode }) {
@@ -457,30 +484,39 @@ function ActionRow(props: {
   );
 }
 
-function browserDocuments(target: PlanaSidebarTarget, canOpen: boolean) {
+function browserDocuments(
+  target: PlanaSidebarTarget,
+  canOpen: boolean,
+  project?: Pick<ProjectCase, "desk" | "key" | "title">,
+) {
   if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
-  const library = target.apps.find((app) =>
-    app.pages.some((page) => page.sidebar && page.pageTool === app.id + ".artifacts.library"),
-  );
+  const library = target.apps.find(hasDocumentLibrary);
   if (library && target.hidden.includes(library.id)) return null;
   return {
-    pageTool: library ? library.id + ".artifacts.library" : null,
-    item: <DocumentSidebar environmentId={target.environmentId} />,
+    pageTool: library ? documentLibraryTool(library) : null,
+    item: <DocumentSidebar environmentId={target.environmentId} project={project} />,
   };
 }
 
 function ProjectApps(props: {
+  readonly title: string;
   readonly target: PlanaSidebarTarget;
   readonly desk: string;
   readonly caseKey: string;
   readonly onNavigate: () => void;
 }) {
   const { target } = props;
-  const pages = target.sidebarApps.flatMap((app) =>
-    app.pages.filter((page) => page.pageTool === app.projectTool),
-  );
   const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const documents = browserDocuments(target, canOpenPages);
+  const documents = browserDocuments(target, canOpenPages, {
+    desk: props.desk,
+    key: props.caseKey,
+    title: props.title,
+  });
+  const pages = target.sidebarApps.flatMap((app) =>
+    app.pages.filter(
+      (page) => page.pageTool === app.projectTool && page.pageTool !== documents?.pageTool,
+    ),
+  );
   if (pages.length === 0 && !documents) return null;
   const project = { app: target.app.id, desk: props.desk, key: props.caseKey };
   return (
@@ -585,20 +621,13 @@ function useAppItems<A>(
 function ProjectRow(props: {
   readonly project: ProjectCase;
   readonly onOpen: (project: ProjectCase) => void;
-  readonly onPrefetch?: (project: ProjectCase) => void;
 }) {
   const { project } = props;
   const gt = useGT();
   const count = project.properties?.length ?? 0;
-  const prefetch = props.onPrefetch ? () => props.onPrefetch?.(project) : undefined;
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton
-        size="sm"
-        onClick={() => props.onOpen(project)}
-        onFocus={prefetch}
-        onPointerEnter={prefetch}
-      >
+      <SidebarMenuButton size="sm" onClick={() => props.onOpen(project)}>
         <FolderIcon className="size-4" />
         <span className="min-w-0 flex-1 truncate">{project.title}</span>
         <span aria-hidden className="shrink-0 text-muted-foreground text-xs">
@@ -659,16 +688,29 @@ function ClosedProjects(props: {
 }
 
 function useOpenProject(
-  { environmentId, app }: PlanaSidebarTarget,
+  { environmentId, app, deskProjects }: PlanaSidebarTarget,
   canOperate: boolean,
   onNavigate?: () => void,
 ) {
   const router = useRouter();
-  return (project: ProjectCase) => {
+  const handleNewThread = useNewThreadHandler();
+  const { openScratchProject } = useScratchProject();
+  return async (project: ProjectCase) => {
     appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
     if (!canOperate) return;
+    const isCurrent = beginProjectNavigation(router, environmentId, app.id);
     onNavigate?.();
-    void router.navigate({
+    const chat = projectChatTarget(environmentId, app, project, deskProjects);
+    if (chat) {
+      const started = await startProjectChat(chat, {
+        router,
+        handleNewThread,
+        openScratchProject,
+        isCurrent,
+      });
+      if (started || !isCurrent()) return;
+    }
+    await router.navigate({
       to: "/$environmentId/pages/$pageTool",
       params: { environmentId, pageTool: app.showCaseTool },
       search: { args: { desk: project.desk, key: project.key } },
@@ -1247,16 +1289,6 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const properties = usePropertyList(target);
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
-  const showCaseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
-  const prefetchProject = (project: ProjectCase) => {
-    if (!canOperate) return;
-    prefetchAppPage(showCaseReadOnly, {
-      environmentId,
-      pageTool: app.showCaseTool,
-      arguments: { desk: project.desk, key: project.key },
-    });
-  };
-
   return (
     <>
       {creating ? (
@@ -1299,7 +1331,6 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
               key={JSON.stringify([project.desk, project.key])}
               project={project}
               onOpen={openProject}
-              onPrefetch={prefetchProject}
             />
           ))}
           {cases.more && <ActionRow {...cases.more} />}
@@ -1465,7 +1496,7 @@ function ProjectView(props: {
   const listsLinkedThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
   const key = project === undefined ? null : caseIssueKey(app.id, project);
-  const deskProject = key ? target.deskProjects?.get(key.scope) : undefined;
+  const chat = projectChatTarget(environmentId, app, project, target.deskProjects);
   const linked = useEnvironmentQuery(
     key !== null && listsLinkedThreads
       ? issueEnvironment.linkedThreads({ environmentId, input: key })
@@ -1504,16 +1535,13 @@ function ProjectView(props: {
     ) : null;
 
   const startChat = async () => {
-    if (!project || !key || !target.deskProjects || deskProject === null) return;
-    await startProjectChat(
-      { environmentId, app, project, deskProject },
-      {
-        router,
-        handleNewThread,
-        openScratchProject,
-        onNavigate: props.onNavigate,
-      },
-    );
+    if (!chat) return;
+    await startProjectChat(chat, {
+      router,
+      handleNewThread,
+      openScratchProject,
+      onNavigate: props.onNavigate,
+    });
   };
 
   const backToProjects = () => {
@@ -1638,10 +1666,10 @@ function ProjectView(props: {
               <ActionRow
                 icon={<PlusIcon className="size-4" />}
                 label={gt`New chat`}
-                disabled={!canOperate || !key || !target.deskProjects || deskProject === null}
+                disabled={!canOperate || !chat}
                 onClick={() => void startChat()}
               />
-              {canOperate && key && deskProject === null ? (
+              {canOperate && key && target.deskProjects?.get(key.scope) === null ? (
                 <EmptyRow>{gt`Link ${{ desk: key.scope }} to one workspace in Settings to start a chat.`}</EmptyRow>
               ) : null}
             </>
@@ -1682,6 +1710,7 @@ function ProjectView(props: {
         </SidebarMenu>
       </SidebarSection>
       <ProjectApps
+        title={project?.title ?? props.title}
         target={target}
         desk={props.desk}
         caseKey={props.caseKey}

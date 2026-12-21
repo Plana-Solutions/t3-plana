@@ -165,8 +165,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 - **Project chats follow the case.** Opening a case through an app link or restoring a project page
   from its URL selects the same app, desk and case in the sidebar. Property pages leave that
   selection intact. `apps/web/src/mcpAppPages/framePool.test.ts` and
-  `apps/web/src/plana/projectSidebarState.test.ts`. Opening a Plana project shows its linked chats and hides
-  unrelated chats. Starting a chat there uses a bound workspace when available, or
+  `apps/web/src/plana/projectSidebarState.test.ts`. Selecting a project in the sidebar opens a linked chat draft,
+  shows its linked chats and hides unrelated chats. Starting a chat there uses a bound workspace when available, or
   the environment’s scratch workspace when unbound. The first turn carries the Executor app, desk
   and case key. A standalone MCP page can
   supply a named selection for a new scratch chat. T3 keeps the chip's reopening arguments

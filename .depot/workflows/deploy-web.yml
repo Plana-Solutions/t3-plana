@@ -152,8 +152,8 @@ jobs:
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
         run: |
           set -euo pipefail
-          target=()
-          if [[ "$DEPLOY_PROD" != "true" ]]; then target=(--env staging); fi
+          target=(--env staging)
+          if [[ "$DEPLOY_PROD" == "true" ]]; then target=(--name plana-dashboard-web); fi
           vp dlx "wrangler@$WRANGLER_VERSION" versions upload "${target[@]}" \
             --message "${TARGET_SHA::12}" --tag "${TARGET_SHA::12}"
           version_id=$(jq -er 'select(.type == "version-upload") | .version_id' "$WRANGLER_OUTPUT_FILE_PATH")
@@ -184,8 +184,8 @@ jobs:
             echo "::warning::main is at $main, not $TARGET_SHA; leaving version $VERSION_ID staged."
             exit 0
           fi
-          target=()
-          if [[ "$DEPLOY_PROD" != "true" ]]; then target=(--env staging); fi
+          target=(--env staging)
+          if [[ "$DEPLOY_PROD" == "true" ]]; then target=(--name plana-dashboard-web); fi
           if ! curl -fsS --retry 3 --retry-delay 2 "$VITE_HOSTED_APP_URL/api/plana-auth/jwks" \
             | jq -e '.keys | type == "array" and length > 0' >/dev/null 2>&1; then
             echo "::warning::BetterAuth JWKS is unavailable at $VITE_HOSTED_APP_URL; leaving version $VERSION_ID staged."

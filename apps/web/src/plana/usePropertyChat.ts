@@ -30,7 +30,6 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { newMessageId, newThreadId } from "../lib/utils";
-import { isProviderInstancePickerReady } from "../providerInstances";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -82,10 +81,10 @@ export function usePropertyChat(environmentId: EnvironmentId) {
         settings: mergeEnvironmentSettings(config.settings, getClientSettings()),
         activeProjectId: projectId,
         threadModelSelection: null,
-        projectModelSelection: preferred,
+        projectModelSelection: projectDefaultModelSelection,
         promptInjectionState: getComposerPromptInjectionState(text),
         threadStarted: false,
-        candidateInstanceIds: [preferred?.instanceId],
+        candidateInstanceIds: [projectDefaultModelSelection?.instanceId],
         lockedInstanceId: null,
         lockedProvider: null,
       },
@@ -97,14 +96,9 @@ export function usePropertyChat(environmentId: EnvironmentId) {
         modelSelectionExplicit: false,
       },
     );
+    const blockReason = getAntigravitySendBlockReason(entry?.snapshot, selectedModel);
+    if (blockReason) return { error: blockReason };
     if (!entry || !selectedModel) return { error: gt`No provider available` };
-    // Antigravity can send a saved model while sign-in status is still unknown.
-    if (entry.driverKind === "antigravity") {
-      const error = getAntigravitySendBlockReason(entry.snapshot, selectedModel);
-      if (error) return { error };
-    } else if (!isProviderInstancePickerReady(entry)) {
-      return { error: gt`Provider for ${{ model: selectedModel }} is unavailable.` };
-    }
     const compatible = resolveCompatibleRuntimeMode(
       defaultRuntimeMode,
       entry.snapshot.supportedRuntimeModes,
@@ -136,6 +130,7 @@ export function usePropertyChat(environmentId: EnvironmentId) {
       input: {
         ...options,
         threadId,
+        // Send the approved preview verbatim. formatOutgoingPrompt can add an Ultrathink prefix.
         message: { messageId: newMessageId(), role: "user", text, attachments: [] },
         bootstrap: {
           createThread: { ...options, projectId, title, branch: null, worktreePath: null },

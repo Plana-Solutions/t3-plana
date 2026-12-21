@@ -1072,6 +1072,7 @@ function ItemDialog(
   props: {
     readonly target: PlanaSidebarTarget;
     readonly onClose: () => void;
+    readonly onNavigate?: () => void;
   } & (
     | { readonly kind: "project"; readonly onCreate: (project: ProjectCase) => void }
     | { readonly kind: "property"; readonly property?: PropertySelection }
@@ -1096,7 +1097,11 @@ function ItemDialog(
     if (saving || !startChat || !prompt) return;
     setSaving(true);
     setError(null);
-    if (await startChat(designation, prompt)) return props.onClose();
+    if (await startChat(designation, prompt)) {
+      props.onClose();
+      props.onNavigate?.();
+      return;
+    }
     setError(gt`Could not start the chat.`);
     setSaving(false);
   };
@@ -1327,6 +1332,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
           target={target}
           onClose={() => setCreating(null)}
           onCreate={openProject}
+          onNavigate={props.onNavigate}
         />
       ) : null}
       <SidebarSection

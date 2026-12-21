@@ -10,9 +10,14 @@ import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
 import { toastManager } from "../components/ui/toast";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { newMessageId, newThreadId } from "../lib/utils";
-import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import {
+  providerInstanceEntriesFor,
+  resolveProjectDefaultProviderModelSelection,
+  resolveSelectableProviderInstanceEntry,
+} from "../providerInstances";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -33,9 +38,20 @@ export function usePropertyChat(environmentId: EnvironmentId) {
     const providers = readEnvironmentProviders(environmentId) ?? [];
     const projectId = project.id;
     const defaults = resolveProjectSettings(settings, projectId, project).settings;
+    const { stickyActiveProvider, stickyModelSelectionByProvider } =
+      useComposerDraftStore.getState();
+    const savedSelection =
+      stickyActiveProvider &&
+      resolveSelectableProviderInstanceEntry(
+        providerInstanceEntriesFor(providers, settings, projectId),
+        stickyActiveProvider,
+      )?.instanceId === stickyActiveProvider
+        ? stickyModelSelectionByProvider[stickyActiveProvider]
+        : null;
     const { selection: modelSelection } = resolveNewThreadModelSelection({
       defaultSelection:
         defaults.defaultModelSelection ??
+        savedSelection ??
         resolveProjectDefaultProviderModelSelection(providers, settings, projectId),
       fallbackSelection: settings.fallbackModelSelection ?? null,
       providers,

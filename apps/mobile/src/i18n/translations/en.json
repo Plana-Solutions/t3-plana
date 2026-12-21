@@ -7007,7 +7007,7 @@
   ],
   "f2364cf2e915fb11": "Could not create the websocket authorization proof.",
   "fa218ed09d743bea": "Your cloud sign-in changed. Sign in again to authorize the environment.",
-  "b333695edbedd54d": "Waiting for the T3 Connect sign-in to load.",
+  "a3c77235143b874e": "Waiting for sign-in to load.",
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",

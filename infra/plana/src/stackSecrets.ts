@@ -6,7 +6,13 @@ export const planaStackSecrets = (...paths: string[]) => [
   ...paths.map((path) =>
     Infisical.Secrets(({ stage }) => ({
       project: "plana-policy-d-yib",
-      environment: stage === "prod" || stage === "staging" ? stage : "dev",
+      // The shared dashboard keeps its original dev resource IDs for accounts and workspaces.
+      environment:
+        stage === "dev" && path === "/braintrust"
+          ? "staging"
+          : stage === "prod" || stage === "staging"
+            ? stage
+            : "dev",
       path,
     })),
   ),

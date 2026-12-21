@@ -23387,10 +23387,12 @@
   "98c886715336e9cd": "Permite que los agentes trabajen en equipos vinculados. Al desactivar esta opción, no se inician tareas nuevas y las que están en curso terminan.",
   "3d5b8dde6a4bee39": "Usa tu propio grupo de Simlock para simuladores y emuladores. Esta función experimental no instala Simlock.",
   "d50bfefe9b7076c2": "La pasarela MCP está desactivada. No puedes iniciar sesión aquí y los agentes no pueden usar estos inicios de sesión.",
-  "61d093acaff46f0e": [
+  "57165fa3bad4d6d3": [
     "Busca la propiedad «",
     ["designation"],
-    "». Si hay varias coincidencias, pregúntame primero. Créala si falta, guarda los datos verificados y resume lo que has encontrado."
+    "» en ",
+    ["target"],
+    ". Pregúntame si hay dudas. Créala si falta, guarda los datos verificados e indica qué se guardó o por qué falló."
   ],
   "bb7e4250d6d51a38": "No se pudo iniciar el chat.",
   "2de190ba6c55e853": "El chat es privado. Tu organización podrá ver la propiedad guardada.",

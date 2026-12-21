@@ -23498,10 +23498,12 @@
   "98c886715336e9cd": "Autorisez les agents à travailler sur les machines liées. La désactivation empêche de lancer de nouvelles tâches, mais laisse les tâches en cours se terminer.",
   "3d5b8dde6a4bee39": "Utilisez votre propre pool Simlock pour les simulateurs et émulateurs. Cette fonctionnalité expérimentale n’installe pas Simlock.",
   "d50bfefe9b7076c2": "La passerelle MCP est désactivée. Vous ne pouvez pas vous connecter ici et les agents ne peuvent pas utiliser ces connexions.",
-  "61d093acaff46f0e": [
+  "57165fa3bad4d6d3": [
     "Recherche le bien « ",
     ["designation"],
-    " ». En cas de doute, demande-moi de préciser. Crée le bien si nécessaire, enregistre les données vérifiées et résume les résultats."
+    " » dans ",
+    ["target"],
+    ". En cas de doute, demande-moi de préciser. Crée le bien si nécessaire, enregistre les données vérifiées et indique ce qui a été enregistré ou la raison de l’échec."
   ],
   "bb7e4250d6d51a38": "Impossible de démarrer la discussion.",
   "2de190ba6c55e853": "La discussion est privée. Le bien enregistré sera visible par votre organisation.",

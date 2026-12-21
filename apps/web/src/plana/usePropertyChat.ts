@@ -1,71 +1,105 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  AuthOrchestrationOperateScope,
+  OrchestrationV2ThreadLaunchError,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
 import { useRouter } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 
+import { getComposerPromptInjectionState } from "../components/chat/composerProviderState";
+import { resolveCompatibleRuntimeMode } from "../components/chat/runtimeModeConfig";
+import { resolveComposerProviderModel } from "../components/chat/useComposerProviderModel";
+import { readNewThreadDefaults } from "../hooks/useHandleNewThread";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { getClientSettings, mergeEnvironmentSettings } from "../hooks/useSettings";
+import { projectEnvironment } from "../state/projects";
+import { useEnvironmentScope } from "../state/session";
 import { toastManager } from "../components/ui/toast";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { newMessageId, newThreadId } from "../lib/utils";
-import {
-  providerInstanceEntriesFor,
-  resolveProjectDefaultProviderModelSelection,
-  resolveSelectableProviderInstanceEntry,
-} from "../providerInstances";
-import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 
+const isLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
+
 export function usePropertyChat(environmentId: EnvironmentId) {
   const gt = useGT();
   const router = useRouter();
-  const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
+  const source = useThreadRouteTarget();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { scratchWorkspaceRootFor } = useScratchProject();
+  const openScratch = useOrchestrationCommand(projectEnvironment.openScratch, {
+    reportFailure: false,
+  });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  if (!scratchWorkspaceRootFor(environmentId)) return null;
+  if (!canOperate || !scratchWorkspaceRootFor(environmentId)) return null;
 
   return async (title: string, text: string) => {
-    const project = await openScratchProject(environmentId);
-    const config = readEnvironment(environmentId)?.serverConfig;
-    if (!project || !config) return false;
-    const { settings } = config;
-    const providers = readEnvironmentProviders(environmentId) ?? [];
+    const scratch = await openScratch({ environmentId, input: {} });
+    if (scratch._tag === "Failure") return "failed" as const;
+    const project = scratch.value;
     const projectId = project.id;
-    const defaults = resolveProjectSettings(settings, projectId, project).settings;
+    const {
+      config,
+      providers,
+      defaultRuntimeMode,
+      projectDefaultModelSelection,
+      carryModelSelection,
+    } = readNewThreadDefaults(source, scopeProjectRef(environmentId, projectId), project);
+    if (!config) return "failed" as const;
     const { stickyActiveProvider, stickyModelSelectionByProvider } =
       useComposerDraftStore.getState();
-    const savedSelection =
-      stickyActiveProvider &&
-      resolveSelectableProviderInstanceEntry(
-        providerInstanceEntriesFor(providers, settings, projectId),
-        stickyActiveProvider,
-      )?.instanceId === stickyActiveProvider
-        ? stickyModelSelectionByProvider[stickyActiveProvider]
-        : null;
-    const { selection: modelSelection } = resolveNewThreadModelSelection({
-      defaultSelection:
-        defaults.defaultModelSelection ??
-        savedSelection ??
-        resolveProjectDefaultProviderModelSelection(providers, settings, projectId),
-      fallbackSelection: settings.fallbackModelSelection ?? null,
-      providers,
-      settings,
-      projectId,
-      now: Date.now(),
-    });
-    if (!modelSelection) return false;
+    const preferred = projectDefaultModelSelection ?? carryModelSelection;
+    const {
+      selectedProviderEntry: entry,
+      selectedModel,
+      composerProviderState,
+    } = resolveComposerProviderModel(
+      {
+        providerStatuses: providers,
+        settings: mergeEnvironmentSettings(config.settings, getClientSettings()),
+        activeProjectId: projectId,
+        threadModelSelection: null,
+        projectModelSelection: preferred,
+        promptInjectionState: getComposerPromptInjectionState(text),
+        threadStarted: false,
+        candidateInstanceIds: [preferred?.instanceId, stickyActiveProvider],
+        lockedInstanceId: null,
+        lockedProvider: null,
+      },
+      {
+        activeProvider: preferred?.instanceId ?? stickyActiveProvider,
+        modelSelectionByProvider: preferred
+          ? { ...stickyModelSelectionByProvider, [preferred.instanceId]: preferred }
+          : stickyModelSelectionByProvider,
+        modelSelectionExplicit: false,
+      },
+    );
+    if (!entry || !selectedModel) return "failed" as const;
+    const modelSelection = createModelSelection(
+      entry.instanceId,
+      selectedModel,
+      composerProviderState.modelOptionsForDispatch,
+    );
 
     const threadId = newThreadId();
     const createdAt = new Date().toISOString();
     const options = {
       modelSelection,
-      runtimeMode: defaults.defaultRuntimeMode,
+      runtimeMode: resolveCompatibleRuntimeMode(
+        defaultRuntimeMode,
+        entry.snapshot.supportedRuntimeModes,
+      ).mode,
       interactionMode: "default" as const,
       createdAt,
     };
@@ -81,21 +115,30 @@ export function usePropertyChat(environmentId: EnvironmentId) {
       },
     });
     if (result._tag === "Failure") {
-      if (!isAtomCommandOutcomeUnknown(result) && !isAtomCommandInterrupted(result)) return false;
+      const error = squashAtomCommandFailure(result);
+      // Launch can fail reading the projection after the server accepted the first message.
+      const uncertain =
+        isAtomCommandOutcomeUnknown(result) ||
+        isAtomCommandInterrupted(result) ||
+        (isLaunchError(error) && !error.threadIdTaken);
+      if (!uncertain) return "failed" as const;
       toastManager.add({
         type: "warning",
         title: gt`Check your chats before trying again. The request may have been sent.`,
       });
-      return true;
+      return "close" as const;
     }
-    await router
+    return router
       .navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
       })
-      .catch(() => {
-        toastManager.add({ type: "error", title: gt`Chat started. Open it from Chats.` });
-      });
-    return true;
+      .then(
+        () => "opened" as const,
+        () => {
+          toastManager.add({ type: "error", title: gt`Chat started. Open it from Chats.` });
+          return "close" as const;
+        },
+      );
   };
 }

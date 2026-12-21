@@ -39,11 +39,18 @@ export function useComposerProviderModel(
     readonly threadStarted: boolean;
   },
 ) {
+  const draft = useComposerDraftModelState(input.threadRef);
+  return resolveComposerProviderModel(input, draft);
+}
+
+export function resolveComposerProviderModel(
+  input: Omit<Parameters<typeof useComposerProviderModel>[0], "threadRef">,
+  draftModelState: ReturnType<typeof useComposerDraftModelState>,
+) {
   const {
     providerStatuses,
     settings,
     activeProjectId,
-    threadRef,
     threadModelSelection,
     projectModelSelection,
     promptInjectionState,
@@ -52,7 +59,6 @@ export function useComposerProviderModel(
     lockedInstanceId,
     threadStarted,
   } = input;
-  const draftModelState = useComposerDraftModelState(threadRef);
   const providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry> = providerInstanceEntriesFor(
     providerStatuses,
     settings,

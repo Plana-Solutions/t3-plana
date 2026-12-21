@@ -25024,10 +25024,12 @@
   "98c886715336e9cd": "Pozwól agentom pracować na połączonych komputerach. Po wyłączeniu nowe zadania nie będą uruchamiane, a trwające zostaną dokończone.",
   "3d5b8dde6a4bee39": "Użyj własnej puli Simlock dla symulatorów i emulatorów. Ta eksperymentalna funkcja nie instaluje Simlock.",
   "d50bfefe9b7076c2": "Brama MCP jest wyłączona. Nie możesz się tutaj zalogować, a agenci nie mogą używać tych danych logowania.",
-  "61d093acaff46f0e": [
+  "57165fa3bad4d6d3": [
     "Znajdź nieruchomość „",
     ["designation"],
-    "”. W razie wątpliwości najpierw mnie zapytaj. Dodaj ją, jeśli jej brakuje, zapisz potwierdzone dane i podsumuj wyniki."
+    "” w ",
+    ["target"],
+    ". W razie wątpliwości zapytaj mnie. Dodaj ją, jeśli jej brakuje, zapisz potwierdzone dane i podaj, co zapisano lub dlaczego się nie udało."
   ],
   "bb7e4250d6d51a38": "Nie udało się rozpocząć czatu.",
   "2de190ba6c55e853": "Czat jest prywatny. Zapisaną nieruchomość zobaczą osoby w Twojej organizacji.",

@@ -23400,10 +23400,12 @@
   "98c886715336e9cd": "Permita que agentes trabalhem em máquinas vinculadas. Desativar impede novas tarefas, mas permite concluir as que estão em andamento.",
   "3d5b8dde6a4bee39": "Use seu próprio pool do Simlock para simuladores e emuladores. Este recurso experimental não instala o Simlock.",
   "d50bfefe9b7076c2": "O gateway MCP está desativado. Você não pode entrar aqui e os agentes não podem usar essas credenciais.",
-  "61d093acaff46f0e": [
+  "57165fa3bad4d6d3": [
     "Encontre o imóvel “",
     ["designation"],
-    "”. Se houver dúvidas, pergunte antes. Crie o imóvel se ainda não existir, salve os dados verificados e resuma o que encontrou."
+    "” em ",
+    ["target"],
+    ". Se houver dúvidas, pergunte antes. Crie o imóvel se necessário, salve os dados verificados e informe o que foi salvo ou por que houve falha."
   ],
   "bb7e4250d6d51a38": "Não foi possível iniciar o chat.",
   "2de190ba6c55e853": "O chat é privado. O imóvel salvo ficará visível para sua organização.",

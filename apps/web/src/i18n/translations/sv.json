@@ -23232,10 +23232,12 @@
   "98c886715336e9cd": "Låt agenter arbeta på länkade datorer. När du stänger av funktionen kan inga nya uppgifter startas, men pågående uppgifter slutförs.",
   "3d5b8dde6a4bee39": "Använd din egen Simlock-pool för simulatorer och emulatorer. Den här experimentella funktionen installerar inte Simlock.",
   "d50bfefe9b7076c2": "MCP-gatewayen är avstängd. Du kan inte logga in här och agenter kan inte använda de här inloggningarna.",
-  "61d093acaff46f0e": [
+  "57165fa3bad4d6d3": [
     "Hitta fastigheten ”",
     ["designation"],
-    "”. Fråga mig först om det finns flera möjliga träffar. Skapa fastigheten om den saknas, spara verifierade uppgifter och sammanfatta vad du hittat."
+    "” i ",
+    ["target"],
+    ". Fråga mig om träffen är osäker. Skapa fastigheten om den saknas, spara verifierade uppgifter och berätta vad som sparades eller varför det misslyckades."
   ],
   "bb7e4250d6d51a38": "Det gick inte att starta chatten.",
   "2de190ba6c55e853": "Chatten är privat. Den sparade fastigheten är synlig för din organisation.",

@@ -1091,15 +1091,16 @@ function ItemDialog(
   const designation = name.trim();
   const prompt =
     property && !existing && designation && startChat
-      ? gt`Find the property “${{ designation }}”. If the match is ambiguous, ask me first. Create it if missing, save verified details and summarize what you found.`
+      ? gt`Find the property “${{ designation }}” in ${{ target: props.target.server + "/" + app.id }}. Ask if the match is unclear. Create it if missing, save verified details and tell me what was saved or why it failed.`
       : null;
   const createInChat = async () => {
     if (saving || !startChat || !prompt) return;
     setSaving(true);
     setError(null);
-    if (await startChat(designation, prompt)) {
+    const outcome = await startChat(designation, prompt);
+    if (outcome !== "failed") {
       props.onClose();
-      props.onNavigate?.();
+      if (outcome === "opened") props.onNavigate?.();
       return;
     }
     setError(gt`Could not start the chat.`);
@@ -1170,7 +1171,7 @@ function ItemDialog(
                 <T>The chat is private. The saved property is visible to your organization.</T>
               </p>
               <blockquote className="border-l-2 pl-3 wrap-anywhere">{prompt}</blockquote>
-              <Button type="button" disabled={saving} onClick={createInChat}>
+              <Button type="button" variant="secondary" disabled={saving} onClick={createInChat}>
                 <MessageSquareIcon />
                 <T>Create in chat</T>
               </Button>
@@ -1189,7 +1190,6 @@ function ItemDialog(
           <Button
             type="submit"
             form={formId}
-            variant={prompt ? "secondary" : "default"}
             disabled={saving || !name.trim() || name.trim() === existing?.title}
           >
             {existing ? <T>Save changes</T> : <T>Create</T>}

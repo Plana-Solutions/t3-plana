@@ -23459,10 +23459,12 @@
   "98c886715336e9cd": "Lass Agenten auf verknüpften Computern arbeiten. Beim Ausschalten werden keine neuen Aufgaben gestartet. Laufende Aufgaben werden abgeschlossen.",
   "3d5b8dde6a4bee39": "Nutze deinen eigenen Simlock-Pool für Simulatoren und Emulatoren. Diese experimentelle Funktion installiert Simlock nicht.",
   "d50bfefe9b7076c2": "Das MCP-Gateway ist aus. Du kannst dich hier nicht anmelden und Agenten können diese Anmeldungen nicht nutzen.",
-  "61d093acaff46f0e": [
+  "57165fa3bad4d6d3": [
     "Finde die Immobilie „",
     ["designation"],
-    "“. Frag mich bei mehreren Treffern. Lege sie an, falls sie fehlt, speichere bestätigte Angaben und fasse die Ergebnisse zusammen."
+    "“ in ",
+    ["target"],
+    ". Frag bei Unklarheiten nach. Lege sie an, falls sie fehlt, speichere bestätigte Angaben und sag mir, was gespeichert wurde oder warum es nicht geklappt hat."
   ],
   "bb7e4250d6d51a38": "Der Chat konnte nicht gestartet werden.",
   "2de190ba6c55e853": "Der Chat ist privat. Die gespeicherte Immobilie ist für deine Organisation sichtbar.",

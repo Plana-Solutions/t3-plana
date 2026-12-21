@@ -23083,10 +23083,12 @@
   "98c886715336e9cd": "Let agents work across linked machines. Turning this off prevents new tasks but lets running tasks finish.",
   "3d5b8dde6a4bee39": "Use your own Simlock pool for simulators and emulators. This experimental feature does not install Simlock.",
   "d50bfefe9b7076c2": "The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins.",
-  "61d093acaff46f0e": [
+  "57165fa3bad4d6d3": [
     "Find the property “",
     ["designation"],
-    "”. If the match is ambiguous, ask me first. Create it if missing, save verified details and summarize what you found."
+    "” in ",
+    ["target"],
+    ". Ask if the match is unclear. Create it if missing, save verified details and tell me what was saved or why it failed."
   ],
   "bb7e4250d6d51a38": "Could not start the chat.",
   "2de190ba6c55e853": "The chat is private. The saved property is visible to your organization.",

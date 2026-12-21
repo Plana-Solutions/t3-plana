@@ -367,7 +367,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(section("Checklistor")).toHaveAttribute("aria-expanded", "false");
     await section("Checklistor").click();
     await expect.element(screen.getByRole("link", { name: "Ny checklista" })).toBeVisible();
-    const startPropertyChat = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const startPropertyChat = vi.fn().mockResolvedValueOnce("failed").mockResolvedValue("opened");
     vi.mocked(usePropertyChat).mockReturnValue(startPropertyChat);
     stack.defer(() => vi.mocked(usePropertyChat).mockReset());
     const create = vi.mocked(saveProperty).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
@@ -376,6 +376,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await userEvent.fill(newProperty.getByRole("textbox"), "  Ängen 2:1  ");
     const preview = newProperty.getByText(/Hitta fastigheten/).element().textContent;
     expect(preview).toContain("Ängen 2:1");
+    expect(preview).toContain("executor/" + APP_ID);
     expect(startPropertyChat).not.toHaveBeenCalled();
     const chatAction = newProperty.getByRole("button", { name: "Skapa i chatt" });
     onNavigate.mockClear();

@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import {
@@ -15,14 +14,12 @@ import {
   orgFilesPath,
   PLANA_UPLOAD_MAX_BYTES,
   PLANA_REPORTING_HEADER,
-  PolicyAccessLevel,
-  PolicyActor,
   PolicyAdminAccess,
   PolicyBadRequest,
   PolicyForbidden,
   PolicyHttpApi,
   PolicyInternalError,
-  PolicyOrgScoped,
+  PolicyPrincipal,
   PolicyPreconditionFailed,
   PolicyReadAccess,
   PolicyRequestErrors,
@@ -45,7 +42,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
-import type { PlanaTokenVerifier } from "./auth/planaToken.ts";
+import type { PolicyAuth } from "./auth/planaToken.ts";
 import { isOrgAdminRole, primaryRole } from "@t3tools/shared/planaRoles";
 import {
   orgProjectsPrefix,
@@ -57,10 +54,7 @@ import {
 import { tokensEqual, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
-const SandboxUser = Context.Reference<string | null>("Plana/SandboxUser", {
-  defaultValue: () => null,
-});
-type ReadPolicyOverlay = (input: {
+export type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
   readonly orgScoped: boolean;
@@ -81,17 +75,11 @@ export interface OrgScopedTokens {
 }
 
 export interface PolicyHttpAuthConfig {
-  readonly verifyPlanaToken: PlanaTokenVerifier;
-  readonly resolveUserOrgRole?:
-    | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
-    | undefined;
-  readonly listUserOrganizations?:
-    | ((
-        userId: string,
-      ) => Effect.Effect<ReadonlyArray<{ id: string; organizationId: string; joinedAt: number }>>)
-    | undefined;
+  readonly verifyPlanaToken: PolicyAuth["verifyPlanaToken"];
+  readonly resolveUserOrgRole?: PolicyAuth["resolveUserOrgRole"] | undefined;
+  readonly listUserOrganizations?: PolicyAuth["listUserOrganizations"] | undefined;
   readonly policySigningKey?: Redacted.Redacted<string> | undefined;
-  readonly canInspect?: (userId: string) => Effect.Effect<boolean>;
+  readonly canInspect?: PolicyAuth["canInspect"];
   readonly readToken?: Redacted.Redacted<string> | undefined;
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
   readonly overlayReadPolicy?: ReadPolicyOverlay | undefined;
@@ -208,7 +196,7 @@ const sanitizeActorLabel = (identity: string, raw: string | undefined): string =
   return trimmed ? `${identity}(${trimmed})` : identity;
 };
 
-const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Service"]) => ({
+const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyPrincipal["Service"]["level"]) => ({
   bearer: Effect.fn("PolicyHttp.orgAccess")(function* <A, E, R>(
     httpEffect: Effect.Effect<A, E, R>,
     { credential }: { readonly credential: Redacted.Redacted<string> },
@@ -228,15 +216,12 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Ser
       return yield* new PolicyForbidden({ error: "Forbidden" });
     }
     const request = yield* HttpServerRequest.HttpServerRequest;
-    return yield* httpEffect.pipe(
-      Effect.provideService(
-        PolicyActor,
-        sanitizeActorLabel(principal.identity, request.headers["x-actor"]),
-      ),
-      Effect.provideService(PolicyAccessLevel, principal.level),
-      Effect.provideService(SandboxUser, principal.sandboxUser ?? null),
-      Effect.provideService(PolicyOrgScoped, principal.scopedOrgId !== null),
-    );
+    return yield* Effect.provideService(httpEffect, PolicyPrincipal, {
+      actor: sanitizeActorLabel(principal.identity, request.headers["x-actor"]),
+      level: principal.level,
+      orgScoped: principal.scopedOrgId !== null,
+      ...(principal.sandboxUser && { sandboxUser: principal.sandboxUser }),
+    });
   }),
 });
 
@@ -277,16 +262,14 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             const stored = yield* service
               .getOrgPolicy(params.orgId)
               .pipe(Effect.catch(toHttpError));
-            const accessLevel = yield* PolicyAccessLevel;
-            const orgScoped = yield* PolicyOrgScoped;
-            const user = yield* SandboxUser;
+            const { level, orgScoped, sandboxUser } = yield* PolicyPrincipal;
             const { document, reportingId } =
-              accessLevel === "read" && overlayReadPolicy
+              level === "read" && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
                     document: stored.document,
                     orgScoped,
-                    ...(user ? { sandboxUser: user } : {}),
+                    ...(sandboxUser && { sandboxUser }),
                     agentTraces: headers[HOST_POLICY_CAPABILITY_HEADERS.agentTraces] === "1",
                     traceHistory: headers[HOST_POLICY_CAPABILITY_HEADERS.traceHistory] === "1",
                     supportsLockedModel:
@@ -327,7 +310,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
               .putOrgPolicy({
                 orgId: params.orgId,
                 document: payload,
-                actor: yield* PolicyActor,
+                actor: (yield* PolicyPrincipal).actor,
                 expectedEtag,
               })
               .pipe(Effect.catch(toHttpError));

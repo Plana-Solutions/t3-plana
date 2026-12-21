@@ -56,25 +56,8 @@ const layerWakeBinding = Layer.effect(
       Layer.provide(Layer.succeed(HttpClient.HttpClient, clientOpt.value)),
     );
     // Fresh client per call: Cloudflare refuses I/O objects made during another request.
-    const call = <A, E>(
-      use: (client: EnvironmentWakeClient.EnvironmentWakeRpcClient) => Effect.Effect<A, E>,
-    ) =>
-      RpcClient.make(EnvironmentWakeRpcs).pipe(
-        Effect.flatMap(use),
-        Effect.provide(protocol),
-        Effect.scoped,
-      );
-    return Option.some(
-      EnvironmentWakeClient.makeRpc({
-        retainIdleTunnel: (t) => call((c) => c.retainIdleTunnel(t)),
-        ensureSandbox: (r) => call((c) => c.ensureSandbox(r)),
-        restartSandbox: (r) => call((c) => c.restartSandbox(r)),
-        stopSandbox: (r) => call((c) => c.stopSandbox(r)),
-        deleteSandbox: (r) => call((c) => c.deleteSandbox(r)),
-        keepSandboxAwake: (r) => call((c) => c.keepSandboxAwake(r)),
-        probeBootPhase: (r) => call((c) => c.probeBootPhase(r)),
-      }),
-    );
+    const client = RpcClient.make(EnvironmentWakeRpcs).pipe(Effect.provide(protocol));
+    return Option.some(EnvironmentWakeClient.makeRpc(client));
   }).pipe(Effect.orDie),
 );
 

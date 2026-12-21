@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
@@ -19,9 +20,24 @@ import {
   projectOutputsPrefix,
 } from "../projectFiles.ts";
 import { readSecret } from "../infisical.ts";
-import { ParentSecret, type Runtime } from "./model.ts";
+import { ParentSecret, type Runtime, type Storage } from "./model.ts";
 
-const parentSecret = Schema.decodeUnknownEffect(ParentSecret);
+const decodeParentSecret = Schema.decodeUnknownOption(ParentSecret);
+
+export const parentCredentialFor = (
+  raw: unknown,
+  orgId: string,
+  storage: Pick<Storage, "account" | "bucket" | "parent">,
+) =>
+  decodeParentSecret(raw).pipe(
+    Option.filter(
+      (parent) =>
+        parent.orgId === orgId &&
+        parent.bucketName === storage.bucket &&
+        parent.accessKeyId === storage.parent &&
+        parent.endpoint === euR2Endpoint(storage.account),
+    ),
+  );
 
 export const provideOutboundHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
@@ -42,18 +58,8 @@ export const readParent = Effect.fn("Provisioning.readParent")(
       path: "/plana-parents",
       name,
     }).pipe(provideOutboundHttp);
-    if (!raw) return yield* Effect.fail("Parent unavailable");
-    const value = yield* parentSecret(raw);
-    if (
-      value.orgId !== orgId ||
-      value.bucketName !== storage.bucket ||
-      value.accessKeyId !== storage.parent ||
-      value.accessKeyId === storage.reader ||
-      value.endpoint !== euR2Endpoint(storage.account)
-    ) {
-      return yield* Effect.fail("Credential mismatch");
-    }
-    return value;
+    if (storage.parent === storage.reader) return undefined;
+    return Option.getOrUndefined(parentCredentialFor(raw, orgId, storage));
   },
   Effect.catchCause(() => Effect.undefined),
 );

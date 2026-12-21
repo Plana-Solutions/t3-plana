@@ -1,6 +1,5 @@
 import { Memory } from "@alchemy.run/better-auth";
 import { assert, it } from "@effect/vitest";
-import type { StoredOrgPolicy } from "@t3tools/contracts";
 import { RuntimeContext } from "alchemy";
 import { getSchema } from "better-auth/db";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -19,12 +18,13 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as PolicyHttp from "../http.ts";
-import { PolicyStorage, layer as policyLayer } from "../service.ts";
+import { PolicyControlPlane } from "../service.ts";
+import { policyTestLayer, testRuntime } from "../policyTestLayer.ts";
 import { AccountEventNotDelivered, type AccountEvent } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
 import { inviteMember, isInviteError, type InviteContext } from "./invite.ts";
 import * as PlanaAuth from "./planaAuth.ts";
-import { makePlanaTokenVerifier } from "./planaToken.ts";
+import { makePolicyAuth } from "./planaToken.ts";
 
 const AUTH_URL = "https://dashboard.plana.test";
 const AUDIENCE = "https://relay.plana.test";
@@ -83,41 +83,11 @@ const settings: PlanaAuth.PlanaAuthSettings = {
   secret: Redacted.make("plana-auth-test-secret-with-enough-entropy"),
 };
 
-const policies = new Map<string, StoredOrgPolicy>();
-const policyStorage = Layer.succeed(
-  PolicyStorage,
-  PolicyStorage.of({
-    getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
-    writePolicyAndAudit: ({ orgId, etag, document, actor, timestamp }) =>
-      Effect.sync(() => {
-        const existing = policies.get(orgId) ?? null;
-        const nextPolicy: StoredOrgPolicy = {
-          orgId,
-          version: (existing?.version ?? 0) + 1,
-          etag,
-          document,
-          updatedBy: actor,
-          updatedAt: timestamp,
-        };
-        policies.set(orgId, nextPolicy);
-        return { _tag: "ok" as const, policy: nextPolicy };
-      }),
-    listAuditLog: () => Effect.succeed([]),
-  }),
-);
-
-const requestRuntime = RuntimeContext.of({
-  Type: "worker",
-  id: "plana-auth-test",
-  env: {},
-  get: () => Effect.undefined,
-  set: (id) => Effect.succeed(id),
-});
-
 const testLayer = Layer.mergeAll(
+  policyTestLayer,
   PlanaAuth.layer(settings).pipe(Layer.provide(Memory())),
   Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
-).pipe(Layer.provideMerge(Layer.succeed(RuntimeContext, requestRuntime)));
+).pipe(Layer.provideMerge(Layer.succeed(RuntimeContext, testRuntime)));
 
 const withRequest = (url: string, init: RequestInit) =>
   Effect.provideService(
@@ -250,46 +220,28 @@ const userIdOf = Effect.fn("test.userIdOf")(function* (email: string) {
   return found!.user.id;
 });
 
-const liveOrgRole = Effect.gen(function* () {
-  const auth = yield* PlanaAuth.PlanaAuth;
-  return ({ userId, orgId }: { readonly userId: string; readonly orgId: string }) =>
-    Effect.gen(function* () {
-      const context = yield* auth.context;
-      const member = yield* Effect.promise(() =>
-        context.adapter.findOne<{ role: string }>({
-          model: "member",
-          where: [
-            { field: "userId", value: userId },
-            { field: "organizationId", value: orgId },
-          ],
-        }),
-      );
-      return member?.role ?? null;
-    }).pipe(Effect.provideService(RuntimeContext, requestRuntime), Effect.scoped);
-});
-
 const RELAY_KEY = "relay-internal-key";
 
 const fetchPolicy = Effect.fn("test.fetchPolicy")(function* <A>(
   request: Request,
   read: (response: Response) => Effect.Effect<A>,
 ) {
-  const auth = yield* PlanaAuth.PlanaAuth;
   const { handler, dispose } = HttpRouter.toWebHandler(
     PolicyHttp.layer({
-      verifyPlanaToken: yield* makePlanaTokenVerifier({ issuer: AUTH_URL, audience: AUDIENCE }),
-      resolveUserOrgRole: yield* liveOrgRole,
+      ...(yield* makePolicyAuth({ issuer: AUTH_URL, audience: AUDIENCE })),
       policySigningKey: Redacted.make(RELAY_KEY),
-      canInspect: (id) =>
-        auth.canInspect(id).pipe(Effect.provideService(RuntimeContext, requestRuntime)),
     }).pipe(
-      Layer.provide([policyLayer.pipe(Layer.provide(policyStorage)), HttpServer.layerServices]),
+      Layer.provide([
+        Layer.succeed(PolicyControlPlane, yield* PolicyControlPlane),
+        HttpServer.layerServices,
+      ]),
     ),
     { disableLogger: true },
   );
-  const result = yield* read(yield* Effect.promise(() => handler(request)));
-  yield* Effect.promise(dispose);
-  return result;
+  return yield* Effect.promise(() => handler(request)).pipe(
+    Effect.flatMap(read),
+    Effect.ensuring(Effect.promise(dispose)),
+  );
 });
 
 const inspection = (userId: string, token: string | undefined = RELAY_KEY) =>

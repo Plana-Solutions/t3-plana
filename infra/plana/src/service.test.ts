@@ -5,13 +5,12 @@ import {
   allowsTraceRevision,
   EnvironmentId,
   ProviderDriverKind,
-  type AuditLogEntry,
-  type StoredOrgPolicy,
 } from "@t3tools/contracts";
 import { TraceDriver } from "@t3tools/contracts/sandbox";
 import { agentTraceId, hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -30,87 +29,18 @@ import type { OrgRole } from "@t3tools/shared/planaRoles";
 import * as PolicyHttp from "./http.ts";
 import { signProjectFilesToken } from "./projectFiles.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
-import {
-  PolicyControlPlane,
-  PolicyStorage,
-  computePolicyEtag,
-  layer as policyLayer,
-} from "./service.ts";
+import { PolicyControlPlane, PolicyStorage, computePolicyEtag } from "./service.ts";
 import { applyPlanaReadOverlay, executorOverlayForOrg } from "./worker.ts";
-
-/** Thin in-memory `PolicyStorage` fake so tests exercise `service.ts` persistence/CAS/ETag logic directly. */
-const layerFakePolicyStorage = () => {
-  const policies = new Map<string, StoredOrgPolicy>();
-  const audit: Array<AuditLogEntry> = [];
-  return {
-    policies,
-    audit,
-    layer: Layer.succeed(
-      PolicyStorage,
-      PolicyStorage.of({
-        getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
-        writePolicyAndAudit: ({
-          orgId,
-          expectedEtag,
-          startingEtag,
-          etag,
-          document,
-          actor,
-          timestamp,
-          auditId,
-        }) =>
-          Effect.sync(() => {
-            const existing = policies.get(orgId) ?? null;
-            if (expectedEtag === "*") {
-              if (existing === null) return { _tag: "conflict" as const };
-            } else if (expectedEtag === null) {
-              if (existing !== null) return { _tag: "conflict" as const };
-            } else if (typeof expectedEtag === "string") {
-              const currentEtag = existing === null ? startingEtag : existing.etag;
-              if (currentEtag !== expectedEtag) return { _tag: "conflict" as const };
-            }
-            const nextPolicy: StoredOrgPolicy = {
-              orgId,
-              version: (existing?.version ?? 0) + 1,
-              etag,
-              document,
-              updatedBy: actor,
-              updatedAt: timestamp,
-            };
-            policies.set(orgId, nextPolicy);
-            audit.unshift({
-              id: auditId,
-              orgId,
-              scope: "org_policy",
-              action: existing === null ? "create" : "update",
-              key: "policy",
-              actor,
-              summary: `Updated org policy to v${nextPolicy.version} (${document.organization}).`,
-              createdAt: timestamp,
-            });
-            return { _tag: "ok" as const, policy: nextPolicy };
-          }),
-        listAuditLog: (orgId, limit) =>
-          Effect.sync(() => audit.filter((entry) => entry.orgId === orgId).slice(0, limit)),
-      }),
-    ),
-  };
-};
-
-const makeTestLayer = () => {
-  const fake = layerFakePolicyStorage();
-  return {
-    ...fake,
-    layer: policyLayer.pipe(Layer.provide(fake.layer)),
-  };
-};
+import { policyTestLayer } from "./policyTestLayer.ts";
 
 const servePolicy = Effect.fn(function* (auth: PolicyHttp.PolicyHttpAuthConfig) {
-  const { layer, policies, audit } = makeTestLayer();
+  const services = yield* Layer.build(policyTestLayer);
   const { handler } = yield* Effect.acquireRelease(
     Effect.sync(() =>
       HttpRouter.toWebHandler(
-        PolicyHttp.layer(auth).pipe(Layer.provide([layer, HttpServer.layerServices])),
+        PolicyHttp.layer(auth).pipe(
+          Layer.provide([Layer.succeedContext(services), HttpServer.layerServices]),
+        ),
         { disableLogger: true },
       ),
     ),
@@ -134,7 +64,7 @@ const servePolicy = Effect.fn(function* (auth: PolicyHttp.PolicyHttpAuthConfig) 
         }),
       ),
     );
-  return { request, policies, audit };
+  return { request, storage: Context.get(services, PolicyStorage) };
 });
 
 const makePlanaVerifier =
@@ -148,83 +78,80 @@ const makePlanaVerifier =
 
 it.effect("validates org policies", () =>
   Effect.gen(function* () {
-    const { layer } = makeTestLayer();
-    yield* Effect.gen(function* () {
-      const plane = yield* PolicyControlPlane;
+    const plane = yield* PolicyControlPlane;
 
-      const saved = yield* plane.putOrgPolicy({
-        orgId: "acme",
-        actor: "minoo@plana.se",
-        document: {
-          schemaVersion: 1,
-          organization: "Acme Fastigheter",
-          ui: { shell: "plana", hidden: ["git", "dev", "modelPicker"] },
-          clientSettings: {
-            toolCallVisibility: { value: "zen", locked: false },
-            language: { value: "sv", locked: true },
-          },
+    const saved = yield* plane.putOrgPolicy({
+      orgId: "acme",
+      actor: "minoo@plana.se",
+      document: {
+        schemaVersion: 1,
+        organization: "Acme Fastigheter",
+        ui: { shell: "plana", hidden: ["git", "dev", "modelPicker"] },
+        clientSettings: {
+          toolCallVisibility: { value: "zen", locked: false },
+          language: { value: "sv", locked: true },
         },
-      });
-      assert.equal(saved.version, 1);
+      },
+    });
+    assert.equal(saved.version, 1);
 
-      const invalid = [
-        {
-          limits: {
-            providers: {
-              instances: {
-                claudeAgent: {
-                  locked: true,
-                  environment: [
-                    { name: "HTTPS_PROXY", value: "http://one" },
-                    { name: "HTTPS_PROXY", value: "http://two" },
-                  ],
-                },
+    const invalid = [
+      {
+        limits: {
+          providers: {
+            instances: {
+              claudeAgent: {
+                locked: true,
+                environment: [
+                  { name: "HTTPS_PROXY", value: "http://one" },
+                  { name: "HTTPS_PROXY", value: "http://two" },
+                ],
               },
             },
           },
         },
-        { clientSettings: { unknownClientKey: { value: true, locked: false } } },
-        { clientSettings: { "speechPostProcessingPrompt.typoKey": { value: "x", locked: true } } },
-        { settings: { "storageCleanup.typo": { value: 7, locked: true } } },
-        { settings: { projectSettingsOverrides: { value: {}, locked: true } } },
-        {
-          limits: {
-            providers: {
-              instances: { claudeAgent: { locked: true, authMethod: "agent-platform" } },
-            },
+      },
+      { clientSettings: { unknownClientKey: { value: true, locked: false } } },
+      { clientSettings: { "speechPostProcessingPrompt.typoKey": { value: "x", locked: true } } },
+      { settings: { "storageCleanup.typo": { value: 7, locked: true } } },
+      { settings: { projectSettingsOverrides: { value: {}, locked: true } } },
+      {
+        limits: {
+          providers: {
+            instances: { claudeAgent: { locked: true, authMethod: "agent-platform" } },
           },
         },
-        // Sandboxes reject a policy holding a credential, so the service must too.
-        {
-          settings: {
-            providerInstances: {
-              value: { gemini: { driver: "antigravity", config: { apiKey: "corp-key" } } },
-              locked: true,
-            },
+      },
+      // Sandboxes reject a policy holding a credential, so the service must too.
+      {
+        settings: {
+          providerInstances: {
+            value: { gemini: { driver: "antigravity", config: { apiKey: "corp-key" } } },
+            locked: true,
           },
         },
-        { settings: { "storageCleanup.worktree": { value: { maxAgeDays: 7 }, locked: true } } },
-        {
-          settings: {
-            "sourceControlHosts.github": {
-              value: { tokens: { "github.com": "ghp_plaintext" } },
-              locked: true,
-            },
+      },
+      { settings: { "storageCleanup.worktree": { value: { maxAgeDays: 7 }, locked: true } } },
+      {
+        settings: {
+          "sourceControlHosts.github": {
+            value: { tokens: { "github.com": "ghp_plaintext" } },
+            locked: true,
           },
         },
-      ];
-      for (const extra of invalid) {
-        const error = yield* plane
-          .putOrgPolicy({
-            orgId: "acme",
-            actor: "minoo@plana.se",
-            document: { schemaVersion: 1, organization: "Acme", ...extra },
-          })
-          .pipe(Effect.flip);
-        assert.equal(error._tag, "PolicyValidationError");
-      }
-    }).pipe(Effect.provide(layer));
-  }),
+      },
+    ];
+    for (const extra of invalid) {
+      const error = yield* plane
+        .putOrgPolicy({
+          orgId: "acme",
+          actor: "minoo@plana.se",
+          document: { schemaVersion: 1, organization: "Acme", ...extra },
+        })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "PolicyValidationError");
+    }
+  }).pipe(Effect.provide(policyTestLayer)),
 );
 
 it.effect(
@@ -262,7 +189,7 @@ it.effect(
           }),
         },
       };
-      const { request: runRequest, policies, audit } = yield* servePolicy(auth);
+      const { request: runRequest, storage } = yield* servePolicy(auth);
 
       const unauth = yield* runRequest({ method: "GET", url: "/v1/orgs/acme/policy" });
       assert.equal(unauth.status, 401);
@@ -290,8 +217,8 @@ it.effect(
       assert.equal(started.status, 200);
       assert.equal(started.headers.get("x-policy-version"), "0");
       assert.deepEqual(yield* Effect.promise(() => started.json()), STARTING_ORG_POLICY);
-      assert.isFalse(policies.has("new-org"));
-      assert.deepEqual(audit, []);
+      assert.isNull(yield* storage.getPolicy("new-org"));
+      assert.deepEqual(yield* storage.listAuditLog("new-org", 10), []);
 
       const startedAgain = yield* runRequest({
         method: "GET",
@@ -873,6 +800,7 @@ it("executorOverlayForOrg never answers from another key or without a bot", () =
   const base = { url: "https://executor.example/mcp", orgScoped: true, connections } as const;
   assert.deepEqual(executorOverlayForOrg({ ...base, orgId: "acme" }), {
     url: "https://executor.example/mcp?connection=acme-id",
+    connection: "acme-id",
   });
   assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "beta" }));
   assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "constructor" }));
@@ -1042,7 +970,7 @@ it.effect(
         end: 200,
         status: "completed",
       };
-      const { layer } = makeTestLayer();
+      const services = yield* Layer.build(policyTestLayer);
       let partial = false;
       const native: Request[] = [];
       const sent: Request[] = [];
@@ -1087,7 +1015,7 @@ it.effect(
                 : [],
             ),
         ).pipe(
-          Effect.provide(layer),
+          Effect.provide(services),
           Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
             const outbound = new Request(input, init);
             (outbound.url.includes("/project_logs/") ? native : sent).push(outbound);
@@ -1202,7 +1130,7 @@ it.effect(
           actor: "admin",
           document: { ...STARTING_ORG_POLICY, agentTraceMessages: "redacted" },
         });
-      }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(services));
       assert.equal(
         yield* send(token, {
           ...span,

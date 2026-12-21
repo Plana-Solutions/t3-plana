@@ -58,15 +58,15 @@ export class PolicyInternalError extends Schema.Error<PolicyInternalError>("Poli
   { httpApiStatus: 500 },
 ) {}
 
-export class PolicyActor extends Context.Service<PolicyActor, string>()(
-  "@t3tools/contracts/planaPolicyApi/PolicyActor",
-) {}
-export class PolicyAccessLevel extends Context.Service<PolicyAccessLevel, "read" | "admin">()(
-  "@t3tools/contracts/planaPolicyApi/PolicyAccessLevel",
-) {}
-export class PolicyOrgScoped extends Context.Service<PolicyOrgScoped, boolean>()(
-  "@t3tools/contracts/planaPolicyApi/PolicyOrgScoped",
-) {}
+export class PolicyPrincipal extends Context.Service<
+  PolicyPrincipal,
+  {
+    readonly actor: string;
+    readonly level: "read" | "admin";
+    readonly orgScoped: boolean;
+    readonly sandboxUser?: string;
+  }
+>()("@t3tools/contracts/planaPolicyApi/PolicyPrincipal") {}
 
 const orgAccess = {
   error: [PolicyBadRequest, PolicyUnauthorized, PolicyForbidden],
@@ -75,11 +75,11 @@ const orgAccess = {
 
 export class PolicyReadAccess extends HttpApiMiddleware.Service<
   PolicyReadAccess,
-  { provides: PolicyActor | PolicyAccessLevel | PolicyOrgScoped }
+  { provides: PolicyPrincipal }
 >()("PolicyReadAccess", orgAccess) {}
 export class PolicyAdminAccess extends HttpApiMiddleware.Service<
   PolicyAdminAccess,
-  { provides: PolicyActor | PolicyAccessLevel | PolicyOrgScoped }
+  { provides: PolicyPrincipal }
 >()("PolicyAdminAccess", orgAccess) {}
 export class PolicyRequestErrors extends HttpApiMiddleware.Service<PolicyRequestErrors>()(
   "PolicyRequestErrors",

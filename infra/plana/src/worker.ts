@@ -29,7 +29,7 @@ import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
 import { makeResendEmailSender, makeLogEmailSender } from "./auth/email.ts";
 import * as PlanaAuth from "./auth/planaAuth.ts";
-import { makePlanaTokenVerifier } from "./auth/planaToken.ts";
+import { makePolicyAuth } from "./auth/planaToken.ts";
 import { PLANA_AUTH_RATE_LIMIT, guardAuthRateLimit } from "./auth/rateLimit.ts";
 import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
@@ -103,7 +103,7 @@ export function executorOverlayForOrg(input: {
   if (!connection) return undefined;
   const url = new URL(input.url);
   url.searchParams.set("connection", connection);
-  return { url: url.href };
+  return { url: url.href, connection };
 }
 
 /**
@@ -394,25 +394,18 @@ export const layer = PolicyApi.make(
 
     // Remember successful writes only. A cold isolate can safely replay the insert.
     const issuedRevisions = new Set<string>();
-    const overlayReadPolicy = Effect.fn("PolicyWorker.overlayReadPolicy")(function* (input: {
-      readonly orgId: string;
-      readonly document: ManagedPolicyDocument;
-      readonly orgScoped: boolean;
-      readonly sandboxUser?: string;
-      readonly agentTraces: boolean;
-      readonly traceHistory: boolean;
-      readonly supportsLockedModel: boolean;
-    }) {
-      const runtime =
-        input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
-          ? yield* runtimeFor(input.orgId)
-          : null;
-      const legacy =
-        input.orgScoped && executorConnections && Object.hasOwn(executorConnections, input.orgId)
-          ? executorConnections[input.orgId]
-          : undefined;
-      if (legacy && !(yield* provisioning.legacyAvailable(legacy)))
+    const overlayReadPolicy: PolicyHttp.ReadPolicyOverlay = Effect.fn(
+      "PolicyWorker.overlayReadPolicy",
+    )(function* (input) {
+      const legacy = executorOverlayForOrg({
+        orgId: input.orgId,
+        orgScoped: input.orgScoped,
+        url: executorMcpUrl,
+        connections: executorConnections,
+      });
+      if (legacy && !(yield* provisioning.legacyAvailable(legacy.connection)))
         return yield* Effect.die("Duplicate Executor connection");
+      const runtime = input.orgScoped && !legacy ? yield* runtimeFor(input.orgId) : null;
       const executor =
         runtime?.hasWorkspaceGrant && input.sandboxUser && Option.isSome(policySigningKey)
           ? {
@@ -425,12 +418,7 @@ export const layer = PolicyApi.make(
             }
           : runtime
             ? { url: executorMcpResource(executorNextOrigin, runtime.executor.connection) }
-            : executorOverlayForOrg({
-                orgId: input.orgId,
-                orgScoped: input.orgScoped,
-                url: executorMcpUrl,
-                connections: executorConnections,
-              });
+            : legacy;
       let document = input.document;
       if (input.sandboxUser) {
         document = {
@@ -493,56 +481,16 @@ export const layer = PolicyApi.make(
       };
     });
 
-    const verifyPlanaToken = yield* makePlanaTokenVerifier({
+    const policyAuth = yield* makePolicyAuth({
       issuer: authBaseUrl,
       audience: authAudience,
     }).pipe(
       Effect.provideService(PlanaAuth.PlanaAuth, auth),
       Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
     );
-    const listUserOrganizations = Effect.fn("PolicyWorker.listUserOrganizations")(
-      function* (userId: string) {
-        const context = yield* auth.context;
-        const members = yield* Effect.promise(() =>
-          context.adapter.findMany<{ id: string; organizationId: string; createdAt: Date }>({
-            model: "member",
-            where: [{ field: "userId", value: userId }],
-          }),
-        );
-        return members.map(({ id, organizationId, createdAt }) => ({
-          id,
-          organizationId,
-          joinedAt: createdAt.getTime(),
-        }));
-      },
-      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-      Effect.scoped,
-    );
-
-    const resolveUserOrgRole = Effect.fn("PolicyWorker.resolveUserOrgRole")(
-      function* ({ userId, orgId }: { readonly userId: string; readonly orgId: string }) {
-        const context = yield* auth.context;
-        const member = yield* Effect.promise(() =>
-          context.adapter.findOne<{ role: string }>({
-            model: "member",
-            where: [
-              { field: "userId", value: userId },
-              { field: "organizationId", value: orgId },
-            ],
-          }),
-        );
-        return member?.role ?? null;
-      },
-      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-      Effect.scoped,
-    );
-
+    const { resolveUserOrgRole } = policyAuth;
     const policyFetch = PolicyHttp.layer({
-      verifyPlanaToken,
-      resolveUserOrgRole,
-      listUserOrganizations,
-      canInspect: (userId) =>
-        auth.canInspect(userId).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+      ...policyAuth,
       policySigningKey: Option.getOrUndefined(policySigningKey),
       readToken: Option.getOrUndefined(readToken),
       orgTokens,

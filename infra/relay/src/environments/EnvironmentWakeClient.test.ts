@@ -64,7 +64,7 @@ describe("EnvironmentWakeClient.makeRpc", () => {
     };
 
     return Effect.gen(function* () {
-      const wakeClient = EnvironmentWakeClient.makeRpc(rpcClient);
+      const wakeClient = EnvironmentWakeClient.makeRpc(Effect.succeed(rpcClient));
       const sandbox = sandboxEnvironmentIdForUser("user-1");
       expect(yield* wakeClient.retainIdleTunnel({ userId: "user-1", environmentId: sandbox })).toBe(
         true,
@@ -128,7 +128,7 @@ describe("EnvironmentWakeClient.makeRpc", () => {
 
   it.effect("fails an ensure that outlasts its deadline", () =>
     Effect.gen(function* () {
-      const sandboxes = EnvironmentWakeClient.makeRpc(stalled);
+      const sandboxes = EnvironmentWakeClient.makeRpc(Effect.succeed(stalled));
       const ensure = yield* Effect.forkChild(
         Effect.result(
           sandboxes.ensureSandbox({
@@ -147,7 +147,7 @@ describe("EnvironmentWakeClient.makeRpc", () => {
 
   it.effect("finishes best-effort keep-awake before the HTTP deadline when the worker stalls", () =>
     Effect.gen(function* () {
-      const client = EnvironmentWakeClient.makeRpc(stalled);
+      const client = EnvironmentWakeClient.makeRpc(Effect.succeed(stalled));
       const kept = yield* Effect.forkChild(
         client.keepSandboxAwake({
           userId: "user-1",
@@ -162,7 +162,7 @@ describe("EnvironmentWakeClient.makeRpc", () => {
 
   it.effect("retains the tunnel when the retention lookup stalls", () =>
     Effect.gen(function* () {
-      const wakeClient = EnvironmentWakeClient.makeRpc(stalled);
+      const wakeClient = EnvironmentWakeClient.makeRpc(Effect.succeed(stalled));
       const retained = yield* Effect.forkChild(
         wakeClient.retainIdleTunnel({
           userId: "user-1",

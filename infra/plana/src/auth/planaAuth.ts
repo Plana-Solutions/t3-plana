@@ -235,13 +235,6 @@ export const make = (settings: PlanaAuthSettings) => {
       return {
         ...instance,
         context,
-        canInspect: (userId: string) =>
-          instance.api
-            .userHasPermission({ body: { userId, permissions: { orchestration: ["inspect"] } } })
-            .pipe(
-              Effect.map((result) => result.success),
-              Effect.orElseSucceed(() => false),
-            ),
         // Notify relay before BetterAuth deletes sessions/credentials so relay refusal leaves login intact.
         deleteUser: Effect.fn("PlanaAuth.deleteUser")(function* (userId: string) {
           const { internalAdapter } = yield* context;

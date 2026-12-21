@@ -127,34 +127,6 @@ const read = Effect.fn("Provisioning.read")(function* (
   return row ? yield* decodeProgress(row).pipe(Effect.orDie) : null;
 });
 
-const setBlocked = (
-  db: Cloudflare.D1.QueryDatabaseClient,
-  orgId: string,
-  generation: number,
-  reason: Block,
-) =>
-  db
-    .prepare(
-      "UPDATE plana_provisioning SET blocked=?, consent_url=NULL WHERE org_id=? AND generation=?",
-    )
-    .bind(reason, orgId, generation)
-    .run()
-    .pipe(Effect.as(false));
-
-const markStep = (
-  db: Cloudflare.D1.QueryDatabaseClient,
-  orgId: string,
-  generation: number,
-  step: "storage" | "executor" | "verify",
-  execution: string,
-) =>
-  db
-    .prepare(
-      "UPDATE plana_provisioning SET step=?, execution=?, consent_url=NULL WHERE org_id=? AND generation=? AND blocked IS NULL",
-    )
-    .bind(step, execution, orgId, generation)
-    .run();
-
 const implementation = Workflows.layer(
   Onboard,
   Effect.gen(function* () {
@@ -165,11 +137,34 @@ const implementation = Workflows.layer(
     const legacyIds = new Set(Object.values((yield* loadExecutorConnections) ?? {}));
 
     return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }, execution) {
+      const readCurrent = read(db, orgId).pipe(
+        Effect.map((row) => (row?.generation === generation ? row : null)),
+      );
+      const readPending = readCurrent.pipe(
+        Effect.map((row) => (row && row.step !== "ready" && !row.blocked ? row : null)),
+      );
+      const setBlocked = (reason: Block) =>
+        db
+          .prepare(
+            "UPDATE plana_provisioning SET blocked=?, consent_url=NULL WHERE org_id=? AND generation=?",
+          )
+          .bind(reason, orgId, generation)
+          .run()
+          .pipe(Effect.as(false));
+
+      const markStep = (step: "storage" | "executor" | "verify") =>
+        db
+          .prepare(
+            "UPDATE plana_provisioning SET step=?, execution=?, consent_url=NULL WHERE org_id=? AND generation=? AND blocked IS NULL",
+          )
+          .bind(step, execution, orgId, generation)
+          .run();
+
       if (!config || !parentToken) {
         yield* Activity.make({
           name: "reject-unconfigured",
           success: Schema.Boolean,
-          execute: setBlocked(db, orgId, generation, "conflict"),
+          execute: setBlocked("conflict"),
         }).pipe(noRetries);
         return;
       }
@@ -178,33 +173,27 @@ const implementation = Workflows.layer(
         name: "provision-storage",
         success: Schema.Boolean,
         execute: Effect.gen(function* () {
-          const row = yield* read(db, orgId);
-          if (!row || row.generation !== generation || row.step === "ready" || row.blocked)
-            return false;
+          const row = yield* readPending;
+          if (!row) return false;
           if (row.storage) return true;
-          yield* markStep(db, orgId, generation, "storage", execution);
+          yield* markStep("storage");
           const id = yield* companyFileId(orgId);
           const outcome = yield* provideOutboundHttp(
             provisionStorage(config, { orgId, stage }),
-          ).pipe(
-            Effect.map((storage) => ({ ok: true as const, storage })),
-            Effect.catchCause((cause) => {
-              const first = cause.reasons[0];
-              const reason =
-                first?._tag === "Fail" && isStorageBlock(first.error)
-                  ? first.error
-                  : ("storage" as const);
-              return Effect.succeed({ ok: false as const, reason });
-            }),
-          );
-          if (!outcome.ok) return yield* setBlocked(db, orgId, generation, outcome.reason);
-          const { storage } = outcome;
+          ).pipe(Effect.exit);
+          if (Exit.isFailure(outcome)) {
+            const first = outcome.cause.reasons[0];
+            return yield* setBlocked(
+              first?._tag === "Fail" && isStorageBlock(first.error) ? first.error : "storage",
+            );
+          }
+          const storage = outcome.value;
           if (
             storage.bucket !== companyFileBucketName(stage, id) ||
             storage.secret !== companyFileSecretName(id) ||
             storage.reader === storage.parent
           ) {
-            return yield* setBlocked(db, orgId, generation, "conflict");
+            return yield* setBlocked("conflict");
           }
           const updated = yield* db
             .prepare(
@@ -217,7 +206,7 @@ const implementation = Workflows.layer(
               generation,
             )
             .run();
-          if (!updated.meta.changes) return yield* setBlocked(db, orgId, generation, "conflict");
+          if (!updated.meta.changes) return yield* setBlocked("conflict");
           return true;
         }),
       }).pipe(noRetries);
@@ -227,23 +216,16 @@ const implementation = Workflows.layer(
         name: "provision-executor",
         success: Schema.Boolean,
         execute: Effect.gen(function* () {
-          const row = yield* read(db, orgId);
-          if (
-            !row ||
-            row.generation !== generation ||
-            !row.storage ||
-            row.step === "ready" ||
-            row.blocked
-          )
-            return false;
+          const row = yield* readPending;
+          if (!row?.storage) return false;
           if (row.executor) return true;
-          yield* markStep(db, orgId, generation, "executor", execution);
+          yield* markStep("executor");
           const id = yield* companyFileId(orgId);
           const displayName = yield* db
             .prepare("SELECT name FROM organization WHERE id=?")
             .bind(orgId)
             .first<string>("name");
-          if (!displayName) return yield* setBlocked(db, orgId, generation, "directory");
+          if (!displayName) return yield* setBlocked("directory");
           const outcome = yield* provideOutboundHttp(
             reconcileExecutor(config, {
               orgId,
@@ -254,15 +236,14 @@ const implementation = Workflows.layer(
               displayName,
             }),
           ).pipe(Effect.result);
-          if (outcome._tag === "Failure")
-            return yield* setBlocked(db, orgId, generation, outcome.failure);
+          if (outcome._tag === "Failure") return yield* setBlocked(outcome.failure);
           const executor = outcome.success;
           if (
             legacyIds.has(executor.connection) ||
             executor.connection !== companyExecutorKey(stage, id) ||
             executor.app === executor.source
           ) {
-            return yield* setBlocked(db, orgId, generation, "conflict");
+            return yield* setBlocked("conflict");
           }
           const updated = yield* db
             .prepare(
@@ -281,7 +262,7 @@ const implementation = Workflows.layer(
               generation,
             )
             .run();
-          if (!updated.meta.changes) return yield* setBlocked(db, orgId, generation, "conflict");
+          if (!updated.meta.changes) return yield* setBlocked("conflict");
           return true;
         }),
       }).pipe(noRetries);
@@ -291,17 +272,9 @@ const implementation = Workflows.layer(
         name: "prepare-consent",
         success: Schema.NullOr(ConsentChallenge),
         execute: Effect.gen(function* () {
-          const row = yield* read(db, orgId);
-          if (
-            !row ||
-            row.generation !== generation ||
-            !row.storage ||
-            !row.executor ||
-            row.step === "ready" ||
-            row.blocked
-          )
-            return null;
-          yield* markStep(db, orgId, generation, "verify", execution);
+          const row = yield* readPending;
+          if (!row?.storage || !row.executor) return null;
+          yield* markStep("verify");
           const outcome = yield* provideOutboundHttp(
             prepareConsent(config, {
               orgId,
@@ -312,7 +285,7 @@ const implementation = Workflows.layer(
             }),
           ).pipe(Effect.result);
           if (outcome._tag === "Failure") {
-            yield* setBlocked(db, orgId, generation, outcome.failure);
+            yield* setBlocked(outcome.failure);
             return null;
           }
           yield* db
@@ -332,15 +305,8 @@ const implementation = Workflows.layer(
         name: "complete-verify",
         success: Schema.Boolean,
         execute: Effect.gen(function* () {
-          const row = yield* read(db, orgId);
-          if (
-            !row ||
-            row.generation !== generation ||
-            row.step !== "verify" ||
-            !row.storage ||
-            !row.executor
-          )
-            return false;
+          const row = yield* readCurrent;
+          if (!row || row.step !== "verify" || !row.storage || !row.executor) return false;
           // A rejected callback also sets the consent block, but has no pending URL.
           if (row.blocked !== null) {
             const claimed = yield* db
@@ -370,13 +336,12 @@ const implementation = Workflows.layer(
               callbackUrl,
             ),
           ).pipe(Effect.result);
-          if (verified._tag === "Failure")
-            return yield* setBlocked(db, orgId, generation, verified.failure);
+          if (verified._tag === "Failure") return yield* setBlocked(verified.failure);
           if (
             legacyIds.has(row.executor.connection) ||
             !(yield* checkParent({ orgId, stage, storage: row.storage }, parentToken))
           ) {
-            return yield* setBlocked(db, orgId, generation, "storage");
+            return yield* setBlocked("storage");
           }
           const now = yield* Clock.currentTimeMillis;
           const verifiedAt = yield* db
@@ -386,14 +351,8 @@ const implementation = Workflows.layer(
             .bind(now, orgId, generation)
             .first<number>("verified_at");
           if (verifiedAt === null) return false;
-          const current = yield* read(db, orgId);
-          if (
-            !current ||
-            current.generation !== generation ||
-            current.executor?.app !== app ||
-            current.blocked
-          )
-            return false;
+          const current = yield* readCurrent;
+          if (!current || current.executor?.app !== app || current.blocked) return false;
           const activated = yield* objects.getByName(orgId).activate(
             {
               orgId,
@@ -406,7 +365,7 @@ const implementation = Workflows.layer(
             },
             verified.success,
           );
-          if (!activated) return yield* setBlocked(db, orgId, generation, "conflict");
+          if (!activated) return yield* setBlocked("conflict");
           yield* db
             .prepare(
               "UPDATE plana_provisioning SET step='ready', blocked=NULL, consent_url=NULL WHERE org_id=? AND generation=?",

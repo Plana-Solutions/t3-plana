@@ -1,12 +1,11 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  isAtomCommandInterrupted,
-  isAtomCommandOutcomeUnknown,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
-  OrchestrationV2ThreadLaunchError,
+  clampManagedRuntimeMode,
+  EnvironmentAuthorizationError,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -14,6 +13,7 @@ import { useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 
+import { getAntigravitySendBlockReason } from "../components/ChatView.logic";
 import { getComposerPromptInjectionState } from "../components/chat/composerProviderState";
 import { resolveCompatibleRuntimeMode } from "../components/chat/runtimeModeConfig";
 import { resolveComposerProviderModel } from "../components/chat/useComposerProviderModel";
@@ -26,11 +26,12 @@ import { toastManager } from "../components/ui/toast";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { newMessageId, newThreadId } from "../lib/utils";
+import { isProviderInstancePickerReady } from "../providerInstances";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 
-const isLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
+const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 export function usePropertyChat(environmentId: EnvironmentId) {
   const gt = useGT();
@@ -66,14 +67,14 @@ export function usePropertyChat(environmentId: EnvironmentId) {
       composerProviderState,
     } = resolveComposerProviderModel(
       {
-        providerStatuses: providers,
+        providerStatuses: resolveProvidersForCwd(providers, project.workspaceRoot),
         settings: mergeEnvironmentSettings(config.settings, getClientSettings()),
         activeProjectId: projectId,
         threadModelSelection: null,
         projectModelSelection: preferred,
         promptInjectionState: getComposerPromptInjectionState(text),
         threadStarted: false,
-        candidateInstanceIds: [preferred?.instanceId, stickyActiveProvider],
+        candidateInstanceIds: [preferred?.instanceId],
         lockedInstanceId: null,
         lockedProvider: null,
       },
@@ -85,7 +86,24 @@ export function usePropertyChat(environmentId: EnvironmentId) {
         modelSelectionExplicit: false,
       },
     );
-    if (!entry || !selectedModel) return "failed" as const;
+    if (
+      !entry ||
+      !selectedModel ||
+      !isProviderInstancePickerReady(entry) ||
+      getAntigravitySendBlockReason(entry.snapshot, selectedModel) !== null
+    ) {
+      return "failed" as const;
+    }
+    const compatible = resolveCompatibleRuntimeMode(
+      defaultRuntimeMode,
+      entry.snapshot.supportedRuntimeModes,
+    );
+    const runtimeMode = clampManagedRuntimeMode(
+      config.managedPolicy,
+      compatible.mode,
+      compatible.modes,
+    );
+    if (!runtimeMode) return "failed" as const;
     const modelSelection = createModelSelection(
       entry.instanceId,
       selectedModel,
@@ -96,10 +114,7 @@ export function usePropertyChat(environmentId: EnvironmentId) {
     const createdAt = new Date().toISOString();
     const options = {
       modelSelection,
-      runtimeMode: resolveCompatibleRuntimeMode(
-        defaultRuntimeMode,
-        entry.snapshot.supportedRuntimeModes,
-      ).mode,
+      runtimeMode,
       interactionMode: "default" as const,
       createdAt,
     };
@@ -117,11 +132,7 @@ export function usePropertyChat(environmentId: EnvironmentId) {
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
       // Launch can fail reading the projection after the server accepted the first message.
-      const uncertain =
-        isAtomCommandOutcomeUnknown(result) ||
-        isAtomCommandInterrupted(result) ||
-        (isLaunchError(error) && !error.threadIdTaken);
-      if (!uncertain) return "failed" as const;
+      if (isAuthorizationError(error) || wasLaunchThreadIdTaken(error)) return "failed" as const;
       toastManager.add({
         type: "warning",
         title: gt`Check your chats before trying again. The request may have been sent.`,

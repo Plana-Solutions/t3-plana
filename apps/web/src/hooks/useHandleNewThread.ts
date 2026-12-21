@@ -96,6 +96,7 @@ export function readNewThreadDefaults(
   projectRef: ScopedProjectRef,
   project: EnvironmentProject | undefined,
 ) {
+  // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(projectRef.environmentId);
   const targetServerSettings = config?.settings ?? DEFAULT_SERVER_SETTINGS;
   const providers = config?.providers ?? [];

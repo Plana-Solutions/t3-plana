@@ -15,7 +15,7 @@ import {
 import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { T, useGT, useMessages, Var, msg } from "gt-react";
+import { T, useGT, useMessages, msg } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -38,8 +38,10 @@ import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
 import { Toggle } from "../components/ui/toggle";
 import { useCustomThemes } from "../hooks/useCustomThemes";
+import { useClientSettings } from "../hooks/useSettings";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { serializeThemeFile, type ThemeDefinition } from "../themePalette";
+import { formatFullTimestamp } from "../timestampFormat";
 import { useCompanyPolicy } from "./CompanyPolicyEditing";
 import {
   policyEntry,
@@ -265,6 +267,7 @@ export function CompanyPolicyPage(): ReactNode {
   const messages = useMessages();
   const environmentThemes = useEnvironmentThemeDefinitions();
   const customThemes = useCustomThemes();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
 
   const dataUse = (
     <SettingsSection hideTitle title={gt`Legal`}>
@@ -677,11 +680,7 @@ export function CompanyPolicyPage(): ReactNode {
             <SettingsRow
               key={entry.id}
               title={entry.summary}
-              description={
-                <T>
-                  <Var>{entry.actor}</Var>, <Var>{new Date(entry.createdAt).toLocaleString()}</Var>
-                </T>
-              }
+              description={`${entry.actor}, ${formatFullTimestamp(entry.createdAt, timestampFormat)}`}
             />
           ))
         )}

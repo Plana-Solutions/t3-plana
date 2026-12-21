@@ -111,7 +111,7 @@ const make = Effect.gen(function* () {
    * the address agents reach. One whose variable isn't set keeps its references.
    */
   const expanded = (servers: ReadonlyArray<ResolvedMcpServer>) =>
-    expandServerTransports(servers, spawner).pipe(Effect.map(({ all }) => all));
+    expandServerTransports(servers, spawner).pipe(Effect.map(({ servers }) => servers));
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const gatewayEnabled = Option.isNone(settings)

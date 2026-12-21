@@ -2672,7 +2672,6 @@
   "5dcd1920bf4390e5": "请先登录 T3 Connect，再注销环境。",
   "90eecee7de5a621f": "请先登录 T3 Connect，再关联 T3 Chat。",
   "165d0f587b040a74": "请先登录 T3 Connect，再取消关联 T3 Chat。",
-  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "92ec6fee3f2afee1": "添加或拒绝机器前，请先登录 T3 Connect。",
   "4ab74e5b04bcbbdb": "请先登录 T3 Connect，再加载中继数据。",
   "f50c2c167df8c59e": "无法加载 T3 Connect 数据。",
@@ -8517,17 +8516,6 @@
   "6d888da071961105": "No provider is pinned.",
   "68a76cecbc1e0b6d": "添加变量",
   "333669142c508e38": "Nothing has changed yet.",
-  "76ca411a671eef05": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f69f84323aa6210b": "预览客户视图",
   "491523e0a5acb2f8": "开发者",
   "99afca88f813c94a": "在你的聊天中隐藏工具输入和输出、执行时间、错误和推理摘要。共享聊天始终使用客户视图。",
@@ -8569,18 +8557,9 @@
   "bb528d9a061e2be4": "Uses the app server from Settings → Tools, so there is no key to add here.",
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
   "78a1a02732fc74e8": "退出登录",
-  "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
   "865dcc28f3457471": "正在准备你的工作区",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "85f313cb85aaf771": "正在唤醒你的工作区…",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "782fff46e5fd792e": "Opening your workspace…",
@@ -8758,8 +8737,6 @@
   "8083855caa76e0e9": "智能体登录",
   "d932b7ebd3eaf0d5": "正在连接 T3 Connect",
   "c676da8becd21c5a": "正在加载你的账号，请稍候。",
-  "d6c43dfe20214413": "登录以批准",
-  "28febb238a1a8954": "请使用此环境所关联的账号登录 T3 Connect。",
   "f1002e7e5d33605c": "改用登录码",
   "5913b58cf86d9b58": "使用其他账号",
   "cbb0ab0547a749c5": "只读",
@@ -11210,9 +11187,7 @@
   "be7772d0ebb06b2d": "可以改用 Tailscale，或关联你的 T3 Chat 订阅来获取更多隧道（抱歉！）",
   "a774184c3c531c9b": "可以改用 Tailscale，或升级你的 T3 Chat 订阅来获取更多隧道（抱歉！）",
   "a9a310f1ecb28055": "可以改用 Tailscale，或注销一个不再使用的环境（抱歉！）",
-  "2e8204f5adb9ab51": "关联 T3 Chat",
   "7364ee75aca1673d": "在 T3 Chat 升级",
-  "15d0b952ce2b6cf7": "管理隧道",
   "2851d4a61427a90d": "你的隧道已用完（隧道需要我们付费）。",
   "923433741e1c10a2": "已连接",
   "55deb73d09aefc3a": "等待批准…",
@@ -21722,13 +21697,11 @@
   "f4e83995febb999d": "保存在此浏览器中。清除网站数据会删除这些文档。",
   "e21b4f3124b08ed0": "按名称、项目或房产搜索",
   "328bcafd675576ce": "显示使用中的文档",
-  "3a7c4d8b58c5c28b": "查看示例",
   "0bff008d5420b92f": "暂无文档。",
   "d4b3872b0d2d5bfd": "编辑文档",
   "303a4d1689600a24": "保存在此浏览器中。关联信息用于本地搜索。",
   "6041a99c694416eb": "添加 Markdown 或 HTML 文件",
   "7e5a0d70ab395ff2": "请选择小于 5 MB 的文件。",
-  "59f11d7567e61a07": "示例回答 · Markdown + HTML",
   "5dab0c42dd3a2389": "以前的版本",
   "94eb97dc771600c7": "归档文档",
   "91eea67ad057b7e0": "关闭工作文档并放弃未保存的更改？",

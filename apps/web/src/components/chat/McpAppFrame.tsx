@@ -397,20 +397,18 @@ export function McpAppFrameView(props: {
       return { environmentId, input: target };
     };
     const openAppLink = async (url: string) => {
-      requireActive();
+      requireCurrentDocument();
       if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
         throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
       }
       await readLive().props.handlers.openAppLink?.(url);
     };
-    const requireActive = () => {
-      if (!readLive().props.active) {
-        throw new McpAppHostRefusal({ message: "The app is in the background." });
-      }
-    };
     const requireCurrentDocument = () => {
       if (hostRef.current !== host) {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
+      }
+      if (!readLive().props.active) {
+        throw new McpAppHostRefusal({ message: "The app is in the background." });
       }
     };
     const documentLink = attachMcpAppDocumentLink(
@@ -432,7 +430,7 @@ export function McpAppFrameView(props: {
       ...(page
         ? {
             renderMarkdown: async (text: string) => {
-              requireActive();
+              requireCurrentDocument();
               const { renderPageMarkdown } = await loadPageMarkdown();
               return renderPageMarkdown(text, requireCurrentDocument);
             },
@@ -444,7 +442,7 @@ export function McpAppFrameView(props: {
       post: documentLink.post,
       hostContext,
       callTool: async ({ name, arguments: args }) => {
-        requireActive();
+        requireCurrentDocument();
         const { environmentId, input } = scope();
         const current = readLive().props;
         const activated =
@@ -455,7 +453,6 @@ export function McpAppFrameView(props: {
         if (isMcpAppPageTarget(input) && current.toolCall?.readOnlyTools?.includes(name)) {
           const checkRead = () => {
             requireCurrentDocument();
-            requireActive();
             if (readLive().props.toolCall !== current.toolCall) {
               throw new McpAppHostRefusal({ message: "The app page changed." });
             }
@@ -476,7 +473,6 @@ export function McpAppFrameView(props: {
         }
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
         requireCurrentDocument();
-        requireActive();
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
@@ -500,7 +496,6 @@ export function McpAppFrameView(props: {
           if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
         }
         requireCurrentDocument();
-        requireActive();
         const result = await readLive().callTool({
           environmentId,
           input: { ...input, name, arguments: args },
@@ -510,7 +505,7 @@ export function McpAppFrameView(props: {
         return result.value;
       },
       readResource: async ({ uri }) => {
-        requireActive();
+        requireCurrentDocument();
         const { environmentId, input } = scope();
         const result = await readLive().readResource({
           environmentId,
@@ -527,7 +522,7 @@ export function McpAppFrameView(props: {
       },
       ...(page ? { openAppLink } : {}),
       sendMessage: async (text) => {
-        requireActive();
+        requireCurrentDocument();
         const send = readLive().props.handlers.sendMessage;
         if (send === undefined)
           throw new McpAppHostRefusal({ message: "Messages are not available here." });
@@ -538,10 +533,7 @@ export function McpAppFrameView(props: {
           if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
           requireCurrentDocument();
         }
-        await send(text, () => {
-          requireCurrentDocument();
-          requireActive();
-        });
+        await send(text, requireCurrentDocument);
       },
       updateModelContext: (context) => readLive().props.handlers.updateModelContext(context),
       requestDisplayMode: async (mode) => {
@@ -562,15 +554,12 @@ export function McpAppFrameView(props: {
         return mode;
       },
       downloadFile: async (files) => {
-        requireActive();
+        requireCurrentDocument();
         const names = files.map((file) => file.name).join(", ");
         const approved = await ask(m(msg`Save ${{ names }} from ${{ server: app.server }}?`));
         if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
-        requireCurrentDocument();
-        requireActive();
         for (const file of files) {
           requireCurrentDocument();
-          requireActive();
           let bytes: Uint8Array | undefined;
           let mimeType = file.mimeType ?? "application/octet-stream";
           if (file._tag === "embedded") {
@@ -593,7 +582,6 @@ export function McpAppFrameView(props: {
             throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
           }
           requireCurrentDocument();
-          requireActive();
           saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
         }
       },

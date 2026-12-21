@@ -1,5 +1,4 @@
 import "../pageLayout.css";
-import { SidebarMenu } from "~/components/ui/sidebar";
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -13,7 +12,6 @@ import { authClient } from "~/auth/planaAuthClient";
 import { planaCatalog } from "../projectSidebarState";
 import { OPEN_PROJECTS } from "../projectChat";
 import { decodeProperties, decodeProjectCases } from "../projectSidebar.logic";
-import { DocumentLibraryButton } from "./LocalDocumentsButton";
 import { ShareRevision } from "./ShareRevision";
 import { useState } from "react";
 import {
@@ -36,6 +34,7 @@ import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { NativePreview, exportBody } from "./NativePreview";
+import { downloadPlanAsTextFile } from "~/proposedPlan";
 import {
   projectLink,
   projectLabel,
@@ -48,16 +47,6 @@ import {
   partKey,
 } from "./files";
 
-function download(part: Part) {
-  const url = URL.createObjectURL(
-    new Blob([exportBody(part)], { type: "application/octet-stream" }),
-  );
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = part.title + "." + part.type;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 const errorText = (e: unknown) =>
   e instanceof Error ? e.message : m(msg("Something went wrong."));
 const libraryIndex = Atom.family((scope: string) =>
@@ -95,18 +84,16 @@ function Links({
   );
 }
 
-export function LocalLibrary({
+function LocalLibrary({
   onDirty,
-  example,
-  scope = "example",
+  scope,
   choices: available = [],
   initialProject = "",
   share,
   close,
 }: {
   onDirty?: (dirty: boolean) => void;
-  example?: Draft;
-  scope?: string;
+  scope: string;
   choices?: Choice[];
   initialProject?: string;
   share?:
@@ -116,7 +103,7 @@ export function LocalLibrary({
 }) {
   const [{ saveDocument, getDocument }] = useState(() => documents(scope));
   const gt = useGT();
-  const [draft, setDraft] = useState<Draft | null>(example ?? null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [archive, setArchive] = useState(false),
     [query, setQuery] = useState(""),
     [edit, setEdit] = useState(false),
@@ -124,7 +111,7 @@ export function LocalLibrary({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [history, setHistory] = useState(false),
-    [latest, setLatest] = useState(example?.version ?? 0);
+    [latest, setLatest] = useState(0);
 
   const index = libraryIndex(scope);
   const indexResult = useAtomValue(index);
@@ -150,7 +137,6 @@ export function LocalLibrary({
   }
   const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title ?? id).join(" · ");
   const [epoch, setEpoch] = useState(0);
-  const [showExample, setShowExample] = useState(!!example);
   async function perform(task: () => Promise<void>) {
     if (busy) return;
     setError("");
@@ -166,7 +152,6 @@ export function LocalLibrary({
   function show(value: Draft | null, top?: number) {
     setDraft(value);
     setEdit(false);
-    setShowExample(false);
     setDirty(false);
     onDirty?.(false);
     setLatest(top ?? value?.version ?? 0);
@@ -190,33 +175,14 @@ export function LocalLibrary({
   };
   const save = (value: Draft) =>
     perform(async () => {
-      const { parts, name, links, archived, id } = value;
-      const record = await saveDocument({
-        name,
-        links,
-        archived,
-        ...(id ? { id } : {}),
-        version: latest,
-        parts,
-      });
-      show({ ...record, parts });
+      const record = await saveDocument({ ...value, version: latest });
+      show({ ...record, parts: value.parts });
       setArchive(record.archived);
     });
   const folders = choices.flatMap((c) =>
     c.folder && draft?.links.includes(c.id) ? [c.folder] : [],
   );
   const isOld = !!draft && draft.version < latest;
-  const controls = () =>
-    draft && (
-      <Button
-        disabled={busy || !draft.name.trim() || !draft.parts.some((p) => p.body.trim())}
-        onClick={() => void save(draft)}
-      >
-        <BookmarkIcon />
-        {isOld ? gt`Restore as new version` : draft.id ? gt`Save changes` : gt`Save and open`}
-      </Button>
-    );
-  const files = draft?.parts ?? [];
   const docs = catalog?.filter(
     (d) =>
       d.archived === archive &&
@@ -242,7 +208,6 @@ export function LocalLibrary({
           <span className="text-xs text-muted-foreground">
             {entry.files
               .map((f) => f.type)
-              .filter((t) => t !== "json")
               .join(" + ")
               .toUpperCase()}{" "}
             · v{entry.version} {names(entry.links)}
@@ -256,13 +221,6 @@ export function LocalLibrary({
   }
   return (
     <div inert={busy} aria-busy={busy} className="flex h-full min-h-0">
-      {example && (
-        <aside className="hidden w-56 shrink-0 border-r border-border bg-sidebar p-3 text-sidebar-foreground md:block">
-          <SidebarMenu>
-            <DocumentLibraryButton onClick={back} />
-          </SidebarMenu>
-        </aside>
-      )}
       <div
         data-plana-page=""
         className="flex h-full min-w-0 flex-1 flex-col overflow-hidden text-(length:--ui-size)"
@@ -280,7 +238,7 @@ export function LocalLibrary({
             </span>
           </div>
           <div className="flex gap-2">
-            {draft && !showExample && !edit && !isOld && (
+            {draft && !edit && !isOld && (
               <Button variant="outline" size="compact" onClick={() => setEdit(true)}>
                 <PencilIcon />
                 {gt`Edit`}
@@ -367,18 +325,6 @@ export function LocalLibrary({
                     <ArchiveIcon />
                     {archive ? gt`Show active` : gt`Archived documents`}
                   </Button>
-                  {example && (
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      onClick={() => {
-                        show(example);
-                        setShowExample(true);
-                      }}
-                    >
-                      {gt`Show example`}
-                    </Button>
-                  )}
                 </div>
                 <div>
                   {docs?.map(row)}
@@ -422,11 +368,7 @@ export function LocalLibrary({
                     </p>
                     <Links choices={choices} draft={draft} change={change} />
                     {draft.parts.map((p, i) => (
-                      <details
-                        key={partKey(draft.parts, p)}
-                        open={Boolean(draft.id) || !showExample}
-                        className="space-y-2"
-                      >
+                      <details key={partKey(draft.parts, p)} open className="space-y-2">
                         <summary className="cursor-pointer font-medium">
                           {p.title} · {p.type.toUpperCase()}
                         </summary>
@@ -476,11 +418,6 @@ export function LocalLibrary({
                   </>
                 ) : (
                   <>
-                    {showExample && (
-                      <p className="text-xs font-medium text-muted-foreground">
-                        {gt`Example answer · Markdown + HTML`}
-                      </p>
-                    )}
                     {draft.id && (
                       <>
                         <h1>{draft.name}</h1>
@@ -498,19 +435,26 @@ export function LocalLibrary({
                   </>
                 )}
                 <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-                  {showExample && !edit ? (
-                    <Button disabled={busy} onClick={() => void save(draft)}>
+                  {dirty || edit || isOld ? (
+                    <Button
+                      disabled={
+                        busy || !draft.name.trim() || !draft.parts.some((p) => p.body.trim())
+                      }
+                      onClick={() => void save(draft)}
+                    >
                       <BookmarkIcon />
-                      {gt`Save answer`}
+                      {isOld
+                        ? gt`Restore as new version`
+                        : draft.id
+                          ? gt`Save changes`
+                          : gt`Save and open`}
                     </Button>
-                  ) : dirty || edit || isOld ? (
-                    controls()
                   ) : null}
                   {edit && (
                     <Button
                       variant="ghost"
                       onClick={() => {
-                        if (draft.id || showExample) setEdit(false);
+                        if (draft.id) setEdit(false);
                         else back();
                       }}
                     >
@@ -536,12 +480,14 @@ export function LocalLibrary({
                     />
                   )}
                   {edit &&
-                    files.map((f) => (
+                    draft.parts.map((f) => (
                       <Button
-                        key={partKey(files, f)}
+                        key={partKey(draft.parts, f)}
                         variant="ghost"
                         size="compact"
-                        onClick={() => download(f)}
+                        onClick={() =>
+                          downloadPlanAsTextFile(f.title + "." + f.type, exportBody(f))
+                        }
                       >
                         <DownloadIcon />
                         {f.type.toUpperCase()}

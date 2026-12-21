@@ -32,7 +32,7 @@ export type Entry = {
   archived: boolean;
   time: number;
   links: string[];
-  files: { title: string; type: Part["type"] | "json" }[];
+  files: { title: string; type: Part["type"] }[];
 };
 export type Draft = Pick<Entry, "name" | "links" | "archived" | "version"> & {
   id?: string;
@@ -91,22 +91,7 @@ export function documents(scope: string) {
     getDocument: (id: string, version: number) =>
       transact<Entry & Draft>(scope, "readonly", (tx, done) => {
         const read = tx.objectStore("versions").get([id, version]);
-        read.onsuccess = () => {
-          if (!read.result) return tx.abort();
-          // Older local revisions stored controls in separate JSON entries by original array position.
-          const parts: (Part | { type: "json"; title: string; body: string })[] = read.result.parts;
-          const controls = new Map(
-            parts.filter((p) => p.type === "json").map((p) => [p.title, p.body]),
-          );
-          done({
-            ...read.result,
-            parts: parts.flatMap((p, i) => {
-              if (p.type === "json") return [];
-              const state = controls.get("controls-" + i);
-              return state && p.type === "html" ? [{ ...p, controls: state }] : [p];
-            }),
-          });
-        };
+        read.onsuccess = () => (read.result ? done(read.result) : tx.abort());
       }),
     saveDocument: (draft: Draft) =>
       transact<Entry>(scope, "readwrite", (tx, done) => {

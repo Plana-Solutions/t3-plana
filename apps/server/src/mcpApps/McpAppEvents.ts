@@ -3,7 +3,6 @@ import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as NodeCrypto from "node:crypto";
 
 import * as Clock from "effect/Clock";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -221,16 +220,10 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   const endpointRuntime = yield* Effect.serviceOption(
     CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
   );
-  const publicUrlOverride = yield* Config.String("T3CODE_PUBLIC_URL").pipe(
-    Config.withDefault(""),
-    Effect.orElseSucceed(() => ""),
-  );
 
   const resolvePublicBaseUrl: Effect.Effect<string | null> =
     options.resolvePublicBaseUrl ??
     Effect.gen(function* () {
-      const override = publicUrlOverride.trim().replace(/\/+$/, "");
-      if (override.startsWith("https://")) return override;
       if (Option.isNone(endpointRuntime)) return null;
       const hostname = (yield* endpointRuntime.value.inspectConnector.pipe(
         Effect.orElseSucceed(() => null),
@@ -509,14 +502,10 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         return { status: 401, body: { error: "No active event subscription" } };
       }
       const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-      let verified = false;
-      for (const secret of secrets) {
-        if (yield* verifyStandardWebhook({ ...input, secret, nowSeconds })) {
-          verified = true;
-          break;
-        }
-      }
-      if (!verified) {
+      const match = yield* Effect.findFirst(secrets, (secret) =>
+        verifyStandardWebhook({ ...input, secret, nowSeconds }),
+      );
+      if (Option.isNone(match)) {
         return { status: 401, body: { error: "Invalid webhook signature" } };
       }
       const parsed = decodeUnknownJson(input.rawBody);

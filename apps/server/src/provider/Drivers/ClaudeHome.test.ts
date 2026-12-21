@@ -13,7 +13,6 @@ import {
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
-  writeScopedClaudeSettingsFile,
 } from "./ClaudeHome.ts";
 
 it.layer(NodeServices.layer)("ClaudeHome", (it) => {
@@ -119,24 +118,5 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           CLAUDE_CODE_ENTRYPOINT: "corp-locked",
         });
       }),
-  );
-
-  it.effect("writes scoped Claude settings files for both objects and JSON strings", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const fromObject = yield* writeScopedClaudeSettingsFile(
-        { disableAllHooks: true, env: { SECRET: "1" } },
-        "t3code-claude-test-",
-      );
-      expect(fromObject).toContain("t3code-claude-test-");
-      expect(fromObject.endsWith(".json")).toBe(true);
-      expect(JSON.parse(yield* fileSystem.readFileString(fromObject))).toEqual({
-        disableAllHooks: true,
-        env: { SECRET: "1" },
-      });
-
-      const fromString = yield* writeScopedClaudeSettingsFile('{"env":{"A":"2"}}');
-      expect(yield* fileSystem.readFileString(fromString)).toBe('{"env":{"A":"2"}}');
-    }),
   );
 });

@@ -53,18 +53,14 @@ export function McpAppPagesServerBadge({
 export function McpAppPagesServerMenuItem({
   environmentId,
   server,
-  config,
 }: {
   readonly environmentId: EnvironmentId;
   readonly server: string;
-  readonly config: McpServerConfig;
 }): ReactNode {
   const gt = useGT();
   const m = useMessages();
   const current = usePagesServer(environmentId);
-  const canSelect = useCanSelectMcpAppPagesServer(environmentId, config);
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  if (!canSelect) return null;
   const shown = current === server;
   return (
     <MenuItem

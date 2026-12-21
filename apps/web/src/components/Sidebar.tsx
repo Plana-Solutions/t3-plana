@@ -272,12 +272,11 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
-import { planaNewChat, startPlanaChat } from "../plana/projectChat";
-import { useScratchProject } from "../hooks/useScratchProject";
 import {
   PlanaDrafts,
   PlanaProjectSidebar,
   PlanaSharedChats,
+  usePlanaNewChat,
   usePlanaSidebar,
 } from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
@@ -1054,8 +1053,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const plana = usePlanaSidebar();
-  const scratch = useScratchProject();
-  const chatTarget = useAtomValue(planaNewChat);
+  const closeMobile = () => {
+    if (isMobile) setOpenMobile(false);
+  };
+  const planaChat = usePlanaNewChat(handleNewThread, closeMobile);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -3550,22 +3551,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </ComboboxPopup>
                 </Combobox>
               }
-              onNewThread={
-                plana === null
-                  ? handleNewThreadClick
-                  : () => {
-                      if (!chatTarget) return;
-                      void startPlanaChat(chatTarget, {
-                        ...scratch,
-                        router,
-                        handleNewThread,
-                        onNavigate: () => {
-                          if (isMobile) setOpenMobile(false);
-                        },
-                      });
-                    }
-              }
-              newThreadDisabled={plana ? !chatTarget : projects.length === 0}
+              onNewThread={plana === null ? handleNewThreadClick : planaChat.start}
+              newThreadDisabled={plana ? planaChat.disabled : projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={
@@ -3597,18 +3584,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ) : null}
         {plana === null && !isSearchingThreads ? <PlanaSharedChats /> : null}
         {plana === null ? (
-          <McpAppPagesSidebarGroup
-            onNavigate={() => {
-              if (isMobile) setOpenMobile(false);
-            }}
-          />
+          <McpAppPagesSidebarGroup onNavigate={closeMobile} />
         ) : isSearchingThreads ? null : (
-          <PlanaProjectSidebar
-            target={plana}
-            onNavigate={() => {
-              if (isMobile) setOpenMobile(false);
-            }}
-          />
+          <PlanaProjectSidebar target={plana} onNavigate={closeMobile} />
         )}
         <SidebarGroup
           className={plana !== null && !isSearchingThreads ? "hidden" : "flex-1"}

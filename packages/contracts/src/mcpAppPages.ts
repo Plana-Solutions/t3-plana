@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { McpServerName } from "./agentTools.ts";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IssueTrackerKind } from "./issue.ts";
 import { McpAppCallToolResult } from "./mcpApps.ts";
 
 const ToolArguments = Schema.Record(Schema.String, Schema.Unknown);
@@ -99,6 +100,16 @@ export const ExecutorCase = Schema.Struct({
 });
 export type ExecutorCase = typeof ExecutorCase.Type;
 
+export const EXECUTOR_TRACKER = IssueTrackerKind.make("executor");
+export const EXECUTOR_HOST = "executor";
+export const executorDeskScope = (app: string, desk: string) => `${app}/${desk}`;
+
+export function parseExecutorDeskScope(scope: string) {
+  const slash = scope.indexOf("/");
+  if (slash < 1 || slash === scope.length - 1) return null;
+  return { app: scope.slice(0, slash), desk: scope.slice(slash + 1) };
+}
+
 /** One page of an Executor list tool; items are decoded one by one so a bad row drops alone. */
 export const ExecutorItemsPage = Schema.Struct({ items: Schema.Array(Schema.Unknown) });
 
@@ -135,9 +146,6 @@ export const McpAppPageOpened = Schema.Struct({
   }),
 });
 export type McpAppPageOpened = typeof McpAppPageOpened.Type;
-
-export const McpAppSubscribePagesChangedInput = Schema.Struct({});
-export type McpAppSubscribePagesChangedInput = typeof McpAppSubscribePagesChangedInput.Type;
 
 export const McpAppPagesChangedEvent = Schema.Struct({
   /** When set, only this app's pages/rows need refreshing; omitted means all apps. */

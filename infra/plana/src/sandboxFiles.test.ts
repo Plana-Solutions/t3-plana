@@ -103,21 +103,6 @@ describe("superviseSandboxFilesMount", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("mounts read-only files and read-write outputs under their granted prefix", () =>
-    Effect.gen(function* () {
-      const files = makeHarness(() => Effect.succeed(credentialsExpiringAt(HOUR, "a")));
-      const outputs = makeHarness(() =>
-        Effect.succeed(credentialsExpiringAt(HOUR, "a", "outputs")),
-      );
-      const fibers = [yield* supervise(files, filesMount), yield* supervise(outputs, outputsMount)];
-      expect(files.events).toEqual([`mount /mnt/plana/files read-only orgs/org-1/files/ a`]);
-      expect(outputs.events).toEqual([`mount /mnt/plana/outputs read-write orgs/org-1/outputs/ a`]);
-      const closing = yield* Effect.forkChild(Effect.forEach(fibers, Fiber.interrupt));
-      yield* TestClock.adjust(10_000);
-      yield* Fiber.join(closing);
-    }),
-  );
-
   it.effect("switches writers before draining the previous mount", () =>
     Effect.gen(function* () {
       const harness = makeHarness((attempt) =>

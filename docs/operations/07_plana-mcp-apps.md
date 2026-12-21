@@ -49,30 +49,7 @@ The dashboard and Executor apps ship separately. Deploy the host first and verif
 the capability on the target dashboard before switching an app to host rendering.
 An older dashboard will show the Markdown source, including link syntax.
 
-### Test a host change on the dev dashboard
-
-The `PlanaWeb` stack ([web.run.ts](../../infra/plana/web.run.ts)) builds the dashboard and
-deploys it to `plana-dashboard-web-dev` on `dashboard-dev.planasolutions.ai`. Cloudflare must
-route `dashboard-dev.planasolutions.ai/api/plana-auth/*` to `plana-policy-api-dev` ahead of
-the static site. This route is managed outside the repo. If it disappears, add
-the pattern above as a Worker route for `plana-policy-api-dev` in the Cloudflare
-dashboard for the `planasolutions.ai` zone. Keep the dashboard's custom domain
-on the static Worker. The dev policy Worker's
-`PLANA_AUTH_BASE_URL` must be `https://dashboard-dev.planasolutions.ai`.
-
-Vite embeds service URLs at build time and reads local env files and the shell, so deploy from a
-clean checkout without `.env*` files in the repo root, `apps/web` or `infra/plana`, and clear the
-shell as shown. In `infra/plana`, run:
-
-```sh
-(unset APP_VERSION NODE_ENV "${!VITE_@}" "${!T3CODE_@}" "${!EXPO_PUBLIC_@}"; PLANA_WEB_COMMIT=$(git rev-parse HEAD) PLANA_WEB_PROMOTE=true alchemy deploy web.run.ts --stage dev)
-```
-
-Without `PLANA_WEB_PROMOTE=true`, or when the dev JWKS or relay `/health` check fails, the
-build is uploaded at 0% traffic. The JWKS check also rejects the static site's HTML fallback
-if the auth route is missing. The first run over the wrangler-created Worker needs `--adopt`
-and goes live at 100%.
-
+To try a host change, deploy the dev dashboard (see [Deploy order](06_plana-auth.md#deploy-order)).
 For Markdown changes, check that `**Status** [Report](https://example.org/)` in a standalone app page
 shows bold text and a clickable link. Reopen the editor to verify the source is intact.
 
@@ -153,7 +130,7 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 ## 4. Live auto-refresh
 
 - **In-app clicks and agent edits** refresh the affected app’s sidebar rows. Agent edits and edits inside a project page also refresh the active page and mark other visited pages of that app stale. The sidebar uses the project page result for its header. Executor discovery (`search`, `describe`, `skills`) leaves pages alone. Calls with an unknown scope, mixed-app batches and `execute` refresh all apps.
-- **Installing or changing apps:** while a user has Plana open, T3 holds one `subscriptions/listen` stream open to Executor and re-lists the sidebar when the server sends `notifications/tools/list_changed` (a burst counts once). It needs no public URL and makes no polling calls. Open pages keep their data. If the stream drops, T3 reconnects after 15 seconds and re-lists once for anything missed. A server that answers `subscriptions/listen` with "method not found" is asked once per connection, then left alone.
+- **Installing or changing apps:** while a user has Plana open, T3 holds one `subscriptions/listen` stream open to Executor and re-lists the sidebar when the server sends `notifications/tools/list_changed` (a burst counts once). It needs no public URL and makes no polling calls. Open pages keep their data. If the stream drops, T3 reconnects after a short delay and re-lists once for anything missed. A server that answers `subscriptions/listen` with "method not found" is asked once per connection, then left alone.
 - **External changes (webhooks, cron jobs, teammates):** declare and emit an `McpServer.event` inside your app's write transaction. While a user has Plana open, T3 subscribes to Executor's `executor.app_event` webhook (`events/subscribe`) and triggers the same sidebar + in-place page refresh automatically (and unsubscribes when no clients are connected so paused sandboxes stay idle).
 
 ## 5. Keep cases that T3 lists as issues

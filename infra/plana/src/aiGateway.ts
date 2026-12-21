@@ -20,16 +20,12 @@ const AI_GATEWAY_PROVIDER_ALIASES: Readonly<Record<string, ManagedAiGatewayProvi
   azure: "azure-openai",
 };
 
-export interface ResolveAiGatewayProvidersOptions {
-  readonly azureConfigured?: boolean;
-}
-
 export const resolveEnabledAiGatewayProviders = (
   raw: string | undefined,
-  options?: ResolveAiGatewayProvidersOptions,
+  azureConfigured = false,
 ): ReadonlyArray<ManagedAiGatewayProvider> => {
   if (!raw?.trim()) {
-    return options?.azureConfigured ? MANAGED_AI_GATEWAY_PROVIDERS : ["anthropic"];
+    return azureConfigured ? MANAGED_AI_GATEWAY_PROVIDERS : ["anthropic"];
   }
   const tokens = raw
     .split(",")
@@ -45,11 +41,10 @@ export const EnabledAiGatewayProviders = Config.all({
   azureResourceName: Config.option(Config.String("AZURE_OPENAI_RESOURCE_NAME")),
 }).pipe(
   Config.map(({ raw, azureResourceName }) =>
-    resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw), {
-      azureConfigured: Option.isSome(
-        Option.filter(azureResourceName, (value) => value.trim().length > 0),
-      ),
-    }),
+    resolveEnabledAiGatewayProviders(
+      Option.getOrUndefined(raw),
+      Option.isSome(Option.filter(azureResourceName, (value) => value.trim().length > 0)),
+    ),
   ),
 );
 
@@ -69,7 +64,7 @@ export interface AiGatewayRuntimeContext {
   readonly orgId: string;
   readonly anthropic: boolean;
   readonly supportsLockedModel: boolean;
-  readonly azureOpenAi?: AzureOpenAiGatewayContext;
+  readonly azureOpenAi?: AzureOpenAiGatewayContext | undefined;
 }
 
 export const PlanaAzureOpenAiConfig = Config.all({
@@ -106,22 +101,20 @@ const formatCliToken = (token: string) =>
 const CODEX_GATEWAY_CONFIG_KEY =
   /^\s*(?:model|model_provider|profile|openai_base_url|model_providers(?:\.(?:plana-azure|"plana-azure"|'plana-azure')(?:\.[^=\s]+)?)?|shell_environment_policy(?:\.exclude)?|features\.multi_agent(?:_v2)?|agents\.enabled)\s*=/;
 
-const CODEX_CONFLICTING_VALUE_FLAGS = new Set([
-  "-m",
-  "--model",
-  "-p",
-  "--profile",
-  "--local-provider",
-]);
-const CODEX_CONFLICTING_VALUE_PREFIXES = [
-  "-m=",
-  "--model=",
-  "-p=",
-  "--profile=",
-  "--local-provider=",
-];
-
 const isConflictingFeatureFlagValue = (value: string) => value.trim().startsWith("multi_agent");
+const alwaysConflicts = () => true;
+const matchesGatewayConfigKey = (value: string) => CODEX_GATEWAY_CONFIG_KEY.test(value);
+const CODEX_CONFLICTING_FLAGS = new Map<string, (value: string) => boolean>([
+  ["-m", alwaysConflicts],
+  ["--model", alwaysConflicts],
+  ["-p", alwaysConflicts],
+  ["--profile", alwaysConflicts],
+  ["--local-provider", alwaysConflicts],
+  ["--enable", isConflictingFeatureFlagValue],
+  ["--disable", isConflictingFeatureFlagValue],
+  ["-c", matchesGatewayConfigKey],
+  ["--config", matchesGatewayConfigKey],
+]);
 
 const stripConflictingCodexArgs = (launchArgs: string | undefined): Array<string> => {
   const tokens = tokenizeCliArgs(launchArgs);
@@ -130,38 +123,15 @@ const stripConflictingCodexArgs = (launchArgs: string | undefined): Array<string
     const token = tokens[index]!;
     if (token === "--oss") continue;
     const normalized = token.replace(/^(-[cmp])(?=[^=])/u, "$1=");
-    if (CODEX_CONFLICTING_VALUE_FLAGS.has(normalized)) {
-      if (tokens[index + 1] !== undefined) index++;
-      continue;
-    }
-    if (CODEX_CONFLICTING_VALUE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
-      continue;
-    }
-    if (normalized === "--enable" || normalized === "--disable") {
-      const next = tokens[index + 1];
-      if (next !== undefined && isConflictingFeatureFlagValue(next)) {
+    const eq = normalized.indexOf("=");
+    const conflicts = CODEX_CONFLICTING_FLAGS.get(eq === -1 ? normalized : normalized.slice(0, eq));
+    if (conflicts) {
+      if (eq !== -1) {
+        if (conflicts(normalized.slice(eq + 1))) continue;
+      } else if (conflicts(tokens[index + 1] ?? "")) {
         index++;
         continue;
       }
-    } else if (
-      (normalized.startsWith("--enable=") &&
-        isConflictingFeatureFlagValue(normalized.slice("--enable=".length))) ||
-      (normalized.startsWith("--disable=") &&
-        isConflictingFeatureFlagValue(normalized.slice("--disable=".length)))
-    ) {
-      continue;
-    }
-    if (normalized === "-c" || normalized === "--config") {
-      const next = tokens[index + 1];
-      if (next !== undefined && CODEX_GATEWAY_CONFIG_KEY.test(next)) {
-        index++;
-        continue;
-      }
-    } else if (
-      (normalized.startsWith("-c=") && CODEX_GATEWAY_CONFIG_KEY.test(normalized.slice(3))) ||
-      (normalized.startsWith("--config=") && CODEX_GATEWAY_CONFIG_KEY.test(normalized.slice(9)))
-    ) {
-      continue;
     }
     kept.push(token);
   }

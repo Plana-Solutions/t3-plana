@@ -364,7 +364,7 @@ export function createMcpAppPagesAtoms<R, E>(
     if (
       existing &&
       existing.rowId === rowId &&
-      (existing.refreshGeneration ?? 0) === gen &&
+      existing.refreshGeneration === gen &&
       Equal.equals(existing.toolCall.arguments ?? {}, args)
     ) {
       return;

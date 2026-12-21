@@ -59,10 +59,9 @@ export function policyRule(document: ManagedPolicyDocument, ref: ManagedSettingR
 export function withPolicyValues(
   document: ManagedPolicyDocument,
   patch: Readonly<Record<string, unknown>>,
-  resolveKey: (key: string) => ManagedSettingRef | null,
 ): ManagedPolicyDocument {
   return Object.entries(patch).reduce((current, [key, value]) => {
-    const ref = resolveKey(key);
+    const ref = settingForKey(key);
     const schema = ref ? fieldSchema(ref) : undefined;
     if (!ref || !schema || value === undefined) return current;
     const encoded = Schema.encodeUnknownExit(schema)(value);

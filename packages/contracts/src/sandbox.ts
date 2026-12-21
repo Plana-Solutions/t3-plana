@@ -93,12 +93,6 @@ export class SandboxEnsureRpcError extends Schema.TaggedError<SandboxEnsureRpcEr
 
 export const SandboxAccountRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
 export type SandboxAccountRequest = typeof SandboxAccountRequest.Type;
-export const SandboxRestartRequest = SandboxAccountRequest;
-export type SandboxRestartRequest = SandboxAccountRequest;
-export const SandboxDeleteRequest = SandboxAccountRequest;
-export type SandboxDeleteRequest = SandboxAccountRequest;
-export const SandboxKeepAwakeRequest = SandboxAccountRequest;
-export type SandboxKeepAwakeRequest = SandboxAccountRequest;
 
 export class EnvironmentWakeRpcs extends RpcGroup.make(
   Rpc.make("retainIdleTunnel", { payload: EnvironmentWakeTarget, success: Schema.Boolean }),
@@ -107,10 +101,10 @@ export class EnvironmentWakeRpcs extends RpcGroup.make(
     success: SandboxEnsureResult,
     error: SandboxEnsureRpcError,
   }),
-  Rpc.make("restartSandbox", { payload: SandboxRestartRequest, error: SandboxEnsureRpcError }),
+  Rpc.make("restartSandbox", { payload: SandboxAccountRequest, error: SandboxEnsureRpcError }),
   Rpc.make("stopSandbox", { payload: SandboxAccountRequest, error: SandboxEnsureRpcError }),
-  Rpc.make("deleteSandbox", { payload: SandboxDeleteRequest, error: SandboxEnsureRpcError }),
-  Rpc.make("keepSandboxAwake", { payload: SandboxKeepAwakeRequest, error: SandboxEnsureRpcError }),
+  Rpc.make("deleteSandbox", { payload: SandboxAccountRequest, error: SandboxEnsureRpcError }),
+  Rpc.make("keepSandboxAwake", { payload: SandboxAccountRequest, error: SandboxEnsureRpcError }),
   Rpc.make("probeBootPhase", {
     payload: SandboxAccountRequest,
     success: Schema.NullOr(SandboxBootPhase),

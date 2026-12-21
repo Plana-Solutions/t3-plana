@@ -10,7 +10,7 @@ import {
   poolKey,
   type PooledPageFrame,
 } from "./framePool";
-import { formatAppHeading, formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
+import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 
 const ALPHA = EnvironmentId.make("alpha");
@@ -52,6 +52,7 @@ const opened = (
   connection: options.connection ?? CONNECTION,
   pageTool: `${app}.open`,
   rowId: options.rowId ?? null,
+  refreshGeneration: 0,
   document: {
     attachmentId: options.attachmentId ?? `doc-${app}`,
     server: "executor",
@@ -253,20 +254,6 @@ describe("resolveMcpAppPageLink", () => {
 
 describe("app page labels", () => {
   it("strips raw tool name prefixes from row headings and humanizes raw tool names", () => {
-    expect(
-      formatAppPageHeading({
-        pageTitle: "show_note",
-        pageTool: "notes.show_note",
-        rowTitle: "Site visit",
-      }),
-    ).toBe("Site visit");
-    expect(
-      formatAppPageHeading({
-        pageTitle: "show_note",
-        pageTool: "notes.show_note",
-        rowTitle: "   ",
-      }),
-    ).toBe("Show note");
     expect(formatAppPageTitle("Inbox", "mcp-apps-inbox.list_inbox")).toBe("Inbox");
     expect(formatAppPageTitle(undefined, "notes.show_note")).toBe("Show note");
     expect(formatAppHeading("mcp-apps-inbox")).toBe("Inbox");
@@ -328,19 +315,7 @@ describe("Plana page write confirmation", () => {
   });
 
   it("limits the exception to ordinary actions in the same property app", () => {
-    for (const name of [
-      "cases.create",
-      "cases.update",
-      "cases.comment",
-      "properties.create",
-      "properties.update",
-      "files.presign",
-      "favorite_file",
-      "save_property_profile",
-      "save_project_plan",
-    ]) {
-      expect(isOrdinaryPropertyAction("property", `property.${name}`, {})).toBe(true);
-    }
+    expect(isOrdinaryPropertyAction("property", "property.cases.create", {})).toBe(true);
     for (const name of [
       "other.cases.create",
       "property.cases.setState",

@@ -4,13 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   policyDraftSettings,
-  settingForKey,
   withHiddenSetting,
   withSettingsSection,
   withPolicyValues,
 } from "../components/settings/managedPolicyEdit.logic";
 import {
-  clientSettingPathsForRow,
   hiddenSettingRowIds,
   policyDocumentProblem,
   policyEntry,
@@ -43,16 +41,12 @@ describe("editing the company policy from Settings rows", () => {
       clientSettings: { toolCallVisibility: { value: "zen", locked: true } },
     };
     const edited = withHiddenSetting(
-      withPolicyValues(
-        start,
-        {
-          toolCallVisibility: "hideAll",
-          enableAgentBrowserAccess: false,
-          // Not something an admin manages: dropped.
-          favorites: [],
-        },
-        settingForKey,
-      ),
+      withPolicyValues(start, {
+        toolCallVisibility: "hideAll",
+        enableAgentBrowserAccess: false,
+        // Not something an admin manages: dropped.
+        favorites: [],
+      }),
       "chatWidth",
       true,
     );
@@ -77,14 +71,10 @@ describe("editing the company policy from Settings rows", () => {
         sidebarRowLayout: { value: { top: ["title"], hidden: ["branch"] }, locked: true },
       },
     };
-    const edited = withPolicyValues(
-      start,
-      {
-        sidebarRowLayout: { top: ["title", "spacer", "time"], hidden: ["branch"] },
-        fontSizeInterface: 16,
-      },
-      settingForKey,
-    );
+    const edited = withPolicyValues(start, {
+      sidebarRowLayout: { top: ["title", "spacer", "time"], hidden: ["branch"] },
+      fontSizeInterface: 16,
+    });
     expect(edited.clientSettings?.sidebarRowLayout).toEqual({
       value: { top: ["title", "spacer", "time"], hidden: ["branch"] },
       locked: true,
@@ -128,9 +118,7 @@ describe("company policy logic", () => {
     ).toBeUndefined();
   });
 
-  it("maps client setting rows and hidden setting row ids", () => {
-    expect(clientSettingPathsForRow("interface-font")).toEqual(["fontFamilySans"]);
-    expect(clientSettingPathsForRow(undefined)).toEqual([]);
+  it("maps hidden setting row ids", () => {
     expect([...hiddenSettingRowIds(["chatWidth", "defaultRuntimeMode"])]).toEqual([
       "chat-width",
       "default-permissions",

@@ -633,7 +633,7 @@ const make = Effect.gen(function* () {
           if (endsShare(item.event)) return [ended];
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
           const shown = hosted
-            ? customerReadOnly.streamItem(item)
+            ? { ...item, event: customerReadOnly.event(item.event) }
             : item.event.type === "turn-item.updated"
               ? { ...item, event: { ...item.event, payload: withoutFileText(item.event.payload) } }
               : item;
@@ -651,11 +651,9 @@ const make = Effect.gen(function* () {
         // `authorize` decides whether the link still works.
         Stream.catchCause(() => Stream.empty),
       );
-    const untilExpiry = share.colleagues
-      ? Effect.never
-      : Effect.sleep(
-          Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
-        );
+    const untilExpiry = Effect.sleep(
+      Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
+    );
     const projection = hosted ? customerReadOnly.thread(snapshot.projection) : snapshot.projection;
     const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
@@ -797,11 +795,9 @@ const make = Effect.gen(function* () {
         Stream.runHead,
         Effect.ignore,
       );
-    const untilExpiry = share.colleagues
-      ? Effect.never
-      : Effect.sleep(
-          Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
-        );
+    const untilExpiry = Effect.sleep(
+      Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
+    );
     return commandOutputs.subscribe({ threadId: item.threadId, itemId: item.id }).pipe(
       // A lost hub stream ends the output; the row reloads it when reopened.
       Stream.catchCause(() => Stream.empty),

@@ -160,11 +160,10 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
-  const layerDiscovery = RelayEnvironmentDiscovery.layer;
   const layerSandboxEnsure = SandboxEnsure.layer.pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
-    layerDiscovery,
+    RelayEnvironmentDiscovery.layer,
     layerSandboxEnsure,
     layerOnboarding,
     ConnectionResolver.layer,

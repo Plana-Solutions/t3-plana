@@ -2088,21 +2088,15 @@ export const layerWsRpc = (
         return Effect.all(
           [
             command.type === "message.dispatch"
-              ? Effect.gen(function* () {
-                  const binding = analytics.planaBinding ?? null;
-                  const records = binding
-                    ? yield* threadManagement
-                        .getThreadRecords(command.threadId, [])
-                        .pipe(Effect.orElseSucceed(() => null))
-                    : null;
-                  return yield* analytics.record("client.turn.requested", originProps, {
-                    plana: {
-                      binding,
-                      project: PlanaAnalytics.linkedProject(records?.thread.issues),
-                      question: { threadId: command.threadId, messageId: command.messageId },
-                    },
-                  });
-                })
+              ? PlanaAnalytics.turnRequested(
+                  analytics,
+                  originProps,
+                  { threadId: command.threadId, messageId: command.messageId },
+                  threadManagement.getThreadRecords(command.threadId, []).pipe(
+                    Effect.map((records) => records.thread.issues),
+                    Effect.orElseSucceed(() => undefined),
+                  ),
+                )
               : Effect.void,
             usage === undefined
               ? Effect.void
@@ -3091,36 +3085,17 @@ export const layerWsRpc = (
                 )
                 .pipe(
                   // A resumed launch is a retry of one already counted.
-                  Effect.tap((result) => {
-                    if (result.resumed) return Effect.void;
-                    const project = PlanaAnalytics.linkedProject(result.projection.thread.issues);
-                    const message = input.initialMessage;
-                    return analytics
-                      .record(
-                        "client.thread.started",
-                        {
-                          ...originProps,
-                          workspaceStrategy: input.workspaceStrategy.type,
-                        },
-                        { plana: { project } },
-                      )
-                      .pipe(
-                        Effect.andThen(
-                          message === undefined
-                            ? Effect.void
-                            : analytics.record("client.turn.requested", originProps, {
-                                plana: {
-                                  project,
-                                  question: PlanaAnalytics.initialQuestion(
-                                    result,
-                                    message.messageId,
-                                  ),
-                                },
-                              }),
+                  Effect.tap((result) =>
+                    result.resumed
+                      ? Effect.void
+                      : PlanaAnalytics.threadStarted(
+                          analytics,
+                          originProps,
+                          input.workspaceStrategy.type,
+                          result,
+                          input.initialMessage,
                         ),
-                        Effect.ignore,
-                      );
-                  }),
+                  ),
                   Effect.map((result) => ({
                     ...result,
                     projection: projectThreadProjectionForWire(result.projection),

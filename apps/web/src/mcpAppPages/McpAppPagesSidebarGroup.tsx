@@ -25,7 +25,6 @@ import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
-import { preloadMcpAppPageView } from "./preload";
 import { mcpAppPages } from "./state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
@@ -231,6 +230,10 @@ export function useAppPageLink(environmentId: EnvironmentId) {
     pageTool: string,
     onClick?: () => void,
     search?: { row?: string; args?: Readonly<Record<string, unknown>> },
+    prefetch?: {
+      readonly readOnly: boolean | undefined;
+      readonly arguments?: Readonly<Record<string, unknown>> | undefined;
+    },
   ) => {
     const params = { environmentId, pageTool };
     const to = "/$environmentId/pages/$pageTool";
@@ -238,9 +241,20 @@ export function useAppPageLink(environmentId: EnvironmentId) {
       (row ?? null) === (search?.row ?? null) &&
       matchRoute({ to, params }) !== false &&
       (!search || search.row !== undefined || deepEqual(args ?? {}, search.args ?? {}));
+    const onPrefetch =
+      prefetch && canOpen && !isActive
+        ? () =>
+            prefetchAppPage(prefetch.readOnly, {
+              environmentId,
+              pageTool,
+              ...(search?.row === undefined ? {} : { rowId: search.row }),
+              ...(prefetch.arguments === undefined ? {} : { arguments: prefetch.arguments }),
+            })
+        : undefined;
     return {
       isActive,
       disabled: !canOpen,
+      ...(onPrefetch ? { onFocus: onPrefetch, onPointerEnter: onPrefetch } : {}),
       ...(canOpen
         ? {
             render: (
@@ -262,7 +276,7 @@ export function prefetchAppPage(
   readOnly: boolean | undefined,
   input: Parameters<typeof mcpAppPages.prefetchPage>[1],
 ) {
-  preloadMcpAppPageView();
+  void import("./McpAppPageView").catch(() => undefined);
   if (readOnly) mcpAppPages.prefetchPage(appAtomRegistry, input);
 }
 
@@ -298,24 +312,18 @@ export function AppPagesMenu({
         const showAppHeading = !flat && pages.length !== 1 && groups.size > 0;
         const rows = Array.from(groups, ([collection, entries]) => {
           const items = entries.map((row) => {
-            const target = link(row.pageTool, onNavigate, { row: row.id });
-            const prefetch = () => {
-              if (target.disabled || target.isActive) return;
-              prefetchAppPage(row.action !== "create" && readOnlyPages.has(row.pageTool), {
-                environmentId,
-                pageTool: row.pageTool,
-                rowId: row.id,
+            const target = link(
+              row.pageTool,
+              onNavigate,
+              { row: row.id },
+              {
+                readOnly: row.action !== "create" && readOnlyPages.has(row.pageTool),
                 arguments: row.arguments,
-              });
-            };
+              },
+            );
             return (
               <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
-                <SidebarMenuButton
-                  size="sm"
-                  {...target}
-                  onFocus={prefetch}
-                  onPointerEnter={prefetch}
-                >
+                <SidebarMenuButton size="sm" {...target}>
                   {row.action === "create" ? (
                     <PlusIcon className="size-4" />
                   ) : flat ? (
@@ -358,19 +366,12 @@ export function AppPagesMenu({
         return (
           <Fragment key={app.id}>
             {pages.map((page) => {
-              const target = link(page.pageTool, onNavigate, flat ? {} : undefined);
-              const prefetch = () => {
-                if (target.disabled || target.isActive) return;
-                prefetchAppPage(page.readOnly, { environmentId, pageTool: page.pageTool });
-              };
+              const target = link(page.pageTool, onNavigate, flat ? {} : undefined, {
+                readOnly: page.readOnly,
+              });
               return (
                 <SidebarMenuItem key={page.pageTool}>
-                  <SidebarMenuButton
-                    size={flat ? "sm" : "default"}
-                    {...target}
-                    onFocus={prefetch}
-                    onPointerEnter={prefetch}
-                  >
+                  <SidebarMenuButton size={flat ? "sm" : "default"} {...target}>
                     <AppWindowIcon className="size-4" />
                     <span className={flat ? "min-w-0 flex-1 truncate" : "flex-1 truncate"}>
                       {formatAppPageTitle(page.title, page.pageTool)}

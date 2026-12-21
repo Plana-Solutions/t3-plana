@@ -37,6 +37,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { ManagedControl } from "../ManagedPolicy";
 import { Switch } from "../ui/switch";
 import { useManagedPolicyEditor } from "./managedPolicyEdit";
+import { settingForKey, settingForRow } from "./managedPolicyEdit.logic";
 import {
   SettingResetButton,
   SettingsRow,
@@ -450,8 +451,8 @@ function FontFamilySettingsRow({
   const sizeInertInPolicyMode =
     policyEditor !== null &&
     id !== undefined &&
-    policyEditor.settingForRow(id) !== null &&
-    policyEditor.settingForKey(size.settingKey) === null;
+    settingForRow(id) !== null &&
+    settingForKey(size.settingKey) === null;
   const trimmed = value.trim();
   const [draft, setDraft] = useState(value);
   const [draftSettled, setDraftSettled] = useState(true);

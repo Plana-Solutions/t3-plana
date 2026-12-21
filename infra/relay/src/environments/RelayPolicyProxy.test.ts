@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
 
@@ -16,14 +16,7 @@ describe("RelayPolicyProxy", () => {
     "resolves user -> orgId, mints org-scoped HMAC token, forwards If-None-Match/ETag/304, and isolates tenants",
     () =>
       Effect.gen(function* () {
-        const seenRequests: Array<{
-          readonly url: string;
-          readonly authorization: string | undefined;
-          readonly ifNoneMatch: string | undefined;
-          readonly traces: string | undefined;
-          readonly history: string | undefined;
-          readonly lockedModel: string | undefined;
-        }> = [];
+        const seenRequests: Array<HttpClientRequest.HttpClientRequest> = [];
         let orgForUser = "org_alpha";
         let resolveCalls = 0;
 
@@ -31,14 +24,7 @@ describe("RelayPolicyProxy", () => {
           Effect.gen(function* () {
             const auth = request.headers.authorization;
             const ifNoneMatch = request.headers["if-none-match"];
-            seenRequests.push({
-              url: request.url,
-              authorization: auth,
-              ifNoneMatch,
-              traces: request.headers["x-t3-agent-traces"],
-              history: request.headers["x-t3-trace-history"],
-              lockedModel: request.headers["x-t3-locked-model"],
-            });
+            seenRequests.push(request);
 
             const bearer = auth?.replace(/^Bearer\s+/u, "") ?? "";
             const verified = yield* verifyPolicyReadToken(SIGNING_KEY, bearer);
@@ -94,9 +80,9 @@ describe("RelayPolicyProxy", () => {
 
         // Initial load returns document + ETag.
         const first = yield* proxy.getForUser({ userId: "user_1", agentTraces: true });
-        expect(seenRequests[0]?.traces).toBe("1");
-        expect(seenRequests[0]?.history).toBeUndefined();
-        expect(seenRequests[0]?.lockedModel).toBeUndefined();
+        expect(seenRequests[0]?.headers["x-t3-agent-traces"]).toBe("1");
+        expect(seenRequests[0]?.headers["x-t3-trace-history"]).toBeUndefined();
+        expect(seenRequests[0]?.headers["x-t3-locked-model"]).toBeUndefined();
         expect(first).toEqual({
           analytics,
           _tag: "Loaded",
@@ -113,8 +99,8 @@ describe("RelayPolicyProxy", () => {
           traceHistory: true,
           supportsLockedModel: true,
         });
-        expect(seenRequests[1]?.history).toBe("1");
-        expect(seenRequests[1]?.lockedModel).toBe("1");
+        expect(seenRequests[1]?.headers["x-t3-trace-history"]).toBe("1");
+        expect(seenRequests[1]?.headers["x-t3-locked-model"]).toBe("1");
         expect(second).toEqual({
           analytics: { ...analytics, reportingId: "d".repeat(64) },
           _tag: "NotModified",
@@ -133,7 +119,7 @@ describe("RelayPolicyProxy", () => {
           etag: '"etag-v1"',
         });
         expect(resolveCalls).toBe(2);
-        expect(seenRequests[2]?.traces).toBeUndefined();
+        expect(seenRequests[2]?.headers["x-t3-agent-traces"]).toBeUndefined();
         expect(seenRequests[2]?.url).toBe("http://plana-policy/v1/orgs/org_beta/policy");
         // Explicit invalidation forces immediate org re-resolution before TTL expiry.
         orgForUser = "org_gamma";

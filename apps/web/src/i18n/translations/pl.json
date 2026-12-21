@@ -3759,7 +3759,6 @@
   "5dcd1920bf4390e5": "Zaloguj się do T3 Connect przed wyrejestrowaniem środowiska.",
   "90eecee7de5a621f": "Zaloguj się do T3 Connect przed powiązaniem T3 Chat.",
   "165d0f587b040a74": "Zaloguj się do T3 Connect przed usunięciem powiązania T3 Chat.",
-  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "92ec6fee3f2afee1": "Zaloguj się do T3 Connect, zanim dodasz lub odrzucisz komputer.",
   "4ab74e5b04bcbbdb": "Zaloguj się do T3 Connect przed załadowaniem danych relay.",
   "f50c2c167df8c59e": "Nie udało się załadować danych T3 Connect.",
@@ -10252,17 +10251,6 @@
   "6d888da071961105": "No provider is pinned.",
   "68a76cecbc1e0b6d": "Dodaj zmienną",
   "333669142c508e38": "Nothing has changed yet.",
-  "76ca411a671eef05": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f69f84323aa6210b": "Podgląd widoku klienta",
   "491523e0a5acb2f8": "Deweloper",
   "99afca88f813c94a": "Ukryj dane wejściowe i wyjściowe narzędzi, czasy wykonania, błędy i podsumowania rozumowania w swoich czatach. Udostępnione czaty zawsze korzystają z widoku klienta.",
@@ -10311,18 +10299,9 @@
   "bb528d9a061e2be4": "Uses the app server from Settings → Tools, so there is no key to add here.",
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
   "78a1a02732fc74e8": "Wyloguj się",
-  "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
   "865dcc28f3457471": "Twój obszar roboczy jest przygotowywany",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "85f313cb85aaf771": "Wybudzanie obszaru roboczego…",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "782fff46e5fd792e": "Opening your workspace…",
@@ -10522,8 +10501,6 @@
   "8083855caa76e0e9": "Logowanie agenta",
   "d932b7ebd3eaf0d5": "Łączenie z T3 Connect",
   "c676da8becd21c5a": "Chwila, Twoje konto się wczytuje.",
-  "d6c43dfe20214413": "Zaloguj się, aby zatwierdzić",
-  "28febb238a1a8954": "Zaloguj się do T3 Connect kontem, z którym powiązane jest to środowisko.",
   "f1002e7e5d33605c": "Użyj zamiast tego kodu logowania",
   "5913b58cf86d9b58": "Użyj innego konta",
   "cbb0ab0547a749c5": "Tylko odczyt",
@@ -13204,9 +13181,7 @@
   "be7772d0ebb06b2d": "Przejdź na Tailscale albo zdobądź więcej tuneli, powiązując swoją subskrypcję T3 Chat (przepraszamy!)",
   "a774184c3c531c9b": "Przejdź na Tailscale albo zdobądź więcej tuneli, ulepszając swoją subskrypcję T3 Chat (przepraszamy!)",
   "a9a310f1ecb28055": "Przejdź na Tailscale albo wyrejestruj środowisko, z którego już nie korzystasz (przepraszamy!)",
-  "2e8204f5adb9ab51": "Powiąż T3 Chat",
   "7364ee75aca1673d": "Ulepsz w T3 Chat",
-  "15d0b952ce2b6cf7": "Zarządzaj tunelami",
   "2851d4a61427a90d": "Skończyły Ci się tunele (kosztują nas pieniądze).",
   "923433741e1c10a2": "Połączono",
   "55deb73d09aefc3a": "Oczekiwanie na zatwierdzenie…",
@@ -24932,13 +24907,11 @@
   "f4e83995febb999d": "Zapisano w tej przeglądarce. Wyczyszczenie danych witryny usunie te dokumenty.",
   "e21b4f3124b08ed0": "Szukaj według nazwy, projektu lub nieruchomości",
   "328bcafd675576ce": "Pokaż aktywne",
-  "3a7c4d8b58c5c28b": "Pokaż przykład",
   "0bff008d5420b92f": "Nie ma tu jeszcze dokumentów.",
   "d4b3872b0d2d5bfd": "Edytuj dokument",
   "303a4d1689600a24": "Zapisano w tej przeglądarce. Powiązania służą do wyszukiwania lokalnego.",
   "6041a99c694416eb": "Dodaj plik Markdown lub HTML",
   "7e5a0d70ab395ff2": "Wybierz plik mniejszy niż 5 MB.",
-  "59f11d7567e61a07": "Przykładowa odpowiedź · Markdown + HTML",
   "5dab0c42dd3a2389": "Poprzednia wersja",
   "94eb97dc771600c7": "Archiwizuj dokument",
   "91eea67ad057b7e0": "Zamknąć dokumenty robocze i odrzucić niezapisane zmiany?",

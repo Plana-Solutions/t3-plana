@@ -270,13 +270,10 @@ export function isManagedClientSettingPath(
   summary: Pick<ManagedPolicySummary, "clientSettings"> | undefined,
   path: string,
 ): boolean {
-  const entries = summary?.clientSettings;
-  if (entries === undefined) return false;
-  return Object.entries(entries).some(
-    ([locked, setting]) =>
-      setting.locked &&
-      (locked === path || locked.startsWith(`${path}.`) || path.startsWith(`${locked}.`)),
+  const lockedSettings = Object.entries(summary?.clientSettings ?? {}).flatMap(([key, setting]) =>
+    setting.locked ? [key] : [],
   );
+  return isManagedSettingPath({ lockedSettings }, path);
 }
 
 /** The one shape users see when policy refuses something: "Example Corp's policy does not allow webhook tasks." */

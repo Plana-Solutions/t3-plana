@@ -3113,7 +3113,6 @@
   "5dcd1920bf4390e5": "Inicia sesión en T3 Connect antes de dar de baja un entorno.",
   "90eecee7de5a621f": "Inicia sesión en T3 Connect antes de vincular T3 Chat.",
   "165d0f587b040a74": "Inicia sesión en T3 Connect antes de desvincular T3 Chat.",
-  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "92ec6fee3f2afee1": "Inicia sesión en T3 Connect antes de añadir o rechazar un equipo.",
   "4ab74e5b04bcbbdb": "Inicia sesión en T3 Connect antes de cargar los datos del relay.",
   "f50c2c167df8c59e": "No se pudieron cargar los datos de T3 Connect.",
@@ -9299,17 +9298,6 @@
   "6d888da071961105": "No provider is pinned.",
   "68a76cecbc1e0b6d": "Añadir variable",
   "333669142c508e38": "Nothing has changed yet.",
-  "76ca411a671eef05": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f69f84323aa6210b": "Vista previa del cliente",
   "491523e0a5acb2f8": "Desarrollador",
   "99afca88f813c94a": "Oculta las entradas y salidas de las herramientas, los tiempos, los errores y los resúmenes de razonamiento en tus chats. Los chats compartidos siempre usan la vista del cliente.",
@@ -9358,18 +9346,9 @@
   "bb528d9a061e2be4": "Uses the app server from Settings → Tools, so there is no key to add here.",
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
   "78a1a02732fc74e8": "Cerrar sesión",
-  "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
   "865dcc28f3457471": "Se está preparando tu espacio de trabajo",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "85f313cb85aaf771": "Activando tu espacio de trabajo…",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "782fff46e5fd792e": "Opening your workspace…",
@@ -9565,8 +9544,6 @@
   "8083855caa76e0e9": "Inicio de sesión del agente",
   "d932b7ebd3eaf0d5": "Conectando con T3 Connect",
   "c676da8becd21c5a": "Un momento mientras se carga tu cuenta.",
-  "d6c43dfe20214413": "Inicia sesión para aprobar",
-  "28febb238a1a8954": "Inicia sesión en T3 Connect con la cuenta a la que está vinculado este entorno.",
   "f1002e7e5d33605c": "Usar un código de inicio de sesión",
   "5913b58cf86d9b58": "Usar otra cuenta",
   "cbb0ab0547a749c5": "Solo lectura",
@@ -12147,9 +12124,7 @@
   "be7772d0ebb06b2d": "Cámbiate a Tailscale o consigue más túneles vinculando tu suscripción de T3 Chat (¡lo sentimos!)",
   "a774184c3c531c9b": "Cámbiate a Tailscale o consigue más túneles mejorando tu suscripción de T3 Chat (¡lo sentimos!)",
   "a9a310f1ecb28055": "Cámbiate a Tailscale o da de baja un entorno que ya no uses (¡lo sentimos!)",
-  "2e8204f5adb9ab51": "Vincular T3 Chat",
   "7364ee75aca1673d": "Mejora en T3 Chat",
-  "15d0b952ce2b6cf7": "Gestionar túneles",
   "2851d4a61427a90d": "Te has quedado sin túneles (nos cuestan dinero).",
   "923433741e1c10a2": "Conectado",
   "55deb73d09aefc3a": "Esperando aprobación…",
@@ -23291,13 +23266,11 @@
   "f4e83995febb999d": "Guardados en este navegador. Si borras los datos del sitio, perderás estos documentos.",
   "e21b4f3124b08ed0": "Buscar por nombre, proyecto o propiedad",
   "328bcafd675576ce": "Mostrar activos",
-  "3a7c4d8b58c5c28b": "Ver ejemplo",
   "0bff008d5420b92f": "Aún no hay documentos aquí.",
   "d4b3872b0d2d5bfd": "Editar documento",
   "303a4d1689600a24": "Se guarda en este navegador. Los vínculos sirven para la búsqueda local.",
   "6041a99c694416eb": "Añadir un archivo Markdown o HTML",
   "7e5a0d70ab395ff2": "Elige un archivo de menos de 5 MB.",
-  "59f11d7567e61a07": "Ejemplo de respuesta · Markdown + HTML",
   "5dab0c42dd3a2389": "Versión anterior",
   "94eb97dc771600c7": "Archivar documento",
   "91eea67ad057b7e0": "¿Cerrar los documentos de trabajo y descartar los cambios sin guardar?",

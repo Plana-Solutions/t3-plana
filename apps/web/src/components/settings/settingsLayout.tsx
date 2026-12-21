@@ -29,7 +29,7 @@ import {
 import { cn } from "../../lib/utils";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { ManagedPolicyRowControls, useManagedPolicyEditor } from "./managedPolicyEdit";
-import { clientSettingPathsForRow } from "../../plana/companyPolicy.logic";
+import { settingForRow } from "./managedPolicyEdit.logic";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -384,7 +384,7 @@ function VisibleSettingsRow({
   const policyEditor = useManagedPolicyEditor();
   // Only search rows can belong to a policy; a row without an id keeps working as usual.
   const policyEditing = policyEditor !== null && rowProps.id !== undefined;
-  const policySetting = policyEditing ? policyEditor.settingForRow(rowProps.id) : null;
+  const policySetting = policyEditing ? settingForRow(rowProps.id) : null;
   const primarySettingsAvailable = usePrimarySettingsAvailable();
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -401,23 +401,27 @@ function VisibleSettingsRow({
   const serverConfigs = useServerConfigs();
   // Client locks follow the active policy; server locks follow the selected targets.
   const clientPolicy = useAtomValue(globalManagedPolicyAtom);
-  const clientPaths = managedPaths ?? clientSettingPathsForRow(rowProps.id);
+  const rowSetting = settingForRow(rowProps.id);
+  const clientPaths =
+    managedPaths ?? (rowSetting?.scope === "client" ? [rowSetting.key] : EMPTY_MANAGED_PATHS);
   const lockablePaths = [...settingKeys, ...(managedPaths ?? EMPTY_MANAGED_PATHS)];
+  const serverManagedBy =
+    lockablePaths.length === 0
+      ? undefined
+      : (context
+          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
+          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
+        )
+          .map((config) => config?.managedPolicy)
+          .find(
+            (policy) =>
+              policy !== undefined &&
+              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+          )?.organization;
   const managedBy =
     clientPolicy && clientPaths.some((path) => isManagedClientSettingPath(clientPolicy, path))
       ? clientPolicy.organization
-      : lockablePaths.length === 0
-        ? undefined
-        : (context
-            ? context.connectedEnvironments.map((environment) => environment.serverConfig)
-            : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
-          )
-            .map((config) => config?.managedPolicy)
-            .find(
-              (policy) =>
-                policy !== undefined &&
-                lockablePaths.some((path) => isManagedSettingPath(policy, path)),
-            )?.organization;
+      : serverManagedBy;
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
   const isProjectScope =

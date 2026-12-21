@@ -57,7 +57,7 @@ export interface Attribution {
   readonly turns?: ReadonlyArray<TurnTokenUsage | undefined>;
 }
 
-export function initialQuestion(
+function initialQuestion(
   result: {
     readonly threadId: string;
     readonly projection: { readonly runs: readonly { readonly userMessageId: string }[] };
@@ -67,6 +67,45 @@ export function initialQuestion(
   const runs = result.projection.runs;
   const messageId = supplied ?? (runs.length === 1 ? runs[0]?.userMessageId : undefined);
   return messageId ? { threadId: result.threadId, messageId } : undefined;
+}
+
+export const turnRequested = Effect.fn("PlanaAnalytics.turnRequested")(function* (
+  analytics: AnalyticsService["Service"],
+  props: Readonly<Record<string, unknown>>,
+  question: { readonly threadId: string; readonly messageId: string },
+  issues: Effect.Effect<ReadonlyArray<ThreadIssueKey> | undefined>,
+) {
+  const binding = analytics.planaBinding ?? null;
+  const project = binding ? linkedProject(yield* issues) : undefined;
+  return yield* analytics.record("client.turn.requested", props, {
+    plana: { binding, project, question },
+  });
+});
+
+export function threadStarted(
+  analytics: AnalyticsService["Service"],
+  props: Readonly<Record<string, unknown>>,
+  workspaceStrategy: string,
+  result: Parameters<typeof initialQuestion>[0] & {
+    readonly projection: {
+      readonly thread: { readonly issues?: ReadonlyArray<ThreadIssueKey> | undefined };
+    };
+  },
+  message: { readonly messageId?: string | undefined } | undefined,
+) {
+  const project = linkedProject(result.projection.thread.issues);
+  return analytics
+    .record("client.thread.started", { ...props, workspaceStrategy }, { plana: { project } })
+    .pipe(
+      Effect.andThen(
+        message === undefined
+          ? Effect.void
+          : analytics.record("client.turn.requested", props, {
+              plana: { project, question: initialQuestion(result, message.messageId) },
+            }),
+      ),
+      Effect.ignore,
+    );
 }
 
 function identifiers(context: PlanaAnalyticsContext, attribution?: Attribution) {

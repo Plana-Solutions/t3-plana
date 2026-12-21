@@ -189,8 +189,7 @@ const provisionCustomer = async (
     // User creation can succeed before the first membership insert fails.
     const unavailable =
       account &&
-      (account.user.emailVerified ||
-        account.accounts.length > 0 ||
+      (active ||
         (await context.adapter.findOne({
           model: "member",
           where: [{ field: "userId", value: account.user.id }],

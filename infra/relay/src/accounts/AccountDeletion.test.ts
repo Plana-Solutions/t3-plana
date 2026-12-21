@@ -63,6 +63,12 @@ const webhookRequest = Effect.fn(function* (
   );
 });
 
+const respond = (request: ReturnType<typeof webhookRequest>) =>
+  request.pipe(
+    Effect.flatMap(AccountDeletion.handleAccountWebhook),
+    Effect.map((response) => response.status),
+  );
+
 const deletionLookup = (isDeleted: () => boolean) =>
   Layer.succeed(RelayDb.RelayDb, {
     select: () => ({
@@ -79,11 +85,6 @@ describe("Plana account webhook", () => {
     const requested: Array<string> = [];
     const revoked: string[] = [];
     let stopped = false;
-    const respond = (request: ReturnType<typeof webhookRequest>) =>
-      request.pipe(
-        Effect.flatMap(AccountDeletion.handleAccountWebhook),
-        Effect.map((response) => response.status),
-      );
     return Effect.gen(function* () {
       yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
       const userDeleted = { type: "user.deleted", data: { id: "user_1" } };
@@ -161,19 +162,11 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
       yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
       // Every Plana account belongs to an organization, so an event without one is malformed.
       const withoutOrg = { type: "user.created", data: { id: "user_no_org" } };
-      const noOrgStatus = yield* webhookRequest(withoutOrg).pipe(
-        Effect.flatMap(AccountDeletion.handleAccountWebhook),
-        Effect.map((response) => response.status),
-      );
-      expect(noOrgStatus).toBe(400);
+      expect(yield* respond(webhookRequest(withoutOrg))).toBe(400);
       expect(queued).toEqual([]);
 
       const created = { type: "user.created", data: { id: "user_new", orgId: "org_acme" } };
-      const status = yield* webhookRequest(created).pipe(
-        Effect.flatMap(AccountDeletion.handleAccountWebhook),
-        Effect.map((response) => response.status),
-      );
-      expect(status).toBe(200);
+      expect(yield* respond(webhookRequest(created))).toBe(200);
       expect(queued).toEqual([{ userId: "user_new", orgId: "org_acme" }]);
 
       // The sandbox is the account's own, so it links with a grant for its environment alone.
@@ -187,10 +180,7 @@ describe("Plana account webhook on a relay that runs sandboxes", () => {
       ]);
       expect(outcomes).toEqual(["ack"]);
 
-      const wake = webhookRequest({ type: "sandbox.wake", data: { id: "user_new" } }).pipe(
-        Effect.flatMap(AccountDeletion.handleAccountWebhook),
-        Effect.map((response) => response.status),
-      );
+      const wake = respond(webhookRequest({ type: "sandbox.wake", data: { id: "user_new" } }));
       expect(yield* wake).toBe(503);
       expect(ensured).toHaveLength(1);
       // A failed ensure goes back to the queue, which retries it and then dead-letters it.

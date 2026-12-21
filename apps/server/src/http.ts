@@ -922,17 +922,15 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     const provisionedEnvironmentId = Option.getOrUndefined(
-      yield* ServerEnvironment.readProvisionedEnvironmentId.pipe(
-        Effect.orElseSucceed(() => Option.none()),
-      ),
+      yield* ServerEnvironment.readProvisionedEnvironmentId,
     );
     const hostedAppUrl = Option.getOrUndefined(
       yield* Config.option(explicitHostedAppUrlConfig).pipe(
         Effect.orElseSucceed(() => Option.none()),
       ),
     );
-    if (!isDirectWebUiAllowed({ provisionedEnvironmentId, hostedAppUrl })) {
-      const redirectUrl = directWebUiRedirectUrl({ hostedAppUrl });
+    if (!isDirectWebUiAllowed(provisionedEnvironmentId)) {
+      const redirectUrl = directWebUiRedirectUrl(hostedAppUrl);
       return redirectUrl !== null
         ? HttpServerResponse.redirect(redirectUrl, { status: 302 })
         : HttpServerResponse.text("Not Found", { status: 404 });

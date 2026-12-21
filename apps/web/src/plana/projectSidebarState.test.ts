@@ -43,6 +43,12 @@ const link: PendingCaseLink = {
 
 const newChatShell = () =>
   Atom.make<{ readonly issues?: ReadonlyArray<ThreadIssueLink> } | null>(null).pipe(Atom.keepAlive);
+const mountCaseLinks = (storage = createMemoryStorage(), now: () => number = Date.now) => {
+  const shell = newChatShell();
+  const links = createCaseLinkAtoms({ threadShellAtom: () => shell, storage, now });
+  const registry = AtomRegistry.make();
+  return { shell, links, registry, [Symbol.dispose]: registry.mount(links.watcher) };
+};
 const issueLink = ({
   key,
   url,
@@ -150,13 +156,8 @@ describe("Plana project sidebar", () => {
   });
 
   it("keeps a chat's case link until the created chat carries it", () => {
-    const shell = newChatShell();
-    const links = createCaseLinkAtoms({
-      threadShellAtom: () => shell,
-      storage: createMemoryStorage(),
-    });
-    const registry = AtomRegistry.make();
-    const unmount = registry.mount(links.watcher);
+    using mounted = mountCaseLinks();
+    const { shell, links, registry } = mounted;
 
     links.request(registry, link);
     expect(links.forDraft(registry, threadRef, link.projectId)).toEqual(link);
@@ -172,23 +173,16 @@ describe("Plana project sidebar", () => {
 
     registry.set(shell, { issues: [issueLink(link)] });
     expect(registry.get(links.pending)).toEqual([]);
-    unmount();
   });
 
   it("keeps a replacement draft link when the previous chat's link arrives", () => {
-    const shell = newChatShell();
-    const links = createCaseLinkAtoms({
-      threadShellAtom: () => shell,
-      storage: createMemoryStorage(),
-    });
-    const registry = AtomRegistry.make();
-    const unmount = registry.mount(links.watcher);
+    using mounted = mountCaseLinks();
+    const { shell, links, registry } = mounted;
     links.request(registry, link);
     const replacement = { ...link, key: caseIssueKey("another-app", project) };
     links.request(registry, replacement);
     registry.set(shell, { issues: [issueLink(link)] });
     expect(links.forDraft(registry, threadRef, link.projectId)).toEqual(replacement);
-    unmount();
   });
 
   it("keeps a pending link across a reload until the chat exists", () => {
@@ -201,20 +195,15 @@ describe("Plana project sidebar", () => {
     });
     beforeReload.request(AtomRegistry.make(), link);
 
-    const shell = newChatShell();
-    const afterReload = createCaseLinkAtoms({
-      threadShellAtom: () => shell,
-      storage,
-      now: () => now,
-    });
-    const registry = AtomRegistry.make();
-    const unmount = registry.mount(afterReload.watcher);
-    expect(registry.get(afterReload.pending)).toHaveLength(1);
+    {
+      using afterReload = mountCaseLinks(storage, () => now);
+      const { shell, links, registry } = afterReload;
+      expect(registry.get(links.pending)).toHaveLength(1);
 
-    expect(afterReload.forDraft(registry, threadRef, link.projectId)).toEqual(link);
-    registry.set(shell, { issues: [issueLink(link)] });
-    expect(registry.get(afterReload.pending)).toEqual([]);
-    unmount();
+      expect(links.forDraft(registry, threadRef, link.projectId)).toEqual(link);
+      registry.set(shell, { issues: [issueLink(link)] });
+      expect(registry.get(links.pending)).toEqual([]);
+    }
 
     beforeReload.request(AtomRegistry.make(), link);
     now += PENDING_CASE_LINK_TTL_MS + 1;

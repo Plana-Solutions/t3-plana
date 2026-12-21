@@ -2746,7 +2746,6 @@
   "5dcd1920bf4390e5": "환경 등록을 해제하기 전에 T3 Connect에 로그인하세요.",
   "90eecee7de5a621f": "T3 Chat을 연결하기 전에 T3 Connect에 로그인하세요.",
   "165d0f587b040a74": "T3 Chat 연결을 해제하기 전에 T3 Connect에 로그인하세요.",
-  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "92ec6fee3f2afee1": "컴퓨터를 추가하거나 거부하기 전에 T3 Connect에 로그인하세요.",
   "4ab74e5b04bcbbdb": "릴레이 데이터를 불러오기 전에 T3 Connect에 로그인하세요.",
   "f50c2c167df8c59e": "T3 Connect 데이터를 불러올 수 없습니다.",
@@ -8715,17 +8714,6 @@
   "6d888da071961105": "No provider is pinned.",
   "68a76cecbc1e0b6d": "변수 추가",
   "333669142c508e38": "Nothing has changed yet.",
-  "76ca411a671eef05": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f69f84323aa6210b": "고객 화면 미리 보기",
   "491523e0a5acb2f8": "개발자",
   "99afca88f813c94a": "채팅에서 도구 입력 및 출력, 실행 시간, 오류, 추론 요약을 숨깁니다. 공유 채팅은 항상 고객 화면으로 표시됩니다.",
@@ -8773,18 +8761,9 @@
   "bb528d9a061e2be4": "Uses the app server from Settings → Tools, so there is no key to add here.",
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
   "78a1a02732fc74e8": "로그아웃",
-  "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
   "865dcc28f3457471": "워크스페이스를 준비하고 있습니다",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "85f313cb85aaf771": "워크스페이스를 깨우는 중…",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "782fff46e5fd792e": "Opening your workspace…",
@@ -8977,8 +8956,6 @@
   "8083855caa76e0e9": "에이전트 로그인",
   "d932b7ebd3eaf0d5": "T3 Connect에 연결하는 중",
   "c676da8becd21c5a": "계정을 불러오는 동안 잠시 기다려 주세요.",
-  "d6c43dfe20214413": "로그인하여 승인",
-  "28febb238a1a8954": "이 환경이 연결된 계정으로 T3 Connect에 로그인하세요.",
   "f1002e7e5d33605c": "대신 로그인 코드 사용",
   "5913b58cf86d9b58": "다른 계정 사용",
   "cbb0ab0547a749c5": "읽기 전용",
@@ -11468,9 +11445,7 @@
   "be7772d0ebb06b2d": "Tailscale로 전환하거나 T3 Chat 구독을 연결해 터널을 늘리세요(죄송합니다!)",
   "a774184c3c531c9b": "Tailscale로 전환하거나 T3 Chat 구독을 업그레이드해 터널을 늘리세요(죄송합니다!)",
   "a9a310f1ecb28055": "Tailscale로 전환하거나 더 이상 사용하지 않는 환경을 등록 해제하세요(죄송합니다!)",
-  "2e8204f5adb9ab51": "T3 Chat 연결",
   "7364ee75aca1673d": "T3 Chat에서 업그레이드",
-  "15d0b952ce2b6cf7": "터널 관리",
   "2851d4a61427a90d": "터널을 모두 사용했습니다(저희도 비용이 들어서요).",
   "923433741e1c10a2": "연결됨",
   "55deb73d09aefc3a": "승인 대기 중…",
@@ -22111,13 +22086,11 @@
   "f4e83995febb999d": "이 브라우저에 저장됩니다. 사이트 데이터를 삭제하면 이 문서도 삭제됩니다.",
   "e21b4f3124b08ed0": "이름, 프로젝트 또는 부동산 검색",
   "328bcafd675576ce": "활성 문서 표시",
-  "3a7c4d8b58c5c28b": "예시 보기",
   "0bff008d5420b92f": "아직 문서가 없습니다.",
   "d4b3872b0d2d5bfd": "문서 편집",
   "303a4d1689600a24": "이 브라우저에 저장됩니다. 연결 정보는 로컬 검색에 쓰입니다.",
   "6041a99c694416eb": "Markdown 또는 HTML 파일 추가",
   "7e5a0d70ab395ff2": "5MB 미만의 파일을 선택하세요.",
-  "59f11d7567e61a07": "답변 예시 · Markdown + HTML",
   "5dab0c42dd3a2389": "이전 버전",
   "94eb97dc771600c7": "문서 보관",
   "91eea67ad057b7e0": "작업 문서를 닫고 저장하지 않은 변경 사항을 버릴까요?",

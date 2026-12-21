@@ -20,7 +20,7 @@ import { signStandardWebhook } from "@t3tools/shared/planaWebhook";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { makeMcpAppEvents, matchMcpAppPageToolCall, type McpAppEvents } from "./McpAppEvents.ts";
+import { makeMcpAppEvents, matchMcpAppPageToolCall } from "./McpAppEvents.ts";
 import { McpAppPages, type McpAppPagesResolvedServer } from "./McpAppPages.ts";
 
 const TEST_SERVER: McpAppPagesResolvedServer = {
@@ -35,7 +35,7 @@ const TEST_SETTINGS: ServerSettings = {
   mcpAppPages: { server: "executor", hidden: [] },
 };
 
-function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TEST_SERVER) {
+function makeFakeMcpAppPages() {
   return Effect.gen(function* () {
     const pubsub = yield* PubSub.unbounded<McpAppPagesChangedEvent>();
     const activeSubscribers = yield* SubscriptionRef.make(0);
@@ -53,9 +53,7 @@ function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TES
         notified.push({ catalog: true });
       }).pipe(Effect.andThen(PubSub.publish(pubsub, { catalog: true })), Effect.asVoid),
       notifyChanged: (app) => {
-        const trimmed = app?.trim();
-        const event: McpAppPagesChangedEvent =
-          trimmed !== undefined && trimmed.length > 0 ? { app: trimmed } : {};
+        const event: McpAppPagesChangedEvent = app ? { app } : {};
         notified.push(event);
         return PubSub.publish(pubsub, event).pipe(Effect.asVoid);
       },
@@ -67,7 +65,7 @@ function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TES
       ),
       activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
       activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),
-      resolveActiveServer: Effect.succeed(server),
+      resolveActiveServer: Effect.succeed(TEST_SERVER),
       activeServer: Effect.die("unused"),
       callServerTool: () => Effect.die("unused"),
     };
@@ -76,16 +74,10 @@ function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TES
   });
 }
 
-function makeFakeServerSettings(initial: ServerSettings = TEST_SETTINGS) {
-  return Effect.gen(function* () {
-    const changes = yield* PubSub.unbounded<ServerSettings>();
-    const service = {
-      getSettings: Effect.succeed(initial),
-      subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
-    } as unknown as ServerSettingsService["Service"];
-    return { service, changes };
-  });
-}
+const fakeSettings = {
+  getSettings: Effect.succeed(TEST_SETTINGS),
+  subscribeChanges: Effect.succeed(Stream.never),
+} as unknown as ServerSettingsService["Service"];
 
 function makeFakeEventSink() {
   return Effect.gen(function* () {
@@ -107,9 +99,7 @@ function makeFakeHttpClient(
     readonly method: string;
     readonly headers: Record<string, string>;
     readonly body: any;
-  }) =>
-    | { readonly status: number; readonly body: unknown }
-    | Promise<{ readonly status: number; readonly body: unknown }>,
+  }) => { readonly status: number; readonly body: unknown },
   /** Answers `subscriptions/listen`, which a server without push refuses. */
   listen: (request: {
     readonly headers: Record<string, string>;
@@ -128,7 +118,7 @@ function makeFakeHttpClient(
           listen({ headers: request.headers as Record<string, string>, body: parsedBody }),
         );
       }
-      const result = await handler({
+      const result = handler({
         url: request.url,
         method: request.method,
         headers: request.headers as Record<string, string>,
@@ -144,6 +134,21 @@ function makeFakeHttpClient(
     }),
   );
 }
+
+const makeEvents = (http: HttpClient.HttpClient, publicBaseUrl: string | null = null) =>
+  Effect.gen(function* () {
+    const fakePages = yield* makeFakeMcpAppPages();
+    const fakeSink = yield* makeFakeEventSink();
+    const events = yield* makeMcpAppEvents({
+      resolvePublicBaseUrl: Effect.succeed(publicBaseUrl),
+    }).pipe(
+      Effect.provideService(McpAppPages, fakePages.service),
+      Effect.provideService(ServerSettingsService, fakeSettings),
+      Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
+      Effect.provideService(HttpClient.HttpClient, http),
+    );
+    return { fakePages, fakeSink, events };
+  });
 
 describe("matchMcpAppPageToolCall", () => {
   it("skips only Executor discovery and scopes known gateway batches", () => {
@@ -219,16 +224,8 @@ describe("McpAppEvents", () => {
     "Layer 1 emits pagesChanged when an agent completes a configured MCP server tool call",
     () =>
       Effect.gen(function* () {
-        const fakePages = yield* makeFakeMcpAppPages();
-        const fakeSettings = yield* makeFakeServerSettings();
-        const fakeSink = yield* makeFakeEventSink();
-        const http = makeFakeHttpClient(() => ({ status: 404, body: {} }));
-
-        yield* makeMcpAppEvents({ resolvePublicBaseUrl: Effect.succeed(null) }).pipe(
-          Effect.provideService(McpAppPages, fakePages.service),
-          Effect.provideService(ServerSettingsService, fakeSettings.service),
-          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-          Effect.provideService(HttpClient.HttpClient, http),
+        const { fakePages, fakeSink } = yield* makeEvents(
+          makeFakeHttpClient(() => ({ status: 404, body: {} })),
         );
         yield* Effect.yieldNow;
 
@@ -293,8 +290,6 @@ describe("McpAppEvents", () => {
     "Layer 2 verifies Standard Webhooks challenge, rejects invalid HMAC, delivers executor.app_event, renews, and unsubscribes on scope close",
     () =>
       Effect.gen(function* () {
-        const fakePages = yield* makeFakeMcpAppPages();
-        const fakeSettings = yield* makeFakeServerSettings();
         const rpcCalls: Array<{
           readonly method: string;
           readonly params: any;
@@ -330,14 +325,7 @@ describe("McpAppEvents", () => {
         });
 
         const serviceScope = yield* Scope.make();
-        const fakeSink = yield* makeFakeEventSink();
-        const events: McpAppEvents["Service"] = yield* makeMcpAppEvents({
-          resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
-        }).pipe(
-          Effect.provideService(McpAppPages, fakePages.service),
-          Effect.provideService(ServerSettingsService, fakeSettings.service),
-          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-          Effect.provideService(HttpClient.HttpClient, http),
+        const { fakePages, events } = yield* makeEvents(http, "https://env.example.test").pipe(
           Scope.provide(serviceScope),
         );
 
@@ -464,8 +452,6 @@ describe("McpAppEvents", () => {
 
     const setup = (listen: (listenCall: number) => Response) =>
       Effect.gen(function* () {
-        const fakePages = yield* makeFakeMcpAppPages();
-        const fakeSettings = yield* makeFakeServerSettings();
         const listens: Array<{ headers: Record<string, string>; body: any }> = [];
         const http = makeFakeHttpClient(
           () => ({ status: 404, body: {} }),
@@ -474,15 +460,8 @@ describe("McpAppEvents", () => {
             return listen(listens.length);
           },
         );
-        const fakeSink = yield* makeFakeEventSink();
         const serviceScope = yield* Scope.make();
-        const events = yield* makeMcpAppEvents({ resolvePublicBaseUrl: Effect.succeed(null) }).pipe(
-          Effect.provideService(McpAppPages, fakePages.service),
-          Effect.provideService(ServerSettingsService, fakeSettings.service),
-          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-          Effect.provideService(HttpClient.HttpClient, http),
-          Scope.provide(serviceScope),
-        );
+        const { fakePages, events } = yield* makeEvents(http).pipe(Scope.provide(serviceScope));
         /** The next `count` changes clients are told about. */
         const nextChanges = (count: number) =>
           PubSub.subscribe(fakePages.pubsub).pipe(
@@ -583,8 +562,6 @@ describe("McpAppEvents", () => {
 
   it.effect("Layer 2 degrades silently when MCP server does not support events/subscribe", () =>
     Effect.gen(function* () {
-      const fakePages = yield* makeFakeMcpAppPages();
-      const fakeSettings = yield* makeFakeServerSettings();
       let calls = 0;
 
       const http = makeFakeHttpClient(({ body }) => {
@@ -599,15 +576,7 @@ describe("McpAppEvents", () => {
         };
       });
 
-      const fakeSink = yield* makeFakeEventSink();
-      const events = yield* makeMcpAppEvents({
-        resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
-      }).pipe(
-        Effect.provideService(McpAppPages, fakePages.service),
-        Effect.provideService(ServerSettingsService, fakeSettings.service),
-        Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-        Effect.provideService(HttpClient.HttpClient, http),
-      );
+      const { fakePages, events } = yield* makeEvents(http, "https://env.example.test");
 
       yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
       yield* events.syncSubscription;
@@ -621,8 +590,6 @@ describe("McpAppEvents", () => {
     "Layer 2 consumes an open SSE subscribe reply without waiting for EOF and times out stalled bodies",
     () =>
       Effect.gen(function* () {
-        const fakePages = yield* makeFakeMcpAppPages();
-        const fakeSettings = yield* makeFakeServerSettings();
         let attempt = 0;
         let capturedSecret = "";
 
@@ -673,15 +640,7 @@ describe("McpAppEvents", () => {
           }),
         );
 
-        const fakeSink = yield* makeFakeEventSink();
-        const events = yield* makeMcpAppEvents({
-          resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
-        }).pipe(
-          Effect.provideService(McpAppPages, fakePages.service),
-          Effect.provideService(ServerSettingsService, fakeSettings.service),
-          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-          Effect.provideService(HttpClient.HttpClient, http),
-        );
+        const { fakePages, events } = yield* makeEvents(http, "https://env.example.test");
 
         // First sync hits stalled body -> times out after 15s and releases syncLock cleanly.
         yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);

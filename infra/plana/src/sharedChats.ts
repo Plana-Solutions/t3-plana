@@ -4,6 +4,8 @@ import {
   GUEST_BAD_REQUEST,
   guestAccessStatus,
   GuestAccessReason,
+  isOrganizationShare,
+  OrganizationShareId,
   PLANA_SHARED_CHATS,
   PlanaChatRecipients,
 } from "@t3tools/contracts";
@@ -38,9 +40,8 @@ import {
 } from "./projectFiles.ts";
 import { hmacSign } from "./sandboxBackup.ts";
 
-const organizationShareId = Schema.String.check(Schema.isPattern(/^org_[A-Za-z0-9_-]{22}$/));
 const Registration = Schema.Struct({
-  shareId: organizationShareId,
+  shareId: OrganizationShareId,
   host: Schema.String,
   title: Schema.String.check(Schema.isMaxLength(512)),
   colleagues: PlanaChatRecipients,
@@ -97,7 +98,7 @@ export const sharedChats = (config: {
     if (!owner) return denied;
     if (request.method === "DELETE") {
       const id = new URL(request.url, origin).searchParams.get("share");
-      if (!id || !Schema.is(organizationShareId)(id)) return denied;
+      if (!id || !isOrganizationShare(id)) return denied;
       yield* db
         .prepare(
           `DELETE FROM plana_chat_access WHERE share_id=? AND environment_id=?

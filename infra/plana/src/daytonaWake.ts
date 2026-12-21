@@ -56,15 +56,11 @@ export interface DaytonaWakeHandlersOptions {
   readonly provisioning?:
     | {
         readonly relayUrl: string;
-        readonly env?: Readonly<Record<string, string>>;
+        readonly env: Readonly<Record<string, string>>;
         readonly requireBackup?: boolean | undefined;
         readonly backup?: {
           readonly key: Redacted.Redacted<string>;
-          readonly getCredentialsUrl: Effect.Effect<
-            string | undefined,
-            never,
-            Alchemy.RuntimeContext
-          >;
+          readonly credentialsUrl: string;
         };
       }
     | undefined;
@@ -148,28 +144,20 @@ export const makeDaytonaWakeHandlers = ({
     let backup: { readonly credentialsUrl: string; readonly token: string } | undefined;
     let projectFiles: { readonly url: string; readonly token: string } | undefined;
     if (provisioning.backup) {
-      const credentialsUrl = yield* provisioning.backup.getCredentialsUrl;
-      if (credentialsUrl) {
-        backup = {
-          credentialsUrl,
-          token: yield* signSandboxBackupToken(provisioning.backup.key, input.environmentId),
-        };
-        projectFiles = {
-          url: new URL(credentialsUrl).origin,
-          token: yield* signProjectFilesToken(provisioning.backup.key, {
-            environmentId: input.environmentId,
-            orgId: input.orgId,
-            userId: input.userId,
-          }),
-        };
-      } else {
-        yield* Effect.logWarning("PlanaPolicyApi has no URL, so new sandboxes are not backed up");
-      }
+      const { key, credentialsUrl } = provisioning.backup;
+      backup = { credentialsUrl, token: yield* signSandboxBackupToken(key, input.environmentId) };
+      projectFiles = {
+        url: new URL(credentialsUrl).origin,
+        token: yield* signProjectFilesToken(key, {
+          environmentId: input.environmentId,
+          orgId: input.orgId,
+          userId: input.userId,
+        }),
+      };
     }
     if (!backup && provisioning.requireBackup) {
       return yield* new DaytonaWakeError({
-        message:
-          "PLANA_SANDBOX_BACKUP_KEY and backup credentials URL are required to provision sandboxes in prod",
+        message: "PLANA_SANDBOX_BACKUP_KEY is required to provision sandboxes in prod",
       });
     }
     return yield* client.getOrCreate(
@@ -179,7 +167,7 @@ export const makeDaytonaWakeHandlers = ({
         ownerUserId: input.userId,
         orgId: input.orgId,
         relayUrl: provisioning.relayUrl,
-        ...(provisioning.env ? { extraEnv: provisioning.env } : {}),
+        extraEnv: provisioning.env,
         ...(backup ? { backup } : {}),
         ...(projectFiles ? { projectFiles } : {}),
       }),
@@ -245,21 +233,16 @@ export const makeDaytonaWakeHandlers = ({
         linkSandbox(sandbox, environmentId, request.linkGrant),
       );
       // Boot again with the persisted relay credential so startup-only org limits take effect.
-      if (
-        provisioning.env?.T3CODE_RELAY_POLICY === "1" &&
-        !provisioning.env.T3CODE_POLICY_URL?.trim()
-      ) {
-        yield* runFor(
-          environmentId,
-          "restart_failed",
-          sandbox
-            .restartSandbox()
-            .pipe(
-              Effect.catchTags({ Conflict: () => Effect.void }),
-              Effect.andThen(client.waitUntilRunning(sandbox.sandboxId)),
-            ),
-        );
-      }
+      yield* runFor(
+        environmentId,
+        "restart_failed",
+        sandbox
+          .restartSandbox()
+          .pipe(
+            Effect.catchTags({ Conflict: () => Effect.void }),
+            Effect.andThen(client.waitUntilRunning(sandbox.sandboxId)),
+          ),
+      );
       return { status: "starting" as const, environmentId };
     }),
 

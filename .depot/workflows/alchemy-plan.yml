@@ -50,13 +50,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
-          sparse-checkout: |
-            /package.json
-            /pnpm-lock.yaml
-            /infra/
-            /packages/
-            /.depot/workflows/alchemy-plan.yml
-            !/.repos/
+          sparse-checkout: /.depot/workflows/alchemy-plan.yml
           sparse-checkout-cone-mode: false
       - name: Decide affected stacks
         id: plan
@@ -64,14 +58,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          DEV_IDENTITY_ID: ${{ env.INFISICAL_IDENTITY_ID }}
         run: |
           set -euo pipefail
           plana_policy=false
           relay=false
           sandbox_wake=false
 
-          if [[ -z "$DEV_IDENTITY_ID" ]]; then
+          if [[ -z "$INFISICAL_IDENTITY_ID" ]]; then
             echo "INFISICAL_DEV_IDENTITY_ID is not configured (deploy infra/plana/ci.run.ts); skipping dev Alchemy dry-run plans."
           elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             plana_policy=true
@@ -118,14 +111,10 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+      - name: Setup dependencies
+        uses: ./.depot/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=t3code-plana-policy...
+          install-args: --filter=t3code-plana-policy...
       - name: Dry-run Plana Policy deploy
         run: vp run --filter t3code-plana-policy deploy --stage dev --dry-run --no-input
       # A plan never runs the web build, so this needs no web dependencies.
@@ -146,14 +135,10 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+      - name: Setup dependencies
+        uses: ./.depot/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=t3code-relay...
+          install-args: --filter=t3code-relay...
       - name: Dry-run Relay deploy
         run: vp run --filter t3code-relay deploy --stage dev --dry-run --no-input
 
@@ -171,16 +156,10 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+      - name: Setup dependencies
+        uses: ./.depot/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=@t3tools/scripts...
-              - --filter=t3code-plana-policy...
-              - --filter=t3...
+          install-args: --filter=@t3tools/scripts... --filter=t3code-plana-policy... --filter=t3...
       - name: Pack sandbox t3 tarball
         run: node infra/plana/scripts/pack-sandbox-t3.ts
       - name: Dry-run PlanaSandboxWake deploy

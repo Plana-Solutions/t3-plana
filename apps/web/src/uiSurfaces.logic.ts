@@ -46,7 +46,9 @@ export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined, hosted = fals
   };
 }
 
-const KEYBINDING_SURFACE_PREFIXES: ReadonlyArray<readonly [prefix: string, surface: UiSurface]> = [
+export const KEYBINDING_SURFACE_PREFIXES: ReadonlyArray<
+  readonly [prefix: string, surface: UiSurface]
+> = [
   ["terminal.", "dev"],
   ["rightPanel.", "dev"],
   ["threadPanel.", "workspaceDetails"],

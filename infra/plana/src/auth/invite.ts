@@ -204,14 +204,14 @@ export const inviteMember = async (
       await context.adapter.update({
         model: "member",
         where: [{ field: "id", value: winner.id }],
-        update: { role: invitedRole(winner.role) },
+        update: { role },
       });
     }
-  } else if (invitedRole(current.role) !== current.role) {
+  } else if (role !== current.role) {
     await context.adapter.update({
       model: "member",
       where: [{ field: "id", value: current.id }],
-      update: { role: invitedRole(current.role) },
+      update: { role },
     });
   }
 

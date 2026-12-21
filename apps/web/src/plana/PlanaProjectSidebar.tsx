@@ -75,7 +75,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { type NewThreadHandler, useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
 import {
   AppPagesMenu,
@@ -102,9 +102,11 @@ import { FolderImport } from "./FolderImport";
 import {
   OPEN_PROJECTS,
   planaDeskProjects,
+  planaNewChat,
   projectChatTarget,
   selectedProject,
   beginProjectNavigation,
+  startPlanaChat,
   startProjectChat,
 } from "./projectChat";
 import {
@@ -135,6 +137,7 @@ import {
   changeProject,
   type ProjectLifecycleChange,
   caseLinks,
+  findDraftLink,
   planaCatalog,
   planaCatalogFor,
   planaSidebarView,
@@ -196,6 +199,18 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   };
 }
 
+export function usePlanaNewChat(handleNewThread: NewThreadHandler, onNavigate: () => void) {
+  const target = useAtomValue(planaNewChat);
+  const scratch = useScratchProject();
+  const router = useRouter();
+  return {
+    disabled: target === null,
+    start: () => {
+      if (target) void startPlanaChat(target, { ...scratch, router, handleNewThread, onNavigate });
+    },
+  };
+}
+
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const gt = useGT();
   const target = useAtomValue(planaCatalog);
@@ -203,13 +218,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const appId = target?.app?.id ?? null;
   const draft =
     thread &&
-    pending.find(
-      ({ link }) =>
-        link.threadRef.environmentId === thread.environmentId &&
-        link.threadRef.threadId === thread.id &&
-        link.projectId === thread.projectId &&
-        isExecutorAppLink(link.key, null),
-    )?.link;
+    findDraftLink(pending, scopeThreadRef(thread.environmentId, thread.id), thread.projectId);
   const links = thread?.issues?.filter((link) => isExecutorAppLink(link, null));
   const catalog = useAtomValue(
     thread && (links?.length || draft) && thread.environmentId !== target?.environmentId
@@ -338,21 +347,14 @@ function PageRow(props: {
     props.pageTool,
     props.onClick,
     props.args === undefined ? {} : { args: props.args },
+    { readOnly: props.readOnly, arguments: props.args },
   );
-  const prefetch = () => {
-    if (target.disabled || target.isActive) return;
-    prefetchAppPage(props.readOnly, {
-      environmentId: props.environmentId,
-      pageTool: props.pageTool,
-      ...(props.args === undefined ? {} : { arguments: props.args }),
-    });
-  };
   return (
     <SidebarMenuItem
       onContextMenu={props.onContextMenu}
       className={props.action ? "flex items-center" : undefined}
     >
-      <SidebarMenuButton size="sm" {...target} onFocus={prefetch} onPointerEnter={prefetch}>
+      <SidebarMenuButton size="sm" {...target}>
         {props.icon}
         <span className="min-w-0 flex-1 truncate">{props.label}</span>
         {props.detail === undefined ? null : (
@@ -426,10 +428,7 @@ function ChatRow(props: {
     );
   }
   return (
-    <SidebarMenuItem
-      className="flex items-center"
-      onContextMenu={actions ? row.onContextMenu : undefined}
-    >
+    <SidebarMenuItem className="flex items-center" onContextMenu={row.onContextMenu}>
       <SidebarMenuButton
         size="sm"
         render={
@@ -1003,7 +1002,7 @@ function PropertyRow({
         label={property.title}
         detail={property.subtitle ?? undefined}
         onClick={onNavigate}
-        onContextMenu={showMenu && !saving ? row.onContextMenu : undefined}
+        onContextMenu={row.onContextMenu}
         action={
           showMenu && (
             <RowMenu
@@ -1729,12 +1728,11 @@ export function PlanaDrafts(props: ComponentProps<typeof SidebarDraftBlock>) {
         <SidebarDraftBlock
           {...props}
           draftLabel={(session) => {
-            const project = pending.find(
-              ({ link }) =>
-                link.threadRef.environmentId === session.environmentId &&
-                link.threadRef.threadId === session.threadId &&
-                link.projectId === session.projectId,
-            )?.link;
+            const project = findDraftLink(
+              pending,
+              scopeThreadRef(session.environmentId, session.threadId),
+              session.projectId,
+            );
             return project ? `${project.displayKey} ${project.title}` : gt`No project`;
           }}
         />

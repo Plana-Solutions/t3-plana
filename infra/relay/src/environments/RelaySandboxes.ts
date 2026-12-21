@@ -72,7 +72,7 @@ const layerWakeBinding = Layer.effect(
         stopSandbox: (r) => call((c) => c.stopSandbox(r)),
         deleteSandbox: (r) => call((c) => c.deleteSandbox(r)),
         keepSandboxAwake: (r) => call((c) => c.keepSandboxAwake(r)),
-        probeBootPhase: (r) => call((c) => c.probeBootPhase?.(r) ?? Effect.succeed(null)),
+        probeBootPhase: (r) => call((c) => c.probeBootPhase(r)),
       }),
     );
   }).pipe(Effect.orDie),

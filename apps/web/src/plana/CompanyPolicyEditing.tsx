@@ -12,11 +12,7 @@ import {
   ManagedPolicyEditorProvider,
   type ManagedPolicyEditor,
 } from "../components/settings/managedPolicyEdit";
-import {
-  policyDraftSettings,
-  settingForKey,
-  settingForRow,
-} from "../components/settings/managedPolicyEdit.logic";
+import { policyDraftSettings } from "../components/settings/managedPolicyEdit.logic";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -25,7 +21,7 @@ import {
   type CompanyPolicyState,
   type ControlPlaneConnection,
 } from "./companyPolicy.logic";
-import { companyPolicyCommands, PolicyControlPlaneError } from "./companyPolicyState";
+import { companyPolicyCommands, isPolicyControlPlaneError } from "./companyPolicyState";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 
 interface AdminOrganization {
@@ -51,7 +47,6 @@ interface CompanyPolicyController {
 }
 
 const CompanyPolicyContext = createContext<CompanyPolicyController | null>(null);
-const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
 const samePolicy = Schema.toEquivalence(ManagedPolicyDocument);
 const COMMAND_OPTS = { reportFailure: false, reportDefect: false } as const;
 
@@ -165,8 +160,6 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
     document: session.document,
     settings: policyDraftSettings(session.document),
     update,
-    settingForRow,
-    settingForKey,
   };
 
   return (
@@ -184,28 +177,15 @@ export function CompanyPolicyEditButton(): ReactNode {
   );
 }
 
-function useAdminOrganization(apiUrl: string) {
+function PlanaCompanyPolicyEditButton(props: { readonly apiUrl: string }): ReactNode {
+  const gt = useGT();
+  const controller = useCompanyPolicy();
   const activeOrganization = authClient.useActiveOrganization();
   const activeMember = authClient.useActiveMember();
   const organization: AdminOrganization | null =
     activeOrganization.data && isOrgAdminRole(activeMember.data?.role)
       ? { id: activeOrganization.data.id, name: activeOrganization.data.name }
       : null;
-
-  // The token carries the session's organization, the one the policy service checks.
-  const connect = (target: AdminOrganization): ControlPlaneConnection => ({
-    apiUrl,
-    orgId: target.id,
-    getBearerToken: getPlanaToken,
-  });
-
-  return { organization, connect };
-}
-
-function PlanaCompanyPolicyEditButton(props: { readonly apiUrl: string }): ReactNode {
-  const gt = useGT();
-  const controller = useCompanyPolicy();
-  const { organization, connect } = useAdminOrganization(props.apiUrl);
   if (organization === null) return null;
 
   const { session, problem, busy } = controller;
@@ -215,7 +195,14 @@ function PlanaCompanyPolicyEditButton(props: { readonly apiUrl: string }): React
         size="xs"
         variant="outline"
         disabled={busy}
-        onClick={() => void controller.open(organization, connect(organization))}
+        onClick={() =>
+          // The token carries the session's organization, the one the policy service checks.
+          void controller.open(organization, {
+            apiUrl: props.apiUrl,
+            orgId: organization.id,
+            getBearerToken: getPlanaToken,
+          })
+        }
       >
         <ShieldCheckIcon className="size-3.5" />
         <span className="max-sm:sr-only">
@@ -244,8 +231,7 @@ function PlanaCompanyPolicyEditButton(props: { readonly apiUrl: string }): React
 
 /** Says what the page is doing while the company policy is being edited. */
 export function CompanyPolicyBanner(): ReactNode {
-  const controller = useContext(CompanyPolicyContext);
-  const session = controller?.session ?? null;
+  const { session, problem } = useCompanyPolicy();
   if (session === null) return null;
   return (
     <div className="shrink-0 border-b border-info/24 bg-info/8 px-5 py-2 text-xs text-foreground">
@@ -254,9 +240,7 @@ export function CompanyPolicyBanner(): ReactNode {
         <Var>{session.saved.version}</Var>). Saved changes reach everyone in the organization. Rows
         the policy can't set are dimmed.
       </T>
-      {controller?.problem ? (
-        <p className="pt-1 text-destructive-foreground">{controller.problem}</p>
-      ) : null}
+      {problem ? <p className="pt-1 text-destructive-foreground">{problem}</p> : null}
     </div>
   );
 }

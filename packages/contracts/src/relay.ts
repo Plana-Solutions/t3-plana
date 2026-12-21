@@ -17,7 +17,7 @@ import {
 } from "./baseSchemas.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { ManagedPolicyDocument } from "./managedPolicy.ts";
-import { HOST_POLICY_CAPABILITY_HEADERS } from "./planaPolicyApi.ts";
+import { HostPolicyRequestHeaders } from "./planaPolicyApi.ts";
 import { SandboxEnsureResult } from "./sandbox.ts";
 import {
   RelayApproveHostRequestPayload,
@@ -1361,12 +1361,7 @@ const RelayServerGroup = HttpApiGroup.make("server")
       "Deliver webhook requests held while the environment was offline now",
     ),
     HttpApiEndpoint.get("getHostPolicy", RELAY_HOST_POLICY_PATH, {
-      headers: {
-        "if-none-match": Schema.optionalKey(Schema.String),
-        [HOST_POLICY_CAPABILITY_HEADERS.agentTraces]: Schema.optionalKey(Schema.String),
-        [HOST_POLICY_CAPABILITY_HEADERS.traceHistory]: Schema.optionalKey(Schema.String),
-        [HOST_POLICY_CAPABILITY_HEADERS.lockedModel]: Schema.optionalKey(Schema.String),
-      },
+      headers: HostPolicyRequestHeaders,
       success: [
         ManagedPolicyDocument.pipe(HttpApiSchema.status(200)),
         HttpApiSchema.NoContent.pipe(HttpApiSchema.status(304)),
@@ -1416,7 +1411,7 @@ const RelayHostEnrollmentGroup = HttpApiGroup.make("hostEnrollment")
     HttpApiEndpoint.post("linkEnvironmentWithGrant", "/v1/host/environment-links", {
       payload: RelayEnvironmentLinkRequest,
       success: RelayEnvironmentLinkResponse,
-      error: RelayEnvironmentLinkErrors,
+      error: [...RelayEnvironmentLinkErrors, RelayHostRequestRateLimitedError],
     })
       .annotate(OpenApi.Summary, "Link a machine with a grant the relay issued for it")
       .annotate(

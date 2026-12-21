@@ -55,45 +55,24 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      # `depot ci run` applies local, unpushed changes on top of the checkout while GITHUB_SHA
-      # stays the pushed commit. Record before anything else writes to the tree whether it is
-      # exactly the target commit; only such a tree may go live.
-      - id: tree
-        name: Check the tree is the pushed commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Assigned first so a failing git command fails the step instead of reading as clean.
-          head=$(git rev-parse HEAD)
-          changes=$(git status --porcelain)
-          if [[ "$head" == "$TARGET_SHA" && -z "$changes" ]]; then
-            echo "pristine=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "The tree differs from $TARGET_SHA; this run will only stage."
-            echo "pristine=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Setup dependencies
-        uses: ./.depot/actions/setup-ci-deps
-        with:
-          install-args: --filter=@t3tools/scripts... --filter=@t3tools/web... --filter=t3code-plana-policy...
-
       # Only an unmodified checkout of main's current tip goes live, asked from git rather than
-      # the run's context: a `depot ci run` from a branch reports refs/heads/main and can carry
-      # local changes under a pushed GITHUB_SHA. The tip check also stops a rerun of an older
-      # push from replacing a newer deploy. The stack still stages when its live checks fail.
+      # the run's context: `depot ci run` applies local changes under a pushed GITHUB_SHA and a
+      # branch run reports refs/heads/main. Runs before setup so the install cannot dirty the
+      # tree. The tip check also stops a rerun of an older push from replacing a newer deploy.
+      # The stack still stages when its live checks fail.
       - id: promote
         name: Decide whether this build may go live
         shell: bash
         env:
-          PRISTINE: ${{ steps.tree.outputs.pristine }}
           CUTOVER_APPROVED: ${{ vars.PLANA_AUTH_PROD_READY == 'true' || (github.event_name == 'workflow_dispatch' && inputs.promote_betterauth == true) }}
         run: |
           set -euo pipefail
-          promote=false
           # Assigned first so a failing git command fails the step instead of promoting.
+          head=$(git rev-parse HEAD)
+          changes=$(git status --porcelain)
           main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
-          if [[ "$PRISTINE" != "true" ]]; then
+          promote=false
+          if [[ "$head" != "$TARGET_SHA" || -n "$changes" ]]; then
             echo "::warning::The tree was not the pushed commit; staging this build."
           elif [[ "$main" != "$TARGET_SHA" ]]; then
             echo "::warning::main is at $main, not $TARGET_SHA; staging this build."
@@ -106,6 +85,11 @@ jobs:
             promote=true
           fi
           echo "promote=$promote" >> "$GITHUB_OUTPUT"
+
+      - name: Setup dependencies
+        uses: ./.depot/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts... --filter=@t3tools/web... --filter=t3code-plana-policy...
 
       # Never pass --adopt here: the first deploy over the wrangler-created Worker goes live at
       # 100%, so an admin adopts it by hand (docs/operations/06_plana-auth.md).

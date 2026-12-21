@@ -95,7 +95,7 @@ import {
   poolKey,
   type PooledPageFrame,
 } from "./framePool";
-import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
+import { formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 import { MCP_APP_HOST_CONTROLS_CSS } from "./hostControls";
 import { PLANA_PAGE_CSS } from "~/plana/mcpPageStyles";
@@ -166,12 +166,8 @@ function PageMessageDialog({
   const [picked, setPicked] = useState<string | null>(null);
   const selected = projects.find((p) => keyOf(p) === picked) ?? projects[0];
   const value = selected ? keyOf(selected) : offersScratch ? "scratch" : null;
-  const answer = (target: PageMessageTarget | null) => {
-    setPicked(null);
-    request.answer(target);
-  };
   return (
-    <AlertDialog open onOpenChange={(open) => !open && answer(null)}>
+    <AlertDialog open onOpenChange={(open) => !open && request.answer(null)}>
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>{gt`Start a thread from ${{ app: appTitle }}?`}</AlertDialogTitle>
@@ -210,7 +206,9 @@ function PageMessageDialog({
           <Button
             disabled={value === null}
             onClick={() =>
-              answer(selected ? { _tag: "project", project: selected } : { _tag: "scratch" })
+              request.answer(
+                selected ? { _tag: "project", project: selected } : { _tag: "scratch" },
+              )
             }
           >
             <T>Start thread</T>
@@ -355,10 +353,7 @@ function PooledPage({
       const target = hasPageTarget(context._meta) ? context._meta["plana/page"] : undefined;
       const page = target?.tool ?? pageTool;
       const args = target?.arguments ?? scope.toolCall?.arguments ?? {};
-      const allowed =
-        page === pageTool ||
-        (state?._tag === "ready" &&
-          state.apps.some((app) => app.id === appId && app.pages.some((p) => p.pageTool === page)));
+      const allowed = page === pageTool || findPage(state, page)?.app.id === appId;
       setSelection(
         allowed &&
           isContext(args) &&
@@ -672,7 +667,7 @@ export function McpAppPageView({
     active !== undefined &&
     active.rowId === rowId &&
     (openArguments === undefined || Equal.equals(active.toolCall.arguments ?? {}, openArguments));
-  const activeMatches = sameRecord && (active.refreshGeneration ?? 0) === refreshGeneration;
+  const activeMatches = sameRecord && active.refreshGeneration === refreshGeneration;
   const openResult = useAtomValue(
     !background && want !== undefined && openArguments !== undefined && !activeMatches
       ? mcpAppPages.openedPage({ ...want, arguments: openArguments, refreshGeneration })
@@ -681,16 +676,14 @@ export function McpAppPageView({
   const outcome = openResult._tag === "Success" ? openResult.value : null;
   const switchingInPlace =
     !background && active !== undefined && !sameRecord && outcome === null && openResult.waiting;
-  const displayActive =
-    outcome?._tag === "Ready" ? outcome.frame : sameRecord || switchingInPlace ? active : undefined;
+  const resolvedActive =
+    outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined;
   const visiblePool = nextFramePool(
     pool,
-    outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined,
+    resolvedActive,
     keepAliveKeys({ environmentId, connection, state, hidden, pool }),
   );
   const failureMessage = outcome?._tag === "Failed" ? outcome.message : null;
-  const resolvedActive =
-    outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined;
   const pageResult = resolvedActive?.toolCall.result;
   const caseResult =
     background || appHidden ? null : caseResultForPage(environmentId, pageTool, sidebarArguments);
@@ -707,12 +700,8 @@ export function McpAppPageView({
   const reopen = () => {
     mcpAppPages.reopen(appAtomRegistry, environmentId, wantKey);
   };
-  const heading = formatAppPageHeading({
-    pageTitle: found?.page.title,
-    pageTool,
-    rowTitle: row?.title,
-  });
-  const shown = displayActive !== undefined && failureMessage === null;
+  const heading = row?.title?.trim() || formatAppPageTitle(found?.page.title, pageTool);
+  const shown = (resolvedActive !== undefined || switchingInPlace) && failureMessage === null;
   const displayedProject =
     shown &&
     project &&

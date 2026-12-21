@@ -114,15 +114,6 @@ export function legacyProjectLink(tool: string, data: unknown) {
 
 export const decodeProperties = decodeItems(Property);
 
-function safeHttpsUrl(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  try {
-    return new URL(raw).protocol === "https:" ? raw : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export const ProjectFileTarget = Schema.Struct({
   appId: Schema.NonEmptyString,
   desk: Schema.NonEmptyString,
@@ -153,8 +144,8 @@ export function decodeProjectFileAccess(
   file: Pick<ProjectFileTarget, "desk" | "caseKey" | "key">,
 ) {
   const grant = Option.getOrNull(decodePresignResult(structured));
-  const url = safeHttpsUrl(grant?.presignedUrl ?? grant?.url);
-  if (!grant || !url) return null;
+  const url = grant?.presignedUrl ?? grant?.url;
+  if (!grant || !url || URL.parse(url)?.protocol !== "https:") return null;
   const path = grant.sandboxPath;
   const context = grant.modelContext;
   return {

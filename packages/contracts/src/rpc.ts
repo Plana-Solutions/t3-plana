@@ -29,8 +29,8 @@ import {
   McpAppPageVisit,
   McpAppPagesChangedEvent,
   McpAppPagesState,
-  McpAppSubscribePagesChangedInput,
 } from "./mcpAppPages.ts";
+import { PlanaFeedbackInput } from "./planaPolicyApi.ts";
 import {
   PeerLink,
   PeerLinkClientPairingInput,
@@ -1977,23 +1977,6 @@ const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
-const PlanaFeedbackInput = Schema.Struct({
-  feedbackScope: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
-  answer: Schema.optionalKey(
-    Schema.Struct({
-      threadId: ThreadId,
-      runId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-      itemId: TurnItemId,
-    }),
-  ),
-  submissionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
-  category: Schema.Literals(["problem", "idea", "other"]),
-  message: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
-  page: Schema.Literals(["chat", "app", "settings", "dashboard"]),
-  version: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
-});
-export type PlanaFeedbackInput = typeof PlanaFeedbackInput.Type;
-
 const WsPlanaSubmitFeedbackRpc = Rpc.make(WS_METHODS.planaSubmitFeedback, {
   payload: PlanaFeedbackInput,
   success: Schema.Boolean,
@@ -2006,7 +1989,7 @@ const WsMcpAppsPageVisitedRpc = Rpc.make(WS_METHODS.mcpAppsPageVisited, {
 });
 
 const WsMcpAppsPagesChangedRpc = Rpc.make(WS_METHODS.mcpAppsPagesChanged, {
-  payload: McpAppSubscribePagesChangedInput,
+  payload: Schema.Struct({}),
   success: McpAppPagesChangedEvent,
   error: EnvironmentAuthorizationError,
   stream: true,

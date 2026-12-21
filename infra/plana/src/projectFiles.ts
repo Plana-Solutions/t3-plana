@@ -81,12 +81,6 @@ export const projectFileKey = (
   relativePath: string,
 ) => underPrefix(projectFilesPrefix(orgId, slug), relativePath);
 
-export const projectOutputKey = (
-  orgId: string,
-  slug: ProjectSlug | undefined,
-  relativePath: string,
-) => underPrefix(projectOutputsPrefix(orgId, slug), relativePath);
-
 export interface ProjectFilesIdentity {
   readonly environmentId: EnvironmentId;
   readonly orgId: string;

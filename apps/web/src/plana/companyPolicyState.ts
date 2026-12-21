@@ -2,7 +2,12 @@ import {
   createAtomCommandScheduler,
   createRuntimeCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import { ManagedPolicyDocument, PolicyBadRequest, PolicyHttpApi } from "@t3tools/contracts";
+import {
+  ManagedPolicyDocument,
+  PolicyBadRequest,
+  PolicyHttpApi,
+  type AuditLogEntry,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,11 +23,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
-import type {
-  CompanyPolicyState,
-  ControlPlaneConnection,
-  RemoteAuditRow,
-} from "./companyPolicy.logic";
+import type { CompanyPolicyState, ControlPlaneConnection } from "./companyPolicy.logic";
 
 export class PolicyControlPlaneError extends Schema.TaggedError<PolicyControlPlaneError>()(
   "PolicyControlPlaneError",
@@ -37,7 +38,7 @@ interface SavePolicyInput {
   readonly conn: ControlPlaneConnection;
   readonly document: ManagedPolicyDocument;
   readonly etag: string;
-  readonly previousAuditEntries?: ReadonlyArray<RemoteAuditRow> | undefined;
+  readonly previousAuditEntries?: ReadonlyArray<AuditLogEntry> | undefined;
 }
 
 export class PolicyControlPlaneClient extends Context.Service<
@@ -54,7 +55,7 @@ export class PolicyControlPlaneClient extends Context.Service<
 
 const encodePolicyDocument = Schema.encodeEffect(Schema.toCodecJson(ManagedPolicyDocument));
 const decodePolicyError = HttpClientResponse.schemaBodyJson(PolicyBadRequest);
-const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
+export const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const httpError = (status: number) => m(msg`The policy service answered HTTP ${{ status }}.`);
 

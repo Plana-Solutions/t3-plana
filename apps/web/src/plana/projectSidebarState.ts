@@ -70,10 +70,19 @@ const StoredCaseLinks = Schema.Array(
 type StoredCaseLinks = typeof StoredCaseLinks.Type;
 const decodeStoredCaseLinks = Schema.decodeUnknownOption(Schema.fromJsonString(StoredCaseLinks));
 
-export const PENDING_CASE_LINKS_STORAGE_KEY = "plana:case-links:pending:v1";
+const PENDING_CASE_LINKS_STORAGE_KEY = "plana:case-links:pending:v1";
 export const PENDING_CASE_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const linkId = (link: PendingCaseLink) => scopedThreadKey(link.threadRef);
+
+export const findDraftLink = (
+  pending: ReadonlyArray<{ readonly link: PendingCaseLink }>,
+  ref: ScopedThreadRef,
+  projectId: ProjectId,
+) => {
+  const id = scopedThreadKey(ref);
+  return pending.find(({ link }) => linkId(link) === id && link.projectId === projectId)?.link;
+};
 const issueForLink = ({ key, url, displayKey, title }: PendingCaseLink): InitialThreadIssue => ({
   ...key,
   url,
@@ -165,12 +174,7 @@ export function createCaseLinkAtoms(options: {
     registry: AtomRegistry.AtomRegistry,
     ref: ScopedThreadRef,
     projectId: ProjectId,
-  ) => {
-    const id = scopedThreadKey(ref);
-    return registry
-      .get(pending)
-      .find(({ link }) => linkId(link) === id && link.projectId === projectId)?.link;
-  };
+  ) => findDraftLink(registry.get(pending), ref, projectId);
 
   return { pending, watcher, request, clear, forDraft };
 }

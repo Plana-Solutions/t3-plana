@@ -22,8 +22,6 @@ import {
   type WritePolicyAndAuditOutcome,
 } from "./service.ts";
 
-export type { WritePolicyAndAuditInput, WritePolicyAndAuditOutcome };
-
 type Call<A> = Effect.Effect<A, never, Alchemy.RuntimeContext>;
 
 const RuntimeJson = Schema.fromJsonString(Runtime);
@@ -138,7 +136,7 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
               if ((yield* encodeRuntime(previous)) !== encoded) return false;
               if (previous.hasWorkspaceGrant) return true;
             }
-            yield* state.storage.sql
+            yield* sql
               .exec(
                 "INSERT OR REPLACE INTO company_runtime (id, version, config) VALUES (1, ?, ?)",
                 runtime.version,

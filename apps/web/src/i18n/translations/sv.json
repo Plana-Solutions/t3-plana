@@ -3106,7 +3106,6 @@
   "5dcd1920bf4390e5": "Logga in på T3 Connect innan du avregistrerar en miljö.",
   "90eecee7de5a621f": "Logga in på T3 Connect innan du länkar T3 Chat.",
   "165d0f587b040a74": "Logga in på T3 Connect innan du tar bort länken till T3 Chat.",
-  "ce62f37da9b038e1": "Logga in på T3 Connect innan du förbereder din arbetsyta.",
   "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
   "4ab74e5b04bcbbdb": "Logga in på T3 Connect innan du läser in reläets data.",
   "f50c2c167df8c59e": "Kunde inte läsa in data från T3 Connect.",
@@ -9255,17 +9254,6 @@
   "6d888da071961105": "Ingen leverantör är fäst.",
   "68a76cecbc1e0b6d": "Lägg till variabel",
   "333669142c508e38": "Inget har ändrats än.",
-  "76ca411a671eef05": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f69f84323aa6210b": "Förhandsvisa kundvyn",
   "491523e0a5acb2f8": "Utvecklare",
   "99afca88f813c94a": "Dölj verktygens indata, utdata, tidsåtgång, fel och resonemangssammanfattningar i dina chattar. Delade chattar visas alltid i kundvyn.",
@@ -9314,18 +9302,9 @@
   "bb528d9a061e2be4": "Använder appservern från Inställningar → Verktyg, så ingen nyckel behöver läggas till här.",
   "370aafde9ca4f083": "Inloggning är inte tillgänglig på den här adressen",
   "78a1a02732fc74e8": "Logga ut",
-  "4e81bb6f0a9af8a7": "Väntar på organisationsinbjudan",
   "7a6114928608ed06": "Ditt konto är inte medlem i någon organisation ännu. Be din administratör om en inbjudan eller logga in med ett annat konto.",
   "865dcc28f3457471": "Förbereder din arbetsyta",
   "b45fa730fb6cefa9": "Ansluter till din molnarbetsyta…",
-  "100ae635775a379a": [
-    "Logga in på ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1ae29c03bb6af521": "Logga in med ditt organisationskonto för att öppna din arbetsyta.",
   "85f313cb85aaf771": "Väcker din arbetsyta…",
   "53edae4e0e3f12ca": "Kunde inte förbereda din arbetsyta.",
   "782fff46e5fd792e": "Öppnar din arbetsyta…",
@@ -9521,8 +9500,6 @@
   "8083855caa76e0e9": "Agentinloggning",
   "d932b7ebd3eaf0d5": "Ansluter till T3 Connect",
   "c676da8becd21c5a": "Ett ögonblick medan ditt konto läses in.",
-  "d6c43dfe20214413": "Logga in för att godkänna",
-  "28febb238a1a8954": "Logga in på T3 Connect med kontot som den här miljön är länkad till.",
   "f1002e7e5d33605c": "Använd en inloggningskod i stället",
   "5913b58cf86d9b58": "Använd ett annat konto",
   "cbb0ab0547a749c5": "Endast läsning",
@@ -12103,9 +12080,7 @@
   "be7772d0ebb06b2d": "Byt till Tailscale eller få fler tunnlar genom att länka ditt T3 Chat-abonnemang (förlåt!)",
   "a774184c3c531c9b": "Byt till Tailscale eller få fler tunnlar genom att uppgradera ditt T3 Chat-abonnemang (förlåt!)",
   "a9a310f1ecb28055": "Byt till Tailscale eller avregistrera en miljö som du inte längre använder (förlåt!)",
-  "2e8204f5adb9ab51": "Länka T3 Chat",
   "7364ee75aca1673d": "Uppgradera på T3 Chat",
-  "15d0b952ce2b6cf7": "Hantera tunnlar",
   "2851d4a61427a90d": "Du har slut på tunnlar (de kostar oss pengar).",
   "923433741e1c10a2": "Ansluten",
   "55deb73d09aefc3a": "Väntar på godkännande…",
@@ -23140,13 +23115,11 @@
   "f4e83995febb999d": "Sparat i den här webbläsaren. Rensar du webbplatsdata försvinner dokumenten.",
   "e21b4f3124b08ed0": "Sök på namn, projekt eller fastighet",
   "328bcafd675576ce": "Visa aktiva",
-  "3a7c4d8b58c5c28b": "Visa exempelsvar",
   "0bff008d5420b92f": "Inga dokument här ännu.",
   "d4b3872b0d2d5bfd": "Redigera dokument",
   "303a4d1689600a24": "Sparas i den här webbläsaren. Kopplingar används för lokal sökning.",
   "6041a99c694416eb": "Lägg till en Markdown- eller HTML-fil",
   "7e5a0d70ab395ff2": "Välj en fil under 5 MB.",
-  "59f11d7567e61a07": "Exempelsvar · Markdown + HTML",
   "5dab0c42dd3a2389": "Tidigare version",
   "94eb97dc771600c7": "Arkivera",
   "91eea67ad057b7e0": "Stäng Arbetsdokument? Osparade ändringar försvinner.",

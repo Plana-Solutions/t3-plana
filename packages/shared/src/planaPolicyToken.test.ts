@@ -8,17 +8,13 @@ describe("planaPolicyToken", () => {
   const keyA = Redacted.make("signing-secret-a");
   const keyB = Redacted.make("signing-secret-b");
 
-  it.effect("signs and verifies an org- and user-scoped policy read token", () =>
+  it.effect("verifies tokens signed with its key and rejects anything else", () =>
     Effect.gen(function* () {
       const token = yield* signPolicyReadToken(keyA, { orgId: "org_acme", userId: "user_123" });
-      const verified = yield* verifyPolicyReadToken(keyA, token);
-      expect(verified).toEqual({ orgId: "org_acme", userId: "user_123" });
-    }),
-  );
-
-  it.effect("rejects wrong keys, tampered payloads, and malformed tokens", () =>
-    Effect.gen(function* () {
-      const token = yield* signPolicyReadToken(keyA, { orgId: "org_acme", userId: "user_123" });
+      expect(yield* verifyPolicyReadToken(keyA, token)).toEqual({
+        orgId: "org_acme",
+        userId: "user_123",
+      });
       expect(yield* verifyPolicyReadToken(keyB, token)).toBeUndefined();
 
       const [, sig] = token.split(".");

@@ -139,9 +139,7 @@ export const buildAwsBedrockInvokePolicy = (input: {
 export const buildAwsBedrockBudgetNotifications = (
   addresses: ReadonlyArray<string>,
 ): BudgetNotification[] => {
-  const unique = [...new Set(addresses)];
-  if (unique.length === 0) return [];
-  const subscribers = unique.map((address) => ({
+  const subscribers = addresses.map((address) => ({
     subscriptionType: address.startsWith("arn:") ? ("SNS" as const) : ("EMAIL" as const),
     address,
   }));

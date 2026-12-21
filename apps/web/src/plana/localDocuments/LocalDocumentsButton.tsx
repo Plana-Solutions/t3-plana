@@ -242,7 +242,7 @@ export function LibraryLauncher({
   );
 }
 
-export function DocumentLibraryButton({ onClick }: { onClick: () => void }) {
+function DocumentLibraryButton({ onClick }: { onClick: () => void }) {
   const gt = useGT();
   return (
     <SidebarMenuItem>

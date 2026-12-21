@@ -2,13 +2,10 @@ import {
   type EnvironmentWakeTarget,
   type SandboxAccountRequest,
   type SandboxBootPhase,
-  type SandboxDeleteRequest,
   SandboxEnsureErrorReason as ContractSandboxEnsureErrorReason,
   type SandboxEnsureRequest,
   type SandboxEnsureResult,
   type SandboxEnsureRpcError,
-  type SandboxKeepAwakeRequest,
-  type SandboxRestartRequest,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
@@ -46,12 +43,12 @@ export interface EnvironmentWakeRpcClient {
   readonly retainIdleTunnel: (
     target: EnvironmentWakeTarget,
   ) => Effect.Effect<boolean, RpcClientError.RpcClientError>;
-  readonly keepSandboxAwake: (request: SandboxKeepAwakeRequest) => RpcCall<void>;
+  readonly keepSandboxAwake: (request: SandboxAccountRequest) => RpcCall<void>;
   readonly ensureSandbox: (request: SandboxEnsureRequest) => RpcCall<SandboxEnsureResult>;
-  readonly restartSandbox: (request: SandboxRestartRequest) => RpcCall<void>;
+  readonly restartSandbox: (request: SandboxAccountRequest) => RpcCall<void>;
   readonly stopSandbox: (request: SandboxAccountRequest) => RpcCall<void>;
-  readonly deleteSandbox: (request: SandboxDeleteRequest) => RpcCall<void>;
-  readonly probeBootPhase?: (request: SandboxAccountRequest) => RpcCall<SandboxBootPhase | null>;
+  readonly deleteSandbox: (request: SandboxAccountRequest) => RpcCall<void>;
+  readonly probeBootPhase: (request: SandboxAccountRequest) => RpcCall<SandboxBootPhase | null>;
 }
 
 export class SandboxWakeBinding extends Context.Service<
@@ -68,13 +65,13 @@ export class EnvironmentWakeClient extends Context.Service<
       request: SandboxEnsureRequest,
     ) => Effect.Effect<SandboxEnsureResult, SandboxEnsureError>;
     readonly restartSandbox: (
-      request: SandboxRestartRequest,
+      request: SandboxAccountRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
     readonly stopSandbox: (
       request: SandboxAccountRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
     readonly deleteSandbox: (
-      request: SandboxDeleteRequest,
+      request: SandboxAccountRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
     readonly probeBootPhase: (userId: string) => Effect.Effect<SandboxBootPhase | null>;
   }
@@ -154,14 +151,9 @@ export const makeRpc = (client: EnvironmentWakeRpcClient): EnvironmentWakeClient
     deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")(function* (request) {
       return yield* callWorker(client.deleteSandbox(request), "45 seconds");
     }),
-    probeBootPhase: Effect.fn("EnvironmentWakeClient.probeBootPhase")(function* (userId) {
-      return client.probeBootPhase
-        ? yield* callWorker(client.probeBootPhase({ userId }), "6 seconds").pipe(
-            Effect.orElseSucceed(() => null),
-          )
-        : null;
-    }),
+    probeBootPhase: Effect.fn("EnvironmentWakeClient.probeBootPhase")((userId) =>
+      callWorker(client.probeBootPhase({ userId }), "6 seconds").pipe(
+        Effect.orElseSucceed(() => null),
+      ),
+    ),
   });
-
-export const layerRpc = (client: EnvironmentWakeRpcClient) =>
-  Layer.succeed(EnvironmentWakeClient, makeRpc(client));

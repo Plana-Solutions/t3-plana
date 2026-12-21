@@ -15,7 +15,6 @@ import {
   customerHistory,
   customerItem,
   customerReadOnly,
-  customerStreamItem,
   customerThread,
 } from "@t3tools/shared/customerProjection";
 import { projectTurnItemForDetail, projectTurnItemForWire } from "./WireProjection.ts";
@@ -479,13 +478,6 @@ it("projects snapshots, history pages, stream items and every record event", () 
     event("context-transfer.updated", projection.contextTransfers[0]),
     ...items.map(turnItemEvent),
   ];
-  const live = events.map((value, sequence) =>
-    customerStreamItem({ kind: "event", sequence, event: value }),
-  );
-  assert.deepStrictEqual(leaks(live), []);
-  assert.deepStrictEqual(
-    live.map((value) => (value.kind === "event" ? [value.sequence, value.event.type] : null)),
-    events.map((value, sequence) => [sequence, value.type]),
-  );
+  assert.deepStrictEqual(leaks(events.map(customerEvent)), []);
   for (const value of items) encodeEvent(customerEvent(turnItemEvent(value)));
 });

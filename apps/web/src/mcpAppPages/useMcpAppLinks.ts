@@ -39,11 +39,11 @@ type LinkEntry = Pick<
 type Catalog = {
   environmentId: EnvironmentId;
   server: string;
-  ids: string[];
   entries: LinkEntry[];
 };
-const chatPages = Atom.family(({ environmentId, server, ids, entries }: Catalog) =>
+const chatPages = Atom.family(({ environmentId, server, entries }: Catalog) =>
   Atom.make((get) => {
+    const ids = [...new Set(entries.map((e) => pageAppId(e.mcpApp.tool)))];
     if (ids.length) get(mcpAppPages.pagesChangedListener(environmentId));
     const pages = ids.map((id) => {
       const result = get(mcpAppPages.pages({ environmentId, input: { rowApps: [id] } }));
@@ -109,17 +109,15 @@ export function useMcpAppLinks(environmentId: EnvironmentId, entries: readonly T
     (s) => s?.mcpAppPages,
   );
   const server = settings?.server ?? "";
-  const ids = new Set<string>();
   const apps: LinkEntry[] = [];
   if (settings && server) {
     for (const entry of entries) {
       if (entry.kind !== "mcp-app" || entry.mcpApp.server !== server) continue;
       const id = pageAppId(entry.mcpApp.tool);
       if (settings.hidden.includes(id)) continue;
-      ids.add(id);
       const { itemId, sourceThreadId, revision, toolInput, mcpApp } = entry;
       apps.push({ id: entry.id, itemId, sourceThreadId, revision, toolInput, mcpApp });
     }
   }
-  return useAtomValue(chatPages({ environmentId, server, ids: [...ids].sort(), entries: apps }));
+  return useAtomValue(chatPages({ environmentId, server, entries: apps }));
 }

@@ -289,25 +289,17 @@ export function responseSpans(
     return [turn];
   const costs = responseCosts(turn, responses, rates);
   if (!costs) return [turn];
-  const parent: TraceSpan = {
-    revision: turn.revision,
-    driver: turn.driver,
-    runHash: turn.runHash,
-    conversationId: turn.conversationId,
-    spanId: turn.spanId,
-    ...(turn.parentSpanId && { parentSpanId: turn.parentSpanId }),
-    name: turn.name,
-    start: turn.start,
-    end: turn.end,
-    status: turn.status,
-    usageStatus: turn.usageStatus,
-    responseCount: responses.length,
-    ...(turn.otherInputTokens !== undefined && { otherInputTokens: turn.otherInputTokens }),
-    ...(turn.otherOutputTokens !== undefined && { otherOutputTokens: turn.otherOutputTokens }),
-    ...(turn.reasoningTokens !== undefined && { reasoningTokens: turn.reasoningTokens }),
-    ...(turn.mixedModels && { mixedModels: true }),
-  };
-  const spans = [parent];
+  // Per-response cost, model and token totals move onto the chat child spans.
+  const {
+    cost: _cost,
+    model: _model,
+    inputTokens: _input,
+    outputTokens: _output,
+    cachedTokens: _cached,
+    cacheCreationTokens: _created,
+    ...parent
+  } = turn;
+  const spans: TraceSpan[] = [{ ...parent, responseCount: responses.length }];
   for (const [index, response] of responses.entries()) {
     const model = response.model ? priceModel(providers, turn.driver, response.model) : turn.model;
     if (turn.model && !model) return [turn];
@@ -470,10 +462,7 @@ export const layer = Layer.effect(
       if (current) return current.driver === driver && allowed(current) ? current : undefined;
       const revision = revisionFor(driver);
       if (!revision) return;
-      if (runs.size >= 512) {
-        const oldest = runs.keys().next();
-        if (!oldest.done) runs.delete(oldest.value);
-      }
+      if (runs.size >= 512) runs.delete(runs.keys().next().value!);
       const run: TracedRun = {
         driver,
         revision,
@@ -581,10 +570,7 @@ export const layer = Layer.effect(
           }
           const span = spanFor(event, run.driver, run.revision, providers);
           if (!span || seen.has(span.spanId)) return;
-          if (seen.size >= 4096) {
-            const oldest = seen.values().next();
-            if (!oldest.done) seen.delete(oldest.value);
-          }
+          if (seen.size >= 4096) seen.delete(seen.values().next().value!);
           seen.add(span.spanId);
           if (event.type === "provider-turn.updated") {
             const spans = responseSpans(
@@ -593,11 +579,7 @@ export const layer = Layer.effect(
               providers,
               yield* usage.cachedRates,
             );
-            if (
-              event.payload.runAttemptId &&
-              run.capture &&
-              policy.document?.agentTraceMessages === "redacted"
-            ) {
+            if (event.payload.runAttemptId && canCapture(run)) {
               const first = spans.length > 1 ? 1 : 0;
               if (run.userText) spans[first] = { ...spans[first]!, userText: run.userText };
               if (run.assistantText)

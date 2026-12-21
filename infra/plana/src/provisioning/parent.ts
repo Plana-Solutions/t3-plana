@@ -23,6 +23,12 @@ import { ParentSecret, type Runtime } from "./model.ts";
 
 const parentSecret = Schema.decodeUnknownEffect(ParentSecret);
 
+export const provideOutboundHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+  );
+
 // The Worker identity can only read /plana-parents in its own stage.
 export const readParent = Effect.fn("Provisioning.readParent")(
   function* (
@@ -35,10 +41,7 @@ export const readParent = Effect.fn("Provisioning.readParent")(
       environment: stage,
       path: "/plana-parents",
       name,
-    }).pipe(
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-    );
+    }).pipe(provideOutboundHttp);
     if (!raw) return yield* Effect.fail("Parent unavailable");
     const value = yield* parentSecret(raw);
     if (
@@ -72,8 +75,7 @@ const withGrant = <A, E>(
       }),
     ),
     Effect.provideService(Endpoint, Effect.succeed(grant.endpoint.replace(/\/+$/, ""))),
-    Effect.provide(FetchHttpClient.layer),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    provideOutboundHttp,
   );
 
 export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
@@ -105,11 +107,7 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
     const response = yield* HttpClientRequest.put(signed.url, {
       body: HttpBody.raw(body ?? new Uint8Array(), { contentType }),
       headers: signed.headers,
-    }).pipe(
-      HttpClient.execute,
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-    );
+    }).pipe(HttpClient.execute, provideOutboundHttp);
     if (response.status === 412 || response.status === 409) return 409;
     return response.status === 200 ? 201 : 502;
   },

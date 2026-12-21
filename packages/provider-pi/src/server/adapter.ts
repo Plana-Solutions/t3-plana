@@ -2444,12 +2444,17 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const reportedModelId =
               recordString(message, "responseModel") ?? recordString(message, "model");
             const totals = turn.usage;
-            if (reportedProvider && reportedModelId) {
-              turn.reportedModel = `${reportedProvider}/${reportedModelId}`;
-              totals.models?.add(turn.reportedModel);
+            const model =
+              reportedProvider && reportedModelId
+                ? `${reportedProvider}/${reportedModelId}`
+                : undefined;
+            if (model) {
+              turn.reportedModel = model;
+              totals.models?.add(model);
             } else {
               totals.models = undefined;
             }
+            const failed = recordString(message, "stopReason") === "error";
             // Stream updates repeat cumulative counts. Only final assistant messages add usage.
             const raw = recordField(message, "usage");
             const usage = piMessageTokenUsage(raw);
@@ -2457,33 +2462,30 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               totals.complete = false;
             } else {
               const cost = recordNumber(recordField(raw, "cost"), "total");
+              const cachedInputTokens = usage.cachedInputTokens ?? 0;
+              const cacheCreationTokens = nonNegativeInteger(raw, "cacheWrite") ?? 0;
+              const reasoningTokens = nonNegativeInteger(raw, "reasoning");
               turn.turnInput.onModelResponse?.(turn.providerTurn.id, {
                 reportedCostUsd: cost !== undefined && cost > 0 ? cost : undefined,
-                model:
-                  reportedProvider && reportedModelId
-                    ? (turn.reportedModel ?? undefined)
-                    : undefined,
+                model,
                 startedAt: turn.messageStartedAt,
                 endedAt: DateTime.toEpochMillis(yield* DateTime.now),
                 inputTokens: usage.inputTokens,
                 outputTokens: usage.outputTokens,
-                cachedInputTokens: usage.cachedInputTokens ?? 0,
-                cacheCreationTokens: nonNegativeInteger(raw, "cacheWrite") ?? 0,
-                reasoningTokens: nonNegativeInteger(raw, "reasoning"),
-                failed: recordString(message, "stopReason") === "error",
+                cachedInputTokens,
+                cacheCreationTokens,
+                reasoningTokens,
+                failed,
               });
               delete turn.messageStartedAt;
               totals.reported = true;
               totals.inputTokens += usage.inputTokens;
               totals.outputTokens += usage.outputTokens;
-              totals.cachedInputTokens += usage.cachedInputTokens ?? 0;
-              totals.cacheCreationTokens += nonNegativeInteger(raw, "cacheWrite") ?? 0;
-              totals.reasoningTokens += Math.min(
-                usage.outputTokens,
-                nonNegativeInteger(raw, "reasoning") ?? 0,
-              );
+              totals.cachedInputTokens += cachedInputTokens;
+              totals.cacheCreationTokens += cacheCreationTokens;
+              totals.reasoningTokens += Math.min(usage.outputTokens, reasoningTokens ?? 0);
             }
-            if (recordString(message, "stopReason") === "error" && turn.failure === null) {
+            if (failed && turn.failure === null) {
               turn.failure = makeProviderFailure({
                 message: recordString(message, "errorMessage") ?? "Pi reported a model error.",
                 class: "provider_error",

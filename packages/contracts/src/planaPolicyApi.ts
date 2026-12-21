@@ -7,6 +7,8 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 
+import { GuestShareId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import { GUEST_ROUTE_PREFIX } from "./guestShare.ts";
 import { ManagedPolicyDocument } from "./managedPolicy.ts";
 
 // Only on authenticated host policy responses, including 304. Never part of the stored policy.
@@ -17,6 +19,12 @@ export const HOST_POLICY_CAPABILITY_HEADERS = {
   traceHistory: "x-t3-trace-history",
   lockedModel: "x-t3-locked-model",
 } as const;
+export const HostPolicyRequestHeaders = {
+  "if-none-match": Schema.optional(Schema.String),
+  [HOST_POLICY_CAPABILITY_HEADERS.agentTraces]: Schema.optional(Schema.String),
+  [HOST_POLICY_CAPABILITY_HEADERS.traceHistory]: Schema.optional(Schema.String),
+  [HOST_POLICY_CAPABILITY_HEADERS.lockedModel]: Schema.optional(Schema.String),
+};
 const AnalyticsId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 export const PlanaAnalyticsContext = Schema.Struct({
   // PostHog uses UUID-shaped identifiers without RFC version or variant restrictions.
@@ -126,12 +134,7 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
     .add(
       HttpApiEndpoint.get("getPolicy", orgPolicyPath(":orgId"), {
         params: OrgParams,
-        headers: {
-          "if-none-match": Schema.optional(Schema.String),
-          [HOST_POLICY_CAPABILITY_HEADERS.agentTraces]: Schema.optional(Schema.String),
-          [HOST_POLICY_CAPABILITY_HEADERS.traceHistory]: Schema.optional(Schema.String),
-          [HOST_POLICY_CAPABILITY_HEADERS.lockedModel]: Schema.optional(Schema.String),
-        },
+        headers: HostPolicyRequestHeaders,
         success: [
           HttpApiSchema.WithHeaders(ManagedPolicyDocument, {
             ...ReadHeaders,
@@ -162,3 +165,37 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
 );
 
 export const isTemporaryPlanaUpload = (name: string) => /\.(?:part|tmp)$/iu.test(name.trimEnd());
+
+export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
+/** Better Auth's default, which the Plana auth server keeps. */
+export const PLANA_MIN_PASSWORD_LENGTH = 8;
+export const PLANA_SHARED_CHATS = `${PLANA_AUTH_BASE_PATH}/shared-chats` as const;
+export const PlanaSharedChat = Schema.Struct({
+  shareId: GuestShareId,
+  title: Schema.String,
+  owner: Schema.String,
+});
+export const OrganizationShareId = Schema.String.check(Schema.isPattern(/^org_[A-Za-z0-9_-]{22}$/));
+const isOrganizationShareId = Schema.is(OrganizationShareId);
+export const isOrganizationShare = (shareId: string): boolean => isOrganizationShareId(shareId);
+export const guestRoute = (shareId: string, route: string) =>
+  isOrganizationShare(shareId)
+    ? PLANA_SHARED_CHATS + route.slice(GUEST_ROUTE_PREFIX.length)
+    : route;
+
+export const PlanaFeedbackInput = Schema.Struct({
+  feedbackScope: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
+  answer: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      runId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+      itemId: TurnItemId,
+    }),
+  ),
+  submissionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+  category: Schema.Literals(["problem", "idea", "other"]),
+  message: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
+  page: Schema.Literals(["chat", "app", "settings", "dashboard"]),
+  version: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+});
+export type PlanaFeedbackInput = typeof PlanaFeedbackInput.Type;

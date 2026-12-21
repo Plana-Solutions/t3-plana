@@ -214,6 +214,13 @@ describe("McpAppFrame", () => {
 });
 
 describe("McpAppFrameView as a page", () => {
+  const pageProps = (tool: string, args: Record<string, unknown> = {}) => ({
+    environmentId: EnvironmentId.make("environment"),
+    target: { pageTool: tool },
+    app: { attachmentId: "attachment", server: "executor", tool, resourceUri: "ui://items/list" },
+    toolCall: { tool: { name: tool }, arguments: args, result: { content: [] } },
+  });
+
   it.each([
     { target: "button", destructive: false, writes: 1 },
     { target: "button", destructive: true, writes: 0 },
@@ -246,15 +253,7 @@ describe("McpAppFrameView as a page", () => {
         await using screen = await render(
           <div style={{ height: 300 }}>
             <McpAppFrameView
-              environmentId={EnvironmentId.make("environment")}
-              target={{ pageTool: "items.show" }}
-              app={{
-                attachmentId: "attachment",
-                server: "executor",
-                tool: "items.show",
-                resourceUri: "ui://items/list",
-              }}
-              toolCall={{ tool: { name: "items.show" }, arguments: {}, result: { content: [] } }}
+              {...pageProps("items.show")}
               active
               handlers={{
                 sendMessage: undefined,
@@ -280,15 +279,7 @@ describe("McpAppFrameView as a page", () => {
     const updateModelContext = vi.fn(async () => {});
     await using _screen = await render(
       <McpAppFrameView
-        environmentId={EnvironmentId.make("environment")}
-        target={{ pageTool: "items.show_items" }}
-        app={{
-          attachmentId: "attachment",
-          server: "executor",
-          tool: "items.show_items",
-          resourceUri: "ui://items/list",
-        }}
-        toolCall={{ tool: { name: "items.show_items" }, arguments: {}, result: { content: [] } }}
+        {...pageProps("items.show_items")}
         active={false}
         handlers={{ sendMessage: undefined, updateModelContext }}
       />,
@@ -326,19 +317,7 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     const page = (id: string, documentCss?: string) => (
       <StrictMode>
         <McpAppFrameView
-          environmentId={EnvironmentId.make("environment")}
-          target={{ pageTool: "items.show_item" }}
-          app={{
-            attachmentId: "attachment",
-            server: "executor",
-            tool: "items.show_item",
-            resourceUri: "ui://items/list",
-          }}
-          toolCall={{
-            tool: { name: "items.show_item" },
-            arguments: { id },
-            result: { content: [] },
-          }}
+          {...pageProps("items.show_item", { id })}
           documentCss={documentCss}
           active
           handlers={{ sendMessage: undefined, updateModelContext }}

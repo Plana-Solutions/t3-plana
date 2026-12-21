@@ -63,13 +63,6 @@ export const CLIENT_SETTING_ADMIN = {
   language: "language",
 } satisfies AdminTable<typeof ClientSettingsSchema.fields>;
 
-export function clientSettingPathsForRow(rowId: string | undefined): ReadonlyArray<string> {
-  if (rowId === undefined) return [];
-  return Object.entries(CLIENT_SETTING_ADMIN)
-    .filter(([, id]) => id === rowId)
-    .map(([key]) => key);
-}
-
 /** The Settings rows a policy's `ui.hiddenSettings` hides. */
 export function hiddenSettingRowIds(hiddenSettings: ReadonlyArray<string>): ReadonlySet<string> {
   const byKey: Readonly<Record<string, SettingsSearchItemId>> = {
@@ -107,8 +100,7 @@ export function withPolicyEntry(
   return Object.keys(next).length === 0 ? others : { ...others, [field]: next };
 }
 
-export type FieldPatch<A> = { readonly [K in keyof A]?: A[K] | undefined };
-export type RemoteAuditRow = AuditLogEntry;
+type FieldPatch<A> = { readonly [K in keyof A]?: A[K] | undefined };
 
 export interface ControlPlaneConnection {
   readonly apiUrl: string;
@@ -120,23 +112,26 @@ export interface CompanyPolicyState {
   readonly document: ManagedPolicyDocument;
   readonly etag: string;
   readonly version: number;
-  readonly auditEntries: ReadonlyArray<RemoteAuditRow>;
+  readonly auditEntries: ReadonlyArray<AuditLogEntry>;
 }
+
+const mergeDefined = <T extends object>(base: T | undefined, patch: FieldPatch<T>) => {
+  const entries = Object.entries({ ...base, ...patch }).filter(([, value]) => value !== undefined);
+  return entries.length === 0 ? undefined : (Object.fromEntries(entries) as T);
+};
 
 function patchSection<K extends "ui" | "limits">(
   document: ManagedPolicyDocument,
   key: K,
   patch: FieldPatch<NonNullable<ManagedPolicyDocument[K]>>,
 ): ManagedPolicyDocument {
-  const entries = Object.entries({ ...document[key], ...patch }).filter(
-    ([, value]) => value !== undefined,
-  );
+  const merged = mergeDefined(document[key], patch);
   const next = { ...document };
-  if (entries.length === 0) {
+  if (merged === undefined) {
     delete next[key];
     return next;
   }
-  return { ...next, [key]: Object.fromEntries(entries) as NonNullable<ManagedPolicyDocument[K]> };
+  return { ...next, [key]: merged };
 }
 
 export const withUi = (document: ManagedPolicyDocument, patch: FieldPatch<ManagedPolicyUi>) =>
@@ -150,14 +145,7 @@ export const withLimits = (
 const withProviders = (
   document: ManagedPolicyDocument,
   patch: FieldPatch<NonNullable<ManagedPolicyLimits["providers"]>>,
-) => {
-  const entries = Object.entries({ ...document.limits?.providers, ...patch }).filter(
-    ([, value]) => value !== undefined,
-  );
-  return withLimits(document, {
-    providers: entries.length === 0 ? undefined : Object.fromEntries(entries),
-  });
-};
+) => withLimits(document, { providers: mergeDefined(document.limits?.providers, patch) });
 
 /**
  * Toggles `driver` in `limits.providers.allowedDrivers`. Never removes the last allowed driver,

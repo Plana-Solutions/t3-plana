@@ -45,22 +45,6 @@ export type SendAccountEvent = (
   event: AccountEvent,
 ) => Effect.Effect<void, AccountEventNotDelivered>;
 
-export const ACCOUNT_WEBHOOK_PATH = RELAY_ACCOUNT_WEBHOOK_PATH;
-
-export const signAccountWebhook = Effect.fn("AccountWebhook.sign")(function* (input: {
-  readonly secret: Redacted.Redacted<string>;
-  readonly id: string;
-  readonly timestamp: number;
-  readonly body: string;
-}) {
-  return yield* signStandardWebhook({
-    secret: Redacted.value(input.secret),
-    webhookId: input.id,
-    webhookTimestamp: input.timestamp,
-    rawBody: input.body,
-  });
-});
-
 const senderLayer = Layer.mergeAll(FetchHttpClient.layer, SecureRandom.layerWebCrypto);
 
 export const makeAccountWebhookSender = ({
@@ -84,13 +68,18 @@ export const makeAccountWebhookSender = ({
       );
     });
   }
-  const url = new URL(ACCOUNT_WEBHOOK_PATH, relayUrl).href;
+  const url = new URL(RELAY_ACCOUNT_WEBHOOK_PATH, relayUrl).href;
   return Effect.fn("AccountWebhook.send")(
     function* (event) {
       const id = yield* (yield* SecureRandom.SecureRandom).uuidV4();
       const timestamp = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
       const body = yield* encodeAccountEvent(event);
-      const signature = yield* signAccountWebhook({ secret, id, timestamp, body });
+      const signature = yield* signStandardWebhook({
+        secret: Redacted.value(secret),
+        webhookId: id,
+        webhookTimestamp: timestamp,
+        rawBody: body,
+      });
       const wake = event.type === "sandbox.wake";
       yield* HttpClientRequest.post(url).pipe(
         HttpClientRequest.setHeaders({

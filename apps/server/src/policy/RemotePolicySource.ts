@@ -25,7 +25,6 @@ export interface RemotePolicySourceOptions {
   readonly resolveHeaders?:
     | (() => Effect.Effect<Readonly<Record<string, string>> | null>)
     | undefined;
-  readonly pollInterval?: Duration.Input | undefined;
   readonly cachePath?: string | undefined;
   readonly bootRetries?: number | undefined;
   readonly bootRetryDelay?: Duration.Input | undefined;
@@ -45,6 +44,7 @@ type FetchOutcome =
   | { readonly _tag: "Unreachable"; readonly reason: string; readonly cause?: unknown };
 
 const REMOTE_POLICY_TIMEOUT = Duration.seconds(10);
+const REMOTE_POLICY_POLL_INTERVAL = Duration.seconds(30);
 const decodeRemoteDocumentJsonExit = Schema.decodeUnknownExit(
   Schema.fromJsonString(ManagedPolicyDocument),
   { onExcessProperty: "error" },
@@ -87,7 +87,6 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
   const sandboxUpdates = (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1";
   let cache: CacheEntry | undefined;
   let hasCompletedInitialRead = false;
-  const pollInterval = Duration.fromInputUnsafe(options.pollInterval ?? Duration.seconds(30));
   const bootRetries = options.bootRetries ?? 3;
   const bootRetryDelay = Duration.fromInputUnsafe(options.bootRetryDelay ?? Duration.seconds(1));
 
@@ -264,6 +263,6 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
 
   return {
     read,
-    watch: Stream.tick(pollInterval).pipe(Stream.drop(1), Stream.as(undefined)),
+    watch: Stream.tick(REMOTE_POLICY_POLL_INTERVAL).pipe(Stream.drop(1), Stream.as(undefined)),
   };
 });

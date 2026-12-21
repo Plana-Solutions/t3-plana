@@ -9,14 +9,6 @@ import * as McpAppPages from "./McpAppPages.ts";
 const NO_SERVER =
   "No Executor is connected. In Settings → Tools, turn on “Its apps show in the sidebar” for your Executor server.";
 
-const originOf = (url: string) => {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return undefined;
-  }
-};
-
 const toError = (tool: string) => (error: McpAppRequestError) => {
   if (error.reason === "pages-off")
     return new ExecutorMcpError({ reason: "off", detail: NO_SERVER });
@@ -43,7 +35,7 @@ export const layer = Layer.effect(
     ExecutorMcp.of({
       server: pages.activeServer.pipe(
         Effect.flatMap((server) => {
-          const origin = server && originOf(server.url);
+          const origin = server && URL.parse(server.url)?.origin;
           return server && origin
             ? Effect.succeed({ origin, fingerprint: server.fingerprint, hiddenApps: server.hidden })
             : Effect.fail(new ExecutorMcpError({ reason: "off", detail: NO_SERVER }));

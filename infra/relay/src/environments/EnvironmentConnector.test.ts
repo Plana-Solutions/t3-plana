@@ -162,7 +162,7 @@ function layerConnectorTest(
   options?: {
     readonly links?: EnvironmentLinks.EnvironmentLinks["Service"];
     readonly allocations?: ManagedEndpointAllocations.ManagedEndpointAllocations["Service"];
-    readonly sandboxWake?: SandboxWake.SandboxWake["Service"];
+    readonly awaitReady?: SandboxWake.SandboxWake["Service"]["awaitReady"];
     readonly canInspect?: (userId: string) => Effect.Effect<boolean>;
   },
 ) {
@@ -173,16 +173,9 @@ function layerConnectorTest(
       }),
     ),
     Layer.provide(
-      Layer.succeed(
-        SandboxWake.SandboxWake,
-        options?.sandboxWake ?? {
-          awaitReady: () => Effect.die("unexpected sandbox wake"),
-          ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
-          canJoin: () => Effect.succeed(true),
-          changeMembership: () => Effect.succeed(true),
-          clear: () => Effect.void,
-        },
-      ),
+      Layer.mock(SandboxWake.SandboxWake)({
+        awaitReady: options?.awaitReady ?? (() => Effect.die("unexpected sandbox wake")),
+      }),
     ),
     Layer.provide(CloudMintSigner.layer),
     Layer.provide(NodeCryptoLayer.layer),
@@ -255,6 +248,27 @@ function makeLinks(
     revokeForUser: () => Effect.succeed(false),
   };
 }
+
+const connectAs = (
+  environmentId: string,
+  execute: Parameters<typeof layerConnectorTest>[0],
+  options?: Omit<NonNullable<Parameters<typeof layerConnectorTest>[1]>, "links">,
+) =>
+  Effect.gen(function* () {
+    const connector = yield* EnvironmentConnector.EnvironmentConnector;
+    return yield* connector.connect({
+      userId: "user_123",
+      environmentId,
+      clientProofKeyThumbprint: "client-proof-key-thumbprint",
+    });
+  }).pipe(
+    Effect.provide(
+      layerConnectorTest(execute, {
+        ...options,
+        links: makeLinks({ environmentId: environmentId as never }),
+      }),
+    ),
+  );
 
 describe("EnvironmentConnector", () => {
   it.effect("checks linked environment health through the managed endpoint", () => {
@@ -559,33 +573,14 @@ describe("EnvironmentConnector", () => {
           }),
         );
       });
-    const sandboxWake: SandboxWake.SandboxWake["Service"] = {
-      awaitReady: (target) =>
-        Effect.sync(() => {
-          events.push(`wake:${target.userId}:${target.environmentId}:${target.httpBaseUrl}`);
-          return { status: "ready" };
-        }),
-      ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
-      canJoin: () => Effect.succeed(true),
-      changeMembership: () => Effect.succeed(true),
-      clear: () => Effect.void,
-    };
     const connect = (environmentId: string) =>
-      Effect.gen(function* () {
-        const connector = yield* EnvironmentConnector.EnvironmentConnector;
-        return yield* connector.connect({
-          userId: "user_123",
-          environmentId,
-          clientProofKeyThumbprint: "client-proof-key-thumbprint",
-        });
-      }).pipe(
-        Effect.provide(
-          layerConnectorTest(execute, {
-            links: makeLinks({ environmentId: environmentId as never }),
-            sandboxWake,
+      connectAs(environmentId, execute, {
+        awaitReady: (target) =>
+          Effect.sync(() => {
+            events.push(`wake:${target.userId}:${target.environmentId}:${target.httpBaseUrl}`);
+            return { status: "ready" };
           }),
-        ),
-      );
+      });
 
     return Effect.gen(function* () {
       yield* connect("env-connector-test");
@@ -616,33 +611,14 @@ describe("EnvironmentConnector", () => {
           );
         });
       const connect = (environmentId: string, allowed: boolean) =>
-        Effect.gen(function* () {
-          const connector = yield* EnvironmentConnector.EnvironmentConnector;
-          yield* connector.connect({
-            userId: "user_123",
-            environmentId,
-            clientProofKeyThumbprint: "client-proof-key-thumbprint",
-          });
-          return proofs.at(-1)?.inspect;
-        }).pipe(
-          Effect.provide(
-            layerConnectorTest(execute, {
-              links: makeLinks({ environmentId: environmentId as never }),
-              sandboxWake: {
-                awaitReady: () => Effect.succeed({ status: "ready" }),
-                ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
-                canJoin: () => Effect.succeed(true),
-                changeMembership: () => Effect.succeed(true),
-                clear: () => Effect.void,
-              },
-              canInspect: (userId) =>
-                Effect.sync(() => {
-                  asked.push(userId);
-                  return allowed;
-                }),
+        connectAs(environmentId, execute, {
+          awaitReady: () => Effect.succeed({ status: "ready" }),
+          canInspect: (userId) =>
+            Effect.sync(() => {
+              asked.push(userId);
+              return allowed;
             }),
-          ),
-        );
+        }).pipe(Effect.map(() => proofs.at(-1)?.inspect));
 
       return Effect.gen(function* () {
         expect(yield* connect("env-connector-test", true)).toBeUndefined();
@@ -662,28 +638,10 @@ describe("EnvironmentConnector", () => {
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 500 }));
       });
     const connectWhile = (readiness: SandboxWake.SandboxReadiness) =>
-      Effect.gen(function* () {
-        const connector = yield* EnvironmentConnector.EnvironmentConnector;
-        return yield* Effect.result(
-          connector.connect({
-            userId: "user_123",
-            environmentId: sandboxEnvironmentIdForUser("user_123"),
-            clientProofKeyThumbprint: "client-proof-key-thumbprint",
-          }),
-        );
-      }).pipe(
-        Effect.provide(
-          layerConnectorTest(execute, {
-            links: makeLinks({ environmentId: sandboxEnvironmentIdForUser("user_123") }),
-            sandboxWake: {
-              awaitReady: () => Effect.succeed(readiness),
-              ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
-              canJoin: () => Effect.succeed(true),
-              changeMembership: () => Effect.succeed(true),
-              clear: () => Effect.void,
-            },
-          }),
-        ),
+      Effect.result(
+        connectAs(sandboxEnvironmentIdForUser("user_123"), execute, {
+          awaitReady: () => Effect.succeed(readiness),
+        }),
       );
 
     return Effect.gen(function* () {

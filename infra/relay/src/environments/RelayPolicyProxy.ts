@@ -196,14 +196,9 @@ export class PolicyBinding extends Context.Service<
   {
     readonly client: Option.Option<HttpClient.HttpClient>;
     readonly options:
-      | {
-          surveyId?: string | undefined;
-          projectToken: Redacted.Redacted<string> | undefined;
-          policySigningKey: Redacted.Redacted<string>;
-          policyBaseUrl: string;
-          policyClient: HttpClient.HttpClient;
-          resolveMemberships: ReturnType<typeof makeOrgMembershipsResolver>;
-        }
+      | (Omit<Parameters<typeof makeLive>[0], "resolveOrgId"> & {
+          readonly resolveMemberships: ReturnType<typeof makeOrgMembershipsResolver>;
+        })
       | undefined;
   }
 >()("t3code-relay/environments/RelayPolicyProxy/PolicyBinding") {}

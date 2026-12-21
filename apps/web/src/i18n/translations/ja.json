@@ -2823,7 +2823,6 @@
   "5dcd1920bf4390e5": "環境の登録を解除する前に T3 Connect にサインインしてください。",
   "90eecee7de5a621f": "T3 Chat をリンクする前に T3 Connect にサインインしてください。",
   "165d0f587b040a74": "T3 Chat のリンクを解除する前に T3 Connect にサインインしてください。",
-  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "92ec6fee3f2afee1": "マシンを追加または拒否する前に T3 Connect にサインインしてください。",
   "4ab74e5b04bcbbdb": "リレーのデータを読み込む前に T3 Connect にサインインしてください。",
   "f50c2c167df8c59e": "T3 Connect のデータを読み込めませんでした。",
@@ -8815,17 +8814,6 @@
   "6d888da071961105": "No provider is pinned.",
   "68a76cecbc1e0b6d": "変数を追加",
   "333669142c508e38": "Nothing has changed yet.",
-  "76ca411a671eef05": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f69f84323aa6210b": "顧客向けの表示をプレビュー",
   "491523e0a5acb2f8": "開発者",
   "99afca88f813c94a": "チャットでツールの入出力、実行時間、エラー、推論の要約を非表示にします。共有チャットには常に顧客向けの表示が適用されます。",
@@ -8872,18 +8860,9 @@
   "bb528d9a061e2be4": "Uses the app server from Settings → Tools, so there is no key to add here.",
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
   "78a1a02732fc74e8": "サインアウト",
-  "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
   "865dcc28f3457471": "ワークスペースを準備しています",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "85f313cb85aaf771": "ワークスペースを起動しています…",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "782fff46e5fd792e": "Opening your workspace…",
@@ -9081,8 +9060,6 @@
   "8083855caa76e0e9": "エージェントのサインイン",
   "d932b7ebd3eaf0d5": "T3 Connect に接続しています",
   "c676da8becd21c5a": "アカウントを読み込んでいます。しばらくお待ちください。",
-  "d6c43dfe20214413": "サインインして承認",
-  "28febb238a1a8954": "この環境にリンクされているアカウントで T3 Connect にサインインしてください。",
   "f1002e7e5d33605c": "代わりにサインインコードを使用",
   "5913b58cf86d9b58": "別のアカウントを使用",
   "cbb0ab0547a749c5": "読み取り専用",
@@ -11616,9 +11593,7 @@
   "be7772d0ebb06b2d": "Tailscale に切り替えるか、T3 Chat のサブスクリプションをリンクしてトンネルを増やしてください (ごめんなさい!)",
   "a774184c3c531c9b": "Tailscale に切り替えるか、T3 Chat のサブスクリプションをアップグレードしてトンネルを増やしてください (ごめんなさい!)",
   "a9a310f1ecb28055": "Tailscale に切り替えるか、使わなくなった環境の登録を解除してください (ごめんなさい!)",
-  "2e8204f5adb9ab51": "T3 Chat をリンク",
   "7364ee75aca1673d": "T3 Chat でアップグレード",
-  "15d0b952ce2b6cf7": "トンネルを管理",
   "2851d4a61427a90d": "トンネルを使い切りました (トンネルには費用がかかっています)。",
   "923433741e1c10a2": "接続済み",
   "55deb73d09aefc3a": "承認を待っています…",
@@ -22276,13 +22251,11 @@
   "f4e83995febb999d": "このブラウザーに保存されています。サイトデータを消去すると文書も削除されます。",
   "e21b4f3124b08ed0": "名前、プロジェクト、物件で検索",
   "328bcafd675576ce": "有効な文書を表示",
-  "3a7c4d8b58c5c28b": "例を表示",
   "0bff008d5420b92f": "まだ文書がありません。",
   "d4b3872b0d2d5bfd": "文書を編集",
   "303a4d1689600a24": "このブラウザーに保存されます。関連付けはローカル検索に使われます。",
   "6041a99c694416eb": "MarkdownまたはHTMLファイルを追加",
   "7e5a0d70ab395ff2": "5 MB未満のファイルを選択してください。",
-  "59f11d7567e61a07": "回答例 · Markdown + HTML",
   "5dab0c42dd3a2389": "以前のバージョン",
   "94eb97dc771600c7": "文書をアーカイブ",
   "91eea67ad057b7e0": "作業文書を閉じて未保存の変更を破棄しますか？",

@@ -107,12 +107,7 @@
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
       // fixtures run under node.
-      "entry": [
-        "src/epubPreviewMain.tsx!",
-        "src/plana/localDocuments/trial.tsx",
-        "scripts/warm-dep-cache.ts",
-        "test/fixtures/**/*.mjs",
-      ],
+      "entry": ["src/epubPreviewMain.tsx!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
@@ -187,8 +182,6 @@
         "scripts/pack-sandbox-t3.ts",
         // Bundled into the sandbox image by `vp pack`, and run there as `plana-sandbox-files`.
         "src/sandboxFiles.main.ts",
-        // The Policy customer setup CLI.
-        "scripts/auth-setup.ts",
         // Run by hand to upload local documents to a project's `files/` in R2.
         "scripts/seed-project-files.ts",
         "src/worker.ts!",

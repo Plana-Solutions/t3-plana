@@ -22,8 +22,6 @@ export interface ManagedPolicyEditor {
   readonly document: ManagedPolicyDocument;
   readonly settings: UnifiedSettings;
   readonly update: (change: (document: ManagedPolicyDocument) => ManagedPolicyDocument) => void;
-  readonly settingForRow: (rowId: string | undefined) => ManagedSettingRef | null;
-  readonly settingForKey: (key: string) => ManagedSettingRef | null;
 }
 
 const ManagedPolicyEditorContext = createContext<ManagedPolicyEditor | null>(null);
@@ -34,10 +32,7 @@ export function useManagedPolicyWrite():
   | ((patch: Readonly<Record<string, unknown>>) => void)
   | null {
   const editor = useManagedPolicyEditor();
-  return (
-    editor &&
-    ((patch) => editor.update((doc) => withPolicyValues(doc, patch, editor.settingForKey)))
-  );
+  return editor && ((patch) => editor.update((doc) => withPolicyValues(doc, patch)));
 }
 
 export function ManagedPolicyRowControls({
@@ -58,13 +53,9 @@ export function ManagedPolicyRowControls({
       );
       const seeded =
         policyEntry(doc, setting) === undefined || hasNested
-          ? withPolicyValues(
-              doc,
-              {
-                [setting.key]: (editor.settings as Readonly<Record<string, unknown>>)[setting.key],
-              },
-              () => setting,
-            )
+          ? withPolicyValues(doc, {
+              [setting.key]: (editor.settings as Readonly<Record<string, unknown>>)[setting.key],
+            })
           : doc;
       const value = policyEntry(seeded, setting)?.value;
       return value === undefined

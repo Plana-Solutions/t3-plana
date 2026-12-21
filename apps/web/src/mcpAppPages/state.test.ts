@@ -27,6 +27,35 @@ function makeOpenResult(pageTool: string, attachmentId: string): McpAppPageOpene
   };
 }
 
+type ExecuteOpenPage = NonNullable<
+  NonNullable<Parameters<typeof createMcpAppPagesAtoms>[2]>["executeOpenPage"]
+>;
+
+const setup = (executeOpenPage: ExecuteOpenPage, settings: ServerSettings | null = null) => ({
+  atoms: createMcpAppPagesAtoms(
+    Atom.runtime(Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>),
+    () => Atom.make<ServerSettings | null>(settings),
+    { executeOpenPage },
+  ),
+  registry: AtomRegistry.make(),
+});
+
+const open = (
+  pageTool: string,
+  overrides: { arguments?: Readonly<Record<string, unknown>>; refreshGeneration?: number } = {},
+) => ({
+  environmentId: ENV_ID,
+  connection: CONNECTION,
+  pageTool,
+  rowId: null,
+  arguments: {},
+  refreshGeneration: 0,
+  ...overrides,
+});
+
+const pool = (pageTool: string) =>
+  poolKey({ environmentId: ENV_ID, connection: CONNECTION, pageTool });
+
 describe("createMcpAppPagesAtoms openedPage & framePool", () => {
   it.effect(
     "shares a section read with navigation without replacing the current page on hover",
@@ -35,34 +64,15 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
         const pageTool = "property.show_case";
         const args = { desk: "main", key: "A" };
         const section = { ...args, section: "details" };
-        const runtime = Atom.runtime(
-          Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
-        );
         const page = makeOpenResult(pageTool, "doc");
-        const executeOpenPage = vi.fn(
-          async (
-            _registry: AtomRegistry.AtomRegistry,
-            { input }: { input: { arguments: Readonly<Record<string, unknown>> } },
-          ) =>
-            AsyncResult.success({
-              ...page,
-              toolCall: { ...page.toolCall, arguments: input.arguments, readOnlyTools: [pageTool] },
-            }),
+        const executeOpenPage = vi.fn<ExecuteOpenPage>(async (_registry, { input }) =>
+          AsyncResult.success({
+            ...page,
+            toolCall: { ...page.toolCall, arguments: input.arguments, readOnlyTools: [pageTool] },
+          }),
         );
-        const atoms = createMcpAppPagesAtoms(
-          runtime,
-          () => Atom.make<ServerSettings | null>(null),
-          { executeOpenPage },
-        );
-        const registry = AtomRegistry.make();
-        const descriptor = {
-          environmentId: ENV_ID,
-          connection: CONNECTION,
-          pageTool,
-          rowId: null,
-          arguments: args,
-          refreshGeneration: 0,
-        };
+        const { atoms, registry } = setup(executeOpenPage);
+        const descriptor = open(pageTool, { arguments: args });
         try {
           yield* AtomRegistry.getResult(registry, atoms.openedPage(descriptor));
           const before = registry.get(atoms.framePool);
@@ -98,38 +108,18 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     "bounds concurrent hover reads, reuses both previews on open and frees slots after completion",
     () =>
       Effect.gen(function* () {
-        const runtime = Atom.runtime(
-          Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
-        );
         const settings = {
           mcpAppPages: { server: "executor", hidden: [] },
           mcpServers: {},
         } as unknown as ServerSettings;
-        const executeOpenPage = vi.fn(
-          async (
-            _registry: AtomRegistry.AtomRegistry,
-            {
-              input,
-            }: {
-              input: {
-                pageTool: string;
-                arguments?: Readonly<Record<string, unknown>>;
-              };
-            },
-          ) => {
-            const page = makeOpenResult(input.pageTool, `doc:${input.pageTool}`);
-            return AsyncResult.success({
-              ...page,
-              toolCall: { ...page.toolCall, arguments: input.arguments ?? {} },
-            });
-          },
-        );
-        const atoms = createMcpAppPagesAtoms(
-          runtime,
-          () => Atom.make<ServerSettings | null>(settings),
-          { executeOpenPage },
-        );
-        const registry = AtomRegistry.make();
+        const executeOpenPage = vi.fn<ExecuteOpenPage>(async (_registry, { input }) => {
+          const page = makeOpenResult(input.pageTool, `doc:${input.pageTool}`);
+          return AsyncResult.success({
+            ...page,
+            toolCall: { ...page.toolCall, arguments: input.arguments ?? {} },
+          });
+        });
+        const { atoms, registry } = setup(executeOpenPage, settings);
         try {
           atoms.prefetchPage(registry, {
             environmentId: ENV_ID,
@@ -150,40 +140,15 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
 
           yield* AtomRegistry.getResult(
             registry,
-            atoms.openedPage({
-              environmentId: ENV_ID,
-              connection: CONNECTION,
-              pageTool: "property.show_case",
-              rowId: null,
-              arguments: { desk: "general", key: "1" },
-              refreshGeneration: 0,
-            }),
+            atoms.openedPage(
+              open("property.show_case", { arguments: { desk: "general", key: "1" } }),
+            ),
           );
-          yield* AtomRegistry.getResult(
-            registry,
-            atoms.openedPage({
-              environmentId: ENV_ID,
-              connection: CONNECTION,
-              pageTool: "property.overview",
-              rowId: null,
-              arguments: {},
-              refreshGeneration: 0,
-            }),
-          );
+          yield* AtomRegistry.getResult(registry, atoms.openedPage(open("property.overview")));
           expect(executeOpenPage).toHaveBeenCalledTimes(2);
           atoms.prefetchPage(registry, { environmentId: ENV_ID, pageTool: "property.show_files" });
           expect(executeOpenPage).toHaveBeenCalledTimes(3);
-          yield* AtomRegistry.getResult(
-            registry,
-            atoms.openedPage({
-              environmentId: ENV_ID,
-              connection: CONNECTION,
-              pageTool: "property.show_files",
-              rowId: null,
-              arguments: {},
-              refreshGeneration: 0,
-            }),
-          );
+          yield* AtomRegistry.getResult(registry, atoms.openedPage(open("property.show_files")));
           expect(executeOpenPage).toHaveBeenCalledTimes(3);
         } finally {
           registry.dispose();
@@ -194,34 +159,22 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     Effect.gen(function* () {
       const first = Promise.withResolvers<McpAppPageOpened>();
       const pageTool = "property.show_case";
-      const open = (key: string) => ({
-        environmentId: ENV_ID,
-        connection: CONNECTION,
-        pageTool,
-        rowId: null,
-        arguments: { desk: "general", key },
-        refreshGeneration: 0,
-      });
+      const record = (key: string) => open(pageTool, { arguments: { desk: "general", key } });
       const result = (key: string) => {
         const page = makeOpenResult(pageTool, "same-document");
-        return { ...page, toolCall: { ...page.toolCall, arguments: open(key).arguments } };
+        return { ...page, toolCall: { ...page.toolCall, arguments: record(key).arguments } };
       };
-      const runtime = Atom.runtime(
-        Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+      const { atoms, registry } = setup(async (_, { input }) =>
+        AsyncResult.success(input.arguments.key === "A" ? await first.promise : result("B")),
       );
-      const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
-        executeOpenPage: async (_, { input }) =>
-          AsyncResult.success(input.arguments.key === "A" ? await first.promise : result("B")),
-      });
-      const registry = AtomRegistry.make();
       try {
-        const a = atoms.openedPage(open("A"));
+        const a = atoms.openedPage(record("A"));
         registry.mount(a)();
-        yield* AtomRegistry.getResult(registry, atoms.openedPage(open("B")));
+        yield* AtomRegistry.getResult(registry, atoms.openedPage(record("B")));
         first.resolve(result("A"));
         yield* AtomRegistry.getResult(registry, a);
         expect(registry.get(atoms.framePool).map((frame) => frame.toolCall.arguments)).toEqual([
-          open("B").arguments,
+          record("B").arguments,
         ]);
       } finally {
         registry.dispose();
@@ -231,52 +184,18 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
 
   it("pools a late answer after switching pages mid-open without firing a duplicate tool call", async () => {
     let resolvePageA!: (value: AsyncResult.AsyncResult<McpAppPageOpened, unknown>) => void;
-    const executeOpenPage = vi.fn(
-      (
-        _registry: AtomRegistry.AtomRegistry,
-        request: {
-          readonly environmentId: EnvironmentId;
-          readonly input: {
-            readonly pageTool: string;
-            readonly arguments: Readonly<Record<string, unknown>>;
-          };
-        },
-      ) => {
-        if (request.input.pageTool === "linear.issues") {
-          return new Promise<AsyncResult.AsyncResult<McpAppPageOpened, unknown>>((resolve) => {
-            resolvePageA = resolve;
-          });
-        }
-        return Promise.resolve(
-          AsyncResult.success(makeOpenResult(request.input.pageTool, "att-b")),
-        );
-      },
-    );
-
-    const runtime = Atom.runtime(
-      Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
-    );
-    const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
-      executeOpenPage,
+    const executeOpenPage = vi.fn<ExecuteOpenPage>((_registry, request) => {
+      if (request.input.pageTool === "linear.issues") {
+        return new Promise<AsyncResult.AsyncResult<McpAppPageOpened, unknown>>((resolve) => {
+          resolvePageA = resolve;
+        });
+      }
+      return Promise.resolve(AsyncResult.success(makeOpenResult(request.input.pageTool, "att-b")));
     });
-    const registry = AtomRegistry.make();
+    const { atoms, registry } = setup(executeOpenPage);
 
-    const keyA = {
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "linear.issues",
-      rowId: null,
-      arguments: {},
-      refreshGeneration: 0,
-    };
-    const keyB = {
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "notion.docs",
-      rowId: null,
-      arguments: {},
-      refreshGeneration: 0,
-    };
+    const keyA = open("linear.issues");
+    const keyB = open("notion.docs");
 
     // Subscribe to Page A (starts open), then switch away to Page B before Page A finishes.
     const unsubA = registry.subscribe(atoms.openedPage(keyA), () => {});
@@ -295,11 +214,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     expect(executeOpenPage).toHaveBeenCalledTimes(2);
 
     // Explicit reopen drops Page A from the pool and bumps its reload generation.
-    const poolKeyA = poolKey({
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "linear.issues",
-    });
+    const poolKeyA = pool("linear.issues");
     atoms.reopen(registry, ENV_ID, poolKeyA);
     expect(registry.get(atoms.framePool).map((entry) => entry.pageTool)).toEqual(["notion.docs"]);
     expect(registry.get(atoms.refreshGeneration(poolKeyA))).toBe(1);
@@ -316,21 +231,8 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
         AsyncResult.fail(new Error("boom")) as AsyncResult.AsyncResult<McpAppPageOpened, unknown>,
       ),
     );
-    const runtime = Atom.runtime(
-      Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
-    );
-    const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
-      executeOpenPage,
-    });
-    const registry = AtomRegistry.make();
-    const key = {
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "linear.issues",
-      rowId: null,
-      arguments: {},
-      refreshGeneration: 0,
-    };
+    const { atoms, registry } = setup(executeOpenPage);
+    const key = open("linear.issues");
 
     const unsub = registry.subscribe(atoms.openedPage(key), () => {});
     await vi.waitFor(() => {
@@ -348,75 +250,35 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
 
   it("refreshes an active page in place without changing frameKey on pagesChanged, marks background pages stale until revisited, and bumps appChanges", async () => {
     let callCount = 0;
-    const executeOpenPage = vi.fn(
-      (
-        _registry: AtomRegistry.AtomRegistry,
-        request: {
-          readonly environmentId: EnvironmentId;
-          readonly input: {
-            readonly pageTool: string;
-            readonly arguments: Readonly<Record<string, unknown>>;
-          };
-        },
-      ) => {
-        callCount += 1;
-        const attachmentId =
-          request.input.pageTool === "linear.issues"
-            ? callCount >= 4
-              ? "att-linear-v2"
-              : "att-linear-v1"
-            : "att-notion-v1";
-        return Promise.resolve(
-          AsyncResult.success({
-            ...makeOpenResult(request.input.pageTool, attachmentId),
-            toolCall: {
-              arguments: request.input.arguments,
-              result: {
-                content: [{ type: "text", text: `call-${callCount}` }],
-                isError: false,
-              },
+    const executeOpenPage = vi.fn<ExecuteOpenPage>((_registry, request) => {
+      callCount += 1;
+      const attachmentId =
+        request.input.pageTool === "linear.issues"
+          ? callCount >= 4
+            ? "att-linear-v2"
+            : "att-linear-v1"
+          : "att-notion-v1";
+      return Promise.resolve(
+        AsyncResult.success({
+          ...makeOpenResult(request.input.pageTool, attachmentId),
+          toolCall: {
+            arguments: request.input.arguments,
+            result: {
+              content: [{ type: "text", text: `call-${callCount}` }],
+              isError: false,
             },
-          }),
-        );
-      },
-    );
+          },
+        }),
+      );
+    });
+    const { atoms, registry } = setup(executeOpenPage);
 
-    const runtime = Atom.runtime(
-      Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
-    );
-    const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
-      executeOpenPage,
-    });
-    const registry = AtomRegistry.make();
-
-    const poolKeyLinear = poolKey({
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "linear.issues",
-    });
-    const poolKeyNotion = poolKey({
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "notion.docs",
-    });
+    const poolKeyLinear = pool("linear.issues");
+    const poolKeyNotion = pool("notion.docs");
 
     // Open Linear and Notion into the pool.
-    const keyLinear0 = {
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "linear.issues",
-      rowId: null,
-      arguments: {},
-      refreshGeneration: 0,
-    };
-    const keyNotion0 = {
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "notion.docs",
-      rowId: null,
-      arguments: {},
-      refreshGeneration: 0,
-    };
+    const keyLinear0 = open("linear.issues");
+    const keyNotion0 = open("notion.docs");
 
     const unsubOpenLinear0 = registry.subscribe(atoms.openedPage(keyLinear0), () => {});
     const unsubOpenNotion0 = registry.subscribe(atoms.openedPage(keyNotion0), () => {});
@@ -441,14 +303,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     expect(registry.get(atoms.framePool)).toHaveLength(2);
 
     // Execute the in-place refresh for Linear (same attachmentId -> same frameKey, updated toolCall).
-    const keyLinear1 = {
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "linear.issues",
-      rowId: null,
-      arguments: {},
-      refreshGeneration: 1,
-    };
+    const keyLinear1 = open("linear.issues", { refreshGeneration: 1 });
     const unsubOpenLinear1 = registry.subscribe(atoms.openedPage(keyLinear1), () => {});
     await vi.waitFor(() => {
       const updated = registry
@@ -480,14 +335,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     expect(registry.get(atoms.refreshGeneration(poolKeyLinear))).toBe(2);
 
     // When the redeployed document hash changes (att-linear-v2), frameKey changes so iframe swaps.
-    const keyLinear2 = {
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "linear.issues",
-      rowId: null,
-      arguments: {},
-      refreshGeneration: 2,
-    };
+    const keyLinear2 = open("linear.issues", { refreshGeneration: 2 });
     const unsubOpenLinear2 = registry.subscribe(atoms.openedPage(keyLinear2), () => {});
     await vi.waitFor(() => {
       const updated = registry
@@ -509,29 +357,9 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     const executeOpenPage = vi.fn(() =>
       Promise.resolve(AsyncResult.success(makeOpenResult("linear.issues", "att-linear-v1"))),
     );
-    const runtime = Atom.runtime(
-      Layer.empty as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
-    );
-    const atoms = createMcpAppPagesAtoms(runtime, () => Atom.make<ServerSettings | null>(null), {
-      executeOpenPage,
-    });
-    const registry = AtomRegistry.make();
-    const pagePoolKey = poolKey({
-      environmentId: ENV_ID,
-      connection: CONNECTION,
-      pageTool: "linear.issues",
-    });
-    const unsubOpen = registry.subscribe(
-      atoms.openedPage({
-        environmentId: ENV_ID,
-        connection: CONNECTION,
-        pageTool: "linear.issues",
-        rowId: null,
-        arguments: {},
-        refreshGeneration: 0,
-      }),
-      () => {},
-    );
+    const { atoms, registry } = setup(executeOpenPage);
+    const pagePoolKey = pool("linear.issues");
+    const unsubOpen = registry.subscribe(atoms.openedPage(open("linear.issues")), () => {});
     await vi.waitFor(() => {
       expect(registry.get(atoms.framePool)).toHaveLength(1);
     });

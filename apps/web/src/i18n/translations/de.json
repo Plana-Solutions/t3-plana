@@ -3147,7 +3147,6 @@
   "5dcd1920bf4390e5": "Melde dich bei T3 Connect an, bevor du eine Umgebung abmeldest.",
   "90eecee7de5a621f": "Melde dich bei T3 Connect an, bevor du T3 Chat verknüpfst.",
   "165d0f587b040a74": "Melde dich bei T3 Connect an, bevor du T3 Chat trennst.",
-  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
   "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
   "4ab74e5b04bcbbdb": "Melde dich bei T3 Connect an, bevor du Relay-Daten lädst.",
   "f50c2c167df8c59e": "T3-Connect-Daten konnten nicht geladen werden.",
@@ -9389,17 +9388,6 @@
   "6d888da071961105": "No provider is pinned.",
   "68a76cecbc1e0b6d": "Variable hinzufügen",
   "333669142c508e38": "Nothing has changed yet.",
-  "76ca411a671eef05": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f69f84323aa6210b": "Kundenansicht testen",
   "491523e0a5acb2f8": "Entwickler",
   "99afca88f813c94a": "Blende Werkzeugein- und -ausgaben, Laufzeiten, Fehler und Zusammenfassungen der Überlegungen in deinen Chats aus. Geteilte Chats verwenden immer die Kundenansicht.",
@@ -9447,18 +9435,9 @@
   "bb528d9a061e2be4": "Uses the app server from Settings → Tools, so there is no key to add here.",
   "370aafde9ca4f083": "Sign-in is unavailable on this address",
   "78a1a02732fc74e8": "Abmelden",
-  "4e81bb6f0a9af8a7": "Waiting for organization invite",
   "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
   "865dcc28f3457471": "Dein Workspace wird vorbereitet",
   "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
   "85f313cb85aaf771": "Dein Workspace wird geweckt…",
   "53edae4e0e3f12ca": "Could not prepare your workspace.",
   "782fff46e5fd792e": "Opening your workspace…",
@@ -9654,8 +9633,6 @@
   "8083855caa76e0e9": "Agenten-Anmeldung",
   "d932b7ebd3eaf0d5": "Verbindung mit T3 Connect",
   "c676da8becd21c5a": "Einen Moment, dein Konto wird geladen.",
-  "d6c43dfe20214413": "Zum Genehmigen anmelden",
-  "28febb238a1a8954": "Melde dich bei T3 Connect mit dem Konto an, mit dem diese Umgebung verknüpft ist.",
   "f1002e7e5d33605c": "Stattdessen einen Anmeldecode verwenden",
   "5913b58cf86d9b58": "Anderes Konto verwenden",
   "cbb0ab0547a749c5": "Nur lesen",
@@ -12279,9 +12256,7 @@
   "be7772d0ebb06b2d": "Wechsle zu Tailscale oder hol dir mehr Tunnel, indem du dein T3-Chat-Abo verknüpfst (sorry!)",
   "a774184c3c531c9b": "Wechsle zu Tailscale oder hol dir mehr Tunnel mit einem Upgrade deines T3-Chat-Abos (sorry!)",
   "a9a310f1ecb28055": "Wechsle zu Tailscale oder melde eine Umgebung ab, die du nicht mehr nutzt (sorry!)",
-  "2e8204f5adb9ab51": "T3 Chat verknüpfen",
   "7364ee75aca1673d": "Auf T3 Chat upgraden",
-  "15d0b952ce2b6cf7": "Tunnel verwalten",
   "2851d4a61427a90d": "Du hast keine Tunnel mehr (sie kosten uns Geld).",
   "923433741e1c10a2": "Verbunden",
   "55deb73d09aefc3a": "Warte auf Genehmigung…",
@@ -23363,13 +23338,11 @@
   "f4e83995febb999d": "In diesem Browser gespeichert. Beim Löschen der Websitedaten gehen diese Dokumente verloren.",
   "e21b4f3124b08ed0": "Nach Name, Projekt oder Immobilie suchen",
   "328bcafd675576ce": "Aktive anzeigen",
-  "3a7c4d8b58c5c28b": "Beispiel anzeigen",
   "0bff008d5420b92f": "Hier sind noch keine Dokumente.",
   "d4b3872b0d2d5bfd": "Dokument bearbeiten",
   "303a4d1689600a24": "In diesem Browser gespeichert. Verknüpfungen dienen der lokalen Suche.",
   "6041a99c694416eb": "Markdown- oder HTML-Datei hinzufügen",
   "7e5a0d70ab395ff2": "Wähle eine Datei unter 5 MB.",
-  "59f11d7567e61a07": "Beispielantwort · Markdown + HTML",
   "5dab0c42dd3a2389": "Vorherige Version",
   "94eb97dc771600c7": "Dokument archivieren",
   "91eea67ad057b7e0": "Arbeitsdokumente schließen und ungespeicherte Änderungen verwerfen?",

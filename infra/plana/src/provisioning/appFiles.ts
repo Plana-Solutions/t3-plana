@@ -9,7 +9,6 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
@@ -20,6 +19,7 @@ import {
   orgPrefix,
 } from "../projectFiles.ts";
 import { Executor, OrgId, Stage, Storage, type Runtime } from "./model.ts";
+import { provideOutboundHttp } from "./parent.ts";
 import { readFileCredential } from "./storage.ts";
 
 const common = { app: Executor.fields.app, timestamp: Schema.Int };
@@ -155,9 +155,8 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
     if (input.operation === "scope") return reply(orgPrefix(row.orgId));
     const path = input.operation === "list" ? input.prefix : input.key;
     if (!allowedFilePath(row.orgId, path, input.operation === "list", ready)) return denied;
-    const reader = yield* readFileCredential(token, environment, row.orgId, row.storage).pipe(
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    const reader = yield* provideOutboundHttp(
+      readFileCredential(token, environment, row.orgId, row.storage),
     );
     const url = new URL(reader.R2_ENDPOINT + "/" + row.storage.bucket);
     if (input.operation === "list") {

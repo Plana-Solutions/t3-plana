@@ -639,9 +639,7 @@ function T3ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | 
       {meter || showLimitAlert ? (
         <div className="flex flex-col gap-3 pb-3">
           {meter}
-          {showLimitAlert ? (
-            <TunnelLimitAlert upgrade={usage.upgrade} onLinkT3Chat={null} onManageTunnels={null} />
-          ) : null}
+          {showLimitAlert ? <TunnelLimitAlert /> : null}
         </div>
       ) : null}
     </>

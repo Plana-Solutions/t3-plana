@@ -77,7 +77,7 @@ export const sandboxFilesConfig = Config.all({
   ),
 );
 
-export const toMountOptions = (
+const toMountOptions = (
   mount: SandboxFilesMount,
   credentials: SandboxBackupCredentials,
 ): Cloudflare.R2.MountAnyBucketOptions => ({
@@ -93,9 +93,6 @@ export const toMountOptions = (
     sessionToken: Redacted.make(credentials.Token),
   },
 });
-
-export const renewAtMs = (credentials: SandboxBackupCredentials) =>
-  Date.parse(credentials.Expiration) - Duration.toMillis(RENEW_MARGIN);
 
 export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredentials")(function* (
   config: SandboxFilesConfig,
@@ -178,11 +175,8 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
           });
         } else {
           const previous = held;
-          held = {
-            scope,
-            renewAt: renewAtMs(fetched.success),
-            expiresAt: Date.parse(fetched.success.Expiration),
-          };
+          const expiresAt = Date.parse(fetched.success.Expiration);
+          held = { scope, renewAt: expiresAt - Duration.toMillis(RENEW_MARGIN), expiresAt };
           if (previous) {
             // Existing file handles keep writing to the old mount after the symlink switches.
             const drainUntil = Math.min(now + 2 * 60_000, previous.expiresAt, held.renewAt);

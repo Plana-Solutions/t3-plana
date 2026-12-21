@@ -25,7 +25,7 @@ Secrets are in Infisical project `plana-policy-d-yib`, per stage. CI logs in wit
 | Deployable                     | Where                           | Keys                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Policy Worker (`infra/plana`)  | folder `/`                      | `PLANA_AUTH_BASE_URL` (`https://dashboard.planasolutions.ai`), `PLANA_AUTH_AUDIENCE`, `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `T3CODE_RELAY_URL`, `PLANA_ACCOUNT_WEBHOOK_SECRET`, `PLANA_AUTH_SETUP_TOKEN`, `PLANA_PARENT_READER`, `PLANA_PROVISION_CF_ACCOUNT_ID`, `PLANA_PROVISION_CF_TOKEN`, `PLANA_PROVISION_INFISICAL_TOKEN`, `PLANA_NEXT_ORG`, `PLANA_NEXT_DEVELOPERS`, `PLANA_NEXT_MAINTAINER`, `PLANA_NEXT_PASSWORD`, `PLANA_PROPERTY_BASE`, `PLANA_PROPERTY_COMMIT` |
-| Relay (`infra/relay`)          | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy; or explicit `PLANA_AUTH_JWKS_URL`), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value)                                                                                                                                                                                                        |
+| Relay (`infra/relay`)          | GitHub environment, or `/relay` | `PLANA_AUTH_ISSUER` (same origin as `PLANA_AUTH_BASE_URL`), `PLANA_AUTH_AUDIENCE` (same value), `RELAY_POLICY_STACK` (`PlanaPolicy`, used for service-binding JWKS + policy proxy), `PLANA_ACCOUNT_WEBHOOK_SECRET` (same value)                                                                                                                                                                                                                                           |
 | Web (`infra/plana/web.run.ts`) | folder `/`                      | `T3CODE_RELAY_URL` (single-line `https` URL), the same key the Policy Worker reads. The stack derives `VITE_HOSTED_APP_URL`, `VITE_PLANA_AUTH_URL` (same origin) and `VITE_PLANA_POLICY_URL` from the stage                                                                                                                                                                                                                                                               |
 
 `PLANA_AUTH_AUDIENCE` must match on the Worker and the relay, or the relay rejects every token. `PLANA_ACCOUNT_WEBHOOK_SECRET` is a Standard Webhooks key (`whsec_` plus base64). Without it, or without `T3CODE_RELAY_URL`, a new member gets their sandbox when the app first asks for it. The Policy Worker used to read a separate `PLANA_RELAY_URL`; once the next policy deploy is live, delete that key from `/`. Never set `VITE_HTTP_URL` or `VITE_WS_URL`.
@@ -88,6 +88,11 @@ On a desktop computer, open **Settings → Chat → Developer** in your own Plan
 
 Hosted Plana asks Claude to omit summaries when opening a query without an active inspection session. Codex checks on each turn. Existing Claude queries can keep their initial display setting until reopened. A provider may label progress as thinking. Plana keeps that text private and shows ordinary progress and results. Filtering chat responses does not isolate provider logs or local files from people who can run commands inside the sandbox.
 
+## Local development
+
+- **Executor:** `Setup Worktree` runs `scripts/executor-seed.ts` to seed Executor Next apps into `.local/executor`, and the worktree thread's agent connects to it over authenticated loopback MCP. `vp run executor:seed --stop` stops it. The worktree stays disconnected until you run `vp run executor:seed` again, and it never falls back to the host's shared apps.
+- **Hosted Plana on a phone:** with Tailscale connected, run `vp run dev:hosted:share`, open the printed tailnet HTTPS URL, and sign in to Plana. It serves an optimized build against the account's hosted sandbox, so restart it to pick up source changes.
+
 ## Invitation and password reset email
 
 An account is active once its email is verified or it has a linked sign-in account. A pending invite can be resent until then.
@@ -104,6 +109,8 @@ Test with two controlled inbox aliases. Open the owner's invitation, set a passw
 2. Deploy the policy Worker with `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
 3. Deploy the relay with `alchemy deploy --stage prod` in `infra/relay`, with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups use the `PlanaPolicyApi` service binding.
 4. Verify a BetterAuth token against both the prod policy Worker and the prod relay's sandbox path, then promote the web build via `Deploy Web` (`workflow_dispatch` with `promote_betterauth: true`) and set repo variable `PLANA_AUTH_PROD_READY=true` to re-enable automatic `main` web promotion. Either way the `PlanaWeb` stack (`infra/plana/web.run.ts`) promotes only after the prod JWKS and relay `/health` respond; otherwise it uploads the build at 0% traffic with a warning. Before the first CI run, an admin adopts the Worker that wrangler created, from a clean checkout of main's tip in `infra/plana`: `(unset APP_VERSION NODE_ENV "${!VITE_@}" "${!T3CODE_@}" "${!EXPO_PUBLIC_@}"; PLANA_WEB_COMMIT=$(git rev-parse HEAD) PLANA_WEB_PROMOTE=true alchemy deploy web.run.ts --stage prod --adopt)`. The build and the stack's config both read the shell, so clear it as shown. Adoption puts that build live at 100%, so the stack refuses `--adopt` unless the live checks pass. Until then CI runs build and then stop with `OwnedBySomeoneElse`.
+
+**Dev dashboard.** Running the step 4 command with `--stage dev`, without `--adopt`, deploys `plana-dashboard-web-dev` on `dashboard-dev.planasolutions.ai`. It promotes only after the dev JWKS and relay `/health` checks pass, and the JWKS check also rejects the static site's HTML fallback when the auth route is missing. Cloudflare must route `dashboard-dev.planasolutions.ai/api/plana-auth/*` to `plana-policy-api-dev` ahead of the static site. This route is managed outside the repo, so if it disappears, re-add it as a Worker route in the `planasolutions.ai` zone and keep the custom domain on the static Worker. The dev policy Worker's `PLANA_AUTH_BASE_URL` must be `https://dashboard-dev.planasolutions.ai`. Deploy from a clean checkout with no `.env*` files in the repo root, `apps/web` or `infra/plana`, because Vite embeds env values at build time.
 
 > Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
 
@@ -229,25 +236,9 @@ Deploy the platform once for each authorized stage. Review the Policy plan for a
 
 ## Create a customer
 
-Use the [maintainer onboarding skill](../../.agents/skills/plana-onboard/SKILL.md) and Operations on the authorized stage. Check the exact slug and name, start setup, then save the Better Auth ID. The Cloudflare Effect Workflow automatically provisions EU R2 storage, tokens, Infisical secrets, the Executor bot, group, pinned property-base copy, audience and scoped connection, then prepares bot consent.
+Use the [maintainer onboarding skill](../../.agents/skills/plana-onboard/SKILL.md) and Operations on the authorized stage. They cover start, consent, status, resume, verify and the first owner invitation. The Cloudflare Effect Workflow automatically provisions EU R2 storage, tokens, Infisical secrets, the Executor bot, group, pinned property-base copy, audience and scoped connection, then blocks on bot consent.
 
-1. The workflow verifies storage and Executor state, registers a company PKCE client and sets `blocked: "consent"` with `consentUrl`.
-2. Open `consentUrl` on a trusted machine in a private browser signed in as the dedicated bot. Verify the host and connection and approve the native prompt. Copy the full loopback redirect URL (even if the browser reports no listener) and submit it via Operations or `node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --org "$org" --action consent --apply`. Keep this URL out of chat and logs.
-3. The workflow wakes immediately, checks refreshed access to the copy, registers its generated public key against the assigned app ID, verifies the presigned reader path and denial of management tools, verifies temporary parent R2 access and activates the company runtime and scoped workspace grant together.
-
-Use **Resume** after resolving a blocker or seeing a failed workflow. A run can fail before its first database write. Resume checks the deterministic execution ID and preserves a healthy generation. **Verify again** performs fresh checks on a ready company. The last active configuration continues serving members during verification. Invitations require a successful current run and configured email delivery. Verify sender, templates and dashboard link origin separately.
-
-The CLI supports the same operations with `PLANA_AUTH_SETUP_TOKEN`. It targets the stage's default Policy origin; set `PLANA_POLICY_URL` only to override it. It defaults to a dry run. Add `--apply` for an authorized change. Pin the ID after start.
-
-```sh
-node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --action start
-node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --action status --org "$org"
-node scripts/auth-setup.ts --stage dev --customer 'genova=Genova' --org "$org" --action consent --apply
-```
-
-Legacy bucket and connection bindings alone never authorize an invitation. Preserve existing companies and their original configuration. Use the existing owner account to manage employees.
-
-Send the first owner invitation only after explicit approval of the address. Check the dry run with `--action invite --org "$org" --admin "$owner"` before applying. A pending owner may already have received mail, even if delivery timed out. Check delivery before a separately approved `--action resend`. Active owners receive no new link. Admins invite employees from **Settings → Organization**.
+A run can fail before its first database write. **Resume** checks the deterministic execution ID and keeps a healthy generation. During **Verify again**, the last active configuration continues serving members. Legacy bucket and connection bindings alone never authorize an invitation. Preserve existing companies and their original configuration. Admins invite employees from **Settings → Organization**.
 
 ## Cutover from Clerk
 
@@ -255,7 +246,7 @@ Nothing carries over from Clerk: everyone is invited again and sets a new passwo
 
 ## Editing the company policy
 
-**Edit company policy** at the top of Settings shows for owners and admins. It sends the signed-in user's Plana token to the policy service, which takes the organization from the token and refuses members and other organizations. The web build needs `VITE_PLANA_POLICY_URL`: `https://policy.planasolutions.ai` in production, or the `plana-policy-api-dev` workers.dev address for dev. The policy service answers any origin, because every route needs a bearer token, and desktop strips its `Origin` on remote requests.
+**Edit company policy** at the top of Settings shows for owners and admins. It sends the signed-in user's Plana token to the policy service, which takes the organization from the token and refuses members and other organizations. The policy service answers any origin, because every route needs a bearer token, and desktop strips its `Origin` on remote requests.
 
 ## The starting policy
 

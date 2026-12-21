@@ -49,11 +49,7 @@ import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
-import {
-  isAllowedRemotePolicyUrl,
-  makeRemotePolicySource as makeRemotePolicySourceService,
-  type RemotePolicySourceOptions,
-} from "./RemotePolicySource.ts";
+import { isAllowedRemotePolicyUrl, makeRemotePolicySource } from "./RemotePolicySource.ts";
 
 export interface ManagedPolicySnapshot {
   /** Where the policy is read from, whether or not a file exists there. */
@@ -71,7 +67,7 @@ interface AnalyticsBinding {
   readonly generation: symbol;
 }
 
-export interface LoadedPolicySource {
+interface LoadedPolicySource {
   readonly analytics?: PlanaAnalyticsContext | undefined;
   /** Commit the source cache only once the snapshot is enforceable. */
   readonly accept?: Effect.Effect<void>;
@@ -111,10 +107,6 @@ export class ManagedPolicy extends Context.Service<
 type LimitsSummary = NonNullable<ManagedPolicySummary["limits"]>;
 
 const encodeDocumentJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
-const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-
-const snapshotSignature = (snapshot: ManagedPolicySnapshot): string =>
-  encodeUnknownJson({ path: snapshot.path, document: snapshot.document ?? null });
 
 /** What `t3 policy show` compares to tell whether a running server loaded the installed policy. */
 export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
@@ -351,9 +343,6 @@ const makeOsPolicySource = Effect.fn("ManagedPolicy.makeOsPolicySource")(functio
   });
 });
 
-export const makeRemotePolicySource = (options: RemotePolicySourceOptions) =>
-  makeRemotePolicySourceService(options).pipe(Effect.map((source) => PolicySource.of(source)));
-
 /** Build `ManagedPolicy` from any injected `PolicySource` layer with live reload support. */
 export const layerFromSource = Layer.effect(
   ManagedPolicy,
@@ -378,9 +367,7 @@ export const layerFromSource = Layer.effect(
       );
 
     const initialRead = yield* source.read;
-    const initial = yield* snapshotFromDocument(initialRead.path, initialRead.document).pipe(
-      Effect.provideService(HostProcess.Platform, platform),
-    );
+    const initial = yield* snapshotFromDocument(initialRead.path, initialRead.document);
     if (initialRead.accept) yield* initialRead.accept;
     yield* bind(initialRead.analytics);
     if (initial.summary !== undefined) {
@@ -392,7 +379,6 @@ export const layerFromSource = Layer.effect(
     }
 
     let currentSnapshot = initial;
-    let currentSignature = snapshotSignature(initial);
     // Only the sandbox launcher rechecks update policy before handing off a staged release.
     const sandboxUpdates = (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1";
     const extractBootOnlyLimits = (
@@ -412,8 +398,7 @@ export const layerFromSource = Layer.effect(
             limits: startupBootOnlyLimits as ManagedPolicyLimits,
           }
         : undefined;
-    const startupBootLimitsSignature = encodeUnknownJson(startupBootOnlyLimits);
-    let lastWarnedBootLimitsSignature = startupBootLimitsSignature;
+    let lastWarnedBootLimits = startupBootOnlyLimits;
     const reloadLock = yield* Semaphore.make(1);
     const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
 
@@ -440,10 +425,9 @@ export const layerFromSource = Layer.effect(
       Effect.gen(function* () {
         const { path, document, accept, analytics: context } = yield* source.read;
         const incomingBootOnlyLimits = extractBootOnlyLimits(document?.limits);
-        const incomingBootLimitsSignature = encodeUnknownJson(incomingBootOnlyLimits);
-        const bootLimitsChanged = incomingBootLimitsSignature !== startupBootLimitsSignature;
-        if (bootLimitsChanged && incomingBootLimitsSignature !== lastWarnedBootLimitsSignature) {
-          lastWarnedBootLimitsSignature = incomingBootLimitsSignature;
+        const bootLimitsChanged = !Equal.equals(incomingBootOnlyLimits, startupBootOnlyLimits);
+        if (bootLimitsChanged && !Equal.equals(incomingBootOnlyLimits, lastWarnedBootLimits)) {
+          lastWarnedBootLimits = incomingBootOnlyLimits;
           yield* Effect.logWarning(
             "Managed policy startup-only limits changed; restart T3 Code to apply them (settings, UI, providers, and maxRuntimeMode still apply live).",
             { path },
@@ -454,10 +438,13 @@ export const layerFromSource = Layer.effect(
         );
         if (accept) yield* accept;
         yield* bind(context);
-        const nextSignature = snapshotSignature(next);
-        if (nextSignature === currentSignature) return currentSnapshot;
+        if (
+          next.path === currentSnapshot.path &&
+          Equal.equals(next.document, currentSnapshot.document)
+        ) {
+          return currentSnapshot;
+        }
         currentSnapshot = next;
-        currentSignature = nextSignature;
         yield* PubSub.publish(changesPubSub, next);
         return next;
       }).pipe(Effect.tapError(() => bind(undefined))),
@@ -523,12 +510,13 @@ const defaultPolicySourceLayer = Layer.effect(
   PolicySource,
   Effect.gen(function* () {
     const osSource = yield* makeOsPolicySource();
-    const [explicitUrl, relayPolicyFlag] = yield* Effect.all([
+    const [explicitUrl, provisionedEnvironmentId] = yield* Effect.all([
       envString("T3CODE_POLICY_URL"),
-      envString("T3CODE_RELAY_POLICY"),
+      envString("T3CODE_ENVIRONMENT_ID"),
     ]);
+    // Relay-provisioned sandboxes fetch org policy through the relay with their relay credential.
     const relayUrl =
-      !explicitUrl && relayPolicyFlag === "1"
+      !explicitUrl && provisionedEnvironmentId
         ? yield* Config.option(relayUrlConfig).pipe(
             Effect.map(Option.getOrUndefined),
             Effect.mapError(
@@ -563,11 +551,6 @@ const defaultPolicySourceLayer = Layer.effect(
         Effect.orElseSucceed(() => Option.none<string>()),
       ),
     );
-    const pollSeconds = Option.getOrUndefined(
-      yield* Config.option(Config.Number("T3CODE_POLICY_POLL_INTERVAL_SECONDS")).pipe(
-        Effect.orElseSucceed(() => Option.none<number>()),
-      ),
-    );
     const fs = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     const homeDir = yield* envString("T3CODE_HOME");
@@ -590,9 +573,6 @@ const defaultPolicySourceLayer = Layer.effect(
               Effect.orElseSucceed(() => null),
             )
         : undefined,
-      pollInterval: Duration.seconds(
-        pollSeconds !== undefined && Number.isFinite(pollSeconds) ? Math.max(5, pollSeconds) : 30,
-      ),
       cachePath: pathService.join(secretsDir, "managed-policy-cache.json"),
     });
   }),

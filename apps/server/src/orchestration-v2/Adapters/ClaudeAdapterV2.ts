@@ -1491,6 +1491,9 @@ function makeClaudeAgentSdkProtocolLogger(input: {
 }
 
 const encodeClaudeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeClaudeSettingsJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 const decodeClaudeHistoryFork = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({ sessionId: Schema.String, headMessageId: Schema.optionalKey(Schema.String) }),
@@ -2835,19 +2838,10 @@ export function makeClaudeQueryOptions(input: {
   const baseQuerySettings: ClaudeSdkSettings | undefined =
     typeof compactQuerySettings === "object" && compactQuerySettings !== null
       ? compactQuerySettings
-      : typeof compactQuerySettings === "string" &&
-          input.lockedEnvironment !== undefined &&
-          compactQuerySettings.trimStart().startsWith("{")
-        ? (() => {
-            try {
-              const parsed: unknown = JSON.parse(compactQuerySettings);
-              return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-                ? (parsed as ClaudeSdkSettings)
-                : undefined;
-            } catch {
-              return undefined;
-            }
-          })()
+      : typeof compactQuerySettings === "string" && input.lockedEnvironment !== undefined
+        ? (Option.getOrUndefined(decodeClaudeSettingsJson(compactQuerySettings)) as
+            | ClaudeSdkSettings
+            | undefined)
         : undefined;
   const effectiveQuerySettings =
     !hasEnvOverrides ||

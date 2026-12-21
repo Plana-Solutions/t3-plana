@@ -2,13 +2,12 @@ import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { PLANA_AUTH_BASE_PATH, type ManagedPolicyDocument } from "@t3tools/contracts";
 import { sandboxReleasePath, tracePath } from "@t3tools/contracts/sandbox";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -53,12 +52,6 @@ import {
 import { sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
-// Keep console/exception logs without recording per-request invocation URLs/headers.
-const POLICY_WORKER_OBSERVABILITY = {
-  enabled: true,
-  logs: { enabled: true, invocationLogs: false },
-} as const;
-
 const OrgTokensEnvSchema = Schema.fromJsonString(
   Schema.Record(
     Schema.String,
@@ -68,20 +61,20 @@ const OrgTokensEnvSchema = Schema.fromJsonString(
     }),
   ),
 );
-const decodeOrgTokensEnvExit = Schema.decodeUnknownExit(OrgTokensEnvSchema);
+const decodeOrgTokensEnv = Schema.decodeEffect(OrgTokensEnvSchema);
 
 // The decode error is dropped because its message can quote the secret value.
 const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
   raw: Option.Option<Redacted.Redacted<string>>,
 ) {
   if (Option.isNone(raw)) return undefined;
-  const decoded = decodeOrgTokensEnvExit(Redacted.value(raw.value));
-  if (Exit.isFailure(decoded)) {
-    return yield* Effect.die(
-      'PLANA_POLICY_ORG_TOKENS is not JSON shaped like {"<orgId>": {"read"?: "<token>", "admin"?: "<token>"}} with non-empty tokens',
-    );
-  }
-  return decoded.value;
+  return yield* decodeOrgTokensEnv(Redacted.value(raw.value)).pipe(
+    Effect.catch(() =>
+      Effect.die(
+        'PLANA_POLICY_ORG_TOKENS is not JSON shaped like {"<orgId>": {"read"?: "<token>", "admin"?: "<token>"}} with non-empty tokens',
+      ),
+    ),
+  );
 });
 
 const DEFAULT_EXECUTOR_MCP_URL = executorNextOrigin + "/mcp";
@@ -120,7 +113,7 @@ export function executorOverlayForOrg(input: {
  */
 export function applyPlanaReadOverlay(
   document: ManagedPolicyDocument,
-  options: { readonly executor?: { readonly url: string; readonly token?: string } },
+  options: { readonly executor?: { readonly url: string; readonly token?: string } | undefined },
 ): ManagedPolicyDocument {
   const existingThemes = document.themes ?? [];
   const themes = existingThemes.some((t) => t.id === PLANA_ENVIRONMENT_THEME.id)
@@ -167,14 +160,12 @@ export function applyPlanaReadOverlay(
 
 export const layer = PolicyApi.make(
   Alchemy.Stack.pipe(
-    Effect.map(({ stage, name }) => ({
-      name:
-        stage === "prod" || name === "PlanaPolicy"
-          ? policyWorkerName(stage)
-          : `${name.toLowerCase()}-${stage}`,
+    Effect.map(({ stage }) => ({
+      name: policyWorkerName(stage),
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
-      observability: POLICY_WORKER_OBSERVABILITY,
+      // Keep console/exception logs without recording per-request invocation URLs/headers.
+      observability: { enabled: true, logs: { enabled: true, invocationLogs: false } },
       ...(stage === "prod"
         ? {
             domain: POLICY_PROD_DOMAIN,
@@ -182,7 +173,7 @@ export const layer = PolicyApi.make(
             // Sign-in is served from the dashboard host too, so its cookie is first-party there.
             routes: [
               {
-                pattern: `${dashboardHost("prod")}${PlanaAuth.PLANA_AUTH_BASE_PATH}/*`,
+                pattern: `${dashboardHost("prod")}${PLANA_AUTH_BASE_PATH}/*`,
                 zoneName: DASHBOARD_ZONE,
               },
             ],
@@ -279,7 +270,7 @@ export const layer = PolicyApi.make(
     const parentToken = Option.getOrUndefined(yield* Provisioning.loadParentReader);
     const provisioningConfig = yield* Provisioning.loadProvisioningConfig;
     const provisioningEnabled = provisioningConfig !== null;
-    const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
+    const authDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
         .getByName(orgId)
@@ -478,10 +469,7 @@ export const layer = PolicyApi.make(
           issuedRevisions.add(revision);
         }
       }
-      const withOverlay = applyPlanaReadOverlay(
-        document,
-        executor === undefined ? {} : { executor },
-      );
+      const withOverlay = applyPlanaReadOverlay(document, { executor });
       const reporting = runtime?.reportingId ? { reportingId: runtime.reportingId } : {};
       if (aiGatewayBindings === undefined) {
         return { document: withOverlay, ...reporting };
@@ -500,9 +488,7 @@ export const layer = PolicyApi.make(
           orgId: input.orgId,
           anthropic: aiGatewayBindings.anthropic,
           supportsLockedModel: input.supportsLockedModel,
-          ...(aiGatewayBindings.azureOpenAi === undefined
-            ? {}
-            : { azureOpenAi: aiGatewayBindings.azureOpenAi }),
+          azureOpenAi: aiGatewayBindings.azureOpenAi,
         }),
       };
     });
@@ -516,9 +502,7 @@ export const layer = PolicyApi.make(
     );
     const listUserOrganizations = Effect.fn("PolicyWorker.listUserOrganizations")(
       function* (userId: string) {
-        const context = yield* auth.auth.pipe(
-          Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
-        );
+        const context = yield* auth.context;
         const members = yield* Effect.promise(() =>
           context.adapter.findMany<{ id: string; organizationId: string; createdAt: Date }>({
             model: "member",
@@ -537,9 +521,7 @@ export const layer = PolicyApi.make(
 
     const resolveUserOrgRole = Effect.fn("PolicyWorker.resolveUserOrgRole")(
       function* ({ userId, orgId }: { readonly userId: string; readonly orgId: string }) {
-        const context = yield* auth.auth.pipe(
-          Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
-        );
+        const context = yield* auth.context;
         const member = yield* Effect.promise(() =>
           context.adapter.findOne<{ role: string }>({
             model: "member",
@@ -574,19 +556,6 @@ export const layer = PolicyApi.make(
       Effect.provideService(HttpRouter.RouterConfig, { maxParamLength: 512 }),
     );
 
-    const chats = Option.isSome(filesKey)
-      ? sharedChats({
-          sendAccountEvent,
-          auth,
-          key: filesKey.value,
-          db: yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb),
-          origin: authBaseUrl,
-          stage,
-          zone: yield* Config.String("RELAY_TUNNEL_ZONE_NAME").pipe(
-            Config.withDefault(DASHBOARD_ZONE),
-          ),
-        })
-      : undefined;
     const rateLimitAuth = HttpRouter.middleware((onAllow) =>
       Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
         guardAuthRateLimit(request, new URL(request.url, "https://policy.plana.local").pathname, {
@@ -614,12 +583,24 @@ export const layer = PolicyApi.make(
         ? HttpRouter.add(
             "*",
             "/v1/app-files",
-            fileApi(fileDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
+            fileApi(authDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
               Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
             ),
           )
         : Layer.empty,
-      chats ?? Layer.empty,
+      Option.isSome(filesKey)
+        ? sharedChats({
+            sendAccountEvent,
+            auth,
+            key: filesKey.value,
+            db: authDb,
+            origin: authBaseUrl,
+            stage,
+            zone: yield* Config.String("RELAY_TUNNEL_ZONE_NAME").pipe(
+              Config.withDefault(DASHBOARD_ZONE),
+            ),
+          })
+        : Layer.empty,
       Option.isSome(filesKey)
         ? HttpRouter.add("*", `${sandboxReleasePath}/*`, (request) =>
             HttpRouter.params.pipe(
@@ -651,7 +632,7 @@ export const layer = PolicyApi.make(
             ).pipe(Effect.provide(appLayer)),
           )
         : Layer.empty,
-      HttpRouter.add("*", `${PlanaAuth.PLANA_AUTH_BASE_PATH}/*`, auth.fetch).pipe(
+      HttpRouter.add("*", `${PLANA_AUTH_BASE_PATH}/*`, auth.fetch).pipe(
         Layer.provide(rateLimitAuth),
       ),
       HttpRouter.add("*", "/*", Effect.flatten(policyFetch)),

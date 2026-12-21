@@ -19,7 +19,7 @@ import {
   type Stage,
   type Storage,
 } from "./model.ts";
-import { reconcileExecutor, validateNextOrigin } from "./executor.ts";
+import { reconcileExecutor } from "./executor.ts";
 import { verifyAccess } from "./storage.ts";
 
 const response = Schema.decodeUnknownEffect(
@@ -42,9 +42,9 @@ const cases = Schema.decodeUnknownEffect(Schema.Struct({ items: Schema.Array(Sch
 const signed = Schema.decodeUnknownOption(Schema.Struct({ url: Schema.String }));
 const decodeChallenge = Schema.decodeUnknownEffect(ConsentChallenge);
 
-export const matchesReader = (orgId: string, storage: Storage | null, value: unknown) => {
+export const matchesReader = (orgId: string, storage: Storage, value: unknown) => {
   const sign = signed(value);
-  if (!storage || sign._tag === "None") return false;
+  if (sign._tag === "None") return false;
   const url = URL.parse(sign.value.url);
   const { account, bucket, reader } = storage;
   return (
@@ -162,20 +162,18 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
     Effect.catchCause(() => Effect.fail("storage" as const)),
   );
   const copy = yield* reconcileExecutor(config, input);
-  const origin = yield* validateNextOrigin(input.stage, config.nextOrigin).pipe(
-    Effect.mapError(() => "connection" as const),
-  );
+  // reconcileExecutor has already rejected an origin this stage may not use.
+  const origin = config.nextOrigin;
   const resource = executorMcpResource(origin, copy.connection);
   const server = oauthServer(origin);
   const options = { [OAuth.allowInsecureRequests]: origin.startsWith("http://127.0.0.1:") };
-  const redirect = consentRedirect;
   const client = yield* oauthRequest(async () =>
     OAuth.processDynamicClientRegistrationResponse(
       await OAuth.dynamicClientRegistrationRequest(
         server,
         {
           client_name: "Plana company workspaces",
-          redirect_uris: [redirect],
+          redirect_uris: [consentRedirect],
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],
           token_endpoint_auth_method: "none",
@@ -188,7 +186,7 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
   const verifier = OAuth.generateRandomCodeVerifier();
   const query = new URLSearchParams({
     response_type: "code",
-    redirect_uri: redirect,
+    redirect_uri: consentRedirect,
     client_id: client.client_id,
     resource,
     scope: "mcp offline_access",
@@ -199,7 +197,7 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
   return yield* decodeChallenge({
     origin,
     resource,
-    redirect,
+    redirect: consentRedirect,
     clientId: client.client_id,
     clientSecret: typeof client.client_secret === "string" ? client.client_secret : null,
     state,

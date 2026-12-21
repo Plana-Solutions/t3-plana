@@ -555,11 +555,9 @@ function McpGatewayServerRow({
             >
               <T>Edit</T>
             </MenuItem>
-            <McpAppPagesServerMenuItem
-              environmentId={environmentId}
-              server={server.name}
-              config={config}
-            />
+            {canSelectPagesServer && (
+              <McpAppPagesServerMenuItem environmentId={environmentId} server={server.name} />
+            )}
             <MenuItem
               variant="destructive"
               disabled={lockedReason !== undefined}

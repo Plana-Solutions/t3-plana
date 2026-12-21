@@ -47,19 +47,16 @@ export const layer = SandboxWakeObject.make(
       const setSelectedOrgId = (orgId: string) => state.storage.put(SELECTED_ORG_ID_KEY, orgId);
 
       if (Option.isNone(binding)) {
+        // RelaySandboxes installs SandboxWake.layerNoop without a binding; only the org-selection reads reach this object.
+        const unavailable = () => Effect.die("sandbox wake not configured");
         return {
-          awaitReady: () =>
-            Effect.succeed<SandboxWake.SandboxReadiness>({
-              status: "failed",
-              reason: "wake_failed",
-            }),
-          ensureUnlinked: () =>
-            Effect.succeed<SandboxWake.SandboxUnlinkedEnsureResult>({ status: "unavailable" }),
-          canJoin: () => Effect.succeed(null),
-          changeMembership: () => Effect.succeed(false),
+          awaitReady: unavailable,
+          ensureUnlinked: unavailable,
+          canJoin: unavailable,
+          changeMembership: unavailable,
           getSelectedOrgId,
           setSelectedOrgId,
-          clear: () => state.storage.deleteAll(),
+          clear: unavailable,
         };
       }
       const client = binding.value;
@@ -120,7 +117,7 @@ export const layer = SandboxWakeObject.make(
             }),
           ),
         ensureUnlinked: (userId: string, orgId: string, linkGrant: string) =>
-          state.storage.put(SELECTED_ORG_ID_KEY, orgId).pipe(
+          setSelectedOrgId(orgId).pipe(
             Effect.andThen(waker.ensureUnlinked(userId, orgId, linkGrant)),
             Effect.withSpan("relay.sandbox_wake.ensure_unlinked", {
               root: true,

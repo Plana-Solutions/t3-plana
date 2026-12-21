@@ -1,4 +1,4 @@
-import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
+import { EXECUTOR_MCP_SERVER, localExecutorServiceEnv } from "@t3tools/shared/planaExecutor";
 import {
   isManagedSettingPath,
   type ManagedPolicySummary,
@@ -42,16 +42,7 @@ const restart = Effect.fn("WorktreeExecutor.restart")(
         stdout: "ignore",
         stderr: "ignore",
         extendEnv: true,
-        env: {
-          EXECUTOR_DATA_DIR: dataDir,
-          EXECUTOR_KEY_STORAGE: "file",
-          EXECUTOR_APPS_PLATFORM: "true",
-          EXECUTOR_ACCESS_TOKEN: undefined,
-          EXECUTOR_API_KEY: undefined,
-          EXECUTOR_ENCRYPTION_KEY: undefined,
-          EXECUTOR_PORT: undefined,
-          EXECUTOR_BROWSER_ORIGIN: undefined,
-        },
+        env: localExecutorServiceEnv(dataDir),
       }),
     );
     return Number(yield* child.exitCode) === 0;

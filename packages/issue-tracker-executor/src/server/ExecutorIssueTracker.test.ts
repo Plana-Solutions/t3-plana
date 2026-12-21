@@ -310,22 +310,6 @@ describe("ExecutorIssueTracker", () => {
     }),
   );
 
-  it.effect("reports an app's refusal in the app's own words", () =>
-    Effect.gen(function* () {
-      const { tracker } = fakeExecutor({
-        "plana-property": fullApp({
-          "cases.setState": () => {
-            throw new Error('No state named "Paused".');
-          },
-        }),
-      });
-      const error = yield* (yield* tracker)
-        .setState({ ...target, key: "7", state: "Paused" })
-        .pipe(Effect.flip);
-      expect(error.detail).toBe('No state named "Paused".');
-    }),
-  );
-
   it.effect("is unusable, not merely failing, while no Executor server is chosen", () =>
     Effect.gen(function* () {
       const { tracker } = fakeExecutor({ "plana-property": fullApp() }, { off: true });

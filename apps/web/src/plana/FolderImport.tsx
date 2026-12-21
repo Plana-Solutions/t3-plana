@@ -119,10 +119,7 @@ function MemberImport(props: Props & { readonly apiUrl: string }) {
   return organization ? (
     <FolderPicker
       key={JSON.stringify([props.environmentId, organization.id, props.app])}
-      environmentId={props.environmentId}
-      app={props.app}
-      header={props.header}
-      {...(props.destination && { destination: props.destination })}
+      {...props}
       organizationName={organization.name}
       connection={{ apiUrl: props.apiUrl, orgId: organization.id, getBearerToken: getPlanaToken }}
     />

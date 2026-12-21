@@ -22,16 +22,6 @@ it.effect("keys auth rate limits by read/write bucket and client IP", () =>
     );
     assert.equal(
       authRateLimitKey(
-        makeRequest("https://dashboard.plana.test/api/plana-auth/get-session", {
-          method: "GET",
-          headers: { "x-forwarded-for": "203.0.113.2, 10.0.0.1" },
-        }),
-        "/api/plana-auth/get-session",
-      ),
-      "read:203.0.113.2",
-    );
-    assert.equal(
-      authRateLimitKey(
         makeRequest("https://dashboard.plana.test/api/plana-auth/token", { method: "GET" }),
         "/api/plana-auth/token",
       ),

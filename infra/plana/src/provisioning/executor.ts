@@ -89,18 +89,6 @@ const signedIn = Schema.decodeUnknownEffect(
 );
 const decodeExecutor = Schema.decodeUnknownEffect(Executor);
 
-export type ExecutorConfig = Pick<
-  ProvisioningConfig,
-  | "infisicalToken"
-  | "nextOrigin"
-  | "nextOrg"
-  | "nextDevelopers"
-  | "nextMaintainer"
-  | "nextPassword"
-  | "propertyBase"
-  | "propertyCommit"
->;
-
 export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function* (
   stage: Stage,
   origin: string,
@@ -205,15 +193,8 @@ export const ensureCompanyConnection = Effect.fn("Provisioning.ensureCompanyConn
   return key;
 });
 
-const randomHex = (byteLength: number) =>
-  Effect.sync(() => {
-    const bytes = new Uint8Array(byteLength);
-    crypto.getRandomValues(bytes);
-    return Hex.encode(bytes);
-  });
-
 const reconcile = Effect.fn("Provisioning.reconcile")(function* (
-  config: ExecutorConfig,
+  config: ProvisioningConfig,
   input: {
     readonly stage: Stage;
     readonly orgId: string;
@@ -251,11 +232,11 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const botKey = "BOT_" + id.toUpperCase();
   let password = yield* secret("/executor-bots", botKey);
   if (!member && !expected) {
-    if (!password) {
-      yield* secret("/executor-bots", botKey, yield* randomHex(32));
-      password = yield* secret("/executor-bots", botKey);
-    }
-    if (!password) return yield* Effect.fail("Bot password unavailable");
+    password ||= yield* secret(
+      "/executor-bots",
+      botKey,
+      Hex.encode(crypto.getRandomValues(new Uint8Array(32))),
+    );
     const pending = (yield* invitations(
       yield* admin("/api/auth/organization/list-invitations?organizationId=" + org),
     )).filter((i) => i.email === email && i.status === "pending");
@@ -400,15 +381,8 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
 });
 
 export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(function* (
-  config: ExecutorConfig,
-  input: {
-    readonly stage: Stage;
-    readonly orgId: string;
-    readonly storage: Storage;
-    readonly executor: Executor | null;
-    readonly displayName?: string;
-    readonly outcomeProfile: OutcomeProfile | null;
-  },
+  config: ProvisioningConfig,
+  input: Parameters<typeof reconcile>[1],
 ) {
   let phase: Block = "directory";
   return yield* reconcile(config, input, (p) => {

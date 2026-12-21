@@ -14,10 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { Jwks } from "effect/jose";
 import * as Etag from "effect/http/Etag";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -92,7 +89,6 @@ import {
   optionalNonEmptyRedacted,
   optionalNonEmptyString,
 } from "@t3tools/shared/planaOptionalConfig";
-import { policyOrigin, relayAudience } from "../../plana/src/policyOrigin.ts";
 
 const layerWebcrypto = Layer.mergeAll(
   Digest.layerWebCrypto,
@@ -181,22 +177,6 @@ export const layer = Api.make(
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
 
-    const isProd = stage === "prod";
-    const configuredPlanaAuthIssuer = yield* optionalNonEmptyString("PLANA_AUTH_ISSUER");
-    const configuredPlanaAuthAudience = yield* optionalNonEmptyString("PLANA_AUTH_AUDIENCE");
-    if (isProd && Option.isNone(configuredPlanaAuthIssuer)) {
-      return yield* Effect.die("PLANA_AUTH_ISSUER is required and must be non-empty in prod");
-    }
-    if (isProd && Option.isNone(configuredPlanaAuthAudience)) {
-      return yield* Effect.die("PLANA_AUTH_AUDIENCE is required and must be non-empty in prod");
-    }
-    const pairedStage = stage === "staging" ? "staging" : "dev";
-    const planaAuthIssuer = Option.getOrElse(configuredPlanaAuthIssuer, () =>
-      policyOrigin(pairedStage),
-    ).trim();
-    const planaAuthAudience = Option.getOrElse(configuredPlanaAuthAudience, () =>
-      relayAudience(pairedStage),
-    ).trim();
     const planaAccountWebhookSecret = Option.getOrUndefined(
       yield* optionalNonEmptyRedacted("PLANA_ACCOUNT_WEBHOOK_SECRET"),
     );
@@ -204,41 +184,11 @@ export const layer = Api.make(
       yield* optionalNonEmptyRedacted("CLERK_SECRET_KEY"),
     );
     const clerkPublishableKey = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.String("CLERK_PUBLISHABLE_KEY")),
-        (value) => value.trim().length > 0,
-      ),
+      yield* optionalNonEmptyString("CLERK_PUBLISHABLE_KEY"),
     );
     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const sandboxes = yield* RelaySandboxes.make(alchemyRuntimeContext);
-    const configuredPlanaAuthJwksUrl = yield* optionalNonEmptyString("PLANA_AUTH_JWKS_URL");
-    if (
-      isProd &&
-      Option.isNone(sandboxes.policyClient) &&
-      Option.isNone(configuredPlanaAuthJwksUrl)
-    ) {
-      return yield* Effect.die(
-        "RELAY_POLICY_STACK (or explicit PLANA_AUTH_JWKS_URL) is required in prod to avoid Cloudflare same-zone JWKS routing bypass",
-      );
-    }
-    const planaJwks = yield* Jwks.makeRemote({
-      url: Option.isSome(sandboxes.policyClient)
-        ? PlanaTokens.jwksUrl(planaAuthIssuer)
-        : Option.getOrElse(configuredPlanaAuthJwksUrl, () =>
-            PlanaTokens.jwksUrl(planaAuthIssuer),
-          ).trim(),
-    }).pipe(
-      Effect.provide(
-        Option.match(sandboxes.policyClient, {
-          onSome: (policyClient) => Layer.succeed(HttpClient.HttpClient, policyClient),
-          onNone: () =>
-            FetchHttpClient.layer.pipe(
-              Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
-            ),
-        }),
-      ),
-      Effect.orDie,
-    );
+    const planaAuth = yield* PlanaTokens.fromConfig(stage, sandboxes.policyClient);
     const t3ChatLinkSecret = Option.getOrUndefined(
       yield* optionalNonEmptyRedacted("T3CHAT_LINK_SECRET"),
     );
@@ -321,8 +271,8 @@ export const layer = Api.make(
         ...(fcmServiceAccount ? { fcmServiceAccount } : {}),
         apns: apnsCredentials,
         apnsDeliveryJobSigningSecret: yield* apnsDeliveryJobSigningSecret,
-        planaAuthIssuer,
-        planaAuthAudience,
+        planaAuthIssuer: planaAuth.issuer,
+        planaAuthAudience: planaAuth.audience,
         ...(planaAccountWebhookSecret ? { planaAccountWebhookSecret } : {}),
         ...(clerkSecretKey ? { clerkSecretKey } : {}),
         ...(clerkPublishableKey ? { clerkPublishableKey } : {}),
@@ -449,11 +399,7 @@ export const layer = Api.make(
         ),
       ),
       Layer.provideMerge(
-        Layer.mergeAll(
-          LiveActivities.layer,
-          T3ChatAccounts.layer,
-          PlanaTokens.layer.pipe(Layer.provide(Layer.succeed(Jwks.Jwks, planaJwks))),
-        ),
+        Layer.mergeAll(LiveActivities.layer, T3ChatAccounts.layer, planaAuth.layer),
       ),
       Layer.provideMerge(DeliveryAttempts.layer),
       Layer.provideMerge(RelayTokens.layer.pipe(Layer.provideMerge(CloudMintSigner.layer))),
@@ -724,9 +670,9 @@ export const layer = Api.make(
               const { relay } = yield* RelayObservability;
               if (relay === undefined) return Layer.empty;
               const { traces, workerIngestToken } = relay;
-              const targetToken = yield* Config.option(
-                Config.Redacted("AXIOM_RELAY_WORKER_INGEST_TOKEN"),
-              ).pipe(Effect.map(Option.filter((token) => Redacted.value(token).trim().length > 0)));
+              const targetToken = yield* optionalNonEmptyRedacted(
+                "AXIOM_RELAY_WORKER_INGEST_TOKEN",
+              );
               if (Option.isNone(targetToken)) {
                 return Axiom.Telemetry({
                   serviceName: "t3code-relay",

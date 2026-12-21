@@ -185,9 +185,7 @@ export const make = Effect.gen(function* () {
   // A managed policy can switch analytics off over the environment, never on.
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const policyAllows = ManagedPolicy.deniedBy(policy, "telemetry") === undefined;
-  const hosted =
-    Boolean(hostEnvironment.T3CODE_ENVIRONMENT_ID?.trim()) ||
-    hostEnvironment.T3CODE_RELAY_POLICY === "1";
+  const hosted = Boolean(hostEnvironment.T3CODE_ENVIRONMENT_ID?.trim());
   // A cached PATH does not establish consent from the current login shell.
   const telemetryEnabled = Effect.suspend(() => {
     if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
@@ -504,17 +502,11 @@ export const make = Effect.gen(function* () {
                 message,
                 page,
                 version,
-                ...(input.answer
-                  ? {
-                      answer_id: hashTelemetryId(
-                        binding.context.organizationId +
-                          ":" +
-                          input.answer.threadId +
-                          ":" +
-                          input.answer.itemId,
-                      ),
-                    }
-                  : {}),
+                ...(answer && {
+                  answer_id: hashTelemetryId(
+                    `${binding.context.organizationId}:${answer.threadId}:${answer.itemId}`,
+                  ),
+                }),
                 ...(link ? { $ai_trace_id: link.traceId } : {}),
               },
               uuid,

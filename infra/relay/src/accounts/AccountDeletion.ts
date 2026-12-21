@@ -1,5 +1,6 @@
 import { verifyStandardWebhook } from "@t3tools/shared/planaWebhook";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
+import { TrimmedNonEmptyString } from "@t3tools/contracts";
 import { RelayApi } from "@t3tools/contracts/relay";
 import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
@@ -443,6 +444,13 @@ const AccountUser = Schema.Struct({
   email: Schema.optional(Schema.String),
 });
 const decodeAccountUser = Schema.decodeUnknownEffect(AccountUser);
+const decodeMemberEvent = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    id: TrimmedNonEmptyString,
+    orgId: TrimmedNonEmptyString,
+    memberId: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+);
 
 /** Signed account events and linked sandbox wakes from the Plana policy Worker. */
 export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(function* (
@@ -492,9 +500,7 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
     event.value.type === "user.created" ||
     event.value.type === "member.removed"
   ) {
-    const member = yield* SandboxEnsureQueue.decodeCreatedUser(event.value.data).pipe(
-      Effect.option,
-    );
+    const member = yield* decodeMemberEvent(event.value.data).pipe(Effect.option);
     if (member._tag === "None") return HttpServerResponse.empty({ status: 400 });
     const { id: userId, orgId } = member.value;
     if (event.value.type === "member.check") {
@@ -510,7 +516,16 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
       signedAt: Number(request.headers["webhook-timestamp"]),
     });
     if (!updated) return HttpServerResponse.empty({ status: 503 });
-    if (!removed) return yield* SandboxEnsureQueue.handleUserCreated({ userId, orgId });
+    if (!removed) {
+      return yield* (yield* SandboxEnsureQueue.SandboxEnsureQueue).send({ userId, orgId }).pipe(
+        Effect.as(HttpServerResponse.empty({ status: 200 })),
+        Effect.catch((cause) =>
+          Effect.logError("Could not queue a new account's sandbox", { cause }).pipe(
+            Effect.as(HttpServerResponse.empty({ status: 500 })),
+          ),
+        ),
+      );
+    }
     const unlinked = yield* (yield* AccountDeletion).unlinkSandbox(userId).pipe(Effect.isSuccess);
     return HttpServerResponse.empty({ status: unlinked ? 200 : 503 });
   }

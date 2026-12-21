@@ -2285,10 +2285,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const lockedModel = adapterOptions.settings.lockedModel || undefined;
-  const enforceLockedModel = (modelSelection: ModelSelection): ModelSelection =>
-    lockedModel === undefined || modelSelection.model === lockedModel
+  const enforceLockedModel = <S extends ModelSelection | undefined>(modelSelection: S): S =>
+    modelSelection === undefined ||
+    lockedModel === undefined ||
+    modelSelection.model === lockedModel
       ? modelSelection
-      : { instanceId: modelSelection.instanceId, model: lockedModel };
+      : ({ instanceId: modelSelection.instanceId, model: lockedModel } as S);
   const continuationRequests = adapterOptions.continuationRequests;
   // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
   // is released after minutes, so a server that keeps failing would repeat its notice.
@@ -8985,10 +8987,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const stdioMcpServers = yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd);
-              const effectiveModelSelection =
-                threadInput.modelSelection === undefined
-                  ? undefined
-                  : enforceLockedModel(threadInput.modelSelection);
+              const effectiveModelSelection = enforceLockedModel(threadInput.modelSelection);
               const resume = resumeNativeThread(nativeThreadId, stdioMcpServers, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
@@ -9201,12 +9200,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 );
               }
 
-              yield* applyServiceTier(
-                threadId,
-                turnInput.modelSelection === undefined
-                  ? undefined
-                  : enforceLockedModel(turnInput.modelSelection),
-              );
+              yield* applyServiceTier(threadId, enforceLockedModel(turnInput.modelSelection));
               const codexInput = yield* toCodexInput(turnInput);
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.
@@ -10228,10 +10222,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
               const stdioMcpServers = yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd);
-              const effectiveModelSelection =
-                threadInput.modelSelection === undefined
-                  ? undefined
-                  : enforceLockedModel(threadInput.modelSelection);
+              const effectiveModelSelection = enforceLockedModel(threadInput.modelSelection);
               const fork = client.request("thread/fork", {
                 threadId,
                 excludeTurns: true,

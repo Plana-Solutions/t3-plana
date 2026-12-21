@@ -55,7 +55,7 @@ export interface PooledPageFrame {
   readonly rowId: string | null;
   readonly document: McpAppReference;
   readonly toolCall: McpAppToolCall;
-  readonly refreshGeneration?: number;
+  readonly refreshGeneration: number;
   readonly lastUsed: number;
 }
 

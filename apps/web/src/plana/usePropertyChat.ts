@@ -25,11 +25,18 @@ import { useEnvironmentScope } from "../state/session";
 import { toastManager } from "../components/ui/toast";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { newMessageId, newThreadId } from "../lib/utils";
 import { isProviderInstancePickerReady } from "../providerInstances";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    propertyChatId?: string;
+  }
+}
 
 const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
@@ -140,17 +147,24 @@ export function usePropertyChat(environmentId: EnvironmentId) {
       });
       return "close" as const;
     }
-    return router
-      .navigate({
+    // A declined history push leaves TanStack's navigation promise pending.
+    const blocked = Promise.withResolvers<void>();
+    const unsubscribe = onNavigationBlocked(router.history, (state) => {
+      if (state.propertyChatId === threadId) blocked.resolve();
+    });
+    try {
+      const navigation = router.navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
-      })
-      .then(
-        () => "opened" as const,
-        () => {
-          toastManager.add({ type: "warning", title: gt`Chat started. Open it from Chats.` });
-          return "close" as const;
-        },
-      );
+        state: { propertyChatId: threadId },
+      });
+      await Promise.race([navigation, blocked.promise]);
+    } catch {
+      // The chat already exists even if routing failed.
+    }
+    unsubscribe();
+    if (router.history.location.state.propertyChatId === threadId) return "opened" as const;
+    toastManager.add({ type: "warning", title: gt`Chat started. Open it from Chats.` });
+    return "close" as const;
   };
 }

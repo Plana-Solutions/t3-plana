@@ -22,29 +22,33 @@ import { resolveComposerProviderSelection } from "../ChatView.logic";
 
 const NO_PROVIDER_MODELS: ServerProvider["models"] = [];
 
+type ComposerProviderModelInput = Omit<
+  Parameters<typeof resolveComposerProviderSelection>[0],
+  "entries"
+> & {
+  readonly providerStatuses: ReadonlyArray<ServerProvider>;
+  readonly settings: UnifiedSettings;
+  readonly activeProjectId: ProjectId | null;
+  readonly threadModelSelection: ModelSelection | null | undefined;
+  readonly projectModelSelection: ModelSelection | null | undefined;
+  readonly promptInjectionState: ReturnType<typeof getComposerPromptInjectionState>;
+  readonly threadStarted: boolean;
+};
+
 /**
  * The provider instances the composer offers, which one is selected, and the model and options
  * the draft resolves to on it. The draft store is read first so every derivation follows the only
  * hook here; in the composer body they would straddle its later hooks and lose their cache.
  */
 export function useComposerProviderModel(
-  input: Omit<Parameters<typeof resolveComposerProviderSelection>[0], "entries"> & {
-    readonly providerStatuses: ReadonlyArray<ServerProvider>;
-    readonly settings: UnifiedSettings;
-    readonly activeProjectId: ProjectId | null;
-    readonly threadRef: ScopedThreadRef | DraftId;
-    readonly threadModelSelection: ModelSelection | null | undefined;
-    readonly projectModelSelection: ModelSelection | null | undefined;
-    readonly promptInjectionState: ReturnType<typeof getComposerPromptInjectionState>;
-    readonly threadStarted: boolean;
-  },
+  input: ComposerProviderModelInput & { readonly threadRef: ScopedThreadRef | DraftId },
 ) {
   const draft = useComposerDraftModelState(input.threadRef);
   return resolveComposerProviderModel(input, draft);
 }
 
 export function resolveComposerProviderModel(
-  input: Omit<Parameters<typeof useComposerProviderModel>[0], "threadRef">,
+  input: ComposerProviderModelInput,
   draftModelState: ReturnType<typeof useComposerDraftModelState>,
 ) {
   const {

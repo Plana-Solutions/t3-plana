@@ -11,7 +11,7 @@ Use a trusted maintainer machine and read [PLANA.md](../../../PLANA.md) and [the
 
 Confirm the stage, exact name, slug, known Better Auth ID and authorized action. Default to read-only status. Use private Plana Operations on the internal host. Check its configured stage before any change. Never assume a dev request authorizes production work.
 
-The CLI fallback runs from `infra/plana` with securely injected `PLANA_POLICY_URL` and `PLANA_AUTH_SETUP_TOKEN`. Set `stage` and `customer` (for example `dev` and `acme=Acme AB`). Keep tracing off.
+The CLI fallback runs from `infra/plana` with securely injected `PLANA_AUTH_SETUP_TOKEN` (`PLANA_POLICY_URL` is an optional override of the stage's default Policy origin). Set `stage` and `customer` (for example `dev` and `acme=Acme AB`). Keep tracing off.
 
 ```sh
 plana_customer_setup() {

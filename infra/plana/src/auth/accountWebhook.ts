@@ -79,7 +79,7 @@ export const makeAccountWebhookSender = ({
         });
       }
       yield* Effect.logInfo(
-        "Account webhook is off: set PLANA_RELAY_URL and PLANA_ACCOUNT_WEBHOOK_SECRET",
+        "Account webhook is off: set T3CODE_RELAY_URL and PLANA_ACCOUNT_WEBHOOK_SECRET",
         { type: event.type },
       );
     });

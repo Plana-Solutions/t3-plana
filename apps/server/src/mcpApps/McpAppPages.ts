@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -174,9 +175,6 @@ const requiresNothing = (schema: unknown) =>
 
 const PROJECT_FIELDS = Object.keys(McpAppProjectRef.fields);
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  Predicate.isObject(value) && !Array.isArray(value);
-
 const requiredNames = (schema: Record<string, unknown>): ReadonlyArray<unknown> =>
   Array.isArray(schema.required) ? schema.required : [];
 
@@ -185,10 +183,14 @@ const requiredNames = (schema: Record<string, unknown>): ReadonlyArray<unknown> 
  * take any string, and nothing but `project` (or its three fields) is required.
  */
 const acceptsProject = (schema: unknown) => {
-  if (!isPlainObject(schema) || !isPlainObject(schema.properties)) return false;
+  if (!Predicate.isObject(schema) || !Predicate.isObject(schema.properties)) return false;
   if (requiredNames(schema).some((name) => name !== "project")) return false;
   const project = schema.properties.project;
-  if (!isPlainObject(project) || project.type !== "object" || !isPlainObject(project.properties)) {
+  if (
+    !Predicate.isObject(project) ||
+    project.type !== "object" ||
+    !Predicate.isObject(project.properties)
+  ) {
     return false;
   }
   const fields = project.properties;
@@ -197,7 +199,7 @@ const acceptsProject = (schema: unknown) => {
     PROJECT_FIELDS.every((field) => {
       const spec = fields[field];
       return (
-        isPlainObject(spec) &&
+        Predicate.isObject(spec) &&
         spec.type === "string" &&
         spec.enum === undefined &&
         spec.const === undefined
@@ -306,7 +308,7 @@ function readTools(tools: ReadonlyArray<McpSchema.Tool>, server: string) {
   const listed = new Map(tools.map((tool) => [tool.name, tool.annotations?.readOnlyHint === true]));
   const reads = new Set(tools.filter((tool) => listed.get(tool.name)).map((tool) => tool.name));
   // These are the property app contract's gateway reads, not a permission grant.
-  if (server === "executor") {
+  if (server === EXECUTOR_MCP_SERVER) {
     for (const name of listed.keys()) {
       if (!name.endsWith(".show_case")) continue;
       const app = appIdOf(name);

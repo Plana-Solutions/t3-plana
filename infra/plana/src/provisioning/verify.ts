@@ -10,6 +10,9 @@ import { euR2Endpoint, orgPrefix } from "../projectFiles.ts";
 import {
   ConsentChallenge,
   FileKey,
+  consentRedirect,
+  executorMcpResource,
+  oauthServer,
   type Executor,
   type ProvisioningConfig,
   type OutcomeProfile,
@@ -142,13 +145,6 @@ const probe = Effect.fn("Provisioning.probe")(function* (
 const oauthRequest = <T>(request: () => Promise<T>) =>
   Effect.tryPromise({ try: request, catch: () => "consent" as const });
 
-const oauthServer = (origin: string) => ({
-  issuer: origin + "/api/auth",
-  registration_endpoint: origin + "/api/auth/oauth2/register",
-  token_endpoint: origin + "/api/auth/oauth2/token",
-  revocation_endpoint: origin + "/api/auth/oauth2/revoke",
-});
-
 // Registers a temporary public PKCE client for the exact locked MCP URL.
 // The PKCE verifier stays inside the Cloudflare Workflow step state; only the
 // authorize URL is surfaced for the maintainer's browser consent.
@@ -169,10 +165,10 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
   const origin = yield* validateNextOrigin(input.stage, config.nextOrigin).pipe(
     Effect.mapError(() => "connection" as const),
   );
-  const resource = origin + "/mcp?connection=" + copy.connection;
+  const resource = executorMcpResource(origin, copy.connection);
   const server = oauthServer(origin);
   const options = { [OAuth.allowInsecureRequests]: origin.startsWith("http://127.0.0.1:") };
-  const redirect = "http://127.0.0.1:49217/callback";
+  const redirect = consentRedirect;
   const client = yield* oauthRequest(async () =>
     OAuth.processDynamicClientRegistrationResponse(
       await OAuth.dynamicClientRegistrationRequest(

@@ -373,6 +373,7 @@ it("shows the starting policy in a Plana build until an environment's own policy
   vi.resetModules();
   vi.doMock("../plana/policyApiUrl", () => ({
     resolvePolicyApiUrl: () => "https://policy.example.com",
+    IS_PLANA_BUILD: true,
   }));
   const plana = await import("./server");
   const { primaryEnvironmentIdAtom: planaPrimaryAtom, localEnvironmentIdAtom: planaLocalAtom } =

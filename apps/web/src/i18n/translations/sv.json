@@ -9671,6 +9671,8 @@
   "ee4bdfdba1b3ce56": ["Använd minst ", ["count"], " tecken."],
   "cf4ef527badd9595": "Lösenorden stämmer inte överens.",
   "d0e0067176e6464f": "Länken har gått ut. Be om en ny från inloggningssidan.",
+  "04534ecb848b55c1": "Lösenordet är för långt.",
+  "2a31067c918545bd": "Det gick inte att spara lösenordet. Försök igen.",
   "ccfb46babf2b4886": "Välj ditt lösenord",
   "ab2e01047bd1a3d0": "Välj ett lösenord och logga sedan in med det.",
   "8c78114ce662b7b0": "Tillbaka till inloggningen",

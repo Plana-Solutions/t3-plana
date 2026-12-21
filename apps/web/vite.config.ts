@@ -15,8 +15,10 @@ import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
+import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
@@ -51,6 +53,7 @@ const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || 
 const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
 const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
 const configuredPlanaPolicyUrl = repoEnv.VITE_PLANA_POLICY_URL?.trim() || "";
+const isPlanaBuild = normalizeSecureRelayUrl(configuredPlanaPolicyUrl) !== null;
 const previewOrigins = new Map([
   [`127.0.0.1:${port}`, `http://127.0.0.1:${port}`],
   [`localhost:${port}`, `http://localhost:${port}`],
@@ -396,7 +399,6 @@ function bundledDevStableNamesPlugin(): Plugin {
 // loads, so a tab opens on the right channel instead of flashing another's.
 // Desktop swaps in its injected branding from an inline script in index.html.
 function bootstrapTitlePlugin(): Plugin {
-  const isPlanaBuild = configuredPlanaPolicyUrl.length > 0;
   const { appName, logoUrl } = STARTING_ORG_POLICY.ui;
   const manifest = JSON.stringify({
     id: "/",
@@ -528,7 +530,8 @@ function hostedDashboardAssetsPlugin(previewAuth: boolean): Plugin {
         if (policyOrigin && policyOrigin !== URL.parse(configuredHostedAppUrl ?? "")?.origin) {
           preconnectOrigins.add(policyOrigin);
         }
-        preconnectOrigins.add("https://planasolutions.ai");
+        const logoOrigin = URL.parse(STARTING_ORG_POLICY.ui.logoUrl)?.origin;
+        if (logoOrigin) preconnectOrigins.add(logoOrigin);
         for (const origin of preconnectOrigins) {
           hints.push(`    <link rel="preconnect" href="${origin}" crossorigin />`);
         }
@@ -577,7 +580,7 @@ function hostedDashboardAssetsPlugin(previewAuth: boolean): Plugin {
         // and initial relay JWT are already in flight when planaAuthClient initializes.
         if (configuredPlanaAuthUrl && !previewAuth) {
           const sessionUrl = JSON.stringify(
-            `${configuredPlanaAuthUrl.replace(/\/+$/u, "")}/api/plana-auth/get-session`,
+            `${configuredPlanaAuthUrl.replace(/\/+$/u, "")}${PLANA_AUTH_BASE_PATH}/get-session`,
           );
           hints.push(
             `    <script>(()=>{const p=location.pathname;if(p==="/sign-in"||p==="/set-password"||p==="/guest")return;const u=${sessionUrl};window.__planaSessionPreflight={url:u,expiresAt:Date.now()+10000,response:fetch(u,{credentials:"include"}).then(r=>r.ok?r:null).catch(()=>null)};})();</script>`,
@@ -609,7 +612,7 @@ export default defineConfig(({ command, mode }) => {
     mode !== "test" &&
     host === "127.0.0.1" &&
     configuredHostedAppChannel !== "" &&
-    configuredPlanaPolicyUrl !== "" &&
+    isPlanaBuild &&
     configuredPlanaAuthUrl !== "" &&
     process.env.PLANA_LOCAL_PREVIEW === "1";
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
@@ -634,7 +637,7 @@ export default defineConfig(({ command, mode }) => {
     ...(command === "serve" ? { oxc: { target: "es2024" } } : {}),
     plugins: [
       bootstrapTitlePlugin(),
-      configuredPlanaPolicyUrl !== "" && hostedDashboardAssetsPlugin(previewAuth),
+      isPlanaBuild && hostedDashboardAssetsPlugin(previewAuth),
       devCompressionPlugin(),
       sharedBuild && {
         name: "t3code:shared-preview-cache",
@@ -735,7 +738,7 @@ export default defineConfig(({ command, mode }) => {
       ...(previewAuth
         ? {
             proxy: {
-              "/api/plana-auth/": {
+              [`${PLANA_AUTH_BASE_PATH}/`]: {
                 target: configuredPlanaPolicyUrl,
                 changeOrigin: true,
                 bypass(req) {
@@ -768,7 +771,7 @@ export default defineConfig(({ command, mode }) => {
                       .map((cookie) => {
                         const scoped = (prefix + cookie.slice(workerCookie.length)).replace(
                           /;\s*Path=\/(?=;|$)/i,
-                          "; Path=/api/plana-auth",
+                          `; Path=${PLANA_AUTH_BASE_PATH}`,
                         );
                         return secure ? scoped : scoped.replace(/;\s*Secure(?=;|$)/i, "");
                       });

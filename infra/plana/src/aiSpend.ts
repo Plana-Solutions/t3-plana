@@ -1,3 +1,5 @@
+import * as AxiomCredentials from "@distilled.cloud/axiom/Credentials";
+import { ingestToDataset } from "@distilled.cloud/axiom/edge-ingest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -47,6 +49,14 @@ const Analytics = Schema.Struct({
   }),
 });
 
+const encodeSpendRows = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({ orgId: Schema.String, month: Schema.String, estimatedUsd: Schema.Finite }),
+    ),
+  ),
+);
+
 const query = `query ($account: string!, $gateway: string!, $start: Time!, $end: Time!) {
   viewer { accounts(filter: { accountTag: $account }) {
     totals: aiGatewayRequestsAdaptiveGroups(limit: 1000, orderBy: [sum_cost_DESC],
@@ -62,7 +72,8 @@ export const recordSpend = Effect.fn("AiSpend.record")(function* (input: {
   account: string;
   gateway: string;
   token: Redacted.Redacted<string>;
-  ingestUrl: string;
+  dataset: string;
+  edgeUrl: string;
   ingestToken: Redacted.Redacted<string>;
 }) {
   const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
@@ -85,21 +96,16 @@ export const recordSpend = Effect.fn("AiSpend.record")(function* (input: {
       estimatedUsd: sum.cost,
     }));
     if (rows.length === 0) continue;
-    const receipt = yield* client
-      .execute(
-        Request.post(input.ingestUrl).pipe(
-          Request.bearerToken(input.ingestToken),
-          Request.bodyJsonUnsafe(rows),
-        ),
-      )
-      .pipe(
-        Effect.flatMap(
-          Response.schemaBodyJson(
-            Schema.Struct({ ingested: Schema.Number, failed: Schema.Literal(0) }),
-          ),
-        ),
-      );
-    if (receipt.ingested !== rows.length) return yield* Effect.die("Incomplete AI spend ingestion");
+    const receipt = yield* ingestToDataset({
+      dataset_id: input.dataset,
+      body: yield* encodeSpendRows(rows),
+    }).pipe(
+      Effect.provide(
+        AxiomCredentials.fromApiKey({ apiKey: input.ingestToken, apiBaseUrl: input.edgeUrl }),
+      ),
+    );
+    if (receipt.failed !== 0 || receipt.ingested !== rows.length)
+      return yield* Effect.die("Incomplete AI spend ingestion");
     if (rows.length === 1000) yield* Effect.logWarning("AI spend company query reached its limit");
   }
 });

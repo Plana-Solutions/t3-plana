@@ -82,10 +82,12 @@ export const PlanaAzureOpenAiConfig = Config.all({
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 
+export const aiGatewayBaseUrl = (ctx: Pick<AiGatewayRuntimeContext, "accountId" | "gatewayId">) =>
+  `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(ctx.accountId)}/${encodeURIComponent(ctx.gatewayId)}`;
+
 export const aiGatewayAnthropicBaseUrl = (
   ctx: Pick<AiGatewayRuntimeContext, "accountId" | "gatewayId">,
-): string =>
-  `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(ctx.accountId)}/${encodeURIComponent(ctx.gatewayId)}/anthropic`;
+): string => `${aiGatewayBaseUrl(ctx)}/anthropic`;
 
 /**
  * Cloudflare AI Gateway route for Azure OpenAI's v1 Responses API
@@ -95,7 +97,7 @@ export const aiGatewayAzureOpenAiBaseUrl = (
   ctx: Pick<AiGatewayRuntimeContext, "accountId" | "gatewayId"> &
     Pick<AzureOpenAiGatewayContext, "resourceName">,
 ): string =>
-  `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(ctx.accountId)}/${encodeURIComponent(ctx.gatewayId)}/azure-openai/${encodeURIComponent(ctx.resourceName)}/openai/v1`;
+  `${aiGatewayBaseUrl(ctx)}/azure-openai/${encodeURIComponent(ctx.resourceName)}/openai/v1`;
 
 const quoteCli = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
 const formatCliToken = (token: string) =>

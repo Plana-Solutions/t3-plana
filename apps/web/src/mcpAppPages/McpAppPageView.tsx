@@ -62,7 +62,8 @@ import {
   projectFilesRead,
   projectPageFile,
 } from "../plana/projectSidebarState";
-import { STARTING_LOOK } from "../plana/startingLook";
+import { isHostedExecutorPages } from "../plana/startingLook";
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { useManagedPolicy } from "../state/managedPolicy";
 import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfirmation";
 import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
@@ -267,7 +268,7 @@ function PooledPage({
   }, [active]);
 
   const projectFiles =
-    entry.document.server === "executor" &&
+    entry.document.server === EXECUTOR_MCP_SERVER &&
     appId === propertyAppId &&
     (pageTool === `${appId}.show_case` || pageTool === `${appId}.show_files`);
   const [upload, setUpload] = useState<{ id: string; folder: string; title: string } | null>(null);
@@ -275,7 +276,7 @@ function PooledPage({
   const property =
     active &&
     appId === managedPropertyAppId &&
-    entry.document.server === "executor" &&
+    entry.document.server === EXECUTOR_MCP_SERVER &&
     pageTool === appId + ".show_property" &&
     isPropertyPage(data)
       ? data.property
@@ -294,7 +295,7 @@ function PooledPage({
   const handlers: McpAppFrameHandlers = {
     skipToolConfirmation: (name, args) =>
       active &&
-      entry.document.server === "executor" &&
+      entry.document.server === EXECUTOR_MCP_SERVER &&
       appId === managedPropertyAppId &&
       isOrdinaryPropertyAction(appId, name, args),
     ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
@@ -530,7 +531,7 @@ function PooledPage({
         handlers={handlers}
         hostControlsCss={MCP_APP_HOST_CONTROLS_CSS}
         documentCss={
-          entry.document.server !== "executor" || state?._tag !== "ready"
+          entry.document.server !== EXECUTOR_MCP_SERVER || state?._tag !== "ready"
             ? undefined
             : appId === propertyAppId
               ? PLANA_PAGE_CSS
@@ -617,8 +618,7 @@ export function McpAppPageView({
   const gt = useGT();
   useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const hosted =
-    STARTING_LOOK !== null && (settings === null || settings.mcpAppPages.server === "executor");
+  const hosted = isHostedExecutorPages(settings);
   const pagesQuery = useEnvironmentQuery(
     mcpAppPages.pages({
       environmentId,
@@ -631,14 +631,14 @@ export function McpAppPageView({
     hosted &&
     canOperate &&
     state?._tag === "ready" &&
-    state.server === "executor" &&
+    state.server === EXECUTOR_MCP_SERVER &&
     isManagedExecutor(settings, policy)
       ? findPropertyApp(state.apps)?.id
       : undefined;
   const connection = settings === null ? null : mcpAppPagesConnectionKey(settings);
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const propertyAppId =
-    canOperate && state?._tag === "ready" && state.server === "executor"
+    canOperate && state?._tag === "ready" && state.server === EXECUTOR_MCP_SERVER
       ? findPropertyApp(state.apps.filter((entry) => !hidden.includes(entry.id)))?.id
       : undefined;
   const found = findPage(state, pageTool);
@@ -723,7 +723,7 @@ export function McpAppPageView({
       ? project
       : null;
   const projectApp =
-    hosted && found && state?._tag === "ready" && state.server === "executor"
+    hosted && found && state?._tag === "ready" && state.server === EXECUTOR_MCP_SERVER
       ? findPropertyApp([found.app])
       : null;
   const [visit] = useState(createPageVisitTracker);

@@ -8,7 +8,7 @@ import { mcpAppPages } from "~/mcpAppPages/state";
 import { uploadFolder } from "../FolderImport";
 import { resolvePolicyApiUrl } from "../policyApiUrl";
 import { exportBody } from "./NativePreview";
-import type { Draft } from "./files";
+import { WORKING_DOCUMENTS_FOLDER, type Draft } from "./files";
 
 export function ShareRevision({
   draft,
@@ -37,7 +37,7 @@ export function ShareRevision({
       .trim() || draft.id;
   const roots = folders.length ? [...new Set(folders)] : [""];
   const targets = roots.map((folder) =>
-    [folder, "Arbetsdokument", name + " " + draft.id, "v" + draft.version]
+    [folder, WORKING_DOCUMENTS_FOLDER, name + " " + draft.id, "v" + draft.version]
       .filter(Boolean)
       .join("/"),
   );

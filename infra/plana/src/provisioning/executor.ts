@@ -8,7 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { createSecret, readSecret } from "../infisical.ts";
-import { companyFileId } from "../projectFiles.ts";
+import { companyExecutorKey, companyFileId } from "../projectFiles.ts";
 import { readFileCredential } from "./storage.ts";
 import { ensureCopy } from "./copy.ts";
 import {
@@ -231,7 +231,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const source = expected?.source ?? config.propertyBase;
   const commit = expected?.commit ?? config.propertyCommit;
   const id = yield* companyFileId(orgId);
-  const key = `plana-${stage}-${id}`;
+  const key = companyExecutorKey(stage, id);
   const email = key + "@bots.plana.invalid";
   const api = "/api/organizations/" + encodeURIComponent(org);
   const secret = vault(config.infisicalToken, stage);

@@ -8,6 +8,19 @@ export const decodeExecutorConnections = Schema.decodeUnknownExit(
 );
 
 export const executorNextOrigin = executorOrigin("prod");
+
+/** The connection-scoped MCP URL; workspace grants are bound to this exact string. */
+export const executorMcpResource = (origin: string, connection: string) =>
+  origin + "/mcp?connection=" + connection;
+
+export const oauthServer = (origin: string) => ({
+  issuer: origin + "/api/auth",
+  registration_endpoint: origin + "/api/auth/oauth2/register",
+  token_endpoint: origin + "/api/auth/oauth2/token",
+  revocation_endpoint: origin + "/api/auth/oauth2/revoke",
+});
+
+export const consentRedirect = "http://127.0.0.1:49217/callback";
 export const Stage = Schema.Literals(["dev", "staging", "prod"]);
 export type Stage = typeof Stage.Type;
 export const OrgId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/));

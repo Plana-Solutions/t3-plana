@@ -1,3 +1,4 @@
+import { resolvePermissionGroup } from "@alchemy.run/cloudflare/ApiToken";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Clock from "effect/Clock";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
@@ -42,7 +43,7 @@ interface FakeToken {
 }
 
 const permName = (id: string) =>
-  id === "6a018a9f2fc74eb6b293b0c548f38b39"
+  id === resolvePermissionGroup("Workers R2 Storage Bucket Item Read").id
     ? "Workers R2 Storage Bucket Item Read"
     : "Workers R2 Storage Bucket Item Write";
 

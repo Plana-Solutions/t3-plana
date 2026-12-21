@@ -6,6 +6,8 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import { readThreadTurnItems } from "~/state/entities";
 import type { Source } from "./LocalDocumentsButton";
 
+export const WORKING_DOCUMENTS_FOLDER = "Arbetsdokument";
+
 export type DocumentProject = { app?: string; desk: string; key: string; title: string };
 // The browser library already scopes legacy desk:key links to its primary app.
 export const projectLink = ({ app, desk, key }: Omit<DocumentProject, "title">, primary?: string) =>

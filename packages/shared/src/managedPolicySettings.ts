@@ -11,6 +11,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 const encodeClientSettingsSync = Schema.encodeSync(ClientSettingsSchema);
@@ -42,13 +43,10 @@ export interface ValidatedManagedSettingEntry {
   readonly value: unknown;
 }
 
-export const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 export const getNestedPath = (tree: unknown, segments: ReadonlyArray<string>): unknown => {
   let current = tree;
   for (const segment of segments) {
-    if (!isPlainRecord(current) || !Object.hasOwn(current, segment)) return undefined;
+    if (!Predicate.isObject(current) || !Object.hasOwn(current, segment)) return undefined;
     current = current[segment];
   }
   return current;
@@ -61,7 +59,7 @@ export const setNestedPath = (
 ): unknown => {
   const [head, ...rest] = segments;
   if (head === undefined) return value;
-  const record = isPlainRecord(tree) ? tree : {};
+  const record = Predicate.isObject(tree) ? tree : {};
   if (value === undefined && rest.length === 0) {
     const { [head]: _removed, ...remaining } = record;
     return remaining;
@@ -70,8 +68,8 @@ export const setNestedPath = (
 };
 
 const addsNestedKeys = (existing: unknown, value: unknown): boolean =>
-  isPlainRecord(existing) &&
-  isPlainRecord(value) &&
+  Predicate.isObject(existing) &&
+  Predicate.isObject(value) &&
   Object.entries(value).some(([k, child]) =>
     Object.hasOwn(existing, k) ? addsNestedKeys(existing[k], child) : true,
   );
@@ -81,7 +79,7 @@ export const jsonValuesEqual = (left: unknown, right: unknown): boolean => {
   if (Array.isArray(left) && Array.isArray(right)) {
     return left.length === right.length && left.every((item, i) => jsonValuesEqual(item, right[i]));
   }
-  if (!isPlainRecord(left) || !isPlainRecord(right)) return false;
+  if (!Predicate.isObject(left) || !Predicate.isObject(right)) return false;
   const leftKeys = Object.keys(left).filter((k) => left[k] !== undefined);
   const rightKeys = Object.keys(right).filter((k) => right[k] !== undefined);
   return (

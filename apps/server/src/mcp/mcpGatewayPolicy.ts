@@ -1,3 +1,4 @@
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as NodeUtil from "node:util";
 import type {
   ResolvedMcpServer,
@@ -70,7 +71,7 @@ export const gatewayStillAllows = (
   upstream: McpGatewayUpstream,
 ): boolean => {
   if (!settings.mcpGatewayEnabled || thread === null) return false;
-  const local = upstream.name === "executor" ? thread.localExecutor : undefined;
+  const local = upstream.name === EXECUTOR_MCP_SERVER ? thread.localExecutor : undefined;
   if (local === null) return false;
   const server = resolveAgentTools(
     settings,
@@ -98,7 +99,7 @@ export const gatewayCandidate = (
 ): McpGatewayUpstream | undefined => {
   if (!settings.mcpGatewayEnabled || thread === null) return undefined;
   // Worktree bearer credentials never participate in hosted OAuth sign-in.
-  if (name === "executor" && thread.localExecutor !== undefined) return undefined;
+  if (name === EXECUTOR_MCP_SERVER && thread.localExecutor !== undefined) return undefined;
   const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
     (candidate) => candidate.name === name,
   );

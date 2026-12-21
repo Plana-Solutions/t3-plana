@@ -1,4 +1,11 @@
-import { isTemporaryPlanaUpload, orgFilesPath, type EnvironmentId } from "@t3tools/contracts";
+import {
+  isHiddenPlanaUploadPath,
+  isTemporaryPlanaUpload,
+  isValidPlanaUploadPath,
+  orgFilesPath,
+  PLANA_UPLOAD_MAX_BYTES,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { T, Var, useGT } from "gt-react";
 import { FolderUpIcon } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
@@ -36,19 +43,14 @@ interface Props {
 function prepareFolder(orgId: string, selection: FileList, folder?: string) {
   const files: { file: File; path: string }[] = [];
   const omitted: string[] = [];
-  const encoder = new TextEncoder();
   const paths = new Set<string>();
   for (const file of Array.from(selection)) {
     const path = (folder ? folder + "/" + file.name : file.webkitRelativePath).normalize("NFC");
-    const parts = path.split("/");
-    if (!path || isTemporaryPlanaUpload(path) || parts.some((part) => part.startsWith(".")))
-      continue;
+    if (!path || isTemporaryPlanaUpload(path) || isHiddenPlanaUploadPath(path)) continue;
     if (
       (folder && file.name.includes("/")) ||
-      file.size > 100_000_000 ||
-      parts.includes("") ||
-      /[\\\p{Cc}]/u.test(path) ||
-      encoder.encode("orgs/" + orgId + "/files/" + path).length > 1024
+      file.size > PLANA_UPLOAD_MAX_BYTES ||
+      !isValidPlanaUploadPath(orgId, path)
     ) {
       omitted.push(path);
     } else {

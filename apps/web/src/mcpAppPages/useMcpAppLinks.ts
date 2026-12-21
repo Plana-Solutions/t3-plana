@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { McpAppContextObject, type EnvironmentId } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { pageAppId } from "@t3tools/shared/mcpApp";
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as Equal from "effect/Equal";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -80,7 +81,7 @@ const chatPages = Atom.family(({ environmentId, server, ids, entries }: Catalog)
           const data = item.output.result.structuredContent;
           target = hasLink(data)
             ? data.pageLink
-            : server === "executor"
+            : server === EXECUTOR_MCP_SERVER
               ? legacyProjectLink(tool, data)
               : undefined;
           if (!target) return undefined;

@@ -121,6 +121,8 @@ export const GuestAttributionName = Schema.Union([
   PlanaChatRecipient,
 ]);
 export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
+/** Better Auth's default, which the Plana auth server keeps. */
+export const PLANA_MIN_PASSWORD_LENGTH = 8;
 export const PLANA_SHARED_CHATS = `${PLANA_AUTH_BASE_PATH}/shared-chats` as const;
 export const PlanaSharedChat = Schema.Struct({
   shareId: GuestShareId,

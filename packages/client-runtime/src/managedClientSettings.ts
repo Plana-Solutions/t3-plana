@@ -6,8 +6,9 @@ import {
   type ClientSettingsPatch,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
-import { isPlainRecord, setNestedPath } from "@t3tools/shared/managedPolicySettings";
+import { setNestedPath } from "@t3tools/shared/managedPolicySettings";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 const encodeClientSettingsSync = Schema.encodeSync(ClientSettingsSchema);
@@ -73,7 +74,7 @@ export function applyManagedClientSettings({
     if (tryApply(currentEncoded, entries)) continue;
     const locked = entries.filter((e) => e.locked);
     if (locked.length === 0) continue;
-    const resetBase = isPlainRecord(builtInEncoded)
+    const resetBase = Predicate.isObject(builtInEncoded)
       ? setNestedPath(currentEncoded, [head], builtInEncoded[head])
       : undefined;
     if (resetBase !== undefined && tryApply(resetBase, entries)) continue;

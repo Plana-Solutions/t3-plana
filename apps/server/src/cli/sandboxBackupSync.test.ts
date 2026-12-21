@@ -2,11 +2,13 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
@@ -14,6 +16,8 @@ import {
   restoreSandboxFiles,
   syncSandboxFiles,
 } from "./sandboxBackupSync.ts";
+
+const TestLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
 
 const TEST_CREDS: SandboxBackupCredentials = {
   AccessKeyId: "AKIA_TEST_KEY",
@@ -153,7 +157,7 @@ describe("sandboxBackupSync", () => {
           syncState,
         });
         expect(r2.requests.length).toBe(countBefore);
-      }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
   it.effect(
@@ -208,6 +212,6 @@ describe("sandboxBackupSync", () => {
         );
         expect(r2.objects.has("env-1/files/secrets/key.json")).toBe(false);
         expect(r2.objects.has("env-1/files/attachments/doc.tmp")).toBe(true);
-      }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });

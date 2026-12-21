@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as NodeCrypto from "node:crypto";
 
 import * as Clock from "effect/Clock";
@@ -80,7 +81,7 @@ export function matchMcpAppPageToolCall(
     if (!toolName.startsWith(prefix)) continue;
     const inner = toolName.slice(prefix.length);
     if (inner.length === 0) return { matched: false };
-    if (normalizedServer === "executor") {
+    if (normalizedServer === EXECUTOR_MCP_SERVER) {
       if (inner === "search" || inner === "describe" || inner === "skills") {
         return { matched: false };
       }

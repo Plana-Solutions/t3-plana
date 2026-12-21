@@ -7,12 +7,14 @@ import {
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind, isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { SANDBOX_FILES_ROOT } from "@t3tools/shared/sandboxOutputs";
 import { useGT } from "gt-react";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { HtmlRenderDocument } from "../components/files/BrowserDocumentFrame";
 import { localDocumentsEnabled } from "./localDocuments/LocalDocumentsButton";
+import { WORKING_DOCUMENTS_FOLDER } from "./localDocuments/files";
 import { useState } from "react";
 
 import { resolveAssetUrl } from "../assets/assetUrls";
@@ -135,7 +137,7 @@ export default function ProjectFilePreview(props: {
     (draft &&
       (catalog?.environmentId !== environmentId ||
         catalog.app?.id !== appId ||
-        catalog.pages?.server !== "executor"))
+        catalog.pages?.server !== EXECUTOR_MCP_SERVER))
   )
     return <FileSurfaceFailure message={gt`Could not open file.`} />;
   const openReport = async () => {
@@ -153,7 +155,7 @@ export default function ProjectFilePreview(props: {
       {localDocumentsEnabled &&
         canRead &&
         filePreviewKind({ name }) === "html" &&
-        key.split("/").includes("Arbetsdokument") && (
+        key.split("/").includes(WORKING_DOCUMENTS_FOLDER) && (
           <div className="flex justify-end p-2">
             <Button
               size="compact"

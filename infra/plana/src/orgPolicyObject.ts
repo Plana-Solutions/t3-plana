@@ -14,7 +14,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Clock from "effect/Clock";
 import type { PromptVersions } from "./braintrust.ts";
 import { WorkspaceGrant, renewGrant } from "./provisioning/workspace.ts";
-import { executorNextOrigin, Runtime } from "./provisioning/model.ts";
+import { executorMcpResource, executorNextOrigin, Runtime } from "./provisioning/model.ts";
 import {
   PolicyStorage,
   PolicyStoreError,
@@ -34,7 +34,7 @@ const PolicyJson = Schema.fromJsonString(ManagedPolicyDocument);
 const encodePolicyJson = Schema.encodeEffect(PolicyJson);
 const decodePolicyJson = Schema.decodeUnknownEffect(PolicyJson);
 
-/** Per-organization SQLite Durable Object, pinned to the EU jurisdiction at call sites. */
+/** Per-organization SQLite Durable Object. Address it only through `euOrgObjects`. */
 export class OrgPolicyObject extends Cloudflare.DurableObject<
   OrgPolicyObject,
   {
@@ -76,7 +76,7 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
   const decodeGrant = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceGrant));
   const lock = yield* Semaphore.make(1);
   const resourceFor = (runtime: Runtime) =>
-    executorNextOrigin + "/mcp?connection=" + runtime.executor.connection;
+    executorMcpResource(executorNextOrigin, runtime.executor.connection);
   return {
     getRuntime,
     rememberPrompts: (revision: string, versions: PromptVersions) =>
@@ -253,11 +253,16 @@ export const layerObject = OrgPolicyObject.make(
   }),
 );
 
+// The same name addresses a different, empty object in another jurisdiction.
+export const euOrgObjects = (objects: Effect.Success<typeof OrgPolicyObject>) =>
+  objects.jurisdiction("eu");
+
 export const layerPolicyStorage = (
   objects: Effect.Success<typeof OrgPolicyObject>,
   runtimeContext: Alchemy.BaseRuntimeContext,
 ) => {
-  const objectFor = (orgId: string) => objects.jurisdiction("eu").getByName(orgId);
+  const eu = euOrgObjects(objects);
+  const objectFor = (orgId: string) => eu.getByName(orgId);
   const run =
     <A>(operation: string) =>
     (effect: Call<A>): Effect.Effect<A, PolicyStoreError> =>

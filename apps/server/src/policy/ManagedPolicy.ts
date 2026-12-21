@@ -44,6 +44,7 @@ import {
 } from "@t3tools/shared/managedPolicyFile";
 
 import { RELAY_ENVIRONMENT_CREDENTIAL_SECRET } from "../cloud/config.ts";
+import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
@@ -522,12 +523,24 @@ const defaultPolicySourceLayer = Layer.effect(
   PolicySource,
   Effect.gen(function* () {
     const osSource = yield* makeOsPolicySource();
-    const [explicitUrl, relayPolicyFlag, relayUrl] = yield* Effect.all([
+    const [explicitUrl, relayPolicyFlag] = yield* Effect.all([
       envString("T3CODE_POLICY_URL"),
       envString("T3CODE_RELAY_POLICY"),
-      envString("T3CODE_RELAY_URL"),
     ]);
-    const useRelayPolicy = !explicitUrl && relayPolicyFlag === "1" && Boolean(relayUrl);
+    const relayUrl =
+      !explicitUrl && relayPolicyFlag === "1"
+        ? yield* Config.option(relayUrlConfig).pipe(
+            Effect.map(Option.getOrUndefined),
+            Effect.mapError(
+              () =>
+                new ManagedPolicyFileError({
+                  path: "T3CODE_RELAY_URL",
+                  reason: "Relay policy needs T3CODE_RELAY_URL to be a secure https origin.",
+                }),
+            ),
+          )
+        : undefined;
+    const useRelayPolicy = relayUrl !== undefined;
     const url = useRelayPolicy ? new URL(RELAY_HOST_POLICY_PATH, relayUrl).href : explicitUrl;
     if (!url) return osSource;
     // OS MDM/file policy always takes precedence over env vars.

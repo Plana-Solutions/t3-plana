@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import { optionalNonEmptyRedacted } from "@t3tools/shared/planaOptionalConfig";
 import {
   SandboxWakeWorker,
   makeDaytonaWakeHandlers,
@@ -36,10 +37,7 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
       "PLANA_SANDBOX_PROVISIONING is on, so set T3CODE_RELAY_URL (the relay URL new sandboxes link to)",
     );
   }
-  const backupKey = Option.filter(
-    yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY")),
-    (v) => Redacted.value(v).trim().length > 0,
-  );
+  const backupKey = yield* optionalNonEmptyRedacted("PLANA_SANDBOX_BACKUP_KEY");
   if (Option.isNone(backupKey)) {
     yield* Effect.logWarning(
       "PLANA_SANDBOX_BACKUP_KEY is not set, so new sandboxes are not backed up",

@@ -21,7 +21,6 @@ import { PlanaSignInGate } from "../auth/PlanaSignInGate";
 import { isAuthPagePath } from "../auth/signInRedirect";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { useAppName } from "../hooks/useAppName";
-import { STARTING_LOOK } from "../plana/startingLook";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
@@ -122,7 +121,7 @@ export const Route = createRootRoute({
   errorComponent: RootRouteErrorView,
   notFoundComponent: RootRouteNotFoundView,
   head: () => ({
-    meta: [{ name: "title", content: STARTING_LOOK?.policy.ui?.appName ?? APP_DISPLAY_NAME }],
+    meta: [{ name: "title", content: APP_DISPLAY_NAME }],
   }),
 });
 
@@ -356,9 +355,8 @@ const MAX_ERROR_CAUSE_DEPTH = 5;
 
 // Use only pathname to keep query tokens off the clipboard.
 function errorReport(error: unknown, pathname: string): string {
-  const brandName = STARTING_LOOK?.policy.ui?.appName ?? APP_DISPLAY_NAME;
   const lines = [
-    `${brandName} ${APP_VERSION}`,
+    `${APP_DISPLAY_NAME} ${APP_VERSION}`,
     `Path: ${pathname}`,
     `Time: ${new Date().toISOString()}`,
     "",

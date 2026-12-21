@@ -1,5 +1,6 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { ManagedPolicyDocument } from "@t3tools/contracts";
+import { isOrgAdminRole } from "@t3tools/shared/planaRoles";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { ShieldCheckIcon } from "lucide-react";
@@ -51,6 +52,7 @@ interface CompanyPolicyController {
 
 const CompanyPolicyContext = createContext<CompanyPolicyController | null>(null);
 const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
+const samePolicy = Schema.toEquivalence(ManagedPolicyDocument);
 const COMMAND_OPTS = { reportFailure: false, reportDefect: false } as const;
 
 export function useCompanyPolicy(): CompanyPolicyController {
@@ -182,14 +184,11 @@ export function CompanyPolicyEditButton(): ReactNode {
   );
 }
 
-const isAdminRole = (role: string | undefined) =>
-  role?.split(",").some((part) => part.trim() === "owner" || part.trim() === "admin") === true;
-
 function useAdminOrganization(apiUrl: string) {
   const activeOrganization = authClient.useActiveOrganization();
   const activeMember = authClient.useActiveMember();
   const organization: AdminOrganization | null =
-    activeOrganization.data && isAdminRole(activeMember.data?.role)
+    activeOrganization.data && isOrgAdminRole(activeMember.data?.role)
       ? { id: activeOrganization.data.id, name: activeOrganization.data.name }
       : null;
 
@@ -226,7 +225,7 @@ function PlanaCompanyPolicyEditButton(props: { readonly apiUrl: string }): React
     );
   }
 
-  const dirty = JSON.stringify(session.document) !== JSON.stringify(session.saved.document);
+  const dirty = !samePolicy(session.document, session.saved.document);
   return (
     <div className="flex items-center gap-1.5">
       <Button size="xs" variant="ghost" disabled={busy} onClick={controller.close}>

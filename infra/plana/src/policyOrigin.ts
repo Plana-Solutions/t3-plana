@@ -2,11 +2,14 @@
 export const DASHBOARD_ZONE = "planasolutions.ai";
 export const POLICY_PROD_DOMAIN = `policy.${DASHBOARD_ZONE}`;
 
+export const policyWorkerName = (stage: string) =>
+  stage === "prod" ? "plana-policy-api" : `plana-policy-api-${stage}`;
+
 /** Default public origin of the stage's PolicyApi Worker; `.depot/workflows/deploy.yml` asserts it. */
 export const policyOrigin = (stage: string) =>
   stage === "prod"
     ? "https://" + POLICY_PROD_DOMAIN
-    : `https://plana-policy-api-${stage}.plana-marketing-site.workers.dev`;
+    : `https://${policyWorkerName(stage)}.plana-marketing-site.workers.dev`;
 
 /** Default audience of Plana tokens; the policy Worker signs for it and the relay checks it. */
 export const relayAudience = (stage: string) =>

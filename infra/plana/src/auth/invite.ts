@@ -240,9 +240,11 @@ export const inviteMember = async (
   if (Exit.isFailure(sent)) throw new InviteError({ reason: "email_failed", cause: sent.cause });
 };
 
+export const Email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/));
+
 const InviteBody = Schema.toStandardSchemaV1(
   Schema.Struct({
-    email: Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)),
+    email: Email,
     role: Schema.Union([Schema.Literal("admin"), Schema.Literal("member")]),
   }),
 );

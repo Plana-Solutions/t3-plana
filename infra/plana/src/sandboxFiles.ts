@@ -6,15 +6,20 @@ import {
 } from "@t3tools/contracts/sandbox";
 import { SANDBOX_FILES_ROOT, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import type { PlatformError } from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+
+import { optionalNonEmptyString } from "@t3tools/shared/planaOptionalConfig";
 
 export interface SandboxFilesMount {
   readonly path: string;
@@ -57,14 +62,20 @@ export class SandboxFilesCredentialsError extends Schema.TaggedError<SandboxFile
 
 export interface SandboxFilesConfig {
   readonly url: string;
-  readonly token: string;
+  readonly token: Redacted.Redacted<string>;
 }
 
-export function sandboxFilesConfigFromEnv(env: NodeJS.ProcessEnv): SandboxFilesConfig | undefined {
-  const url = env.PLANA_PROJECT_FILES_URL?.trim().replace(/\/+$/, "");
-  const token = env.PLANA_PROJECT_FILES_TOKEN?.trim();
-  return url && token ? { url, token } : undefined;
-}
+export const sandboxFilesConfig = Config.all({
+  url: optionalNonEmptyString("PLANA_PROJECT_FILES_URL"),
+  token: optionalNonEmptyString("PLANA_PROJECT_FILES_TOKEN"),
+}).pipe(
+  Config.map((fields): Option.Option<SandboxFilesConfig> =>
+    Option.map(Option.all(fields), ({ url, token }) => ({
+      url: url.replace(/\/+$/, ""),
+      token: Redacted.make(token),
+    })),
+  ),
+);
 
 export const toMountOptions = (
   mount: SandboxFilesMount,
@@ -85,8 +96,6 @@ export const toMountOptions = (
 
 export const renewAtMs = (credentials: SandboxBackupCredentials) =>
   Date.parse(credentials.Expiration) - Duration.toMillis(RENEW_MARGIN);
-
-const decodeCredentials = Schema.decodeUnknownEffect(SandboxBackupCredentials);
 
 export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredentials")(function* (
   config: SandboxFilesConfig,
@@ -109,10 +118,9 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
     if (response.status < 200 || response.status >= 300) {
       return yield* fail(`HTTP ${response.status}`);
     }
-    const body = yield* response.json.pipe(
-      Effect.mapError(() => fail("invalid credentials response")),
+    return yield* HttpClientResponse.schemaBodyJson(SandboxBackupCredentials)(response).pipe(
+      Effect.mapError(() => fail("malformed response")),
     );
-    return yield* decodeCredentials(body).pipe(Effect.mapError(() => fail("malformed response")));
   }).pipe(
     Effect.timeout("15 seconds"),
     Effect.catchTags({ TimeoutError: () => Effect.fail(fail("credentials request timed out")) }),

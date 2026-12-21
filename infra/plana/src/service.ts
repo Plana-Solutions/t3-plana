@@ -7,6 +7,7 @@ import {
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -117,6 +118,7 @@ const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolic
 
 const make = Effect.gen(function* () {
   const storage = yield* PolicyStorage;
+  const random = yield* SecureRandom.SecureRandom;
 
   return PolicyControlPlane.of({
     getOrgPolicy: Effect.fn("PolicyControlPlane.getOrgPolicy")(function* (orgId: string) {
@@ -143,8 +145,7 @@ const make = Effect.gen(function* () {
         computePolicyEtag(STARTING_ORG_POLICY),
         DateTime.now.pipe(Effect.map(DateTime.formatIso)),
       ]);
-      // @effect-diagnostics cryptoRandomUUIDInEffect:off -- Uses WebCrypto randomUUID directly without SecureRandom wrapper.
-      const auditId = crypto.randomUUID();
+      const auditId = yield* random.uuidV4();
       const outcome = yield* storage.writePolicyAndAudit({
         orgId: input.orgId,
         expectedEtag: input.expectedEtag,
@@ -171,4 +172,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(PolicyControlPlane, make);
+export const layer = Layer.effect(PolicyControlPlane, make).pipe(
+  Layer.provide(SecureRandom.layerWebCrypto),
+);

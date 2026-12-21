@@ -1,3 +1,4 @@
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import {
   type AgentToolsList,
   type AgentToolsMcpServer,
@@ -103,7 +104,7 @@ export function listAgentTools(input: {
         name,
         summary: mcpServerTransportSummary(server.transport),
         definedBy:
-          (name === "executor" && input.localExecutor) ||
+          (name === EXECUTOR_MCP_SERVER && input.localExecutor) ||
           (own && projectEntries[name]!.transport !== undefined)
             ? "project"
             : "settings",

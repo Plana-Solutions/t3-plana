@@ -13,7 +13,16 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Activity, DurableDeferred, Workflow } from "effect/workflow";
 
-import { companyFileBucketName, companyFileId, companyFileSecretName } from "../projectFiles.ts";
+import {
+  optionalNonEmptyRedacted,
+  optionalNonEmptyString,
+} from "@t3tools/shared/planaOptionalConfig";
+import {
+  companyExecutorKey,
+  companyFileBucketName,
+  companyFileId,
+  companyFileSecretName,
+} from "../projectFiles.ts";
 import * as OrgPolicyObject from "../orgPolicyObject.ts";
 import { reconcileExecutor } from "./executor.ts";
 import {
@@ -24,6 +33,7 @@ import {
   Stage,
   Storage,
   StorageBlock,
+  consentRedirect,
   decodeExecutorConnections,
   executorNextOrigin,
   type Block,
@@ -59,64 +69,47 @@ const decodeProgress = Schema.decodeUnknownEffect(
   }),
 );
 
-const nonEmptyString = (name: string) =>
-  Config.option(Config.String(name)).pipe(
-    Effect.map(Option.filter((value) => value.trim().length > 0)),
-    Effect.map(Option.map((value) => value.trim())),
-  );
-
-const nonEmptyRedacted = (name: string) =>
-  Config.option(Config.Redacted(name)).pipe(
-    Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
-  );
-
 export const loadProvisioningConfig = Effect.gen(function* () {
-  const accountId = yield* nonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID");
-  const cloudflareToken = yield* nonEmptyRedacted("PLANA_PROVISION_CF_TOKEN");
-  const infisicalToken = yield* nonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN");
-  const nextOrg = yield* nonEmptyString("PLANA_NEXT_ORG");
-  const nextDevelopers = yield* nonEmptyString("PLANA_NEXT_DEVELOPERS");
-  const nextMaintainer = yield* nonEmptyString("PLANA_NEXT_MAINTAINER");
-  const nextPassword = yield* nonEmptyRedacted("PLANA_NEXT_PASSWORD");
-  const propertyBase = yield* nonEmptyString("PLANA_PROPERTY_BASE");
-  const propertyCommit = yield* nonEmptyString("PLANA_PROPERTY_COMMIT");
+  const fields = {
+    accountId: yield* optionalNonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID"),
+    cloudflareToken: yield* optionalNonEmptyRedacted("PLANA_PROVISION_CF_TOKEN"),
+    infisicalToken: yield* optionalNonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN"),
+    nextOrg: yield* optionalNonEmptyString("PLANA_NEXT_ORG"),
+    nextDevelopers: yield* optionalNonEmptyString("PLANA_NEXT_DEVELOPERS"),
+    nextMaintainer: yield* optionalNonEmptyString("PLANA_NEXT_MAINTAINER"),
+    nextPassword: yield* optionalNonEmptyRedacted("PLANA_NEXT_PASSWORD"),
+    propertyBase: yield* optionalNonEmptyString("PLANA_PROPERTY_BASE"),
+    propertyCommit: yield* optionalNonEmptyString("PLANA_PROPERTY_COMMIT"),
+  };
   const nextOrigin = Option.getOrElse(
-    yield* nonEmptyString("PLANA_NEXT_ORIGIN"),
+    yield* optionalNonEmptyString("PLANA_NEXT_ORIGIN"),
     () => executorNextOrigin,
   );
-  if (
-    Option.isNone(accountId) ||
-    Option.isNone(cloudflareToken) ||
-    Option.isNone(infisicalToken) ||
-    Option.isNone(nextOrg) ||
-    Option.isNone(nextDevelopers) ||
-    Option.isNone(nextMaintainer) ||
-    Option.isNone(nextPassword) ||
-    Option.isNone(propertyBase) ||
-    Option.isNone(propertyCommit)
-  ) {
-    return null;
-  }
-  return {
-    accountId: accountId.value,
-    cloudflareToken: cloudflareToken.value,
-    infisicalToken: infisicalToken.value,
-    nextOrigin,
-    nextOrg: nextOrg.value,
-    nextDevelopers: nextDevelopers.value,
-    nextMaintainer: nextMaintainer.value,
-    nextPassword: nextPassword.value,
-    propertyBase: propertyBase.value,
-    propertyCommit: propertyCommit.value,
-  } satisfies ProvisioningConfig;
+  return Option.getOrNull(
+    Option.map(Option.all(fields), (config): ProvisioningConfig => ({ ...config, nextOrigin })),
+  );
 });
 
-const loadLegacyConnectionIds = Effect.gen(function* () {
-  const raw = yield* nonEmptyString("PLANA_EXECUTOR_CONNECTIONS");
-  if (Option.isNone(raw)) return new Set<string>();
+/** Org ID to legacy Executor connection ID; dies on a malformed or ambiguous map. */
+export const loadExecutorConnections = Effect.gen(function* () {
+  const raw = yield* Config.option(Config.String("PLANA_EXECUTOR_CONNECTIONS"));
+  if (Option.isNone(raw)) return undefined;
   const decoded = decodeExecutorConnections(raw.value);
-  return Exit.isSuccess(decoded) ? new Set(Object.values(decoded.value)) : new Set<string>();
+  if (Exit.isFailure(decoded)) {
+    return yield* Effect.die(
+      "PLANA_EXECUTOR_CONNECTIONS must map organization IDs to scoped connection IDs",
+    );
+  }
+  const ids = Object.values(decoded.value);
+  if (ids.some((id) => id.trim() !== id) || new Set(ids).size !== ids.length) {
+    return yield* Effect.die(
+      "Each organization needs a distinct Executor connection ID without surrounding whitespace",
+    );
+  }
+  return decoded.value;
 });
+
+export const loadParentReader = optionalNonEmptyRedacted("PLANA_PARENT_READER");
 
 const provideOutboundHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
@@ -159,10 +152,10 @@ const implementation = Workflows.layer(
   Onboard,
   Effect.gen(function* () {
     const db = yield* Cloudflare.D1.QueryDatabase(yield* PlanaAuthDb);
-    const objects = yield* OrgPolicyObject.OrgPolicyObject;
+    const objects = OrgPolicyObject.euOrgObjects(yield* OrgPolicyObject.OrgPolicyObject);
     const config = yield* loadProvisioningConfig;
-    const parentToken = Option.getOrUndefined(yield* nonEmptyRedacted("PLANA_PARENT_READER"));
-    const legacyIds = yield* loadLegacyConnectionIds;
+    const parentToken = Option.getOrUndefined(yield* loadParentReader);
+    const legacyIds = new Set(Object.values((yield* loadExecutorConnections) ?? {}));
 
     return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }, execution) {
       if (!config || !parentToken) {
@@ -271,7 +264,7 @@ const implementation = Workflows.layer(
           const { executor } = outcome;
           if (
             legacyIds.has(executor.connection) ||
-            executor.connection !== `plana-${stage}-${id}` ||
+            executor.connection !== companyExecutorKey(stage, id) ||
             executor.app === executor.source
           ) {
             return yield* setBlocked(db, orgId, generation, "conflict");
@@ -416,21 +409,18 @@ const implementation = Workflows.layer(
             current.blocked
           )
             return false;
-          const activated = yield* objects
-            .jurisdiction("eu")
-            .getByName(orgId)
-            .activate(
-              {
-                orgId,
-                stage,
-                version: generation,
-                storage: row.storage,
-                ...(current.reportingId && { reportingId: current.reportingId }),
-                executor: current.executor,
-                verifiedAt,
-              },
-              verified.grant,
-            );
+          const activated = yield* objects.getByName(orgId).activate(
+            {
+              orgId,
+              stage,
+              version: generation,
+              storage: row.storage,
+              ...(current.reportingId && { reportingId: current.reportingId }),
+              executor: current.executor,
+              verifiedAt,
+            },
+            verified.grant,
+          );
           if (!activated) return yield* setBlocked(db, orgId, generation, "conflict");
           yield* db
             .prepare(
@@ -454,7 +444,7 @@ const isValidConsentCallback = (raw: string) => {
   const url = URL.parse(raw.trim());
   return (
     !!url &&
-    url.origin + url.pathname === "http://127.0.0.1:49217/callback" &&
+    url.origin + url.pathname === consentRedirect &&
     (url.searchParams.has("code") || url.searchParams.has("error"))
   );
 };

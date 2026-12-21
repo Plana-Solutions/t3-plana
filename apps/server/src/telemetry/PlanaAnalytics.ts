@@ -10,6 +10,7 @@ import {
   type ThreadIssueKey,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
+import { TraceDriver } from "@t3tools/contracts/sandbox";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -263,20 +264,7 @@ const Request = Schema.Struct({
   serviceTier: Schema.optionalKey(Schema.Literals(["standard", "fast", "ultrafast", "flex"])),
 });
 const decodeRequest = Schema.decodeUnknownOption(Request);
-const isProvider = Schema.is(
-  Schema.Literals([
-    "codex",
-    "claudeAgent",
-    "cursor",
-    "grok",
-    "opencode",
-    "antigravity",
-    "kiro",
-    "pi",
-    "muse",
-    "fx",
-  ]),
-);
+const isProvider = Schema.is(TraceDriver);
 const isState = Schema.is(State);
 
 // Price each main-agent turn once. A missing rate or an incomplete turn invalidates the estimate.
@@ -349,7 +337,10 @@ export function projectEvent(
     case "provider.request.completed": {
       const request = Option.getOrUndefined(decodeRequest(properties));
       if (!request) return undefined;
-      const provider = isProvider(properties?.provider) ? properties.provider : "unknown";
+      const provider =
+        isProvider(properties?.provider) && properties.provider !== "other"
+          ? properties.provider
+          : "unknown";
       const model =
         typeof properties?.observedModel === "string"
           ? modelLabel([], provider, properties.observedModel)

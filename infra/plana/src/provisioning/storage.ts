@@ -1,3 +1,4 @@
+import { resolvePermissionGroup, type PermissionGroupName } from "@alchemy.run/cloudflare/ApiToken";
 import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
 import * as Retry from "@distilled.cloud/cloudflare/Retry";
 import * as accounts from "@distilled.cloud/cloudflare/accounts";
@@ -10,6 +11,7 @@ import * as Schema from "effect/Schema";
 
 import { createSecret, readSecret } from "../infisical.ts";
 import {
+  companyExecutorKey,
   companyFileBucketName,
   companyFileId,
   companyFileSecretName,
@@ -24,13 +26,13 @@ import {
   type Stage,
 } from "./model.ts";
 
-const READ_PERMISSION_NAME = "Workers R2 Storage Bucket Item Read";
-const WRITE_PERMISSION_NAME = "Workers R2 Storage Bucket Item Write";
-const READ_PERMISSION_ID = "6a018a9f2fc74eb6b293b0c548f38b39";
-const WRITE_PERMISSION_ID = "2efd5506f9c8494dacb1fa10a3e7d5b6";
+const rolePermissions = (role: "reader" | "parent"): ReadonlyArray<PermissionGroupName> =>
+  role === "reader"
+    ? ["Workers R2 Storage Bucket Item Read"]
+    : ["Workers R2 Storage Bucket Item Read", "Workers R2 Storage Bucket Item Write"];
 
 const tokenName = (stage: Stage, id: string, role: "reader" | "parent") =>
-  `plana-${stage}-${id}-${role}`;
+  `${companyExecutorKey(stage, id)}-${role}`;
 const bucketResource = (account: string, bucket: string) =>
   `com.cloudflare.edge.r2.bucket.${account}_eu_${bucket}`;
 
@@ -144,8 +146,7 @@ export const verifyAccess = Effect.fn("Storage.verifyAccess")(function* (
   for (const role of ["reader", "parent"] as const) {
     const token = tokens.find((x) => x.id === storage[role]);
     const policy = token?.policies?.[0];
-    const expected =
-      role === "reader" ? [READ_PERMISSION_NAME] : [READ_PERMISSION_NAME, WRITE_PERMISSION_NAME];
+    const expected = rolePermissions(role);
     const resource = bucketResource(account, storage.bucket);
     if (
       storage.account !== account ||
@@ -231,10 +232,7 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
     name: string,
     path: "/executor-files" | "/plana-parents",
   ) {
-    const permissionGroups =
-      role === "reader"
-        ? [{ id: READ_PERMISSION_ID }]
-        : [{ id: READ_PERMISSION_ID }, { id: WRITE_PERMISSION_ID }];
+    const permissionGroups = rolePermissions(role).map(resolvePermissionGroup);
     const created = yield* accounts
       .createToken({
         accountId: config.accountId,

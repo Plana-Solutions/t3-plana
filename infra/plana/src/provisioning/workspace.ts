@@ -14,7 +14,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as OAuth from "oauth4webapi";
 
-import { executorNextOrigin } from "./model.ts";
+import { executorNextOrigin, oauthServer } from "./model.ts";
 
 export const WorkspaceGrant = Schema.Struct({
   resource: Schema.NonEmptyString,
@@ -30,10 +30,7 @@ export const renewGrant = Effect.fn("Workspace.renew")(function* (
   grant: WorkspaceGrant,
   now: number,
 ) {
-  const server = {
-    issuer: executorNextOrigin + "/api/auth",
-    token_endpoint: executorNextOrigin + "/api/auth/oauth2/token",
-  };
+  const server = oauthServer(executorNextOrigin);
   const client = { client_id: grant.clientId };
   const auth =
     grant.clientSecret === null ? OAuth.None() : OAuth.ClientSecretPost(grant.clientSecret);

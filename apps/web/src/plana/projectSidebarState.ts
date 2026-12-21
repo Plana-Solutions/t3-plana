@@ -51,7 +51,8 @@ import {
   type ProjectFileTarget,
 } from "./projectSidebar.logic";
 import { clearCachedSidebar, readCachedSidebarCatalog } from "./sidebarCache";
-import { STARTING_LOOK } from "./startingLook";
+import { isHostedExecutorPages, STARTING_LOOK } from "./startingLook";
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 
 const PendingCaseLink = Schema.Struct({
   threadRef: ScopedThreadRef,
@@ -237,6 +238,7 @@ const caseResults = Atom.family(
 
 const isPageArguments = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 const isPageProject = Schema.is(McpAppProjectRef);
+const isSavedDocument = Schema.is(Schema.Struct({ id: Schema.NonEmptyString }));
 const decodeCaseArguments = Schema.decodeUnknownOption(ExecutorCaseArguments);
 
 export function caseResultForPage(environmentId: EnvironmentId, pageTool: string, input: unknown) {
@@ -299,13 +301,12 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
   }
   get(mcpAppPages.pagesChangedListener(environmentId));
   const settings = get(serverEnvironment.settingsValueAtom(environmentId));
-  const hosted =
-    STARTING_LOOK !== null && (settings === null || settings.mcpAppPages.server === "executor");
+  const hosted = isHostedExecutorPages(settings);
   const result = get(mcpAppPages.pages({ environmentId, input: hosted ? { rowApps: [] } : {} }));
   if (result._tag !== "Success" || result.value._tag !== "ready") {
     if (
       !STARTING_LOOK ||
-      (settings && settings.mcpAppPages.server !== "executor") ||
+      (settings && settings.mcpAppPages.server !== EXECUTOR_MCP_SERVER) ||
       (result._tag === "Success" && result.value._tag === "off")
     )
       return null;
@@ -620,9 +621,7 @@ export async function saveAnswer(
       arguments: app.id === devDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
     },
   });
-  const doc = result?.structuredContent;
-  if (!doc || typeof doc !== "object" || !("id" in doc) || typeof doc.id !== "string" || !doc.id)
-    return false;
+  if (!isSavedDocument(result?.structuredContent)) return false;
   refreshApp(registry, environmentId, app.id);
   return true;
 }

@@ -2,6 +2,7 @@
 // Only the bytes pass through, never T3's schemas, so foreign payloads and SSE reach the agent
 // as the upstream sent them. The session's T3 bearer stops here; the upstream's own token is
 // added here and goes nowhere else.
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Exit from "effect/Exit";
@@ -111,7 +112,7 @@ const makeHandler = Effect.gen(function* () {
         .pipe(Effect.flatMap(gatewayThread(upstream.name, settings.managedPolicy)));
       if (!gatewayStillAllows(current, thread, upstream)) return undefined;
       const traceRun =
-        upstream.name === "executor" &&
+        upstream.name === EXECUTOR_MCP_SERVER &&
         thread &&
         !("localExecutor" in thread && thread.localExecutor) &&
         upstream.transport.url.startsWith("https://") &&

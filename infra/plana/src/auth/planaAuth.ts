@@ -16,7 +16,7 @@ import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
 import { primaryRole } from "@t3tools/shared/planaRoles";
 
 export { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
-import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
+import { PLANA_AUTH_BASE_PATH, PLANA_MIN_PASSWORD_LENGTH } from "@t3tools/contracts";
 
 // Use `?reset=` rather than `?token=`, which T3's client consumes and strips as a pairing token.
 export const setPasswordLink = (baseURL: string, token: string) =>
@@ -113,6 +113,7 @@ export const make = (settings: PlanaAuthSettings) => {
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
+      minPasswordLength: PLANA_MIN_PASSWORD_LENGTH,
       sendResetPassword: ({ user, token }) =>
         Effect.runPromise(
           settings.sendEmail({

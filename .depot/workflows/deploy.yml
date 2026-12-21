@@ -191,16 +191,13 @@ jobs:
       - name: Deploy Plana Executor stack
         run: vp run --filter t3code-plana-executor deploy --stage ${{ needs.detect.outputs.executor_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
       - name: Smoke check Executor OAuth metadata
+        working-directory: infra/executor
         env:
           STAGE: ${{ needs.detect.outputs.executor_stage }}
         run: |
           set -euo pipefail
-          if [[ "$STAGE" == "prod" ]]; then
-            url="https://executor-next.planasolutions.ai/oauth/client-metadata.json"
-          else
-            slug=$(echo "$STAGE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
-            url="https://executor-${slug}-dev.planasolutions.ai/oauth/client-metadata.json"
-          fi
+          origin=$(vp exec alchemy state read "PlanaExecutor/$STAGE/output" --log-level error --no-input | sed -n '/^{/,$p' | jq -er .url)
+          url="${origin%/}/oauth/client-metadata.json"
           curl -fsS --retry 5 --retry-delay 2 "$url" | jq -e 'type == "object"' >/dev/null
           echo "Executor smoke check passed at $url"
 
@@ -232,32 +229,24 @@ jobs:
             args:
               - --filter=t3code-plana-policy...
       - name: Deploy Plana Policy stack
-        run: |
-          set -euo pipefail
-          vp run --filter t3code-plana-policy deploy --stage ${{ needs.detect.outputs.plana_policy_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }} | tee "$RUNNER_TEMP/plana-policy-deploy.log"
+        run: vp run --filter t3code-plana-policy deploy --stage ${{ needs.detect.outputs.plana_policy_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
       - name: Smoke check Plana Policy /health and BetterAuth JWKS
+        working-directory: infra/plana
         env:
           STAGE: ${{ needs.detect.outputs.plana_policy_stage }}
         run: |
           set -euo pipefail
-          if [[ "$STAGE" == "prod" ]]; then
-            policy_url="https://policy.planasolutions.ai"
-            jwks_url="https://dashboard.planasolutions.ai/api/plana-auth/jwks"
-          else
-            policy_url=$(sed -nE "s/.*[[:space:]\"']url[[:space:]\"']*:?[[:space:]]*[\"']?(https:\/\/[^[:space:]\"',}]+)[\"']?.*/\1/p" "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
-            if [[ -z "$policy_url" ]]; then
-              policy_url=$(grep -Eo "https://[^[:space:]\"',}]+workers\.dev" "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
-            fi
-            if [[ -z "$policy_url" ]]; then
-              echo "Could not determine Plana Policy Worker URL from Alchemy output for stage $STAGE." >&2
-              exit 1
-            fi
-            expected_nonprod_url="https://plana-policy-api-${STAGE}.plana-marketing-site.workers.dev"
-            if [[ "${policy_url%/}" != "$expected_nonprod_url" ]]; then
-              echo "Deployed Plana Policy URL (${policy_url%/}) does not match default non-prod issuer ($expected_nonprod_url)." >&2
-              exit 1
-            fi
-            jwks_url="${policy_url%/}/api/plana-auth/jwks"
+          policy_url=$(vp exec alchemy state read "PlanaPolicy/$STAGE/output" --log-level error --no-input | sed -n '/^{/,$p' | jq -er .url)
+          read -r expected_url jwks_url < <(node --input-type=module -e '
+            import { dashboardHost, policyOrigin } from "./src/policyOrigin.ts";
+            import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
+            const stage = process.env.STAGE;
+            const jwksOrigin = stage === "prod" ? `https://${dashboardHost(stage)}` : policyOrigin(stage);
+            console.log(policyOrigin(stage), jwksOrigin + PLANA_AUTH_BASE_PATH + "/jwks");
+          ')
+          if [[ "${policy_url%/}" != "$expected_url" ]]; then
+            echo "Deployed Plana Policy URL (${policy_url%/}) does not match the default issuer ($expected_url)." >&2
+            exit 1
           fi
           curl -fsS --retry 5 --retry-delay 2 "${policy_url%/}/health" | grep -q '"ok"'
           curl -fsS --retry 5 --retry-delay 2 "$jwks_url" | jq -e '.keys | type == "array" and length > 0' >/dev/null
@@ -292,15 +281,13 @@ jobs:
       - name: Deploy Relay stack
         run: vp run --filter t3code-relay deploy --stage ${{ needs.detect.outputs.relay_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
       - name: Smoke check Relay /health
+        working-directory: infra/relay
         env:
           STAGE: ${{ needs.detect.outputs.relay_stage }}
         run: |
           set -euo pipefail
-          case "$STAGE" in
-            prod) url="https://relay.planasolutions.ai/health" ;;
-            dev) url="https://relay-dev.planasolutions.ai/health" ;;
-            *) echo "No smoke check URL for stage $STAGE"; exit 0 ;;
-          esac
+          origin=$(vp exec alchemy state read "T3CodeRelay/$STAGE/output" --log-level error --no-input | sed -n '/^{/,$p' | jq -er .url)
+          url="${origin%/}/health"
           curl -fsS --retry 5 --retry-delay 2 "$url" | grep -q '"ok"'
           echo "Relay health check passed at $url"
 

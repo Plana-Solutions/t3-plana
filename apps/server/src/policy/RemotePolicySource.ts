@@ -1,8 +1,10 @@
 import {
+  HOST_POLICY_CAPABILITY_HEADERS,
   ManagedPolicyDocument,
   PLANA_ANALYTICS_HEADER,
   PlanaAnalyticsContext,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as Duration from "effect/Duration";
@@ -67,24 +69,13 @@ export const isAllowedRemotePolicyUrl = (rawUrl: string): boolean => {
   }
 };
 
-const timed = <A, E>(
-  effect: Effect.Effect<A, E>,
-  failReason: string,
-  timeoutReason: string,
-): Effect.Effect<
-  A,
-  { readonly _tag: "Unreachable"; readonly reason: string; readonly cause?: unknown }
-> =>
+const timed = <A, E>(effect: Effect.Effect<A, E>, failReason: string, timeoutReason: string) =>
   effect.pipe(
-    Effect.timeoutOption(REMOTE_POLICY_TIMEOUT),
-    Effect.result,
-    Effect.flatMap((res) =>
-      Result.isFailure(res)
-        ? Effect.fail({ _tag: "Unreachable" as const, reason: failReason, cause: res.failure })
-        : Option.isNone(res.success)
-          ? Effect.fail({ _tag: "Unreachable" as const, reason: timeoutReason })
-          : Effect.succeed(res.success.value),
-    ),
+    Effect.mapError((cause) => ({ _tag: "Unreachable" as const, reason: failReason, cause })),
+    Effect.timeoutOrElse({
+      duration: REMOTE_POLICY_TIMEOUT,
+      orElse: () => Effect.fail({ _tag: "Unreachable" as const, reason: timeoutReason }),
+    }),
   );
 
 export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(function* (
@@ -114,10 +105,15 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     cachePath
       ? Effect.gen(function* () {
           yield* fs.makeDirectory(pathService.dirname(cachePath), { recursive: true, mode: 0o700 });
-          const tmpPath = `${cachePath}.tmp.${process.pid}`;
-          yield* fs.writeFileString(tmpPath, yield* encodePersistedCache(entry), { mode: 0o600 });
-          yield* fs.rename(tmpPath, cachePath);
-        }).pipe(Effect.ignore)
+          yield* writeFileStringAtomically({
+            filePath: cachePath,
+            contents: yield* encodePersistedCache(entry),
+          });
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, pathService),
+          Effect.ignore,
+        )
       : Effect.void;
 
   const fetchOnce = Effect.gen(function* (): Effect.fn.Return<
@@ -127,9 +123,9 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     let req = HttpClientRequest.get(options.url).pipe(
       HttpClientRequest.setHeader("accept", "application/json"),
       // Older hosts reject unknown managed policy fields.
-      HttpClientRequest.setHeader("x-t3-agent-traces", "1"),
-      HttpClientRequest.setHeader("x-t3-trace-history", "1"),
-      HttpClientRequest.setHeader("x-t3-locked-model", "1"),
+      HttpClientRequest.setHeader(HOST_POLICY_CAPABILITY_HEADERS.agentTraces, "1"),
+      HttpClientRequest.setHeader(HOST_POLICY_CAPABILITY_HEADERS.traceHistory, "1"),
+      HttpClientRequest.setHeader(HOST_POLICY_CAPABILITY_HEADERS.lockedModel, "1"),
     );
     if (options.bearerToken) req = HttpClientRequest.bearerToken(req, options.bearerToken);
     if (options.resolveHeaders) {

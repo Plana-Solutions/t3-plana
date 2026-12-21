@@ -57,7 +57,8 @@ export default AiSpendWorker.make(
           account: yield* account,
           gateway: yield* gatewayId,
           token: yield* token,
-          ingestUrl: new URL(`/v1/ingest/${yield* name}`, yield* edge).href,
+          dataset: yield* name,
+          edgeUrl: yield* edge,
           ingestToken: yield* ingestToken,
         });
       }).pipe(

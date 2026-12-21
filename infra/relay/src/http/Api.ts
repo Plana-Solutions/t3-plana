@@ -19,7 +19,11 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiError from "effect/http-api/HttpApiError";
-import { PLANA_ANALYTICS_HEADER, PlanaAnalyticsContext } from "@t3tools/contracts";
+import {
+  HOST_POLICY_CAPABILITY_HEADERS,
+  PLANA_ANALYTICS_HEADER,
+  PlanaAnalyticsContext,
+} from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
@@ -183,9 +187,12 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
+const SANDBOX_ENSURE_PATH = RelayApi.groups.client.endpoints.ensureSandbox.path.toLowerCase();
 export const isSandboxEnsurePath = (url: string) => {
   try {
-    return /^\/v1\/sandbox\/ensure\/?$/i.test(new URL(url, "http://relay").pathname);
+    return (
+      new URL(url, "http://relay").pathname.replace(/\/$/, "").toLowerCase() === SANDBOX_ENSURE_PATH
+    );
   } catch {
     return false;
   }
@@ -1812,9 +1819,9 @@ export const layerServerApi = HttpApiBuilder.group(
             .getForUser({
               userId: owner.userId,
               ifNoneMatch: headers["if-none-match"],
-              agentTraces: headers["x-t3-agent-traces"] === "1",
-              traceHistory: headers["x-t3-trace-history"] === "1",
-              supportsLockedModel: headers["x-t3-locked-model"] === "1",
+              agentTraces: headers[HOST_POLICY_CAPABILITY_HEADERS.agentTraces] === "1",
+              traceHistory: headers[HOST_POLICY_CAPABILITY_HEADERS.traceHistory] === "1",
+              supportsLockedModel: headers[HOST_POLICY_CAPABILITY_HEADERS.lockedModel] === "1",
             })
             .pipe(
               Effect.catch((error) =>

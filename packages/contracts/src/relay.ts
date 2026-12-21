@@ -17,6 +17,7 @@ import {
 } from "./baseSchemas.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { ManagedPolicyDocument } from "./managedPolicy.ts";
+import { HOST_POLICY_CAPABILITY_HEADERS } from "./planaPolicyApi.ts";
 import { SandboxEnsureResult } from "./sandbox.ts";
 import {
   RelayApproveHostRequestPayload,
@@ -1362,9 +1363,9 @@ const RelayServerGroup = HttpApiGroup.make("server")
     HttpApiEndpoint.get("getHostPolicy", RELAY_HOST_POLICY_PATH, {
       headers: {
         "if-none-match": Schema.optionalKey(Schema.String),
-        "x-t3-agent-traces": Schema.optionalKey(Schema.String),
-        "x-t3-trace-history": Schema.optionalKey(Schema.String),
-        "x-t3-locked-model": Schema.optionalKey(Schema.String),
+        [HOST_POLICY_CAPABILITY_HEADERS.agentTraces]: Schema.optionalKey(Schema.String),
+        [HOST_POLICY_CAPABILITY_HEADERS.traceHistory]: Schema.optionalKey(Schema.String),
+        [HOST_POLICY_CAPABILITY_HEADERS.lockedModel]: Schema.optionalKey(Schema.String),
       },
       success: [
         ManagedPolicyDocument.pipe(HttpApiSchema.status(200)),

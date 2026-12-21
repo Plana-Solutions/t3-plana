@@ -9,6 +9,7 @@ import {
   type SandboxBootFailureReason,
 } from "@t3tools/contracts/sandbox";
 import { reserveOutputs, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Cause from "effect/Cause";
@@ -17,6 +18,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -348,6 +350,8 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
 
 const decodeBackupTarget = HttpClientResponse.schemaBodyJson(SandboxBackupCredentials);
 
+const backupSyncServices = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
+
 function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
   const syncState = createSandboxBackupSyncState();
   const mapSyncError = (e: { readonly detail: string }) =>
@@ -394,10 +398,12 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
     restoreFiles: (stateDir, credentials) =>
       restoreSandboxFiles({ stateDir, credentials, httpClient, syncState }).pipe(
         Effect.mapError(mapSyncError),
+        Effect.provide(backupSyncServices),
       ),
     syncFiles: (stateDir, credentials) =>
       syncSandboxFiles({ stateDir, credentials, httpClient, syncState }).pipe(
         Effect.mapError(mapSyncError),
+        Effect.provide(backupSyncServices),
       ),
     runCommand: Effect.fn("SandboxBoot.restore")(function* ({ command, args, env }) {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

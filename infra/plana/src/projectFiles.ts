@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, orgFilesKey } from "@t3tools/contracts";
 import type { ProjectSlug } from "@t3tools/contracts/sandbox";
 import * as Alchemy from "alchemy";
 import { sha256 } from "alchemy/Util/sha256";
@@ -42,6 +42,7 @@ export const companyFileBuckets = Effect.gen(function* () {
 });
 
 export const companyFileBucketName = (stage: string, id: string) => `plana-files-${stage}-${id}`;
+export const companyExecutorKey = (stage: string, id: string) => `plana-${stage}-${id}`;
 export const companyFileSecretName = (id: string) => `R2_${id.toUpperCase()}`;
 export const euR2Endpoint = (account: string) => `https://${account}.eu.r2.cloudflarestorage.com`;
 
@@ -57,8 +58,12 @@ export const orgProjectsPrefix = (orgId: string) => `${orgPrefix(orgId)}projects
 const filesRoot = (orgId: string, slug?: ProjectSlug) =>
   slug === undefined ? orgPrefix(orgId) : `${orgProjectsPrefix(orgId)}${slug}/`;
 
-export const projectFilesPrefix = (orgId: string, slug?: ProjectSlug) =>
-  `${filesRoot(orgId, slug)}files/`;
+export const projectFilesPrefix = (orgId: string, slug?: ProjectSlug) => {
+  if (slug !== undefined) return `${filesRoot(orgId, slug)}files/`;
+  orgPrefix(orgId);
+  // Company files share the key layout the browser checks uploads against.
+  return orgFilesKey(orgId, "");
+};
 
 export const projectOutputsPrefix = (orgId: string, slug?: ProjectSlug) =>
   `${filesRoot(orgId, slug)}outputs/`;

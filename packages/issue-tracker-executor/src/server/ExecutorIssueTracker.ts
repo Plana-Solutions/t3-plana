@@ -17,13 +17,14 @@ import {
   type TrackerIssueDetail,
   type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
-import * as Clock from "effect/Clock";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
 import { ExecutorMcp, unwrapExecutorCall, type ExecutorMcpError } from "./ExecutorMcp.ts";
 
@@ -68,7 +69,7 @@ type CaseApp = {
   readonly tools: ReadonlySet<ToolName>;
 };
 
-const APPS_TTL_MS = 5 * 60_000;
+const APPS_TTL = Duration.minutes(5);
 const CASES_LIST_PATH = /^tools(?:\.([A-Za-z_$][\w$]*)|\["([^"]+)"\])\.cases\.list$/u;
 const Text = Schema.optional(Schema.NullOr(Schema.String));
 const caseFields = {
@@ -232,11 +233,6 @@ const fromMcp = (operation: string) => (error: ExecutorMcpError) =>
 export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> = Effect.gen(
   function* () {
     const executor = yield* ExecutorMcp;
-    const discovering = yield* Semaphore.make(1);
-    let known:
-      | { readonly fingerprint: string; readonly at: number; readonly apps: ReadonlyArray<CaseApp> }
-      | undefined;
-
     const callExecutor = <A>(
       operation: string,
       tool: string,
@@ -300,25 +296,26 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
       return apps.flat();
     });
 
-    const caseApps = (operation: string, refresh = false) =>
-      discovering.withPermits(1)(
-        Effect.gen(function* () {
-          const server = yield* executor.server.pipe(Effect.mapError(fromMcp(operation)));
-          const now = yield* Clock.currentTimeMillis;
-          if (
-            refresh ||
-            !known ||
-            known.fingerprint !== server.fingerprint ||
-            now - known.at >= APPS_TTL_MS
-          ) {
-            known = { fingerprint: server.fingerprint, at: now, apps: yield* discover(operation) };
-          }
-          return {
-            origin: server.origin,
-            apps: known.apps.filter((a) => !server.hiddenApps.has(a.slug)),
-          };
-        }),
-      );
+    const knownApps = yield* Cache.makeWith((_fingerprint: string) => discover("discover"), {
+      capacity: 4,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? APPS_TTL : Duration.zero),
+    });
+
+    const caseApps = Effect.fn("ExecutorIssueTracker.caseApps")(function* (
+      operation: string,
+      refresh = false,
+    ) {
+      const server = yield* executor.server.pipe(Effect.mapError(fromMcp(operation)));
+      const apps = yield* (
+        refresh
+          ? Cache.refresh(knownApps, server.fingerprint)
+          : Cache.get(knownApps, server.fingerprint)
+      ).pipe(Effect.mapError((e) => failure(operation, e.reason, e.detail, e.cause)));
+      return {
+        origin: server.origin,
+        apps: apps.filter((a) => !server.hiddenApps.has(a.slug)),
+      };
+    });
 
     const requireDesk = Effect.fn("ExecutorIssueTracker.requireDesk")(function* (
       operation: string,
@@ -354,8 +351,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
         Effect.flatMap((raw) => {
           const unwrapped = unwrapExecutorCall(tool, raw);
           if (!unwrapped.ok) {
-            if (unwrapped.unknownTool) known = undefined;
-            return Effect.fail(
+            const failed = Effect.fail(
               failure(
                 operation,
                 "failed",
@@ -364,6 +360,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
                   `${app.name} could not run ${tool}.`,
               ),
             );
+            return unwrapped.unknownTool
+              ? Effect.andThen(Cache.invalidateAll(knownApps), failed)
+              : failed;
           }
           return Effect.fromOption(decode(unwrapped.value)).pipe(
             Effect.mapError(() =>

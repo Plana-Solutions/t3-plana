@@ -9804,6 +9804,8 @@
   "ee4bdfdba1b3ce56": ["Use at least ", ["count"], " characters."],
   "cf4ef527badd9595": "The passwords do not match.",
   "d0e0067176e6464f": "This link has expired. Ask for a new one from the sign-in page.",
+  "04534ecb848b55c1": "This password is too long.",
+  "2a31067c918545bd": "Could not set the password. Try again.",
   "ccfb46babf2b4886": "Set your password",
   "ab2e01047bd1a3d0": "Choose a password, then sign in with it.",
   "8c78114ce662b7b0": "Back to sign in",

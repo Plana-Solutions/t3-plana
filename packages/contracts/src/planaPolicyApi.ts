@@ -12,6 +12,11 @@ import { ManagedPolicyDocument } from "./managedPolicy.ts";
 // Only on authenticated host policy responses, including 304. Never part of the stored policy.
 export const PLANA_ANALYTICS_HEADER = "x-plana-analytics";
 export const PLANA_REPORTING_HEADER = "x-plana-reporting-id";
+export const HOST_POLICY_CAPABILITY_HEADERS = {
+  agentTraces: "x-t3-agent-traces",
+  traceHistory: "x-t3-trace-history",
+  lockedModel: "x-t3-locked-model",
+} as const;
 const AnalyticsId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 export const PlanaAnalyticsContext = Schema.Struct({
   // PostHog uses UUID-shaped identifiers without RFC version or variant restrictions.
@@ -73,8 +78,8 @@ export class PolicyRequestErrors extends HttpApiMiddleware.Service<PolicyRequest
   { error: PolicyBadRequest },
 ) {}
 
-export const orgPolicyPath = (orgId: string) => `/v1/orgs/${encodeURIComponent(orgId)}/policy`;
 // Segments are inserted as-is so the policy Worker can pass `:param` route patterns; callers encode.
+const orgPolicyPath = <S extends string>(orgSegment: S) => `/v1/orgs/${orgSegment}/policy` as const;
 export const orgFilesPath = <S extends string>(orgSegment: S) =>
   `/v1/orgs/${orgSegment}/files` as const;
 export const userInspectionPath = <S extends string>(userSegment: S) =>
@@ -119,13 +124,13 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
   ),
   HttpApiGroup.make("orgs")
     .add(
-      HttpApiEndpoint.get("getPolicy", "/v1/orgs/:orgId/policy", {
+      HttpApiEndpoint.get("getPolicy", orgPolicyPath(":orgId"), {
         params: OrgParams,
         headers: {
           "if-none-match": Schema.optional(Schema.String),
-          "x-t3-agent-traces": Schema.optional(Schema.String),
-          "x-t3-trace-history": Schema.optional(Schema.String),
-          "x-t3-locked-model": Schema.optional(Schema.String),
+          [HOST_POLICY_CAPABILITY_HEADERS.agentTraces]: Schema.optional(Schema.String),
+          [HOST_POLICY_CAPABILITY_HEADERS.traceHistory]: Schema.optional(Schema.String),
+          [HOST_POLICY_CAPABILITY_HEADERS.lockedModel]: Schema.optional(Schema.String),
         },
         success: [
           HttpApiSchema.WithHeaders(ManagedPolicyDocument, {
@@ -136,7 +141,7 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
         ],
         error: serviceErrors,
       }).middleware(PolicyReadAccess),
-      HttpApiEndpoint.put("putPolicy", "/v1/orgs/:orgId/policy", {
+      HttpApiEndpoint.put("putPolicy", orgPolicyPath(":orgId"), {
         params: OrgParams,
         headers: {
           "if-match": Schema.optional(Schema.String),

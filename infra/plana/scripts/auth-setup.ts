@@ -18,6 +18,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { ReportKey } from "../src/provisioning/model.ts";
 import { CustomerResult, type CustomerInput } from "../src/auth/customers.ts";
 import { PLANA_AUTH_BASE_PATH } from "../src/auth/planaAuth.ts";
+import { policyOrigin } from "../src/policyOrigin.ts";
 
 const encodeResult = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const ErrorResponse = Schema.Struct({ message: Schema.String });
@@ -103,7 +104,9 @@ const command = Command.make(
             yield* Prompt.Password({ message: "Paste the loopback redirect URL here" }),
           )
         : undefined;
-    const baseURL = yield* Config.NonEmptyString("PLANA_POLICY_URL");
+    const baseURL = yield* Config.NonEmptyString("PLANA_POLICY_URL").pipe(
+      Config.withDefault(policyOrigin(stage)),
+    );
     const result = yield* setupCustomer({
       ...identity,
       ...(Option.isSome(reportKey) && { reportKey: reportKey.value }),

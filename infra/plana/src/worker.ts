@@ -1,22 +1,27 @@
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { sandboxReleasePath, tracePath } from "@t3tools/contracts/sandbox";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
-import { isPlainRecord } from "@t3tools/shared/managedPolicySettings";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as FindMyWay from "effect/http/FindMyWay";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
+import {
+  optionalNonEmptyRedacted,
+  optionalNonEmptyString,
+} from "@t3tools/shared/planaOptionalConfig";
 import { sharedChats } from "./sharedChats.ts";
 import * as SandboxReleases from "./sandboxReleases.ts";
 import * as AgentTraces from "./agentTraces.ts";
@@ -35,13 +40,14 @@ import { workspacePath } from "@t3tools/shared/planaPolicyToken";
 import { workspaceMcp, workspaceToken } from "./provisioning/workspace.ts";
 import { fileApi } from "./provisioning/appFiles.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
-import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
+import { executorMcpResource, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
 import {
   DASHBOARD_ZONE,
   dashboardHost,
   POLICY_PROD_DOMAIN,
   policyOrigin,
+  policyWorkerName,
   relayAudience,
 } from "./policyOrigin.ts";
 import { sandboxBackupCredentialsUrl } from "./sandboxBackup.ts";
@@ -78,38 +84,9 @@ const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
   return decoded.value;
 });
 
-const parseExecutorConnections = Effect.fn("PolicyWorker.parseExecutorConnections")(function* (
-  raw: Option.Option<string>,
-) {
-  if (Option.isNone(raw)) return undefined;
-  const decoded = decodeExecutorConnections(raw.value);
-  if (Exit.isFailure(decoded)) {
-    return yield* Effect.die(
-      "PLANA_EXECUTOR_CONNECTIONS must map organization IDs to scoped connection IDs",
-    );
-  }
-  const ids = Object.values(decoded.value);
-  if (ids.some((id) => id.trim() !== id) || new Set(ids).size !== ids.length) {
-    return yield* Effect.die(
-      "Each organization needs a distinct Executor connection ID without surrounding whitespace",
-    );
-  }
-  return decoded.value;
-});
-
 const DEFAULT_EXECUTOR_MCP_URL = executorNextOrigin + "/mcp";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
-
-const nonEmptyStringConfig = (name: string) =>
-  Config.option(Config.String(name)).pipe(
-    Effect.map(Option.filter((value) => value.trim().length > 0)),
-  );
-
-const nonEmptyRedactedConfig = (name: string) =>
-  Config.option(Config.Redacted(name)).pipe(
-    Effect.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
-  );
 
 function executorEndpoint(value: string) {
   const url = new URL(value);
@@ -159,7 +136,7 @@ export function applyPlanaReadOverlay(
       if (name.startsWith(`${path}.`)) delete settings[name];
     }
     const entry = settings[parent];
-    if (entry && isPlainRecord(entry.value)) {
+    if (entry && Predicate.isObject(entry.value)) {
       if (entry.locked) {
         settings[parent] = { locked: true, value: { ...entry.value, [key]: value } };
         delete settings[path];
@@ -173,7 +150,7 @@ export function applyPlanaReadOverlay(
     settings[path] = { value, locked: true };
   }
   settings.mcpGatewayEnabled = { value: true, locked: true };
-  lock("mcpServers", "executor", {
+  lock("mcpServers", EXECUTOR_MCP_SERVER, {
     enabled: true,
     transport: {
       type: "http",
@@ -184,7 +161,7 @@ export function applyPlanaReadOverlay(
       alwaysLoad: true,
     },
   });
-  lock("mcpAppPages", "server", "executor");
+  lock("mcpAppPages", "server", EXECUTOR_MCP_SERVER);
   return { ...document, themes, settings };
 }
 
@@ -192,11 +169,9 @@ export const layer = PolicyApi.make(
   Alchemy.Stack.pipe(
     Effect.map(({ stage, name }) => ({
       name:
-        stage === "prod"
-          ? "plana-policy-api"
-          : name === "PlanaPolicy"
-            ? `plana-policy-api-${stage}`
-            : `${name.toLowerCase()}-${stage}`,
+        stage === "prod" || name === "PlanaPolicy"
+          ? policyWorkerName(stage)
+          : `${name.toLowerCase()}-${stage}`,
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
       observability: POLICY_WORKER_OBSERVABILITY,
@@ -220,12 +195,13 @@ export const layer = PolicyApi.make(
     const isProd = stage === "prod";
     const feedUrl = new URL(sandboxReleasePath, yield* sandboxBackupCredentialsUrl(stage)).href;
     const releases = yield* Cloudflare.R2.ReadBucket(yield* SandboxReleases.bucket);
-    const orgPolicyObjects = yield* OrgPolicyObject.OrgPolicyObject;
-    const configuredAuthBaseUrl = yield* nonEmptyStringConfig("PLANA_AUTH_BASE_URL");
-    const configuredAuthAudience = yield* nonEmptyStringConfig("PLANA_AUTH_AUDIENCE");
-    const resendKey = yield* nonEmptyRedactedConfig("RESEND_API_KEY");
-    const emailFrom = yield* nonEmptyStringConfig("AUTH_EMAIL_FROM");
-    const recipients = yield* nonEmptyStringConfig("AUTH_EMAIL_RECIPIENTS");
+    const orgPolicyNamespace = yield* OrgPolicyObject.OrgPolicyObject;
+    const orgPolicyObjects = OrgPolicyObject.euOrgObjects(orgPolicyNamespace);
+    const configuredAuthBaseUrl = yield* optionalNonEmptyString("PLANA_AUTH_BASE_URL");
+    const configuredAuthAudience = yield* optionalNonEmptyString("PLANA_AUTH_AUDIENCE");
+    const resendKey = yield* optionalNonEmptyRedacted("RESEND_API_KEY");
+    const emailFrom = yield* optionalNonEmptyString("AUTH_EMAIL_FROM");
+    const recipients = yield* optionalNonEmptyString("AUTH_EMAIL_RECIPIENTS");
     if (isProd && Option.isNone(configuredAuthBaseUrl)) {
       return yield* Effect.die("PLANA_AUTH_BASE_URL is required and must be non-empty in prod");
     }
@@ -263,25 +239,22 @@ export const layer = PolicyApi.make(
         ...(!isProd && { recipients: allowed }),
       });
     }
-    const authBaseUrl = Option.getOrElse(configuredAuthBaseUrl, () => policyOrigin(stage))
-      .trim()
-      .replace(/\/+$/, "");
-    const authAudience = Option.getOrElse(configuredAuthAudience, () =>
-      relayAudience(stage),
-    ).trim();
-    const policySigningKey = yield* nonEmptyRedactedConfig("PLANA_POLICY_SIGNING_KEY");
-    const readToken = yield* nonEmptyRedactedConfig("PLANA_POLICY_READ_TOKEN");
+    const authBaseUrl = Option.getOrElse(configuredAuthBaseUrl, () => policyOrigin(stage)).replace(
+      /\/+$/,
+      "",
+    );
+    const authAudience = Option.getOrElse(configuredAuthAudience, () => relayAudience(stage));
+    const policySigningKey = yield* optionalNonEmptyRedacted("PLANA_POLICY_SIGNING_KEY");
+    const readToken = yield* optionalNonEmptyRedacted("PLANA_POLICY_READ_TOKEN");
     const orgTokens = yield* parseOrgTokens(
       yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS")),
     );
-    const executorConnections = yield* parseExecutorConnections(
-      yield* Config.option(Config.String("PLANA_EXECUTOR_CONNECTIONS")),
-    );
+    const executorConnections = yield* Provisioning.loadExecutorConnections;
     const executorMcpUrl = executorEndpoint(
       Option.getOrElse(
-        yield* nonEmptyStringConfig("PLANA_EXECUTOR_MCP_URL"),
+        yield* optionalNonEmptyString("PLANA_EXECUTOR_MCP_URL"),
         () => DEFAULT_EXECUTOR_MCP_URL,
-      ).trim(),
+      ),
     );
 
     const authRateLimit = yield* Cloudflare.RateLimit("PLANA_AUTH_RATE_LIMIT", {
@@ -303,20 +276,19 @@ export const layer = PolicyApi.make(
           ),
         ),
       );
-    const parentToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
+    const parentToken = Option.getOrUndefined(yield* Provisioning.loadParentReader);
     const provisioningConfig = yield* Provisioning.loadProvisioningConfig;
     const provisioningEnabled = provisioningConfig !== null;
     const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
-        .jurisdiction("eu")
         .getByName(orgId)
         .getRuntime()
         .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
       return current?.orgId === orgId && current.stage === stage ? current : null;
     });
-    const filesTokenKey = yield* nonEmptyRedactedConfig("PLANA_FILES_SIGNING_KEY");
-    const sandboxTokenKey = yield* nonEmptyRedactedConfig("PLANA_SANDBOX_BACKUP_KEY");
+    const filesTokenKey = yield* optionalNonEmptyRedacted("PLANA_FILES_SIGNING_KEY");
+    const sandboxTokenKey = yield* optionalNonEmptyRedacted("PLANA_SANDBOX_BACKUP_KEY");
     const bindCredentials = Effect.fn("PolicyWorker.bindCredentials")(function* (
       bucket: Cloudflare.R2.Bucket,
     ) {
@@ -387,8 +359,10 @@ export const layer = PolicyApi.make(
     );
     const runSetup = Effect.runPromiseWith(yield* Effect.context<never>());
     const sendAccountEvent = makeAccountWebhookSender({
-      relayUrl: Option.getOrUndefined(yield* nonEmptyStringConfig("PLANA_RELAY_URL")),
-      secret: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_ACCOUNT_WEBHOOK_SECRET")),
+      relayUrl: Option.getOrUndefined(yield* optionalNonEmptyString("T3CODE_RELAY_URL")),
+      secret: Option.getOrUndefined(
+        yield* optionalNonEmptyRedacted("PLANA_ACCOUNT_WEBHOOK_SECRET"),
+      ),
     });
     const auth = yield* PlanaAuth.make({
       baseURL: authBaseUrl,
@@ -402,7 +376,7 @@ export const layer = PolicyApi.make(
       audience: authAudience,
       sendEmail,
       sendAccountEvent,
-      setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
+      setupToken: Option.getOrUndefined(yield* optionalNonEmptyRedacted("PLANA_AUTH_SETUP_TOKEN")),
     });
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
     const aiGatewayBindings =
@@ -424,7 +398,7 @@ export const layer = PolicyApi.make(
         : undefined;
 
     const appLayer = PolicyControlPlane.layer.pipe(
-      Layer.provide(OrgPolicyObject.layerPolicyStorage(orgPolicyObjects, runtimeContext)),
+      Layer.provide(OrgPolicyObject.layerPolicyStorage(orgPolicyNamespace, runtimeContext)),
     );
 
     // Remember successful writes only. A cold isolate can safely replay the insert.
@@ -458,14 +432,14 @@ export const layer = PolicyApi.make(
                 yield* Clock.currentTimeMillis,
               ),
             }
-          : executorOverlayForOrg({
-              orgId: input.orgId,
-              orgScoped: input.orgScoped,
-              url: runtime ? DEFAULT_EXECUTOR_MCP_URL : executorMcpUrl,
-              connections: runtime
-                ? { [input.orgId]: runtime.executor.connection }
-                : executorConnections,
-            });
+          : runtime
+            ? { url: executorMcpResource(executorNextOrigin, runtime.executor.connection) }
+            : executorOverlayForOrg({
+                orgId: input.orgId,
+                orgScoped: input.orgScoped,
+                url: executorMcpUrl,
+                connections: executorConnections,
+              });
       let document = input.document;
       if (input.sandboxUser) {
         document = {
@@ -497,7 +471,6 @@ export const layer = PolicyApi.make(
           !issuedRevisions.has(revision)
         ) {
           yield* orgPolicyObjects
-            .jurisdiction("eu")
             .getByName(input.orgId)
             .rememberPrompts(revision, view.versions)
             .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
@@ -631,7 +604,6 @@ export const layer = PolicyApi.make(
             workspacePath,
             workspaceMcp(policySigningKey.value, resolveUserOrgRole, (id) =>
               orgPolicyObjects
-                .jurisdiction("eu")
                 .getByName(id)
                 .workspaceAccess(id, stage)
                 .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
@@ -673,7 +645,6 @@ export const layer = PolicyApi.make(
               resolveUserOrgRole,
               (orgId, revisions) =>
                 orgPolicyObjects
-                  .jurisdiction("eu")
                   .getByName(orgId)
                   .promptVersions(revisions)
                   .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),

@@ -1,3 +1,4 @@
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -599,7 +600,7 @@ export const layerWithOptions = (
               local === undefined
                 ? resolved
                 : agentTools(
-                    resolved.servers.filter((server) => server.name !== "executor"),
+                    resolved.servers.filter((server) => server.name !== EXECUTOR_MCP_SERVER),
                     resolved.disabledSkills,
                   ),
             );

@@ -8,8 +8,12 @@ import {
   type SandboxBackupCredentials,
 } from "@t3tools/contracts/sandbox";
 import {
+  HOST_POLICY_CAPABILITY_HEADERS,
+  isHiddenPlanaUploadPath,
   isTemporaryPlanaUpload,
+  isValidPlanaUploadPath,
   orgFilesPath,
+  PLANA_UPLOAD_MAX_BYTES,
   PLANA_REPORTING_HEADER,
   PolicyAccessLevel,
   PolicyActor,
@@ -283,9 +287,10 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
                     document: stored.document,
                     orgScoped,
                     ...(user ? { sandboxUser: user } : {}),
-                    agentTraces: headers["x-t3-agent-traces"] === "1",
-                    traceHistory: headers["x-t3-trace-history"] === "1",
-                    supportsLockedModel: headers["x-t3-locked-model"] === "1",
+                    agentTraces: headers[HOST_POLICY_CAPABILITY_HEADERS.agentTraces] === "1",
+                    traceHistory: headers[HOST_POLICY_CAPABILITY_HEADERS.traceHistory] === "1",
+                    supportsLockedModel:
+                      headers[HOST_POLICY_CAPABILITY_HEADERS.lockedModel] === "1",
                   })
                 : { document: stored.document, reportingId: undefined };
             const etag =
@@ -499,22 +504,20 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       }
       const upload = auth.projectFiles?.upload;
       if (!upload) return HttpServerResponse.empty({ status: 503 });
-      const url = new URL(request.url, "https://policy.plana.local");
-      const path = url.searchParams.get("path")?.normalize("NFC");
+      const raw = (yield* HttpServerRequest.ParsedSearchParams).path;
+      const path = typeof raw === "string" ? raw.normalize("NFC") : undefined;
       if (
         !path ||
         isTemporaryPlanaUpload(path) ||
-        path.split("/").some((part) => !part || part.startsWith(".")) ||
-        /[\\\p{Cc}]/u.test(path)
+        isHiddenPlanaUploadPath(path) ||
+        !isValidPlanaUploadPath(orgId, path)
       )
         return HttpServerResponse.empty({ status: 400 });
       const key = projectFileKey(orgId, undefined, path);
-      if (new TextEncoder().encode(key).length > 1024)
-        return HttpServerResponse.empty({ status: 400 });
       const length = Number(request.headers["content-length"]);
       if (!Number.isSafeInteger(length) || length < 0)
         return HttpServerResponse.empty({ status: 411 });
-      if (length > 100_000_000) return HttpServerResponse.empty({ status: 413 });
+      if (length > PLANA_UPLOAD_MAX_BYTES) return HttpServerResponse.empty({ status: 413 });
       const source = request.source;
       if (!(source instanceof Request)) return HttpServerResponse.empty({ status: 500 });
       return HttpServerResponse.empty({ status: yield* upload(orgId, key, source.body) });

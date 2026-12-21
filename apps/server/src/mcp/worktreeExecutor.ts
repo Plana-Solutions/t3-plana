@@ -1,6 +1,6 @@
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import {
   isManagedSettingPath,
-  McpServerName,
   type ManagedPolicySummary,
   type OrchestrationV2ThreadShell,
   type ResolvedMcpServer,
@@ -108,13 +108,13 @@ export const worktreeExecutor = Effect.fn("WorktreeExecutor.resolve")(function* 
       }
     } else {
       return {
-        name: McpServerName.make("executor"),
+        name: EXECUTOR_MCP_SERVER,
         transport: { type: "http", url: url + "/mcp", headers: [] },
       } satisfies ResolvedMcpServer;
     }
   }
   return {
-    name: McpServerName.make("executor"),
+    name: EXECUTOR_MCP_SERVER,
     transport: {
       type: "http",
       url: local.url + "/mcp",
@@ -127,7 +127,7 @@ export const gatewayThread = (name: string, policy: ManagedPolicySummary | undef
   Effect.fn("WorktreeExecutor.gatewayThread")(function* (
     thread: OrchestrationV2ThreadShell | null,
   ) {
-    if (name !== "executor" || !thread?.worktreePath) return thread;
+    if (name !== EXECUTOR_MCP_SERVER || !thread?.worktreePath) return thread;
     const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
     if (Option.isNone(fs)) return null;
     const localExecutor = yield* worktreeExecutor(fs.value, thread.worktreePath, policy, "gateway");

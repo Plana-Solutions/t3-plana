@@ -49,7 +49,11 @@ describe("RelayPolicyProxy", () => {
                 request,
                 new Response(null, {
                   status: 304,
-                  headers: { etag: '"etag-v1"', "x-plana-reporting-id": "d".repeat(64) },
+                  headers: {
+                    etag: '"etag-v1"',
+                    "x-policy-version": "1",
+                    "x-plana-reporting-id": "d".repeat(64),
+                  },
                 }),
               );
             }
@@ -57,7 +61,13 @@ describe("RelayPolicyProxy", () => {
               request,
               Response.json(
                 { schemaVersion: 1, organization: orgForUser },
-                { headers: { etag: '"etag-v1"' } },
+                {
+                  headers: {
+                    etag: '"etag-v1"',
+                    "x-policy-version": "1",
+                    "cache-control": "no-cache",
+                  },
+                },
               ),
             );
           }),
@@ -69,7 +79,7 @@ describe("RelayPolicyProxy", () => {
           userId: hashTelemetryId("plana:user:user_1"),
           organizationId: hashTelemetryId("plana:org:org_alpha"),
         };
-        const proxy = RelayPolicyProxy.makeLive({
+        const proxy = yield* RelayPolicyProxy.makeLive({
           projectToken: Redacted.make(projectToken),
           surveyId: " malformed ",
           policySigningKey: SIGNING_KEY,
@@ -154,7 +164,7 @@ describe("RelayPolicyProxy", () => {
             );
           }),
           resolveOrgId: () => Effect.die("inspection does not depend on an organization"),
-        }).canInspect("user 1");
+        }).pipe(Effect.flatMap((proxy) => proxy.canInspect("user 1")));
       const answer = (body: unknown, status = 200) =>
         canInspect(() => Effect.sync(() => Response.json(body, { status })));
 
@@ -177,7 +187,7 @@ describe("RelayPolicyProxy", () => {
 
   it.effect("returns NotFound when user has no organization membership", () =>
     Effect.gen(function* () {
-      const proxy = RelayPolicyProxy.makeLive({
+      const proxy = yield* RelayPolicyProxy.makeLive({
         policySigningKey: SIGNING_KEY,
         policyBaseUrl: "http://plana-policy/",
         policyClient: HttpClient.make(() => Effect.die("should not call policy service")),

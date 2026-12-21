@@ -88,6 +88,10 @@ import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
 import * as HookInboxObject from "./hooks/HookInboxObject.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
+import {
+  optionalNonEmptyRedacted,
+  optionalNonEmptyString,
+} from "@t3tools/shared/planaOptionalConfig";
 import { policyOrigin, relayAudience } from "../../plana/src/policyOrigin.ts";
 
 const layerWebcrypto = Layer.mergeAll(
@@ -177,17 +181,9 @@ export const layer = Api.make(
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
 
-    const optString = (name: string) =>
-      Config.option(Config.String(name)).pipe(
-        Effect.map(Option.filter((v) => v.trim().length > 0)),
-      );
-    const optRedacted = (name: string) =>
-      Config.option(Config.Redacted(name)).pipe(
-        Effect.map(Option.filter((v) => Redacted.value(v).trim().length > 0)),
-      );
     const isProd = stage === "prod";
-    const configuredPlanaAuthIssuer = yield* optString("PLANA_AUTH_ISSUER");
-    const configuredPlanaAuthAudience = yield* optString("PLANA_AUTH_AUDIENCE");
+    const configuredPlanaAuthIssuer = yield* optionalNonEmptyString("PLANA_AUTH_ISSUER");
+    const configuredPlanaAuthAudience = yield* optionalNonEmptyString("PLANA_AUTH_AUDIENCE");
     if (isProd && Option.isNone(configuredPlanaAuthIssuer)) {
       return yield* Effect.die("PLANA_AUTH_ISSUER is required and must be non-empty in prod");
     }
@@ -202,13 +198,20 @@ export const layer = Api.make(
       relayAudience(pairedStage),
     ).trim();
     const planaAccountWebhookSecret = Option.getOrUndefined(
-      yield* optRedacted("PLANA_ACCOUNT_WEBHOOK_SECRET"),
+      yield* optionalNonEmptyRedacted("PLANA_ACCOUNT_WEBHOOK_SECRET"),
     );
-    const clerkSecretKey = Option.getOrUndefined(yield* optRedacted("CLERK_SECRET_KEY"));
-    const clerkPublishableKey = Option.getOrUndefined(yield* optString("CLERK_PUBLISHABLE_KEY"));
+    const clerkSecretKey = Option.getOrUndefined(
+      yield* optionalNonEmptyRedacted("CLERK_SECRET_KEY"),
+    );
+    const clerkPublishableKey = Option.getOrUndefined(
+      Option.filter(
+        yield* Config.option(Config.String("CLERK_PUBLISHABLE_KEY")),
+        (value) => value.trim().length > 0,
+      ),
+    );
     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const sandboxes = yield* RelaySandboxes.make(alchemyRuntimeContext);
-    const configuredPlanaAuthJwksUrl = yield* optString("PLANA_AUTH_JWKS_URL");
+    const configuredPlanaAuthJwksUrl = yield* optionalNonEmptyString("PLANA_AUTH_JWKS_URL");
     if (
       isProd &&
       Option.isNone(sandboxes.policyClient) &&
@@ -236,7 +239,9 @@ export const layer = Api.make(
       ),
       Effect.orDie,
     );
-    const t3ChatLinkSecret = Option.getOrUndefined(yield* optRedacted("T3CHAT_LINK_SECRET"));
+    const t3ChatLinkSecret = Option.getOrUndefined(
+      yield* optionalNonEmptyRedacted("T3CHAT_LINK_SECRET"),
+    );
     const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
       Config.withDefault("https://t3.chat"),
     );

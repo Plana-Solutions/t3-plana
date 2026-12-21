@@ -1,4 +1,5 @@
 import type { ManagedPolicySummary } from "@t3tools/contracts";
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 
 const ordinaryActions = new Set([
   "cases.create",
@@ -22,7 +23,7 @@ export function isManagedExecutor(
   const locked = (path: string) =>
     policy?.lockedSettings.some((entry) => entry === path || path.startsWith(`${entry}.`)) === true;
   return (
-    settings?.mcpAppPages.server === "executor" &&
+    settings?.mcpAppPages.server === EXECUTOR_MCP_SERVER &&
     settings.mcpServers.executor?.enabled === true &&
     locked("mcpAppPages.server") &&
     locked("mcpServers.executor")

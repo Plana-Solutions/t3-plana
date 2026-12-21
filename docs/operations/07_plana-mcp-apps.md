@@ -61,7 +61,7 @@ the static site. This route is managed outside the repo. If it disappears, add
 the pattern above as a Worker route for `plana-policy-api-dev` in the Cloudflare
 dashboard for the `planasolutions.ai` zone. Keep the dashboard's custom domain
 on the static Worker. Keep `dashboard-dev.planasolutions.ai` attached to the same
-static Worker for redirects. In Infisical dev, set `PLANA_AUTH_BASE_URL` in `/`,
+static Worker. A Cloudflare Single Redirect on that host sends GET and HEAD requests to staging with the original path and query. In Infisical dev, set `PLANA_AUTH_BASE_URL` in `/`,
 `PLANA_AUTH_ISSUER` in `/relay`, and `T3CODE_HOSTED_APP_URL` in `/sandbox-wake`
 to `https://staging.dashboard.planasolutions.ai`. The hosted policy stack uses
 `/braintrust` from Infisical staging. Local development retains dev credentials.

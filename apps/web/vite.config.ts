@@ -506,13 +506,6 @@ function hostedDashboardAssetsPlugin(previewAuth: boolean): Plugin {
             headerSet.add(file);
           }
         }
-        if (configuredHostedAppUrl === "https://staging.dashboard.planasolutions.ai") {
-          this.emitFile({
-            type: "asset",
-            fileName: "_redirects",
-            source: `https://dashboard-dev.planasolutions.ai/* ${configuredHostedAppUrl}/:splat 302\n`,
-          });
-        }
         const headerFiles = [...headerSet].toSorted();
         if (headerFiles.length > 0) {
           this.emitFile({

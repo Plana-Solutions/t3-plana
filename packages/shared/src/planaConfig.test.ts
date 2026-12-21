@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { directWebUiRedirectUrl, isDirectWebUiAllowed } from "./planaConfig.ts";
+import {
+  directWebUiRedirectUrl,
+  isDirectWebUiAllowed,
+  isManualPairingAllowed,
+} from "./planaConfig.ts";
 
 describe("planaConfig", () => {
+  it("keeps manual pairing off", () => {
+    expect(isManualPairingAllowed()).toBe(false);
+  });
+
   it("blocks direct web UI on provisioned sandboxes and redirects only to secure hosted apps", () => {
     expect(isDirectWebUiAllowed(undefined)).toBe(true);
     expect(isDirectWebUiAllowed("   ")).toBe(true);

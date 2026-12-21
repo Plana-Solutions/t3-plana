@@ -24,6 +24,15 @@ export const HttpsWebhookUrl = Schema.Trim.check(
   ),
 );
 
+export class BackupAlertDeliveryError extends Schema.TaggedError<BackupAlertDeliveryError>()(
+  "BackupAlertDeliveryError",
+  { reason: Schema.String, status: Schema.optional(Schema.Number) },
+) {
+  override get message(): string {
+    return `Executor backup alert webhook failed: ${this.reason}${this.status === undefined ? "" : ` (HTTP ${this.status})`}`;
+  }
+}
+
 export interface BackupObject {
   readonly key: string;
   readonly size: number;

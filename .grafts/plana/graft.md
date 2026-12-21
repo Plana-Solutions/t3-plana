@@ -290,7 +290,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/server/src/policy/ManagedPolicy.test.ts`,
   `apps/server/src/policy/RemotePolicySource.test.ts`,
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
-  `infra/relay/src/http/Api.test.ts`,
+  `infra/relay/src/http/PlanaSandboxApi.test.ts` ("rejects unlinked sandbox ensure when the Clerk
+  token carries no org_id"),
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
 - **Executor owns the company connection's permissions.** Provisioning runs inside the Cloudflare
   Effect Workflow, creates EU R2 storage and a scoped connection for the company's app copy, and on
@@ -304,7 +305,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 - **Customer reports follow verified provisioning.** A reporting assignment is unique per stage.
   A live organization-scoped policy read carries it even on a 304. Queued events cannot cross
   report assignments. `infra/plana/src/orgPolicyObject.test.ts`, `infra/plana/src/service.test.ts`,
-  `infra/relay/src/environments/RelayPolicyProxy.test.ts`, `apps/server/src/telemetry/AnalyticsService.test.ts`.
+  `infra/relay/src/environments/RelayPolicyProxy.test.ts`, `apps/server/src/telemetry/PlanaAnalytics.test.ts`.
 - **A sandbox can only request files for its own organization.** The policy Worker verifies
   current membership for signed policy reads and file grants. It selects the company's R2 bucket
   from the signed organization ID and denies grants for unmapped organizations. Only output

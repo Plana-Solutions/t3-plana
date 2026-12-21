@@ -86,6 +86,7 @@ export function usePropertyChat(environmentId: EnvironmentId) {
         modelSelectionExplicit: false,
       },
     );
+    // This shortcut skips ChatComposer, so its send checks must also run here.
     if (
       !entry ||
       !selectedModel ||
@@ -147,7 +148,7 @@ export function usePropertyChat(environmentId: EnvironmentId) {
       .then(
         () => "opened" as const,
         () => {
-          toastManager.add({ type: "error", title: gt`Chat started. Open it from Chats.` });
+          toastManager.add({ type: "warning", title: gt`Chat started. Open it from Chats.` });
           return "close" as const;
         },
       );

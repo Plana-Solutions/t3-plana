@@ -3,6 +3,7 @@ import { SidebarMenu } from "~/components/ui/sidebar";
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
+import { groupBy } from "effect/Array";
 import { readCachedSidebarTool, sidebarCacheKey } from "../sidebarCache";
 import { authClient } from "~/auth/planaAuthClient";
 import { planaCatalog } from "../projectSidebarState";
@@ -26,11 +27,22 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
+import { Select, SelectItem, SelectPopup, SelectTrigger } from "~/components/ui/select";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { NativePreview, exportBody } from "./NativePreview";
-import { emptyDraft, documents, type Draft, type Entry, type Part, partKey } from "./files";
+import {
+  projectLink,
+  projectLabel,
+  emptyDraft,
+  documents,
+  type DocumentProject,
+  type Draft,
+  type Entry,
+  type Part,
+  partKey,
+} from "./files";
 
 function download(part: Part) {
   const url = URL.createObjectURL(
@@ -78,7 +90,8 @@ export function LocalLibrary({
   onDirty,
   example,
   scope = "example",
-  choices = [],
+  choices: available = [],
+  initialProject = "",
   share,
   close,
 }: {
@@ -86,14 +99,13 @@ export function LocalLibrary({
   example?: Draft;
   scope?: string;
   choices?: Choice[];
+  initialProject?: string;
   share?:
     | { org: { name: string; id: string }; environmentId: EnvironmentId; app: string }
     | undefined;
   close?: () => void;
 }) {
   const [{ library, saveDocument, getDocument }] = useState(() => documents(scope));
-  const names = (ids: string[]) =>
-    ids.map((id) => choices.find((c) => c.id === id)?.title ?? id).join(" · ");
   const gt = useGT();
   const [draft, setDraft] = useState<Draft | null>(example ?? null);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof library>>>();
@@ -106,6 +118,22 @@ export function LocalLibrary({
     [history, setHistory] = useState(false),
     [latest, setLatest] = useState(example?.version ?? 0);
 
+  const [projectId, setProjectId] = useState(initialProject);
+  const byId = new Map(available.map((choice) => [choice.id, { ...choice }]));
+  function includeProject(id: string) {
+    if (!id.startsWith("c:") || byId.has(id)) return;
+    byId.set(id, { id, title: projectLabel(id) });
+  }
+  includeProject(projectId);
+  draft?.links.forEach(includeProject);
+  for (const entry of catalog ?? []) entry.links.forEach(includeProject);
+  const choices = Array.from(byId.values());
+  const projects = choices.filter((choice) => choice.id.startsWith("c:"));
+  for (const group of Object.values(groupBy(projects, (choice) => choice.title))) {
+    if (group.length < 2) continue;
+    for (const choice of group) choice.title += " · " + projectLabel(choice.id);
+  }
+  const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title ?? id).join(" · ");
   const [epoch, setEpoch] = useState(0);
   const [showExample, setShowExample] = useState(!!example);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the browser document index when the library opens
@@ -192,6 +220,7 @@ export function LocalLibrary({
   const docs = catalog?.filter(
     (d) =>
       d.archived === archive &&
+      (!projectId || d.links.includes(projectId)) &&
       [d.name, names(d.links)].join(" ").toLowerCase().includes(query.toLowerCase()),
   );
   function row(entry: Entry) {
@@ -292,7 +321,10 @@ export function LocalLibrary({
                     <h1>{archive ? gt`Archived documents` : gt`Working documents`}</h1>
                     <Button
                       onClick={() => {
-                        show(emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]));
+                        show({
+                          ...emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]),
+                          links: projectId ? [projectId] : [],
+                        });
                         setEdit(true);
                       }}
                     >
@@ -312,6 +344,25 @@ export function LocalLibrary({
                       onChange={(e) => setQuery(e.currentTarget.value)}
                     />
                   </div>
+                  {projects.length > 0 && (
+                    <div className="min-w-0 max-w-full">
+                      <Select value={projectId} onValueChange={(id) => setProjectId(id ?? "")}>
+                        <SelectTrigger aria-label={gt`Project`}>
+                          <span className="max-w-48 truncate">
+                            {byId.get(projectId)?.title ?? gt`All projects`}
+                          </span>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="">{gt`All projects`}</SelectItem>
+                          {projects.map(({ id, title }) => (
+                            <SelectItem key={id} value={id}>
+                              {title}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </div>
+                  )}
                   <Button variant="outline" onClick={() => setArchive(!archive)}>
                     <ArchiveIcon />
                     {archive ? gt`Show active` : gt`Archived documents`}
@@ -508,7 +559,15 @@ export function LocalLibrary({
     </div>
   );
 }
-export default function Workspace({ scope, close }: { scope: string; close: () => void }) {
+export default function Workspace({
+  scope,
+  project,
+  close,
+}: {
+  scope: string;
+  project: DocumentProject | undefined;
+  close: () => void;
+}) {
   const gt = useGT();
   const [dirty, setDirty] = useState(false);
   const catalog = useAtomValue(planaCatalog);
@@ -529,9 +588,12 @@ export default function Workspace({ scope, close }: { scope: string; close: () =
             readCachedSidebarTool(
               sidebarCacheKey(environmentId, app.id + ".cases.list", OPEN_PROJECTS),
             ),
-          ).map((c) => ({ id: "c:" + c.desk + ":" + c.key, title: c.title })),
+          ).map((c) => ({ id: projectLink(c), title: c.title })),
         ]
       : [];
+  const initialProject = project ? projectLink(project, app?.id) : "";
+  if (project && !choices.some((c) => c.id === initialProject))
+    choices.push({ id: initialProject, title: project.title });
   return (
     <Dialog
       open
@@ -549,6 +611,7 @@ export default function Workspace({ scope, close }: { scope: string; close: () =
           onDirty={setDirty}
           close={close}
           scope={scope}
+          initialProject={initialProject}
           choices={choices}
           share={
             org && app?.filesTool && environmentId ? { org, environmentId, app: app.id } : undefined

@@ -109,6 +109,7 @@ import {
 } from "./projectChat";
 import {
   isExecutorAppLink,
+  linkedCase,
   caseIssueKey,
   decodeProjectCase,
   decodeProjectCases,
@@ -125,6 +126,8 @@ import {
 import {
   appTool,
   documentApp,
+  documentLibraryTool,
+  hasDocumentLibrary,
   showMoreItems,
   createBlankProject,
   saveProperty,
@@ -192,12 +195,6 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   };
 }
 
-function linkedCase(links: EnvironmentThreadShell["issues"], appId: string | null) {
-  if (!links || links.length <= 1) return links?.[0];
-  const preferred = links.filter((link) => isExecutorAppLink(link, appId));
-  return preferred.length === 1 ? preferred[0] : undefined;
-}
-
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const gt = useGT();
   const target = useAtomValue(planaCatalog);
@@ -243,7 +240,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   }, [background, environmentId, appId, canOperate, desk, key, title]);
   const app =
     scope && catalog?.app && scope.app !== catalog.app.id
-      ? findPropertyApp(catalog.shown.filter((entry) => entry.id === scope.app))
+      ? findPropertyApp(catalog.shown, scope.app)
       : catalog?.app;
   const projects = useEnvironmentQuery(
     project && app && scope && catalog && thread?.environmentId === catalog.environmentId
@@ -486,30 +483,39 @@ function ActionRow(props: {
   );
 }
 
-function browserDocuments(target: PlanaSidebarTarget, canOpen: boolean) {
+function browserDocuments(
+  target: PlanaSidebarTarget,
+  canOpen: boolean,
+  project?: Pick<ProjectCase, "desk" | "key" | "title">,
+) {
   if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
-  const library = target.apps.find((app) =>
-    app.pages.some((page) => page.sidebar && page.pageTool === app.id + ".artifacts.library"),
-  );
+  const library = target.apps.find(hasDocumentLibrary);
   if (library && target.hidden.includes(library.id)) return null;
   return {
-    pageTool: library ? library.id + ".artifacts.library" : null,
-    item: <DocumentSidebar environmentId={target.environmentId} />,
+    pageTool: library ? documentLibraryTool(library) : null,
+    item: <DocumentSidebar environmentId={target.environmentId} project={project} />,
   };
 }
 
 function ProjectApps(props: {
+  readonly title: string;
   readonly target: PlanaSidebarTarget;
   readonly desk: string;
   readonly caseKey: string;
   readonly onNavigate: () => void;
 }) {
   const { target } = props;
-  const pages = target.sidebarApps.flatMap((app) =>
-    app.pages.filter((page) => page.pageTool === app.projectTool),
-  );
   const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const documents = browserDocuments(target, canOpenPages);
+  const documents = browserDocuments(target, canOpenPages, {
+    desk: props.desk,
+    key: props.caseKey,
+    title: props.title,
+  });
+  const pages = target.sidebarApps.flatMap((app) =>
+    app.pages.filter(
+      (page) => page.pageTool === app.projectTool && page.pageTool !== documents?.pageTool,
+    ),
+  );
   if (pages.length === 0 && !documents) return null;
   const project = { app: target.app.id, desk: props.desk, key: props.caseKey };
   return (
@@ -1706,6 +1712,7 @@ function ProjectView(props: {
         </SidebarMenu>
       </SidebarSection>
       <ProjectApps
+        title={project?.title ?? props.title}
         target={target}
         desk={props.desk}
         caseKey={props.caseKey}

@@ -1,5 +1,4 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
-import { IS_PLANA_BUILD } from "../plana/policyApiUrl";
 
 const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
 const DOWNLOAD_URL = "https://t3.codes/download";
@@ -277,7 +276,8 @@ export function showBootError(error: unknown) {
     announcement = setTimeout(() => (status.textContent = text), 100);
   };
 
-  const hosted = IS_PLANA_BUILD;
+  // The boot chunk imports nothing, so this cannot use IS_PLANA_BUILD.
+  const hosted = Boolean(import.meta.env.VITE_PLANA_POLICY_URL);
   const message = element("div", {}, [
     element("h1", {
       textContent: hosted ? "Could not open your workspace" : "T3 Code failed to start",

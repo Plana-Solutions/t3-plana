@@ -15,7 +15,10 @@ import { useGT } from "gt-react";
 
 import { getAntigravitySendBlockReason } from "../components/ChatView.logic";
 import { getComposerPromptInjectionState } from "../components/chat/composerProviderState";
-import { resolveCompatibleRuntimeMode } from "../components/chat/runtimeModeConfig";
+import {
+  resolveCompatibleRuntimeMode,
+  runtimeModeDenial,
+} from "../components/chat/runtimeModeConfig";
 import { resolveComposerProviderModel } from "../components/chat/useComposerProviderModel";
 import { readNewThreadDefaults } from "../hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -53,8 +56,9 @@ export function usePropertyChat(environmentId: EnvironmentId) {
   if (!canOperate || !scratchWorkspaceRootFor(environmentId)) return null;
 
   return async (title: string, text: string) => {
+    const failed = { error: gt`Could not start the chat.` };
     const scratch = await openScratch({ environmentId, input: {} });
-    if (scratch._tag === "Failure") return "failed" as const;
+    if (scratch._tag === "Failure") return failed;
     const project = scratch.value;
     const projectId = project.id;
     const {
@@ -64,7 +68,7 @@ export function usePropertyChat(environmentId: EnvironmentId) {
       projectDefaultModelSelection,
       carryModelSelection,
     } = readNewThreadDefaults(source, scopeProjectRef(environmentId, projectId), project);
-    if (!config) return "failed" as const;
+    if (!config) return failed;
     const { stickyActiveProvider, stickyModelSelectionByProvider } =
       useComposerDraftStore.getState();
     const preferred = projectDefaultModelSelection ?? carryModelSelection;
@@ -93,14 +97,13 @@ export function usePropertyChat(environmentId: EnvironmentId) {
         modelSelectionExplicit: false,
       },
     );
-    // This shortcut skips ChatComposer, so its send checks must also run here.
-    if (
-      !entry ||
-      !selectedModel ||
-      !isProviderInstancePickerReady(entry) ||
-      getAntigravitySendBlockReason(entry.snapshot, selectedModel) !== null
-    ) {
-      return "failed" as const;
+    if (!entry || !selectedModel) return { error: gt`No provider available` };
+    // Antigravity can send a saved model while sign-in status is still unknown.
+    if (entry.driverKind === "antigravity") {
+      const error = getAntigravitySendBlockReason(entry.snapshot, selectedModel);
+      if (error) return { error };
+    } else if (!isProviderInstancePickerReady(entry)) {
+      return { error: gt`Provider for ${{ model: selectedModel }} is unavailable.` };
     }
     const compatible = resolveCompatibleRuntimeMode(
       defaultRuntimeMode,
@@ -111,7 +114,9 @@ export function usePropertyChat(environmentId: EnvironmentId) {
       compatible.mode,
       compatible.modes,
     );
-    if (!runtimeMode) return "failed" as const;
+    if (!runtimeMode) {
+      return { error: runtimeModeDenial(config.managedPolicy, compatible.mode) ?? failed.error };
+    }
     const modelSelection = createModelSelection(
       entry.instanceId,
       selectedModel,
@@ -140,7 +145,7 @@ export function usePropertyChat(environmentId: EnvironmentId) {
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
       // Launch can fail reading the projection after the server accepted the first message.
-      if (isAuthorizationError(error) || wasLaunchThreadIdTaken(error)) return "failed" as const;
+      if (isAuthorizationError(error) || wasLaunchThreadIdTaken(error)) return failed;
       toastManager.add({
         type: "warning",
         title: gt`Check your chats before trying again. The request may have been sent.`,

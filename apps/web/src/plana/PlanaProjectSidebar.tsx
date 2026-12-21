@@ -1098,12 +1098,12 @@ function ItemDialog(
     setSaving(true);
     setError(null);
     const outcome = await startChat(designation, prompt);
-    if (outcome !== "failed") {
+    if (typeof outcome === "string") {
       props.onClose();
       if (outcome === "opened") props.onNavigate?.();
       return;
     }
-    setError(gt`Could not start the chat.`);
+    setError(outcome.error);
     setSaving(false);
   };
   const submit = async () => {

@@ -103,7 +103,7 @@ Test with two controlled inbox aliases. Open the owner's invitation, set a passw
 1. Run `node infra/plana/scripts/pack-sandbox-t3.ts` from the repository root. In `infra/plana`, deploy Sandbox Wake with `alchemy deploy sandboxWake.run.ts --stage prod`. This creates the sandbox backup bucket the policy Worker binds.
 2. Deploy the policy Worker with `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
 3. Deploy the relay with `alchemy deploy --stage prod` in `infra/relay`, with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups use the `PlanaPolicyApi` service binding.
-4. Verify a BetterAuth token against both the prod policy Worker and the prod relay's sandbox path, then promote the staged web build via `Deploy Web` (`workflow_dispatch` with `promote_betterauth: true`) and set repo variable `PLANA_AUTH_PROD_READY=true` to re-enable automatic `main` web promotion.
+4. After CI passes on `main`, Deploy Web publishes the current commit to [staging](https://staging.dashboard.planasolutions.ai). Check that build and verify a BetterAuth token against the production policy Worker and relay sandbox path. Run Deploy Web on the same `main` commit with `promote_betterauth: true` to rebuild with production URLs and publish it. If `main` has moved, verify the newer build first.
 
 > Note: self-service `/delete-user` is disabled; account deletions currently go through internal `PlanaAuth.deleteUser`, which requires relay acceptance of `user.deleted` before touching D1 rows.
 

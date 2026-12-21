@@ -8,7 +8,8 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Effect } from "effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import type { createScratchProjectActions } from "../hooks/useScratchProject";
@@ -19,6 +20,7 @@ import { environmentSession, sessionHasScope } from "../state/session";
 import {
   caseDisplayKey,
   caseIssueKey,
+  ROOT_VIEW,
   decodeProjectCase,
   decodeProjectCases,
   type ProjectCase,
@@ -30,6 +32,7 @@ import {
   caseLinks,
   planaCatalog,
   planaSidebarView,
+  projectCaseRead,
 } from "./projectSidebarState";
 import { readCachedSidebarTool, sidebarCacheKey } from "./sidebarCache";
 
@@ -126,13 +129,52 @@ export const planaNewChat = Atom.make((get): NewChat | null => {
     return null;
   const selected = app && get(selectedProject({ environmentId, app }));
   if (!app || !selected) return { environmentId, project: null };
-  const { project } = selected;
-  const desks = get(planaDeskProjects);
+  return projectChatTarget(environmentId, app, selected.project, get(planaDeskProjects));
+});
+
+export function projectChatTarget(
+  environmentId: EnvironmentId,
+  app: PropertyApp,
+  project: ProjectCase | undefined,
+  desks: ReadonlyMap<string, ScopedProjectRef | null> | null,
+): ProjectChat | null {
   if (!project || project.deletedAt || !desks) return null;
   const deskProject = desks.get(caseIssueKey(app.id, project).scope);
-  if (deskProject === null) return null;
-  return { environmentId, app, project, deskProject };
-});
+  return deskProject === null ? null : { environmentId, app, project, deskProject };
+}
+
+export async function resolveProjectChatLink(
+  environmentId: EnvironmentId,
+  app: PropertyApp,
+  desk: string,
+  key: string,
+) {
+  const data = await Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, projectCaseRead(environmentId, app, desk, key), {
+      suspendOnWaiting: true,
+    }).pipe(
+      Effect.zipWith(
+        AtomRegistry.getResult(
+          appAtomRegistry,
+          issueTrackerEnvironment.connections({ environmentId, input: {} }),
+          { suspendOnWaiting: true },
+        ),
+        (result) => result,
+        { concurrent: true },
+      ),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
+  const project = decodeProjectCase(data?.structuredContent).find(
+    (item) => item.desk === desk && item.key === key,
+  );
+  return projectChatTarget(
+    environmentId,
+    app,
+    project,
+    appAtomRegistry.get(deskProjectsFor(environmentId)),
+  );
+}
 
 type ScratchActions = ReturnType<typeof createScratchProjectActions>;
 type ChatActions = {
@@ -140,22 +182,47 @@ type ChatActions = {
   readonly handleNewThread: NewThreadHandler;
   readonly openScratchProject: ScratchActions["openScratchProject"];
   readonly onNavigate?: () => void;
+  readonly isCurrent?: () => boolean;
 };
+
+const latestNavigation = new WeakMap<AnyRouter, symbol>();
+
+export function captureProjectNavigation(router: AnyRouter) {
+  const location = router.state.location;
+  const request = latestNavigation.get(router);
+  return () => router.state.location === location && latestNavigation.get(router) === request;
+}
+
+export function beginProjectNavigation(
+  router: AnyRouter,
+  environmentId: EnvironmentId,
+  appId?: string,
+) {
+  latestNavigation.set(router, Symbol());
+  const current = captureProjectNavigation(router);
+  if (!appId) return current;
+  const view = planaSidebarView(environmentId, appId);
+  const selection = appAtomRegistry.get(view);
+  return () => current() && appAtomRegistry.get(view) === selection;
+}
 
 export async function startProjectChat(
   { environmentId, app, project, deskProject }: ProjectChat,
-  { router, handleNewThread, openScratchProject, onNavigate }: ChatActions,
+  { router, handleNewThread, openScratchProject, onNavigate, isCurrent }: ChatActions,
 ) {
   if (project.deletedAt) return;
+  const current = isCurrent ?? beginProjectNavigation(router, environmentId, app.id);
   let workspace = deskProject;
   if (!workspace) {
-    const scratch = await openScratchProject(environmentId);
-    if (!scratch) return;
+    const scratch = await openScratchProject(environmentId, undefined, current);
+    if (!scratch || !current()) return;
     workspace = scopeProjectRef(environmentId, scratch.id);
   }
   onNavigate?.();
+  const request = latestNavigation.get(router);
   const started = await handleNewThread(workspace);
-  if (!started) return;
+  // Opening the draft changes the route itself. Only a newer request can supersede its link.
+  if (!started || latestNavigation.get(router) !== request) return;
   caseLinks.request(appAtomRegistry, {
     threadRef: scopeThreadRef(environmentId, started.threadId),
     projectId: workspace.projectId,
@@ -184,6 +251,17 @@ export async function startPlanaChat(
     await startProjectChat(target, actions);
     return;
   }
+  const catalog = appAtomRegistry.get(planaCatalog);
+  const isCurrent = beginProjectNavigation(
+    actions.router,
+    target.environmentId,
+    catalog?.environmentId === target.environmentId ? catalog.app?.id : undefined,
+  );
   actions.onNavigate?.();
-  return actions.startScratchThread(target.environmentId);
+  // Reusing the open draft leaves the route unchanged, so usePlanaChat may not reset the sidebar.
+  return actions.startScratchThread(target.environmentId, isCurrent, () => {
+    if (catalog?.environmentId === target.environmentId && catalog.app) {
+      appAtomRegistry.set(planaSidebarView(target.environmentId, catalog.app.id), ROOT_VIEW);
+    }
+  });
 }

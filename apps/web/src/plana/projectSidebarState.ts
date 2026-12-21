@@ -2,12 +2,14 @@ import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
+  awaitAtomResult,
   environmentSessionGenerationAtom,
   runAtomCommand,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  parseExecutorDeskScope,
   ProjectId,
   ScopedThreadRef,
   ThreadIssueKey,
@@ -30,6 +32,8 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
 import { pageAppId } from "@t3tools/shared/mcpApp";
+import { readThreadShell } from "../state/entities";
+import { orchestrationEnvironment } from "../state/orchestration";
 import { mcpAppEnvironment } from "../state/mcpApps";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
@@ -37,6 +41,8 @@ import {
   decodeProjectFileAccess,
   decodeProjectCase,
   findPropertyApp,
+  isExecutorAppLink,
+  linkedCase,
   ROOT_VIEW,
   type PlanaSidebarView,
   type ProjectFileTarget,
@@ -108,11 +114,15 @@ export function createCaseLinkAtoms(options: {
     },
   ).pipe(Atom.keepAlive, Atom.withLabel("plana:case-links:pending"));
 
-  const clear = (registry: AtomRegistry.AtomRegistry, threadRef: ScopedThreadRef) => {
+  const clear = (
+    registry: AtomRegistry.AtomRegistry,
+    threadRef: ScopedThreadRef,
+    before?: StoredCaseLinks,
+  ) => {
     const id = scopedThreadKey(threadRef);
-    failures.delete(id);
     const current = registry.get(pending);
-    if (current.some((entry) => linkId(entry.link) === id)) {
+    if (current.some((entry) => linkId(entry.link) === id && (!before || before.includes(entry)))) {
+      failures.delete(id);
       registry.set(
         pending,
         current.filter((entry) => linkId(entry.link) !== id),
@@ -279,8 +289,15 @@ export function enterPlanaPage(
 
 const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
-export const planaCatalog = Atom.make((get) => {
-  const environmentId = get(globalEnvironmentIdAtom);
+export const planaCatalogFor = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) => readPlanaCatalog(get, environmentId)),
+);
+
+export const planaCatalog = Atom.make((get) =>
+  get(planaCatalogFor(get(globalEnvironmentIdAtom))),
+).pipe(Atom.withLabel("plana:catalog"));
+
+function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | null) {
   if (environmentId === null) {
     if (!STARTING_LOOK) return null;
     const [only, other] = enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom));
@@ -347,7 +364,7 @@ export const planaCatalog = Atom.make((get) => {
         )
       : visible;
   return { environmentId, pages, hidden, shown, app, livePages };
-}).pipe(Atom.withLabel("plana:catalog"));
+}
 
 export const planaChatEnvironment = Atom.map(
   planaCatalog,
@@ -399,6 +416,18 @@ const appToolResult = Atom.family((request: PageRequest) =>
     );
   }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),
 );
+
+export function projectCaseRead(
+  environmentId: EnvironmentId,
+  app: { id: string; showCaseTool: string },
+  desk: string,
+  key: string,
+) {
+  return appToolResult({
+    environmentId,
+    input: { pageTool: app.showCaseTool, name: app.id + ".cases.get", arguments: { desk, key } },
+  });
+}
 
 export function projectFilesRead(
   environmentId: EnvironmentId,
@@ -517,11 +546,18 @@ export const devDocumentAppId =
     ? "cpamp-trial"
     : null;
 
+export const documentLibraryTool = (app: McpAppPagesApp) => app.id + ".artifacts.library";
+
+export function hasDocumentLibrary(app: McpAppPagesApp) {
+  const tool = documentLibraryTool(app);
+  return app.pages.some((page) => page.sidebar && page.pageTool === tool);
+}
+
 export function documentApp(apps: ReadonlyArray<McpAppPagesApp>) {
   return apps.find(
     (app) =>
       app.id === (devDocumentAppId ?? "arbetsdokument-local") &&
-      app.pages.some((page) => page.pageTool === app.id + ".artifacts.library" && page.sidebar) &&
+      hasDocumentLibrary(app) &&
       app.pages.some((page) => page.pageTool === app.id + ".artifacts.open" && page.readOnly),
   );
 }
@@ -535,6 +571,38 @@ function refreshApp(
   mcpAppPages.applyPagesChanged(registry, environmentId, { app });
 }
 
+async function loadOriginalThread(
+  registry: AtomRegistry.AtomRegistry,
+  { environmentId, threadId }: ScopedThreadRef,
+) {
+  const matches = (entry: { id: string }) => entry.id === threadId;
+  const result = await Effect.runPromiseExit(
+    Effect.gen(function* () {
+      const family = orchestrationEnvironment.threadFamily({ environmentId, input: { threadId } });
+      const original = (yield* awaitAtomResult(registry, family)).threads.find(matches);
+      if (original) return original;
+      // The family excludes archived originals. Deleted originals have no links to inherit.
+      const archive = orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} });
+      return (yield* awaitAtomResult(registry, archive, { refresh: true })).threads.find(matches);
+    }),
+  );
+  if (result._tag === "Failure") throw Error();
+  return result.value;
+}
+
+export async function readThreadProject(
+  registry: AtomRegistry.AtomRegistry,
+  ref: ScopedThreadRef,
+  { appId, shown }: { appId: string; shown: ReadonlyArray<McpAppPagesApp> },
+) {
+  const thread = readThreadShell(ref) ?? (await loadOriginalThread(registry, ref));
+  const links = thread?.issues?.filter((issue) => isExecutorAppLink(issue, null));
+  const link = linkedCase(links, appId);
+  const desk = link && parseExecutorDeskScope(link.scope);
+  if (!link || !desk || (desk.app !== appId && !findPropertyApp(shown, desk.app))) return null;
+  return { ...desk, key: link.key };
+}
+
 export async function saveAnswer(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
@@ -542,6 +610,7 @@ export async function saveAnswer(
   answer: {
     name: string;
     source: string;
+    project?: { app: string; desk: string; key: string };
     text: string;
     visualizations: ReadonlyArray<{ title: string; body: string }>;
   },
@@ -557,7 +626,7 @@ export async function saveAnswer(
   const result = await invoke(registry, {
     environmentId,
     input: {
-      pageTool: app.id + ".artifacts.library",
+      pageTool: documentLibraryTool(app),
       name: app.id + ".artifacts.save_answer",
       arguments: app.id === devDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
     },

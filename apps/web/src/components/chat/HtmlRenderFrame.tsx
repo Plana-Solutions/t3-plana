@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
@@ -42,6 +42,7 @@ function rememberContentHeight(attachmentId: string, height: number) {
 export function HtmlRenderFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
+  readonly sourceThreadId: ThreadId;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -107,7 +108,14 @@ export function HtmlRenderFrame(props: {
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
             {documentSaveEnabled && (
               <LocalDocumentsButton
-                source={{ kind: "html", title, attachmentId, environmentId: props.environmentId }}
+                source={{
+                  kind: "html",
+                  sourceThreadId: props.sourceThreadId,
+                  thread: props.threadRef ?? null,
+                  title,
+                  attachmentId,
+                  environmentId: props.environmentId,
+                }}
               />
             )}
             <SharedTooltipTrigger

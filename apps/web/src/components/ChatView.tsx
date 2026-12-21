@@ -333,6 +333,7 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { ProjectDetailsCard } from "../plana/ProjectDetailsCard";
 import { usePlanaChat } from "../plana/PlanaProjectSidebar";
 import { useUiSurfaces } from "../uiSurfaces";
 import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
@@ -992,6 +993,8 @@ export default function ChatView(props: ChatViewProps) {
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
   const planaChat = usePlanaChat(activeThread);
+  const projectDetails = workspaceDetailsVisible ? null : planaChat?.details;
+  const detailsVisible = workspaceDetailsVisible || !!projectDetails;
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -1186,6 +1189,7 @@ export default function ChatView(props: ChatViewProps) {
     (isServerThread ? activeThread?.runtimeMode : undefined) ??
     defaultRuntimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
+  const projectSendBlock = isLocalDraftThread ? (planaChat?.sendBlock ?? null) : null;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
   // Turn items can lag projection hydration; keep the environment locked through that gap.
@@ -3350,6 +3354,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
+    projectBlocked: projectSendBlock !== null,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
     currentRouteThreadKeyRef,
@@ -3818,7 +3823,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar && workspaceDetailsVisible}
+      showThreadPanelControl={!inlineRightPanelOwnsTitleBar && detailsVisible}
       showTerminalControl={devVisible}
       showRightPanelControl={devVisible}
     />
@@ -3900,12 +3905,10 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot &&
             !rightPanelControlsInPanel &&
-            (devVisible || workspaceDetailsVisible)
+            (devVisible || detailsVisible)
               ? panelLayoutControls
               : null}
-            {inlineRightPanelOwnsTitleBar && workspaceDetailsVisible
-              ? threadPanelHeaderControl
-              : null}
+            {inlineRightPanelOwnsTitleBar && detailsVisible ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4159,6 +4162,7 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {isLocalDraftThread && planaChat?.retryRow}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4235,7 +4239,8 @@ export default function ChatView(props: ChatViewProps) {
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
-                                    : ((missingWorkspace && !queuedRunEdit.isEditing
+                                    : (projectSendBlock ??
+                                      (missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
@@ -4485,7 +4490,14 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
 
-            {embedded || !workspaceDetailsVisible ? null : (
+            {!embedded && projectDetails && detailsCardThread ? (
+              <ProjectDetailsCard
+                {...projectDetails}
+                threadRef={detailsCardThread}
+                anchor={threadPanelPopoverAnchorRef}
+                handle={threadPanelPopoverHandle}
+              />
+            ) : embedded || !workspaceDetailsVisible ? null : (
               <>
                 <ThreadDetailsPanel
                   anchor={threadPanelPopoverAnchorRef}

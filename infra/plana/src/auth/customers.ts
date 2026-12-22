@@ -220,7 +220,7 @@ const provisionCustomer = async (
     organizationId,
     email: address,
     role: "owner",
-    inviter: { name: "Plana", email: invite.inviterEmail },
+    inviterEmail: invite.inviterEmail,
     ownerAction: invite.action,
   });
   return { ...result, owner: "pending", invited: true };

@@ -660,7 +660,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
             organizationId,
             email: "admin@keepowner.test",
             role: "admin",
-            inviter: { name: "Plana", email: "noreply@plana.test" },
+            inviterEmail: "noreply@plana.test",
           },
         ),
       );
@@ -699,42 +699,16 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
 
         // Simulate a unique-constraint collision where orgB inserted the membership first.
         const racedEmail = "contested@race.test";
-        const createdUser = yield* Effect.promise(() =>
-          context.internalAdapter.createUser(
-            { email: racedEmail, name: "contested", emailVerified: false },
-            { method: "plana-invite" },
-          ),
-        );
-        let firstRead = true;
         const racingContext: InviteContext = {
-          baseURL: context.baseURL,
           internalAdapter: context.internalAdapter,
           adapter: {
-            findOne: context.adapter.findOne.bind(context.adapter),
-            update: context.adapter.update.bind(context.adapter),
-            findMany: async <T>(query: Parameters<InviteContext["adapter"]["findMany"]>[0]) => {
-              if (query.model === "member" && firstRead) {
-                firstRead = false;
-                return [] as T[];
-              }
-              return context.adapter.findMany<T>(query);
-            },
-            create: async <T extends Record<string, unknown>, R = T>(
-              input: Parameters<InviteContext["adapter"]["create"]>[0],
-            ): Promise<R> => {
-              if (input.model === "member") {
-                await context.adapter.create({
-                  model: "member",
-                  data: {
-                    organizationId: orgB,
-                    userId: createdUser.id,
-                    role: "member",
-                    createdAt: DateTime.toDate(DateTime.nowUnsafe()),
-                  },
-                });
-                throw new Error("UNIQUE constraint failed: member.userId");
-              }
-              return context.adapter.create(input) as Promise<R>;
+            ...context.adapter,
+            create: async (input) => {
+              await context.adapter.create({
+                ...input,
+                data: { ...input.data, organizationId: orgB },
+              });
+              throw new Error("UNIQUE constraint failed: member.userId");
             },
           },
         };
@@ -751,7 +725,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
               organizationId: orgA,
               email: racedEmail,
               role: "admin",
-              inviter: { name: "Owner", email: "owner@racea.test" },
+              inviterEmail: "owner@racea.test",
             },
           ).then(
             () => null,

@@ -77,11 +77,9 @@ const PENDING_BATCH_SIZE = 25;
 const isSandboxEnsureError = Schema.is(EnvironmentWakeClient.SandboxEnsureError);
 // A notice that keeps failing (for example, a dead address) stops being retried after this.
 const NOTICE_GIVE_UP = Duration.days(1);
-
-const identityKey = (identity: {
-  readonly environmentId: string;
-  readonly environmentPublicKey: string;
-}) => `${identity.environmentId}\u0000${identity.environmentPublicKey}`;
+const encodeKeys = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
+);
 
 /** Hard-deletes everything the relay holds for a cloud account. Safe to retry. */
 export class AccountDeletion extends Context.Service<
@@ -163,11 +161,6 @@ const make = Effect.gen(function* () {
         .where(eq(relayManagedEndpointAllocations.userId, userId)),
     ]).pipe(Effect.mapError(fail("list-environments")));
     const environmentIds = [...new Set([...links, ...allocations].map((row) => row.environmentId))];
-    // Credentials and activity rows belong to an environment identity (id and key), not an account.
-    const identities = [...new Map(links.map((link) => [identityKey(link), link])).entries()]
-      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([, identity]) => identity);
-
     // Unlink only logs a failed clear; here it must fail the pass while the allocation that names
     // the inbox still exists, or a retry could no longer find it.
     const { managedEndpointNamespace } = config;
@@ -213,13 +206,18 @@ const make = Effect.gen(function* () {
     yield* transactions
       .withTransaction(
         Effect.gen(function* () {
-          // Linking takes this lock while writing a link and its credential, so a link another
-          // account makes for the same environment either commits before the check below or
-          // waits for this transaction. Sorted, so two deletions cannot deadlock.
-          for (const identity of identities) {
-            yield* db.execute(
-              sql`select pg_advisory_xact_lock(hashtext(${identity.environmentId}), hashtext(${identity.environmentPublicKey}))`,
-            );
+          // Links are unique per (user, environment). Linking takes the same lock. Acquire
+          // them in a stable order, then use a fresh statement snapshot after any wait.
+          const keys = new Map(
+            links.map((link) => [link.environmentId, link.environmentPublicKey]),
+          );
+          const targets = sql`jsonb_each_text(${yield* encodeKeys(Object.fromEntries(keys))}::jsonb)
+            as target(environment_id, environment_public_key)`;
+          if (keys.size > 0) {
+            yield* db.execute(sql`
+              select pg_advisory_xact_lock(hashtext(environment_id), hashtext(environment_public_key))
+              from ${targets} order by environment_id collate "C"
+            `);
           }
           const deletedLinks = yield* db
             .delete(relayEnvironmentLinks)
@@ -230,36 +228,33 @@ const make = Effect.gen(function* () {
             });
           // A link written after the identities were read is not locked or cleaned below. Roll
           // back and let the next sweep start over with it.
-          const locked = new Set(identities.map(identityKey));
-          const unlocked = deletedLinks.filter((link) => !locked.has(identityKey(link)));
+          const unlocked = deletedLinks.filter(
+            (link) => keys.get(link.environmentId) !== link.environmentPublicKey,
+          );
           if (unlocked.length > 0) {
             return yield* fail("delete-rows")(
               new Error(`${unlocked.length} link(s) changed during deletion; retrying`),
             );
           }
-          for (const identity of identities) {
-            const sameIdentity = (
-              table:
-                | typeof relayEnvironmentLinks
-                | typeof relayEnvironmentCredentials
-                | typeof relayAgentActivityRows,
-            ) =>
-              and(
-                eq(table.environmentId, identity.environmentId),
-                eq(table.environmentPublicKey, identity.environmentPublicKey),
-              );
-            const stillLinked = yield* db
-              .select({ environmentId: relayEnvironmentLinks.environmentId })
-              .from(relayEnvironmentLinks)
-              .where(
-                and(sameIdentity(relayEnvironmentLinks), isNull(relayEnvironmentLinks.revokedAt)),
+          if (keys.size > 0) {
+            // Keep the link probe indexed. NOT EXISTS can plan a full scan for a single deletion.
+            yield* db.execute(sql`
+              with orphaned as materialized (
+                select * from ${targets}
+                where (
+                  select 1 from ${relayEnvironmentLinks} l
+                  where l.environment_id = target.environment_id
+                    and l.environment_public_key = target.environment_public_key
+                    and l.revoked_at is null
+                  limit 1
+                ) is null
+              ), removed_credentials as (
+                delete from ${relayEnvironmentCredentials}
+                where (environment_id, environment_public_key) in (select * from orphaned)
               )
-              .limit(1);
-            if (stillLinked.length > 0) continue;
-            yield* db
-              .delete(relayEnvironmentCredentials)
-              .where(sameIdentity(relayEnvironmentCredentials));
-            yield* db.delete(relayAgentActivityRows).where(sameIdentity(relayAgentActivityRows));
+              delete from ${relayAgentActivityRows}
+              where (environment_id, environment_public_key) in (select * from orphaned)
+            `);
           }
           yield* db.delete(relayLiveActivities).where(eq(relayLiveActivities.userId, userId));
           yield* db.delete(relayMobileDevices).where(eq(relayMobileDevices.userId, userId));
@@ -312,26 +307,28 @@ const make = Effect.gen(function* () {
     );
     const pending = yield* (
       db
-        .select()
+        .select({
+          userId: relayAccountDeletions.userId,
+          requestedAt: relayAccountDeletions.requestedAt,
+          attempts: relayAccountDeletions.attempts,
+        })
         .from(relayAccountDeletions)
         .where(isNull(relayAccountDeletions.completedAt))
         // Fewest failures first, so deletions that keep failing cannot starve newer ones.
         .orderBy(asc(relayAccountDeletions.attempts), asc(relayAccountDeletions.requestedAt))
         .limit(PENDING_BATCH_SIZE)
-        .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })))
     );
     let completed = 0;
     let failed = 0;
     for (const row of pending) {
       const result = yield* deleteAccount({ userId: row.userId }).pipe(
-        Effect.as("deleted" as const),
         Effect.catchTags({
           AccountDeletionFailed: (error) =>
             row.requestedAt > settledBefore &&
             error.stage === "delete-sandbox" &&
             isSandboxEnsureError(error.cause) &&
             error.cause.reason === "delete_pending"
-              ? Effect.succeed("pending" as const)
+              ? Effect.void
               : Effect.fail(error),
         }),
         Effect.exit,
@@ -346,15 +343,13 @@ const make = Effect.gen(function* () {
         yield* db
           .update(relayAccountDeletions)
           .set({ attempts: sql`${relayAccountDeletions.attempts} + 1` })
-          .where(eq(relayAccountDeletions.userId, row.userId))
-          .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-      } else if (result.value === "deleted" && row.requestedAt <= settledBefore) {
+          .where(eq(relayAccountDeletions.userId, row.userId));
+      } else if (row.requestedAt <= settledBefore) {
         completed += 1;
         yield* db
           .update(relayAccountDeletions)
           .set({ completedAt: DateTime.formatIso(yield* DateTime.now) })
-          .where(eq(relayAccountDeletions.userId, row.userId))
-          .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+          .where(eq(relayAccountDeletions.userId, row.userId));
       }
     }
 
@@ -372,8 +367,7 @@ const make = Effect.gen(function* () {
           lte(relayAccountDeletions.completedAt, giveUpBefore),
         ),
       )
-      .returning({ userId: relayAccountDeletions.userId })
-      .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+      .returning({ userId: relayAccountDeletions.userId });
     for (const notice of expired) {
       yield* Effect.logWarning("Gave up on an account deletion notice", {
         "relay.user_id": notice.userId,
@@ -395,8 +389,7 @@ const make = Effect.gen(function* () {
         sql`${relayAccountDeletions.notifyFailedAt} asc nulls first`,
         relayAccountDeletions.completedAt,
       )
-      .limit(PENDING_BATCH_SIZE)
-      .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+      .limit(PENDING_BATCH_SIZE);
     let noticesSent = 0;
     for (const notice of notices) {
       if (notice.notifyEmail === null) continue;
@@ -409,16 +402,14 @@ const make = Effect.gen(function* () {
         yield* db
           .update(relayAccountDeletions)
           .set({ notifyFailedAt: DateTime.formatIso(yield* DateTime.now) })
-          .where(eq(relayAccountDeletions.userId, notice.userId))
-          .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+          .where(eq(relayAccountDeletions.userId, notice.userId));
         continue;
       }
       noticesSent += 1;
       yield* db
         .update(relayAccountDeletions)
         .set({ notifyEmail: null })
-        .where(eq(relayAccountDeletions.userId, notice.userId))
-        .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+        .where(eq(relayAccountDeletions.userId, notice.userId));
     }
 
     yield* Effect.annotateCurrentSpan({
@@ -428,7 +419,10 @@ const make = Effect.gen(function* () {
       "relay.account_deletion.notices_sent": noticesSent,
     });
     return { completed, failed };
-  }).pipe(Effect.withSpan("relay.account_deletion.process_pending"));
+  }).pipe(
+    Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })),
+    Effect.withSpan("relay.account_deletion.process_pending"),
+  );
 
   return AccountDeletion.of({ request, unlinkSandbox, deleteAccount, processPending });
 });

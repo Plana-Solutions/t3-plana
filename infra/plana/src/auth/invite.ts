@@ -14,7 +14,6 @@ type AuthContext = Awaited<Auth["$context"]>;
 
 /** The slice of the auth context that inviting uses, so any configured instance fits. */
 export interface InviteContext {
-  readonly baseURL: AuthContext["baseURL"];
   readonly adapter: Pick<AuthContext["adapter"], "findOne" | "findMany" | "create" | "update">;
   readonly internalAdapter: Pick<
     AuthContext["internalAdapter"],
@@ -25,7 +24,7 @@ export interface InviteContext {
 const INVITE_LINK_DAYS = 7;
 const ROLE_LABELS = { owner: "Ägare", admin: "Administratör", member: "Medlem" } as const;
 
-export type InviteRole = keyof typeof ROLE_LABELS;
+type InviteRole = keyof typeof ROLE_LABELS;
 
 export interface InviteDeps {
   readonly sendEmail: SendPlanaEmail;
@@ -34,12 +33,12 @@ export interface InviteDeps {
   readonly sendAccountEvent: SendAccountEvent;
 }
 
-export interface InviteInput {
+interface InviteInput {
   readonly ownerAction?: "invite" | "resend";
   readonly organizationId: string;
   readonly email: string;
   readonly role: InviteRole;
-  readonly inviter: { readonly name: string; readonly email: string };
+  readonly inviterEmail: string;
 }
 
 export class InviteError extends Schema.TaggedError<InviteError>()("InviteError", {
@@ -66,7 +65,7 @@ export const isActivated = (found: {
   readonly accounts: ReadonlyArray<unknown>;
 }): boolean => found.user.emailVerified || found.accounts.length > 0;
 
-export const ensureInvitedUser = async (context: InviteContext, email: string) => {
+const ensureInvitedUser = async (context: InviteContext, email: string) => {
   const existing = await context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
   if (existing !== null) return { ...existing, newUser: false };
   try {
@@ -105,36 +104,36 @@ export const inviteMember = async (
   if (organization === null) throw new InviteError({ reason: "organization_not_found" });
 
   const { user, accounts, newUser } = await ensureInvitedUser(context, email);
-  const memberships = await context.adapter.findMany<{
-    id: string;
-    organizationId: string;
-    role: string;
-  }>({
-    model: "member",
-    where: [{ field: "userId", value: user.id }],
-  });
-  // A company invitation must never enroll platform staff or move someone between companies.
-  if (
-    ("role" in user && user.role != null && user.role !== "user") ||
-    memberships.some((member) => member.organizationId !== organization.id)
-  ) {
+  if ("role" in user && user.role != null && user.role !== "user") {
     throw new InviteError({ reason: "in_other_organization" });
   }
-  const current = memberships[0];
   const initialOwner = input.ownerAction === "invite";
   const activated = isActivated({ user, accounts });
+  const pendingMembership = async () => {
+    const memberships = await context.adapter.findMany<{
+      id: string;
+      organizationId: string;
+      role: string;
+    }>({
+      model: "member",
+      where: [{ field: "userId", value: user.id }],
+    });
+    if (memberships.some((member) => member.organizationId !== organization.id)) {
+      throw new InviteError({ reason: "in_other_organization" });
+    }
+    const current = memberships[0];
+    if (current && (activated || initialOwner)) throw new InviteError({ reason: "already_member" });
+    return current;
+  };
+
+  let member = await pendingMembership();
   if (
-    (input.ownerAction === "resend" && primaryRole(current?.role) !== "owner") ||
-    (initialOwner && activated) ||
-    (current !== undefined && (activated || initialOwner))
+    (input.ownerAction === "resend" && primaryRole(member?.role) !== "owner") ||
+    (initialOwner && activated)
   ) {
     throw new InviteError({ reason: "already_member" });
   }
-  const invitedRole = (stored: unknown): InviteRole =>
-    primaryRole(stored) === "owner" ? "owner" : input.role;
-  let role = invitedRole(current?.role);
-
-  if (current === undefined) {
+  if (!member) {
     const data = { id: user.id, orgId: organization.id };
     // Removing a member deletes the auth row but retains the sandbox's company binding.
     if (!newUser) {
@@ -149,8 +148,6 @@ export const inviteMember = async (
         });
       }
     }
-    let created = false;
-    let winner: { id: string; organizationId: string; role: string } | undefined;
     try {
       await context.adapter.create({
         model: "member",
@@ -160,22 +157,14 @@ export const inviteMember = async (
           ...(initialOwner ? { id: `initial-owner-${organization.id}` } : {}),
           organizationId: organization.id,
           userId: user.id,
-          role,
+          role: input.role,
           createdAt: DateTime.toDate(DateTime.nowUnsafe()),
         },
       });
-      created = true;
     } catch (error) {
-      // `plana_member_userId_unique` enforces one membership per user; re-read the winning row.
-      const raced = await context.adapter.findMany<{
-        id: string;
-        organizationId: string;
-        role: string;
-      }>({
-        model: "member",
-        where: [{ field: "userId", value: user.id }],
-      });
-      if (raced.length === 0) {
+      // A concurrent invite can win the unique userId insert. Apply the same rules to its row.
+      member = await pendingMembership();
+      if (!member) {
         if (
           initialOwner &&
           (await context.adapter.findOne({
@@ -189,28 +178,19 @@ export const inviteMember = async (
           throw new InviteError({ reason: "already_member" });
         throw error;
       }
-      if (raced.some((member) => member.organizationId !== organization.id)) {
-        throw new InviteError({ reason: "in_other_organization" });
-      }
-      winner = raced[0];
     }
-    if (created) {
+    if (!member) {
       await Effect.runPromise(
         deps.sendAccountEvent({ type: "user.created", data }).pipe(Effect.ignore),
       );
-    } else if (winner !== undefined) {
-      if (activated || initialOwner) throw new InviteError({ reason: "already_member" });
-      role = invitedRole(winner.role);
-      await context.adapter.update({
-        model: "member",
-        where: [{ field: "id", value: winner.id }],
-        update: { role },
-      });
     }
-  } else if (role !== current.role) {
+  }
+
+  const role = primaryRole(member?.role) === "owner" ? "owner" : input.role;
+  if (member && role !== member.role) {
     await context.adapter.update({
       model: "member",
-      where: [{ field: "id", value: current.id }],
+      where: [{ field: "id", value: member.id }],
       update: { role },
     });
   }
@@ -229,7 +209,7 @@ export const inviteMember = async (
       to: email,
       subject: `Du har blivit inbjuden till ${company} på Plana`,
       text: [
-        `${input.inviter.email} har bjudit in dig till ${company} på Plana.`,
+        `${input.inviterEmail} har bjudit in dig till ${company} på Plana.`,
         `Din roll är ${ROLE_LABELS[role]}.`,
         "",
         `Välj ett lösenord inom ${INVITE_LINK_DAYS} dagar för att komma igång.`,
@@ -296,7 +276,7 @@ export const planaInvitePlugin = (deps: InviteDeps) =>
             organizationId,
             email: ctx.body.email,
             role: ctx.body.role,
-            inviter: { name: user.name, email: user.email },
+            inviterEmail: user.email,
           }).catch((error: unknown) => {
             if (isInviteError(error)) {
               const [status, message] = REFUSALS[error.reason];

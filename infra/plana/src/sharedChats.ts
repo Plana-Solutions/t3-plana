@@ -64,6 +64,19 @@ const allowed = new Set([
   "render",
 ]);
 
+// CROSS JOIN keeps the lookup on the supplied emails and member.userId even without
+// SQLite statistics. IN collapses duplicates, so only a complete, distinct list can match.
+export const registerChatSql = `WITH emails AS (SELECT value FROM json_each(?)),
+recipients AS MATERIALIZED (
+  SELECT o.id AS owner, v.id AS viewer FROM member o
+  CROSS JOIN user u CROSS JOIN member v
+  WHERE o.organizationId=? AND o.userId=? AND u.email IN (SELECT value FROM emails)
+    AND v.userId=u.id AND v.organizationId=o.organizationId AND v.id<>o.id
+)
+INSERT INTO plana_chat_access(share_id,environment_id,owner_member,viewer_member,title)
+SELECT ?,?,owner,viewer,? FROM recipients
+WHERE (SELECT count(*) FROM recipients)=(SELECT count(*) FROM emails)`;
+
 // Both membership ids are pinned. A removed viewer or owner immediately disappears from this join.
 const access = ` FROM plana_chat_access a
   JOIN member v ON a.viewer_member=v.id
@@ -112,24 +125,20 @@ export const sharedChats = (config: {
     const body = yield* HttpServerRequest.schemaBodyJson(Registration).pipe(Effect.option);
     if (Option.isNone(body) || body.value.host !== (yield* endpoint(owner))) return denied;
     const { shareId, title, colleagues } = body.value;
-    const rows = yield* db
-      .prepare(`SELECT o.id AS owner, v.id AS viewer FROM member o
-      JOIN member v ON o.organizationId=v.organizationId AND v.id<>o.id
-      JOIN user u ON u.id=v.userId
-      WHERE o.organizationId=? AND o.userId=? AND u.email IN (SELECT value FROM json_each(?))`)
-      .bind(owner.orgId, owner.userId, yield* encodeColleagues(colleagues).pipe(Effect.orDie))
-      .all<{ owner: string; viewer: string }>();
-    if (rows.results.length !== colleagues.length) return denied;
-    yield* db.batch(
-      rows.results.map(({ owner: member, viewer }) =>
-        db
-          .prepare(
-            "INSERT INTO plana_chat_access(share_id,environment_id,owner_member,viewer_member,title) VALUES(?,?,?,?,?)",
-          )
-          .bind(shareId, owner.environmentId, member, viewer, title),
-      ),
-    );
-    return HttpServerResponse.empty({ status: 204 });
+    const result = yield* db
+      .prepare(registerChatSql)
+      .bind(
+        yield* encodeColleagues(colleagues).pipe(Effect.orDie),
+        owner.orgId,
+        owner.userId,
+        shareId,
+        owner.environmentId,
+        title,
+      )
+      .run();
+    return result.meta.changes === colleagues.length
+      ? HttpServerResponse.empty({ status: 204 })
+      : denied;
   });
 
   const viewerRoute = Effect.fn("SharedChats.viewer")(function* (route?: string) {

@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import { makeInMemoryOrgPolicyStorage, testRuntime } from "./policyTestLayer.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import { PolicyControlPlane, computePolicyEtag, layer as policyLayer } from "./service.ts";
+import { registerChatSql } from "./sharedChats.ts";
 
 describe("OrgPolicyObject SQLite storage", () => {
   it.effect("keeps issued prompt labels across restarts without replacing earlier revisions", () =>
@@ -180,49 +181,74 @@ it.effect("activates only a newer runtime for the same company outside the edita
 );
 
 it("keeps a company assignment intact on a conflicting D1 claim", () => {
-  const db = new NodeSqlite.DatabaseSync(":memory:");
-  try {
-    db.exec(
-      NodeFS.readFileSync(new URL("../migrations/0001_onboarding.sql", import.meta.url), "utf8"),
-    );
-    db.exec(
-      NodeFS.readFileSync(
-        new URL("../migrations/0003_native_onboarding.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    db.exec("INSERT INTO plana_provisioning(org_id) VALUES ('north'),('south')");
-    db.exec(
-      NodeFS.readFileSync(new URL("../migrations/0004_reporting.sql", import.meta.url), "utf8"),
-    );
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  db.exec(
+    NodeFS.readFileSync(new URL("../migrations/0001_onboarding.sql", import.meta.url), "utf8"),
+  );
+  db.exec(
+    NodeFS.readFileSync(
+      new URL("../migrations/0003_native_onboarding.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.exec("INSERT INTO plana_provisioning(org_id) VALUES ('north'),('south')");
+  db.exec(
+    NodeFS.readFileSync(new URL("../migrations/0004_reporting.sql", import.meta.url), "utf8"),
+  );
+  assert.equal(
+    db.prepare("SELECT outcome_profile FROM plana_provisioning WHERE org_id='north'").get()
+      ?.outcome_profile,
+    "standard",
+  );
+  const reserve = db.prepare(
+    "UPDATE OR IGNORE plana_provisioning SET reporting_id=? WHERE org_id=?",
+  );
+  assert.equal(reserve.run("a".repeat(64), "north").changes, 1);
+  assert.equal(reserve.run("a".repeat(64), "south").changes, 0);
+  const claim = db.prepare(
+    "UPDATE OR IGNORE plana_provisioning SET connection_id=?,app_id=?,bot_id=?,group_id=?,bucket=? WHERE org_id=?",
+  );
+  const keys = ["connection", "app", "bot", "group", "bucket"];
+  assert.equal(claim.run(...keys, "north").changes, 1);
+  for (const same of keys) {
     assert.equal(
-      db.prepare("SELECT outcome_profile FROM plana_provisioning WHERE org_id='north'").get()
-        ?.outcome_profile,
-      "standard",
+      claim.run(...keys.map((k) => (k === same ? k : k + "-south")), "south").changes,
+      0,
     );
-    const reserve = db.prepare(
-      "UPDATE OR IGNORE plana_provisioning SET reporting_id=? WHERE org_id=?",
-    );
-    assert.equal(reserve.run("a".repeat(64), "north").changes, 1);
-    assert.equal(reserve.run("a".repeat(64), "south").changes, 0);
-    const claim = db.prepare(
-      "UPDATE OR IGNORE plana_provisioning SET connection_id=?,app_id=?,bot_id=?,group_id=?,bucket=? WHERE org_id=?",
-    );
-    const keys = ["connection", "app", "bot", "group", "bucket"];
-    assert.equal(claim.run(...keys, "north").changes, 1);
-    for (const same of keys) {
-      assert.equal(
-        claim.run(...keys.map((k) => (k === same ? k : k + "-south")), "south").changes,
-        0,
-      );
-    }
-    assert.equal(claim.run(...keys.map((k) => k + "-south"), "south").changes, 1);
-    assert.equal(
-      db.prepare("SELECT org_id FROM plana_provisioning WHERE connection_id=?").get("connection")
-        ?.org_id,
-      "north",
-    );
-  } finally {
-    db.close();
   }
+  assert.equal(claim.run(...keys.map((k) => k + "-south"), "south").changes, 1);
+  assert.equal(
+    db.prepare("SELECT org_id FROM plana_provisioning WHERE connection_id=?").get("connection")
+      ?.org_id,
+    "north",
+  );
+});
+
+it("grants a shared chat only when every address is a distinct current colleague", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  db.exec(
+    NodeFS.readFileSync(new URL("../migrations/0002_shared_chats.sql", import.meta.url), "utf8"),
+  );
+  db.exec(`
+    CREATE TABLE user(id TEXT PRIMARY KEY, email TEXT UNIQUE);
+    CREATE TABLE member(id TEXT PRIMARY KEY, userId TEXT UNIQUE, organizationId TEXT);
+    INSERT INTO user VALUES ('o','owner@test'), ('a','a@test'), ('b','b@test'), ('c','c@test');
+    INSERT INTO member VALUES ('mo','o','north'), ('ma','a','north'), ('mb','b','north'), ('mc','c','south');
+  `);
+  const register = db.prepare(registerChatSql);
+  const grant = (...emails: string[]) =>
+    register.run(JSON.stringify(emails), "north", "o", "chat", "env", "Title").changes;
+  for (const invalid of ["owner@test", "a@test", "c@test", "missing@test"]) {
+    assert.equal(grant("a@test", invalid), 0);
+  }
+  assert.equal(grant("a@test", "b@test"), 2);
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT viewer_member FROM plana_chat_access WHERE owner_member='mo' ORDER BY viewer_member",
+      )
+      .all()
+      .map((row) => row.viewer_member),
+    ["ma", "mb"],
+  );
 });

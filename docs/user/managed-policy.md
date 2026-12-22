@@ -194,57 +194,6 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 
 A top-level `clientSettings` map sets defaults or locks browser/client preferences (such as `language`, `toolCallVisibility`, or `sidebarThreadSortOrder`) using the same `{ "value": ..., "locked": true | false }` shape as `settings`. Locked values override local user preferences while the policy is active; removing the policy restores the user's saved preferences.
 
-## Trace agents to Braintrust
-
-Claude and Codex export OpenTelemetry traces themselves, so tracing is a [provider pin](#providers): pin the exporter settings in the policy and keep the API key out of it. The same pins can carry a system prompt through `launchArgs` (`--append-system-prompt` for Claude, `developer_instructions` for Codex).
-
-```json
-{
-  "limits": {
-    "providers": {
-      "instances": {
-        "claudeAgent": {
-          "locked": true,
-          "environment": [
-            { "name": "CLAUDE_CODE_ENABLE_TELEMETRY", "value": "1" },
-            { "name": "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "value": "1" },
-            { "name": "OTEL_TRACES_EXPORTER", "value": "otlp" },
-            { "name": "OTEL_METRICS_EXPORTER", "value": "none" },
-            { "name": "OTEL_LOGS_EXPORTER", "value": "none" },
-            { "name": "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "value": "http/protobuf" },
-            {
-              "name": "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-              "value": "https://api.braintrust.dev/otel/v1/traces"
-            }
-          ],
-          "launchArgs": "--settings '{\"otelHeadersHelper\":\"/usr/local/bin/braintrust-otel-headers project_name:my-project\"}' --append-system-prompt 'You are an analyst working for Example Co.'"
-        },
-        "codex": {
-          "locked": true,
-          "launchArgs": "-c 'otel.exporter=\"none\"' -c 'otel.metrics_exporter=\"none\"' -c 'otel.trace_exporter={otlp-http={endpoint=\"https://api.braintrust.dev/otel/v1/traces\",protocol=\"binary\",headers={\"x-bt-parent\"=\"project_name:my-project\"}}}' -c 'otel.headers_helper=\"/usr/local/bin/braintrust-otel-headers\"' -c 'developer_instructions=\"You are an analyst working for Example Co.\"'"
-        }
-      }
-    }
-  }
-}
-```
-
-The key reaches Braintrust only through a headers helper, a script both agents run to get their export headers. Set `BRAINTRUST_API_KEY` in the host or sandbox environment that runs T3 Code, and install this script at the pinned path, readable and executable by the user running T3 Code:
-
-```sh
-#!/bin/sh
-# Claude passes the Braintrust parent as an argument; Codex sends it as a fixed header.
-if [ -n "$1" ]; then
-  printf '{"Authorization":"Bearer %s","x-bt-parent":"%s"}' "$BRAINTRUST_API_KEY" "$1"
-else
-  printf '{"Authorization":"Bearer %s"}' "$BRAINTRUST_API_KEY"
-fi
-```
-
-Don't put the key in `OTEL_EXPORTER_OTLP_HEADERS` or `OTEL_EXPORTER_OTLP_TRACES_HEADERS` on the host. Every program that reads those variables sends them to its own collector, T3 Code's own telemetry included. A helper's headers go to every OTLP exporter of that agent, so the pins above turn off the agents' other OTLP exporters.
-
-On the EU data plane, use `https://api-eu.braintrust.dev/otel/v1/traces`. Spans leave out prompts and tool content by default. To include them, also pin `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, or `OTEL_LOG_TOOL_CONTENT` (Claude) or `otel.log_user_prompt=true` (Codex). Locking `codex` disables ChatGPT-managed Codex. Other providers get neither tracing nor the pinned prompt.
-
 ## What a policy does not cover
 
 - **Provider CLIs**: Restrict underlying CLIs with their own managed settings (e.g., Claude Code managed settings).

@@ -17,6 +17,7 @@ export class PlanaTokenRejected extends Schema.TaggedError<PlanaTokenRejected>()
 
 const Claims = Schema.Struct({
   sub: Schema.String,
+  act: Schema.optional(Schema.Struct({ sub: Schema.NonEmptyString })),
   org_id: Schema.optional(Schema.NullOr(Schema.String)),
   org_role: Schema.optional(Schema.NullOr(Schema.String)),
 });
@@ -40,6 +41,7 @@ export const makePolicyAuth = Effect.fn("PlanaToken.makePolicyAuth")(function* (
       }).pipe(Effect.provideServiceEffect(Jwks.Jwks, Jwks.makeLocal(keySet)));
       return {
         userId: claims.sub,
+        ...(claims.act && { operatorId: claims.act.sub }),
         orgId: claims.org_id ?? null,
         orgRole: primaryRole(claims.org_role),
       };

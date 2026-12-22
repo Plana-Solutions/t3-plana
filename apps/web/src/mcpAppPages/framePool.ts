@@ -1,50 +1,8 @@
-import {
-  ExecutorCaseArguments,
-  McpAppProjectRef,
-  type EnvironmentId,
-  type McpAppPagesState,
-  type McpAppPageVisit,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type McpAppPagesState } from "@t3tools/contracts";
 import { pageAppId, type McpAppReference } from "@t3tools/shared/mcpApp";
 import * as Equal from "effect/Equal";
-import * as Schema from "effect/Schema";
 
 import type { McpAppToolCall } from "../components/chat/McpAppFrame";
-
-const isCase = Schema.is(ExecutorCaseArguments);
-const isNestedCase = Schema.is(Schema.Struct({ project: McpAppProjectRef }));
-
-interface PageRoute {
-  readonly environmentId: EnvironmentId;
-  readonly pageTool: string;
-  readonly rowId: string | null;
-  readonly args?: Readonly<Record<string, unknown>> | null | undefined;
-}
-
-// A route can outlive several frame refreshes, and a cached visit can need no tool call at all.
-export function createPageVisitTracker() {
-  let route: PageRoute | undefined;
-  let counted = false;
-  return (next: PageRoute | undefined, call?: McpAppToolCall): McpAppPageVisit | undefined => {
-    if (!Equal.equals(route, next)) {
-      route = next;
-      counted = false;
-    }
-    if (!next || counted || !call?.result || call.result.isError) return;
-    counted = true;
-    const { pageTool } = next;
-    const app = pageAppId(pageTool);
-    const args = call.arguments;
-    if (pageTool === `${app}.show_case`) {
-      if (isNestedCase(args)) {
-        const { app, desk, key } = args.project;
-        return { _tag: "case", app, desk, key };
-      }
-      if (isCase(args)) return { _tag: "case", app, desk: args.desk, key: args.key };
-    }
-    return pageTool.endsWith(".show_files") ? { _tag: "files" } : { _tag: "app" };
-  };
-}
 
 const MCP_APP_FRAME_POOL_LIMIT = 6;
 
@@ -68,7 +26,7 @@ export const frameKey = (e: PooledPageFrame) => `${poolKey(e)}:${e.document.atta
 export function matchesRecord(
   frame: PooledPageFrame,
   rowId: string | null,
-  args: PageRoute["args"],
+  args: Readonly<Record<string, unknown>> | null | undefined,
 ) {
   return (
     frame.rowId === rowId &&

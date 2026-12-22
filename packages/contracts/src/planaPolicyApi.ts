@@ -7,37 +7,17 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 
-import { GuestShareId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import { GuestShareId } from "./baseSchemas.ts";
 import { GUEST_ROUTE_PREFIX } from "./guestShare.ts";
 import { ManagedPolicyDocument } from "./managedPolicy.ts";
 
-// Only on authenticated host policy responses, including 304. Never part of the stored policy.
-export const PLANA_ANALYTICS_HEADER = "x-plana-analytics";
-export const PLANA_REPORTING_HEADER = "x-plana-reporting-id";
 export const HOST_POLICY_CAPABILITY_HEADERS = {
-  agentTraces: "x-t3-agent-traces",
-  traceHistory: "x-t3-trace-history",
   lockedModel: "x-t3-locked-model",
 } as const;
 export const HostPolicyRequestHeaders = {
   "if-none-match": Schema.optional(Schema.String),
-  [HOST_POLICY_CAPABILITY_HEADERS.agentTraces]: Schema.optional(Schema.String),
-  [HOST_POLICY_CAPABILITY_HEADERS.traceHistory]: Schema.optional(Schema.String),
   [HOST_POLICY_CAPABILITY_HEADERS.lockedModel]: Schema.optional(Schema.String),
 };
-const AnalyticsId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
-export const PlanaAnalyticsContext = Schema.Struct({
-  // PostHog uses UUID-shaped identifiers without RFC version or variant restrictions.
-  surveyId: Schema.optionalKey(
-    Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu)),
-  ),
-  projectToken: Schema.String.check(Schema.isPattern(/^phc_[A-Za-z0-9_-]{16,128}$/u)),
-  userId: AnalyticsId,
-  organizationId: AnalyticsId,
-  reportingId: Schema.optionalKey(AnalyticsId),
-});
-export type PlanaAnalyticsContext = typeof PlanaAnalyticsContext.Type;
-
 export class PolicyBadRequest extends Schema.Error<PolicyBadRequest>("PolicyBadRequest")(
   { error: Schema.String },
   { httpApiStatus: 400 },
@@ -63,7 +43,6 @@ export class PolicyPrincipal extends Context.Service<
   {
     readonly actor: string;
     readonly level: "read" | "admin";
-    readonly orgScoped: boolean;
     readonly sandboxUser?: string;
   }
 >()("@t3tools/contracts/planaPolicyApi/PolicyPrincipal") {}
@@ -121,11 +100,6 @@ const OrgParams = { orgId: Schema.String };
 const serviceErrors = [PolicyBadRequest, PolicyPreconditionFailed, PolicyInternalError];
 const PolicyVersionHeaders = { etag: Schema.String, "x-policy-version": Schema.FiniteFromString };
 
-const ReadHeaders = {
-  ...PolicyVersionHeaders,
-  [PLANA_REPORTING_HEADER]: Schema.optionalKey(AnalyticsId),
-};
-
 export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
   HttpApiGroup.make("health").add(
     HttpApiEndpoint.get("health", "/health", { success: Schema.Struct({ ok: Schema.Boolean }) }),
@@ -137,10 +111,10 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
         headers: HostPolicyRequestHeaders,
         success: [
           HttpApiSchema.WithHeaders(ManagedPolicyDocument, {
-            ...ReadHeaders,
+            ...PolicyVersionHeaders,
             "cache-control": Schema.String,
           }),
-          HttpApiSchema.WithHeaders(HttpApiSchema.Empty(304), ReadHeaders),
+          HttpApiSchema.WithHeaders(HttpApiSchema.Empty(304), PolicyVersionHeaders),
         ],
         error: serviceErrors,
       }).middleware(PolicyReadAccess),
@@ -182,20 +156,3 @@ export const guestRoute = (shareId: string, route: string) =>
   isOrganizationShare(shareId)
     ? PLANA_SHARED_CHATS + route.slice(GUEST_ROUTE_PREFIX.length)
     : route;
-
-export const PlanaFeedbackInput = Schema.Struct({
-  feedbackScope: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
-  answer: Schema.optionalKey(
-    Schema.Struct({
-      threadId: ThreadId,
-      runId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-      itemId: TurnItemId,
-    }),
-  ),
-  submissionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
-  category: Schema.Literals(["problem", "idea", "other"]),
-  message: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
-  page: Schema.Literals(["chat", "app", "settings", "dashboard"]),
-  version: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
-});
-export type PlanaFeedbackInput = typeof PlanaFeedbackInput.Type;

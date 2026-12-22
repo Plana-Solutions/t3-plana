@@ -23,29 +23,8 @@ import type { ManagedPolicyDocument } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { parseRateTable } from "../usage/usagePricing.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
-import * as EventSink from "./EventSink.ts";
-
-const testRates = parseRateTable({
-  "gpt-6-sol": {
-    input_cost_per_token: 0.000002,
-    output_cost_per_token: 0.00001,
-    cache_read_input_token_cost: 0.000001,
-    cache_creation_input_token_cost: 0.000003,
-    input_cost_per_token_above_200k_tokens: 0.000004,
-  },
-});
-const analyticsLayer = AnalyticsService.layer.pipe(
-  Layer.provide([
-    EventSink.layerPostHog,
-    Layer.succeed(AnalyticsService.ModelRates, {
-      prepareRates: Effect.void,
-      cachedRates: Effect.succeed(testRates),
-    }),
-  ]),
-);
 
 interface RecordedBatchRequest {
   readonly path: string;
@@ -127,7 +106,7 @@ const analyticsLayerWith = (
     T3CODE_TELEMETRY_ENABLED: true,
   },
 ) =>
-  analyticsLayer.pipe(
+  AnalyticsService.layer.pipe(
     Layer.provideMerge(
       ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-retry-" }),
     ),
@@ -217,7 +196,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
-  it.effect("sends nothing while DO_NOT_TRACK is set", () =>
+  it.effect("sends nothing with DO_NOT_TRACK or a hosted sandbox identity", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { DO_NOT_TRACK: "1" };
       const batches = yield* sendFor(
@@ -228,6 +207,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.record("test.do-not-track");
           yield* analytics.flush;
           env.DO_NOT_TRACK = "0";
+          env.T3CODE_ENVIRONMENT_ID = "sandbox";
+          yield* analytics.record("test.hosted");
+          yield* analytics.flush;
+          delete env.T3CODE_ENVIRONMENT_ID;
           yield* analytics.record("test.allowed");
           yield* analytics.flush;
         }),
@@ -303,7 +286,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         prefix: "t3-telemetry-base-",
       });
 
-      const layerTelemetry = analyticsLayer.pipe(Layer.provideMerge(layerServerConfig));
+      const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromUnknown({
           T3CODE_TELEMETRY_ENABLED: true,
@@ -410,7 +393,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-telemetry-disabled-",
       });
-      const layerTelemetry = analyticsLayer.pipe(Layer.provideMerge(layerServerConfig));
+      const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromUnknown({
           T3CODE_TELEMETRY_ENABLED: false,

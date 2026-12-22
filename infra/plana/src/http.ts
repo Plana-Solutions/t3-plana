@@ -13,7 +13,6 @@ import {
   isValidPlanaUploadPath,
   orgFilesPath,
   PLANA_UPLOAD_MAX_BYTES,
-  PLANA_REPORTING_HEADER,
   PolicyAdminAccess,
   PolicyBadRequest,
   PolicyForbidden,
@@ -57,12 +56,9 @@ import * as PolicyControlPlane from "./service.ts";
 export type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
-  readonly orgScoped: boolean;
-  readonly sandboxUser?: string;
-  readonly agentTraces: boolean;
-  readonly traceHistory: boolean;
+  readonly sandboxUser: string;
   readonly supportsLockedModel: boolean;
-}) => Effect.Effect<{ readonly document: ManagedPolicyDocument; readonly reportingId?: string }>;
+}) => Effect.Effect<{ readonly document: ManagedPolicyDocument }>;
 
 export interface PolicyHttpR2Config {
   readonly tokenKey: Redacted.Redacted<string>;
@@ -166,7 +162,9 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
     .verifyPlanaToken(token)
     .pipe(Effect.catchTags({ PlanaTokenRejected: () => Effect.succeed(null) }));
   if (claims === null) return null;
-  const identity = `user:${claims.userId}`;
+  const identity = claims.operatorId
+    ? `user:${claims.operatorId} as user:${claims.userId}`
+    : `user:${claims.userId}`;
   // Require both signed JWT role and live D1 membership so demoted/removed admins lose access immediately.
   if (claims.orgId === null || !isOrgAdminRole(claims.orgRole)) {
     return { level: "none", scopedOrgId: claims.orgId, identity };
@@ -178,14 +176,6 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
     identity,
   };
 });
-
-const sanitizeActorLabel = (identity: string, raw: string | undefined): string => {
-  const trimmed = raw
-    ?.trim()
-    .replace(/[^A-Za-z0-9_.@-]/g, "")
-    .slice(0, 64);
-  return trimmed ? `${identity}(${trimmed})` : identity;
-};
 
 const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyPrincipal["Service"]["level"]) => ({
   bearer: Effect.fn("PolicyHttp.orgAccess")(function* <A, E, R>(
@@ -206,11 +196,10 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyPrincipal["Servi
     ) {
       return yield* new PolicyForbidden({ error: "Forbidden" });
     }
-    const request = yield* HttpServerRequest.HttpServerRequest;
     return yield* Effect.provideService(httpEffect, PolicyPrincipal, {
-      actor: sanitizeActorLabel(principal.identity, request.headers["x-actor"]),
+      actor: principal.identity,
       level: principal.level,
-      orgScoped: principal.scopedOrgId !== null,
+
       ...(principal.sandboxUser && { sandboxUser: principal.sandboxUser }),
     });
   }),
@@ -253,20 +242,17 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             const stored = yield* service
               .getOrgPolicy(params.orgId)
               .pipe(Effect.catch(toHttpError));
-            const { level, orgScoped, sandboxUser } = yield* PolicyPrincipal;
-            const { document, reportingId } =
-              level === "read" && overlayReadPolicy
+            const { sandboxUser } = yield* PolicyPrincipal;
+            const { document } =
+              sandboxUser && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
                     document: stored.document,
-                    orgScoped,
-                    ...(sandboxUser && { sandboxUser }),
-                    agentTraces: headers[HOST_POLICY_CAPABILITY_HEADERS.agentTraces] === "1",
-                    traceHistory: headers[HOST_POLICY_CAPABILITY_HEADERS.traceHistory] === "1",
+                    sandboxUser,
                     supportsLockedModel:
                       headers[HOST_POLICY_CAPABILITY_HEADERS.lockedModel] === "1",
                   })
-                : { document: stored.document, reportingId: undefined };
+                : { document: stored.document };
             const etag =
               document === stored.document
                 ? stored.etag
@@ -274,7 +260,6 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             const versionHeaders = {
               etag,
               "x-policy-version": stored.version,
-              ...(orgScoped && reportingId && { [PLANA_REPORTING_HEADER]: reportingId }),
             };
             if (opaqueEtag(headers["if-none-match"]) === etag) {
               return HttpApiSchema.withHeaders({ body: undefined, headers: versionHeaders });

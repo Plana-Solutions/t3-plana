@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { McpAppHostRefusal } from "@t3tools/client-runtime/mcp-apps";
-import { awaitAtomResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { awaitAtomResult } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   McpAppContextObject,
@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { MessageSquareIcon, RefreshCwIcon } from "lucide-react";
-import { useLayoutEffect, useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -76,7 +76,6 @@ import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import {
-  createPageVisitTracker,
   frameKey,
   findPage,
   keepFrame,
@@ -550,25 +549,6 @@ export function McpAppPageView({
     hosted && found && state?._tag === "ready" && state.server === EXECUTOR_MCP_SERVER
       ? findPropertyApp([found.app])
       : null;
-  const [visit] = useState(createPageVisitTracker);
-  const visibleCall =
-    !background && hosted && canOperate && resolvedActive !== undefined && failureMessage === null
-      ? resolvedActive.toolCall
-      : undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports a route visit to the server through mcpAppPages.pageVisited, including visits served by a pooled frame
-  useEffect(() => {
-    const input = visit(
-      background ? undefined : { environmentId, pageTool, rowId, args },
-      visibleCall,
-    );
-    if (!input) return;
-    void runAtomCommand(
-      appAtomRegistry,
-      mcpAppPages.pageVisited,
-      { environmentId, input },
-      { reportFailure: false },
-    );
-  }, [visit, background, environmentId, pageTool, rowId, args, visibleCall]);
 
   const status = shown ? null : failureMessage !== null ? (
     <>

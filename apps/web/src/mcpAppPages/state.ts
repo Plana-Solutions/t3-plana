@@ -96,10 +96,6 @@ export function createMcpAppPagesAtoms<R, E>(
     label: "environment-command:mcp-apps:open-page",
     tag: WS_METHODS.mcpAppsOpenPage,
   });
-  const pageVisited = createEnvironmentRpcCommand(runtime, {
-    label: "environment-command:mcp-apps:page-visited",
-    tag: WS_METHODS.mcpAppsPageVisited,
-  });
   const framePool = Atom.make<ReadonlyArray<PooledPageFrame>>([]).pipe(
     Atom.keepAlive,
     Atom.withLabel("mcp-app-pages:frame-pool"),
@@ -321,7 +317,6 @@ export function createMcpAppPagesAtoms<R, E>(
     applyPagesChanged,
     openedPage,
     prefetchPage,
-    pageVisited,
     reopen,
   };
 }

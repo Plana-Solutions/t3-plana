@@ -6,29 +6,7 @@ count as product use.
 
 ## Hosted Plana
 
-A Plana sandbox can outlive an organization switch, so its creation labels and cached policy cannot
-establish membership. Only a live, accepted authenticated relay policy response (200 or 304)
-enables delivery. It supplies the PostHog EU project token, the hashed owner and organization IDs
-and the optional report ID. A failed refresh keeps policy enforcement but suspends analytics.
-Losing or changing the binding, including the report ID, permanently invalidates pending events
-and retries, even if the same IDs return.
-
-The owner hash is the PostHog distinct ID and the organization hash is an event property. The
-report ID selects a report and never grants access to the organization. Measurement cannot see
-failed sign-ins or identify individual guests.
-
-Never attach a raw URL, chat transcript or file contents. Answer previews stay in the browser. Only
-an explicitly submitted answer comment goes to Braintrust, keyed by trace ID, and a missing trace or
-failed write never blocks the PostHog submission. Anonymous agent feedback stays local. Page visits
-carry only the page kind and, for cases, the project reference, under the same consent and
-pseudonymization as writes. The install-based rules below apply to standard T3 ingestion.
-
-Bump `schema_version` when a field changes meaning. Never join by proximity in time. Runs without a
-binding, or that settle under another membership, are excluded. Cost is a main-agent USD estimate
-at cached public model rates. Unpriced runs carry no amount, so report pricing coverage alongside
-spend. Child work, negotiated rates and invoices are outside it.
-[Executor receipts](../operations/07_plana-mcp-apps.md#6-assessment-receipts) are the only evidence
-of assessment outcomes.
+A provisioned sandbox identity disables product analytics even when policy is unavailable. Access audits remain in the control plane.
 
 ## Identity
 

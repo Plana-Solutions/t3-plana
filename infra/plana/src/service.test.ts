@@ -1,25 +1,12 @@
 import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import { assert, it } from "@effect/vitest";
-import {
-  agentTraceRevisionFor,
-  allowsTraceRevision,
-  EnvironmentId,
-  ProviderDriverKind,
-} from "@t3tools/contracts";
-import { TraceDriver } from "@t3tools/contracts/sandbox";
-import { agentTraceId, hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
+import { EnvironmentId } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
-import * as AgentTraces from "./agentTraces.ts";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
-import * as TestClock from "effect/testing/TestClock";
-import { applyBraintrustPolicy, refreshProject, type Project } from "./braintrust.ts";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
@@ -87,7 +74,12 @@ const servePolicy = Effect.fn(function* (auth: Partial<PolicyHttp.PolicyHttpAuth
 });
 
 const makePlanaVerifier =
-  (tokens: Record<string, { userId: string; orgId: string | null; orgRole: OrgRole | null }>) =>
+  (
+    tokens: Record<
+      string,
+      { userId: string; orgId: string | null; orgRole: OrgRole | null; operatorId?: string }
+    >,
+  ) =>
   (token: string) => {
     const claims = tokens[token];
     return claims !== undefined
@@ -190,6 +182,12 @@ it.effect(
       const auth: Partial<PolicyHttp.PolicyHttpAuthConfig> = {
         verifyPlanaToken: makePlanaVerifier({
           "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "admin" },
+          "acting-admin": {
+            userId: "user_acme",
+            orgId: "acme",
+            orgRole: "admin",
+            operatorId: "staff",
+          },
           "missing-admin-jwt": {
             userId: "user_missing",
             orgId: "missing-org",
@@ -237,13 +235,17 @@ it.effect(
         method: "PUT",
         url: "/v1/orgs/acme/policy",
         headers: {
-          authorization: "Bearer acme-admin-jwt",
+          authorization: "Bearer acting-admin",
           "if-match": startingEtag,
           "x-actor": "minoo@plana.se",
         },
         body: document,
       });
       assert.equal(put.status, 200);
+      assert.equal(
+        (yield* storage.listAuditLog("acme", 1))[0]?.actor,
+        "user:staff as user:user_acme",
+      );
       const etag = put.headers.get("etag");
       assert.isString(etag);
       assert.equal(put.headers.get("x-policy-version"), "1");
@@ -539,9 +541,9 @@ it.effect(
         }),
         policySigningKey,
         resolveUserOrgRole: () => Effect.succeed("admin"),
+        readToken: Redacted.make("global-read"),
         overlayReadPolicy: ({ orgId, document, supportsLockedModel }) =>
           Effect.sync(() => ({
-            reportingId: "a".repeat(64),
             document: applyAiGatewayPolicy(document, {
               accountId: "cf-acct-1",
               gatewayId: "plana",
@@ -553,6 +555,10 @@ it.effect(
           })),
       };
       const { read, write } = yield* servePolicy(auth);
+
+      const globalRead = yield* read("acme", "global-read");
+      assert.equal(globalRead.status, 200);
+      assert.notInclude(yield* Effect.promise(() => globalRead.text()), gatewayToken);
 
       // Admin reads the clean stored policy (no gateway token) and saves back with If-Match.
       const adminRead = yield* read("acme", "acme-admin-jwt");
@@ -574,7 +580,6 @@ it.effect(
       // Matching ETag returns 304 Not Modified.
       const cached = yield* read("acme", acmeSandboxToken, { "if-none-match": sandboxEtagV1 });
       assert.equal(cached.status, 304);
-      assert.equal(cached.headers.get("x-plana-reporting-id"), "a".repeat(64));
 
       // Rotating the gateway token busts the sandbox ETag so sandboxes fetch the new token.
       gatewayToken = "cf-aig-token-v2";
@@ -656,11 +661,10 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
       policySigningKey,
       readToken: Redacted.make("read-secret"),
       resolveUserOrgRole: ({ userId }) => Effect.succeed(members.has(userId) ? "member" : null),
-      overlayReadPolicy: ({ orgId, document, orgScoped }) =>
+      overlayReadPolicy: ({ orgId, document }) =>
         Effect.sync(() => {
           const executor = executorOverlayForOrg({
             orgId,
-            orgScoped,
             url: "https://executor.example/mcp",
             connections,
           });
@@ -707,14 +711,13 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
 
 it("executorOverlayForOrg never answers from another key or without a bot", () => {
   const connections = { acme: "acme-id" };
-  const base = { url: "https://executor.example/mcp", orgScoped: true, connections } as const;
+  const base = { url: "https://executor.example/mcp", connections } as const;
   assert.deepEqual(executorOverlayForOrg({ ...base, orgId: "acme" }), {
     url: "https://executor.example/mcp?connection=acme-id",
     connection: "acme-id",
   });
   assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "beta" }));
   assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "constructor" }));
-  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "acme", orgScoped: false }));
   assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "acme", connections: undefined }));
 });
 
@@ -815,377 +818,4 @@ it.effect("only resolves a private file parent after verifying current membershi
     assert.equal((yield* get(path, token)).status, 403);
     assert.deepEqual(requests, ["new-org"]);
   }),
-);
-
-it.effect(
-  "shares one stage project while keeping signed organizations and conversations distinct",
-  () =>
-    Effect.gen(function* () {
-      const project: Project = {
-        stage: "dev",
-        projectId: "3e7dc540-4149-4dbb-8c2c-b0e42d75f563",
-        token: Redacted.make("test-writer"),
-        prompts: { claudeAgent: [], codex: [] },
-      };
-      const first = applyBraintrustPolicy(STARTING_ORG_POLICY, project, "first-private-org");
-      const second = applyBraintrustPolicy(STARTING_ORG_POLICY, project, "second-private-org");
-      assert.notEqual(first.organizationId, second.organizationId);
-      assert.notEqual(first.document.agentTraceRevision, second.document.agentTraceRevision);
-      assert.notInclude(JSON.stringify(first.document), "test-writer");
-      assert.notInclude(JSON.stringify(first.document), "launchArgs");
-      assert.deepEqual(first.document.limits, STARTING_ORG_POLICY.limits);
-      const off = applyBraintrustPolicy(
-        { ...STARTING_ORG_POLICY, limits: { telemetry: false } },
-        project,
-        "first-private-org",
-      );
-      assert.isUndefined(off.document.agentTraceRevision);
-      const all = applyBraintrustPolicy(
-        { schemaVersion: 1, organization: "test" },
-        project,
-        "first-private-org",
-      );
-      for (const driver of TraceDriver.literals)
-        assert.isString(agentTraceRevisionFor(all.document, driver));
-      assert.isUndefined(all.document.limits);
-      const key = Redacted.make("test-key");
-      const sign = (orgId: string) =>
-        signProjectFilesToken(key, {
-          orgId,
-          userId: "user",
-          environmentId: EnvironmentId.make("env-0123456789abcdef01234567"),
-        });
-      const token = yield* sign("first-private-org");
-      const other = yield* sign("second-private-org");
-      const span = {
-        driver: "claudeAgent",
-        revision: first.document.agentTraceRevision,
-        conversationId: "a".repeat(64),
-        name: "t3.run",
-        runHash: "b".repeat(64),
-        spanId: "c".repeat(16),
-        start: 100,
-        end: 200,
-        status: "completed",
-      };
-      const services = yield* Layer.build(policyTestLayer);
-      let partial = false;
-      const native: Request[] = [];
-      const sent: Request[] = [];
-      const live = { ...project, reader: Redacted.make("reader") };
-      const legacy = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org", false);
-      assert.equal(legacy.document.agentTraceRevision, first.document.agentTraceRevision);
-      const prior = applyBraintrustPolicy(
-        STARTING_ORG_POLICY,
-        {
-          ...live,
-          prompts: {
-            claudeAgent: [
-              { id: project.projectId, version: "42", text: "private instructions", latest: true },
-            ],
-            codex: [],
-          },
-        },
-        "first-private-org",
-      );
-      const revision = prior.document.agentTraceRevision!;
-      const current = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org").document
-        .agentTraceRevision;
-      assert.isTrue(allowsTraceRevision(current, revision));
-      assert.isFalse(allowsTraceRevision(undefined, revision));
-      assert.isFalse(allowsTraceRevision(second.document.agentTraceRevision, revision));
-      const send = (bearer: string, body: object, member = true) =>
-        AgentTraces.ingest(
-          HttpServerRequest.fromWeb(
-            new Request("https://policy.example/v1/internal/agent-traces", {
-              method: "POST",
-              headers: { authorization: "Bearer " + bearer },
-              body: JSON.stringify(Array.isArray(body) || "comment" in body ? body : [body]),
-            }),
-          ),
-          key,
-          live,
-          () => Effect.succeed(member ? "member" : null),
-          (orgId, revisions) =>
-            Effect.succeed(
-              orgId === "first-private-org" && revisions.includes(revision)
-                ? [{ revision, ...prior.versions }]
-                : [],
-            ),
-        ).pipe(
-          Effect.provide(services),
-          Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
-            const outbound = new Request(input, init);
-            (outbound.url.includes("/project_logs/") ? native : sent).push(outbound);
-            if (partial) return new Response(new Uint8Array([10, 2, 8, 1]));
-            return new Response(null, { status: 204 });
-          }),
-          Effect.map((response) => response.status),
-        );
-      assert.equal(yield* send(other, span), 403);
-      assert.equal(yield* send(token, span, false), 403);
-      assert.equal(yield* send(token, { ...span, revision: "d".repeat(64) }), 403);
-      assert.equal(yield* send(token, { ...span, input: "private" }), 400);
-      assert.equal(yield* send(token, { ...span, name: "chat", userText: "private" }), 403);
-      assert.equal(yield* send(token, { ...span, name: "tool.executor", tool: "private" }), 400);
-      assert.equal(yield* send(token, { ...span, model: "/private/path" }), 400);
-      assert.equal(yield* send(token, { ...span, driver: "pi" }), 403);
-      assert.equal(yield* send(token, span), 204);
-      assert.equal(
-        yield* send(other, { ...span, revision: second.document.agentTraceRevision }),
-        204,
-      );
-      assert.lengthOf(sent, 2);
-      for (const [index, view] of [first, second].entries()) {
-        const request = sent[index]!;
-        assert.equal(request.url, "https://api-eu.braintrust.dev/otel/v1/traces");
-        assert.equal(request.headers.get("x-bt-parent"), "project_id:" + project.projectId);
-        assert.equal(request.headers.get("authorization"), "Bearer test-writer");
-        assert.equal(request.headers.get("content-type"), "application/x-protobuf");
-        const body = yield* Effect.promise(() => request.text());
-        assert.include(body, "braintrust.metadata.organization_id");
-        assert.include(body, view.organizationId);
-        assert.include(body, hashTelemetryId(view.organizationId + ":" + span.conversationId));
-        assert.notInclude(body, "private-org");
-      }
-      const previous = { ...span, revision };
-      assert.equal(yield* send(other, previous), 403);
-      assert.equal(yield* send(token, previous, false), 403);
-      assert.equal(yield* send(token, { ...previous, driver: "pi" }), 403);
-      assert.equal(
-        yield* send(token, { ...span, revision: revision.slice(0, 32) + "0".repeat(32) }),
-        403,
-      );
-      assert.equal(yield* send(token, [previous, { ...span, revision: current }]), 204);
-      const encoded = yield* Effect.promise(() => sent[2]!.text());
-      assert.include(encoded, project.projectId + "@42");
-      assert.deepEqual(yield* Effect.promise(() => native[0]!.json()), {
-        events: [
-          {
-            id: span.spanId,
-            _is_merge: true,
-            origin: {
-              object_type: "prompt",
-              object_id: project.projectId,
-              id: project.projectId,
-              _xact_id: "42",
-            },
-          },
-        ],
-      });
-      assert.notInclude(encoded, "private instructions");
-      const feedback = {
-        revision,
-        driver: span.driver,
-        runId: "local-run",
-        comment: "Please add sources",
-      };
-      assert.equal(yield* send(other, feedback), 403);
-      assert.equal(yield* send(token, feedback, false), 403);
-      assert.equal(yield* send(token, feedback), 204);
-      assert.isTrue(native[1]!.url.endsWith("/feedback"));
-      const traceId = agentTraceId(revision, hashTelemetryId(feedback.runId));
-      assert.deepEqual(yield* Effect.promise(() => native[1]!.json()), {
-        feedback: [
-          {
-            id: hashTelemetryId(traceId + ":t3.run:local-run").slice(0, 16),
-            comment: feedback.comment,
-            source: "external",
-          },
-        ],
-      });
-      assert.equal(
-        yield* send(token, [
-          {
-            ...span,
-            name: "chat",
-            model: "claude-opus-5-5",
-            usageStatus: "complete",
-            inputTokens: 10,
-            outputTokens: 4,
-            cachedTokens: 3,
-            cost: { source: "provider", usd: 0.01433416 },
-          },
-          { ...span, spanId: "b".repeat(16), name: "workspace.prepare" },
-          { ...span, spanId: "d".repeat(16), name: "tool.executor", tool: "executor.search" },
-          { ...span, spanId: "e".repeat(16), name: "tool.command", status: "failed", exitCode: 1 },
-        ]),
-        204,
-      );
-      const detail = yield* Effect.promise(() => sent[3]!.text());
-      assert.include(detail, "chat claude-opus-5-5");
-      assert.include(detail, "workspace.prepare");
-      assert.include(detail, "braintrust.metrics.estimated_cost");
-      assert.include(detail, "plana.cost_source");
-      assert.include(detail, "gen_ai.usage.cache_read.input_tokens");
-      assert.include(detail, "executor.search");
-      assert.include(detail, "exit 1");
-      assert.notInclude(detail, "braintrust.input_json");
-      yield* Effect.gen(function* () {
-        const plane = yield* PolicyControlPlane;
-        yield* plane.putOrgPolicy({
-          orgId: "first-private-org",
-          actor: "admin",
-          document: { ...STARTING_ORG_POLICY, agentTraceMessages: "redacted" },
-        });
-      }).pipe(Effect.provide(services));
-      assert.equal(
-        yield* send(token, {
-          ...span,
-          name: "chat",
-          userText: "[redacted]",
-          assistantText: "[redacted]",
-        }),
-        204,
-      );
-      const messages = yield* Effect.promise(() => sent[4]!.text());
-      assert.include(messages, "braintrust.input_json");
-      assert.include(messages, "braintrust.output_json");
-      assert.equal(
-        yield* send(other, {
-          ...span,
-          revision: second.document.agentTraceRevision,
-          name: "chat",
-          userText: "private",
-        }),
-        403,
-      );
-      partial = true;
-      assert.equal(yield* send(token, previous), 202);
-    }),
-);
-
-it.effect("refreshes saved instructions and retains the last valid project-local version", () =>
-  Effect.gen(function* () {
-    const id = "3e7dc540-4149-4dbb-8c2c-b0e42d75f563";
-    const project: Project = {
-      stage: "dev",
-      projectId: "e35b8363-e865-4c94-b9e3-e448aee07e83",
-      token: Redacted.make("writer"),
-      reader: Redacted.make("reader"),
-      prompts: { claudeAgent: [{ id, version: "1", text: "snapshot", latest: true }], codex: [] },
-    };
-    const read = (
-      version: string,
-      content: string,
-      projectId = project.projectId,
-      source = project,
-    ) =>
-      refreshProject(source, "org").pipe(
-        Effect.provideService(FetchHttpClient.Fetch, async () =>
-          Response.json({
-            id,
-            _xact_id: version,
-            project_id: projectId,
-            org_id: id,
-            log_id: "p",
-            slug: "default",
-            name: "Default",
-            prompt_data: { prompt: { type: "chat", messages: [{ role: "system", content }] } },
-          }),
-        ),
-      );
-    const text = "Plana's rules\nUse Executor.";
-    const first = yield* read("2", text);
-    const policy = applyBraintrustPolicy(STARTING_ORG_POLICY, first, "org");
-    assert.deepEqual(
-      tokenizeCliArgs(
-        policy.document.limits?.providers?.instances?.[ProviderDriverKind.make("claudeAgent")]
-          ?.launchArgs,
-      ),
-      ["--append-system-prompt", text],
-    );
-    assert.deepEqual(yield* read("3", "next"), first);
-    yield* TestClock.adjust("16 seconds");
-    const next = yield* read("3", "next");
-    assert.notEqual(
-      applyBraintrustPolicy(STARTING_ORG_POLICY, next, "org").document.agentTraceRevision,
-      policy.document.agentTraceRevision,
-    );
-    yield* TestClock.adjust("16 seconds");
-    assert.deepEqual(yield* read("4", "wrong", id), next);
-    yield* TestClock.adjust("16 seconds");
-    assert.deepEqual(yield* read("5", "{{input}}"), next);
-    const promoted = {
-      ...project,
-      prompts: {
-        claudeAgent: [{ id, version: "2", text: "snapshot", environment: "production" }],
-        codex: [],
-      },
-    };
-    assert.equal(
-      (yield* read("7", "promoted", project.projectId, promoted)).prompts.claudeAgent[0]?.version,
-      "7",
-    );
-    yield* TestClock.adjust("16 seconds");
-    assert.equal(
-      (yield* read("2", "rollback", project.projectId, promoted)).prompts.claudeAgent[0]?.version,
-      "2",
-    );
-  }),
-);
-
-it.effect(
-  "uses only the signed organization's Braintrust parameters and tracks their version",
-  () =>
-    Effect.gen(function* () {
-      const id = "a517a57c-d473-413d-99ef-a2fa4cec4335";
-      const project: Project = {
-        stage: "dev",
-        projectId: "6e28ceb3-95fc-4f3c-889d-5637799104aa",
-        reader: Redacted.make("reader"),
-        token: Redacted.make("writer"),
-        prompts: {
-          claudeAgent: [{ id, version: "8", text: "Shared\n{{organization_instructions}}" }],
-          codex: [],
-        },
-      };
-      const read = (org: string, text: string | null, version = "1", owner = org) =>
-        refreshProject(project, org).pipe(
-          Effect.provideService(FetchHttpClient.Fetch, async (input) => {
-            const slug = new URL(new Request(input).url).searchParams.get("slug");
-            if (slug !== "org-" + planaOrganizationId(org).slice(0, 32))
-              return Response.json({ objects: [] });
-            return Response.json({
-              objects: [
-                {
-                  id,
-                  _xact_id: version,
-                  project_id: project.projectId,
-                  org_id: id,
-                  log_id: "p",
-                  slug: "org-" + planaOrganizationId(owner).slice(0, 32),
-                  name: "Instructions",
-                  function_type: "parameters",
-                  function_data: {
-                    type: "parameters",
-                    data: { organization_instructions: text },
-                    __schema: {
-                      type: "object",
-                      properties: { organization_instructions: { type: "string" } },
-                    },
-                  },
-                },
-              ],
-            });
-          }),
-        );
-      const first = yield* read("A", "A's rules $&");
-      assert.equal(first.prompts.claudeAgent[0]?.text, "Shared\nA's rules $&");
-      assert.equal(
-        (yield* read("B", "A's rules", "1", "A")).prompts.claudeAgent[0]?.text,
-        "Shared",
-      );
-      yield* TestClock.adjust("16 seconds");
-      assert.equal((yield* read("B", "B only")).prompts.claudeAgent[0]?.text, "Shared\nB only");
-      const next = yield* read("A", "next", "2");
-      assert.equal(next.prompts.claudeAgent[0]?.text, "Shared\nnext");
-      const view = (source: Project) => applyBraintrustPolicy(STARTING_ORG_POLICY, source, "A");
-      assert.notEqual(view(first).digest, view(next).digest);
-      assert.include(view(next).versions.claudeAgent, id + "@2");
-      yield* TestClock.adjust("16 seconds");
-      assert.deepEqual(yield* read("A", "B only", "3", "B"), next);
-      yield* TestClock.adjust("16 seconds");
-      assert.equal((yield* read("A", null, "4")).prompts.claudeAgent[0]?.text, "Shared");
-    }),
 );

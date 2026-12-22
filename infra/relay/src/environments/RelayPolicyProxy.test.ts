@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -38,7 +37,6 @@ describe("RelayPolicyProxy", () => {
                   headers: {
                     etag: '"etag-v1"',
                     "x-policy-version": "1",
-                    "x-plana-reporting-id": "d".repeat(64),
                   },
                 }),
               );
@@ -59,15 +57,7 @@ describe("RelayPolicyProxy", () => {
           }),
         );
 
-        const projectToken = "phc_0123456789abcdef";
-        const analytics = {
-          projectToken,
-          userId: hashTelemetryId("plana:user:user_1"),
-          organizationId: hashTelemetryId("plana:org:org_alpha"),
-        };
         const proxy = yield* RelayPolicyProxy.makeLive({
-          projectToken: Redacted.make(projectToken),
-          surveyId: " malformed ",
           policySigningKey: SIGNING_KEY,
           policyBaseUrl: "http://plana-policy/",
           policyClient,
@@ -79,12 +69,9 @@ describe("RelayPolicyProxy", () => {
         });
 
         // Initial load returns document + ETag.
-        const first = yield* proxy.getForUser({ userId: "user_1", agentTraces: true });
-        expect(seenRequests[0]?.headers["x-t3-agent-traces"]).toBe("1");
-        expect(seenRequests[0]?.headers["x-t3-trace-history"]).toBeUndefined();
+        const first = yield* proxy.getForUser({ userId: "user_1" });
         expect(seenRequests[0]?.headers["x-t3-locked-model"]).toBeUndefined();
         expect(first).toEqual({
-          analytics,
           _tag: "Loaded",
           document: { schemaVersion: 1, organization: "org_alpha" },
           etag: '"etag-v1"',
@@ -95,14 +82,10 @@ describe("RelayPolicyProxy", () => {
         const second = yield* proxy.getForUser({
           userId: "user_1",
           ifNoneMatch: '"etag-v1"',
-          agentTraces: true,
-          traceHistory: true,
           supportsLockedModel: true,
         });
-        expect(seenRequests[1]?.headers["x-t3-trace-history"]).toBe("1");
         expect(seenRequests[1]?.headers["x-t3-locked-model"]).toBe("1");
         expect(second).toEqual({
-          analytics: { ...analytics, reportingId: "d".repeat(64) },
           _tag: "NotModified",
           etag: '"etag-v1"',
         });
@@ -113,7 +96,6 @@ describe("RelayPolicyProxy", () => {
         yield* TestClock.adjust("31 seconds");
         const third = yield* proxy.getForUser({ userId: "user_1" });
         expect(third).toEqual({
-          analytics: { ...analytics, organizationId: hashTelemetryId("plana:org:org_beta") },
           _tag: "Loaded",
           document: { schemaVersion: 1, organization: "org_beta" },
           etag: '"etag-v1"',
@@ -126,7 +108,6 @@ describe("RelayPolicyProxy", () => {
         yield* proxy.invalidate("user_1");
         const fourth = yield* proxy.getForUser({ userId: "user_1" });
         expect(fourth).toEqual({
-          analytics: { ...analytics, organizationId: hashTelemetryId("plana:org:org_gamma") },
           _tag: "Loaded",
           document: { schemaVersion: 1, organization: "org_gamma" },
           etag: '"etag-v1"',

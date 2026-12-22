@@ -8,11 +8,9 @@ import * as NodeOS from "node:os";
 import {
   ManagedPolicyDocument,
   type ManagedPolicyLimits,
-  type PlanaAnalyticsContext,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
 import { RELAY_HOST_POLICY_PATH } from "@t3tools/contracts/relay";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -30,7 +28,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -61,14 +58,7 @@ export interface ManagedPolicySnapshot {
   readonly summary: ManagedPolicySummary | undefined;
 }
 
-interface AnalyticsBinding {
-  readonly feedbackScope: string;
-  readonly context: PlanaAnalyticsContext;
-  readonly generation: symbol;
-}
-
 interface LoadedPolicySource {
-  readonly analytics?: PlanaAnalyticsContext | undefined;
   /** Commit the source cache only once the snapshot is enforceable. */
   readonly accept?: Effect.Effect<void>;
   readonly path: string;
@@ -91,8 +81,6 @@ export class PolicySource extends Context.Service<
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
   ManagedPolicySnapshot & {
-    readonly analytics?: AnalyticsBinding | undefined;
-    readonly analyticsChanges?: Stream.Stream<symbol | undefined>;
     readonly subscribeChanges: Effect.Effect<
       Stream.Stream<ManagedPolicySnapshot>,
       never,
@@ -350,26 +338,9 @@ export const layerFromSource = Layer.effect(
     const source = yield* PolicySource;
     const platform = yield* HostProcess.Platform;
 
-    // A 304 can change membership without changing the policy snapshot. Never reuse a
-    // generation after losing or switching the binding, even if the same IDs return.
-    const analytics = yield* SubscriptionRef.make<AnalyticsBinding | undefined>(undefined);
-    const bind = (context: PlanaAnalyticsContext | undefined) =>
-      SubscriptionRef.update(analytics, (current) =>
-        Equal.equals(current?.context, context)
-          ? current
-          : context && {
-              context,
-              generation: Symbol(),
-              feedbackScope: hashTelemetryId(
-                ["feedback", context.userId, context.organizationId, context.reportingId].join(":"),
-              ),
-            },
-      );
-
     const initialRead = yield* source.read;
     const initial = yield* snapshotFromDocument(initialRead.path, initialRead.document);
     if (initialRead.accept) yield* initialRead.accept;
-    yield* bind(initialRead.analytics);
     if (initial.summary !== undefined) {
       yield* Effect.logInfo("Managed policy applies.", {
         path: initial.path,
@@ -423,7 +394,7 @@ export const layerFromSource = Layer.effect(
     };
     const reload = reloadLock.withPermits(1)(
       Effect.gen(function* () {
-        const { path, document, accept, analytics: context } = yield* source.read;
+        const { path, document, accept } = yield* source.read;
         const incomingBootOnlyLimits = extractBootOnlyLimits(document?.limits);
         const bootLimitsChanged = !Equal.equals(incomingBootOnlyLimits, startupBootOnlyLimits);
         if (bootLimitsChanged && !Equal.equals(incomingBootOnlyLimits, lastWarnedBootLimits)) {
@@ -437,7 +408,6 @@ export const layerFromSource = Layer.effect(
           Effect.provideService(HostProcess.Platform, platform),
         );
         if (accept) yield* accept;
-        yield* bind(context);
         if (
           next.path === currentSnapshot.path &&
           Equal.equals(next.document, currentSnapshot.document)
@@ -447,7 +417,7 @@ export const layerFromSource = Layer.effect(
         currentSnapshot = next;
         yield* PubSub.publish(changesPubSub, next);
         return next;
-      }).pipe(Effect.tapError(() => bind(undefined))),
+      }),
     );
 
     // Live reload keeps the last valid policy on transient/validation failures instead of crashing.
@@ -469,13 +439,6 @@ export const layerFromSource = Layer.effect(
           );
 
     return ManagedPolicy.of({
-      get analytics() {
-        return SubscriptionRef.getUnsafe(analytics);
-      },
-      analyticsChanges: SubscriptionRef.changes(analytics).pipe(
-        Stream.map((current) => current?.generation),
-        Stream.changes,
-      ),
       get path() {
         return currentSnapshot.path;
       },

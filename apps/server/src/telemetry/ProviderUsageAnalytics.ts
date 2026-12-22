@@ -14,7 +14,6 @@ import type {
   RunId,
   RuntimeMode,
   TurnTokenUsage,
-  ThreadIssueKey,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -27,7 +26,6 @@ import {
 } from "@t3tools/shared/model";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
-import * as PlanaAnalytics from "./PlanaAnalytics.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
 
 // Bump when a field changes meaning, so reports can split old and new rows.
@@ -252,7 +250,6 @@ interface RequestTurn {
 }
 
 interface RequestEntry {
-  readonly plana?: PlanaAnalytics.Attribution | undefined;
   driver: string | undefined;
   context: ProviderTurnAnalyticsContext | undefined;
   readonly lifecycleObserved: boolean;
@@ -270,16 +267,11 @@ class RequestUsageLedger {
   private readonly open = new Map<RunId, RequestEntry>();
   private readonly settled = new Set<RunId>();
 
-  start(
-    runId: RunId,
-    driver: string,
-    context: ProviderTurnAnalyticsContext,
-    plana?: PlanaAnalytics.Attribution,
-  ): void {
+  start(runId: RunId, driver: string, context: ProviderTurnAnalyticsContext): void {
     if (this.settled.has(runId) || this.open.has(runId)) return;
     // A restart continuation carries on a run whose earlier turns this process never saw.
     const lifecycleObserved = context.restartContinuation !== true;
-    this.open.set(runId, { driver, context, plana, lifecycleObserved, turns: new Map() });
+    this.open.set(runId, { driver, context, lifecycleObserved, turns: new Map() });
     evictOldest(this.open);
   }
 
@@ -305,7 +297,7 @@ class RequestUsageLedger {
     });
   }
 
-  settle(report: RunSettledReport, labeler: ModelLabeler) {
+  settle(report: RunSettledReport, labeler: ModelLabeler): Properties | undefined {
     if (this.settled.has(report.runId)) return undefined;
     this.settled.add(report.runId);
     evictOldest(this.settled);
@@ -341,7 +333,7 @@ class RequestUsageLedger {
       .filter((value) => value !== null)
       .map(DateTime.toEpochMillis);
 
-    const properties = defined({
+    return defined({
       reportVersion: REPORT_VERSION,
       provider,
       requestKind: requestKind(entry.context?.origin),
@@ -379,15 +371,6 @@ class RequestUsageLedger {
           ? undefined
           : Math.max(0, DateTime.toEpochMillis(report.completedAt) - Math.min(...startedAt)),
     });
-    return {
-      properties,
-      plana: {
-        ...entry.plana,
-        binding: entry.plana?.binding ?? null,
-        runId: report.runId,
-        turns: rootUsage,
-      },
-    };
   }
 }
 
@@ -402,8 +385,6 @@ export class ProviderTurnAnalytics extends Context.Reference<{
     readonly runId: RunId;
     readonly driver: string;
     readonly context: ProviderTurnAnalyticsContext;
-    readonly question?: PlanaAnalytics.Attribution["question"];
-    readonly issues?: ReadonlyArray<ThreadIssueKey> | undefined;
   }) => Effect.Effect<void>;
   readonly turnCompleted: (report: ProviderTurnReport) => Effect.Effect<void>;
   readonly runSettled: (report: RunSettledReport) => Effect.Effect<void>;
@@ -429,18 +410,7 @@ export const layer = Layer.effect(
     );
     return {
       runStarted: Effect.fn("ProviderTurnAnalytics.runStarted")((input) =>
-        Effect.sync(() =>
-          ledger.start(
-            input.runId,
-            input.driver,
-            input.context,
-            input.question && {
-              binding: analytics.planaBinding ?? null,
-              question: input.question,
-              project: PlanaAnalytics.linkedProject(input.issues),
-            },
-          ),
-        ),
+        Effect.sync(() => ledger.start(input.runId, input.driver, input.context)),
       ),
       turnCompleted: Effect.fn("ProviderTurnAnalytics.turnCompleted")(function* (report) {
         ledger.add(report);
@@ -450,11 +420,9 @@ export const layer = Layer.effect(
         );
       }),
       runSettled: Effect.fn("ProviderTurnAnalytics.runSettled")(function* (report) {
-        const settled = ledger.settle(report, yield* labeler);
-        if (settled !== undefined) {
-          yield* analytics.record("provider.request.completed", settled.properties, {
-            plana: settled.plana,
-          });
+        const properties = ledger.settle(report, yield* labeler);
+        if (properties !== undefined) {
+          yield* analytics.record("provider.request.completed", properties);
         }
       }),
     };

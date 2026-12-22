@@ -127,13 +127,6 @@ export const McpAppProjectRef = Schema.Struct({
 });
 export type McpAppProjectRef = typeof McpAppProjectRef.Type;
 
-export const McpAppPageVisit = Schema.Union([
-  Schema.TaggedStruct("case", McpAppProjectRef.fields),
-  Schema.TaggedStruct("files", {}),
-  Schema.TaggedStruct("app", {}),
-]);
-export type McpAppPageVisit = typeof McpAppPageVisit.Type;
-
 export const McpAppPageOpened = Schema.Struct({
   /** A `McpAppReference`, read with `readMcpAppReference` as thread items are. */
   document: Schema.Unknown,

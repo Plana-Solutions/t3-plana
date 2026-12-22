@@ -19,7 +19,6 @@ import {
 import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import { PersistenceSqlError } from "../persistence/Errors.ts";
-import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
@@ -166,7 +165,6 @@ function makeService(input: {
   return IssueService.IssueService.pipe(
     Effect.provide(
       IssueService.layer.pipe(
-        Layer.provide(Layer.mock(AnalyticsService)({})),
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({

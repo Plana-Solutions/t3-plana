@@ -14,18 +14,6 @@ import { PolicyControlPlane, computePolicyEtag, layer as policyLayer } from "./s
 import { registerChatSql } from "./sharedChats.ts";
 
 describe("OrgPolicyObject SQLite storage", () => {
-  it.effect("keeps issued prompt labels across restarts without replacing earlier revisions", () =>
-    Effect.gen(function* () {
-      const { makeHandler } = yield* makeInMemoryOrgPolicyStorage;
-      const handler = yield* makeHandler;
-      const first = { claudeAgent: "a@1", codex: "" };
-      yield* handler.rememberPrompts("one", first);
-      yield* handler.rememberPrompts("two", { ...first, claudeAgent: "a@2" });
-      assert.deepEqual(yield* (yield* makeHandler).promptVersions(["one", "unknown"]), [
-        { revision: "one", ...first },
-      ]);
-    }).pipe(Effect.provideService(Alchemy.RuntimeContext, testRuntime)),
-  );
   it.effect(
     "rolls back policy writes when audit logging fails and enforces If-Match preconditions",
     () =>

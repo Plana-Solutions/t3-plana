@@ -335,7 +335,6 @@ overrides:
   '@distilled.cloud/aws': file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz
   '@distilled.cloud/aws4signer': file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz
   '@distilled.cloud/axiom': file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz
-  '@distilled.cloud/braintrust': file:packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz
   '@distilled.cloud/cloudflare': file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz
   '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz
   '@distilled.cloud/daytona': file:packages/sandbox-core/deps/distilled-daytona-9d6ed7b.tgz
@@ -1714,9 +1713,6 @@ importers:
       '@alchemy.run/better-auth':
         specifier: 'catalog:'
         version: 2.0.0-beta.88(5c837e116121df4a355aabe882807d4b)
-      '@alchemy.run/braintrust':
-        specifier: file:../../packages/sandbox-core/deps/alchemy-braintrust-a7f0872.tgz
-        version: file:packages/sandbox-core/deps/alchemy-braintrust-a7f0872.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@alchemy.run/cloudflare':
         specifier: file:../../packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz
         version: file:packages/sandbox-core/deps/alchemy-cloudflare-a82b1c7.tgz(b1569664de2c5a95bc32aca28831a969)
@@ -1735,9 +1731,6 @@ importers:
       '@distilled.cloud/axiom':
         specifier: file:../../packages/sandbox-core/deps/distilled-axiom-346a99f.tgz
         version: file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/braintrust':
-        specifier: file:../../packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz
-        version: file:packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@distilled.cloud/cloudflare':
         specifier: file:../../packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz
         version: file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -3231,13 +3224,6 @@ packages:
       pg:
         optional: true
 
-  '@alchemy.run/braintrust@file:packages/sandbox-core/deps/alchemy-braintrust-a7f0872.tgz':
-    resolution: {integrity: sha512-p2UYXPBcByPKJqevdViPulSNIGwuar2uCu1kHYKUHZYA+GvbrJvHxUTlGHQ3mfuHCRbyUJcBeMRy08FA0+7KjA==, tarball: file:packages/sandbox-core/deps/alchemy-braintrust-a7f0872.tgz}
-    version: 2.0.0-beta.88
-    peerDependencies:
-      alchemy: 2.0.0-beta.88
-      effect: 4.2.0
-
   '@alchemy.run/cloudflare-runtime@file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz':
     resolution: {integrity: sha512-58rLys/4/eqgAiXL3ZYh41BQO4u3x/5UuLkKSdcsHnNQwp4BMw72tg8Ky2DVK3Aq5UoJR8/Alt+5E4cqXZ09Bg==, tarball: file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz}
     version: 2.0.0-beta.88
@@ -4564,12 +4550,6 @@ packages:
 
   '@distilled.cloud/axiom@file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz':
     resolution: {integrity: sha512-bkLjl8kWCTymaU8yLS9HZYf8Xj2XSRROBN1WNyzNmirUS9JCHQFEhVT+qPnhuUy3EYBcrByJ+pJ7A9VQ5J6s7w==, tarball: file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz}
-    version: 1.0.0-rc.23
-    peerDependencies:
-      effect: 4.2.0
-
-  '@distilled.cloud/braintrust@file:packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz':
-    resolution: {integrity: sha512-SCEprybhWgt1eoojqoIphX+qFwy1F5B2rMnH/x2GIeeb+gLymwr6dAVnZfdGWP3ZEcLVw1HhQ99aOmlC1gaGFA==, tarball: file:packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz}
     version: 1.0.0-rc.23
     peerDependencies:
       effect: 4.2.0
@@ -16002,13 +15982,6 @@ snapshots:
       - '@types/pg'
       - tedious
 
-  '@alchemy.run/braintrust@file:packages/sandbox-core/deps/alchemy-braintrust-a7f0872.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
-    dependencies:
-      '@distilled.cloud/braintrust': file:packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      alchemy: file:packages/sandbox-core/deps/alchemy-9d6ed7b.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
-      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
-
   '@alchemy.run/cloudflare-runtime@file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-9d6ed7b.tgz(@distilled.cloud/cloudflare@file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(rolldown@1.2.16)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)':
     dependencies:
       '@alchemy.run/node-utils': file:packages/sandbox-core/deps/alchemy-node-utils-f505005.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -17455,11 +17428,6 @@ snapshots:
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
   '@distilled.cloud/axiom@file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
-    dependencies:
-      '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
-
-  '@distilled.cloud/braintrust@file:packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
       '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)

@@ -67,7 +67,6 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
-import { reportedCostUsd } from "../reportedCost.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -235,7 +234,6 @@ type EventOf<T extends OpenCodeEvent["type"]> = Extract<OpenCodeEvent, { readonl
 type Tokens = EventOf<"session.step.ended">["data"]["tokens"];
 
 interface TurnOwner {
-  readonly onModelResponse?: ProviderAdapter.ProviderAdapterV2TurnInput["onModelResponse"];
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: OrchestrationV2AppThread["id"];
   readonly runId: RunId | null;
@@ -266,7 +264,6 @@ interface ActiveTurn {
   };
   // Steps OpenCode started; a step that ends without tokens leaves the total partial.
   startedSteps: number;
-  currentStep?: { model: string; startedAt: number };
   // A reconnect dropped events, so steps may have ended unseen.
   missedEvents: boolean;
   steps: number;
@@ -3099,29 +3096,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* emitCompaction(state, turn, "failed");
         case "session.step.started":
           turn.startedSteps += 1;
-          turn.currentStep = {
-            model: `${event.data.model.providerID}/${event.data.model.id}`,
-            startedAt: event.created,
-          };
-          turn.models.add(turn.currentStep.model);
+          turn.models.add(`${event.data.model.providerID}/${event.data.model.id}`);
           return;
         case "session.step.ended":
         case "session.step.failed": {
           const tokens = event.data.tokens;
-          const step = turn.currentStep;
-          delete turn.currentStep;
           if (tokens === undefined) return;
-          turn.input.onModelResponse?.(turn.providerTurn.id, {
-            ...step,
-            endedAt: event.created,
-            reportedCostUsd: reportedCostUsd(event.data.cost, step?.model),
-            failed: event.type === "session.step.failed",
-            inputTokens: tokens.input + tokens.cache.read + tokens.cache.write,
-            outputTokens: tokens.output + tokens.reasoning,
-            cachedInputTokens: tokens.cache.read,
-            cacheCreationTokens: tokens.cache.write,
-            reasoningTokens: tokens.reasoning,
-          });
           turn.steps += 1;
           turn.lastStep = tokens;
           turn.usage.input += tokens.input + tokens.cache.read + tokens.cache.write;

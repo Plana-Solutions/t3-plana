@@ -302,7 +302,6 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
-import * as PlanaAnalytics from "./telemetry/PlanaAnalytics.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
@@ -395,29 +394,6 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
-const withFeedbackAvailability = (
-  environment: ClientServerConfig["environment"],
-  available: string | undefined,
-) => {
-  const {
-    planaFeedbackScope: _scope,
-    planaSubmitFeedback: _submit,
-    planaFeedbackAnswer: _answer,
-    ...capabilities
-  } = environment.capabilities;
-  return {
-    ...environment,
-    capabilities: available
-      ? {
-          ...capabilities,
-          planaSubmitFeedback: true,
-          planaFeedbackAnswer: true,
-          planaFeedbackScope: available,
-        }
-      : capabilities,
-  };
-};
-
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
@@ -425,10 +401,7 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
-  options?: {
-    readonly discoveryDeltas?: boolean;
-    readonly feedbackAvailability?: Stream.Stream<string | undefined> | undefined;
-  },
+  options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
   // A settings change can rename the environment; its label rides along to the accumulator.
@@ -484,26 +457,14 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
-  const feedbackUpdates = (options?.feedbackAvailability ?? Stream.empty).pipe(
-    Stream.map((available) => ({ type: "feedbackAvailability" as const, available })),
-  );
   return Stream.merge(
-    Stream.merge(labelledUpdates, feedbackUpdates),
+    labelledUpdates,
     Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
-          case "feedbackAvailability": {
-            if (current.environment.capabilities.planaFeedbackScope === event.available)
-              return [current, []];
-            const next = {
-              ...current,
-              environment: withFeedbackAvailability(current.environment, event.available),
-            };
-            return [next, [{ version: 1, type: "snapshot", config: next }]];
-          }
           case "editorsResolved": {
             const {
               availableEditors: _editors,
@@ -2052,7 +2013,6 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
-  workspaceReady: Effect.Effect<void> = Effect.void,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2088,15 +2048,7 @@ export const layerWsRpc = (
         return Effect.all(
           [
             command.type === "message.dispatch"
-              ? PlanaAnalytics.turnRequested(
-                  analytics,
-                  originProps,
-                  { threadId: command.threadId, messageId: command.messageId },
-                  threadManagement.getThreadRecords(command.threadId, []).pipe(
-                    Effect.map((records) => records.thread.issues),
-                    Effect.orElseSucceed(() => undefined),
-                  ),
-                )
+              ? analytics.record("client.turn.requested", originProps)
               : Effect.void,
             usage === undefined
               ? Effect.void
@@ -2503,13 +2455,7 @@ export const layerWsRpc = (
               : keybindings.loadConfigState,
             currentProviders: providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
-            environment: Effect.gen(function* () {
-              const descriptor = yield* serverEnvironment.getDescriptor;
-              return withFeedbackAvailability(
-                descriptor,
-                yield* analytics.feedbackScope ?? Effect.undefined,
-              );
-            }),
+            environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
@@ -3088,17 +3034,23 @@ export const layerWsRpc = (
                   Effect.tap((result) =>
                     result.resumed
                       ? Effect.void
-                      : PlanaAnalytics.threadStarted(
-                          analytics,
-                          originProps,
-                          input.workspaceStrategy.type,
-                          result,
-                          input.initialMessage,
-                        ),
+                      : analytics
+                          .record("client.thread.started", {
+                            ...originProps,
+                            workspaceStrategy: input.workspaceStrategy.type,
+                          })
+                          .pipe(
+                            Effect.andThen(
+                              input.initialMessage === undefined
+                                ? Effect.void
+                                : analytics.record("client.turn.requested", originProps),
+                            ),
+                            Effect.ignore,
+                          ),
                   ),
                   Effect.map((result) => ({
                     ...result,
-                    projection: projectThreadProjectionForWire(result.projection),
+                    projection: projectThreadProjectionForWire(viewer.thread(result.projection)),
                   })),
                   Effect.catchTags({
                     AttachmentClaimError: (cause) =>
@@ -3505,30 +3457,12 @@ export const layerWsRpc = (
             }),
           };
         }),
-        [WS_METHODS.mcpAppsCallTool]: (input) => {
-          const binding = analytics.planaBinding ?? null;
-          return mcpAppRequests
-            .callTool(input)
-            .pipe(
-              Effect.tap((result) =>
-                PlanaAnalytics.toolCompleted(analytics, input, result, binding),
-              ),
-            );
-        },
+        [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
-        [WS_METHODS.mcpAppsListPages]: (input) =>
-          mcpAppPages
-            .list(input)
-            .pipe(
-              Effect.tap((catalog) => (catalog._tag === "ready" ? workspaceReady : Effect.void)),
-            ),
+        [WS_METHODS.mcpAppsListPages]: (input) => mcpAppPages.list(input),
         [WS_METHODS.mcpAppsOpenPage]: (input) => mcpAppPages.open(input),
-        [WS_METHODS.planaSubmitFeedback]: (input) =>
-          analytics.submitFeedback?.(input) ?? Effect.succeed(false),
-        [WS_METHODS.mcpAppsPageVisited]: (visit) =>
-          PlanaAnalytics.pageVisited(analytics, visit).pipe(Effect.asVoid),
         [WS_METHODS.mcpAppsPagesChanged]: () => mcpAppPages.subscribeChanges,
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
@@ -4693,10 +4627,7 @@ export const layerWsRpc = (
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
-                {
-                  discoveryDeltas: input.discoveryDeltas === true,
-                  feedbackAvailability: analytics.feedbackAvailability,
-                },
+                { discoveryDeltas: input.discoveryDeltas === true },
               );
               const events = Stream.concat(
                 rpcInitialItems([
@@ -4878,11 +4809,6 @@ export const layer = Layer.unwrap(
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
-        // The RPC layer is released after setup. Pending binding work belongs to the socket.
-        const workspaceReady =
-          session.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT
-            ? yield* PlanaAnalytics.trackWorkspace(analytics)
-            : Effect.void;
         const reportProfiles = yield* serverBrowser.profileReporter;
         const ackWindow = parseSocketAckWindow(
           url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
@@ -4927,7 +4853,6 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
-              workspaceReady,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

@@ -234,8 +234,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.mcpAppsReadResource]: "provider",
   [WS_METHODS.mcpAppsListPages]: "provider",
   [WS_METHODS.mcpAppsOpenPage]: "provider",
-  [WS_METHODS.planaSubmitFeedback]: "server",
-  [WS_METHODS.mcpAppsPageVisited]: "provider",
   [WS_METHODS.mcpAppsPagesChanged]: "provider",
   [WS_METHODS.subscribeVcsStatus]: "vcs",
   [WS_METHODS.subscribeVcsBranch]: "vcs",

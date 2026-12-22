@@ -379,7 +379,6 @@ function mergeClaudeStreamUsage(
   return {
     ...current,
     iterations: delta.iterations ?? current.iterations,
-    cache_creation: delta.cache_creation ?? current.cache_creation,
     input_tokens:
       optionalClaudeUsageTokenCount(delta.input_tokens) ??
       optionalClaudeUsageTokenCount(current.input_tokens) ??
@@ -5956,8 +5955,6 @@ interface ActiveClaudeTurnContext {
   streamUsage: {
     readonly messageId: string;
     requestedAt?: DateTime.Utc;
-    model?: string;
-    finalized?: boolean;
     usage: ClaudeMessageUsage | null;
   } | null;
   compactionTokens: number | undefined;
@@ -7613,31 +7610,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         // Usage without input is a placeholder, not a context measurement.
-        const observeResponse = (
-          context: ActiveClaudeTurnContext,
-          id: string,
-          model: string | undefined,
-          usage: ClaudeMessageUsage,
-          now: DateTime.Utc,
-        ) => {
-          const stream = context.streamUsage;
-          if (!model || model === "<synthetic>" || !id || usage.output_tokens == null) return;
-          context.input.onModelResponse?.(context.providerTurnId, {
-            id,
-            model,
-            startedAt:
-              stream?.messageId === id && stream.requestedAt
-                ? DateTime.toEpochMillis(stream.requestedAt)
-                : undefined,
-            endedAt: DateTime.toEpochMillis(now),
-            inputTokens: claudeMessageInputTokens(usage),
-            outputTokens: usage.output_tokens,
-            cachedInputTokens: usage.cache_read_input_tokens ?? 0,
-            cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
-            cacheCreation1hTokens: usage.cache_creation?.ephemeral_1h_input_tokens,
-          });
-        };
-
         const emitContextUsage = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           usage: ClaudeMessageUsage | number,
@@ -12464,27 +12436,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               reasoning.streamBlocks.clear();
               context.assistant.streamBlocks.clear();
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
-              context.streamUsage = {
-                messageId: event.message.id,
-                model: event.message.model,
-                usage,
-              };
+              context.streamUsage = { messageId: event.message.id, usage };
               yield* emitContextUsage(context, usage, true);
             } else if (event.type === "message_delta") {
               const usage: typeof event.usage | null | undefined = event.usage;
               const stream = context.streamUsage;
               if (stream?.usage && usage != null) {
                 stream.usage = mergeClaudeStreamUsage(stream.usage, usage);
-                if (!input.replayed && usage.output_tokens != null) {
-                  stream.finalized = true;
-                  observeResponse(
-                    context,
-                    stream.messageId,
-                    stream.model,
-                    stream.usage,
-                    yield* DateTime.now,
-                  );
-                }
                 yield* emitContextUsage(context, stream.usage);
               }
             } else if (
@@ -12960,16 +12918,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ) {
               const snapshotUsage = message.message.usage;
               const stream = context.streamUsage;
-              if (stream?.messageId === message.message.id) stream.model ??= message.message.model;
-              if (stream?.messageId !== message.message.id || !stream.finalized) {
-                observeResponse(
-                  context,
-                  message.message.id,
-                  message.message.model,
-                  snapshotUsage,
-                  yield* DateTime.now,
-                );
-              }
               if (stream === null || stream.messageId !== message.message.id) {
                 context.streamUsage = { messageId: message.message.id, usage: snapshotUsage };
                 yield* emitContextUsage(context, snapshotUsage);
@@ -15567,7 +15515,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               nativeSessionTitle: null,
               steeredSegmentUsage: [],
               steersClosed: false,
-              steeredLedgerUsage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+              steeredLedgerUsage: { inputTokens: 0, outputTokens: 0 },
               rootModels: new Set(),
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),

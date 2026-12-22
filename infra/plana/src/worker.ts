@@ -3,7 +3,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { PLANA_AUTH_BASE_PATH, type ManagedPolicyDocument } from "@t3tools/contracts";
-import { sandboxReleasePath, tracePath } from "@t3tools/contracts/sandbox";
+import { sandboxReleasePath } from "@t3tools/contracts/sandbox";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -23,8 +23,6 @@ import {
 } from "@t3tools/shared/planaOptionalConfig";
 import { sharedChats } from "./sharedChats.ts";
 import * as SandboxReleases from "./sandboxReleases.ts";
-import * as AgentTraces from "./agentTraces.ts";
-import * as Braintrust from "./braintrust.ts";
 import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeAccountWebhookSender } from "./auth/accountWebhook.ts";
 import { makeResendEmailSender, makeLogEmailSender } from "./auth/email.ts";
@@ -93,12 +91,10 @@ function executorEndpoint(value: string) {
 
 export function executorOverlayForOrg(input: {
   readonly orgId: string;
-  readonly orgScoped: boolean;
   readonly url: string;
   readonly connections: Readonly<Record<string, string>> | undefined;
 }) {
-  if (!input.orgScoped || !input.connections || !Object.hasOwn(input.connections, input.orgId))
-    return undefined;
+  if (!input.connections || !Object.hasOwn(input.connections, input.orgId)) return undefined;
   const connection = input.connections[input.orgId];
   if (!connection) return undefined;
   const url = new URL(input.url);
@@ -299,7 +295,6 @@ export const layer = PolicyApi.make(
         ),
       };
     }
-    const braintrust = yield* Braintrust.projectForStage(stage);
     const filesKey = Option.orElse(sandboxTokenKey, () => filesTokenKey);
     if (Option.isSome(filesKey)) {
       const writers = new Map<string, Cloudflare.R2.WriteBucketClient>();
@@ -392,21 +387,19 @@ export const layer = PolicyApi.make(
     );
 
     // Remember successful writes only. A cold isolate can safely replay the insert.
-    const issuedRevisions = new Set<string>();
     const overlayReadPolicy: PolicyHttp.ReadPolicyOverlay = Effect.fn(
       "PolicyWorker.overlayReadPolicy",
     )(function* (input) {
       const legacy = executorOverlayForOrg({
         orgId: input.orgId,
-        orgScoped: input.orgScoped,
         url: executorMcpUrl,
         connections: executorConnections,
       });
       if (legacy && !(yield* provisioning.legacyAvailable(legacy.connection)))
         return yield* Effect.die("Duplicate Executor connection");
-      const runtime = input.orgScoped && !legacy ? yield* runtimeFor(input.orgId) : null;
+      const runtime = !legacy ? yield* runtimeFor(input.orgId) : null;
       const executor =
-        runtime?.hasWorkspaceGrant && input.sandboxUser && Option.isSome(policySigningKey)
+        runtime?.hasWorkspaceGrant && Option.isSome(policySigningKey)
           ? {
               url: policyOrigin(stage) + workspacePath,
               token: yield* workspaceToken(
@@ -418,48 +411,20 @@ export const layer = PolicyApi.make(
           : runtime
             ? { url: executorMcpResource(executorNextOrigin, runtime.executor.connection) }
             : legacy;
-      let document = input.document;
-      if (input.sandboxUser) {
-        document = {
-          ...document,
-          limits: {
-            ...document.limits,
-            updates: {
-              mode: document.limits?.updates?.mode ?? "auto",
-              feedUrl,
-              allowNightly: false,
-            },
+      const document = {
+        ...input.document,
+        limits: {
+          ...input.document.limits,
+          updates: {
+            mode: input.document.limits?.updates?.mode ?? "auto",
+            feedUrl,
+            allowNightly: false,
           },
-        };
-      }
-      if (braintrust && input.orgScoped && input.agentTraces) {
-        const view = Braintrust.applyBraintrustPolicy(
-          document,
-          yield* Braintrust.refreshProject(braintrust, input.orgId),
-          input.orgId,
-          input.traceHistory,
-        );
-        document = view.document;
-        const revision = document.agentTraceRevision;
-        if (
-          input.traceHistory &&
-          braintrust.reader &&
-          revision &&
-          document.limits?.telemetry !== false &&
-          !issuedRevisions.has(revision)
-        ) {
-          yield* orgPolicyObjects
-            .getByName(input.orgId)
-            .rememberPrompts(revision, view.versions)
-            .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
-          if (issuedRevisions.size >= 256) issuedRevisions.clear();
-          issuedRevisions.add(revision);
-        }
-      }
+        },
+      };
       const withOverlay = applyPlanaReadOverlay(document, { executor });
-      const reporting = runtime?.reportingId ? { reportingId: runtime.reportingId } : {};
       if (aiGatewayBindings === undefined) {
-        return { document: withOverlay, ...reporting };
+        return { document: withOverlay };
       }
       const [accountId, gatewayId, token] = yield* Effect.all([
         aiGatewayBindings.accountId,
@@ -467,7 +432,6 @@ export const layer = PolicyApi.make(
         aiGatewayBindings.token,
       ]).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
       return {
-        ...reporting,
         document: PlanaAiGateway.applyAiGatewayPolicy(withOverlay, {
           accountId,
           gatewayId,
@@ -562,21 +526,6 @@ export const layer = PolicyApi.make(
               ),
               Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
             ),
-          )
-        : Layer.empty,
-      braintrust && Option.isSome(filesKey)
-        ? HttpRouter.add("*", tracePath, (request) =>
-            AgentTraces.ingest(
-              request,
-              filesKey.value,
-              braintrust,
-              resolveUserOrgRole,
-              (orgId, revisions) =>
-                orgPolicyObjects
-                  .getByName(orgId)
-                  .promptVersions(revisions)
-                  .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
-            ).pipe(Effect.provide(appLayer)),
           )
         : Layer.empty,
       HttpRouter.add("*", `${PLANA_AUTH_BASE_PATH}/*`, auth.fetch).pipe(

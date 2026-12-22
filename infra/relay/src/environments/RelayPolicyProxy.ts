@@ -1,9 +1,6 @@
-import { hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
 import {
   HOST_POLICY_CAPABILITY_HEADERS,
-  PLANA_REPORTING_HEADER,
   ManagedPolicyDocument,
-  PlanaAnalyticsContext,
   PolicyHttpApi,
   userInspectionPath,
   userOrganizationsPath,
@@ -24,11 +21,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-export type RelayHostPolicyResult = (
+export type RelayHostPolicyResult =
   | { readonly _tag: "Loaded"; readonly document: ManagedPolicyDocument; readonly etag?: string }
   | { readonly _tag: "NotModified"; readonly etag?: string }
-  | { readonly _tag: "NotFound" }
-) & { readonly analytics?: PlanaAnalyticsContext };
+  | { readonly _tag: "NotFound" };
 
 export class RelayPolicyProxyError extends Schema.TaggedError<RelayPolicyProxyError>()(
   "RelayPolicyProxyError",
@@ -38,8 +34,6 @@ export class RelayPolicyProxyError extends Schema.TaggedError<RelayPolicyProxyEr
 interface HostPolicyRequest {
   readonly userId: string;
   readonly ifNoneMatch?: string | undefined;
-  readonly agentTraces?: boolean;
-  readonly traceHistory?: boolean;
   readonly supportsLockedModel?: boolean;
 }
 
@@ -65,8 +59,6 @@ export const layerNoop = Layer.succeed(
   }),
 );
 
-const isSurveyId = Schema.is(PlanaAnalyticsContext.fields.surveyId);
-const isAnalyticsContext = Schema.is(PlanaAnalyticsContext);
 const OrgMemberships = Schema.Struct({
   organizationIds: Schema.Array(Schema.NonEmptyString),
   membership: Schema.optionalKey(
@@ -102,14 +94,11 @@ const executeInternalGet = Effect.fn("RelayPolicyProxy.executeInternalGet")(
 );
 
 export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (options: {
-  readonly surveyId?: string | undefined;
-  readonly projectToken?: Redacted.Redacted<string> | undefined;
   readonly policySigningKey: Redacted.Redacted<string>;
   readonly policyBaseUrl: string;
   readonly policyClient: HttpClient.HttpClient;
   readonly resolveOrgId: (userId: string) => Effect.Effect<string | null, RelayPolicyProxyError>;
 }) {
-  const surveyId = options.surveyId?.trim();
   const orgCache = yield* Cache.makeWith(options.resolveOrgId, {
     capacity: ORG_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isFailure(exit) ? Duration.zero : ORG_CACHE_TTL),
@@ -117,7 +106,7 @@ export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (option
 
   return RelayPolicyProxy.of({
     getForUser: Effect.fn("RelayPolicyProxy.getForUser")(function* (input) {
-      const { userId, ifNoneMatch, agentTraces, traceHistory, supportsLockedModel } = input;
+      const { userId, ifNoneMatch, supportsLockedModel } = input;
       const orgId = yield* Cache.get(orgCache, userId);
       if (orgId === null) return { _tag: "NotFound" };
       const token = yield* signPolicyReadToken(options.policySigningKey, { orgId, userId });
@@ -134,9 +123,6 @@ export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (option
         params: { orgId },
         headers: {
           "if-none-match": ifNoneMatch?.trim() ? ifNoneMatch : undefined,
-          [HOST_POLICY_CAPABILITY_HEADERS.agentTraces]: agentTraces ? "1" : undefined,
-          [HOST_POLICY_CAPABILITY_HEADERS.traceHistory]:
-            agentTraces && traceHistory ? "1" : undefined,
           [HOST_POLICY_CAPABILITY_HEADERS.lockedModel]: supportsLockedModel ? "1" : undefined,
         },
       }).pipe(
@@ -145,18 +131,7 @@ export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (option
         ),
       );
       const { etag } = response.headers;
-      const reportingId = response.headers[PLANA_REPORTING_HEADER];
-      const context = options.projectToken && {
-        ...(surveyId && isSurveyId(surveyId) ? { surveyId } : {}),
-        projectToken: Redacted.value(options.projectToken).trim(),
-        userId: hashTelemetryId(`plana:user:${userId}`),
-        organizationId: planaOrganizationId(orgId),
-        ...(reportingId !== undefined && { reportingId }),
-      };
-      const metadata = {
-        ...(etag ? { etag } : {}),
-        ...(isAnalyticsContext(context) ? { analytics: context } : {}),
-      };
+      const metadata = etag ? { etag } : {};
       if (response.body === undefined) return { _tag: "NotModified", ...metadata };
       return { _tag: "Loaded", document: response.body, ...metadata };
     }),

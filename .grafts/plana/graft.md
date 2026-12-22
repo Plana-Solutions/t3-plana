@@ -300,10 +300,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   releases the directory entry when the share ends.
   `infra/plana/src/orgPolicyObject.test.ts`, `apps/server/src/guest/GuestShareService.test.ts`,
   `apps/web/src/components/threadActionMenu.logic.test.ts`.
-- **Customer reports follow verified provisioning.** A reporting assignment is unique per stage.
-  A live organization-scoped policy read carries it even on a 304. Queued events cannot cross
-  report assignments. `infra/plana/src/orgPolicyObject.test.ts`, `infra/plana/src/service.test.ts`,
-  `infra/relay/src/environments/RelayPolicyProxy.test.ts`, `apps/server/src/telemetry/PlanaAnalytics.test.ts`.
+- **Hosted sandboxes disable T3 product analytics.** See `apps/server/src/telemetry/AnalyticsService.test.ts`.
 - **A sandbox can only request files for its own organization.** The policy Worker verifies
   current membership for signed policy reads and file grants. It selects the company's R2 bucket
   from the signed organization ID and denies grants for unmapped organizations. Only output

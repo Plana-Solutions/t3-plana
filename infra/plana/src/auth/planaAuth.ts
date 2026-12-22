@@ -112,6 +112,7 @@ export const make = (settings: PlanaAuthSettings) => {
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
+      revokeSessionsOnPasswordReset: true,
       minPasswordLength: PLANA_MIN_PASSWORD_LENGTH,
       sendResetPassword: ({ user, token }) =>
         Effect.runPromise(

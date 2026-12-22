@@ -12,7 +12,6 @@ import * as Schema from "effect/Schema";
 
 import * as Semaphore from "effect/Semaphore";
 import * as Clock from "effect/Clock";
-import type { PromptVersions } from "./braintrust.ts";
 import { WorkspaceGrant, renewGrant } from "./provisioning/workspace.ts";
 import { executorMcpResource, executorNextOrigin, Runtime } from "./provisioning/model.ts";
 import {
@@ -36,10 +35,6 @@ const decodePolicyJson = Schema.decodeUnknownEffect(PolicyJson);
 export class OrgPolicyObject extends Cloudflare.DurableObject<
   OrgPolicyObject,
   {
-    readonly rememberPrompts: (revision: string, versions: PromptVersions) => Call<void>;
-    readonly promptVersions: (
-      revisions: readonly string[],
-    ) => Call<readonly (PromptVersions & { revision: string })[]>;
     readonly getRuntime: () => Call<(Runtime & { readonly hasWorkspaceGrant: boolean }) | null>;
     readonly workspaceAccess: (
       orgId: string,
@@ -77,20 +72,6 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
     executorMcpResource(executorNextOrigin, runtime.executor.connection);
   return {
     getRuntime,
-    rememberPrompts: (revision: string, versions: PromptVersions) =>
-      sql
-        .exec(
-          "INSERT OR IGNORE INTO trace_prompts VALUES (?, ?, ?)",
-          revision,
-          versions.claudeAgent,
-          versions.codex,
-        )
-        .pipe(Effect.asVoid, Effect.orDie),
-    promptVersions: (revisions: readonly string[]) =>
-      query<PromptVersions & { revision: string }>(
-        "SELECT revision, claudeAgent, codex FROM trace_prompts WHERE revision IN (SELECT value FROM json_each(?))",
-        JSON.stringify(revisions),
-      ).pipe(Effect.orDie),
     workspaceAccess: Effect.fn("OrgPolicyObject.workspaceAccess")(
       function* (orgId: string, stage: string) {
         const runtime = yield* getRuntime();

@@ -372,7 +372,6 @@ interface ActivePiTurn {
   readonly itemOrdinals: Map<string, number>;
   nextItemOrdinal: number;
   messageOrdinal: number;
-  messageStartedAt?: number;
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
@@ -385,17 +384,6 @@ interface ActivePiTurn {
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
-  readonly usage: {
-    inputTokens: number;
-    outputTokens: number;
-    cachedInputTokens: number;
-    cacheCreationTokens: number;
-    reasoningTokens: number;
-    hasSubagents: boolean;
-    models: Set<string> | undefined;
-    reported: boolean;
-    complete: boolean;
-  };
   settleProbeGeneration: number;
   /** An extension may start compaction immediately after Pi emits agent_settled. */
   settleWhenIdle: boolean;
@@ -1531,7 +1519,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           },
         });
         if (toolName === "subagent") {
-          turn.usage.hasSubagents = true;
           yield* emitSubagentTasks(turn, toolCallId, resultRecord, completed);
         }
       });
@@ -2135,7 +2122,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();
         const tokenUsage = readUsage ? yield* readTokenUsage(turn, completedAt) : undefined;
         const failure = interrupted ? null : (turn.rejectedPromptFailure ?? turn.failure);
-        const { reported, complete, models, ...counts } = turn.usage;
         yield* emit({
           type: "provider_turn.updated",
           driver: PI_PROVIDER,
@@ -2151,16 +2137,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             status: interrupted ? "interrupted" : failure !== null ? "failed" : "completed",
             completedAt,
             ...(tokenUsage === undefined ? {} : { tokenUsage }),
-            ...(reported
-              ? {
-                  turnTokenUsage: {
-                    ...counts,
-                    usageScope: "main_agent",
-                    usageStatus: complete && !interrupted && !failure ? "complete" : "partial",
-                    ...(models ? { models: [...models] } : {}),
-                  },
-                }
-              : {}),
             ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
           },
         });
@@ -2383,7 +2359,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (turn !== null && role === "assistant") {
               turn.sawAgentActivity = true;
               turn.messageOrdinal += 1;
-              turn.messageStartedAt = DateTime.toEpochMillis(yield* DateTime.now);
             }
             const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
             if (turn !== null && readSteer !== undefined) {
@@ -2441,51 +2416,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (recordString(message, "role") !== "assistant") return;
             yield* completeOpenStreamItems(turn);
             const reportedProvider = recordString(message, "provider");
-            const reportedModelId =
-              recordString(message, "responseModel") ?? recordString(message, "model");
-            const totals = turn.usage;
-            const model =
-              reportedProvider && reportedModelId
-                ? `${reportedProvider}/${reportedModelId}`
-                : undefined;
-            if (model) {
-              turn.reportedModel = model;
-              totals.models?.add(model);
-            } else {
-              totals.models = undefined;
+            const reportedModelId = recordString(message, "model");
+            if (reportedProvider && reportedModelId) {
+              turn.reportedModel = `${reportedProvider}/${reportedModelId}`;
             }
-            const failed = recordString(message, "stopReason") === "error";
-            // Stream updates repeat cumulative counts. Only final assistant messages add usage.
-            const raw = recordField(message, "usage");
-            const usage = piMessageTokenUsage(raw);
-            if (usage.inputTokens === undefined || usage.outputTokens === undefined) {
-              totals.complete = false;
-            } else {
-              const cost = recordNumber(recordField(raw, "cost"), "total");
-              const cachedInputTokens = usage.cachedInputTokens ?? 0;
-              const cacheCreationTokens = nonNegativeInteger(raw, "cacheWrite") ?? 0;
-              const reasoningTokens = nonNegativeInteger(raw, "reasoning");
-              turn.turnInput.onModelResponse?.(turn.providerTurn.id, {
-                reportedCostUsd: cost !== undefined && cost > 0 ? cost : undefined,
-                model,
-                startedAt: turn.messageStartedAt,
-                endedAt: DateTime.toEpochMillis(yield* DateTime.now),
-                inputTokens: usage.inputTokens,
-                outputTokens: usage.outputTokens,
-                cachedInputTokens,
-                cacheCreationTokens,
-                reasoningTokens,
-                failed,
-              });
-              delete turn.messageStartedAt;
-              totals.reported = true;
-              totals.inputTokens += usage.inputTokens;
-              totals.outputTokens += usage.outputTokens;
-              totals.cachedInputTokens += cachedInputTokens;
-              totals.cacheCreationTokens += cacheCreationTokens;
-              totals.reasoningTokens += Math.min(usage.outputTokens, reasoningTokens ?? 0);
-            }
-            if (failed && turn.failure === null) {
+            if (recordString(message, "stopReason") === "error" && turn.failure === null) {
               turn.failure = makeProviderFailure({
                 message: recordString(message, "errorMessage") ?? "Pi reported a model error.",
                 class: "provider_error",
@@ -3651,17 +3586,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               latestCompactionAfterTokens: null,
               lastLiveUsedTokens: null,
               lastMessageUsage: undefined,
-              usage: {
-                inputTokens: 0,
-                outputTokens: 0,
-                cachedInputTokens: 0,
-                cacheCreationTokens: 0,
-                reasoningTokens: 0,
-                hasSubagents: false,
-                models: new Set(),
-                reported: false,
-                complete: true,
-              },
               settleProbeGeneration: 0,
               settleWhenIdle: false,
               compactionCancelled: false,

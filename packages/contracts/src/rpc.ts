@@ -26,11 +26,9 @@ import {
   McpAppListPagesInput,
   McpAppOpenPageInput,
   McpAppPageOpened,
-  McpAppPageVisit,
   McpAppPagesChangedEvent,
   McpAppPagesState,
 } from "./mcpAppPages.ts";
-import { PlanaFeedbackInput } from "./planaPolicyApi.ts";
 import {
   PeerLink,
   PeerLinkClientPairingInput,
@@ -561,8 +559,6 @@ export const WS_METHODS = {
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
   mcpAppsListPages: "mcpApps.listPages",
   mcpAppsOpenPage: "mcpApps.openPage",
-  planaSubmitFeedback: "plana.submitFeedback",
-  mcpAppsPageVisited: "mcpApps.pageVisited",
   mcpAppsPagesChanged: "mcpApps.pagesChanged",
 
   providerUploadFeedback: "provider.uploadFeedback",
@@ -1977,17 +1973,6 @@ const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
-const WsPlanaSubmitFeedbackRpc = Rpc.make(WS_METHODS.planaSubmitFeedback, {
-  payload: PlanaFeedbackInput,
-  success: Schema.Boolean,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsMcpAppsPageVisitedRpc = Rpc.make(WS_METHODS.mcpAppsPageVisited, {
-  payload: McpAppPageVisit,
-  error: EnvironmentAuthorizationError,
-});
-
 const WsMcpAppsPagesChangedRpc = Rpc.make(WS_METHODS.mcpAppsPagesChanged, {
   payload: Schema.Struct({}),
   success: McpAppPagesChangedEvent,
@@ -2924,8 +2909,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsReadResourceRpc,
   WsMcpAppsListPagesRpc,
   WsMcpAppsOpenPageRpc,
-  WsPlanaSubmitFeedbackRpc,
-  WsMcpAppsPageVisitedRpc,
   WsMcpAppsPagesChangedRpc,
   WsMcpAppsUpdateModelContextRpc,
   WsProviderUploadFeedbackRpc,

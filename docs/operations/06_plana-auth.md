@@ -34,52 +34,6 @@ For `pr-<n>` previews, set the same nonempty `PLANA_PREVIEW_POLICY_SIGNING_KEY` 
 
 Once this is live, nothing reads these Clerk values, so delete them: `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `CLERK_PUBLISHABLE_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (`/` and `/relay`), `CLERK_SECRET_KEY` in `/`, every `T3CODE_CLERK_*` (`/`, `/relay`, `/sandbox-wake`), and the whole `/clerk-prod-staging` folder. The relay's optional `CLERK_SECRET_KEY` stays only if T3 Chat linking is in use.
 
-## Hosted product analytics
-
-Configure `PLANA_POSTHOG_PROJECT_TOKEN` in the stage's Infisical `/relay` folder. Use the public
-PostHog EU project token for Plana development in dev and Plana prod in production. Never use a
-personal API key. Deploy the relay and update the sandbox server image. Existing sandboxes need
-the updated server before they can use this route. Subsequent token changes need only a relay deploy.
-
-Set `PLANA_POSTHOG_SURVEY_ID` in the same folder to the ID of the stage’s **Plana feedback**
-API survey. Provision its open question with ID `1e65c10d-ca04-4fb9-878d-c05d064e22d7` in every stage and keep it stable when editing the wording. The T3 form controls
-display. Without that setting, submissions continue as `plana_feedback_submitted` events.
-Explicitly submitted answer feedback can include the user’s comment in Braintrust even when automatic chat excerpt capture is off. The answer preview stays in the browser.
-For answer feedback, deploy the policy Worker before the new server. Verify a recent answer
-with the same trace ID in PostHog and Braintrust. An unambiguous single prompt appears as the
-span origin. Runs with several prompts retain the complete version list in metadata.
-
-Before production rollout, use a development account to connect, load the app catalog and send
-one message. In PostHog, filter to `source = plana_t3` and check the same pseudonymous user and
-organization across authentication, readiness, message and reply. Use the first occurrence per
-user for onboarding because clients reconnect. To stop collection, remove the token and redeploy
-the relay. An organization can also deny telemetry in managed policy.
-
-### Customer reporting
-
-First setup reserves a report ID for the company. Leave the key blank for a new report.
-For a dashboard prepared before onboarding, use its reserved UUID v4 with
-`auth-setup --action start --report-key <uuid>`. The [report ID](../../infra/plana/src/provisioning/model.ts)
-binds that key to the stage and initial slug. Check the ID in status. Keep the reservation with
-the customer's private onboarding record. Never derive it from a display name or copy it from dev.
-An existing assignment cannot be changed by repeating start, resume or verify.
-
-Standard assessments support confirmed active minutes. Pass
-`--outcomes property` at first setup to add municipal review, tenant notification, use and
-leasing measurements. Pin a compatible running property template with the `ASSESSMENT_OUTCOMES`
-setting and a generated file signing seed. Copies are independent. Verify
-the template version before starting the copy. Existing copies need a separate upgrade.
-
-Use the [activity](../../infra/plana/reporting/plana_t3_activity.sql) and
-[run](../../infra/plana/reporting/plana_t3_runs.sql) definitions as unmaterialized PostHog SQL
-views named after their files. Filter by the assigned `reporting_id` and `organization_id`
-before aggregating. For a reserved report, return no data unless exactly one organization
-matches the reservation. Restrict dashboard access separately. Event filters are not access
-controls. Use explicit `{filters.dateRange.from}` and `{filters.dateRange.to}` bounds on
-`timestamp` for saved views. Count distinct questions and assessments. For outcomes select
-one whole snapshot with the highest revision in the period so clearing a field takes effect.
-Count priced runs alongside total runs and leave unpriced amounts null.
-
 ## Developer access
 
 Follow the [maintainer procedure](../../infra/plana/DEVELOPER_ROLE.md) to assign a Better Auth platform role. Company owners and admins can manage members without gaining access to diagnostics. Staff can sign in without joining a company. Use a dev company for internal testing.
@@ -255,25 +209,3 @@ The policy service creates a new organization's policy from [`packages/shared/sr
 ## Check
 
 Open the invitation in a private window, set a password, and sign in on `dashboard.planasolutions.ai`. **Settings → Organization** lists the members. A member gets `Forbidden` when publishing a policy. `https://dashboard.planasolutions.ai/api/plana-auth/jwks` returns a key set.
-
-## Braintrust tracing
-
-Each deployment environment has one internal Braintrust EU project. Organizations share the project's access and retention settings. Restrict access to maintainers who may see metadata across all organizations. The policy Worker verifies the sandbox signature and current membership, then derives a stage-specific hash for `metadata.organization_id`. Conversation and trace IDs are scoped to that organization. Never give customers project access as a way to filter by organization.
-
-The policy stack reads `BRAINTRUST_PROJECT_ID` and `BRAINTRUST_TRACE_TOKEN` from the stage's `/braintrust` folder in Infisical EU. Give the writer only `update` on that project's logs. Deploy the policy Worker, relay and sandbox server through the normal release process. Hosts with signed project-files identity and the trace capability automatically participate. Preview stages stay off. For a stage-wide shutdown remove the project ID and redeploy policy. For one organization set managed `limits.telemetry` to `false`. The Worker checks current policy on every batch and the server honors local telemetry opt-outs.
-
-Check the next completed hosted run in Traces. New sandboxes use the deployed image. Check the running server version against the [sandbox release](#sandbox-server-releases). A resumed sandbox can run a newer version than its original image. After an export failure, check a new turn because the exporter drops the failed batch.
-
-In Braintrust, group by `metadata.conversation_id` and open Timeline. The server records tool categories, public tool names, error classes and exit codes. Executor gateway spans measure the HTTP request through response headers. A gateway span nests under a uniquely matching active tool when possible. An HTTP success can still contain an MCP failure.
-
-Deploy the policy Worker before the sandbox server. The Worker validates the trace schema strictly. Workspace setup appears as a `workspace.prepare` task under the run. Completion-only events have zero duration because the provider omitted the start time.
-
-Check `plana.cost_source` on LLM spans. `provider` means the harness supplied the amount. `provider_allocated` means T3 split a reported turn total across responses using per-request rates, including cache lifetimes. If the response token counts disagree with the turn or T3 lacks rates for that split, the turn keeps the aggregate. Only one level carries usage and cost. Without a reported amount, Braintrust can estimate cost for recognized models. Provider totals can reflect list prices and differ from invoices.
-
-Message capture defaults to off. Only with explicit approval for the organization, set `agentTraceMessages` to `"redacted"` on its managed policy document to include short user and assistant excerpts in Thread view. The server scrubs known credentials, secret patterns, email addresses and paths before export. Ordinary prose can still identify people or contain sensitive business data. Remove the field to stop capture. Previously ingested excerpts follow project retention. Tool arguments, commands, reasoning and system instructions are excluded.
-
-### Optional prompt references
-
-Leave `BRAINTRUST_PROMPTS` unset to preserve launch arguments. If configured in `/braintrust`, this JSON object applies across the stage. Its optional `claudeAgent` and `codex` arrays contain existing prompt IDs (`id`) with exactly one of `version` (decimal transaction ID as a string), `environment` or `"latest": true`. The deployment reads static text or a single system/developer message from the same project with a separate prompt and Parameters reader (`BRAINTRUST_API_KEY`). A version stays fixed until deployment. With `environment` or `latest`, the policy Worker refreshes the selected version on demand. Promote or roll back the environment in Braintrust to change the instructions without redeploying. Only `latest` follows each save. It caches results for 15 seconds and falls back to the last valid version in that isolate or the deployment snapshot. New provider sessions pick up changes after the next policy refresh. Restrict prompt editing to trusted administrators since saves affect all organizations. Existing instruction flags take precedence. Prompt text is visible in managed policy and launch arguments. Never put secrets in it. The integration creates and edits no prompts.
-
-A shared prompt can include `{{organization_instructions}}` once alongside its shared text. Create a Braintrust Parameters object in the same project with a string field named `organization_instructions`. Its slug is `org-` followed by the first 32 hex characters of `planaOrganizationId(orgId)`. Use the company name as its display name. Parameter values always follow the latest save, even for pinned templates. An empty field or absent object leaves just the shared instructions. On lookup failure the Worker uses the last valid value for that organization in the current isolate, or just the shared text. Trace labels include both versions as `promptId@version+parametersId@version`.

@@ -14,9 +14,7 @@ import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { PlanaFeedback } from "../plana/PlanaFeedback";
 import { McpAppPageHost } from "../mcpAppPages/McpAppPageHost";
-import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { PlanaSignInGate } from "../auth/PlanaSignInGate";
 import { isAuthPagePath } from "../auth/signInRedirect";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
@@ -238,14 +236,13 @@ function RootRouteBranch() {
     </CommandPalette>
   );
 
-  const appShell = isPlanaAuthConfigured() ? <PlanaFeedback>{shell}</PlanaFeedback> : shell;
   return (
     <>
       <ChatGptWelcomeCoordinator />
       {isWelcome ? (
         <>
           {appHosts}
-          {appShell}
+          {shell}
         </>
       ) : (
         <FirstRunGate
@@ -256,7 +253,7 @@ function RootRouteBranch() {
           {primaryEnvironmentAuthenticated ? (
             <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
           ) : null}
-          {appShell}
+          {shell}
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}

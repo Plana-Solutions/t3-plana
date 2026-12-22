@@ -96,22 +96,6 @@ export const decodeProjectCases = decodeItems(ProjectCase);
 const decodeOneCase = Schema.decodeUnknownOption(ProjectCase);
 export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCase> =>
   Option.toArray(decodeOneCase(structured));
-const isCasePage = Schema.is(
-  Schema.Struct({
-    view: Schema.Literal("case"),
-    case: ProjectCase,
-    section: Text,
-  }),
-);
-
-// Earlier Executor replies carry the resolved project but no pageLink.
-export function legacyProjectLink(tool: string, data: unknown) {
-  if (!tool.endsWith(".show_case") || !isCasePage(data)) return undefined;
-  const { desk, key, title, deletedAt } = data.case;
-  if (deletedAt || !desk || !key || !title) return undefined;
-  return { title, arguments: { desk, key, ...(data.section ? { section: data.section } : {}) } };
-}
-
 export const decodeProperties = decodeItems(Property);
 
 export const ProjectFileTarget = Schema.Struct({

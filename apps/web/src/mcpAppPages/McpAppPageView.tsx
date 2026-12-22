@@ -54,7 +54,7 @@ import {
 import { isHostedExecutorPages } from "../plana/startingLook";
 import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { useManagedPolicy } from "../state/managedPolicy";
-import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfirmation";
+import { isManagedExecutor } from "../plana/pageConfirmation";
 import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
 import { ProjectPropertyAction } from "../plana/ProjectPropertyAction";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -193,8 +193,6 @@ function PooledPage({
     );
   };
   const handlers: McpAppFrameHandlers = {
-    skipToolConfirmation: (name, args) =>
-      active && managed && isOrdinaryPropertyAction(appId, name, args),
     ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
     sendMessage: async (text, stillCurrent) => {
       if (isConfirmDialogActive()) {

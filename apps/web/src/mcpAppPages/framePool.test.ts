@@ -1,7 +1,7 @@
 import { EnvironmentId, type McpAppPagesApp, type McpAppPagesState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfirmation";
+import { isManagedExecutor } from "../plana/pageConfirmation";
 import { frameKey, keepFrame, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
 import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
@@ -255,21 +255,6 @@ describe("Plana page write confirmation", () => {
       isManagedExecutor(settings, {
         lockedSettings: ["mcpAppPages.server", "mcpServers.executor.transport.url"],
       }),
-    ).toBe(false);
-  });
-
-  it("limits the exception to ordinary actions in the same property app", () => {
-    expect(isOrdinaryPropertyAction("property", "property.cases.create", {})).toBe(true);
-    for (const name of [
-      "other.cases.create",
-      "property.cases.setState",
-      "property.cases.delete",
-      "property.unknown",
-    ]) {
-      expect(isOrdinaryPropertyAction("property", name, {})).toBe(false);
-    }
-    expect(
-      isOrdinaryPropertyAction("property", "property.properties.update", { archived: true }),
     ).toBe(false);
   });
 });

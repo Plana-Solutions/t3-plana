@@ -222,12 +222,12 @@ describe("McpAppFrameView as a page", () => {
   });
 
   it.each([
-    { target: "button", destructive: false, writes: 1 },
-    { target: "button", destructive: true, writes: 0 },
-    { target: "div", destructive: false, writes: 0 },
+    { target: "button", destructive: false },
+    { target: "button", destructive: true },
+    { target: "div", destructive: false },
   ])(
-    "allows $writes writes before asking after a $target click (destructive $destructive)",
-    async ({ target, destructive, writes }) => {
+    "asks before writing after a $target click (destructive $destructive)",
+    async ({ target, destructive }) => {
       setup(
         injectMcpAppDocumentBootstrap(
           `
@@ -259,7 +259,6 @@ describe("McpAppFrameView as a page", () => {
                 sendMessage: undefined,
                 updateModelContext,
                 afterChange,
-                skipToolConfirmation: (name) => name === "items.save",
               }}
             />
           </div>,
@@ -267,7 +266,7 @@ describe("McpAppFrameView as a page", () => {
         await vi.waitFor(() => expect(updateModelContext).toHaveBeenCalled());
         await userEvent.click(screen.getByTitle("executor app"));
         await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
-        expect(afterChange).toHaveBeenCalledTimes(writes);
+        expect(afterChange).not.toHaveBeenCalled();
       } finally {
         unsubscribe();
       }

@@ -277,9 +277,6 @@ function stop(){
 window.addEventListener("pagehide",function(event){
   if(event.isTrusted)stop();
 },true);
-window.addEventListener("click",function(event){
-  if(live&&event.isTrusted&&event.target.closest?.("button,input[type=submit],input[type=button]"))post({clicked:true});
-},true);
 var sheet;
 port.onmessage=function(event){
   var data=event.data;

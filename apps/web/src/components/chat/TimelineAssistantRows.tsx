@@ -21,7 +21,6 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
-import { McpAppResourceChip } from "../McpAppResourceChip";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -97,13 +96,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
-        {row.resources && (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {row.resources.map((record) => (
-              <McpAppResourceChip key={record.contextId} record={record} />
-            ))}
-          </div>
-        )}
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
@@ -420,13 +412,6 @@ export function HtmlRenderTimelineRow({
 export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mcp-app" }> }) {
   const ctx = use(TimelineRowCtx);
   const { awaitingUser } = use(TimelineRowActivityCtx);
-  if (row.resource)
-    return (
-      <div className="min-w-0 px-1">
-        <McpAppResourceChip record={row.resource} />
-      </div>
-    );
-
   return (
     <div className="min-w-0 px-1">
       <McpAppFrame

@@ -229,12 +229,12 @@ const caseResults = Atom.family(
   }) =>
     Atom.make((get): { readonly case: unknown } | null => {
       const frame = get(mcpAppPages.framePool).find((entry) => {
-        if (entry.environmentId !== environmentId || entry.pageTool !== `${app}.show_case`) {
-          return false;
-        }
-        const args = Option.getOrUndefined(decodeCaseArguments(entry.toolCall.arguments));
+        const args = entry.toolCall.arguments;
         return (
-          args?.desk === desk &&
+          entry.environmentId === environmentId &&
+          entry.pageTool === `${app}.show_case` &&
+          isCaseArguments(args) &&
+          args.desk === desk &&
           args.key === key &&
           (get(visibleCaseCall) === entry.toolCall ||
             entry.refreshGeneration === get(mcpAppPages.refreshGeneration(entry)))
@@ -250,10 +250,22 @@ const caseResults = Atom.family(
 const isPageArguments = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 const isPageProject = Schema.is(McpAppProjectRef);
 const isSavedDocument = Schema.is(Schema.Struct({ id: Schema.NonEmptyString }));
-const decodeCaseArguments = Schema.decodeUnknownOption(ExecutorCaseArguments);
+const isCaseArguments = Schema.is(ExecutorCaseArguments);
 
-export const isCasePage = (pageTool: string, input: unknown) =>
-  pageTool === `${pageAppId(pageTool)}.show_case` && Option.isSome(decodeCaseArguments(input));
+export const isCasePage = (pageTool: string, input: unknown): input is ExecutorCaseArguments =>
+  pageTool === `${pageAppId(pageTool)}.show_case` && isCaseArguments(input);
+
+export function pageProject(pageTool: string, input: unknown) {
+  if (!isPageArguments(input)) return;
+  const app = pageAppId(pageTool);
+  const project =
+    pageTool === `${app}.show_case`
+      ? { app, desk: input.desk, key: input.key }
+      : pageTool === `${app}.show_files`
+        ? { app, desk: input.desk, key: input.caseKey }
+        : input.project;
+  return isPageProject(project) ? project : undefined;
+}
 
 export function enterPlanaPage(
   registry: AtomRegistry.AtomRegistry,
@@ -261,16 +273,10 @@ export function enterPlanaPage(
   pageTool: string,
   input: unknown,
 ) {
-  const args = isPageArguments(input) ? input : undefined;
-  const owner = pageAppId(pageTool);
-  const isCase = pageTool === `${owner}.show_case`;
-  const project = isCase
-    ? { app: owner, desk: args?.desk, key: args?.key }
-    : pageTool === `${owner}.show_files`
-      ? { app: owner, desk: args?.desk, key: args?.caseKey }
-      : args?.project;
-  if (!isPageProject(project)) {
-    if (isCase || pageTool === `${owner}.overview`) {
+  const project = pageProject(pageTool, input);
+  if (!project) {
+    const owner = pageAppId(pageTool);
+    if (pageTool === `${owner}.show_case` || pageTool === `${owner}.overview`) {
       registry.set(planaSidebarView(environmentId, owner), ROOT_VIEW);
     }
     return;

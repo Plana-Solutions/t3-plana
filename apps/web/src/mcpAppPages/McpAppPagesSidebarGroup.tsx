@@ -141,9 +141,8 @@ function AppPagesGroup({
 
   const apps = state?._tag === "ready" ? state.apps : [];
   const shownApps = apps.filter((app) => !hidden.includes(app.id));
-  const shownEntryCount = shownApps.reduce(
-    (count, app) => count + app.pages.filter((page) => page.sidebar).length + app.rows.length,
-    0,
+  const hasEntries = shownApps.some(
+    (app) => app.rows.length || app.pages.some((page) => page.sidebar),
   );
   const loading =
     (state === null && query.error === null) || (query.isPending && state?._tag !== "ready");
@@ -193,7 +192,7 @@ function AppPagesGroup({
             <Var>{state.server}</Var> could not be reached.
           </T>
         </AppPagesNotice>
-      ) : state._tag !== "ready" || shownEntryCount > 0 ? null : (
+      ) : state._tag !== "ready" || hasEntries ? null : (
         <AppPagesNotice>
           {apps.length > 0 && shownApps.length === 0 ? (
             <T>All apps are hidden.</T>
@@ -228,12 +227,10 @@ export function useAppPageLink(environmentId: EnvironmentId) {
   const canOpen = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   return (
     pageTool: string,
-    onClick?: () => void,
-    search?: { row?: string; args?: Readonly<Record<string, unknown>> },
-    prefetch?: {
-      readonly readOnly: boolean | undefined;
-      readonly arguments?: Readonly<Record<string, unknown>> | undefined;
-    },
+    onClick: (() => void) | undefined,
+    search: { row?: string; args?: Readonly<Record<string, unknown>> } | undefined,
+    readOnly: boolean | undefined,
+    pageArgs?: Readonly<Record<string, unknown>>,
   ) => {
     const params = { environmentId, pageTool };
     const to = "/$environmentId/pages/$pageTool";
@@ -241,33 +238,27 @@ export function useAppPageLink(environmentId: EnvironmentId) {
       (row ?? null) === (search?.row ?? null) &&
       matchRoute({ to, params }) !== false &&
       (!search || search.row !== undefined || deepEqual(args ?? {}, search.args ?? {}));
-    const onPrefetch =
-      prefetch && canOpen && !isActive
-        ? () =>
-            prefetchAppPage(prefetch.readOnly, {
-              environmentId,
-              pageTool,
-              ...(search?.row === undefined ? {} : { rowId: search.row }),
-              ...(prefetch.arguments === undefined ? {} : { arguments: prefetch.arguments }),
-            })
-        : undefined;
+    if (!canOpen) return { isActive, disabled: true };
+    const prefetch = () =>
+      prefetchAppPage(readOnly, {
+        environmentId,
+        pageTool,
+        rowId: search?.row ?? null,
+        arguments: pageArgs ?? search?.args ?? {},
+      });
     return {
       isActive,
-      disabled: !canOpen,
-      ...(onPrefetch ? { onFocus: onPrefetch, onPointerEnter: onPrefetch } : {}),
-      ...(canOpen
-        ? {
-            render: (
-              <Link
-                to={to}
-                params={params}
-                preload="intent"
-                {...(search ? { search } : {})}
-                onClick={onClick}
-              />
-            ),
-          }
-        : {}),
+      disabled: false,
+      ...(!isActive && { onFocus: prefetch, onPointerEnter: prefetch }),
+      render: (
+        <Link
+          to={to}
+          params={params}
+          preload="intent"
+          {...(search && { search })}
+          onClick={onClick}
+        />
+      ),
     };
   };
 }
@@ -316,10 +307,8 @@ export function AppPagesMenu({
               row.pageTool,
               onNavigate,
               { row: row.id },
-              {
-                readOnly: row.action !== "create" && readOnlyPages.has(row.pageTool),
-                arguments: row.arguments,
-              },
+              row.action !== "create" && readOnlyPages.has(row.pageTool),
+              row.arguments,
             );
             return (
               <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
@@ -366,9 +355,7 @@ export function AppPagesMenu({
         return (
           <Fragment key={app.id}>
             {pages.map((page) => {
-              const target = link(page.pageTool, onNavigate, flat ? {} : undefined, {
-                readOnly: page.readOnly,
-              });
+              const target = link(page.pageTool, onNavigate, flat ? {} : undefined, page.readOnly);
               return (
                 <SidebarMenuItem key={page.pageTool}>
                   <SidebarMenuButton size={flat ? "sm" : "default"} {...target}>

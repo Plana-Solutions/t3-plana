@@ -347,7 +347,7 @@ function PageRow(props: {
     props.pageTool,
     props.onClick,
     props.args === undefined ? {} : { args: props.args },
-    { readOnly: props.readOnly, arguments: props.args },
+    props.readOnly,
   );
   return (
     <SidebarMenuItem

@@ -106,29 +106,19 @@ export function nextFramePool(
   keep: (entry: PooledPageFrame) => boolean = () => true,
   limit = MCP_APP_FRAME_POOL_LIMIT,
 ): ReadonlyArray<PooledPageFrame> {
-  const activeKey = active ? poolKey(active) : undefined;
-  const tick = Math.max(0, ...pool.map((e) => e.lastUsed)) + 1;
-  let next = pool.filter((e) => keep(e) || poolKey(e) === activeKey);
+  const next = pool.filter(keep);
   if (active) {
-    const existing = next.find((e) => poolKey(e) === activeKey);
-    if (!existing) {
-      next = [...next, { ...active, lastUsed: tick }];
-    } else if (
-      existing.lastUsed !== tick - 1 ||
-      existing.document !== active.document ||
-      existing.toolCall !== active.toolCall ||
-      existing.rowId !== active.rowId ||
-      existing.refreshGeneration !== active.refreshGeneration
-    ) {
-      const lastUsed = existing.lastUsed === tick - 1 ? existing.lastUsed : tick;
-      next = next.map((e) => (e === existing ? { ...active, lastUsed } : e));
+    // Reordering live iframes reloads their documents. Update the slot in place.
+    const key = poolKey(active);
+    const index = next.findIndex((entry) => poolKey(entry) === key);
+    const latest = Math.max(0, ...pool.map((entry) => entry.lastUsed));
+    if (active !== next[index] || next[index]?.lastUsed !== latest) {
+      next[index < 0 ? next.length : index] = { ...active, lastUsed: latest + 1 };
     }
   }
   while (next.length > limit) {
-    const evict = next
-      .filter((e) => poolKey(e) !== activeKey)
-      .reduce((oldest, e) => (e.lastUsed < oldest.lastUsed ? e : oldest));
-    next = next.filter((e) => e !== evict);
+    const oldest = next.reduce((a, b) => (a.lastUsed < b.lastUsed ? a : b));
+    next.splice(next.indexOf(oldest), 1);
   }
   return next.length === pool.length && next.every((e, i) => e === pool[i]) ? pool : next;
 }

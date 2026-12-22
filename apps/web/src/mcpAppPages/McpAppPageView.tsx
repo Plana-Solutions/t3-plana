@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { McpAppHostRefusal } from "@t3tools/client-runtime/mcp-apps";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { awaitAtomResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
@@ -12,9 +12,8 @@ import {
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { mcpAppContextText, pageAppId } from "@t3tools/shared/mcpApp";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { MessageSquareIcon, RefreshCwIcon } from "lucide-react";
@@ -58,6 +57,7 @@ import { FolderImport } from "../plana/FolderImport";
 import {
   enterPlanaPage,
   isCasePage,
+  pageProject,
   visibleCaseCall,
   projectFilesRead,
   projectPageFile,
@@ -221,7 +221,6 @@ function PooledPage({
   const { environmentId, pageTool, toolCall } = entry;
   const appId = pageAppId(pageTool);
   const found = findPage(state, pageTool);
-  const navigate = useNavigate();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject, startUnlinkedThread } = useScratchProject();
@@ -245,16 +244,15 @@ function PooledPage({
 
   const executor = entry.document.server === EXECUTOR_MCP_SERVER;
   const managed = executor && appId === managedPropertyAppId;
+  const provider = executor && propertyApp?.id === appId ? propertyApp : null;
+  const propertyPage = managed && pageTool === provider?.showPropertyTool;
   const projectFiles =
-    executor &&
-    propertyApp?.id === appId &&
-    (pageTool === propertyApp.showCaseTool || pageTool === `${appId}.show_files`);
+    provider && (pageTool === provider.showCaseTool || pageTool === `${appId}.show_files`);
+  const source = toolCall.arguments;
+  const project = active && isContext(source) ? pageProject(pageTool, source) : undefined;
   const [upload, setUpload] = useState<{ id: string; folder: string; title: string } | null>(null);
   const data = toolCall.result?.structuredContent;
-  const property =
-    active && managed && pageTool === appId + ".show_property" && isPropertyPage(data)
-      ? data.property
-      : null;
+  const property = active && propertyPage && isPropertyPage(data) ? data.property : null;
   if (upload && (property?.id !== upload.id || property.sourceFolder !== upload.folder))
     setUpload(null);
   const beginPageNavigation = () => {
@@ -333,23 +331,15 @@ function PooledPage({
       setSelection({ toolCall, record, text: parsed.text });
     },
     sharedRead: (name, args) => {
-      const project = toolCall.arguments;
-      if (!isContext(project) || project.desk !== args.desk || project.key !== args.caseKey)
-        return undefined;
+      if (!project || project.desk !== args.desk || project.key !== args.caseKey) return undefined;
       const read = projectFilesRead(environmentId, pageTool, name, args);
       if (!read) return undefined;
       // Daytona writes directly to R2 without an app event. Only join an in-flight listing.
-      if (!appAtomRegistry.get(read).waiting) appAtomRegistry.refresh(read);
-      return Effect.runPromise(
-        AtomRegistry.getResult(appAtomRegistry, read, { suspendOnWaiting: true }),
-      );
+      return Effect.runPromise(awaitAtomResult(appAtomRegistry, read, { refresh: true }));
     },
     afterChange: () => {
       // The project header shares its data with the case frame, even without a webhook.
-      if (
-        (appId === managedPropertyAppId && pageTool === appId + ".show_property" && !property) ||
-        isCasePage(pageTool, toolCall.arguments)
-      ) {
+      if ((propertyPage && !property) || isCasePage(pageTool, source)) {
         mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { app: appId });
       } else {
         mcpAppPages.invalidateRows(appAtomRegistry, environmentId, appId);
@@ -369,10 +359,9 @@ function PooledPage({
       let target = resolveMcpAppPageLink(state, url, pageTool, hidden);
       if (target && "rowApps" in target) {
         const nextState = await Effect.runPromise(
-          AtomRegistry.getResult(
+          awaitAtomResult(
             appAtomRegistry,
-            mcpAppPages.pages({ environmentId, input: { rowApps: target.rowApps } }),
-            { suspendOnWaiting: true },
+            mcpAppPages.pages({ environmentId, input: target }),
           ).pipe(Effect.orElseSucceed(() => null)),
         );
         assertActive();
@@ -381,19 +370,16 @@ function PooledPage({
       if (!target || "rowApps" in target) {
         throw new McpAppHostRefusal({ message: "That page is not available." });
       }
-      const source = toolCall.arguments;
-      if (target.pageTool === `${appId}.show_case` && target.args && "fileKey" in target.args) {
-        const { desk, key, fileKey, fileName } = target.args;
+      const { args, pageTool: destination } = target;
+      if (destination === `${appId}.show_case` && args && "fileKey" in args) {
+        const { desk, key, fileKey, fileName } = args;
         if (
           !projectFiles ||
-          !active ||
-          !isContext(source) ||
-          !desk ||
-          !key ||
+          !project ||
+          project.desk !== desk ||
+          project.key !== key ||
           !fileKey ||
-          !fileName ||
-          source.desk !== desk ||
-          (pageTool === target.pageTool ? source.key : source.caseKey) !== key
+          !fileName
         ) {
           throw new McpAppHostRefusal({ message: "That project file is not available." });
         }
@@ -409,20 +395,15 @@ function PooledPage({
       }
       if (
         found &&
-        appId === propertyApp?.id &&
-        target.pageTool === propertyApp.showCaseTool &&
-        target.args?.desk &&
-        target.args.key &&
-        Object.keys(target.args).length === 2 &&
-        !(
-          pageTool === target.pageTool &&
-          isContext(source) &&
-          source.desk === target.args.desk &&
-          source.key === target.args.key
-        )
+        provider &&
+        destination === provider.showCaseTool &&
+        args?.desk &&
+        args.key &&
+        Object.keys(args).length === 2 &&
+        !(pageTool === destination && project?.desk === args.desk && project.key === args.key)
       ) {
-        const { desk, key } = target.args;
-        const chat = await resolveProjectChatLink(environmentId, propertyApp, desk, key);
+        const { desk, key } = args;
+        const chat = await resolveProjectChatLink(environmentId, provider, desk, key);
         assertActive();
         if (chat) {
           const started = await startProjectChat(chat, {
@@ -435,11 +416,10 @@ function PooledPage({
           assertActive();
         }
       }
-      await navigate({
+      await router.navigate({
         to: "/$environmentId/pages/$pageTool",
-        params: { environmentId, pageTool: target.pageTool },
-        search:
-          target.rowId !== null ? { row: target.rowId } : target.args ? { args: target.args } : {},
+        params: { environmentId, pageTool: destination },
+        search: target.rowId !== null ? { row: target.rowId } : args ? { args } : {},
       });
     },
   };

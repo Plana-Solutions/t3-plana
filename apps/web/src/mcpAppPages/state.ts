@@ -69,9 +69,11 @@ export function createMcpAppPagesAtoms<R, E>(
   const catalogChanges = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(0).pipe(Atom.withLabel(`environment-data:mcp-apps:catalog-changes:${environmentId}`)),
   );
-  const scopedChanges = Atom.family((_key: string) => Atom.make(0));
+  const scopedChanges = Atom.family((_scope: readonly [EnvironmentId, string | undefined]) =>
+    Atom.make(0),
+  );
   const changesFor = (environmentId: EnvironmentId, app?: string) =>
-    scopedChanges(JSON.stringify([environmentId, app]));
+    scopedChanges([environmentId, app]);
   const pagesConfig = (environmentId: EnvironmentId, rowApps?: ReadonlyArray<string>) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
@@ -264,20 +266,18 @@ export function createMcpAppPagesAtoms<R, E>(
   ) => {
     const settings = registry.get(settingsValueAtom(input.environmentId));
     const pool = registry.get(framePool);
-    const connection =
-      settings !== null
-        ? mcpAppPagesConnectionKey(settings)
-        : pool.find(
-            (entry) =>
-              entry.environmentId === input.environmentId && entry.pageTool === input.pageTool,
-          )?.connection;
+    const { environmentId, pageTool, rowId = null, arguments: args = {} } = input;
+    const current = settings && mcpAppPagesConnectionKey(settings);
+    const existing = pool.find(
+      (entry) =>
+        entry.environmentId === environmentId &&
+        entry.pageTool === pageTool &&
+        (current === null || entry.connection === current),
+    );
+    const connection = current ?? existing?.connection;
     if (!connection) return;
-    const rowId = input.rowId ?? null;
-    const args = input.arguments ?? {};
-    const page = { environmentId: input.environmentId, connection, pageTool: input.pageTool };
-    const key = poolKey(page);
+    const page = { environmentId, connection, pageTool };
     const generation = registry.get(refreshGeneration(page));
-    const existing = pool.find((entry) => poolKey(entry) === key);
     if (
       existing &&
       (existing.refreshGeneration !== generation || matchesRecord(existing, rowId, args))

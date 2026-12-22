@@ -9,7 +9,8 @@ import {
 } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { Effect } from "effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { awaitAtomResult } from "@t3tools/client-runtime/state/runtime";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import type { createScratchProjectActions } from "../hooks/useScratchProject";
@@ -150,14 +151,11 @@ export async function resolveProjectChatLink(
   key: string,
 ) {
   const data = await Effect.runPromise(
-    AtomRegistry.getResult(appAtomRegistry, projectCaseRead(environmentId, app, desk, key), {
-      suspendOnWaiting: true,
-    }).pipe(
+    awaitAtomResult(appAtomRegistry, projectCaseRead(environmentId, app, desk, key)).pipe(
       Effect.zipWith(
-        AtomRegistry.getResult(
+        awaitAtomResult(
           appAtomRegistry,
           issueTrackerEnvironment.connections({ environmentId, input: {} }),
-          { suspendOnWaiting: true },
         ),
         (result) => result,
         { concurrent: true },

@@ -95,9 +95,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   hides upstream Connect/Chat/Mobile surfaces and allow-lists Plana Settings sections, while Plana
   builds use the starting name and logo in the boot shell and install manifest. In hosted Plana, hiding Connect
   keeps the connection working and hides Environments from members.
-  Policy editors can open the upstream management UI. Sharing & access remains independent so
+  Sharing & access remains independent so
   authorized users can act on pending device requests without showing connected devices.
-  `apps/web/src/plana/companyPolicy.logic.test.ts`,
   `apps/web/src/components/CommandPalette.logic.test.ts`,
   `apps/web/src/components/threadActionMenu.logic.test.ts`, `apps/web/src/state/server.test.ts`,
   `apps/web/src/uiSurfaces.logic.test.ts`.
@@ -116,9 +115,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   creates it from the starting policy (Plana's hidden surfaces, locked `defaultTheme: "plana"`,
   `limits.providers.allowedDrivers: ["claudeAgent"]`, and client defaults including the row layout),
   once. `infra/plana/src/service.test.ts` ("GET is read-only (version 0 without storage writes),
-  enforces auth, and returns 304 on matching ETag"),
-  `apps/web/src/plana/companyPolicy.logic.test.ts` ("defaults STARTING_ORG_POLICY allowedDrivers
-  to claudeAgent and toggles cleanly").
+  enforces auth, and returns 304 on matching ETag").
 - **Before sign-in, a Plana build looks like the starting policy.** With `VITE_PLANA_POLICY_URL`
   set and no environment connected, the web app takes the starting policy
   (`packages/shared/src/planaStartingPolicy.ts`) as its policy and adopts its `plana` theme from
@@ -360,17 +357,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   upstream bumps cloudflared in `relayClient`, move the new table there.
   `infra/plana/src/sandboxBlueprint.test.ts` ("bakes in the cloudflared
   release the server pins"), `packages/shared/src/relayClient.test.ts`.
-- **Only an organization's admins manage it.** Settings' company policy edit mode sends the
-  signed-in admin's Plana token, whose `org_id` is their one organization. The policy service takes the
-  organization from the token and refuses members and other organizations. Policy edit mode manages
-  `sidebarRowLayout` through its Settings row, renders the unmanageable font-size half of
-  `Interface font` inert, and reports clear errors on 412/403/500 save failures.
-  `apps/web/src/plana/companyPolicy.logic.test.ts` ("writes sidebarRowLayout into the policy and
-  leaves unmapped fontSizeInterface out"),
-  `apps/web/src/plana/companyPolicyState.test.ts` ("round-trips policy versions and encodes
-  conditional saves without content-type on GET", "atomically updates etag and version on save even
-  if the follow-up audit log fetch fails", "returns clear failure messages for 412, 403, and 500
-  policy saves"), `infra/plana/src/auth/planaAuth.test.ts`.
+- **Only company owners and admins can change their own policy through the dashboard API.**
+  Check the signed role and current membership. See `infra/plana/src/service.test.ts` and
+  `infra/plana/src/auth/planaAuth.test.ts`.
 - **Member removal stops and unlinks the sandbox without deleting its backup.** Failed revocation
   leaves removal retryable. A newer invitation or a live check of a replacement membership in the same company can unblock wakes.
   `infra/plana/src/auth/planaAuth.test.ts`, `infra/plana/src/daytonaWake.test.ts`,

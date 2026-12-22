@@ -1,14 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { AppWindowIcon, Building2Icon, FilesIcon, LayoutDashboardIcon } from "lucide-react";
+import { Building2Icon, FilesIcon, LayoutDashboardIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
-import { cn } from "../lib/utils";
-import {
-  LibraryLauncher,
-  useDocumentTarget,
-  localDocumentsEnabled,
-} from "./localDocuments/LocalDocumentsButton";
 import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
 import { useRightPanelStore } from "../rightPanelStore";
 import type { ProjectCase, PropertyApp } from "./projectSidebar.logic";
@@ -26,24 +20,14 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const { environmentId } = card.threadRef;
   const { desk, key, title, state, properties, sidebarSections } = project;
   const files = sidebarSections?.find((section) => section.id === "files");
-  const documents = useDocumentTarget(environmentId);
-  const library = documents?.projectTool;
   const params = { environmentId, pageTool: app.showCaseTool };
   const to = "/$environmentId/pages/$pageTool";
   const closePopover = () =>
     useRightPanelStore.getState().setThreadPanelOpen(card.threadRef, "popover", false);
-  const details = (openLibrary?: () => void) => (
+  return (
     <ThreadDetailsCard
       {...card}
-      contentKey={JSON.stringify([
-        desk,
-        key,
-        title,
-        state.name,
-        properties?.length,
-        files?.id,
-        Boolean(library || openLibrary),
-      ])}
+      contentKey={JSON.stringify([desk, key, title, state.name, properties?.length, files?.id])}
     >
       {() => (
         <div className="p-2 text-sm">
@@ -79,31 +63,6 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 <span className="truncate">{files.label}</span>
               </Link>
             )}
-            {library && (
-              <Link
-                className={row}
-                to={to}
-                onClick={closePopover}
-                params={{ environmentId, pageTool: library }}
-                search={{ args: { project: { app: app.id, desk, key } } }}
-              >
-                <AppWindowIcon />
-                <span className="truncate">{gt`Working documents`}</span>
-              </Link>
-            )}
-            {openLibrary && (
-              <button
-                type="button"
-                className={cn(row, "w-full text-start")}
-                onClick={() => {
-                  closePopover();
-                  openLibrary();
-                }}
-              >
-                <AppWindowIcon />
-                <span className="truncate">{gt`Working documents`}</span>
-              </button>
-            )}
             <Link
               className={row}
               to={to}
@@ -118,15 +77,5 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
         </div>
       )}
     </ThreadDetailsCard>
-  );
-  return documents && !documents.app && localDocumentsEnabled ? (
-    <LibraryLauncher
-      key={documents.scope}
-      scope={documents.scope}
-      project={{ app: app.id, desk, key, title }}
-      render={details}
-    />
-  ) : (
-    details()
   );
 }

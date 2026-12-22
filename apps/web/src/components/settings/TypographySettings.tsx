@@ -36,8 +36,6 @@ import { discoverInstalledFonts, FontFamilyPicker, useFontEnumeration } from "./
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { ManagedControl } from "../ManagedPolicy";
 import { Switch } from "../ui/switch";
-import { useManagedPolicyEditor } from "./managedPolicyEdit";
-import { settingForKey, settingForRow } from "./managedPolicyEdit.logic";
 import {
   SettingResetButton,
   SettingsRow,
@@ -436,23 +434,13 @@ function FontFamilySettingsRow({
   };
 }) {
   const gt = useGT();
-  const policyEditor = useManagedPolicyEditor();
   const policy = useAtomValue(globalManagedPolicyAtom);
   const familyManagedBy =
-    policyEditor === null && policy && isManagedClientSettingPath(policy, familySettingKey)
+    policy && isManagedClientSettingPath(policy, familySettingKey)
       ? policy.organization
       : undefined;
   const sizeManagedBy =
-    policyEditor === null && policy && isManagedClientSettingPath(policy, size.settingKey)
-      ? policy.organization
-      : undefined;
-  // When a font row's family is policy-managed but its size key is not, dim only the size half so
-  // admins don't click a dropdown whose writes are dropped; unmanageable rows are dimmed whole by SettingsRow.
-  const sizeInertInPolicyMode =
-    policyEditor !== null &&
-    id !== undefined &&
-    settingForRow(id) !== null &&
-    settingForKey(size.settingKey) === null;
+    policy && isManagedClientSettingPath(policy, size.settingKey) ? policy.organization : undefined;
   const trimmed = value.trim();
   const [draft, setDraft] = useState(value);
   const [draftSettled, setDraftSettled] = useState(true);
@@ -576,11 +564,7 @@ function FontFamilySettingsRow({
       />
     );
   const sizeDisabledMessage =
-    sizeManagedBy !== undefined
-      ? gt`Managed by ${{ organization: sizeManagedBy }}.`
-      : sizeInertInPolicyMode
-        ? gt`The organization's policy can't set this.`
-        : undefined;
+    sizeManagedBy !== undefined ? gt`Managed by ${{ organization: sizeManagedBy }}.` : undefined;
   const sizeSelect = (
     <Select
       value={String(size.value)}

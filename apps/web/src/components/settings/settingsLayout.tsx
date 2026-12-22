@@ -28,8 +28,7 @@ import {
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
-import { ManagedPolicyRowControls, useManagedPolicyEditor } from "./managedPolicyEdit";
-import { settingForRow } from "./managedPolicyEdit.logic";
+import { clientSettingForRow } from "../../plana/companyPolicy.logic";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -169,8 +168,7 @@ function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): vo
 
 export function useSettingsLinkVisible(path: SettingsPath, row?: SettingsSearchItemId) {
   const ui = usePrimaryUiSurfaces();
-  const editing = useManagedPolicyEditor() !== null;
-  return editing || (ui.settingsSectionVisible(path) && ui.settingRowVisible(row));
+  return ui.settingsSectionVisible(path) && ui.settingRowVisible(row);
 }
 
 export function useSettingsSearchTargetId(): string | null {
@@ -335,14 +333,9 @@ function projectOverrides(
   });
 }
 
-/**
- * Rows the organization's policy hides render nothing, like their search entries. While a
- * policy is being edited every row shows, so the editor can show it again.
- */
 export function SettingsRow(props: ComponentProps<typeof VisibleSettingsRow>) {
   const { settingRowVisible } = usePrimaryUiSurfaces();
-  const editor = useManagedPolicyEditor();
-  return editor !== null || settingRowVisible(props.id) ? <VisibleSettingsRow {...props} /> : null;
+  return settingRowVisible(props.id) ? <VisibleSettingsRow {...props} /> : null;
 }
 
 function VisibleSettingsRow({
@@ -381,10 +374,6 @@ function VisibleSettingsRow({
 }) {
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
-  const policyEditor = useManagedPolicyEditor();
-  // Only search rows can belong to a policy; a row without an id keeps working as usual.
-  const policyEditing = policyEditor !== null && rowProps.id !== undefined;
-  const policySetting = policyEditing ? settingForRow(rowProps.id) : null;
   const primarySettingsAvailable = usePrimarySettingsAvailable();
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -401,9 +390,8 @@ function VisibleSettingsRow({
   const serverConfigs = useServerConfigs();
   // Client locks follow the active policy; server locks follow the selected targets.
   const clientPolicy = useAtomValue(globalManagedPolicyAtom);
-  const rowSetting = settingForRow(rowProps.id);
-  const clientPaths =
-    managedPaths ?? (rowSetting?.scope === "client" ? [rowSetting.key] : EMPTY_MANAGED_PATHS);
+  const clientKey = clientSettingForRow(rowProps.id);
+  const clientPaths = managedPaths ?? (clientKey ? [clientKey] : EMPTY_MANAGED_PATHS);
   const lockablePaths = [...settingKeys, ...(managedPaths ?? EMPTY_MANAGED_PATHS)];
   const serverManagedBy =
     lockablePaths.length === 0
@@ -452,7 +440,6 @@ function VisibleSettingsRow({
   );
   const overridingProjects = isProjectScope ? [] : projectOverrides(context, scopedKeys);
   const renderedReset =
-    policyEditing ||
     unavailable ||
     deviceReadOnly ||
     managedBy !== undefined ||
@@ -549,7 +536,7 @@ function VisibleSettingsRow({
             ? { state: "environment", summary: gt`Set on the environment` }
             : { state: "default", summary: gt`Built-in default` };
   const renderedInheritance =
-    !policyEditing && context && serverScoped && settingKeys.length > 0 ? (
+    context && serverScoped && settingKeys.length > 0 ? (
       <SettingInheritance
         state={inheritance.state}
         summary={inheritance.summary}
@@ -565,20 +552,7 @@ function VisibleSettingsRow({
           : {})}
       />
     ) : null;
-  const renderedStatus =
-    policyEditor !== null && policySetting !== null ? (
-      <ManagedPolicyRowControls editor={policyEditor} setting={policySetting} />
-    ) : (
-      status
-    );
-  const shownControl = !policyEditing
-    ? renderedControl
-    : policySetting !== null
-      ? control
-      : control && inertControl(gt`The organization's policy can't set this.`);
-  const childrenInert = policyEditing
-    ? policySetting === null
-    : managed !== undefined || managedBy !== undefined || unavailable;
+  const childrenInert = managed !== undefined || managedBy !== undefined || unavailable;
 
   return (
     <div
@@ -620,13 +594,11 @@ function VisibleSettingsRow({
               {description}
             </p>
           ) : null}
-          {renderedStatus ? (
-            <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
-          ) : null}
+          {status ? <div className="pt-0.5 text-xs text-muted-foreground">{status}</div> : null}
         </div>
-        {shownControl ? (
+        {renderedControl ? (
           <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
-            {shownControl}
+            {renderedControl}
           </div>
         ) : null}
       </div>

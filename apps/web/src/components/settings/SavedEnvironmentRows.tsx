@@ -35,7 +35,6 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { SettingsRow } from "./settingsLayout";
-import { useManagedPolicyEditor, useManagedPolicyWrite } from "./managedPolicyEdit";
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
@@ -658,8 +657,6 @@ function ConfiguredCloudLinkRow({
   const setting = useSearchableSetting();
   const gt = useGT();
   const updateEnvironmentSettings = useUpdateEnvironmentSettings(environmentId);
-  const policyEditor = useManagedPolicyEditor();
-  const writePolicy = useManagedPolicyWrite();
   const {
     isSignedIn,
     linkState: cloudLinkState,
@@ -905,21 +902,15 @@ function ConfiguredCloudLinkRow({
           control={
             <CloudLinkSwitch
               ariaLabel={gt`Require approval for new T3 Connect devices`}
-              checked={
-                policyEditor
-                  ? policyEditor.settings.requireConnectDeviceApproval
-                  : connectDeviceApproval.required
-              }
-              disabled={!writePolicy && !connectDeviceApproval.canManage}
+              checked={connectDeviceApproval.required}
+              disabled={!connectDeviceApproval.canManage}
               disabledReason={
-                writePolicy || connectDeviceApproval.canManage
+                connectDeviceApproval.canManage
                   ? null
                   : gt`Your session does not have permission to manage access.`
               }
               onCheckedChange={(enabled) =>
-                writePolicy
-                  ? writePolicy({ requireConnectDeviceApproval: enabled })
-                  : updateEnvironmentSettings({ requireConnectDeviceApproval: enabled })
+                updateEnvironmentSettings({ requireConnectDeviceApproval: enabled })
               }
             />
           }

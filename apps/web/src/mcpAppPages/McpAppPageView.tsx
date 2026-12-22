@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { McpAppHostRefusal } from "@t3tools/client-runtime/mcp-apps";
 import { awaitAtomResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
   McpAppContextObject,
@@ -25,28 +24,18 @@ import {
   type McpAppFrameHandlers,
   type McpAppToolCall,
 } from "../components/chat/McpAppFrame";
-import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useComposerDraftStore } from "../composerDraftStore";
+import {
+  isConfirmDialogActive,
+  readConfirmDialogState,
+  requestConfirmDialog,
+  respondToConfirmDialog,
+  type ConfirmDialogState,
+} from "../confirmDialog";
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
@@ -83,7 +72,6 @@ import {
   type PropertyApp,
 } from "../plana/projectSidebar.logic";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
@@ -122,83 +110,10 @@ const hasPageTarget = Schema.is(
   }),
 );
 
-type PageMessageTarget = EnvironmentProject | "scratch";
-
-interface PageMessageRequest {
-  readonly text: string;
-  readonly answer: (target: PageMessageTarget | null) => void;
-}
-
 function pageMessagePrompt(text: string, appId: string, context: string | null) {
   if (context === null) return text;
   const fence = "`".repeat(Math.max(3, ...(context.match(/`+/g) ?? []).map((r) => r.length + 1)));
   return `${text}\n\n${fence}${appId}\n${context}\n${fence}`;
-}
-
-function PageMessageDialog({
-  environmentId,
-  appTitle,
-  request,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly appTitle: string;
-  readonly request: PageMessageRequest;
-}) {
-  const gt = useGT();
-  const projects = sortScopedProjectsForSidebar(
-    useProjects().filter((p) => p.environmentId === environmentId && p.archivedAt == null),
-    useVisibleThreadShells(),
-    "updated_at",
-  );
-  const { scratchWorkspaceRootFor } = useScratchProject();
-  const offersScratch = projects.length === 0 && scratchWorkspaceRootFor(environmentId) !== null;
-  const [picked, setPicked] = useState<string | null>(null);
-  const selected = projects.find((p) => p.id === picked) ?? projects[0];
-  const value = selected?.id ?? (offersScratch ? "scratch" : null);
-  return (
-    <AlertDialog open onOpenChange={(open) => !open && request.answer(null)}>
-      <AlertDialogPopup>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{gt`Start a thread from ${{ app: appTitle }}?`}</AlertDialogTitle>
-          <AlertDialogDescription>
-            <span className="line-clamp-6 whitespace-pre-line">{request.text}</span>
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className="px-6">
-          {value === null ? (
-            <p className="text-muted-foreground text-sm">
-              <T>This environment has no project to start the thread in.</T>
-            </p>
-          ) : (
-            <Select value={value} onValueChange={setPicked}>
-              <SelectTrigger aria-label={gt`Project`} className="w-full">
-                <SelectValue>{selected?.title ?? gt`Scratch project`}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {offersScratch ? (
-                  <SelectItem value="scratch">{gt`Scratch project`}</SelectItem>
-                ) : (
-                  projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.title}
-                    </SelectItem>
-                  ))
-                )}
-              </SelectPopup>
-            </Select>
-          )}
-        </div>
-        <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
-            <T>Cancel</T>
-          </AlertDialogClose>
-          <Button disabled={value === null} onClick={() => request.answer(selected ?? "scratch")}>
-            <T>Start thread</T>
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogPopup>
-    </AlertDialog>
-  );
 }
 
 function PooledPage({
@@ -230,17 +145,19 @@ function PooledPage({
     readonly text: string;
   } | null>(null);
   const context = selection?.toolCall === toolCall ? selection : null;
-  const [messageRequest, setMessageRequest] = useState<PageMessageRequest | null>(null);
-  const pendingAnswerRef = useRef<((target: PageMessageTarget | null) => void) | null>(null);
+  const gt = useGT();
   const readScope = useStableCallback(() => ({ active, toolCall, context }));
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes any portaled message dialog when a pooled page moves to the background or unmounts
-  useEffect(() => {
-    if (!active) pendingAnswerRef.current?.(null);
+  const approval = useRef<{ toolCall: McpAppToolCall; dialog: ConfirmDialogState } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss only this page's confirmation when its record changes or the iframe is parked
+  useLayoutEffect(() => {
+    if (!active) return;
     return () => {
-      pendingAnswerRef.current?.(null);
+      const pending = approval.current;
+      if (pending?.toolCall === toolCall && pending.dialog === readConfirmDialogState()) {
+        respondToConfirmDialog(false);
+      }
     };
-  }, [active]);
+  }, [active, toolCall]);
 
   const executor = entry.document.server === EXECUTOR_MCP_SERVER;
   const managed = executor && appId === managedPropertyAppId;
@@ -266,41 +183,37 @@ function PooledPage({
       return navigationCurrent() && scope.active && scope.toolCall === toolCall;
     };
   };
+  const startPageDraft = async (prompt?: string, stillCurrent?: () => void) => {
+    const isCurrent = beginPageNavigation();
+    const workspace = await openScratchProject(environmentId, undefined, isCurrent);
+    stillCurrent?.();
+    if (!workspace || !isCurrent()) return null;
+    return startUnlinkedThread(
+      scopeProjectRef(environmentId, workspace.id),
+      prompt === undefined ? undefined : { prompt },
+    );
+  };
   const handlers: McpAppFrameHandlers = {
     skipToolConfirmation: (name, args) =>
       active && managed && isOrdinaryPropertyAction(appId, name, args),
     ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
     sendMessage: async (text, stillCurrent) => {
-      if (pendingAnswerRef.current) {
+      if (isConfirmDialogActive()) {
         throw new McpAppHostRefusal({ message: "Another message is waiting for approval." });
       }
-      const target = await new Promise<PageMessageTarget | null>((resolve) => {
-        const answer = (picked: PageMessageTarget | null) => {
-          if (pendingAnswerRef.current !== answer) return;
-          pendingAnswerRef.current = null;
-          setMessageRequest(null);
-          resolve(picked);
-        };
-        pendingAnswerRef.current = answer;
-        setMessageRequest({ text, answer });
-      });
-      if (!target) throw new McpAppHostRefusal({ message: "Declined by the user." });
+      const app = formatAppPageTitle(found?.page.title, appId);
+      const question = gt`Start a thread from ${{ app }}?`;
+      const confirmation = requestConfirmDialog(`${question}\n${text}`);
+      approval.current = { toolCall, dialog: readConfirmDialogState() };
+      const confirmed = await confirmation;
+      approval.current = null;
+      if (!confirmed) throw new McpAppHostRefusal({ message: "Declined by the user." });
       stillCurrent();
-      const scope = readScope();
-      if (!scope.active) throw new McpAppHostRefusal({ message: "The app is in the background." });
-      const isCurrent = beginPageNavigation();
-      const project =
-        target === "scratch"
-          ? await openScratchProject(environmentId, undefined, isCurrent)
-          : target;
-      if (!isCurrent()) throw new McpAppHostRefusal({ message: "The app is in the background." });
-      if (!project) {
-        throw new McpAppHostRefusal({ message: "The scratch project could not be opened." });
-      }
-      const textContext = readScope().context?.text || null;
-      await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id), {
-        prompt: pageMessagePrompt(text, appId, textContext),
-      });
+      const started = await startPageDraft(
+        pageMessagePrompt(text, appId, readScope().context?.text || null),
+        stillCurrent,
+      );
+      if (!started) throw new McpAppHostRefusal({ message: "The draft could not be opened." });
     },
     updateModelContext: async (context) => {
       const parsed = mcpAppContextText(context);
@@ -428,10 +341,7 @@ function PooledPage({
 
   const chatAboutSelection = async () => {
     if (!selected) return;
-    const isCurrent = beginPageNavigation();
-    const project = await openScratchProject(environmentId, undefined, isCurrent);
-    if (!project || !isCurrent()) return;
-    const started = await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id));
+    const started = await startPageDraft();
     if (started) {
       useComposerDraftStore.getState().addEnvironmentContexts(started.draftId, [selected]);
     }
@@ -469,13 +379,6 @@ function PooledPage({
               : ""
         }
       />
-      {!active || !messageRequest ? null : (
-        <PageMessageDialog
-          environmentId={environmentId}
-          appTitle={formatAppPageTitle(found?.page.title, appId)}
-          request={messageRequest}
-        />
-      )}
     </>
   );
 }

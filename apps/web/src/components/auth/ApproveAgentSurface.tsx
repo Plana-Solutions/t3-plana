@@ -123,7 +123,7 @@ export function ApproveAgentSurface() {
       <StandalonePage>
         <StandalonePageHeader
           context={gt`Agent sign-in`}
-          title={gt`Connecting to T3 Connect`}
+          title={gt`Connecting…`}
           description={gt`One moment while your account loads.`}
         />
         <Spinner className="mt-6" size="lg" tone="muted" />

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { McpAppHostRefusal } from "@t3tools/client-runtime/mcp-apps";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -11,10 +11,9 @@ import {
   type McpAppResourceContextRecord,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { pageAppId } from "@t3tools/shared/mcpApp";
+import { mcpAppContextText, pageAppId } from "@t3tools/shared/mcpApp";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
@@ -58,7 +57,8 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { FolderImport } from "../plana/FolderImport";
 import {
   enterPlanaPage,
-  caseResultForPage,
+  isCasePage,
+  visibleCaseCall,
   projectFilesRead,
   projectPageFile,
 } from "../plana/projectSidebarState";
@@ -90,7 +90,9 @@ import { useEnvironmentScope } from "../state/session";
 import {
   createPageVisitTracker,
   frameKey,
-  keepAliveKeys,
+  findPage,
+  keepFrame,
+  matchesRecord,
   nextFramePool,
   poolKey,
   type PooledPageFrame,
@@ -103,7 +105,6 @@ import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 
 const NO_ARGUMENTS = {};
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
-const MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
 const isPropertyPage = Schema.is(
   Schema.Struct({
     view: Schema.Literal("property"),
@@ -121,9 +122,7 @@ const hasPageTarget = Schema.is(
   }),
 );
 
-type PageMessageTarget =
-  | { readonly _tag: "project"; readonly project: EnvironmentProject }
-  | { readonly _tag: "scratch" };
+type PageMessageTarget = EnvironmentProject | "scratch";
 
 interface PageMessageRequest {
   readonly text: string;
@@ -134,15 +133,6 @@ function pageMessagePrompt(text: string, appId: string, context: string | null) 
   if (context === null) return text;
   const fence = "`".repeat(Math.max(3, ...(context.match(/`+/g) ?? []).map((r) => r.length + 1)));
   return `${text}\n\n${fence}${appId}\n${context}\n${fence}`;
-}
-
-function findPage(state: McpAppPagesState | null, pageTool: string) {
-  if (state?._tag !== "ready") return undefined;
-  for (const app of state.apps) {
-    const page = app.pages.find((c) => c.pageTool === pageTool);
-    if (page) return { app, page };
-  }
-  return undefined;
 }
 
 function PageMessageDialog({
@@ -162,10 +152,9 @@ function PageMessageDialog({
   );
   const { scratchWorkspaceRootFor } = useScratchProject();
   const offersScratch = projects.length === 0 && scratchWorkspaceRootFor(environmentId) !== null;
-  const keyOf = (p: EnvironmentProject) => scopedProjectKey(scopeProjectRef(p.environmentId, p.id));
   const [picked, setPicked] = useState<string | null>(null);
-  const selected = projects.find((p) => keyOf(p) === picked) ?? projects[0];
-  const value = selected ? keyOf(selected) : offersScratch ? "scratch" : null;
+  const selected = projects.find((p) => p.id === picked) ?? projects[0];
+  const value = selected?.id ?? (offersScratch ? "scratch" : null);
   return (
     <AlertDialog open onOpenChange={(open) => !open && request.answer(null)}>
       <AlertDialogPopup>
@@ -190,7 +179,7 @@ function PageMessageDialog({
                   <SelectItem value="scratch">{gt`Scratch project`}</SelectItem>
                 ) : (
                   projects.map((p) => (
-                    <SelectItem key={keyOf(p)} value={keyOf(p)}>
+                    <SelectItem key={p.id} value={p.id}>
                       {p.title}
                     </SelectItem>
                   ))
@@ -203,14 +192,7 @@ function PageMessageDialog({
           <AlertDialogClose render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
-          <Button
-            disabled={value === null}
-            onClick={() =>
-              request.answer(
-                selected ? { _tag: "project", project: selected } : { _tag: "scratch" },
-              )
-            }
-          >
+          <Button disabled={value === null} onClick={() => request.answer(selected ?? "scratch")}>
             <T>Start thread</T>
           </Button>
         </AlertDialogFooter>
@@ -224,7 +206,7 @@ function PooledPage({
   actions,
   active,
   managedPropertyAppId,
-  propertyAppId,
+  propertyApp,
   state,
   hidden,
 }: {
@@ -232,11 +214,11 @@ function PooledPage({
   readonly actions: HTMLDivElement | null;
   readonly active: boolean;
   readonly managedPropertyAppId: string | undefined;
-  readonly propertyAppId: string | undefined;
+  readonly propertyApp: PropertyApp | null;
   readonly state: McpAppPagesState | null;
   readonly hidden: ReadonlyArray<string>;
 }) {
-  const { environmentId, pageTool, rowId, toolCall } = entry;
+  const { environmentId, pageTool, toolCall } = entry;
   const appId = pageAppId(pageTool);
   const found = findPage(state, pageTool);
   const navigate = useNavigate();
@@ -244,18 +226,14 @@ function PooledPage({
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject, startUnlinkedThread } = useScratchProject();
   const [selection, setSelection] = useState<{
-    readonly record: McpAppResourceContextRecord;
-    readonly rowId: string | null;
-    readonly toolCall: McpAppToolCall | undefined;
+    readonly record: McpAppResourceContextRecord | null;
+    readonly toolCall: McpAppToolCall;
+    readonly text: string;
   } | null>(null);
-  const heldContext = useRef<{
-    readonly rowId: string | null;
-    readonly toolCall: McpAppToolCall | undefined;
-    readonly text: string | null;
-  } | null>(null);
+  const context = selection?.toolCall === toolCall ? selection : null;
   const [messageRequest, setMessageRequest] = useState<PageMessageRequest | null>(null);
   const pendingAnswerRef = useRef<((target: PageMessageTarget | null) => void) | null>(null);
-  const readScope = useStableCallback(() => ({ active, rowId, toolCall }));
+  const readScope = useStableCallback(() => ({ active, toolCall, context }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes any portaled message dialog when a pooled page moves to the background or unmounts
   useEffect(() => {
@@ -265,37 +243,34 @@ function PooledPage({
     };
   }, [active]);
 
+  const executor = entry.document.server === EXECUTOR_MCP_SERVER;
+  const managed = executor && appId === managedPropertyAppId;
   const projectFiles =
-    entry.document.server === EXECUTOR_MCP_SERVER &&
-    appId === propertyAppId &&
-    (pageTool === `${appId}.show_case` || pageTool === `${appId}.show_files`);
+    executor &&
+    propertyApp?.id === appId &&
+    (pageTool === propertyApp.showCaseTool || pageTool === `${appId}.show_files`);
   const [upload, setUpload] = useState<{ id: string; folder: string; title: string } | null>(null);
   const data = toolCall.result?.structuredContent;
   const property =
-    active &&
-    appId === managedPropertyAppId &&
-    entry.document.server === EXECUTOR_MCP_SERVER &&
-    pageTool === appId + ".show_property" &&
-    isPropertyPage(data)
+    active && managed && pageTool === appId + ".show_property" && isPropertyPage(data)
       ? data.property
       : null;
   if (upload && (property?.id !== upload.id || property.sourceFolder !== upload.folder))
     setUpload(null);
   const beginPageNavigation = () => {
-    const navigationCurrent = beginProjectNavigation(router, environmentId, propertyAppId ?? appId);
+    const navigationCurrent = beginProjectNavigation(
+      router,
+      environmentId,
+      propertyApp?.id ?? appId,
+    );
     return () => {
       const scope = readScope();
-      return (
-        navigationCurrent() && scope.active && scope.toolCall === toolCall && scope.rowId === rowId
-      );
+      return navigationCurrent() && scope.active && scope.toolCall === toolCall;
     };
   };
   const handlers: McpAppFrameHandlers = {
     skipToolConfirmation: (name, args) =>
-      active &&
-      entry.document.server === EXECUTOR_MCP_SERVER &&
-      appId === managedPropertyAppId &&
-      isOrdinaryPropertyAction(appId, name, args),
+      active && managed && isOrdinaryPropertyAction(appId, name, args),
     ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
     sendMessage: async (text, stillCurrent) => {
       if (pendingAnswerRef.current) {
@@ -317,63 +292,48 @@ function PooledPage({
       if (!scope.active) throw new McpAppHostRefusal({ message: "The app is in the background." });
       const isCurrent = beginPageNavigation();
       const project =
-        target._tag === "scratch"
+        target === "scratch"
           ? await openScratchProject(environmentId, undefined, isCurrent)
-          : target.project;
+          : target;
       if (!isCurrent()) throw new McpAppHostRefusal({ message: "The app is in the background." });
       if (!project) {
         throw new McpAppHostRefusal({ message: "The scratch project could not be opened." });
       }
-      const context =
-        heldContext.current?.rowId === scope.rowId &&
-        heldContext.current.toolCall === scope.toolCall
-          ? heldContext.current.text
-          : null;
+      const textContext = readScope().context?.text || null;
       await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id), {
-        prompt: pageMessagePrompt(text, appId, context),
+        prompt: pageMessagePrompt(text, appId, textContext),
       });
     },
     updateModelContext: async (context) => {
-      const texts = (context.content ?? []).map((block) => {
-        const { type, text } = (block ?? {}) as { type?: unknown; text?: unknown };
-        if (type !== "text" || typeof text !== "string") {
-          throw new McpAppHostRefusal({ message: "Only text model context is supported." });
-        }
-        return text;
-      });
-      if (context.structuredContent !== undefined) {
-        texts.push(JSON.stringify(context.structuredContent));
+      const parsed = mcpAppContextText(context);
+      if (parsed.error) {
+        throw new McpAppHostRefusal({
+          message:
+            parsed.error === "too-large"
+              ? "Model context is too large."
+              : "Only text model context is supported.",
+        });
       }
-      const text = texts.join("\n");
-      if (new TextEncoder().encode(text).byteLength > MODEL_CONTEXT_MAX_BYTES) {
-        throw new McpAppHostRefusal({ message: "Model context is too large." });
-      }
-      const scope = readScope();
       const modelContext = context.structuredContent;
       const target = hasPageTarget(context._meta) ? context._meta["plana/page"] : undefined;
       const page = target?.tool ?? pageTool;
-      const args = target?.arguments ?? scope.toolCall?.arguments ?? {};
+      const args = target?.arguments ?? toolCall.arguments ?? {};
       const allowed = page === pageTool || findPage(state, page)?.app.id === appId;
-      setSelection(
+      const record =
         allowed &&
-          isContext(args) &&
-          isContext(modelContext) &&
-          typeof modelContext.name === "string" &&
-          modelContext.name.trim()
-          ? {
-              rowId: scope.rowId,
-              toolCall: scope.toolCall,
-              record: mcpAppResourceContextRecord(
-                { environmentId, appId, pageTool: page, arguments: args, modelContext },
-                modelContext.name,
-              ),
-            }
-          : null,
-      );
-      heldContext.current = text ? { rowId: scope.rowId, toolCall: scope.toolCall, text } : null;
+        isContext(args) &&
+        isContext(modelContext) &&
+        typeof modelContext.name === "string" &&
+        modelContext.name.trim()
+          ? mcpAppResourceContextRecord(
+              { environmentId, appId, pageTool: page, arguments: args, modelContext },
+              modelContext.name,
+            )
+          : null;
+      setSelection({ toolCall, record, text: parsed.text });
     },
     sharedRead: (name, args) => {
-      const project = toolCall?.arguments;
+      const project = toolCall.arguments;
       if (!isContext(project) || project.desk !== args.desk || project.key !== args.caseKey)
         return undefined;
       const read = projectFilesRead(environmentId, pageTool, name, args);
@@ -388,7 +348,7 @@ function PooledPage({
       // The project header shares its data with the case frame, even without a webhook.
       if (
         (appId === managedPropertyAppId && pageTool === appId + ".show_property" && !property) ||
-        caseResultForPage(environmentId, pageTool, toolCall?.arguments)
+        isCasePage(pageTool, toolCall.arguments)
       ) {
         mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { app: appId });
       } else {
@@ -421,7 +381,7 @@ function PooledPage({
       if (!target || "rowApps" in target) {
         throw new McpAppHostRefusal({ message: "That page is not available." });
       }
-      const source = toolCall?.arguments;
+      const source = toolCall.arguments;
       if (target.pageTool === `${appId}.show_case` && target.args && "fileKey" in target.args) {
         const { desk, key, fileKey, fileName } = target.args;
         if (
@@ -449,8 +409,8 @@ function PooledPage({
       }
       if (
         found &&
-        appId === propertyAppId &&
-        target.pageTool === `${appId}.show_case` &&
+        appId === propertyApp?.id &&
+        target.pageTool === propertyApp.showCaseTool &&
         target.args?.desk &&
         target.args.key &&
         Object.keys(target.args).length === 2 &&
@@ -461,9 +421,8 @@ function PooledPage({
           source.key === target.args.key
         )
       ) {
-        const app = findPropertyApp([found.app]);
         const { desk, key } = target.args;
-        const chat = app && (await resolveProjectChatLink(environmentId, app, desk, key));
+        const chat = await resolveProjectChatLink(environmentId, propertyApp, desk, key);
         assertActive();
         if (chat) {
           const started = await startProjectChat(chat, {
@@ -485,10 +444,7 @@ function PooledPage({
     },
   };
 
-  const selected =
-    active && selection?.rowId === rowId && selection.toolCall === toolCall
-      ? selection.record
-      : null;
+  const selected = active && context?.record;
 
   const chatAboutSelection = async () => {
     if (!selected) return;
@@ -526,9 +482,9 @@ function PooledPage({
         handlers={handlers}
         hostControlsCss={MCP_APP_HOST_CONTROLS_CSS}
         documentCss={
-          entry.document.server !== EXECUTOR_MCP_SERVER || state?._tag !== "ready"
+          !executor || state?._tag !== "ready"
             ? undefined
-            : appId === propertyAppId
+            : appId === propertyApp?.id
               ? PLANA_PAGE_CSS
               : ""
         }
@@ -622,79 +578,75 @@ export function McpAppPageView({
   );
   const state = pagesQuery.data;
   const policy = useManagedPolicy(environmentId);
-  const managedPropertyAppId =
-    hosted &&
-    canOperate &&
-    state?._tag === "ready" &&
-    state.server === EXECUTOR_MCP_SERVER &&
-    isManagedExecutor(settings, policy)
-      ? findPropertyApp(state.apps)?.id
-      : undefined;
   const connection = settings === null ? null : mcpAppPagesConnectionKey(settings);
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
-  const propertyAppId =
-    canOperate && state?._tag === "ready" && state.server === EXECUTOR_MCP_SERVER
-      ? findPropertyApp(state.apps.filter((entry) => !hidden.includes(entry.id)))?.id
-      : undefined;
+  const executorApps =
+    canOperate && state?._tag === "ready" && state.server === EXECUTOR_MCP_SERVER ? state.apps : [];
+  const propertyApp = findPropertyApp(executorApps.filter((app) => !hidden.includes(app.id)));
+  const managedPropertyAppId =
+    hosted && isManagedExecutor(settings, policy) ? findPropertyApp(executorApps)?.id : undefined;
   const found = findPage(state, pageTool);
   const appHidden = hidden.includes(pageAppId(pageTool));
   const row =
     rowId === null ? null : found?.app.rows.find((c) => c.id === rowId && c.pageTool === pageTool);
   const pool = useAtomValue(mcpAppPages.framePool);
-  const targetKey = connection === null ? null : poolKey({ environmentId, connection, pageTool });
-  const refreshGeneration = useAtomValue(mcpAppPages.refreshGeneration(targetKey ?? ""));
-  const pooled = pool.find((entry) => poolKey(entry) === targetKey);
+  const page = { environmentId, connection: connection ?? "", pageTool };
+  const refreshGeneration = useAtomValue(mcpAppPages.refreshGeneration(page));
+  const key = poolKey(page);
+  const pooled = pool.find((entry) => poolKey(entry) === key);
   const available =
     found !== undefined ||
-    ((state === null || state._tag === "unreachable") && pooled !== undefined);
-  const target =
-    connection === null || appHidden || !available
-      ? undefined
-      : { environmentId, connection, pageTool, rowId };
-  const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
-  const wantKey = want === undefined ? null : targetKey;
-  useAtomValue(mcpAppPages.activePageTracker(background ? "" : (wantKey ?? "")));
+    (pooled !== undefined && (state === null || state._tag === "unreachable"));
+  const wantKey =
+    connection && available && !appHidden && (row !== undefined || pooled?.rowId === rowId)
+      ? key
+      : null;
+  const active = wantKey ? pooled : undefined;
   const openArguments = row === null ? (args ?? NO_ARGUMENTS) : row?.arguments;
-  const sidebarArguments = openArguments ?? (want && pooled?.toolCall.arguments);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the router owns the visible page; projectSidebarState.enterPlanaPage makes the Plana sidebar follow its resolved record before paint
+  const sameRecord = active !== undefined && matchesRecord(active, rowId, openArguments);
+  const sidebarArguments = openArguments ?? active?.toolCall.arguments;
+  const casePage = !background && !appHidden && isCasePage(pageTool, sidebarArguments);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState shares the visible case with the sidebar while the router changes pages
   useLayoutEffect(() => {
     if (!background && !appHidden) {
       enterPlanaPage(appAtomRegistry, environmentId, pageTool, sidebarArguments);
     }
-  }, [background, appHidden, environmentId, pageTool, sidebarArguments]);
-  const active = want === undefined ? undefined : pooled;
-  const sameRecord =
-    active !== undefined &&
-    active.rowId === rowId &&
-    (openArguments === undefined || Equal.equals(active.toolCall.arguments ?? {}, openArguments));
+    if (casePage && sameRecord) {
+      appAtomRegistry.set(visibleCaseCall, active.toolCall);
+      return () => appAtomRegistry.set(visibleCaseCall, null);
+    }
+  }, [
+    background,
+    appHidden,
+    environmentId,
+    pageTool,
+    sidebarArguments,
+    casePage,
+    sameRecord,
+    active,
+  ]);
   const activeMatches = sameRecord && active.refreshGeneration === refreshGeneration;
-  const openResult = useAtomValue(
-    !background && want !== undefined && openArguments !== undefined && !activeMatches
-      ? mcpAppPages.openedPage({ ...want, arguments: openArguments, refreshGeneration })
-      : mcpAppPages.idleOpenResultAtom,
+  const openResult = useEnvironmentQuery(
+    !background && wantKey !== null && openArguments !== undefined && !activeMatches
+      ? mcpAppPages.openedPage({ ...page, rowId, arguments: openArguments, refreshGeneration })
+      : null,
   );
-  const outcome = openResult._tag === "Success" ? openResult.value : null;
   const switchingInPlace =
-    !background && active !== undefined && !sameRecord && outcome === null && openResult.waiting;
-  const resolvedActive =
-    outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined;
+    !background &&
+    active !== undefined &&
+    !sameRecord &&
+    openResult.data === null &&
+    openResult.isPending;
+  const resolvedActive = openResult.data ?? (sameRecord ? active : undefined);
   const visiblePool = nextFramePool(
     pool,
     resolvedActive,
-    keepAliveKeys({ environmentId, connection, state, hidden, pool }),
+    keepFrame(environmentId, connection, state, hidden),
   );
-  const failureMessage = outcome?._tag === "Failed" ? outcome.message : null;
-  const pageResult = resolvedActive?.toolCall.result;
-  const caseResult =
-    background || appHidden ? null : caseResultForPage(environmentId, pageTool, sidebarArguments);
-  const content = pageResult?.structuredContent;
+  const failureMessage = openResult.error;
+  const content = resolvedActive?.toolCall.result?.structuredContent;
   const project =
-    hosted &&
-    canOperate &&
-    caseResult &&
-    content &&
-    typeof content === "object" &&
-    "case" in content
+    hosted && canOperate && casePage && content && typeof content === "object" && "case" in content
       ? decodeProjectCase(content.case)[0]
       : undefined;
   const reopen = () => {
@@ -812,7 +764,7 @@ export function McpAppPageView({
           found &&
           openArguments &&
           Object.keys(openArguments).length === 0 &&
-          findPropertyApp([found.app])?.filesTool === pageTool ? (
+          projectApp?.filesTool === pageTool ? (
             <FolderImport header environmentId={environmentId} app={found.app.id} />
           ) : null}
           {displayedProject?.supportsPropertyLinks && (
@@ -871,14 +823,12 @@ export function McpAppPageView({
             >
               <PooledPage
                 actions={
-                  visible && canOperate && (activeMatches || outcome?._tag === "Ready")
-                    ? actions
-                    : null
+                  visible && canOperate && (activeMatches || openResult.isSuccess) ? actions : null
                 }
                 entry={entry}
                 active={visible && !switchingInPlace}
                 managedPropertyAppId={managedPropertyAppId}
-                propertyAppId={propertyAppId}
+                propertyApp={propertyApp}
                 state={state}
                 hidden={hidden}
               />
@@ -886,8 +836,8 @@ export function McpAppPageView({
           );
         })}
       </div>
-      {!background && propertyAppId && !appHidden ? (
-        <ProjectPageFilePanel environmentId={environmentId} appId={propertyAppId} />
+      {!background && propertyApp && !appHidden ? (
+        <ProjectPageFilePanel environmentId={environmentId} appId={propertyApp.id} />
       ) : null}
     </SidebarInset>
   );

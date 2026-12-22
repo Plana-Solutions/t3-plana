@@ -16,8 +16,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
-
 export class McpAppModelContextError extends Schema.TaggedError<McpAppModelContextError>()(
   "McpAppModelContextError",
   { cause: Schema.optional(Schema.Defect()) },

@@ -5,7 +5,7 @@ import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfir
 import {
   createPageVisitTracker,
   frameKey,
-  keepAliveKeys,
+  keepFrame,
   nextFramePool,
   poolKey,
   type PooledPageFrame,
@@ -62,21 +62,8 @@ const opened = (
   toolCall: { arguments: {}, result: { content: [] } },
 });
 
-const keep = (
-  state: McpAppPagesState,
-  options: {
-    environmentId?: EnvironmentId;
-    hidden?: ReadonlyArray<string>;
-    pool?: ReadonlyArray<PooledPageFrame>;
-  } = {},
-) =>
-  keepAliveKeys({
-    environmentId: options.environmentId ?? ALPHA,
-    connection: CONNECTION,
-    state,
-    hidden: options.hidden ?? [],
-    pool: options.pool ?? [],
-  });
+const keep = (state: McpAppPagesState, hidden: string[] = []) =>
+  keepFrame(ALPHA, CONNECTION, state, hidden);
 
 /** Opens each page in turn, the way navigating the sidebar does, and returns the pool. */
 const visit = (
@@ -110,9 +97,7 @@ describe("framePool", () => {
   it("drops a page the server no longer lists or an app that is hidden", () => {
     const pool = visit([opened("a"), opened("b")], ready("a", "b"));
     expect(tools(nextFramePool(pool, undefined, keep(ready("b"))))).toEqual(["b.open"]);
-    expect(tools(nextFramePool(pool, undefined, keep(ready("a", "b"), { hidden: ["a"] })))).toEqual(
-      ["b.open"],
-    );
+    expect(tools(nextFramePool(pool, undefined, keep(ready("a", "b"), ["a"])))).toEqual(["b.open"]);
   });
 
   it("keeps this server's frames while its listing fails, and no other server's", () => {
@@ -121,27 +106,26 @@ describe("framePool", () => {
       ready("a", "b"),
     );
     const failed: McpAppPagesState = { _tag: "unreachable", server: "executor", detail: "down" };
-    expect(tools(nextFramePool(pool, undefined, keep(failed, { pool })))).toEqual(["a.open"]);
-    expect(nextFramePool(pool, undefined, keep(failed, { pool, hidden: ["a"] }))).toEqual([]);
+    expect(tools(nextFramePool(pool, undefined, keep(failed)))).toEqual(["a.open"]);
+    expect(nextFramePool(pool, undefined, keep(failed, ["a"]))).toEqual([]);
     const denied: McpAppPagesState = { _tag: "denied", server: "executor", detail: "signed out" };
-    expect(nextFramePool(pool, undefined, keep(denied, { pool }))).toEqual([]);
+    expect(nextFramePool(pool, undefined, keep(denied))).toEqual([]);
   });
 
   it("drops frames of another environment or of changed pages server settings", () => {
     const [alpha, beta] = [opened("a"), opened("a", { environmentId: BETA })];
     expect(poolKey(alpha)).not.toBe(poolKey(beta));
-    const onBeta = keep(ready("a"), { environmentId: BETA });
+    const onBeta = keepFrame(BETA, CONNECTION, ready("a"), []);
     expect(nextFramePool(visit([alpha], ready("a")), beta, onBeta)).toEqual([
       { ...beta, lastUsed: 2 },
     ]);
     const pool = visit([opened("a"), opened("b")], ready("a", "b"));
-    const elsewhere = keepAliveKeys({
-      environmentId: ALPHA,
-      connection: '["executor",{"url":"https://other.test/mcp"}]',
-      state: ready("a", "b"),
-      hidden: [],
-      pool,
-    });
+    const elsewhere = keepFrame(
+      ALPHA,
+      '["executor",{"url":"https://other.test/mcp"}]',
+      ready("a", "b"),
+      [],
+    );
     expect(nextFramePool(pool, undefined, elsewhere)).toEqual([]);
   });
 

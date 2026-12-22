@@ -2,6 +2,7 @@
 import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as NodeCrypto from "node:crypto";
 
+import { McpClient, McpProtocol, type McpSchema } from "effect/ai";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -33,7 +34,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { McpAppPages, type McpAppPagesResolvedServer } from "./McpAppPages.ts";
 
 const MCP_APP_EVENTS_WEBHOOK_PATH = "/api/mcp-apps/events";
-const MCP_EVENTS_PROTOCOL_VERSION = "2026-07-28";
+const protocol = McpProtocol.v2026_07_28;
 const RENEW_LEAD_MS = 60_000;
 const MIN_RENEW_DELAY_MS = 10_000;
 const DEFAULT_RENEW_DELAY_MS = 15 * 60_000;
@@ -111,11 +112,6 @@ function extractAppFromEventPayload(payload: unknown): string | undefined {
   return undefined;
 }
 
-const isJsonRpcReply = (v: unknown, id?: number) =>
-  Predicate.isObject(v) &&
-  ("result" in v || "error" in v) &&
-  (id === undefined || v.id === id || v.id == null);
-
 // A retry field is a reconnect hint. It must not end a healthy MCP subscription.
 const sseMessages = <E>(stream: Stream.Stream<Uint8Array, E>) => {
   const messages: Array<unknown> = [];
@@ -136,54 +132,18 @@ const sseMessages = <E>(stream: Stream.Stream<Uint8Array, E>) => {
   );
 };
 
-const parseJsonRpcText = (text: string): unknown => {
-  const direct = decodeUnknownJson(text);
-  if (Option.isSome(direct)) return direct.value;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.startsWith("data:")) continue;
-    const parsed = decodeUnknownJson(line.slice(5));
-    if (Option.isSome(parsed)) return parsed.value;
-  }
-  return undefined;
-};
-
-function isUnsupportedSubscribeResponse(status: number, body: unknown): boolean {
-  if (status === 400 || status === 404 || status === 405 || status === 501) return true;
-  if (!Predicate.isObject(body) || !Predicate.isObject(body.error)) return false;
-  const msg = typeof body.error.message === "string" ? body.error.message.toLowerCase() : "";
-  return (
-    body.error.code === -32601 || msg.includes("method not found") || msg.includes("not supported")
-  );
+function unsupported(status: number, error: unknown) {
+  if ([400, 404, 405, 501].includes(status)) return true;
+  if (!Predicate.isObject(error)) return false;
+  const msg = typeof error.message === "string" ? error.message.toLowerCase() : "";
+  return error.code === -32601 || msg.includes("method not found") || msg.includes("not supported");
 }
 
-const statelessRequest = (
-  server: McpAppPagesResolvedServer,
-  id: number,
-  method: string,
-  params: Record<string, unknown>,
-) =>
-  HttpClientRequest.post(server.url).pipe(
-    HttpClientRequest.setHeaders({
-      ...server.headers,
-      accept: "application/json, text/event-stream",
-      "mcp-protocol-version": MCP_EVENTS_PROTOCOL_VERSION,
-      "mcp-method": method,
-      ...(typeof params.name === "string" ? { "mcp-name": params.name } : {}),
-    }),
-    HttpClientRequest.bodyJsonUnsafe({
-      jsonrpc: "2.0",
-      id,
-      method,
-      params: {
-        ...params,
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": MCP_EVENTS_PROTOCOL_VERSION,
-          "io.modelcontextprotocol/clientCapabilities": {},
-          "io.modelcontextprotocol/clientInfo": { name: "t3-code", version: "1.0.0" },
-        },
-      },
-    }),
-  );
+const metadata = {
+  "io.modelcontextprotocol/protocolVersion": protocol.protocolVersion,
+  "io.modelcontextprotocol/clientCapabilities": {},
+  "io.modelcontextprotocol/clientInfo": { name: "t3-code", version: "1.0.0" },
+};
 
 interface ActiveSubscription {
   readonly server: McpAppPagesResolvedServer;
@@ -215,7 +175,12 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
 ) {
   const pages = yield* McpAppPages;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const http = yield* HttpClient.HttpClient;
+  const http = HttpClient.transformResponse(yield* HttpClient.HttpClient, (effect) =>
+    effect.pipe(
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+    ),
+  );
   const eventSink = yield* EventSink.EventSinkV2;
   const endpointRuntime = yield* Effect.serviceOption(
     CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
@@ -235,39 +200,28 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   const seenToolIds = new Set<string>();
   const startSequence = yield* eventSink.latestSequence().pipe(Effect.orElseSucceed(() => 0));
   yield* eventSink.stream({ afterSequence: startSequence, eventType: "turn-item.updated" }).pipe(
-    Stream.runForEach(({ event }) => {
-      if (
-        event.type !== "turn-item.updated" ||
-        event.payload.type !== "dynamic_tool" ||
-        event.payload.completedAt === null ||
-        event.payload.toolName === null
-      ) {
-        return Effect.void;
-      }
-      const { id, toolName, input } = event.payload;
-      if (seenToolIds.has(id)) return Effect.void;
-      return settings.getSettings.pipe(
-        Effect.orElseSucceed(() => undefined),
-        Effect.flatMap(
-          Effect.fnUntraced(function* (current) {
-            const serverName = current?.mcpAppPages.server;
-            if (!serverName) return;
-            const match = matchMcpAppPageToolCall(
-              serverName,
-              toolName,
-              input,
-              yield* pages.knownReads(serverName),
-            );
-            if (!match.matched) return;
-            seenToolIds.add(id);
-            if (seenToolIds.size > MAX_SEEN_TOOL_IDS) {
-              seenToolIds.delete(seenToolIds.values().next().value!);
-            }
-            yield* pages.notifyChanged(match.app);
-          }),
-        ),
-      );
-    }),
+    Stream.runForEach(
+      Effect.fnUntraced(function* ({ event }) {
+        if (event.type !== "turn-item.updated" || event.payload.type !== "dynamic_tool") return;
+        const { id, toolName, completedAt, input } = event.payload;
+        if (completedAt === null || toolName === null || seenToolIds.has(id)) return;
+        const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+        const server = current?.mcpAppPages.server;
+        if (!server) return;
+        const match = matchMcpAppPageToolCall(
+          server,
+          toolName,
+          input,
+          yield* pages.knownReads(server),
+        );
+        if (!match.matched) return;
+        seenToolIds.add(id);
+        if (seenToolIds.size > MAX_SEEN_TOOL_IDS) {
+          seenToolIds.delete(seenToolIds.values().next().value!);
+        }
+        yield* pages.notifyChanged(match.app);
+      }),
+    ),
     Effect.ignoreCause,
     Effect.forkScoped,
   );
@@ -285,43 +239,35 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   let listeningTo: string | undefined;
   let nextRpcId = 1;
 
-  const execMcp = <A, E>(effect: Effect.Effect<A, E>, timeout: Duration.Input) =>
-    effect.pipe(
-      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-      Effect.timeout(timeout),
-    );
-
-  const postJsonRpc = (
-    server: McpAppPagesResolvedServer,
-    method: string,
-    params: Record<string, unknown>,
-    timeout: Duration.Input,
-  ) =>
-    execMcp(
-      Effect.gen(function* () {
-        const id = nextRpcId++;
-        const res = yield* http.execute(statelessRequest(server, id, method, params));
-        const body = (res.headers["content-type"]?.toLowerCase() ?? "").includes(
-          "text/event-stream",
-        )
-          ? yield* sseMessages(res.stream).pipe(
-              Stream.filter((msg) => isJsonRpcReply(msg, id)),
-              Stream.runHead,
-              Effect.map(Option.getOrUndefined),
-            )
-          : parseJsonRpcText(yield* res.text);
-        return { status: res.status, body };
-      }),
-      timeout,
-    );
+  const eventRequest = Effect.fn("McpAppEvents.eventRequest")(
+    function* (
+      server: McpAppPagesResolvedServer,
+      method: "events/subscribe" | "events/unsubscribe",
+      params: Record<string, unknown>,
+    ) {
+      const headers =
+        typeof params.name === "string"
+          ? { ...server.headers, "mcp-name": params.name }
+          : server.headers;
+      const transport = yield* McpClient.http({ url: server.url, headers, protocol });
+      return yield* transport.request({
+        jsonrpc: "2.0",
+        id: nextRpcId++,
+        method,
+        params: { ...params, _meta: metadata },
+      });
+    },
+    Effect.scoped,
+    Effect.provideService(HttpClient.HttpClient, http),
+  );
 
   const unsubscribeCurrent = Effect.gen(function* () {
     yield* FiberHandle.clear(renewHandle);
     const current = active;
     active = pendingSecret = undefined;
     if (!current) return;
-    yield* postJsonRpc(current.server, "events/unsubscribe", current.unsubscribe, "5 seconds").pipe(
+    yield* eventRequest(current.server, "events/unsubscribe", current.unsubscribe).pipe(
+      Effect.timeout("5 seconds"),
       Effect.ignoreCause,
     );
   });
@@ -361,49 +307,52 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
 
     const secret = `whsec_${NodeCrypto.randomBytes(32).toString("base64")}`;
     pendingSecret = secret;
-    const subscribed = yield* postJsonRpc(
-      server,
-      "events/subscribe",
-      {
-        name: "executor.app_event",
-        arguments: {},
-        delivery: { mode: "webhook", url: webhookUrl, secret },
-      },
-      "15 seconds",
-    ).pipe(Effect.result);
+    const subscription = {
+      name: "executor.app_event",
+      arguments: {},
+      delivery: { mode: "webhook", url: webhookUrl },
+    };
+    const subscribed = yield* eventRequest(server, "events/subscribe", {
+      ...subscription,
+      delivery: { ...subscription.delivery, secret },
+    }).pipe(Effect.timeout("15 seconds"), Effect.result);
     pendingSecret = undefined;
-    if (Result.isFailure(subscribed)) return yield* scheduleNextSync(RETRY_DELAY_MS);
-
-    const { status, body } = subscribed.success;
-    if (isUnsupportedSubscribeResponse(status, body)) {
+    if (Result.isFailure(subscribed)) {
+      const error = subscribed.failure;
+      if (
+        error._tag === "McpClientError" &&
+        error.reason._tag === "HttpError" &&
+        unsupported(error.reason.status, error.reason)
+      ) {
+        unsupportedFingerprints.add(server.fingerprint);
+        return;
+      }
+      return yield* scheduleNextSync(RETRY_DELAY_MS);
+    }
+    const { result, error } = subscribed.success;
+    if (unsupported(200, error)) {
       unsupportedFingerprints.add(server.fingerprint);
       return;
     }
-    const result =
-      Predicate.isObject(body) && Predicate.isObject(body.result) ? body.result : undefined;
+    if (!Predicate.isObject(result)) return yield* scheduleNextSync(RETRY_DELAY_MS);
     // Current Executor identifies the subscription by event, filters and callback URL.
     const unsubscribe =
-      typeof result?.id === "string" && result.id
-        ? {
-            name: "executor.app_event",
-            arguments: {},
-            delivery: { mode: "webhook", url: webhookUrl },
-          }
-        : typeof result?.subscriptionId === "string" && result.subscriptionId
+      typeof result.id === "string" && result.id
+        ? subscription
+        : typeof result.subscriptionId === "string" && result.subscriptionId
           ? { subscriptionId: result.subscriptionId }
           : undefined;
-    if (status < 200 || status >= 300 || !unsubscribe) {
+    if (!unsubscribe) {
       return yield* scheduleNextSync(RETRY_DELAY_MS);
     }
     const rawRefresh =
-      typeof result?.refreshBefore === "string"
+      typeof result.refreshBefore === "string"
         ? Date.parse(result.refreshBefore)
-        : typeof result?.refreshBefore === "number"
-          ? result.refreshBefore
-          : Number.NaN;
-    const delay = Number.isFinite(rawRefresh)
-      ? Math.max(MIN_RENEW_DELAY_MS, rawRefresh - nowMs - RENEW_LEAD_MS)
-      : DEFAULT_RENEW_DELAY_MS;
+        : result.refreshBefore;
+    const delay =
+      typeof rawRefresh === "number" && Number.isFinite(rawRefresh)
+        ? Math.max(MIN_RENEW_DELAY_MS, rawRefresh - nowMs - RENEW_LEAD_MS)
+        : DEFAULT_RENEW_DELAY_MS;
     active = { server, webhookUrl, secret, unsubscribe, renewAtMs: nowMs + delay };
     yield* scheduleNextSync(delay);
   });
@@ -414,19 +363,31 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     let server = initial;
     for (let reconnecting = false; ; reconnecting = true) {
       const outcome = yield* Effect.gen(function* () {
-        const res = yield* execMcp(
-          http.execute(
-            statelessRequest(server, nextRpcId++, "subscriptions/listen", {
-              notifications: { toolsListChanged: true },
-            }),
-          ),
-          "15 seconds",
+        // Unlike a one-shot transport request, listen stays open after acknowledgement.
+        const method = "subscriptions/listen";
+        const request = HttpClientRequest.post(server.url).pipe(
+          HttpClientRequest.setHeaders({
+            ...server.headers,
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": protocol.protocolVersion,
+            "mcp-method": method,
+          }),
+          HttpClientRequest.bodyJsonUnsafe({
+            jsonrpc: "2.0",
+            id: nextRpcId++,
+            method,
+            params: { notifications: { toolsListChanged: true }, _meta: metadata },
+          } satisfies McpSchema.JsonRpcRequest),
         );
+        const res = yield* http.execute(request).pipe(Effect.timeout("15 seconds"));
         const ct = res.headers["content-type"]?.toLowerCase() ?? "";
         if (res.status < 200 || res.status >= 300 || !ct.includes("text/event-stream")) {
-          const body = parseJsonRpcText(yield* res.text.pipe(Effect.timeout("15 seconds")));
+          const body = yield* res.json.pipe(
+            Effect.timeout("15 seconds"),
+            Effect.orElseSucceed(() => null),
+          );
           if (res.status === 401 || res.status === 403) return "denied" as const;
-          return isUnsupportedSubscribeResponse(res.status, body)
+          return unsupported(res.status, Predicate.isObject(body) && body.error)
             ? ("unsupported" as const)
             : ("ended" as const);
         }
@@ -451,15 +412,9 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         unsupportedListeners.add(server.fingerprint);
         return;
       }
-      if (outcome === "rotated") {
-        const next = yield* pages.resolveActiveServer;
-        if (!next || next.fingerprint !== initial.fingerprint) return;
-        server = next;
-        continue;
-      }
       const refusedHeaders = outcome === "denied" ? server.headers : undefined;
       do {
-        yield* Effect.sleep(Duration.millis(RETRY_DELAY_MS));
+        if (outcome !== "rotated") yield* Effect.sleep(Duration.millis(RETRY_DELAY_MS));
         const next = yield* pages.resolveActiveServer;
         if (!next || next.fingerprint !== initial.fingerprint) return;
         server = next;

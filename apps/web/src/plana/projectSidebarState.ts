@@ -1,3 +1,4 @@
+import type { McpAppToolCall } from "../components/chat/McpAppFrame";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
@@ -31,7 +32,6 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveStorage, type StateStorage } from "../lib/storage";
-import { poolKey } from "../mcpAppPages/framePool";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
 import { pageAppId } from "@t3tools/shared/mcpApp";
 import { readThreadShell } from "../state/entities";
@@ -205,6 +205,9 @@ export const projectPageFile = Atom.make<
   (ProjectFileTarget & { readonly environmentId: EnvironmentId }) | null
 >(null);
 
+// A visible case refreshes in place. Keep its header until the replacement arrives.
+export const visibleCaseCall = Atom.make<McpAppToolCall | null>(null).pipe(Atom.keepAlive);
+
 export const activeCaseResult = (
   environmentId: EnvironmentId,
   app: string,
@@ -225,13 +228,17 @@ const caseResults = Atom.family(
     readonly key: string;
   }) =>
     Atom.make((get): { readonly case: unknown } | null => {
-      const stale = get(mcpAppPages.stalePages);
       const frame = get(mcpAppPages.framePool).find((entry) => {
         if (entry.environmentId !== environmentId || entry.pageTool !== `${app}.show_case`) {
           return false;
         }
         const args = Option.getOrUndefined(decodeCaseArguments(entry.toolCall.arguments));
-        return args?.desk === desk && args.key === key && !stale.includes(poolKey(entry));
+        return (
+          args?.desk === desk &&
+          args.key === key &&
+          (get(visibleCaseCall) === entry.toolCall ||
+            entry.refreshGeneration === get(mcpAppPages.refreshGeneration(entry)))
+        );
       });
       const result = frame?.toolCall.result;
       if (!result || result.isError) return null;
@@ -245,14 +252,8 @@ const isPageProject = Schema.is(McpAppProjectRef);
 const isSavedDocument = Schema.is(Schema.Struct({ id: Schema.NonEmptyString }));
 const decodeCaseArguments = Schema.decodeUnknownOption(ExecutorCaseArguments);
 
-export function caseResultForPage(environmentId: EnvironmentId, pageTool: string, input: unknown) {
-  const app = pageAppId(pageTool);
-  if (pageTool !== `${app}.show_case`) return null;
-  return Option.match(decodeCaseArguments(input), {
-    onNone: () => null,
-    onSome: ({ desk, key }) => activeCaseResult(environmentId, app, desk, key),
-  });
-}
+export const isCasePage = (pageTool: string, input: unknown) =>
+  pageTool === `${pageAppId(pageTool)}.show_case` && Option.isSome(decodeCaseArguments(input));
 
 export function enterPlanaPage(
   registry: AtomRegistry.AtomRegistry,

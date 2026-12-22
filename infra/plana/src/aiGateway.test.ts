@@ -147,7 +147,7 @@ it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without
   ]);
 });
 
-it("preserves Braintrust instructions and unrelated pins while replacing conflicting Codex routing args", () => {
+it("preserves organization instructions and unrelated pins while replacing conflicting Codex routing args", () => {
   const withOrgPins: ManagedPolicyDocument = {
     ...baseDocument,
     limits: {

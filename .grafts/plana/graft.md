@@ -54,8 +54,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 `verified` when this graft was created.
 
 - **Policy from a URL.** With `T3CODE_POLICY_URL` set, the server loads the org's policy and
-  reloads it live, one reload at a time. It starts unmanaged while the policy is missing or
-  unreachable. A policy recovered after an unmanaged boot applies UI, settings,
+  reloads it live, one reload at a time. A first-time 404 permits enrollment. After a successful load,
+  a boot-time 404 fails closed. Missing relay credentials or an outage can use the validated
+  cache for the same URL. A policy recovered after an unmanaged boot applies UI, settings,
   `limits.providers` and `maxRuntimeMode` live, while boot-only limits stay pinned until restart.
   Once a policy has been valid, a mid-run 404 or outage keeps it and its locks and pins active.
   `apps/server/src/policy/RemotePolicySource.test.ts` ("starts unmanaged on boot 404, reloads

@@ -633,8 +633,6 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
       ),
     ),
   }),
-  /** The server already holds the connection, so Settings asks for no credential and stores none. */
-  keyless: Schema.optional(Schema.Boolean),
 });
 export type StandaloneIssueTrackerDescriptor = typeof StandaloneIssueTrackerDescriptor.Type;
 

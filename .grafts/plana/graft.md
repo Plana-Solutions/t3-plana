@@ -42,9 +42,6 @@ What the fork adds:
 - **App pages outside threads.** Executor's MCP apps open as pages on upstream's MCP app frame,
   from a section at the top of upstream's sidebar. An app can list sidebar records through its
   `<slug>.list_items` tool.
-- **Cases from Executor apps as issues.** `packages/issue-tracker-executor` is a tracker for
-  upstream's Issues page. It reads cases from any Executor app that has the case tools, over the
-  connection app pages already keep, so it stores no credential.
 - **Sandboxes.** `infra/plana` (the policy service and the sandbox wake Worker), the relay's wake
   path for a user's sandbox, and `packages/sandbox-core/deps` (the vendored Alchemy/distilled
   tarballs).
@@ -192,12 +189,6 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   Deleting requires confirmation. Deleted projects keep existing chats and files accessible
   but cannot start new project chats or change property links until restored.
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
-- **Executor cases list as issues without an API key.** The Executor tracker finds case apps by their
-  tools, reads and writes one desk's cases through Executor's `call` tool, and leaves hidden apps
-  alone. A tracker marked `keyless` reports its status without a stored credential, and connecting
-  it stores none. `packages/issue-tracker-executor/src/server/ExecutorIssueTracker.test.ts`,
-  `apps/server/src/issue/IssueTrackerConnections.test.ts` ("reads a keyless tracker without a
-  stored credential, and stores none").
 - **The relay wakes a user's sandbox.** Only the account's own sandbox environment
   (`sandboxEnvironmentIdForUser`) is woken; other environments connect as upstream's do. One
   per-account Durable Object runs each wake, so concurrent connects and ensure polls cause one
@@ -415,11 +406,6 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   and `usePlanaSidebar` in `PlanaProjectSidebar.tsx` for the execution workspace.
 - **MCP apps.** The client-runtime MCP app host (the postMessage bridge to an app's iframe),
   the web component that renders an app frame, and the server's MCP app request handlers.
-- **Issue trackers.** Upstream's standalone tracker registry, its connection service and its
-  Settings rows. The fork registers the Executor tracker there, lets a tracker declare itself
-  `keyless` in the contract, and renders keyless trackers inline in
-  `apps/web/src/components/settings/IssueTrackerSettings.tsx`. The tracker reaches Executor through
-  two members the fork adds to its own `McpAppPages`.
 - **Relay.** The relay Worker's environment connector (where a client connects to an
   environment), its HTTP API and its Worker entry. The fork binds a sandbox wake Worker there and
   adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox, and a

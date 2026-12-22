@@ -11,6 +11,7 @@ import {
   ConsentChallenge,
   FileKey,
   type Executor,
+  type ExistingDevConfig,
   type ProvisioningConfig,
   type OutcomeProfile,
   type Stage,
@@ -153,7 +154,7 @@ const oauthServer = (origin: string) => ({
 // The PKCE verifier stays inside the Cloudflare Workflow step state; only the
 // authorize URL is surfaced for the maintainer's browser consent.
 export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function* (
-  config: ProvisioningConfig,
+  config: ProvisioningConfig | ExistingDevConfig,
   input: {
     readonly stage: Stage;
     readonly orgId: string;

@@ -288,6 +288,7 @@ export const layer = PolicyApi.make(
       );
     });
     let backupConfig: PolicyHttp.PolicyHttpAuthConfig["backup"];
+    const buckets = new Map<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>();
     let projectFilesConfig: PolicyHttp.PolicyHttpAuthConfig["projectFiles"];
     if (Option.isSome(sandboxTokenKey)) {
       const tokenKey = sandboxTokenKey.value;
@@ -301,7 +302,6 @@ export const layer = PolicyApi.make(
     const braintrust = yield* Braintrust.projectForStage(stage);
     const filesKey = Option.orElse(sandboxTokenKey, () => filesTokenKey);
     if (Option.isSome(filesKey)) {
-      const buckets = new Map<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>();
       const writers = new Map<string, Cloudflare.R2.WriteBucketClient>();
       for (const { orgId, bucket } of yield* companyFileBuckets) {
         writers.set(orgId, yield* Cloudflare.R2.WriteBucket(bucket));
@@ -316,8 +316,7 @@ export const layer = PolicyApi.make(
       });
       projectFilesConfig = {
         tokenKey: filesKey.value,
-        buckets,
-        resolve,
+        resolve: (orgId) => buckets.get(orgId) ?? resolve(orgId),
         upload: Effect.fn("PolicyWorker.upload")(function* (orgId, key, body) {
           const contentType = key.toLowerCase().endsWith(".pdf")
             ? "application/pdf"
@@ -346,7 +345,7 @@ export const layer = PolicyApi.make(
       provisioningEnabled,
       executorConnections,
       projectFilesConfig ? parentToken : undefined,
-      new Set(projectFilesConfig?.buckets.keys()),
+      new Set(buckets.keys()),
     );
     const runSetup = Effect.runPromiseWith(yield* Effect.context<never>());
     const sendAccountEvent = makeAccountWebhookSender({
@@ -361,7 +360,7 @@ export const layer = PolicyApi.make(
         stage,
         email: deliveryEnabled,
         provisioning: (...args) => runSetup(provisioning.command(...args)),
-        files: (orgId) => projectFilesConfig?.buckets.has(orgId) ?? false,
+        files: (orgId) => buckets.has(orgId),
         executor: (orgId) => !!executorConnections && Object.hasOwn(executorConnections, orgId),
       },
       audience: authAudience,

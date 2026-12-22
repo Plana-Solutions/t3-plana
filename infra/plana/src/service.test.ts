@@ -33,14 +33,18 @@ import { PolicyControlPlane, PolicyStorage, computePolicyEtag } from "./service.
 import { applyPlanaReadOverlay, executorOverlayForOrg } from "./worker.ts";
 import { policyTestLayer } from "./policyTestLayer.ts";
 
-const servePolicy = Effect.fn(function* (auth: PolicyHttp.PolicyHttpAuthConfig) {
+const servePolicy = Effect.fn(function* (auth: Partial<PolicyHttp.PolicyHttpAuthConfig> = {}) {
   const services = yield* Layer.build(policyTestLayer);
   const { handler } = yield* Effect.acquireRelease(
     Effect.sync(() =>
       HttpRouter.toWebHandler(
-        PolicyHttp.layer(auth).pipe(
-          Layer.provide([Layer.succeedContext(services), HttpServer.layerServices]),
-        ),
+        PolicyHttp.layer({
+          verifyPlanaToken: makePlanaVerifier({}),
+          resolveUserOrgRole: () => Effect.succeed(null),
+          listUserOrganizations: () => Effect.succeed([]),
+          canInspect: () => Effect.succeed(false),
+          ...auth,
+        }).pipe(Layer.provide([Layer.succeedContext(services), HttpServer.layerServices])),
         { disableLogger: true },
       ),
     ),
@@ -64,7 +68,22 @@ const servePolicy = Effect.fn(function* (auth: PolicyHttp.PolicyHttpAuthConfig) 
         }),
       ),
     );
-  return { request, storage: Context.get(services, PolicyStorage) };
+  const read = (org: string, token?: string, headers?: Record<string, string>) =>
+    request({
+      url: `/v1/orgs/${org}/policy`,
+      headers: { ...(token && { authorization: "Bearer " + token }), ...headers },
+    });
+  const write = (org: string, token: string, body: unknown, etag?: string) =>
+    request({
+      method: "PUT",
+      url: `/v1/orgs/${org}/policy`,
+      body,
+      headers: {
+        authorization: "Bearer " + token,
+        ...(etag !== undefined && { "if-match": etag }),
+      },
+    });
+  return { request, read, write, storage: Context.get(services, PolicyStorage) };
 });
 
 const makePlanaVerifier =
@@ -168,7 +187,7 @@ it.effect(
         userId: "user_acme",
       });
       const backupKey = Redacted.make("backup-hmac-secret");
-      const auth: PolicyHttp.PolicyHttpAuthConfig = {
+      const auth: Partial<PolicyHttp.PolicyHttpAuthConfig> = {
         verifyPlanaToken: makePlanaVerifier({
           "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "admin" },
           "missing-admin-jwt": {
@@ -178,6 +197,7 @@ it.effect(
           },
         }),
         policySigningKey,
+        resolveUserOrgRole: () => Effect.succeed("admin"),
         backup: {
           tokenKey: backupKey,
           getParentCredentials: Effect.succeed({
@@ -189,54 +209,23 @@ it.effect(
           }),
         },
       };
-      const { request: runRequest, storage } = yield* servePolicy(auth);
-
-      const unauth = yield* runRequest({ method: "GET", url: "/v1/orgs/acme/policy" });
-      assert.equal(unauth.status, 401);
-
-      // Raw signing key must never be accepted directly as a bearer token, and org-scoped HMAC tokens cannot cross tenants.
-      const rawKeyRejected = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/new-org/policy",
-        headers: { authorization: "Bearer policy-hmac-signing-key" },
-      });
-      assert.equal(rawKeyRejected.status, 401);
-      const crossOrgRejected = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: `Bearer ${newOrgReadToken}` },
-      });
-      assert.equal(crossOrgRejected.status, 403);
-
-      // Pure read-only GET on uninitialized org returns STARTING_ORG_POLICY with version 0 and writes nothing.
-      const started = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/new-org/policy",
-        headers: { authorization: `Bearer ${newOrgReadToken}` },
-      });
+      const { request, read, write, storage } = yield* servePolicy(auth);
+      const admin = "acme-admin-jwt";
+      assert.equal((yield* read("acme")).status, 401);
+      assert.equal((yield* read("new-org", "policy-hmac-signing-key")).status, 401);
+      assert.equal((yield* read("acme", newOrgReadToken)).status, 403);
+      const started = yield* read("new-org", newOrgReadToken);
       assert.equal(started.status, 200);
       assert.equal(started.headers.get("x-policy-version"), "0");
       assert.deepEqual(yield* Effect.promise(() => started.json()), STARTING_ORG_POLICY);
       assert.isNull(yield* storage.getPolicy("new-org"));
       assert.deepEqual(yield* storage.listAuditLog("new-org", 10), []);
 
-      const startedAgain = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/new-org/policy",
-        headers: { authorization: `Bearer ${newOrgReadToken}` },
-      });
-      assert.equal(startedAgain.headers.get("etag"), started.headers.get("etag"));
-      assert.equal(startedAgain.headers.get("x-policy-version"), "0");
-
-      // Admin reads version 0 policy and saves using its ETag; first PUT persists version 1.
-      const acmeRead0 = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-admin-jwt" },
-      });
+      const acmeRead0 = yield* read("acme", admin);
       assert.equal(acmeRead0.status, 200);
       assert.equal(acmeRead0.headers.get("x-policy-version"), "0");
       const startingEtag = acmeRead0.headers.get("etag")!;
+      assert.equal(startingEtag, started.headers.get("etag"));
       assert.equal(startingEtag, yield* computePolicyEtag(STARTING_ORG_POLICY));
 
       const document = {
@@ -244,7 +233,7 @@ it.effect(
         organization: "Acme Fastigheter",
         ui: { shell: "plana", hidden: ["git", "dev"] },
       };
-      const put = yield* runRequest({
+      const put = yield* request({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
         headers: {
@@ -259,7 +248,7 @@ it.effect(
       assert.isString(etag);
       assert.equal(put.headers.get("x-policy-version"), "1");
 
-      const preflight = yield* runRequest({
+      const preflight = yield* request({
         method: "OPTIONS",
         url: "/v1/orgs/acme/policy",
         headers: {
@@ -276,11 +265,7 @@ it.effect(
         .map((header) => header.trim());
       assert.includeMembers(allowedHeaders, ["authorization", "b3", "traceparent", "x-actor"]);
 
-      const getFresh = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: `Bearer ${acmeReadToken}`, origin: "https://app.plana.se" },
-      });
+      const getFresh = yield* read("acme", acmeReadToken, { origin: "https://app.plana.se" });
       assert.equal(getFresh.status, 200);
       assert.equal(getFresh.headers.get("etag"), etag);
       assert.equal(getFresh.headers.get("x-policy-version"), "1");
@@ -289,101 +274,41 @@ it.effect(
       assert.include(getFresh.headers.get("access-control-expose-headers") ?? "", "etag");
       assert.deepEqual(yield* Effect.promise(() => getFresh.json()), document);
 
-      const crossOrgDenied = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/other-org/policy",
-        headers: { authorization: "Bearer acme-admin-jwt" },
-      });
-      assert.equal(crossOrgDenied.status, 403);
-
-      const malformedPath = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/%20/policy",
-        headers: { authorization: "Bearer acme-admin-jwt" },
-      });
-      assert.equal(malformedPath.status, 400);
-
-      const getCached = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: `Bearer ${acmeReadToken}`, "if-none-match": etag! },
-      });
+      assert.equal((yield* read("other-org", admin)).status, 403);
+      assert.equal((yield* read("%20", admin)).status, 400);
+      const getCached = yield* read("acme", acmeReadToken, { "if-none-match": etag! });
       assert.equal(getCached.status, 304);
       assert.equal(getCached.headers.get("etag"), etag);
-
-      // Internal shared secret is strictly read-only: cannot PUT policy or read audit log.
-      const internalCannotWrite = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: `Bearer ${acmeReadToken}` },
-        body: { schemaVersion: 1, organization: "Acme" },
-      });
-      assert.equal(internalCannotWrite.status, 403);
-      const internalCannotReadAudit = yield* runRequest({
-        method: "GET",
+      assert.equal((yield* write("acme", acmeReadToken, document)).status, 403);
+      const audit = yield* request({
         url: "/v1/orgs/acme/audit",
         headers: { authorization: `Bearer ${acmeReadToken}` },
       });
-      assert.equal(internalCannotReadAudit.status, 403);
-
-      const plaintextSourceControlToken = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-admin-jwt" },
-        body: {
-          schemaVersion: 1,
-          organization: "Acme",
-          settings: {
-            "sourceControlHosts.github": {
-              value: { tokens: { "github.com": "ghp_plaintext" } },
-              locked: true,
-            },
+      assert.equal(audit.status, 403);
+      const invalid = yield* write("acme", admin, {
+        ...document,
+        settings: {
+          "sourceControlHosts.github": {
+            value: { tokens: { "github.com": "ghp_plaintext" } },
+            locked: true,
           },
         },
       });
-      assert.equal(plaintextSourceControlToken.status, 400);
-
+      assert.equal(invalid.status, 400);
+      const update = { schemaVersion: 1, organization: "Acme Updated" };
       for (const tag of ['"stale-etag"', "", "W/", "W/*"]) {
-        const staleWrite = yield* runRequest({
-          method: "PUT",
-          url: "/v1/orgs/acme/policy",
-          headers: {
-            authorization: "Bearer acme-admin-jwt",
-            "if-match": tag,
-          },
-          body: { schemaVersion: 1, organization: "Acme Stale" },
-        });
-        assert.equal(staleWrite.status, 412);
+        assert.equal((yield* write("acme", admin, update, tag)).status, 412);
       }
+      assert.equal((yield* write("missing-org", "missing-admin-jwt", update, "*")).status, 412);
+      const updated = yield* write("acme", admin, update, "*");
+      assert.equal(updated.status, 200);
+      // Cloudflare can weaken an ETag when compressing a response.
+      assert.equal(
+        (yield* write("acme", admin, document, `W/${updated.headers.get("etag")}`)).status,
+        200,
+      );
 
-      const ifMatchStarMissing = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/missing-org/policy",
-        headers: { authorization: "Bearer missing-admin-jwt", "if-match": "*" },
-        body: { schemaVersion: 1, organization: "Missing" },
-      });
-      assert.equal(ifMatchStarMissing.status, 412);
-
-      const ifMatchStarExisting = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-admin-jwt", "if-match": "*" },
-        body: { schemaVersion: 1, organization: "Acme Exists" },
-      });
-      assert.equal(ifMatchStarExisting.status, 200);
-      const updatedEtag = ifMatchStarExisting.headers.get("etag")!;
-
-      const matchingWrite = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        // Weak, the way a browser sends back a tag Cloudflare weakened when compressing.
-        headers: { authorization: "Bearer acme-admin-jwt", "if-match": `W/${updatedEtag}` },
-        body: { schemaVersion: 1, organization: "Acme Fresh" },
-      });
-      assert.equal(matchingWrite.status, 200);
-
-      // Sandbox backup credentials route on PlanaPolicyApi.
-      const backupUnauth = yield* runRequest({
+      const backupUnauth = yield* request({
         method: "GET",
         url: "/v1/sandbox-backup-credentials",
       });
@@ -391,7 +316,7 @@ it.effect(
 
       const envId = EnvironmentId.make("env-0123456789abcdef01234567");
       const backupToken = yield* signSandboxBackupToken(backupKey, envId);
-      const backupOk = yield* runRequest({
+      const backupOk = yield* request({
         method: "GET",
         url: "/v1/sandbox-backup-credentials",
         headers: { authorization: backupToken },
@@ -410,7 +335,7 @@ it.effect(
 
 it.effect("returns 503 for /v1/sandbox-backup-credentials when backups are not configured", () =>
   Effect.gen(function* () {
-    const { request } = yield* servePolicy({ verifyPlanaToken: makePlanaVerifier({}) });
+    const { request } = yield* servePolicy();
     const res = yield* request({ url: "/v1/sandbox-backup-credentials" });
     assert.equal(res.status, 503);
   }),
@@ -424,7 +349,7 @@ const projectFilesToken = signProjectFilesToken(projectFilesTokenKey, {
 });
 
 const makeProjectFilesClient = Effect.fn(function* (
-  resolveUserOrgRole?: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
+  resolveUserOrgRole: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
   {
     uploaded,
     resolve,
@@ -446,19 +371,20 @@ const makeProjectFilesClient = Effect.fn(function* (
           uploaded?.push(key);
           return 201;
         }),
-      ...(resolve ? { resolve } : {}),
-      buckets: new Map([
-        [
-          "acme",
-          Effect.succeed({
-            endpoint: "https://acct.eu.r2.cloudflarestorage.com",
-            bucketName: "plana-project-files",
-            region: "auto" as const,
-            accessKeyId: "r2-key-id",
-            secretAccessKey: "r2-secret",
-          }),
-        ],
-      ]),
+      resolve:
+        resolve ??
+        ((orgId) =>
+          Effect.succeed(
+            orgId === "acme"
+              ? {
+                  endpoint: "https://acct.eu.r2.cloudflarestorage.com",
+                  bucketName: "plana-project-files",
+                  region: "auto" as const,
+                  accessKeyId: "r2-key-id",
+                  secretAccessKey: "r2-secret",
+                }
+              : undefined,
+          )),
     },
   });
   return (path: string, authorization?: string, uploadBytes?: number) =>
@@ -512,7 +438,7 @@ it.effect(
 
 it.effect("scopes /v1/project-files credentials to the token's org and project outputs", () =>
   Effect.gen(function* () {
-    const get = yield* makeProjectFilesClient();
+    const get = yield* makeProjectFilesClient(() => Effect.succeed("member"));
     const grantOf = (response: Response) =>
       Effect.promise(async () => {
         const creds = (await response.json()) as Record<string, string>;
@@ -607,11 +533,12 @@ it.effect(
         orgId: "acme",
         userId: "user_acme",
       });
-      const auth: PolicyHttp.PolicyHttpAuthConfig = {
+      const auth: Partial<PolicyHttp.PolicyHttpAuthConfig> = {
         verifyPlanaToken: makePlanaVerifier({
           "acme-admin-jwt": { userId: "user_acme", orgId: "acme", orgRole: "admin" },
         }),
         policySigningKey,
+        resolveUserOrgRole: () => Effect.succeed("admin"),
         overlayReadPolicy: ({ orgId, document, supportsLockedModel }) =>
           Effect.sync(() => ({
             reportingId: "a".repeat(64),
@@ -625,14 +552,10 @@ it.effect(
             }),
           })),
       };
-      const { request: runRequest } = yield* servePolicy(auth);
+      const { read, write } = yield* servePolicy(auth);
 
       // Admin reads the clean stored policy (no gateway token) and saves back with If-Match.
-      const adminRead = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-admin-jwt" },
-      });
+      const adminRead = yield* read("acme", "acme-admin-jwt");
       assert.equal(adminRead.status, 200);
       const adminEtag = adminRead.headers.get("etag")!;
       const adminBody = yield* Effect.promise(() => adminRead.text());
@@ -640,11 +563,7 @@ it.effect(
       assert.deepEqual(JSON.parse(adminBody), STARTING_ORG_POLICY);
 
       // Sandbox read caller receives the overlaid AI Gateway routing and a distinct ETag.
-      const sandboxRead = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: `Bearer ${acmeSandboxToken}` },
-      });
+      const sandboxRead = yield* read("acme", acmeSandboxToken);
       assert.equal(sandboxRead.status, 200);
       const sandboxEtagV1 = sandboxRead.headers.get("etag")!;
       assert.notEqual(sandboxEtagV1, adminEtag);
@@ -653,32 +572,26 @@ it.effect(
       assert.include(sandboxBody, String.raw`cf-aig-metadata: {\"orgId\":\"acme\"}`);
 
       // Matching ETag returns 304 Not Modified.
-      const cached = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: `Bearer ${acmeSandboxToken}`, "if-none-match": sandboxEtagV1 },
-      });
+      const cached = yield* read("acme", acmeSandboxToken, { "if-none-match": sandboxEtagV1 });
       assert.equal(cached.status, 304);
       assert.equal(cached.headers.get("x-plana-reporting-id"), "a".repeat(64));
 
       // Rotating the gateway token busts the sandbox ETag so sandboxes fetch the new token.
       gatewayToken = "cf-aig-token-v2";
-      const afterRotation = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: `Bearer ${acmeSandboxToken}`, "if-none-match": sandboxEtagV1 },
+      const afterRotation = yield* read("acme", acmeSandboxToken, {
+        "if-none-match": sandboxEtagV1,
       });
       assert.equal(afterRotation.status, 200);
       assert.notEqual(afterRotation.headers.get("etag"), sandboxEtagV1);
       assert.include(yield* Effect.promise(() => afterRotation.text()), "cf-aig-token-v2");
 
       // Admin PUT with the original stored ETag still succeeds cleanly.
-      const adminWrite = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-admin-jwt", "if-match": adminEtag },
-        body: { ...STARTING_ORG_POLICY, organization: "Acme Updated" },
-      });
+      const adminWrite = yield* write(
+        "acme",
+        "acme-admin-jwt",
+        { ...STARTING_ORG_POLICY, organization: "Acme Updated" },
+        adminEtag,
+      );
       assert.equal(adminWrite.status, 200);
     }),
 );
@@ -739,8 +652,7 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
       acme: "acme-id",
       beta: "beta-id",
     };
-    const auth: PolicyHttp.PolicyHttpAuthConfig = {
-      verifyPlanaToken: makePlanaVerifier({}),
+    const auth: Partial<PolicyHttp.PolicyHttpAuthConfig> = {
       policySigningKey,
       readToken: Redacted.make("read-secret"),
       resolveUserOrgRole: ({ userId }) => Effect.succeed(members.has(userId) ? "member" : null),
@@ -755,9 +667,7 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
           return { document: applyPlanaReadOverlay(document, { executor }) };
         }),
     };
-    const { request } = yield* servePolicy(auth);
-    const read = (orgId: string, token: string) =>
-      request({ url: `/v1/orgs/${orgId}/policy`, headers: { authorization: `Bearer ${token}` } });
+    const { read } = yield* servePolicy(auth);
     const connectionUrl = (raw: unknown) =>
       (raw as { settings?: Record<string, { value?: { transport?: { url: string } } }> })
         .settings?.["mcpServers.executor"]?.value?.transport?.url;
@@ -810,8 +720,7 @@ it("executorOverlayForOrg never answers from another key or without a bot", () =
 
 it.effect("static read token reads any org; org tokens are scoped to their org", () =>
   Effect.gen(function* () {
-    const auth: PolicyHttp.PolicyHttpAuthConfig = {
-      verifyPlanaToken: makePlanaVerifier({}),
+    const auth: Partial<PolicyHttp.PolicyHttpAuthConfig> = {
       readToken: Redacted.make("read-secret"),
       orgTokens: {
         acme: {
@@ -820,25 +729,16 @@ it.effect("static read token reads any org; org tokens are scoped to their org",
         },
       },
     };
-    const { request: send } = yield* servePolicy(auth);
-    const request = (method: string, orgId: string, token: string, body?: unknown) =>
-      send({
-        method,
-        url: `/v1/orgs/${orgId}/policy`,
-        headers: { authorization: `Bearer ${token}` },
-        body,
-      });
-
-    assert.equal((yield* request("GET", "acme", "read-secret")).status, 200);
-    assert.equal((yield* request("GET", "other", "read-secret")).status, 200);
-    assert.equal((yield* request("GET", "acme", "acme-read-secret")).status, 200);
-    assert.equal((yield* request("GET", "other", "acme-read-secret")).status, 403);
-    assert.equal((yield* request("GET", "other", "acme-admin-secret")).status, 403);
-    assert.equal((yield* request("PUT", "acme", "read-secret", { schemaVersion: 1 })).status, 403);
-    assert.equal(
-      (yield* request("PUT", "acme", "acme-read-secret", { schemaVersion: 1 })).status,
-      403,
-    );
+    const { read, write } = yield* servePolicy(auth);
+    assert.equal((yield* read("acme", "read-secret")).status, 200);
+    assert.equal((yield* read("other", "read-secret")).status, 200);
+    assert.equal((yield* read("acme", "acme-read-secret")).status, 200);
+    for (const token of ["acme-read-secret", "acme-admin-secret"]) {
+      assert.equal((yield* read("other", token)).status, 403);
+    }
+    for (const token of ["read-secret", "acme-read-secret"]) {
+      assert.equal((yield* write("acme", token, { schemaVersion: 1 })).status, 403);
+    }
   }),
 );
 
@@ -893,8 +793,6 @@ it.effect("only resolves a private file parent after verifying current membershi
         };
       });
     const path = "/v1/project-files/outputs/r2-credentials";
-    const missing = yield* makeProjectFilesClient(undefined, { resolve });
-    assert.equal((yield* missing(path, token)).status, 403);
     let member = false;
     const get = yield* makeProjectFilesClient(
       ({ orgId, userId }) =>

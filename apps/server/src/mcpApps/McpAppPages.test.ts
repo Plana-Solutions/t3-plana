@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { McpAppPageOpened, type McpAppRequestError } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -659,35 +660,31 @@ describe("McpAppPages", () => {
     }),
   );
 
-  it.effect("revokes cached documents when resolved credentials change", () => {
+  it.effect("revokes cached documents when resolved credentials or server address change", () => {
+    const atServer = (HOST: string, TOKEN: string) =>
+      Effect.provideService(HostProcess.Environment, { HOST, TOKEN });
     const fake = makeFakeExecutor({ apps: [items] });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const settings = yield* ServerSettings.ServerSettingsService;
-      const opened = yield* pages.open({ pageTool: "items.show_items", arguments: {} });
-      const ref = readMcpAppReference(opened.document)!;
-      assert.isTrue(yield* pages.documentAllowed(ref.attachmentId));
-
       yield* settings.updateSettings({
         mcpServers: {
           executor: {
             enabled: false,
             transport: {
               type: "http",
-              url: "https://executor.test/mcp",
-              headers: [
-                {
-                  name: "Authorization",
-                  value: "Bearer rotated-api-key",
-                  sensitive: false,
-                },
-              ],
+              url: "https://${HOST}/mcp",
+              headers: [{ name: "Authorization", value: "Bearer ${TOKEN}", sensitive: false }],
             },
           },
         },
       });
-      assert.isFalse(yield* pages.documentAllowed(ref.attachmentId));
-    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
+      const opened = yield* pages.open({ pageTool: "items.show_items", arguments: {} });
+      const allowed = pages.documentAllowed(readMcpAppReference(opened.document)!.attachmentId);
+      assert.isTrue(yield* allowed);
+      assert.isFalse(yield* allowed.pipe(atServer("executor.test", "rotated")));
+      assert.isFalse(yield* allowed.pipe(atServer("other.test", "original")));
+    }).pipe(atServer("executor.test", "original"), Effect.provide(pagesLayer(fake)));
   });
 
   it.effect("reaches an app's unlisted data tools through Executor's call gateway", () => {

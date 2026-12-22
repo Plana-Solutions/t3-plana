@@ -1,12 +1,4 @@
-import * as HttpServer from "effect/http/HttpServer";
-import {
-  RelayClientAuth,
-  RelayClientPrincipal,
-  type RelayClientDeviceRecord,
-} from "@t3tools/contracts/relay";
-import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
-import * as RelayTokens from "../auth/RelayTokens.ts";
-import * as Devices from "../agentActivity/Devices.ts";
+import { type RelayClientDeviceRecord } from "@t3tools/contracts/relay";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
@@ -19,10 +11,8 @@ import * as Redacted from "effect/Redacted";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as HttpApi from "effect/http-api/HttpApi";
-import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { EnvironmentId } from "@t3tools/contracts";
-import { RelayEnvironmentAuth, RelayApi } from "@t3tools/contracts/relay";
+import { RelayEnvironmentAuth } from "@t3tools/contracts/relay";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 
 import {
@@ -37,42 +27,11 @@ import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
-import * as SandboxWake from "../environments/SandboxWake.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
-import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
-import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 
-const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
-  relayIssuer: "https://relay.example.test",
-  apns: {
-    teamId: "apns-team",
-    keyId: "apns-key",
-    privateKey: Redacted.make("apns-private-key"),
-    bundleId: "com.example.t3",
-    environment: "sandbox",
-  },
-  clerkSecretKey: Redacted.make("clerk-secret-key"),
-  clerkPublishableKey: "pk_test_test",
-  planaAuthIssuer: "https://dashboard.plana.test",
-  planaAuthAudience: "t3-code-relay",
-  apnsDeliveryJobSigningSecret: Redacted.make("apns-delivery-secret"),
-  cloudMintPrivateKey: Redacted.make("cloud-mint-private-key"),
-  cloudMintPublicKey: "cloud-mint-public-key",
-  managedEndpointBaseDomain: undefined,
-  managedEndpointNamespace: undefined,
-};
-
-const fakeEmptyRelayDb = Layer.succeed(RelayDb.RelayDb, {
-  select: () => ({
-    from: () => ({
-      where: () => ({
-        limit: () => Effect.succeed([]),
-      }),
-    }),
-  }),
-} as unknown as RelayDb.RelayDb["Service"]);
+import { clientApi, hostApi, relaySettings } from "./Api.testkit.ts";
 
 describe("device listing compatibility", () => {
   it.effect("keeps v1 iOS-only while v2 returns every platform for the same account", () => {
@@ -100,71 +59,20 @@ describe("device listing compatibility", () => {
       iosMajorVersion: null,
       androidApiLevel: 36,
     };
-    const layerHandlers = RelayHttpApi.layerClientApi.pipe(
-      HttpRouter.provideRequest(
-        Layer.mergeAll(
-          Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
-          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
-          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(RelayDb.RelayTransactions, {}),
-          Layer.mock(HookInbox.HookInbox, {}),
-        ),
-      ),
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
-          NodeCryptoLayer.layer,
-          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
-          Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
-          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
-          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(Devices.Devices, {
-            listForUser: ({ userId }) => {
-              expect(userId).toBe("user-1");
-              return Effect.succeed([iphone, android]);
-            },
-          }),
-          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
-          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          SandboxWake.layerNoop,
-          Layer.mock(HostRequests.HostRequests, {}),
-          fakeEmptyRelayDb,
-        ),
-      ),
-      Layer.provideMerge(
-        Layer.succeed(RelayClientAuth, {
-          clientBearer: (effect) =>
-            Effect.provideService(effect, RelayClientPrincipal, {
-              userId: "user-1",
-              token: "test-token",
-            }),
-        }),
-      ),
-    );
     return Effect.gen(function* () {
-      const app = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          HttpRouter.toWebHandler(
-            HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.client)).pipe(
-              Layer.provide(layerHandlers),
-              Layer.provide(HttpServer.layerServices),
-            ),
-            { disableLogger: true },
-          ),
-        ),
-        (app) => Effect.promise(() => app.dispose()),
-      );
+      const request = yield* clientApi({
+        devices: {
+          listForUser: ({ userId }) => {
+            expect(userId).toBe("user-1");
+            return Effect.succeed([iphone, android]);
+          },
+        },
+      });
       for (const [version, devices] of [
         ["v1", [iphone]],
         ["v2", [iphone, android]],
       ] as const) {
-        const response = yield* Effect.promise(() =>
-          app.handler(
-            new Request(`https://relay.example.test/${version}/client/devices`, {
-              headers: { authorization: "Bearer test-token" },
-            }),
-          ),
-        );
+        const response = yield* request(`/${version}/client/devices`);
         expect(response.status).toBe(200);
         expect(response.headers.get("cache-control")).toBe("no-store");
         expect(yield* Effect.promise(() => response.json())).toEqual({ devices });
@@ -189,73 +97,16 @@ describe("Cloudflare rate-limit retry hint", () => {
           }),
     });
 
-  const linkResponse = (failure: ManagedEndpointProvider.ManagedEndpointProvisioningFailed) => {
-    const layerHandlers = RelayHttpApi.layerClientApi.pipe(
-      HttpRouter.provideRequest(
-        Layer.mergeAll(
-          Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
-          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
-          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(RelayDb.RelayTransactions, {}),
-          Layer.mock(HookInbox.HookInbox, {}),
-        ),
-      ),
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
-          NodeCryptoLayer.layer,
-          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
-          Layer.mock(EnvironmentLinker.EnvironmentLinker, { link: () => Effect.fail(failure) }),
-          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
-          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(Devices.Devices, {}),
-          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
-          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          SandboxWake.layerNoop,
-          Layer.mock(HostRequests.HostRequests, {}),
-          fakeEmptyRelayDb,
-        ),
-      ),
-      Layer.provideMerge(
-        Layer.succeed(RelayClientAuth, {
-          clientBearer: (effect) =>
-            Effect.provideService(effect, RelayClientPrincipal, {
-              userId: "user-1",
-              token: "test-token",
-            }),
-        }),
-      ),
-    );
-    return Effect.acquireRelease(
-      Effect.sync(() =>
-        HttpRouter.toWebHandler(
-          HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.client)).pipe(
-            Layer.provide(layerHandlers),
-            Layer.provide(HttpServer.layerServices),
-          ),
-          { disableLogger: true },
-        ),
-      ),
-      (app) => Effect.promise(() => app.dispose()),
-    ).pipe(
-      Effect.flatMap((app) =>
-        Effect.promise(() =>
-          app.handler(
-            new Request("https://relay.example.test/v1/client/environment-links", {
-              method: "POST",
-              headers: { authorization: "Bearer test-token", "content-type": "application/json" },
-              body: JSON.stringify({
-                proof: "signed-proof",
-                notificationsEnabled: true,
-                liveActivitiesEnabled: true,
-                managedTunnelsEnabled: true,
-              }),
-            }),
-          ),
-        ),
-      ),
-    );
-  };
+  const linkResponse = (failure: ManagedEndpointProvider.ManagedEndpointProvisioningFailed) =>
+    Effect.gen(function* () {
+      const request = yield* clientApi({ linker: { link: () => Effect.fail(failure) } });
+      return yield* request("/v1/client/environment-links", {
+        proof: "signed-proof",
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: true,
+      });
+    });
 
   it.effect("tells a link refused during a Cloudflare pause when to retry", () =>
     Effect.gen(function* () {
@@ -846,52 +697,25 @@ describe("host request creation rate limiting", () => {
   it.effect("rejects rate-limited client IPs before invoking host request creation", () => {
     let createCalls = 0;
     const seenKeys: Array<string> = [];
-    const layerHandlers = RelayHttpApi.layerHostEnrollmentApi.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
-          Layer.mock(HostRequests.HostRequests, {
-            create: () =>
-              Effect.sync(() => {
-                createCalls += 1;
-                throw new Error("should not reach hostRequests.create");
-              }),
-          }),
-          Layer.succeed(HostRequests.HostRequestRateLimiter, {
-            allowCreate: (key) =>
-              Effect.sync(() => {
-                seenKeys.push(key);
-                return false;
-              }),
-          }),
-          Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
-        ),
-      ),
-    );
     return Effect.gen(function* () {
-      const app = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          HttpRouter.toWebHandler(
-            HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.hostEnrollment)).pipe(
-              Layer.provide(layerHandlers),
-              Layer.provide(HttpServer.layerServices),
-            ),
-            { disableLogger: true },
-          ),
-        ),
-        (app) => Effect.promise(() => app.dispose()),
-      );
-      const response = yield* Effect.promise(() =>
-        app.handler(
-          new Request("https://relay.example.test/v1/host-requests", {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "cf-connecting-ip": "203.0.113.10",
-            },
-            body: JSON.stringify({ proof: "unverified-proof" }),
+      const request = yield* hostApi({
+        allowCreate: (key) =>
+          Effect.sync(() => {
+            seenKeys.push(key);
+            return false;
           }),
-        ),
+        requests: {
+          create: () =>
+            Effect.sync(() => {
+              createCalls += 1;
+              throw new Error("should not reach hostRequests.create");
+            }),
+        },
+      });
+      const response = yield* request(
+        "/v1/host-requests",
+        { proof: "unverified-proof" },
+        { "cf-connecting-ip": "203.0.113.10" },
       );
       expect(response.status).toBe(429);
       expect(response.headers.get("retry-after")).toBe(

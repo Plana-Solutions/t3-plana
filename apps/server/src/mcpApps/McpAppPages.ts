@@ -13,7 +13,6 @@ import {
   type McpAppPagesApp,
   type McpAppPagesChangedEvent,
   type McpAppPagesState,
-  type McpServerConfig,
   type ResolvedMcpServer,
 } from "@t3tools/contracts";
 import { unwrapExecutorCall } from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
@@ -47,7 +46,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { MCP_APP_PAGE_ATTACHMENT_PREFIX } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
-import { expandServerTransport as sharedExpandServerTransport } from "../mcp/mcpEnvironmentReferences.ts";
+import { expandServerTransport } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { snapshotMcpApp } from "./McpAppSnapshot.ts";
 
@@ -146,8 +145,8 @@ const appIdOf = (toolName: string) => {
 };
 const rowsToolOf = (appId: string) => `${appId}.list_items`;
 
-const shortHash = (value: string) =>
-  NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 12);
+const hash = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+const shortHash = (value: string) => hash(value).slice(0, 12);
 
 /** Names the server and app, so a document stops being served once either changes. */
 const pageSegment = (server: PagesServer, appId: string) =>
@@ -285,7 +284,9 @@ function pagesFromTools(input: {
 
 interface PagesServer {
   readonly name: string;
-  readonly config: McpServerConfig & { readonly transport: { readonly type: "http" } };
+  readonly url: string;
+  readonly ready: ResolvedMcpServer | undefined;
+  readonly missing: ReadonlyArray<string>;
   /** Changes with the saved config, so a changed server gets a new connection. */
   readonly fingerprint: string;
   /** Changes with the server's name and address, so its documents stop being served. */
@@ -442,9 +443,6 @@ const make = Effect.gen(function* () {
   const fail = (reason: McpAppRequestError["reason"], cause?: unknown) =>
     new McpAppRequestError({ reason, ...(cause === undefined ? {} : { cause }) });
 
-  const expandServerTransport = (name: string, transport: PagesServer["config"]["transport"]) =>
-    sharedExpandServerTransport(name, transport, spawner);
-
   const currentServer = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
     const name = current?.mcpAppPages.server ?? "";
@@ -452,21 +450,24 @@ const make = Effect.gen(function* () {
     if (current === undefined || entry === undefined || entry.transport.type !== "http") {
       return undefined;
     }
-    const httpEntry = entry as PagesServer["config"];
-    const { ready } = yield* expandServerTransport(name, httpEntry.transport);
-    const credentialKey =
-      ready !== undefined && ready.transport.type === "http"
-        ? encodeJson(
-            Object.entries(mcpServerVariableRecord(ready.transport.headers))
-              .map(([key, value]) => [key.toLowerCase(), value] as const)
-              .toSorted(([a], [b]) => a.localeCompare(b)),
-          )
-        : encodeJson(httpEntry.transport.headers);
+    const { transport } = entry;
+    const { ready, missing } = yield* expandServerTransport(name, transport, spawner);
+    const resolved = ready?.transport.type === "http" ? ready.transport : undefined;
+    const url = resolved?.url ?? transport.url;
+    const credentialKey = resolved
+      ? encodeJson(
+          Object.entries(mcpServerVariableRecord(resolved.headers))
+            .map(([key, value]) => [key.toLowerCase(), value] as const)
+            .toSorted(([a], [b]) => a.localeCompare(b)),
+        )
+      : encodeJson(transport.headers);
     return {
       name,
-      config: httpEntry,
-      fingerprint: encodeJson([name, httpEntry.transport, credentialKey]),
-      key: shortHash(`${name}\u0000${httpEntry.transport.url}\u0000${credentialKey}`),
+      url,
+      ready,
+      missing,
+      fingerprint: hash(encodeJson([name, transport, resolved])),
+      key: shortHash(`${name}\u0000${url}\u0000${credentialKey}`),
       hidden: new Set(current.mcpAppPages.hidden),
     } satisfies PagesServer;
   });
@@ -499,7 +500,7 @@ const make = Effect.gen(function* () {
     server: PagesServer,
     refusedToken: string | undefined,
   ) {
-    const { ready, missing } = yield* expandServerTransport(server.name, server.config.transport);
+    const { ready, missing } = server;
     if (ready === undefined || ready.transport.type !== "http") {
       return yield* fail(
         "request-failed",
@@ -738,9 +739,7 @@ const make = Effect.gen(function* () {
       (tool): Effect.Effect<ReadonlyArray<readonly [string, unknown]>> => {
         const appId = appIdOf(tool.name);
         // One app that never answers must not hold up the whole list.
-        return withConnection(server, (connection) =>
-          connection.client.callTool({ tool, arguments: {} }, { timeout: REQUEST_TIMEOUT }),
-        ).pipe(
+        return callTool(server, tool, {}).pipe(
           Effect.map((result) =>
             result.isError === true ? [] : [[appId, result.structuredContent] as const],
           ),
@@ -773,9 +772,10 @@ const make = Effect.gen(function* () {
         const pageApps = new Set(
           tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
         );
+        const byName = new Map(tools.map((tool) => [tool.name, tool]));
         const rowTools = [...pageApps].flatMap((id) => {
           if (server.hidden.has(id)) return [];
-          const tool = tools.find((candidate) => candidate.name === rowsToolOf(id));
+          const tool = byName.get(rowsToolOf(id));
           return tool ? [tool] : [];
         });
         const selected = requested
@@ -976,16 +976,12 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const activeServer: McpAppPages["Service"]["activeServer"] = Effect.gen(function* () {
-    const server = yield* currentServer;
-    if (server === undefined) return undefined;
-    const { ready } = yield* expandServerTransport(server.name, server.config.transport);
-    return {
-      url: ready?.transport.type === "http" ? ready.transport.url : server.config.transport.url,
-      fingerprint: server.fingerprint,
-      hidden: server.hidden,
-    };
-  });
+  const activeServer = currentServer.pipe(
+    Effect.map(
+      (server) =>
+        server && { url: server.url, fingerprint: server.fingerprint, hidden: server.hidden },
+    ),
+  );
 
   const callServerTool: McpAppPages["Service"]["callServerTool"] = Effect.fn(
     "McpAppPages.callServerTool",

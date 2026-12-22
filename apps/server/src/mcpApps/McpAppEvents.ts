@@ -245,6 +245,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         return Effect.void;
       }
       const { id, toolName, input } = event.payload;
+      if (seenToolIds.has(id)) return Effect.void;
       return settings.getSettings.pipe(
         Effect.orElseSucceed(() => undefined),
         Effect.flatMap(
@@ -257,7 +258,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
               input,
               yield* pages.knownReads(serverName),
             );
-            if (!match.matched || seenToolIds.has(id)) return;
+            if (!match.matched) return;
             seenToolIds.add(id);
             if (seenToolIds.size > MAX_SEEN_TOOL_IDS) {
               seenToolIds.delete(seenToolIds.values().next().value!);

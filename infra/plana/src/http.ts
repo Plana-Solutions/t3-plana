@@ -74,12 +74,8 @@ export interface OrgScopedTokens {
   readonly admin?: Redacted.Redacted<string> | undefined;
 }
 
-export interface PolicyHttpAuthConfig {
-  readonly verifyPlanaToken: PolicyAuth["verifyPlanaToken"];
-  readonly resolveUserOrgRole?: PolicyAuth["resolveUserOrgRole"] | undefined;
-  readonly listUserOrganizations?: PolicyAuth["listUserOrganizations"] | undefined;
+export interface PolicyHttpAuthConfig extends PolicyAuth {
   readonly policySigningKey?: Redacted.Redacted<string> | undefined;
-  readonly canInspect?: PolicyAuth["canInspect"];
   readonly readToken?: Redacted.Redacted<string> | undefined;
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
   readonly overlayReadPolicy?: ReadPolicyOverlay | undefined;
@@ -88,11 +84,10 @@ export interface PolicyHttpAuthConfig {
   readonly projectFiles?:
     | {
         readonly tokenKey: Redacted.Redacted<string>;
-        readonly resolve?: (
+        readonly resolve: (
           orgId: string,
         ) => Effect.Effect<Cloudflare.R2.S3CredentialsValue | undefined, "unavailable">;
-        readonly buckets: ReadonlyMap<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>;
-        readonly upload?: (
+        readonly upload: (
           orgId: string,
           key: string,
           body: ReadableStream<Uint8Array> | null,
@@ -147,9 +142,7 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   if (auth.policySigningKey !== undefined) {
     const verified = yield* verifyPolicyReadToken(auth.policySigningKey, token);
     if (verified !== undefined) {
-      const removed =
-        auth.resolveUserOrgRole !== undefined &&
-        (yield* auth.resolveUserOrgRole(verified)) === null;
+      const removed = (yield* auth.resolveUserOrgRole(verified)) === null;
       return {
         level: removed ? "none" : "read",
         scopedOrgId: verified.orgId,
@@ -178,9 +171,7 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   if (claims.orgId === null || !isOrgAdminRole(claims.orgRole)) {
     return { level: "none", scopedOrgId: claims.orgId, identity };
   }
-  const liveRole = auth.resolveUserOrgRole
-    ? yield* auth.resolveUserOrgRole({ userId: claims.userId, orgId: claims.orgId })
-    : claims.orgRole;
+  const liveRole = yield* auth.resolveUserOrgRole({ userId: claims.userId, orgId: claims.orgId });
   return {
     level: isOrgAdminRole(liveRole) ? "admin" : "none",
     scopedOrgId: claims.orgId,
@@ -399,18 +390,13 @@ const projectFilesRoute = (
       const token = stripBearer(request.headers.authorization);
       const identity = token ? yield* verifyProjectFilesToken(config.tokenKey, token) : undefined;
       if (!identity) return HttpServerResponse.text("unknown sandbox", { status: 401 });
-      if (auth.resolveUserOrgRole && (yield* auth.resolveUserOrgRole(identity)) === null) {
+      if ((yield* auth.resolveUserOrgRole(identity)) === null) {
         return HttpServerResponse.text("not a member of this organization", { status: 403 });
       }
       const { params } = yield* HttpRouter.RouteContext;
       const granted = grant(identity.orgId, params);
       if (!granted) return HttpServerResponse.text("invalid project slug", { status: 400 });
-      const credentials = config.buckets.get(identity.orgId);
-      const s3 = credentials
-        ? yield* credentials
-        : config.resolve && auth.resolveUserOrgRole
-          ? yield* config.resolve(identity.orgId).pipe(Effect.orElseSucceed(() => null))
-          : undefined;
+      const s3 = yield* config.resolve(identity.orgId).pipe(Effect.orElseSucceed(() => null));
       // A 403 unmounts active outputs. Keep valid grants on a temporary vault outage.
       if (s3 === null) {
         return HttpServerResponse.text("file credentials unavailable", { status: 503 });
@@ -421,44 +407,28 @@ const projectFilesRoute = (
     }),
   );
 
-const fromRelay = Effect.fn("PolicyHttp.fromRelay")(function* (auth: PolicyHttpAuthConfig) {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const token = stripBearer(request.headers.authorization);
-  return (
-    !!auth.policySigningKey &&
-    !!token &&
-    (yield* tokensEqual(token, Redacted.value(auth.policySigningKey)))
-  );
-});
-
-const unauthorized = HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401 });
-
-const layerUserInspectionRoute = (auth: PolicyHttpAuthConfig) =>
+const relayLookup = <A>(
+  auth: PolicyHttpAuthConfig,
+  path: HttpRouter.PathInput,
+  lookup: (userId: string) => Effect.Effect<A>,
+) =>
   HttpRouter.add(
     "GET",
-    userInspectionPath(":userId"),
+    path,
     Effect.gen(function* () {
-      if (!(yield* fromRelay(auth))) return unauthorized;
-      const { params } = yield* HttpRouter.RouteContext;
-      const inspect = auth.canInspect ? yield* auth.canInspect(params.userId ?? "") : false;
-      return HttpServerResponse.jsonUnsafe({ inspect }, { headers: NO_STORE });
-    }),
-  );
-
-const layerUserOrganizationsRoute = (auth: PolicyHttpAuthConfig) =>
-  HttpRouter.add(
-    "GET",
-    userOrganizationsPath(":userId"),
-    Effect.gen(function* () {
-      if (!(yield* fromRelay(auth))) return unauthorized;
-      if (!auth.listUserOrganizations) {
-        return HttpServerResponse.jsonUnsafe({ error: "Not found" }, { status: 404 });
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const token = stripBearer(request.headers.authorization);
+      if (
+        !auth.policySigningKey ||
+        !token ||
+        !(yield* tokensEqual(token, Redacted.value(auth.policySigningKey)))
+      ) {
+        return HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401 });
       }
       const { params } = yield* HttpRouter.RouteContext;
-      const members = yield* auth.listUserOrganizations(params.userId ?? "");
-      const organizationIds = members.map((member) => member.organizationId);
-      const membership = members.length === 1 ? members[0] : undefined;
-      return HttpServerResponse.jsonUnsafe({ organizationIds, membership }, { headers: NO_STORE });
+      return HttpServerResponse.jsonUnsafe(yield* lookup(params.userId ?? ""), {
+        headers: NO_STORE,
+      });
     }),
   );
 
@@ -480,7 +450,6 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
         !orgId ||
         orgId !== params.orgId ||
         claims.orgRole === null ||
-        !auth.resolveUserOrgRole ||
         primaryRole(yield* auth.resolveUserOrgRole({ userId, orgId })) === null
       ) {
         return HttpServerResponse.empty({ status: 403 });
@@ -549,7 +518,16 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       }),
     ),
     uploadSource(auth),
-    layerUserOrganizationsRoute(auth),
-    layerUserInspectionRoute(auth),
+    relayLookup(auth, userOrganizationsPath(":userId"), (id) =>
+      auth.listUserOrganizations(id).pipe(
+        Effect.map((members) => ({
+          organizationIds: members.map((member) => member.organizationId),
+          membership: members.length === 1 ? members[0] : undefined,
+        })),
+      ),
+    ),
+    relayLookup(auth, userInspectionPath(":userId"), (id) =>
+      auth.canInspect(id).pipe(Effect.map((inspect) => ({ inspect }))),
+    ),
     layerNotFoundRoute,
   );

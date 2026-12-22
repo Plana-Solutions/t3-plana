@@ -29,12 +29,7 @@ export class PolicyConflictError extends Schema.TaggedError<PolicyConflictError>
   { message: Schema.String },
 ) {}
 
-export interface EffectiveOrgPolicy {
-  readonly orgId: string;
-  readonly version: number;
-  readonly etag: string;
-  readonly document: ManagedPolicyDocument;
-}
+type EffectiveOrgPolicy = Pick<StoredOrgPolicy, "orgId" | "version" | "etag" | "document">;
 
 export interface WritePolicyAndAuditInput {
   readonly orgId: string;
@@ -119,6 +114,7 @@ const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolic
 const make = Effect.gen(function* () {
   const storage = yield* PolicyStorage;
   const random = yield* SecureRandom.SecureRandom;
+  const startingEtag = yield* Effect.cached(computePolicyEtag(STARTING_ORG_POLICY));
 
   return PolicyControlPlane.of({
     getOrgPolicy: Effect.fn("PolicyControlPlane.getOrgPolicy")(function* (orgId: string) {
@@ -134,27 +130,21 @@ const make = Effect.gen(function* () {
       return {
         orgId,
         version: 0,
-        etag: yield* computePolicyEtag(STARTING_ORG_POLICY),
+        etag: yield* startingEtag,
         document: STARTING_ORG_POLICY,
       };
     }),
     putOrgPolicy: Effect.fn("PolicyControlPlane.putOrgPolicy")(function* (input) {
       const document = yield* validateOrgPolicyDocument(input.document);
-      const [etag, startingEtag, timestamp] = yield* Effect.all([
-        computePolicyEtag(document),
-        computePolicyEtag(STARTING_ORG_POLICY),
-        DateTime.now.pipe(Effect.map(DateTime.formatIso)),
-      ]);
-      const auditId = yield* random.uuidV4();
       const outcome = yield* storage.writePolicyAndAudit({
         orgId: input.orgId,
         expectedEtag: input.expectedEtag,
-        startingEtag,
-        etag,
+        startingEtag: yield* startingEtag,
+        etag: yield* computePolicyEtag(document),
         document,
         actor: input.actor,
-        timestamp,
-        auditId,
+        timestamp: DateTime.formatIso(yield* DateTime.now),
+        auditId: yield* random.uuidV4(),
       });
       if (outcome._tag === "conflict") {
         return yield* new PolicyConflictError({

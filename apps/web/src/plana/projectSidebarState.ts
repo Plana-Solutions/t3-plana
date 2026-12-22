@@ -1,44 +1,33 @@
 import type { McpAppToolCall } from "../components/chat/McpAppFrame";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
   awaitAtomResult,
   environmentSessionGenerationAtom,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   parseExecutorDeskScope,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadIssueKey,
-  threadIssueKeysEqual,
+  type ScopedThreadRef,
   ExecutorCaseArguments,
   McpAppProjectRef,
   type EnvironmentId,
-  type InitialThreadIssue,
   type McpAppCallToolInput,
   type McpAppPagesApp,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
-import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { resolveStorage, type StateStorage } from "../lib/storage";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
 import { pageAppId } from "@t3tools/shared/mcpApp";
 import { readThreadShell } from "../state/entities";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { mcpAppEnvironment } from "../state/mcpApps";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
-import { environmentThreadShells } from "../state/threads";
 import {
   decodeListPage,
   decodeProjectFileAccess,
@@ -53,144 +42,6 @@ import {
 import { clearCachedSidebar, readCachedSidebarCatalog } from "./sidebarCache";
 import { isHostedExecutorPages, STARTING_LOOK } from "./startingLook";
 import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
-
-const PendingCaseLink = Schema.Struct({
-  threadRef: ScopedThreadRef,
-  projectId: ProjectId,
-  key: ThreadIssueKey,
-  url: Schema.String,
-  displayKey: Schema.String,
-  title: Schema.String,
-});
-export type PendingCaseLink = typeof PendingCaseLink.Type;
-
-const StoredCaseLinks = Schema.Array(
-  Schema.Struct({ link: PendingCaseLink, requestedAt: Schema.Number }),
-);
-type StoredCaseLinks = typeof StoredCaseLinks.Type;
-const decodeStoredCaseLinks = Schema.decodeUnknownOption(Schema.fromJsonString(StoredCaseLinks));
-
-const PENDING_CASE_LINKS_STORAGE_KEY = "plana:case-links:pending:v1";
-export const PENDING_CASE_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-const linkId = (link: PendingCaseLink) => scopedThreadKey(link.threadRef);
-
-export const findDraftLink = (
-  pending: ReadonlyArray<{ readonly link: PendingCaseLink }>,
-  ref: ScopedThreadRef,
-  projectId: ProjectId,
-) => {
-  const id = scopedThreadKey(ref);
-  return pending.find(({ link }) => linkId(link) === id && link.projectId === projectId)?.link;
-};
-const issueForLink = ({ key, url, displayKey, title }: PendingCaseLink): InitialThreadIssue => ({
-  ...key,
-  url,
-  displayKey,
-  title,
-});
-
-/**
- * Remembers which case a draft chat belongs to. The first send creates the thread with the link
- * (`initialIssue`), so the entry only needs to live until the thread's shell carries it.
- */
-export function createCaseLinkAtoms(options: {
-  readonly threadShellAtom: (
-    ref: ScopedThreadRef,
-  ) => Atom.Atom<Pick<EnvironmentThreadShell, "issues"> | null>;
-  readonly storage?: StateStorage;
-  readonly now?: () => number;
-}) {
-  const storage =
-    options.storage ??
-    resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
-  const now = options.now ?? Date.now;
-
-  const pending = Atom.writable(
-    (): StoredCaseLinks => {
-      const raw = storage.getItem(PENDING_CASE_LINKS_STORAGE_KEY);
-      if (typeof raw !== "string") return [];
-      const cutoff = now() - PENDING_CASE_LINK_TTL_MS;
-      return Option.getOrElse(decodeStoredCaseLinks(raw), () => []).filter(
-        ({ link, requestedAt }) =>
-          requestedAt > cutoff ||
-          useComposerDraftStore.getState().getDraftSessionByRef(link.threadRef)?.projectId ===
-            link.projectId,
-      );
-    },
-    (ctx, next: StoredCaseLinks) => {
-      ctx.setSelf(next);
-      if (next.length === 0) storage.removeItem(PENDING_CASE_LINKS_STORAGE_KEY);
-      else storage.setItem(PENDING_CASE_LINKS_STORAGE_KEY, JSON.stringify(next));
-    },
-  ).pipe(Atom.keepAlive, Atom.withLabel("plana:case-links:pending"));
-
-  const clear = (
-    registry: AtomRegistry.AtomRegistry,
-    threadRef: ScopedThreadRef,
-    before?: StoredCaseLinks,
-  ) => {
-    const id = scopedThreadKey(threadRef);
-    const current = registry.get(pending);
-    if (current.some((entry) => linkId(entry.link) === id && (!before || before.includes(entry)))) {
-      registry.set(
-        pending,
-        current.filter((entry) => linkId(entry.link) !== id),
-      );
-    }
-  };
-
-  const clearWhenLinked = Atom.family((link: PendingCaseLink) =>
-    Atom.make((get) => {
-      get.subscribe(
-        options.threadShellAtom(link.threadRef),
-        (shell) => {
-          if (
-            shell?.issues?.some((existing) => threadIssueKeysEqual(existing, link.key)) &&
-            get.registry.get(pending).some((entry) => Equal.equals(entry.link, link))
-          ) {
-            clear(get.registry, link.threadRef);
-          }
-        },
-        { immediate: true },
-      );
-      return null;
-    }).pipe(Atom.withLabel(`plana:case-links:watch:${linkId(link)}`)),
-  );
-
-  const watcher = Atom.make((get) => {
-    for (const entry of get(pending)) get(clearWhenLinked(entry.link));
-    return null;
-  }).pipe(Atom.withLabel("plana:case-links:watcher"));
-
-  const request = (registry: AtomRegistry.AtomRegistry, link: PendingCaseLink) => {
-    registry.update(pending, (current) => [
-      ...current.filter((entry) => linkId(entry.link) !== linkId(link)),
-      { link, requestedAt: now() },
-    ]);
-  };
-
-  const forDraft = (
-    registry: AtomRegistry.AtomRegistry,
-    ref: ScopedThreadRef,
-    projectId: ProjectId,
-  ) => findDraftLink(registry.get(pending), ref, projectId);
-
-  return { pending, watcher, request, clear, forDraft };
-}
-
-export const caseLinks = createCaseLinkAtoms({
-  threadShellAtom: environmentThreadShells.threadShellAtom,
-});
-
-export function initialCaseLink(
-  registry: AtomRegistry.AtomRegistry,
-  ref: ScopedThreadRef,
-  projectId: ProjectId,
-): { initialIssue?: InitialThreadIssue } {
-  const link = caseLinks.forDraft(registry, ref, projectId);
-  return link ? { initialIssue: issueForLink(link) } : {};
-}
 
 const sidebarViews = Atom.family((scope: string) =>
   Atom.make<PlanaSidebarView>(ROOT_VIEW).pipe(

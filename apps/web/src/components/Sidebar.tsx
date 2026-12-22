@@ -140,6 +140,7 @@ import {
   canTurnThreadIntoProject,
   useAcknowledgeThreadWoke,
   useThreadActions,
+  useRenameThread,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
@@ -1000,9 +1001,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
-  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
-    reportFailure: false,
-  });
+  const renameThread = useRenameThread();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -1692,31 +1691,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const cancelThreadRename = () => setRenamingThreadRef(null);
   const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
-    const originalTitle = renamingOriginalTitleRef.current;
-    void (async () => {
-      if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-      const trimmed = title.trim();
-      setRenamingThreadRef(null);
-      if (trimmed.length === 0) {
-        toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
-        return;
-      }
-      if (trimmed === originalTitle) return;
-      const result = await updateThreadMetadata({
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, title: trimmed },
-      });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Failed to rename thread`,
-            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-          }),
-        );
-      }
-    })();
+    setRenamingThreadRef(null);
+    void renameThread(threadRef, renamingOriginalTitleRef.current, title);
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);

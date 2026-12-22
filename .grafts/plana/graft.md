@@ -170,13 +170,13 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   from its URL selects the same app, desk and case in the sidebar. Property pages leave that
   selection intact. `apps/web/src/mcpAppPages/framePool.test.ts` and
   `apps/web/src/plana/projectSidebarState.test.ts`. Selecting a project in the sidebar opens a linked chat draft,
-  shows its linked chats and hides unrelated chats. Starting a chat there uses a bound workspace when available, or
-  the environment’s scratch workspace when unbound. The first turn carries the Executor app, desk
+  shows its linked chats and hides unrelated chats. Starting a chat there uses the uniquely bound workspace or
+  the environment’s scratch workspace if bindings are missing or ambiguous. The first turn carries the Executor app, desk
   and case key. A standalone MCP page can
   supply a named selection for a new scratch chat. T3 keeps the chip's reopening arguments
   locally and projects the app's selection through the shared composer path.
   Returning to all projects shows unlinked chats again. Reusing a draft outside a project
-  clears its pending case link. Saved drafts retain their project across reloads regardless
+  clears its case link. Saved drafts retain their project across reloads regardless
   of age, including after undoing a discard. `apps/web/src/lib/discardComposerDraft.test.ts`,
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
   and `apps/web/src/plana/projectSidebarState.test.ts`.

@@ -1,4 +1,4 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { issueTrackerBindings } from "@t3tools/client-runtime/state/issue-trackers";
 import {
   AuthOrchestrationOperateScope,
@@ -30,7 +30,6 @@ import {
 import {
   activeCaseResult,
   appTool,
-  caseLinks,
   planaCatalog,
   planaSidebarView,
   projectCaseRead,
@@ -141,7 +140,7 @@ export function projectChatTarget(
 ): ProjectChat | null {
   if (!project || project.deletedAt || !desks) return null;
   const deskProject = desks.get(caseIssueKey(app.id, project).scope);
-  return deskProject === null ? null : { environmentId, app, project, deskProject };
+  return { environmentId, app, project, deskProject: deskProject ?? undefined };
 }
 
 export async function resolveProjectChatLink(
@@ -217,28 +216,23 @@ export async function startProjectChat(
     workspace = scopeProjectRef(environmentId, scratch.id);
   }
   onNavigate?.();
-  const request = latestNavigation.get(router);
-  const started = await handleNewThread(workspace);
-  // Opening the draft changes the route itself. Only a newer request can supersede its link.
-  if (!started || latestNavigation.get(router) !== request) return;
-  caseLinks.request(appAtomRegistry, {
-    threadRef: scopeThreadRef(environmentId, started.threadId),
-    projectId: workspace.projectId,
-    key: caseIssueKey(app.id, project),
-    url:
-      project.url ??
-      new URL(
-        router.buildLocation({
-          to: "/$environmentId/pages/$pageTool",
-          params: { environmentId, pageTool: app.showCaseTool },
-          search: { args: { desk: project.desk, key: project.key } },
-        }).href,
-        window.location.origin,
-      ).href,
-    displayKey: caseDisplayKey(project),
-    title: project.title,
+  return handleNewThread(workspace, {
+    initialIssue: {
+      ...caseIssueKey(app.id, project),
+      url:
+        project.url ??
+        new URL(
+          router.buildLocation({
+            to: "/$environmentId/pages/$pageTool",
+            params: { environmentId, pageTool: app.showCaseTool },
+            search: { args: { desk: project.desk, key: project.key } },
+          }).href,
+          window.location.origin,
+        ).href,
+      displayKey: caseDisplayKey(project),
+      title: project.title,
+    },
   });
-  return started;
 }
 
 export async function startPlanaChat(

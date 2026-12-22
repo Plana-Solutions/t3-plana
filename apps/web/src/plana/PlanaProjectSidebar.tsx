@@ -17,6 +17,7 @@ import {
   executorDeskScope,
   parseExecutorDeskScope,
   type EnvironmentId,
+  type InitialThreadIssue,
   type McpAppPagesApp,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
@@ -65,9 +66,7 @@ import {
   SidebarMenuItem,
 } from "../components/ui/sidebar";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { useThreadActions } from "../hooks/useThreadActions";
-import { threadEnvironment } from "../state/threads";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useRenameThread, useThreadActions } from "../hooks/useThreadActions";
 import { ThreadRenameInput } from "../components/sidebar/SidebarThreadRow";
 import { SidebarSection } from "../components/sidebar/SidebarSection";
 import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
@@ -136,8 +135,6 @@ import {
   saveProperty,
   changeProject,
   type ProjectLifecycleChange,
-  caseLinks,
-  findDraftLink,
   planaCatalog,
   planaCatalogFor,
   planaSidebarView,
@@ -211,22 +208,20 @@ export function usePlanaNewChat(handleNewThread: NewThreadHandler, onNavigate: (
   };
 }
 
-export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
+export function usePlanaChat(
+  thread: EnvironmentThreadShell | undefined,
+  draft?: InitialThreadIssue,
+) {
   const gt = useGT();
   const target = useAtomValue(planaCatalog);
-  const pending = useAtomValue(caseLinks.pending);
   const appId = target?.app?.id ?? null;
-  const draft =
-    thread &&
-    findDraftLink(pending, scopeThreadRef(thread.environmentId, thread.id), thread.projectId);
   const links = thread?.issues?.filter((link) => isExecutorAppLink(link, null));
   const catalog = useAtomValue(
     thread && (links?.length || draft) && thread.environmentId !== target?.environmentId
       ? planaCatalogFor(thread.environmentId)
       : planaCatalog,
   );
-  const project =
-    linkedCase(links, catalog?.app?.id ?? null) ?? (draft && { ...draft, ...draft.key });
+  const project = linkedCase(links, catalog?.app?.id ?? null) ?? draft;
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =
@@ -368,60 +363,72 @@ function PageRow(props: {
 
 type Chat = Pick<ReturnType<typeof looseChats>[number], "id" | "title">;
 
-function useChatActions(environmentId: EnvironmentId) {
+function ChatRows({
+  environmentId,
+  chats,
+  onNavigate,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly chats: ReadonlyArray<Chat>;
+  readonly onNavigate: () => void;
+}) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const { confirmAndDeleteThread } = useThreadActions();
-  const update = useOrchestrationCommand(threadEnvironment.updateMetadata, {
-    reportFailure: false,
-  });
-  if (!canOperate) return null;
-  return {
-    async rename(chat: Chat, value: string) {
-      const title = value.trim();
-      if (!title) {
-        toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
-        return;
+  const rename = useRenameThread({ showErrorDetails: false });
+  const actions = canOperate
+    ? {
+        rename,
+        async remove(chat: Chat) {
+          const result = await confirmAndDeleteThread(
+            scopeThreadRef(environmentId, chat.id),
+            chat.title,
+            { alwaysConfirm: true },
+          );
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            toastManager.add({ type: "error", title: gt`Failed to delete thread` });
+          }
+        },
       }
-      if (title === chat.title) return;
-      const result = await update({ environmentId, input: { threadId: chat.id, title } });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        toastManager.add({ type: "error", title: gt`Failed to rename thread` });
-      }
-    },
-    async remove(chat: Chat) {
-      const result = await confirmAndDeleteThread(
-        scopeThreadRef(environmentId, chat.id),
-        chat.title,
-        { alwaysConfirm: true },
-      );
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        toastManager.add({ type: "error", title: gt`Failed to delete thread` });
-      }
-    },
-  };
+    : null;
+  return chats.map((chat) => (
+    <ChatRow
+      key={chat.id}
+      environmentId={environmentId}
+      chat={chat}
+      actions={actions}
+      onNavigate={onNavigate}
+    />
+  ));
 }
 
 function ChatRow(props: {
   readonly environmentId: EnvironmentId;
   readonly chat: Chat;
-  readonly actions: ReturnType<typeof useChatActions>;
+  readonly actions: {
+    rename: ReturnType<typeof useRenameThread>;
+    remove: (chat: Chat) => Promise<void>;
+  } | null;
   readonly onNavigate: () => void;
 }) {
   const { chat, actions } = props;
   const row = useRowMenu();
   const gt = useGT();
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ original: string; title: string } | null>(null);
   if (editing !== null && actions) {
     return (
       <SidebarMenuItem className="flex h-7 items-center">
         <ThreadRenameInput
-          title={editing}
-          onTitleChange={setEditing}
+          title={editing.title}
+          onTitleChange={(title) => setEditing({ ...editing, title })}
           onCancel={() => setEditing(null)}
           onCommit={() => {
             setEditing(null);
-            void actions.rename(chat, editing);
+            void actions.rename(
+              scopeThreadRef(props.environmentId, chat.id),
+              editing.original,
+              editing.title,
+            );
           }}
         />
       </SidebarMenuItem>
@@ -447,7 +454,9 @@ function ChatRow(props: {
       </SidebarMenuButton>
       {actions && (
         <RowMenu menu={row.menu} label={gt`Thread actions for ${{ title: chat.title }}`}>
-          <MenuItem onClick={() => setEditing(chat.title)}>{gt`Rename`}</MenuItem>
+          <MenuItem
+            onClick={() => setEditing({ original: chat.title, title: chat.title })}
+          >{gt`Rename`}</MenuItem>
           <MenuSeparator />
           <MenuItem variant="destructive" onClick={() => void actions.remove(chat)}>{gt({
             context: "verb, delete the thread",
@@ -1216,7 +1225,6 @@ function LooseChats(props: {
   const [requested, setRequested] = useState<number | null>(null);
   const chatLimit = requested ?? LOOSE_CHAT_LIMIT;
   const shells = useQuietThreadShells();
-  const chatActions = useChatActions(environmentId);
   const chats = looseChats(shells, environmentId, appId);
   const shelf = useOlderSettledShelf({
     scopes: [{ environmentId, projectIds: null }],
@@ -1231,15 +1239,11 @@ function LooseChats(props: {
   return (
     <SidebarSection section="chats" title={<T>Chats</T>}>
       <SidebarMenu>
-        {chats.slice(0, chatLimit).map((chat) => (
-          <ChatRow
-            key={chat.id}
-            environmentId={environmentId}
-            chat={chat}
-            actions={chatActions}
-            onNavigate={props.onNavigate}
-          />
-        ))}
+        <ChatRows
+          environmentId={environmentId}
+          chats={chats.slice(0, chatLimit)}
+          onNavigate={props.onNavigate}
+        />
         {hasMore || shelf.loading || shelf.failed ? (
           <ActionRow
             icon={<ChevronDownIcon className="size-4" />}
@@ -1505,7 +1509,6 @@ function ProjectView(props: {
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
-  const chatActions = useChatActions(environmentId);
   const chats =
     key === null
       ? []
@@ -1651,27 +1654,14 @@ function ProjectView(props: {
       </SidebarGroup>
       <SidebarSection section="project-chats" title={<T>Chats</T>}>
         <SidebarMenu>
-          {chats.map((chat) => (
-            <ChatRow
-              key={chat.id}
-              environmentId={environmentId}
-              chat={chat}
-              actions={chatActions}
-              onNavigate={props.onNavigate}
-            />
-          ))}
+          <ChatRows environmentId={environmentId} chats={chats} onNavigate={props.onNavigate} />
           {!project?.deletedAt && (
-            <>
-              <ActionRow
-                icon={<PlusIcon className="size-4" />}
-                label={gt`New chat`}
-                disabled={!canOperate || !chat}
-                onClick={() => void startChat()}
-              />
-              {canOperate && key && target.deskProjects?.get(key.scope) === null ? (
-                <EmptyRow>{gt`Link ${{ desk: key.scope }} to one workspace in Settings to start a chat.`}</EmptyRow>
-              ) : null}
-            </>
+            <ActionRow
+              icon={<PlusIcon className="size-4" />}
+              label={gt`New chat`}
+              disabled={!canOperate || !chat}
+              onClick={() => void startChat()}
+            />
           )}
         </SidebarMenu>
       </SidebarSection>
@@ -1720,21 +1710,15 @@ function ProjectView(props: {
 }
 
 export function PlanaDrafts(props: ComponentProps<typeof SidebarDraftBlock>) {
-  const pending = useAtomValue(caseLinks.pending);
   const gt = useGT();
   return (
     <SidebarGroup>
       <ul>
         <SidebarDraftBlock
           {...props}
-          draftLabel={(session) => {
-            const project = findDraftLink(
-              pending,
-              scopeThreadRef(session.environmentId, session.threadId),
-              session.projectId,
-            );
-            return project ? `${project.displayKey} ${project.title}` : gt`No project`;
-          }}
+          draftLabel={({ initialIssue }) =>
+            initialIssue ? `${initialIssue.displayKey} ${initialIssue.title}` : gt`No project`
+          }
         />
       </ul>
     </SidebarGroup>
@@ -1783,7 +1767,6 @@ function ProjectSidebar(props: {
   readonly onNavigate: () => void;
 }): ReactNode {
   const { target } = props;
-  useAtomValue(caseLinks.watcher);
   const selected = useAtomValue(
     selectedProject({ environmentId: target.environmentId, app: target.app }),
   );

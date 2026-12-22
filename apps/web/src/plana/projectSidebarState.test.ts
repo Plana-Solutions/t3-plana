@@ -1,6 +1,6 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId, type ThreadIssueLink } from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { assert, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -11,17 +11,14 @@ import {
   ROOT_VIEW,
   type ProjectCase,
 } from "./projectSidebar.logic";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { createMemoryStorage } from "../lib/storage";
+import { migrateCaseLinks } from "./migrateCaseLinks";
 import {
-  appTool,
-  projectFilesRead,
-  createCaseLinkAtoms,
-  PENDING_CASE_LINK_TTL_MS,
-  planaSidebarView,
-  enterPlanaPage,
-  type PendingCaseLink,
-} from "./projectSidebarState";
+  DraftId,
+  partializeComposerDraftStoreState,
+  useComposerDraftStore,
+} from "../composerDraftStore";
+import { createMemoryStorage } from "../lib/storage";
+import { appTool, projectFilesRead, planaSidebarView, enterPlanaPage } from "./projectSidebarState";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread-1"));
@@ -32,39 +29,6 @@ const project: ProjectCase = {
   state: { name: "Open", category: "open" },
   properties: [{ id: "p1", title: "Viby 19:3" }],
 };
-const link: PendingCaseLink = {
-  threadRef,
-  projectId: ProjectId.make("hidden-project"),
-  key: caseIssueKey("property-base", project),
-  url: "https://app.example/env-1/pages/property-base.show_case",
-  displayKey: caseDisplayKey(project),
-  title: project.title,
-};
-
-const newChatShell = () =>
-  Atom.make<{ readonly issues?: ReadonlyArray<ThreadIssueLink> } | null>(null).pipe(Atom.keepAlive);
-const mountCaseLinks = (storage = createMemoryStorage(), now: () => number = Date.now) => {
-  const shell = newChatShell();
-  const links = createCaseLinkAtoms({ threadShellAtom: () => shell, storage, now });
-  const registry = AtomRegistry.make();
-  return { shell, links, registry, [Symbol.dispose]: registry.mount(links.watcher) };
-};
-const issueLink = ({
-  key,
-  url,
-  displayKey,
-  title,
-  projectId,
-}: PendingCaseLink): ThreadIssueLink => ({
-  ...key,
-  url,
-  displayKey,
-  title,
-  projectId,
-  source: "manual",
-  linkedAt: "2026-12-01T00:00:00.000Z",
-});
-
 describe("Plana project sidebar", () => {
   it("uses only the selected object and project for file previews and composer context", () => {
     const path = "projects/case-1/outputs/Förslag 2.md";
@@ -155,74 +119,43 @@ describe("Plana project sidebar", () => {
     expect(registry.get(view)).toMatchObject({ _tag: "project", desk: "general", caseKey: "4" });
   });
 
-  it("keeps a chat's case link until the created chat carries it", () => {
-    using mounted = mountCaseLinks();
-    const { shell, links, registry } = mounted;
-
-    links.request(registry, link);
-    expect(links.forDraft(registry, threadRef, link.projectId)).toEqual(link);
-    expect(link.key).toEqual({
-      tracker: "executor",
-      host: "executor",
-      scope: "property-base/general",
-      key: "2",
-    });
-
-    registry.set(shell, { issues: [] });
-    expect(registry.get(links.pending).map((entry) => entry.link)).toEqual([link]);
-
-    registry.set(shell, { issues: [issueLink(link)] });
-    expect(registry.get(links.pending)).toEqual([]);
-  });
-
-  it("keeps a replacement draft link when the previous chat's link arrives", () => {
-    using mounted = mountCaseLinks();
-    const { shell, links, registry } = mounted;
-    links.request(registry, link);
-    const replacement = { ...link, key: caseIssueKey("another-app", project) };
-    links.request(registry, replacement);
-    registry.set(shell, { issues: [issueLink(link)] });
-    expect(links.forDraft(registry, threadRef, link.projectId)).toEqual(replacement);
-  });
-
-  it("keeps a pending link across a reload until the chat exists", () => {
-    const storage = createMemoryStorage();
-    let now = 1_000;
-    const beforeReload = createCaseLinkAtoms({
-      threadShellAtom: newChatShell,
-      storage,
-      now: () => now,
-    });
-    beforeReload.request(AtomRegistry.make(), link);
-
-    {
-      using afterReload = mountCaseLinks(storage, () => now);
-      const { shell, links, registry } = afterReload;
-      expect(registry.get(links.pending)).toHaveLength(1);
-
-      expect(links.forDraft(registry, threadRef, link.projectId)).toEqual(link);
-      registry.set(shell, { issues: [issueLink(link)] });
-      expect(registry.get(links.pending)).toEqual([]);
-    }
-
-    beforeReload.request(AtomRegistry.make(), link);
-    now += PENDING_CASE_LINK_TTL_MS + 1;
+  it("restores a legacy project link only on its own draft and clears it on reuse", () => {
     const draftId = DraftId.make("saved");
+    const ref = scopeProjectRef(environmentId, ProjectId.make("hidden-project"));
     const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(scopeProjectRef(environmentId, link.projectId), draftId, {
-      threadId: threadRef.threadId,
-    });
-    store.setPrompt(draftId, "Continue this project");
-    const restored = createCaseLinkAtoms({
-      threadShellAtom: newChatShell,
-      storage,
-      now: () => now,
-    });
+    const key = caseIssueKey("property-base", project);
+    const link = {
+      threadRef,
+      projectId: ref.projectId,
+      key,
+      url: "https://app.example/cases/2",
+      displayKey: caseDisplayKey(project),
+      title: project.title,
+    };
+    const storage = createMemoryStorage();
+    storage.setItem(
+      "plana:case-links:pending:v1",
+      JSON.stringify([null, { link, requestedAt: 1 }]),
+    );
+    store.setProjectDraftThreadId(ref, draftId, { threadId: threadRef.threadId });
     try {
-      expect(restored.forDraft(AtomRegistry.make(), threadRef, link.projectId)).toEqual(link);
+      const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+      const other = { ...persisted.draftThreadsByThreadKey[draftId]!, environmentId: "other" };
+      migrateCaseLinks({ ...persisted.draftThreadsByThreadKey, other }, storage);
+      expect(other.initialIssue).toBeUndefined();
+      const merge = useComposerDraftStore.persist.getOptions().merge!;
+      useComposerDraftStore.setState(merge(persisted, useComposerDraftStore.getState()));
+      store.setDraftThreadContext(draftId, { branch: "main" });
+      expect(store.getDraftSession(draftId)?.initialIssue).toEqual({
+        ...key,
+        url: link.url,
+        displayKey: "#2",
+        title: project.title,
+      });
+      store.setProjectDraftThreadId(ref, draftId, { initialIssue: null });
+      expect(store.getDraftSession(draftId)?.initialIssue).toBeUndefined();
     } finally {
       store.clearDraftThread(draftId);
     }
-    expect(AtomRegistry.make().get(restored.pending)).toEqual([]);
   });
 });

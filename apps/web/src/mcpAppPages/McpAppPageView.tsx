@@ -138,7 +138,7 @@ function PooledPage({
   const found = findPage(state, pageTool);
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
-  const { openScratchProject, startUnlinkedThread } = useScratchProject();
+  const { openScratchProject } = useScratchProject();
   const [selection, setSelection] = useState<{
     readonly record: McpAppResourceContextRecord | null;
     readonly toolCall: McpAppToolCall;
@@ -188,7 +188,7 @@ function PooledPage({
     const workspace = await openScratchProject(environmentId, undefined, isCurrent);
     stillCurrent?.();
     if (!workspace || !isCurrent()) return null;
-    return startUnlinkedThread(
+    return handleNewThread(
       scopeProjectRef(environmentId, workspace.id),
       prompt === undefined ? undefined : { prompt },
     );

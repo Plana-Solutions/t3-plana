@@ -3,7 +3,6 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   type EnvironmentId,
-  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind, isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
@@ -28,11 +27,10 @@ import { planaCatalog, presignProjectFile } from "./projectSidebarState";
 export default function ProjectFilePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly file: ProjectFileTarget;
-  readonly draft?: ScopedThreadRef | DraftId;
   readonly onNewChat?: (() => Promise<DraftId | undefined>) | undefined;
   readonly onClose?: () => void;
 }) {
-  const { environmentId, file, draft, onNewChat } = props;
+  const { environmentId, file, onNewChat } = props;
   const { appId, desk, caseKey, key, name } = file;
   const gt = useGT();
   const catalog = useAtomValue(planaCatalog);
@@ -115,10 +113,10 @@ export default function ProjectFilePreview(props: {
     return access.url;
   });
   const attach =
-    context && (draft || onNewChat)
+    context && onNewChat
       ? async () => {
           try {
-            const target = draft ?? (await onNewChat?.());
+            const target = await onNewChat();
             if (target) useComposerDraftStore.getState().addEnvironmentContexts(target, [context]);
           } catch {
             toastManager.add({ type: "error", title: gt`Unable to add to chat` });
@@ -127,10 +125,9 @@ export default function ProjectFilePreview(props: {
       : undefined;
   if (
     !canOperate ||
-    (draft &&
-      (catalog?.environmentId !== environmentId ||
-        catalog.app?.id !== appId ||
-        catalog.pages?.server !== EXECUTOR_MCP_SERVER))
+    catalog?.environmentId !== environmentId ||
+    catalog.app?.id !== appId ||
+    catalog.pages?.server !== EXECUTOR_MCP_SERVER
   )
     return <FileSurfaceFailure message={gt`Could not open file.`} />;
   return (

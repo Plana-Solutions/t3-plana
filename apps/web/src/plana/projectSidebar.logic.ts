@@ -98,15 +98,13 @@ export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCas
   Option.toArray(decodeOneCase(structured));
 export const decodeProperties = decodeItems(Property);
 
-export const ProjectFileTarget = Schema.Struct({
-  appId: Schema.NonEmptyString,
-  desk: Schema.NonEmptyString,
-  caseKey: Schema.NonEmptyString,
-  key: Schema.NonEmptyString,
-  name: Schema.NonEmptyString,
-});
-export type ProjectFileTarget = typeof ProjectFileTarget.Type;
-export const isProjectFileTarget = Schema.is(ProjectFileTarget);
+export interface ProjectFileTarget {
+  readonly appId: string;
+  readonly desk: string;
+  readonly caseKey: string;
+  readonly key: string;
+  readonly name: string;
+}
 
 const decodePresignResult = Schema.decodeUnknownOption(
   Schema.Struct({

@@ -246,6 +246,19 @@ it.layer(NodeServices.layer)("ManagedPolicy live source", (it) => {
         const invalid = yield* Effect.flip(seeded.reload);
         assert.include(invalid.reason, "no authMethod setting");
 
+        const missing = async () => new Response(null, { status: 404 });
+        const deferred = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(
+            remotePolicyLayer(missing, { cachePath, resolveHeaders: () => Effect.succeed(null) }),
+          ),
+        );
+        assert.strictEqual(deferred.summary?.limits?.maxRuntimeMode, "auto-accept-edits");
+        const revoked = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(remotePolicyLayer(missing, { cachePath })),
+          Effect.flip,
+        );
+        assert.strictEqual(revoked.reason, "HTTP 404");
+
         // Subsequent boot during outage falls back to the persisted cache.
         const fallbackLayer = remotePolicyLayer(
           async () => {

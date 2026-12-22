@@ -41,33 +41,25 @@ export default Alchemy.Stack(
     const variantName = "plana-solutions-t3-plana";
     const attributes = [{ key: "repository", value: "plana-solutions/t3-plana" }];
     const orgId = yield* Config.String("DEPOT_ORG_ID");
-    const depotIdentity = (
-      id: string,
-      name: string,
-      claims: { ref?: string; event_name: string; workflow: string },
-    ) =>
-      Infisical.ProjectIdentity(id, {
-        project: INFISICAL_PROJECT_ID,
-        name,
-        roles: ["viewer"],
-        oidcAuth: {
-          oidcDiscoveryUrl: "https://identity.depot.dev",
-          boundIssuer: "https://identity.depot.dev",
-          boundAudiences: ["infisical"],
-          boundClaims: {
-            org_id: orgId,
-            repository_owner: "Plana-Solutions",
-            repository: "Plana-Solutions/t3-plana",
-            ...claims,
-          },
-          accessTokenTTL: 900,
-          accessTokenMaxTTL: 900,
+    const identity = yield* Infisical.ProjectIdentity("DeployIdentity", {
+      project: INFISICAL_PROJECT_ID,
+      name: "depot-ci-deploy",
+      roles: ["viewer"],
+      oidcAuth: {
+        oidcDiscoveryUrl: "https://identity.depot.dev",
+        boundIssuer: "https://identity.depot.dev",
+        boundAudiences: ["infisical"],
+        boundClaims: {
+          org_id: orgId,
+          repository_owner: "Plana-Solutions",
+          repository: "Plana-Solutions/t3-plana",
+          ref: "refs/heads/main",
+          event_name: "workflow_run,workflow_dispatch",
+          workflow: ".depot/workflows/deploy.yml,.depot/workflows/deploy-web.yml",
         },
-      });
-    const identity = yield* depotIdentity("DeployIdentity", "depot-ci-deploy", {
-      ref: "refs/heads/main",
-      event_name: "workflow_run,workflow_dispatch",
-      workflow: ".depot/workflows/deploy.yml,.depot/workflows/deploy-web.yml",
+        accessTokenTTL: 900,
+        accessTokenMaxTTL: 900,
+      },
     });
     yield* Depot.CI.Variable("DeployIdentityId", {
       name: "INFISICAL_IDENTITY_ID",
@@ -75,19 +67,6 @@ export default Alchemy.Stack(
       value: identity.id,
       attributes,
       description: "Infisical identity used by Depot CI to deploy t3-plana.",
-    });
-    // Same-repo PRs only (alchemy-plan.yml skips forks). `viewer` also reads prod; accepted for now.
-    const planIdentity = yield* depotIdentity("PlanIdentity", "depot-ci-plan", {
-      event_name: "pull_request,workflow_dispatch",
-      workflow: ".depot/workflows/alchemy-plan.yml",
-    });
-    yield* Depot.CI.Variable("PlanIdentityId", {
-      name: "INFISICAL_DEV_IDENTITY_ID",
-      variantName,
-      value: planIdentity.id,
-      attributes,
-      description:
-        "Infisical identity used by Depot CI to dry-run t3-plana's Alchemy stacks on PRs.",
     });
     // The T3TaskCache stack mints these logins; rotation is in docs/operations/06_plana-auth.md.
     for (const login of taskCacheLogins) {
@@ -100,6 +79,6 @@ export default Alchemy.Stack(
         value: token.text,
       });
     }
-    return { identityId: identity.id, planIdentityId: planIdentity.id };
+    return { identityId: identity.id };
   }),
 );

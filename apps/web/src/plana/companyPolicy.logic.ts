@@ -3,7 +3,7 @@ import type { SettingsSearchItemId } from "../components/settings/settingsSearch
 
 type AdminTable<Fields> = { readonly [Key in keyof Fields]?: SettingsSearchItemId };
 
-export const SERVER_SETTING_ADMIN = {
+const SERVER_SETTING_ADMIN = {
   responseStreamingMode: "response-streaming",
   enableProviderUpdateChecks: "provider-update-checks",
   continueThreadsAfterServerUpdate: "continue-threads-after-server-update",
@@ -29,7 +29,7 @@ export const SERVER_SETTING_ADMIN = {
   reviewGuidesEnabled: "review-guides",
 } satisfies AdminTable<typeof ServerSettings.fields>;
 
-export const CLIENT_SETTING_ADMIN = {
+const CLIENT_SETTING_ADMIN = {
   notificationMode: "thread-notifications",
   chatWidth: "chat-width",
   confirmThreadArchive: "archive-confirmation",

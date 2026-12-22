@@ -198,20 +198,24 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         }
         return candidate(cache, "unchanged");
       case "Deferred":
-        if (!sandboxUpdates) return { path, document: cache?.document };
-        if (cache) {
+      case "NoPolicy": {
+        const deferred = outcome._tag === "Deferred";
+        if (cache && deferred && !sandboxUpdates) return { path, document: cache.document };
+        const persisted =
+          !cache && !hasCompletedInitialRead
+            ? yield* readPersistedCache(options.cachePath, path)
+            : undefined;
+        if (deferred && persisted) return candidate(persisted, "disk");
+        // A 404 can mean access was revoked. Never restore credentials or drop locks in that case.
+        if (cache || persisted) {
           return yield* new ManagedPolicyFileError({
             path,
-            reason: "Policy credentials unavailable",
+            reason: deferred ? "Policy credentials unavailable" : "HTTP 404",
           });
         }
         hasCompletedInitialRead = true;
         return { path, document: undefined };
-      case "NoPolicy":
-        // Never drop live locks on a transient 404.
-        if (cache) return yield* new ManagedPolicyFileError({ path, reason: "HTTP 404" });
-        hasCompletedInitialRead = true;
-        return { path, document: undefined };
+      }
       case "Unreachable": {
         const persisted =
           cache || (sandboxUpdates && hasCompletedInitialRead)

@@ -421,13 +421,10 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   source with BetterAuth (`apps/web/src/auth`); the relay verifies Plana tokens in place of Clerk
   client bearer tokens. Upstream changes to Clerk code in the web app or the relay's client auth
   need porting by hand.
-- **Company policy edit mode.** Upstream's Settings layout, its row component and the scoped
-  settings hook. The fork lets an admin switch Settings into editing the organization's policy,
-  where each manageable row gets Default and Lock controls.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
   strings next to upstream's.
 - **Depot CI & deploys.** `.depot/workflows/{ci,agent-context-budget}.yml` and `.depot/actions/*`
-  mirror upstream `.github/` CI for Depot runners; `.depot/workflows/{deploy,deploy-web,alchemy-plan}.yml`
+  mirror upstream `.github/` CI for Depot runners; `.depot/workflows/{deploy,deploy-web}.yml`
   replace upstream's `deploy-relay.yml` and `release.yml` web deploy steps for Plana's 4 Alchemy
   stacks and Cloudflare web Worker.
 - **Terms.** See the [Plana section of the shared glossary](../../docs/internals/00_glossary.md#plana) for business terms and

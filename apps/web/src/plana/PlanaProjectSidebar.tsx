@@ -101,6 +101,7 @@ import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
 import {
   OPEN_PROJECTS,
+  isStartingProjectChat,
   planaDeskProjects,
   projectChatTarget,
   selectedProject,
@@ -148,6 +149,7 @@ import {
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
 const LOOSE_CHAT_LIMIT = 20;
+const nullProjectListAtom = Atom.make(AsyncResult.initial<unknown, never>()).pipe(Atom.keepAlive);
 
 interface PlanaSidebarTarget {
   readonly environmentId: EnvironmentId;
@@ -233,6 +235,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState retains the foreground chat's selection when a property chip leaves the chat route
   useLayoutEffect(() => {
     if (background || !environmentId || !appId || !canOperate) return;
+    if (!desk && isStartingProjectChat()) return;
     appAtomRegistry.set(
       planaSidebarView(environmentId, appId),
       desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
@@ -247,16 +250,28 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       ? projectCaseRead(catalog.environmentId, app, scope.desk, project.key)
       : null,
   );
+  const openList = useAtomValue(
+    project && app && catalog && thread?.environmentId === catalog.environmentId
+      ? appTool(catalog.environmentId, app.showCaseTool, `${app.id}.cases.list`, OPEN_PROJECTS)
+      : nullProjectListAtom,
+  );
   if (!catalog || !thread || catalog.environmentId !== thread.environmentId)
     return draft ? { title: draft.title, sendBlock: gt`Unavailable` } : null;
   if (!project) return { title: null };
-  const current =
-    app &&
-    decodeProjectCase(projects.data?.structuredContent).find(
-      (item) => item.key === project.key && executorDeskScope(app.id, item.desk) === project.scope,
-    );
+  const matchesProject = (item: ProjectCase) =>
+    item.key === project.key &&
+    app !== undefined &&
+    executorDeskScope(app.id, item.desk) === project.scope;
+  const fetched = app
+    ? decodeProjectCase(projects.data?.structuredContent).find(matchesProject)
+    : undefined;
   const loading = app ? projects.isPending : catalog.loading;
-  const sendBlock = loading ? gt`Loading…` : current && !current.deletedAt ? null : gt`Unavailable`;
+  const fallback =
+    !fetched && loading && app
+      ? decodeProjectCases(AsyncResult.getOrElse(openList, () => null)).find(matchesProject)
+      : undefined;
+  const current = fetched ?? fallback;
+  const sendBlock = current && !current.deletedAt ? null : loading ? gt`Loading…` : gt`Unavailable`;
   return {
     title: `${project.displayKey} ${current?.title ?? project.title}`,
     sendBlock,

@@ -4,6 +4,7 @@ import { AppWindowIcon, Building2Icon, FilesIcon, LayoutDashboardIcon } from "lu
 import type { ComponentProps } from "react";
 
 import { cn } from "../lib/utils";
+import { prefetchAppPage } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import {
   LibraryLauncher,
   useDocumentTarget,
@@ -53,24 +54,50 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
               {state.displayName ?? state.name}
             </div>
           </div>
-          {properties?.map((property) => (
-            <Link
-              key={property.id}
-              onClick={closePopover}
-              className={row}
-              to={to}
-              params={{ environmentId, pageTool: app.showPropertyTool }}
-              search={{ args: { id: property.id } }}
-            >
-              <Building2Icon />
-              <span className="truncate">{property.title}</span>
-            </Link>
-          ))}
+          {properties?.map((property) => {
+            const prefetch = () =>
+              prefetchAppPage(true, {
+                environmentId,
+                pageTool: app.showPropertyTool,
+                arguments: { id: property.id },
+              });
+            return (
+              <Link
+                key={property.id}
+                onClick={closePopover}
+                onPointerEnter={prefetch}
+                onFocus={prefetch}
+                preload="intent"
+                className={row}
+                to={to}
+                params={{ environmentId, pageTool: app.showPropertyTool }}
+                search={{ args: { id: property.id } }}
+              >
+                <Building2Icon />
+                <span className="truncate">{property.title}</span>
+              </Link>
+            );
+          })}
           <div className="mt-1 border-t pt-1">
             {files && (
               <Link
                 className={row}
                 onClick={closePopover}
+                onPointerEnter={() =>
+                  prefetchAppPage(true, {
+                    environmentId,
+                    pageTool: app.showCaseTool,
+                    arguments: { desk, key, section: files.id },
+                  })
+                }
+                onFocus={() =>
+                  prefetchAppPage(true, {
+                    environmentId,
+                    pageTool: app.showCaseTool,
+                    arguments: { desk, key, section: files.id },
+                  })
+                }
+                preload="intent"
                 to={to}
                 params={params}
                 search={{ args: { desk, key, section: files.id } }}
@@ -84,6 +111,21 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 className={row}
                 to={to}
                 onClick={closePopover}
+                onPointerEnter={() =>
+                  prefetchAppPage(true, {
+                    environmentId,
+                    pageTool: library,
+                    arguments: { project: { app: app.id, desk, key } },
+                  })
+                }
+                onFocus={() =>
+                  prefetchAppPage(true, {
+                    environmentId,
+                    pageTool: library,
+                    arguments: { project: { app: app.id, desk, key } },
+                  })
+                }
+                preload="intent"
                 params={{ environmentId, pageTool: library }}
                 search={{ args: { project: { app: app.id, desk, key } } }}
               >
@@ -110,6 +152,21 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
               params={params}
               search={{ args: { desk, key } }}
               onClick={closePopover}
+              onPointerEnter={() =>
+                prefetchAppPage(true, {
+                  environmentId,
+                  pageTool: app.showCaseTool,
+                  arguments: { desk, key },
+                })
+              }
+              onFocus={() =>
+                prefetchAppPage(true, {
+                  environmentId,
+                  pageTool: app.showCaseTool,
+                  arguments: { desk, key },
+                })
+              }
+              preload="intent"
             >
               <LayoutDashboardIcon />
               {gt`Overview`}

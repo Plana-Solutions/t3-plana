@@ -12,9 +12,13 @@ type Catalog = Extract<McpAppPagesState, { readonly _tag: "ready" }>;
 function storage(): Storage | null {
   if (!STARTING_LOOK || typeof window === "undefined") return null;
   try {
-    return window.sessionStorage;
+    return window.localStorage;
   } catch {
-    return null;
+    try {
+      return window.sessionStorage;
+    } catch {
+      return null;
+    }
   }
 }
 

@@ -22,6 +22,7 @@ import { msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { m } from "../i18n/messages";
+import { randomUUID } from "../lib/utils";
 import { serverEnvironment } from "../state/server";
 import { nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
 
@@ -123,7 +124,10 @@ export function createMcpAppPagesAtoms<R, E>(
     string,
     {
       readonly descriptor: McpAppPageOpenDescriptor;
-      readonly result: Promise<Awaited<ReturnType<typeof invoke>> | null>;
+      readonly result: Promise<{
+        readonly res: Awaited<ReturnType<typeof invoke>>;
+        readonly documentId: string | undefined;
+      } | null>;
       readonly expires: number;
     }
   >();
@@ -162,6 +166,9 @@ export function createMcpAppPagesAtoms<R, E>(
       if (oldest !== undefined) previews.delete(oldest);
     }
     running.add(key);
+    const keyForPool = poolKey(descriptor);
+    const pooled = registry.get(framePool).some((entry) => poolKey(entry) === keyForPool);
+    const documentId = pooled ? undefined : randomUUID();
     previews.set(key, {
       descriptor,
       expires: now + PREFETCH_TTL_MS,
@@ -171,8 +178,10 @@ export function createMcpAppPagesAtoms<R, E>(
           pageTool: descriptor.pageTool,
           arguments: descriptor.arguments,
           reuseCatalog: "fresh-read-only",
+          ...(documentId === undefined ? {} : { documentId }),
         },
       })
+        .then((res) => ({ res, documentId }))
         .catch(() => null)
         .finally(() => running.delete(key)),
     });
@@ -275,23 +284,27 @@ export function createMcpAppPagesAtoms<R, E>(
         const pKey = descriptorKey(descriptor);
         const pending = previews.get(pKey);
         if (pending) previews.delete(pKey);
-        const cached =
+        const cachedEntry =
           pending &&
           pending.expires > performance.now() &&
           Equal.equals(pending.descriptor, descriptor)
             ? await pending.result
             : null;
-        const result =
-          cached?._tag === "Success" && !cached.value.toolCall.result?.isError
-            ? cached
-            : await invoke(get.registry, {
-                environmentId: descriptor.environmentId,
-                input: {
-                  pageTool: descriptor.pageTool,
-                  arguments: descriptor.arguments,
-                  ...(pooled || descriptor.refreshGeneration === 0 ? { reuseCatalog: true } : {}),
-                },
-              });
+        const cached = cachedEntry?.res ?? null;
+        const freshDocumentId = pooled ? undefined : randomUUID();
+        const usedCached = cached?._tag === "Success" && !cached.value.toolCall.result?.isError;
+        const documentId = usedCached ? cachedEntry?.documentId : freshDocumentId;
+        const result = usedCached
+          ? cached
+          : await invoke(get.registry, {
+              environmentId: descriptor.environmentId,
+              input: {
+                pageTool: descriptor.pageTool,
+                arguments: descriptor.arguments,
+                ...(pooled || descriptor.refreshGeneration === 0 ? { reuseCatalog: true } : {}),
+                ...(freshDocumentId === undefined ? {} : { documentId: freshDocumentId }),
+              },
+            });
         if (result._tag !== "Success") {
           const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
           return {
@@ -317,6 +330,9 @@ export function createMcpAppPagesAtoms<R, E>(
           pageTool: descriptor.pageTool,
           rowId: descriptor.rowId,
           document,
+          ...(documentId !== undefined && result.value.documentAsset !== undefined
+            ? { documentId, documentAsset: result.value.documentAsset }
+            : {}),
           toolCall: result.value.toolCall,
           refreshGeneration: descriptor.refreshGeneration,
         };

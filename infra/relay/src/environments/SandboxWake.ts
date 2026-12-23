@@ -135,7 +135,7 @@ export class SandboxWake extends Context.Service<
   }
 >()("t3code-relay/environments/SandboxWake") {}
 
-const CONNECT_WAKE_WAIT = Duration.seconds(6);
+const CONNECT_WAKE_WAIT = Duration.seconds(12);
 
 export const beforeConnect = Effect.fn("relay.sandbox_wake.before_connect")(function* (
   wake: SandboxWake["Service"],

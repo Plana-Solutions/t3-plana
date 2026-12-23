@@ -39,7 +39,7 @@ import { readCachedSidebarTool, sidebarCacheKey } from "./sidebarCache";
 export const deskProjectsFor = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const connections = AsyncResult.getOrElse(
-      get(issueTrackerEnvironment.connections({ environmentId, input: {} })),
+      get(issueTrackerEnvironment.connections({ environmentId, input: { bindingsOnly: true } })),
       () => null,
     );
     if (!connections) return null;
@@ -88,8 +88,8 @@ export const selectedProject = Atom.family(
       const current = get(activeCaseResult(environmentId, app.id, desk, key));
       const matches = (item: ProjectCase) => item.desk === desk && item.key === key;
       const displayed = decodeProjectCase(current?.case).find(matches);
-      // Only the last project can be restored on reload. Check its desk and key before use.
-      const cacheKey = sidebarCacheKey(environmentId, `${app.id}.cases.get`, {});
+      // Key per project so switching between recent projects keeps warm SWR data.
+      const cacheKey = sidebarCacheKey(environmentId, `${app.id}.cases.get`, { desk, key });
       if (displayed?.states || displayed?.deletedAt)
         return { ...view, project: displayed, cacheKey, liveCase: current?.case };
       const result = get(
@@ -100,8 +100,13 @@ export const selectedProject = Atom.family(
       const loading = AsyncResult.isInitial(result) || result.waiting;
       let base = displayed ?? fetched;
       if (!base && loading) {
+        const listResult = get(
+          appTool(environmentId, app.showCaseTool, `${app.id}.cases.list`, OPEN_PROJECTS),
+        );
+        const liveList = AsyncResult.getOrElse(listResult, () => null);
         const listKey = sidebarCacheKey(environmentId, `${app.id}.cases.list`, OPEN_PROJECTS);
         base =
+          decodeProjectCases(liveList).find(matches) ??
           decodeProjectCase(readCachedSidebarTool(cacheKey)).find(matches) ??
           decodeProjectCases(readCachedSidebarTool(listKey)).find(matches);
       }
@@ -156,7 +161,7 @@ export async function resolveProjectChatLink(
       Effect.zipWith(
         AtomRegistry.getResult(
           appAtomRegistry,
-          issueTrackerEnvironment.connections({ environmentId, input: {} }),
+          issueTrackerEnvironment.connections({ environmentId, input: { bindingsOnly: true } }),
           { suspendOnWaiting: true },
         ),
         (result) => result,
@@ -186,6 +191,11 @@ type ChatActions = {
 };
 
 const latestNavigation = new WeakMap<AnyRouter, symbol>();
+let startingProjectChatCount = 0;
+
+export function isStartingProjectChat(): boolean {
+  return startingProjectChatCount > 0;
+}
 
 export function captureProjectNavigation(router: AnyRouter) {
   const location = router.state.location;
@@ -220,26 +230,32 @@ export async function startProjectChat(
   }
   onNavigate?.();
   const request = latestNavigation.get(router);
-  const started = await handleNewThread(workspace);
-  // Opening the draft changes the route itself. Only a newer request can supersede its link.
-  if (!started || latestNavigation.get(router) !== request) return;
-  caseLinks.request(appAtomRegistry, {
-    threadRef: scopeThreadRef(environmentId, started.threadId),
-    projectId: workspace.projectId,
-    key: caseIssueKey(app.id, project),
-    url:
-      project.url ??
-      new URL(
-        router.buildLocation({
-          to: "/$environmentId/pages/$pageTool",
-          params: { environmentId, pageTool: app.showCaseTool },
-          search: { args: { desk: project.desk, key: project.key } },
-        }).href,
-        window.location.origin,
-      ).href,
-    displayKey: caseDisplayKey(project),
-    title: project.title,
-  });
+  startingProjectChatCount += 1;
+  let started: Awaited<ReturnType<NewThreadHandler>>;
+  try {
+    started = await handleNewThread(workspace);
+    // Opening the draft changes the route itself. Only a newer request can supersede its link.
+    if (!started || latestNavigation.get(router) !== request) return;
+    caseLinks.request(appAtomRegistry, {
+      threadRef: scopeThreadRef(environmentId, started.threadId),
+      projectId: workspace.projectId,
+      key: caseIssueKey(app.id, project),
+      url:
+        project.url ??
+        new URL(
+          router.buildLocation({
+            to: "/$environmentId/pages/$pageTool",
+            params: { environmentId, pageTool: app.showCaseTool },
+            search: { args: { desk: project.desk, key: project.key } },
+          }).href,
+          window.location.origin,
+        ).href,
+      displayKey: caseDisplayKey(project),
+      title: project.title,
+    });
+  } finally {
+    startingProjectChatCount = Math.max(0, startingProjectChatCount - 1);
+  }
   return started;
 }
 

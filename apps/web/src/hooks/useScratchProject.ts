@@ -21,7 +21,7 @@ import {
   usePrimaryEnvironmentId,
 } from "~/state/environments";
 import { caseLinks } from "../plana/projectSidebarState";
-import { projectEnvironment } from "~/state/projects";
+import { environmentProjects, projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
 function reportScratchFailure(title: string, error: unknown) {
@@ -68,6 +68,18 @@ export function createScratchProjectActions(input: {
     failureTitle = m(msg("Could not start without a project")),
     isCurrent?: () => boolean,
   ): Promise<EnvironmentProject | null> => {
+    const scratchRoot = scratchWorkspaceRootFor(environmentId);
+    if (scratchRoot !== null) {
+      const existing = input.registry
+        .get(environmentProjects.projectsAtom)
+        .find(
+          (project) =>
+            project.environmentId === environmentId &&
+            project.archivedAt == null &&
+            project.workspaceRoot === scratchRoot,
+        );
+      if (existing !== undefined) return existing;
+    }
     const command = projectEnvironment.openScratch;
     const result = await runAtomCommand(
       input.registry,

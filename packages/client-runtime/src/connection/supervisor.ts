@@ -103,6 +103,7 @@ const SILENT_ROUTE_BACKOFF_MAX_MS = 1_800_000;
 // tried again for this long, so a flaky LAN cannot bounce the connection.
 const BETTER_ROUTE_COOLDOWN_MS = 300_000;
 const HTTP_ORIGIN_CHECK_COOLDOWN_MS = 5_000;
+const SANDBOX_WAKING_RETRY_DELAY_MS = 750;
 // Server config discovery runs sequential 5s timeouts (editors -> file manager), so wait past both.
 const HTTP_ORIGIN_CONFIG_REFRESH_TIMEOUT = "15 seconds";
 
@@ -1780,14 +1781,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (!awaitingApproval) backoffFailures += 1;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
-        : firstLoss
-          ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
-          : error.reason === "approval-pending"
-            ? Math.max(
-                APPROVAL_PENDING_RETRY_DELAY_MS,
-                retryDelayMs(backoffFailures - 1, yield* Random.next),
-              )
-            : retryDelayMs(backoffFailures - 1, yield* Random.next);
+        : error.reason === "sandbox-waking"
+          ? SANDBOX_WAKING_RETRY_DELAY_MS
+          : firstLoss
+            ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+            : error.reason === "approval-pending"
+              ? Math.max(
+                  APPROVAL_PENDING_RETRY_DELAY_MS,
+                  retryDelayMs(backoffFailures - 1, yield* Random.next),
+                )
+              : retryDelayMs(backoffFailures - 1, yield* Random.next);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,

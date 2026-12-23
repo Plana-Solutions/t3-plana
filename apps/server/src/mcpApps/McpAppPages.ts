@@ -45,7 +45,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { MCP_APP_PAGE_ATTACHMENT_PREFIX } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
-import { expandServerTransport as sharedExpandServerTransport } from "../mcp/mcpEnvironmentReferences.ts";
+import {
+  environmentReferenceNames,
+  expandServerTransport as sharedExpandServerTransport,
+} from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { snapshotMcpApp } from "./McpAppSnapshot.ts";
 
@@ -101,6 +104,7 @@ export class McpAppPages extends Context.Service<
     readonly knownReads: (server: string) => Effect.Effect<ReadonlySet<string>>;
     readonly watchCatalog: (
       server: McpAppPagesResolvedServer,
+      listenStartedAt?: number,
     ) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
     readonly invalidateCatalog: Effect.Effect<void>;
     /** Drop discovery and tell clients to re-list without reopening their current frames. */
@@ -288,6 +292,8 @@ interface PagesServer {
   /** Changes with the server's name and address, so its documents stop being served. */
   readonly key: string;
   readonly hidden: ReadonlySet<string>;
+  readonly ready: ResolvedMcpServer | undefined;
+  readonly missing: ReadonlyArray<string>;
 }
 
 interface LiveConnection {
@@ -333,10 +339,17 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
   let snapshot:
     | { tools: ReadonlyArray<McpSchema.Tool>; reads: ReadonlySet<string>; expires: number }
     | undefined;
+  let startedAt: number | undefined;
   // A new listing replaces the tool objects, even on a deploy that keeps the same URI.
   const documents = new WeakMap<McpSchema.Tool, McpAppReference>();
+  const documentsByTool = new Map<
+    string,
+    { readonly resourceUri: string; readonly document: McpAppReference }
+  >();
   const list = yield* Effect.cachedWithTTL(
     Effect.gen(function* () {
+      const begun = yield* Clock.currentTimeMillis;
+      if (startedAt === undefined || begun < startedAt) startedAt = begun;
       const tools = yield* client.listTools({ timeout: REQUEST_TIMEOUT });
       snapshot = {
         tools,
@@ -347,15 +360,19 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
     }),
     0,
   );
-  const cached = Effect.gen(function* () {
+  const cached = Effect.fn("McpAppPages.discovery.cached")(function* (watched = false) {
+    if (snapshot === undefined) return undefined;
+    if (watched) return snapshot.tools;
     const now = yield* Clock.currentTimeMillis;
-    return snapshot && now < snapshot.expires ? snapshot.tools : undefined;
+    return now < snapshot.expires ? snapshot.tools : undefined;
   });
   return {
     list,
     cached,
     documents,
+    documentsByTool,
     reads: () => snapshot?.reads,
+    startedBefore: (timestamp: number) => startedAt !== undefined && startedAt < timestamp,
   };
 });
 
@@ -442,15 +459,25 @@ const make = Effect.gen(function* () {
   const expandServerTransport = (name: string, transport: PagesServer["config"]["transport"]) =>
     sharedExpandServerTransport(name, transport, spawner);
 
+  let memoizedServer:
+    | { readonly settings: object; readonly value: PagesServer | undefined }
+    | undefined;
+
   const currentServer = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    if (current !== undefined && memoizedServer?.settings === current) {
+      return memoizedServer.value;
+    }
     const name = current?.mcpAppPages.server ?? "";
     const entry = name === "" ? undefined : current?.mcpServers[name];
     if (current === undefined || entry === undefined || entry.transport.type !== "http") {
+      if (current !== undefined) memoizedServer = { settings: current, value: undefined };
       return undefined;
     }
     const httpEntry = entry as PagesServer["config"];
-    const { ready } = yield* expandServerTransport(name, httpEntry.transport);
+    const hasEnvRefs =
+      environmentReferenceNames([{ name, transport: httpEntry.transport }]).length > 0;
+    const { ready, missing } = yield* expandServerTransport(name, httpEntry.transport);
     const credentialKey =
       ready !== undefined && ready.transport.type === "http"
         ? encodeJson(
@@ -459,13 +486,17 @@ const make = Effect.gen(function* () {
               .toSorted(([a], [b]) => a.localeCompare(b)),
           )
         : encodeJson(httpEntry.transport.headers);
-    return {
+    const resolved: PagesServer = {
       name,
       config: httpEntry,
       fingerprint: encodeJson([name, httpEntry.transport, credentialKey]),
       key: shortHash(`${name}\u0000${httpEntry.transport.url}\u0000${credentialKey}`),
       hidden: new Set(current.mcpAppPages.hidden),
-    } satisfies PagesServer;
+      ready,
+      missing,
+    };
+    if (!hasEnvRefs) memoizedServer = { settings: current, value: resolved };
+    return resolved;
   });
 
   /** T3's OAuth token for the server, if it holds a sign-in. */
@@ -496,7 +527,7 @@ const make = Effect.gen(function* () {
     server: PagesServer,
     refusedToken: string | undefined,
   ) {
-    const { ready, missing } = yield* expandServerTransport(server.name, server.config.transport);
+    const { ready, missing } = server;
     if (ready === undefined || ready.transport.type !== "http") {
       return yield* fail(
         "request-failed",
@@ -590,7 +621,7 @@ const make = Effect.gen(function* () {
       return RcRef.invalidate(connections);
     });
 
-  const acquire = Effect.fn("McpAppPages.acquire")(function* (
+  const acquireSlow = Effect.fn("McpAppPages.acquire")(function* (
     server: PagesServer,
     refusedToken: string | undefined,
   ) {
@@ -607,6 +638,24 @@ const make = Effect.gen(function* () {
     target = { server, refusedToken };
     return yield* RcRef.get(connections);
   }, connecting.withPermits(1));
+
+  const acquire = Effect.fn("McpAppPages.acquireFast")(function* (
+    server: PagesServer,
+    refusedToken: string | undefined,
+  ) {
+    const current = live;
+    if (
+      current !== undefined &&
+      current.fingerprint === server.fingerprint &&
+      (refusedToken === undefined || current.token !== refusedToken) &&
+      (yield* tokenFor(current.resolved, undefined)) === current.token
+    ) {
+      if (live === current) {
+        return yield* RcRef.get(connections);
+      }
+    }
+    return yield* acquireSlow(server, refusedToken);
+  });
 
   /**
    * Runs `use` on the server's connection. An expired session, or a refused OAuth token T3 can
@@ -657,7 +706,7 @@ const make = Effect.gen(function* () {
       connection.discovery = yield* makeDiscovery(connection.client, connection.resolved.name);
   });
 
-  const watchCatalog = (server: McpAppPagesResolvedServer) =>
+  const watchCatalog = (server: McpAppPagesResolvedServer, listenStartedAt?: number) =>
     Effect.acquireRelease(
       Effect.gen(function* () {
         const rotated = yield* Deferred.make<void>();
@@ -673,8 +722,15 @@ const make = Effect.gen(function* () {
             yield* Deferred.succeed(rotated, undefined);
           }
         }
-        // Deployments between initial discovery and stream establishment went unobserved.
-        yield* dropToolCache;
+        // Only drop a discovery that started before the subscription stream opened; a listing that
+        // began after listenStartedAt is already covered by this stream's notifications.
+        if (
+          listenStartedAt === undefined ||
+          live === undefined ||
+          live.discovery.startedBefore(listenStartedAt)
+        ) {
+          yield* dropToolCache;
+        }
         return rotated;
       }),
       (rotated) =>
@@ -693,10 +749,11 @@ const make = Effect.gen(function* () {
     withConnection(server, (connection) =>
       Effect.gen(function* () {
         const discovery = connection.discovery;
+        const watched = isWatched(connection);
         // A deployment can make a page writable before the catalog change notification arrives.
         const speculative = open?.reuseCatalog === "fresh-read-only";
-        const reuse = open?.reuseCatalog === true && isWatched(connection);
-        const snapshot = !open || reuse ? yield* discovery.cached : undefined;
+        const reuse = open?.reuseCatalog === true && watched;
+        const snapshot = !open || reuse ? yield* discovery.cached(watched) : undefined;
         // Keep speculative discovery separate so it cannot evict other pages’ warm documents.
         const tools = speculative
           ? yield* connection.client.listTools({ timeout: REQUEST_TIMEOUT })
@@ -706,7 +763,17 @@ const make = Effect.gen(function* () {
         const tool = tools.find(
           (candidate) => candidate.name === name && (!speculative || isAppRead(candidate)),
         );
-        const document = reuse && tool ? discovery.documents.get(tool) : undefined;
+        const resourceUri = tool === undefined ? undefined : pageUriOf(tool);
+        const byTool = tool ? discovery.documentsByTool.get(tool.name) : undefined;
+        const document =
+          tool && resourceUri !== undefined
+            ? reuse
+              ? (discovery.documents.get(tool) ??
+                (byTool?.resourceUri === resourceUri ? byTool.document : undefined))
+              : speculative && watched && byTool?.resourceUri === resourceUri
+                ? byTool.document
+                : undefined
+            : undefined;
         const warm =
           open && tool && document
             ? {
@@ -717,7 +784,7 @@ const make = Effect.gen(function* () {
                 ),
               }
             : undefined;
-        return { tool, tools, warm, discovery };
+        return { tool, tools, warm, discovery, watched, speculative };
       }),
     );
 
@@ -759,13 +826,14 @@ const make = Effect.gen(function* () {
     const server = yield* currentServer;
     if (server === undefined) return { _tag: "off" } as const;
     const requested = input.rowApps && new Set(input.rowApps);
-    return yield* withConnection(server, (connection) =>
-      requested?.size
-        ? connection.discovery.cached.pipe(
-            Effect.filterOrElse(Predicate.isNotUndefined, () => connection.discovery.list),
-          )
-        : connection.discovery.list,
-    ).pipe(
+    return yield* withConnection(server, (connection) => {
+      const watched = isWatched(connection);
+      return watched || Boolean(requested?.size)
+        ? connection.discovery
+            .cached(watched)
+            .pipe(Effect.filterOrElse(Predicate.isNotUndefined, () => connection.discovery.list))
+        : connection.discovery.list;
+    }).pipe(
       Effect.flatMap((tools) => {
         const pageApps = new Set(
           tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
@@ -816,24 +884,31 @@ const make = Effect.gen(function* () {
     if (server === undefined) return yield* fail("pages-off");
     const appId = appIdOf(pageTool);
     if (server.hidden.has(appId)) return yield* fail("app-hidden");
-    const { tool, tools, warm, discovery } = yield* findTool(server, pageTool, open);
+    const { tool, tools, warm, discovery, watched, speculative } = yield* findTool(
+      server,
+      pageTool,
+      open,
+    );
     const resourceUri = tool === undefined ? undefined : pageUriOf(tool);
     if (tool === undefined || resourceUri === undefined) return yield* fail("not-a-page");
-    return { server, appId, tool, tools, resourceUri, warm, discovery };
+    return { server, appId, tool, tools, resourceUri, warm, discovery, watched, speculative };
   });
 
   const loadPage = Effect.fn("McpAppPages.loadPage")(function* (
     page: Effect.Success<ReturnType<typeof resolvePage>>,
     input: McpAppOpenPageInput,
   ) {
-    const [contents, result] = yield* Effect.all(
-      [
-        withConnection(page.server, (connection) =>
+    const [contents, result] = yield* withConnection(page.server, (connection) =>
+      Effect.all(
+        [
           connection.client.readResource({ uri: page.resourceUri }, { timeout: REQUEST_TIMEOUT }),
-        ),
-        callTool(page.server, page.tool, input.arguments),
-      ],
-      { concurrency: 2 },
+          connection.client.callTool(
+            { tool: page.tool, arguments: input.arguments },
+            { timeout: REQUEST_TIMEOUT },
+          ),
+        ],
+        { concurrency: 2 },
+      ),
     );
     const document = yield* snapshotMcpApp({
       attachmentsDir: config.attachmentsDir,
@@ -848,6 +923,12 @@ const make = Effect.gen(function* () {
     );
     if (document === undefined) return yield* fail("unsupported-content");
     page.discovery.documents.set(page.tool, document);
+    if (!page.speculative || page.watched) {
+      page.discovery.documentsByTool.set(page.tool.name, {
+        resourceUri: page.resourceUri,
+        document,
+      });
+    }
     return { document, result };
   });
 
@@ -930,7 +1011,7 @@ const make = Effect.gen(function* () {
     const connection = live;
     if (!connection || connection.resolved.name !== name) return new Set<string>();
     const discovery = connection.discovery;
-    if (!isWatched(connection) && !(yield* discovery.cached)) return new Set<string>();
+    if (!isWatched(connection) && !(yield* discovery.cached(false))) return new Set<string>();
     return discovery.reads() ?? new Set<string>();
   });
 
@@ -976,9 +1057,11 @@ const make = Effect.gen(function* () {
   const activeServer: McpAppPages["Service"]["activeServer"] = Effect.gen(function* () {
     const server = yield* currentServer;
     if (server === undefined) return undefined;
-    const { ready } = yield* expandServerTransport(server.name, server.config.transport);
     return {
-      url: ready?.transport.type === "http" ? ready.transport.url : server.config.transport.url,
+      url:
+        server.ready?.transport.type === "http"
+          ? server.ready.transport.url
+          : server.config.transport.url,
       fingerprint: server.fingerprint,
       hidden: server.hidden,
     };

@@ -155,27 +155,22 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
   const needsRestore = fetchTarget && !(yield* deps.dbExists(dbPath));
 
   let backupTarget: SandboxBackupTarget | undefined;
-  if (fetchTarget) {
-    if (needsRestore) yield* reportPhase({ phase: "restoring" });
+  if (fetchTarget && needsRestore) {
+    yield* reportPhase({ phase: "restoring" });
     const fetchResult = yield* fetchTarget.pipe(
-      Effect.tapError(() => (needsRestore ? reportPhase({ phase: "restoring" }) : Effect.void)),
+      Effect.tapError(() => reportPhase({ phase: "restoring" })),
       Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 4 }),
       Effect.result,
     );
     if (fetchResult._tag === "Success") {
       backupTarget = fetchResult.success;
-    } else if (needsRestore) {
+    } else {
       yield* reportPhase({
         phase: "failed",
         reason: "backup_credentials_failed",
         detail: fetchResult.failure.detail,
       });
       return yield* fetchResult.failure;
-    } else {
-      yield* Effect.logWarning(
-        "Backup credentials unavailable on boot; continuing with existing database without backups.",
-        { detail: fetchResult.failure.detail },
-      );
     }
   }
 
@@ -189,19 +184,24 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
           Effect.forever,
           Effect.forkScoped,
         );
-        yield* deps.restoreFiles(config.stateDir, target);
-        yield* deps.runCommand({
-          command: "litestream",
-          args: [
-            "restore",
-            "-if-db-not-exists",
-            "-if-replica-exists",
-            "-o",
-            dbPath,
-            replicaUrl(target),
+        yield* Effect.all(
+          [
+            deps.restoreFiles(config.stateDir, target),
+            deps.runCommand({
+              command: "litestream",
+              args: [
+                "restore",
+                "-if-db-not-exists",
+                "-if-replica-exists",
+                "-o",
+                dbPath,
+                replicaUrl(target),
+              ],
+              env: r2Env(config),
+            }),
           ],
-          env: r2Env(config),
-        });
+          { concurrency: 2 },
+        );
       }),
     ).pipe(
       Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 3 }),
@@ -317,11 +317,26 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
         if (backupTarget) {
           yield* begin(backupTarget);
         } else {
-          yield* Effect.sleep("30 seconds").pipe(
-            Effect.andThen(fetchTarget),
-            Effect.retry(Schedule.forever),
-            Effect.tap(() =>
-              Effect.logInfo("Backup credentials recovered; starting Litestream and file sync."),
+          // Existing database boots t3 immediately; acquire backup credentials in the background.
+          yield* fetchTarget.pipe(
+            Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 4 }),
+            Effect.catch((error) =>
+              Effect.logWarning(
+                "Backup credentials unavailable on boot; continuing with existing database without backups.",
+                { detail: error.detail },
+              ).pipe(
+                Effect.andThen(
+                  Effect.sleep("30 seconds").pipe(
+                    Effect.andThen(fetchTarget),
+                    Effect.retry(Schedule.forever),
+                    Effect.tap(() =>
+                      Effect.logInfo(
+                        "Backup credentials recovered; starting Litestream and file sync.",
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
             Effect.flatMap(begin),
             Effect.forkScoped,

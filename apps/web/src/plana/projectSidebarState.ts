@@ -706,6 +706,16 @@ export async function changeProject(
   return true;
 }
 
+const PRESIGN_CACHE_TTL_MS = 2 * 60 * 1000;
+const PRESIGN_CACHE_MAX = 32;
+const presignCache = new Map<
+  string,
+  {
+    readonly expiresAt: number;
+    readonly value: NonNullable<ReturnType<typeof decodeProjectFileAccess>>;
+  }
+>();
+
 export async function presignProjectFile(
   registry: AtomRegistry.AtomRegistry,
   {
@@ -722,9 +732,30 @@ export async function presignProjectFile(
     readonly key: string;
   },
 ) {
+  const cacheKey = JSON.stringify([
+    environmentId,
+    pageTool,
+    name,
+    args.desk,
+    args.caseKey,
+    args.key,
+  ]);
+  const cached = presignCache.get(cacheKey);
+  if (cached !== undefined && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
   const result = await invoke(registry, {
     environmentId,
     input: { pageTool, name, arguments: args },
   });
-  return result ? decodeProjectFileAccess(result.structuredContent, args) : null;
+  const decoded = result ? decodeProjectFileAccess(result.structuredContent, args) : null;
+  if (decoded !== null) {
+    presignCache.delete(cacheKey);
+    presignCache.set(cacheKey, { expiresAt: Date.now() + PRESIGN_CACHE_TTL_MS, value: decoded });
+    if (presignCache.size > PRESIGN_CACHE_MAX) {
+      const oldest = presignCache.keys().next().value;
+      if (oldest !== undefined) presignCache.delete(oldest);
+    }
+  }
+  return decoded;
 }

@@ -41,7 +41,7 @@ if (plana || isElectron) {
     for (const route of plana ? matchedRoutes : [chatRoute]) {
       void router.loadRouteChunk(route)?.catch(() => undefined);
     }
-    if (plana && (pathname === "/" || pathname.startsWith("/draft/"))) {
+    if (plana && pathname.startsWith("/draft/")) {
       void import("./components/ChatView").catch(() => undefined);
     } else if (plana && pathname.includes("/pages/")) {
       void import("./mcpAppPages/McpAppPageView").catch(() => undefined);

@@ -1,9 +1,12 @@
 import { toHtml } from "hast-util-to-html";
 import { wordsHast } from "../markdown/wordsHast";
 
-export async function renderPageMarkdown(text: string, requireCurrentDocument: () => void) {
-  // A burst waiting for the same module load would otherwise parse in one microtask checkpoint.
-  await new Promise<void>((resolve) => {
+const FRAME_BUDGET_MS = 8;
+let burstStartedAt = 0;
+let burstCalls = 0;
+
+function yieldTask() {
+  return new Promise<void>((resolve) => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = () => {
       port1.close();
@@ -12,6 +15,21 @@ export async function renderPageMarkdown(text: string, requireCurrentDocument: (
     };
     port2.postMessage(null);
   });
+}
+
+export async function renderPageMarkdown(text: string, requireCurrentDocument: () => void) {
+  const now = performance.now();
+  if (now - burstStartedAt > FRAME_BUDGET_MS) {
+    burstStartedAt = now;
+    burstCalls = 0;
+  }
+  burstCalls += 1;
+  // Yield only when a burst of Markdown renders runs past the frame budget.
+  if (burstCalls > 1 && performance.now() - burstStartedAt >= FRAME_BUDGET_MS) {
+    await yieldTask();
+    burstStartedAt = performance.now();
+    burstCalls = 1;
+  }
   requireCurrentDocument();
   return toHtml(
     wordsHast(text, {

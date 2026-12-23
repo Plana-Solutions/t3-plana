@@ -456,6 +456,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     let server = initial;
     for (let reconnecting = false; ; reconnecting = true) {
       const outcome = yield* Effect.gen(function* () {
+        const listenStartedAt = yield* Clock.currentTimeMillis;
         const res = yield* execMcp(
           http.execute(
             statelessRequest(server, nextRpcId++, "subscriptions/listen", {
@@ -473,7 +474,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
             : ("ended" as const);
         }
         // The catalog may have changed while the event stream was disconnected.
-        const rotated = yield* pages.watchCatalog(server);
+        const rotated = yield* pages.watchCatalog(server, listenStartedAt);
         if (reconnecting) yield* pages.notifyCatalogChanged;
         const notifications = sseMessages(res.stream).pipe(
           Stream.filter(

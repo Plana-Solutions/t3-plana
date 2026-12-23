@@ -23,6 +23,55 @@ import { createAttachmentId, createDeterministicAttachmentId } from "../attachme
 const encoder = new TextEncoder();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+const SNAPSHOT_HTML_CACHE_MAX = 32;
+const SNAPSHOT_MTIME_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
+const snapshotHtmlCache = new Map<
+  string,
+  { readonly html: string; readonly byteLength: number; lastTouchedMs: number }
+>();
+const snapshotWriteQueues = new Map<string, Promise<void>>();
+
+const withSnapshotPathLock = <A, E, R>(
+  filePath: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.acquireUseRelease(
+    Effect.promise(async () => {
+      const previous = snapshotWriteQueues.get(filePath) ?? Promise.resolve();
+      const gate = Promise.withResolvers<void>();
+      const next = previous.then(() => gate.promise);
+      snapshotWriteQueues.set(filePath, next);
+      await previous;
+      return { gate, next };
+    }),
+    () => effect,
+    ({ gate, next }) =>
+      Effect.sync(() => {
+        gate.resolve();
+        if (snapshotWriteQueues.get(filePath) === next) {
+          snapshotWriteQueues.delete(filePath);
+        }
+      }),
+  );
+
+function rememberSnapshotHtml(filePath: string, html: string, byteLength: number, nowMs: number) {
+  snapshotHtmlCache.delete(filePath);
+  snapshotHtmlCache.set(filePath, { html, byteLength, lastTouchedMs: nowMs });
+  if (snapshotHtmlCache.size > SNAPSHOT_HTML_CACHE_MAX) {
+    const oldest = snapshotHtmlCache.keys().next().value;
+    if (oldest !== undefined) snapshotHtmlCache.delete(oldest);
+  }
+}
+
+/** Returns recently snapshotted MCP app HTML from RAM so iframe loads avoid disk reads. */
+export function getCachedMcpAppSnapshotHtml(filePath: string): string | undefined {
+  const entry = snapshotHtmlCache.get(filePath);
+  if (entry === undefined) return undefined;
+  snapshotHtmlCache.delete(filePath);
+  snapshotHtmlCache.set(filePath, entry);
+  return entry.html;
+}
+
 function readMcpAppDocument(
   contents: ReadonlyArray<unknown>,
   uri: string,
@@ -100,26 +149,43 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
   if (attachmentId === null || filePath === null) return undefined;
   const fileSystem = yield* FileSystem.FileSystem;
   const expectedByteLength = encoder.encode(stored).byteLength;
-  // A file cut short by a crash has the right name but not the right size.
-  const reuse =
-    !("threadId" in input) &&
-    (yield* fileSystem.stat(filePath).pipe(
-      Effect.map((info) => Number(info.size) === expectedByteLength),
-      Effect.orElseSucceed(() => false),
-    ));
-  if (reuse) {
-    // Refresh mtime so actively reopened page snapshots are not swept while in use.
-    const now = DateTime.toDateUtc(yield* DateTime.now);
-    yield* fileSystem.utimes(filePath, now, now).pipe(Effect.ignore);
-  } else {
-    // Write to a unique `.part` temp file in attachmentsDir and atomically rename into place
-    // so concurrent opens cannot clobber each other and errors never delete a live target.
-    const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
-    yield* fileSystem.writeFileString(tempPath, stored).pipe(
-      Effect.andThen(fileSystem.rename(tempPath, filePath)),
-      Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
-    );
-  }
+  const nowDate = yield* DateTime.now;
+  const nowMs = DateTime.toEpochMillis(nowDate);
+  yield* withSnapshotPathLock(
+    filePath,
+    Effect.gen(function* () {
+      // A file cut short by a crash has the right name but not the right size.
+      const reuse =
+        !("threadId" in input) &&
+        (yield* fileSystem.stat(filePath).pipe(
+          Effect.map((info) => Number(info.size) === expectedByteLength),
+          Effect.orElseSucceed(() => false),
+        ));
+      if (reuse) {
+        const cachedEntry = snapshotHtmlCache.get(filePath);
+        if (
+          cachedEntry === undefined ||
+          nowMs - cachedEntry.lastTouchedMs >= SNAPSHOT_MTIME_REFRESH_INTERVAL_MS
+        ) {
+          // Refresh mtime so actively reopened page snapshots are not swept while in use.
+          const now = DateTime.toDateUtc(nowDate);
+          yield* fileSystem.utimes(filePath, now, now).pipe(Effect.ignore);
+          rememberSnapshotHtml(filePath, stored, expectedByteLength, nowMs);
+        } else {
+          rememberSnapshotHtml(filePath, stored, expectedByteLength, cachedEntry.lastTouchedMs);
+        }
+      } else {
+        // Write to a unique `.part` temp file in attachmentsDir and atomically rename into place
+        // so concurrent opens cannot clobber each other and errors never delete a live target.
+        const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
+        yield* fileSystem.writeFileString(tempPath, stored).pipe(
+          Effect.andThen(fileSystem.rename(tempPath, filePath)),
+          Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+        );
+        rememberSnapshotHtml(filePath, stored, expectedByteLength, nowMs);
+      }
+    }),
+  );
   const permissions = readMcpAppPermissions(ui.permissions);
   return {
     attachmentId,

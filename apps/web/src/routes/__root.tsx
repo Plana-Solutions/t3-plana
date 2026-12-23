@@ -37,6 +37,8 @@ import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
+import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
+import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
@@ -88,22 +90,12 @@ const AddProjectToMachineDialogHost = lazy(() =>
     default: m.AddProjectToMachineDialogHost,
   })),
 );
-const WorktreeLayoutApprovalDialogHost = lazy(() =>
-  import("../components/WorktreeLayoutApprovalDialogHost").then((m) => ({
-    default: m.WorktreeLayoutApprovalDialogHost,
-  })),
-);
 const DevReplayHost = lazy(() =>
   import("../components/DevReplayHost").then((m) => ({ default: m.DevReplayHost })),
 );
 const ConnectOnboardingDialog = lazy(() =>
   import("../components/cloud/ConnectOnboardingDialog").then((m) => ({
     default: m.ConnectOnboardingDialog,
-  })),
-);
-const RelayClientInstallDialog = lazy(() =>
-  import("../components/cloud/RelayClientInstallDialog").then((m) => ({
-    default: m.RelayClientInstallDialog,
   })),
 );
 const SnapShotCoordinator = lazy(() =>
@@ -138,9 +130,20 @@ class OptionalHostBoundary extends Component<
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  override componentDidCatch(error: unknown) {
+    console.error("Optional host failed to render", error);
+  }
   override render() {
     return this.state.failed ? null : this.props.children;
   }
+}
+
+function LazyHost({ children }: { readonly children: ReactNode }) {
+  return (
+    <OptionalHostBoundary>
+      <Suspense fallback={null}>{children}</Suspense>
+    </OptionalHostBoundary>
+  );
 }
 
 export const Route = createRootRoute({
@@ -278,33 +281,51 @@ function RootRouteBranch() {
       <ConfirmDialogHost />
       <CustomSnoozeDialogHost />
       <UseInAnotherAppDialogHost />
+      <WorktreeLayoutApprovalDialogHost />
+      <RelayClientInstallDialog />
       {isElectron ? <SshPasswordPromptDialog /> : null}
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
-      <OptionalHostBoundary>
-        <Suspense fallback={null}>
-          {isElectron && (primaryEnvironmentAuthenticated || localEnvironmentDisabled) ? (
-            <>
-              <DesktopAppActivationCoordinator />
-              <DesktopWebLinkCoordinator />
-            </>
-          ) : null}
-          {isElectron ? (
-            <>
-              <RunningThreadKeepAlive />
-              <SnapShotCoordinator />
-            </>
-          ) : null}
-          <RelayClientInstallDialog />
-          <ConnectOnboardingDialog />
-          <WorktreeLayoutApprovalDialogHost />
-          <GuestShareDialogHost />
-          <ThreadHandoffDialogHost />
-          <ThreadWorkspaceDialogHost />
-          <AddProjectToMachineDialogHost />
-          {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
-        </Suspense>
-      </OptionalHostBoundary>
+      {isElectron && (primaryEnvironmentAuthenticated || localEnvironmentDisabled) ? (
+        <>
+          <LazyHost>
+            <DesktopAppActivationCoordinator />
+          </LazyHost>
+          <LazyHost>
+            <DesktopWebLinkCoordinator />
+          </LazyHost>
+        </>
+      ) : null}
+      {isElectron ? (
+        <>
+          <LazyHost>
+            <RunningThreadKeepAlive />
+          </LazyHost>
+          <LazyHost>
+            <SnapShotCoordinator />
+          </LazyHost>
+        </>
+      ) : null}
+      <LazyHost>
+        <ConnectOnboardingDialog />
+      </LazyHost>
+      <LazyHost>
+        <GuestShareDialogHost />
+      </LazyHost>
+      <LazyHost>
+        <ThreadHandoffDialogHost />
+      </LazyHost>
+      <LazyHost>
+        <ThreadWorkspaceDialogHost />
+      </LazyHost>
+      <LazyHost>
+        <AddProjectToMachineDialogHost />
+      </LazyHost>
+      {import.meta.env.DEV && primaryEnvironmentAuthenticated ? (
+        <LazyHost>
+          <DevReplayHost />
+        </LazyHost>
+      ) : null}
     </>
   );
   const shell = (
@@ -339,11 +360,9 @@ function RootRouteBranch() {
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <OptionalHostBoundary>
-        <Suspense fallback={null}>
-          <ThemeEditorHost />
-        </Suspense>
-      </OptionalHostBoundary>
+      <LazyHost>
+        <ThemeEditorHost />
+      </LazyHost>
     </>
   );
 }

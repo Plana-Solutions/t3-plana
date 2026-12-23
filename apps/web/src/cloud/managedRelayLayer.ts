@@ -1,11 +1,34 @@
 import { DpopProof, ManagedRelay } from "@t3tools/client-runtime/relay";
-import { RelayWebClientId } from "@t3tools/contracts/relay";
+import {
+  RelayDpopAccessTokenScope,
+  RelayPublicClientId,
+  RelayWebClientId,
+} from "@t3tools/contracts/relay";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { loadOrCreateProofKey } from "./dpop";
 
 const RELAY_TOKEN_STORAGE_PREFIX = "t3code:relay-dpop-tokens:v1:";
+
+const ManagedRelayAccessTokenCacheEntrySchema = Schema.Struct({
+  accountId: Schema.String,
+  clientId: RelayPublicClientId,
+  relayUrl: Schema.String,
+  thumbprint: Schema.String,
+  scopes: Schema.Array(RelayDpopAccessTokenScope),
+  accessToken: Schema.String,
+  expiresAtMillis: Schema.Number,
+});
+
+const ManagedRelayAccessTokenCacheSchema = Schema.fromJsonString(
+  Schema.Array(ManagedRelayAccessTokenCacheEntrySchema),
+);
+const decodeAccessTokenCache = Schema.decodeUnknownOption(ManagedRelayAccessTokenCacheSchema);
+const encodeAccessTokenCache = Schema.encodeOption(ManagedRelayAccessTokenCacheSchema);
 
 const layerRelayDpopSigner = DpopProof.layerSigner({
   keyStore: "indexed-db",
@@ -21,41 +44,35 @@ function webAccessTokenStore(relayUrl: string): ManagedRelay.ManagedRelayAccessT
       return null;
     }
   };
+  const readRaw = () => {
+    try {
+      return storage()?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  };
   return {
-    load: Effect.sync(() => {
-      const store = storage();
-      if (!store) return [];
-      try {
-        const raw = store.getItem(key);
-        if (!raw) return [];
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
-        const now = Date.now();
-        return parsed.filter(
-          (entry): entry is ManagedRelay.ManagedRelayAccessTokenCacheEntry =>
-            entry !== null &&
-            typeof entry === "object" &&
-            typeof entry.accountId === "string" &&
-            typeof entry.relayUrl === "string" &&
-            typeof entry.clientId === "string" &&
-            typeof entry.accessToken === "string" &&
-            typeof entry.thumbprint === "string" &&
-            typeof entry.expiresAtMillis === "number" &&
-            entry.expiresAtMillis > now &&
-            Array.isArray(entry.scopes) &&
-            entry.scopes.every((scope) => typeof scope === "string"),
-        );
-      } catch {
-        return [];
-      }
+    load: Effect.gen(function* () {
+      const raw = yield* Effect.sync(readRaw);
+      if (!raw) return [];
+      const parsed = decodeAccessTokenCache(raw);
+      if (Option.isNone(parsed)) return [];
+      const now = yield* Clock.currentTimeMillis;
+      return parsed.value.filter((entry) => entry.expiresAtMillis > now);
     }),
     save: (entries) =>
       Effect.sync(() => {
         const store = storage();
         if (!store) return;
         try {
-          if (entries.length === 0) store.removeItem(key);
-          else store.setItem(key, JSON.stringify(entries));
+          if (entries.length === 0) {
+            store.removeItem(key);
+            return;
+          }
+          const encoded = encodeAccessTokenCache(entries);
+          if (Option.isSome(encoded)) {
+            store.setItem(key, encoded.value);
+          }
         } catch {
           // Ignore storage quota / privacy mode errors.
         }

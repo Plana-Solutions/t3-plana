@@ -274,7 +274,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       ? decodeProjectCases(AsyncResult.getOrElse(openList, () => null)).find(matchesProject)
       : undefined;
   const current = fetched ?? fallback;
-  const sendBlock = fetched && !fetched.deletedAt ? null : loading ? gt`Loading…` : gt`Unavailable`;
+  const sendBlock = loading ? gt`Loading…` : fetched && !fetched.deletedAt ? null : gt`Unavailable`;
   return {
     title: `${project.displayKey} ${current?.title ?? project.title}`,
     sendBlock,

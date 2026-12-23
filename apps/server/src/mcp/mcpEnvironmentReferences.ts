@@ -8,9 +8,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { readLoginShellVariables } from "../os-jank.ts";
 
 const LOGIN_SHELL_CACHE_TTL_MS = 60_000;
-const loginShellCache = new Map<
-  string,
-  { readonly at: number; readonly value: string | undefined }
+const loginShellCacheBySpawner = new WeakMap<
+  ChildProcessSpawner.ChildProcessSpawner["Service"],
+  Map<string, { readonly at: number; readonly value: string }>
 >();
 
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
@@ -121,6 +121,11 @@ export const expandServerTransports = Effect.fn("mcpEnvironmentReferences.expand
     const shell: Partial<Record<string, string>> = {};
     if (unset.length > 0 && Option.isSome(spawner)) {
       const now = yield* Clock.currentTimeMillis;
+      let loginShellCache = loginShellCacheBySpawner.get(spawner.value);
+      if (loginShellCache === undefined) {
+        loginShellCache = new Map();
+        loginShellCacheBySpawner.set(spawner.value, loginShellCache);
+      }
       const toProbe: Array<string> = [];
       for (const name of unset) {
         const cached = loginShellCache.get(name);
@@ -129,7 +134,7 @@ export const expandServerTransports = Effect.fn("mcpEnvironmentReferences.expand
           now >= cached.at &&
           now - cached.at < LOGIN_SHELL_CACHE_TTL_MS
         ) {
-          if (cached.value !== undefined) shell[name] = cached.value;
+          shell[name] = cached.value;
         } else {
           toProbe.push(name);
         }
@@ -137,13 +142,13 @@ export const expandServerTransports = Effect.fn("mcpEnvironmentReferences.expand
       if (toProbe.length > 0) {
         const fetched = yield* readLoginShellVariables(toProbe).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-          Effect.result,
         );
-        if (fetched._tag === "Success") {
-          for (const name of toProbe) {
-            const value = fetched.success[name];
+        // Cache only resolved values: readLoginShellVariables collapses probe failures into {}.
+        for (const name of toProbe) {
+          const value = fetched[name];
+          if (value !== undefined) {
             loginShellCache.set(name, { at: now, value });
-            if (value !== undefined) shell[name] = value;
+            shell[name] = value;
           }
         }
       }

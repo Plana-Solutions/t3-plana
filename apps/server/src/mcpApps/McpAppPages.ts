@@ -343,10 +343,6 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
   let startedAt: number | undefined;
   // A new listing replaces the tool objects, even on a deploy that keeps the same URI.
   const documents = new WeakMap<McpSchema.Tool, McpAppReference>();
-  const documentsByTool = new Map<
-    string,
-    { readonly resourceUri: string; readonly document: McpAppReference }
-  >();
   const list = yield* Effect.cachedWithTTL(
     Effect.gen(function* () {
       const begun = yield* Clock.currentTimeMillis;
@@ -371,7 +367,6 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
     list,
     cached,
     documents,
-    documentsByTool,
     reads: () => snapshot?.reads,
     startedBefore: (timestamp: number) => startedAt !== undefined && startedAt < timestamp,
   };
@@ -746,13 +741,7 @@ const make = Effect.gen(function* () {
         const tool = tools.find(
           (candidate) => candidate.name === name && (!speculative || isAppRead(candidate)),
         );
-        const resourceUri = tool === undefined ? undefined : pageUriOf(tool);
-        const byTool = tool ? discovery.documentsByTool.get(tool.name) : undefined;
-        const document =
-          tool && resourceUri !== undefined && reuse
-            ? (discovery.documents.get(tool) ??
-              (byTool?.resourceUri === resourceUri ? byTool.document : undefined))
-            : undefined;
+        const document = tool && reuse ? discovery.documents.get(tool) : undefined;
         const warm =
           open && tool && document
             ? {
@@ -763,7 +752,7 @@ const make = Effect.gen(function* () {
                 ),
               }
             : undefined;
-        return { tool, tools, warm, discovery, watched, speculative };
+        return { tool, tools, warm, discovery };
       }),
     );
 
@@ -863,14 +852,10 @@ const make = Effect.gen(function* () {
     if (server === undefined) return yield* fail("pages-off");
     const appId = appIdOf(pageTool);
     if (server.hidden.has(appId)) return yield* fail("app-hidden");
-    const { tool, tools, warm, discovery, watched, speculative } = yield* findTool(
-      server,
-      pageTool,
-      open,
-    );
+    const { tool, tools, warm, discovery } = yield* findTool(server, pageTool, open);
     const resourceUri = tool === undefined ? undefined : pageUriOf(tool);
     if (tool === undefined || resourceUri === undefined) return yield* fail("not-a-page");
-    return { server, appId, tool, tools, resourceUri, warm, discovery, watched, speculative };
+    return { server, appId, tool, tools, resourceUri, warm, discovery };
   });
 
   const loadPage = Effect.fn("McpAppPages.loadPage")(function* (
@@ -883,12 +868,7 @@ const make = Effect.gen(function* () {
         withConnection(page.server, (connection) =>
           connection.client.readResource({ uri: page.resourceUri }, { timeout: REQUEST_TIMEOUT }),
         ),
-        withConnection(page.server, (connection) =>
-          connection.client.callTool(
-            { tool: page.tool, arguments: input.arguments },
-            { timeout: REQUEST_TIMEOUT },
-          ),
-        ),
+        callTool(page.server, page.tool, input.arguments),
       ],
       { concurrency: 2 },
     );
@@ -905,12 +885,6 @@ const make = Effect.gen(function* () {
     );
     if (document === undefined) return yield* fail("unsupported-content");
     page.discovery.documents.set(page.tool, document);
-    if (!page.speculative || page.watched) {
-      page.discovery.documentsByTool.set(page.tool.name, {
-        resourceUri: page.resourceUri,
-        document,
-      });
-    }
     return { document, result };
   });
 

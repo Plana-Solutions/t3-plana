@@ -104,6 +104,7 @@ const SILENT_ROUTE_BACKOFF_MAX_MS = 1_800_000;
 const BETTER_ROUTE_COOLDOWN_MS = 300_000;
 const HTTP_ORIGIN_CHECK_COOLDOWN_MS = 5_000;
 const SANDBOX_WAKING_RETRY_DELAY_MS = 750;
+const SANDBOX_WAKING_FAST_RETRIES = 12;
 // Server config discovery runs sequential 5s timeouts (editors -> file manager), so wait past both.
 const HTTP_ORIGIN_CONFIG_REFRESH_TIMEOUT = "15 seconds";
 
@@ -1652,15 +1653,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const run = Effect.fnUntraced(function* () {
     let failureCount = 0;
-    // Approval waits count as attempts but not toward backoff, so a later outage starts low.
+    // Approval and sandbox-wake waits count as attempts but not toward backoff while within their fast window.
     let backoffFailures = 0;
     let approvalWaits = 0;
+    let sandboxWakingWaits = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
       failureCount = 0;
       backoffFailures = 0;
       approvalWaits = 0;
+      sandboxWakingWaits = 0;
       pendingRetry = Option.none();
     };
     let replacing = false;
@@ -1671,6 +1674,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         failureCount = 0;
         backoffFailures = 0;
         approvalWaits = 0;
+        sandboxWakingWaits = 0;
         latestFailure = null;
         pendingRetry = Option.none();
       }
@@ -1776,12 +1780,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const firstLoss = outcome.established && failureCount === 0;
       failureCount += 1;
       if (error.reason === "approval-pending") approvalWaits += 1;
+      if (error.reason === "sandbox-waking") sandboxWakingWaits += 1;
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
-      if (!awaitingApproval) backoffFailures += 1;
+      const awaitingSandboxWake =
+        error.reason === "sandbox-waking" && sandboxWakingWaits <= SANDBOX_WAKING_FAST_RETRIES;
+      if (!awaitingApproval && !awaitingSandboxWake) backoffFailures += 1;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
-        : error.reason === "sandbox-waking"
+        : awaitingSandboxWake
           ? SANDBOX_WAKING_RETRY_DELAY_MS
           : firstLoss
             ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))

@@ -752,7 +752,9 @@ export async function presignProjectFile(
     args.caseKey,
     args.key,
   ]);
-  if (!bypassCache) {
+  if (bypassCache) {
+    presignCache.delete(cacheKey);
+  } else {
     const cached = presignCache.get(cacheKey);
     if (cached !== undefined && cached.expiresAt > Date.now()) {
       return cached.value;
@@ -770,6 +772,8 @@ export async function presignProjectFile(
       const oldest = presignCache.keys().next().value;
       if (oldest !== undefined) presignCache.delete(oldest);
     }
+  } else {
+    presignCache.delete(cacheKey);
   }
   return decoded;
 }

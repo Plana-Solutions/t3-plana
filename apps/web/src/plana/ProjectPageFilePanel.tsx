@@ -15,8 +15,7 @@ import { planaNewChat, startProjectChat } from "./projectChat";
 import type { ProjectFileTarget } from "./projectSidebar.logic";
 import { planaSidebarView, projectPageFile } from "./projectSidebarState";
 
-const loadProjectFilePreview = () => import("./ProjectFilePreview");
-const ProjectFilePreview = lazy(loadProjectFilePreview);
+const ProjectFilePreview = lazy(() => import("./ProjectFilePreview"));
 
 export function ProjectPageFilePanel({
   environmentId,

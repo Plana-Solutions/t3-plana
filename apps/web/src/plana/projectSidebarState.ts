@@ -716,12 +716,17 @@ const presignCache = new Map<
   }
 >();
 
+export function clearPresignCache(): void {
+  presignCache.clear();
+}
+
 export async function presignProjectFile(
   registry: AtomRegistry.AtomRegistry,
   {
     environmentId,
     pageTool,
     name,
+    bypassCache,
     ...args
   }: {
     readonly environmentId: EnvironmentId;
@@ -730,19 +735,28 @@ export async function presignProjectFile(
     readonly desk: string;
     readonly caseKey: string;
     readonly key: string;
+    readonly bypassCache?: boolean;
   },
 ) {
+  const appId = pageAppId(pageTool);
   const cacheKey = JSON.stringify([
     environmentId,
+    registry.get(pagesConnection(environmentId)),
+    registry.get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId)),
+    registry.get(mcpAppPages.catalogChanges(environmentId)),
+    registry.get(mcpAppPages.changesFor(environmentId)),
+    registry.get(mcpAppPages.changesFor(environmentId, appId)),
     pageTool,
     name,
     args.desk,
     args.caseKey,
     args.key,
   ]);
-  const cached = presignCache.get(cacheKey);
-  if (cached !== undefined && cached.expiresAt > Date.now()) {
-    return cached.value;
+  if (!bypassCache) {
+    const cached = presignCache.get(cacheKey);
+    if (cached !== undefined && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
   }
   const result = await invoke(registry, {
     environmentId,

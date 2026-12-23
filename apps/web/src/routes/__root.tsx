@@ -12,7 +12,16 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  Component,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 import { PlanaFeedback } from "../plana/PlanaFeedback";
 import { McpAppPageHost } from "../mcpAppPages/McpAppPageHost";
@@ -33,6 +42,31 @@ import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
+import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { Button } from "../components/ui/button";
+import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
+import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
+import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
+import { isElectron } from "../env";
+import { useClientSettings } from "../hooks/useSettings";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  derivePhysicalProjectKeyFromPath,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { useUiStateStore } from "../uiStateStore";
+import { configureClientTracing } from "../observability/clientTracing";
+import { resolveInitialServerAuthGateState } from "../environments/primary";
+import { GUEST_PAGE_PATH } from "../guestPage";
+import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
+import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
+import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { useAtomValue } from "@effect/atom-react";
+import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
+import { readProject } from "../state/entities";
+import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
+import { isChunkLoadError } from "../lib/chunkReloadGuard";
+import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
 const GuestShareDialogHost = lazy(() =>
   import("../components/chat/GuestShareControls").then((m) => ({
@@ -95,32 +129,19 @@ const RunningThreadKeepAlive = lazy(() =>
 const ThemeEditorHost = lazy(() =>
   import("../components/settings/ThemeEditorHost").then((m) => ({ default: m.ThemeEditorHost })),
 );
-import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
-import { Button } from "../components/ui/button";
-import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
-import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
-import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
-import { isElectron } from "../env";
-import { useClientSettings } from "../hooks/useSettings";
-import {
-  deriveLogicalProjectKeyFromSettings,
-  derivePhysicalProjectKeyFromPath,
-  selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
-import { useUiStateStore } from "../uiStateStore";
-import { configureClientTracing } from "../observability/clientTracing";
-import { resolveInitialServerAuthGateState } from "../environments/primary";
-import { GUEST_PAGE_PATH } from "../guestPage";
-import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
-import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
-import { isLocalEnvironmentDisabled } from "../localEnvironment";
-import { useAtomValue } from "@effect/atom-react";
-import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
-import { readProject } from "../state/entities";
 
-import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
-import { isChunkLoadError } from "../lib/chunkReloadGuard";
-import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
+class OptionalHostBoundary extends Component<
+  { readonly children: ReactNode },
+  { readonly failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -255,33 +276,35 @@ function RootRouteBranch() {
     <>
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
+      <CustomSnoozeDialogHost />
+      <UseInAnotherAppDialogHost />
+      {isElectron ? <SshPasswordPromptDialog /> : null}
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
-      <Suspense fallback={null}>
-        {isElectron && (primaryEnvironmentAuthenticated || localEnvironmentDisabled) ? (
-          <>
-            <DesktopAppActivationCoordinator />
-            <DesktopWebLinkCoordinator />
-          </>
-        ) : null}
-        {isElectron ? (
-          <>
-            <RunningThreadKeepAlive />
-            <SshPasswordPromptDialog />
-            <SnapShotCoordinator />
-          </>
-        ) : null}
-        <RelayClientInstallDialog />
-        <ConnectOnboardingDialog />
-        <WorktreeLayoutApprovalDialogHost />
-        <CustomSnoozeDialogHost />
-        <GuestShareDialogHost />
-        <ThreadHandoffDialogHost />
-        <ThreadWorkspaceDialogHost />
-        <AddProjectToMachineDialogHost />
-        <UseInAnotherAppDialogHost />
-        {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
-      </Suspense>
+      <OptionalHostBoundary>
+        <Suspense fallback={null}>
+          {isElectron && (primaryEnvironmentAuthenticated || localEnvironmentDisabled) ? (
+            <>
+              <DesktopAppActivationCoordinator />
+              <DesktopWebLinkCoordinator />
+            </>
+          ) : null}
+          {isElectron ? (
+            <>
+              <RunningThreadKeepAlive />
+              <SnapShotCoordinator />
+            </>
+          ) : null}
+          <RelayClientInstallDialog />
+          <ConnectOnboardingDialog />
+          <WorktreeLayoutApprovalDialogHost />
+          <GuestShareDialogHost />
+          <ThreadHandoffDialogHost />
+          <ThreadWorkspaceDialogHost />
+          <AddProjectToMachineDialogHost />
+          {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
+        </Suspense>
+      </OptionalHostBoundary>
     </>
   );
   const shell = (
@@ -316,9 +339,11 @@ function RootRouteBranch() {
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <Suspense fallback={null}>
-        <ThemeEditorHost />
-      </Suspense>
+      <OptionalHostBoundary>
+        <Suspense fallback={null}>
+          <ThemeEditorHost />
+        </Suspense>
+      </OptionalHostBoundary>
     </>
   );
 }

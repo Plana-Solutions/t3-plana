@@ -199,7 +199,7 @@ export function McpAppFrameView(props: {
   readonly initialDocumentAsset?:
     | {
         readonly relativeUrl: string;
-        readonly expiresAt: string;
+        readonly expiresAt: number;
         readonly mcpAppDocumentProof: string;
       }
     | undefined;
@@ -278,6 +278,7 @@ export function McpAppFrameView(props: {
   const waitingForPageTool = page && lookup.isPending && lookup.data === null;
   // The frame keeps its first URL: a re-minted one would reload the app.
   const preparedConnection = usePreparedConnection(props.environmentId);
+  const [mountedAt] = useState(() => Date.now());
   const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
   const presignedUrl =
     appDocument === null &&
@@ -285,6 +286,7 @@ export function McpAppFrameView(props: {
     props.initialDocumentId !== undefined &&
     documentId === props.initialDocumentId &&
     props.initialDocumentAsset !== undefined &&
+    props.initialDocumentAsset.expiresAt > mountedAt + 5_000 &&
     preparedConnection._tag === "Some"
       ? resolveAssetUrl(
           preparedConnection.value.httpBaseUrl,

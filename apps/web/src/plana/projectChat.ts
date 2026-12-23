@@ -191,11 +191,10 @@ type ChatActions = {
 };
 
 const latestNavigation = new WeakMap<AnyRouter, symbol>();
-let startingProjectChatCount = 0;
-
-export function isStartingProjectChat(): boolean {
-  return startingProjectChatCount > 0;
-}
+export const startingProjectChat = Atom.make(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("plana:starting-project-chat"),
+);
 
 export function captureProjectNavigation(router: AnyRouter) {
   const location = router.state.location;
@@ -230,7 +229,7 @@ export async function startProjectChat(
   }
   onNavigate?.();
   const request = latestNavigation.get(router);
-  startingProjectChatCount += 1;
+  appAtomRegistry.update(startingProjectChat, (n) => n + 1);
   let started: Awaited<ReturnType<NewThreadHandler>>;
   try {
     started = await handleNewThread(workspace);
@@ -254,7 +253,7 @@ export async function startProjectChat(
       title: project.title,
     });
   } finally {
-    startingProjectChatCount = Math.max(0, startingProjectChatCount - 1);
+    appAtomRegistry.update(startingProjectChat, (n) => Math.max(0, n - 1));
   }
   return started;
 }

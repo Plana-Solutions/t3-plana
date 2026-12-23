@@ -184,24 +184,21 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
           Effect.forever,
           Effect.forkScoped,
         );
-        yield* Effect.all(
-          [
-            deps.restoreFiles(config.stateDir, target),
-            deps.runCommand({
-              command: "litestream",
-              args: [
-                "restore",
-                "-if-db-not-exists",
-                "-if-replica-exists",
-                "-o",
-                dbPath,
-                replicaUrl(target),
-              ],
-              env: r2Env(config),
-            }),
+        // Restore files before the database: `statev2.sqlite` marks a complete restore for
+        // subsequent boots, so publishing it first would let sync delete unrestored R2 files.
+        yield* deps.restoreFiles(config.stateDir, target);
+        yield* deps.runCommand({
+          command: "litestream",
+          args: [
+            "restore",
+            "-if-db-not-exists",
+            "-if-replica-exists",
+            "-o",
+            dbPath,
+            replicaUrl(target),
           ],
-          { concurrency: 2 },
-        );
+          env: r2Env(config),
+        });
       }),
     ).pipe(
       Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 3 }),

@@ -124,7 +124,11 @@ export const expandServerTransports = Effect.fn("mcpEnvironmentReferences.expand
       const toProbe: Array<string> = [];
       for (const name of unset) {
         const cached = loginShellCache.get(name);
-        if (cached !== undefined && now - cached.at < LOGIN_SHELL_CACHE_TTL_MS) {
+        if (
+          cached !== undefined &&
+          now >= cached.at &&
+          now - cached.at < LOGIN_SHELL_CACHE_TTL_MS
+        ) {
           if (cached.value !== undefined) shell[name] = cached.value;
         } else {
           toProbe.push(name);
@@ -133,12 +137,14 @@ export const expandServerTransports = Effect.fn("mcpEnvironmentReferences.expand
       if (toProbe.length > 0) {
         const fetched = yield* readLoginShellVariables(toProbe).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-          Effect.orElseSucceed((): Partial<Record<string, string>> => ({})),
+          Effect.result,
         );
-        for (const name of toProbe) {
-          const value = fetched[name];
-          loginShellCache.set(name, { at: now, value });
-          if (value !== undefined) shell[name] = value;
+        if (fetched._tag === "Success") {
+          for (const name of toProbe) {
+            const value = fetched.success[name];
+            loginShellCache.set(name, { at: now, value });
+            if (value !== undefined) shell[name] = value;
+          }
         }
       }
     }

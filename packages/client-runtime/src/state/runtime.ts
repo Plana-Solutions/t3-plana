@@ -590,12 +590,10 @@ const refreshOnSignalWhileRead =
         const cacheAtom = self.initialValueTarget ?? self;
         const wasLive = get.registry.getNodes().has(cacheAtom);
         get.subscribe(self, (value) => get.setSelf(value));
-        const previous = readUnder.get(get.registry);
         const changed =
           wasLive &&
           readUnder.has(get.registry) &&
-          previous !== null &&
-          !signal.equals(previous, current);
+          !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
         if (changed && !isFinal(get.once(self))) get.refresh(self);
         return get.once(self);

@@ -201,6 +201,8 @@ describe("runSandboxBoot", () => {
       const exit = yield* Fiber.await(fiber);
       expect(Exit.isFailure(exit)).toBe(true);
       expect(yield* Ref.get(restoreAttempts)).toBe(4);
+      // Never publish statev2.sqlite before restoreFiles succeeds; otherwise the next boot skips restore and sync deletes R2 files.
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
       const lastPhase = (yield* Ref.get(harness.phases)).at(-1);
       expect(lastPhase?.phase).toBe("failed");
       if (lastPhase?.phase === "failed") {

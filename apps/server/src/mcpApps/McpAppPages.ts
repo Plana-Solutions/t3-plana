@@ -140,6 +140,7 @@ export const PAGE_DOCUMENT_PREFIX = MCP_APP_PAGE_ATTACHMENT_PREFIX;
 const CONNECT_TIMEOUT = "30 seconds";
 const REQUEST_TIMEOUT = "30 seconds";
 const TOOLS_CACHE_TTL_MS = 60_000;
+const WATCHED_TOOLS_CACHE_TTL_MS = 5 * 60_000;
 
 /** Executor's app slug: the tool-name prefix before the first ".". */
 const appIdOf = (toolName: string) => {
@@ -337,7 +338,7 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
   serverName: string,
 ) {
   let snapshot:
-    | { tools: ReadonlyArray<McpSchema.Tool>; reads: ReadonlySet<string>; expires: number }
+    | { tools: ReadonlyArray<McpSchema.Tool>; reads: ReadonlySet<string>; listedAt: number }
     | undefined;
   let startedAt: number | undefined;
   // A new listing replaces the tool objects, even on a deploy that keeps the same URI.
@@ -354,7 +355,7 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
       snapshot = {
         tools,
         reads: readTools(tools, serverName),
-        expires: (yield* Clock.currentTimeMillis) + TOOLS_CACHE_TTL_MS,
+        listedAt: yield* Clock.currentTimeMillis,
       };
       return tools;
     }),
@@ -362,9 +363,9 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
   );
   const cached = Effect.fn("McpAppPages.discovery.cached")(function* (watched = false) {
     if (snapshot === undefined) return undefined;
-    if (watched) return snapshot.tools;
     const now = yield* Clock.currentTimeMillis;
-    return now < snapshot.expires ? snapshot.tools : undefined;
+    const ttl = watched ? WATCHED_TOOLS_CACHE_TTL_MS : TOOLS_CACHE_TTL_MS;
+    return now < snapshot.listedAt + ttl ? snapshot.tools : undefined;
   });
   return {
     list,
@@ -621,7 +622,7 @@ const make = Effect.gen(function* () {
       return RcRef.invalidate(connections);
     });
 
-  const acquireSlow = Effect.fn("McpAppPages.acquire")(function* (
+  const acquire = Effect.fn("McpAppPages.acquire")(function* (
     server: PagesServer,
     refusedToken: string | undefined,
   ) {
@@ -638,24 +639,6 @@ const make = Effect.gen(function* () {
     target = { server, refusedToken };
     return yield* RcRef.get(connections);
   }, connecting.withPermits(1));
-
-  const acquire = Effect.fn("McpAppPages.acquireFast")(function* (
-    server: PagesServer,
-    refusedToken: string | undefined,
-  ) {
-    const current = live;
-    if (
-      current !== undefined &&
-      current.fingerprint === server.fingerprint &&
-      (refusedToken === undefined || current.token !== refusedToken) &&
-      (yield* tokenFor(current.resolved, undefined)) === current.token
-    ) {
-      if (live === current) {
-        return yield* RcRef.get(connections);
-      }
-    }
-    return yield* acquireSlow(server, refusedToken);
-  });
 
   /**
    * Runs `use` on the server's connection. An expired session, or a refused OAuth token T3 can
@@ -766,13 +749,9 @@ const make = Effect.gen(function* () {
         const resourceUri = tool === undefined ? undefined : pageUriOf(tool);
         const byTool = tool ? discovery.documentsByTool.get(tool.name) : undefined;
         const document =
-          tool && resourceUri !== undefined
-            ? reuse
-              ? (discovery.documents.get(tool) ??
-                (byTool?.resourceUri === resourceUri ? byTool.document : undefined))
-              : speculative && watched && byTool?.resourceUri === resourceUri
-                ? byTool.document
-                : undefined
+          tool && resourceUri !== undefined && reuse
+            ? (discovery.documents.get(tool) ??
+              (byTool?.resourceUri === resourceUri ? byTool.document : undefined))
             : undefined;
         const warm =
           open && tool && document
@@ -828,7 +807,7 @@ const make = Effect.gen(function* () {
     const requested = input.rowApps && new Set(input.rowApps);
     return yield* withConnection(server, (connection) => {
       const watched = isWatched(connection);
-      return watched || Boolean(requested?.size)
+      return requested && requested.size > 0
         ? connection.discovery
             .cached(watched)
             .pipe(Effect.filterOrElse(Predicate.isNotUndefined, () => connection.discovery.list))
@@ -898,17 +877,20 @@ const make = Effect.gen(function* () {
     page: Effect.Success<ReturnType<typeof resolvePage>>,
     input: McpAppOpenPageInput,
   ) {
-    const [contents, result] = yield* withConnection(page.server, (connection) =>
-      Effect.all(
-        [
+    // Keep separate retry boundaries so a resource read auth/session retry never replays a writable tool call.
+    const [contents, result] = yield* Effect.all(
+      [
+        withConnection(page.server, (connection) =>
           connection.client.readResource({ uri: page.resourceUri }, { timeout: REQUEST_TIMEOUT }),
+        ),
+        withConnection(page.server, (connection) =>
           connection.client.callTool(
             { tool: page.tool, arguments: input.arguments },
             { timeout: REQUEST_TIMEOUT },
           ),
-        ],
-        { concurrency: 2 },
-      ),
+        ),
+      ],
+      { concurrency: 2 },
     );
     const document = yield* snapshotMcpApp({
       attachmentsDir: config.attachmentsDir,

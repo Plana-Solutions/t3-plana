@@ -85,10 +85,12 @@ export function createMcpAppPagesAtoms<R, E>(
   const scopedChanges = Atom.family((_key: string) => Atom.make(0));
   const changesFor = (environmentId: EnvironmentId, app?: string) =>
     scopedChanges(JSON.stringify([environmentId, app]));
-  const pagesConfig = (environmentId: EnvironmentId, rowApps?: ReadonlyArray<string>) =>
-    Atom.make((get) => {
+  const initialSettingsByScope = new Map<string, string>();
+  const pagesConfig = (environmentId: EnvironmentId, rowApps?: ReadonlyArray<string>) => {
+    const scopeKey = JSON.stringify([environmentId, rowApps ?? null]);
+    return Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
-      if (settings === null) return null;
+      const catalogChange = get(catalogChanges(environmentId));
       const changes =
         rowApps === undefined
           ? get(appChanges(environmentId))
@@ -96,13 +98,23 @@ export function createMcpAppPagesAtoms<R, E>(
               get(changesFor(environmentId)),
               ...rowApps.map((app) => get(changesFor(environmentId, app))),
             ];
-      return JSON.stringify([
+      if (settings === null) {
+        initialSettingsByScope.delete(scopeKey);
+        return JSON.stringify([null, catalogChange, changes]);
+      }
+      const settingsKey = JSON.stringify([
         mcpAppPagesConnectionKey(settings),
         settings.mcpAppPages.hidden,
-        get(catalogChanges(environmentId)),
-        changes,
       ]);
+      const initial = initialSettingsByScope.get(scopeKey);
+      if (initial === undefined) {
+        // The first settings hydration matches what the server just used for the initial list.
+        initialSettingsByScope.set(scopeKey, settingsKey);
+        return JSON.stringify([null, catalogChange, changes]);
+      }
+      return JSON.stringify([settingsKey === initial ? null : settingsKey, catalogChange, changes]);
     }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`));
+  };
   const openPage = createEnvironmentRpcCommand(runtime, {
     label: "environment-command:mcp-apps:open-page",
     tag: WS_METHODS.mcpAppsOpenPage,

@@ -13,7 +13,7 @@ import { Button } from "../components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { HtmlRenderDocument } from "../components/files/BrowserDocumentFrame";
 import { localDocumentsEnabled } from "./localDocuments/LocalDocumentsButton";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { resolveAssetUrl } from "../assets/assetUrls";
 import { AttachmentFilePreview } from "../components/files/AttachmentFilePreview";
@@ -29,7 +29,7 @@ import type { ProjectFileTarget } from "./projectSidebar.logic";
 import { planaCatalog, presignProjectFile } from "./projectSidebarState";
 
 const createUrlOptions = {
-  refresh: false,
+  refresh: true,
   reportFailure: false,
 } as const;
 
@@ -69,7 +69,8 @@ export default function ProjectFilePreview(props: {
   const [report, setReport] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [direct, setDirect] = useState(false);
-  const sign = async () => {
+  const resolvedOnceRef = useRef(false);
+  const sign = async (bypassCache?: boolean) => {
     const access = await presignProjectFile(appAtomRegistry, {
       environmentId,
       pageTool,
@@ -77,6 +78,7 @@ export default function ProjectFilePreview(props: {
       desk,
       caseKey,
       key,
+      ...(bypassCache ? { bypassCache: true } : {}),
     });
     if (!access) throw new Error(gt`Could not open file.`);
     return access;
@@ -112,7 +114,9 @@ export default function ProjectFilePreview(props: {
       });
     // Overlap sandbox URL minting with Executor files.presign; only adopt if presign confirms the exact path.
     const speculativeAsset = candidate ? mintSandboxUrl(candidate).catch(() => null) : null;
-    const access = await sign();
+    const isRetry = disposition === undefined && resolvedOnceRef.current;
+    if (disposition === undefined) resolvedOnceRef.current = true;
+    const access = await sign(isRetry);
     const { sandboxPath, modelContext } = access;
     setContext(
       modelContext

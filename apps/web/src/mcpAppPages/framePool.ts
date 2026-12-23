@@ -54,7 +54,7 @@ const MCP_APP_FRAME_POOL_LIMIT = 6;
 
 export interface PooledPageDocumentAsset {
   readonly relativeUrl: string;
-  readonly expiresAt: string;
+  readonly expiresAt: number;
   readonly mcpAppDocumentProof: string;
 }
 

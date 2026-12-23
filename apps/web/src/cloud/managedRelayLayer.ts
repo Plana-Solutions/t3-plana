@@ -35,12 +35,15 @@ function webAccessTokenStore(relayUrl: string): ManagedRelay.ManagedRelayAccessT
           (entry): entry is ManagedRelay.ManagedRelayAccessTokenCacheEntry =>
             entry !== null &&
             typeof entry === "object" &&
+            typeof entry.accountId === "string" &&
+            typeof entry.relayUrl === "string" &&
             typeof entry.clientId === "string" &&
             typeof entry.accessToken === "string" &&
             typeof entry.thumbprint === "string" &&
             typeof entry.expiresAtMillis === "number" &&
             entry.expiresAtMillis > now &&
-            Array.isArray(entry.scopes),
+            Array.isArray(entry.scopes) &&
+            entry.scopes.every((scope) => typeof scope === "string"),
         );
       } catch {
         return [];
@@ -65,6 +68,19 @@ function webAccessTokenStore(relayUrl: string): ManagedRelay.ManagedRelayAccessT
       }
     }),
   };
+}
+
+export function clearWebAccessTokenStore(): void {
+  try {
+    if (typeof window === "undefined") return;
+    const store = window.sessionStorage;
+    for (let i = store.length - 1; i >= 0; i--) {
+      const key = store.key(i);
+      if (key?.startsWith(RELAY_TOKEN_STORAGE_PREFIX)) store.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
 }
 
 export const layer = (relayUrl: string) =>

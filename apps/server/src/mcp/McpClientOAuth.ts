@@ -278,6 +278,7 @@ const make = Effect.gen(function* () {
   const unsaved = new Map<string, StoredToken>();
   /** In-memory cache of stored grants keyed by `${name}\0${url}` to avoid per-RPC SHA-256 + disk reads. */
   const cachedGrants = new Map<string, StoredToken | null>();
+  let grantVersion = 0;
   const cacheKeyOf = (server: ResolvedMcpServer) => `${server.name}\u0000${urlOf(server) ?? ""}`;
   /** Sign-outs per server, so a start that began before one never publishes its attempt. */
   const signOuts = new Map<string, number>();
@@ -389,21 +390,30 @@ const make = Effect.gen(function* () {
   const readStored = Effect.fn("McpClientOAuth.readStored")(function* (server: ResolvedMcpServer) {
     const cacheKey = cacheKeyOf(server);
     const cached = cachedGrants.get(cacheKey);
-    if (cached !== undefined) {
+    if (cached !== undefined && unsaved.size === 0) {
       return cached !== null && cached.url === urlOf(server) && grantMatches(server, cached)
         ? Option.some(cached)
         : Option.none<StoredToken>();
     }
+    const version = grantVersion;
     const key = yield* keyOf(server);
     const held = unsaved.get(key);
-    const stored =
-      held !== undefined
-        ? Option.some(held)
-        : Option.flatMap(
-            yield* store.get(key).pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>())),
-            (value) => decodeStored(new TextDecoder().decode(value)),
-          );
-    cachedGrants.set(cacheKey, Option.getOrNull(stored));
+    let stored: Option.Option<StoredToken>;
+    if (held !== undefined) {
+      stored = Option.some(held);
+    } else {
+      const read = yield* store.get(key).pipe(Effect.result);
+      if (read._tag === "Failure") {
+        // Never cache a transient secret-store read failure as signed out.
+        return Option.none<StoredToken>();
+      }
+      stored = Option.flatMap(read.success, (value) =>
+        decodeStored(new TextDecoder().decode(value)),
+      );
+      if (grantVersion === version && !unsaved.has(key)) {
+        cachedGrants.set(cacheKey, Option.getOrNull(stored));
+      }
+    }
     return stored.pipe(
       Option.filter((token) => token.url === urlOf(server) && grantMatches(server, token)),
     );
@@ -414,12 +424,14 @@ const make = Effect.gen(function* () {
   ) {
     const text = yield* encodeStored(token);
     yield* store.set(yield* keyOf(server), new TextEncoder().encode(text));
+    grantVersion += 1;
     cachedGrants.set(cacheKeyOf(server), token);
   });
   const forget = (server: ResolvedMcpServer) =>
     keyOf(server).pipe(
       Effect.tap((key) =>
         Effect.sync(() => {
+          grantVersion += 1;
           unsaved.delete(key);
           cachedGrants.set(cacheKeyOf(server), null);
         }),
@@ -679,8 +691,8 @@ const make = Effect.gen(function* () {
     server: ResolvedMcpServer,
     refused?: string,
   ) {
-    // Lock-free fast path when we already hold a cached, non-expiring, non-refused grant.
-    if (refused === undefined) {
+    // Lock-free fast path when no unsaved rotated grants need persistence retry.
+    if (refused === undefined && unsaved.size === 0) {
       const cached = cachedGrants.get(cacheKeyOf(server));
       if (cached !== undefined) {
         if (cached === null || cached.url !== urlOf(server) || !grantMatches(server, cached)) {
@@ -756,8 +768,9 @@ const make = Effect.gen(function* () {
           Effect.tap(() => Effect.sync(() => unsaved.delete(key))),
           Effect.catch(() =>
             Effect.sync(() => {
+              grantVersion += 1;
               unsaved.set(key, next);
-              cachedGrants.set(cacheKeyOf(server), next);
+              cachedGrants.delete(cacheKeyOf(server));
             }).pipe(
               Effect.andThen(
                 Effect.logWarning("mcp-client-oauth.save-failed", { server: server.name }),
@@ -827,6 +840,7 @@ const make = Effect.gen(function* () {
           .remove(key)
           .pipe(Effect.mapError(() => fail(server, `Couldn't sign out of ${server.name}.`)));
         // Only now: if the removal failed, a rotated grant held here is still the current one.
+        grantVersion += 1;
         unsaved.delete(key);
         cachedGrants.set(cacheKeyOf(server), null);
       }),

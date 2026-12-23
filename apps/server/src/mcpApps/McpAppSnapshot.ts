@@ -24,11 +24,13 @@ const encoder = new TextEncoder();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const SNAPSHOT_HTML_CACHE_MAX = 32;
+const SNAPSHOT_HTML_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const SNAPSHOT_MTIME_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 const snapshotHtmlCache = new Map<
   string,
   { readonly html: string; readonly byteLength: number; lastTouchedMs: number }
 >();
+let snapshotHtmlCacheBytes = 0;
 const snapshotWriteQueues = new Map<string, Promise<void>>();
 
 const withSnapshotPathLock = <A, E, R>(
@@ -55,11 +57,22 @@ const withSnapshotPathLock = <A, E, R>(
   );
 
 function rememberSnapshotHtml(filePath: string, html: string, byteLength: number, nowMs: number) {
-  snapshotHtmlCache.delete(filePath);
+  const existing = snapshotHtmlCache.get(filePath);
+  if (existing !== undefined) {
+    snapshotHtmlCacheBytes -= existing.byteLength;
+    snapshotHtmlCache.delete(filePath);
+  }
+  if (byteLength > SNAPSHOT_HTML_CACHE_MAX_BYTES) return;
   snapshotHtmlCache.set(filePath, { html, byteLength, lastTouchedMs: nowMs });
-  if (snapshotHtmlCache.size > SNAPSHOT_HTML_CACHE_MAX) {
-    const oldest = snapshotHtmlCache.keys().next().value;
-    if (oldest !== undefined) snapshotHtmlCache.delete(oldest);
+  snapshotHtmlCacheBytes += byteLength;
+  while (
+    snapshotHtmlCache.size > SNAPSHOT_HTML_CACHE_MAX ||
+    snapshotHtmlCacheBytes > SNAPSHOT_HTML_CACHE_MAX_BYTES
+  ) {
+    const oldest = snapshotHtmlCache.entries().next().value;
+    if (oldest === undefined) break;
+    snapshotHtmlCache.delete(oldest[0]);
+    snapshotHtmlCacheBytes -= oldest[1].byteLength;
   }
 }
 

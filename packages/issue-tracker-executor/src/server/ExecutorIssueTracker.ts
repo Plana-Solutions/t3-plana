@@ -244,16 +244,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
     let known:
       | { readonly fingerprint: string; readonly at: number; readonly apps: ReadonlyArray<CaseApp> }
       | undefined;
-    let probed:
-      | {
-          readonly key: string;
-          readonly at: number;
-          readonly result: {
-            readonly account: string;
-            readonly scopes: ReadonlyArray<{ readonly key: string; readonly name: string }>;
-          };
-        }
-      | undefined;
 
     const callExecutor = <A>(
       operation: string,
@@ -435,24 +425,13 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
           ),
         ),
       probeCredential: Effect.fn("ExecutorIssueTracker.probeCredential")(function* (_, options) {
-        const refresh = options?.refresh === true;
-        const { apps, origin } = yield* caseApps("probeCredential", refresh);
+        const { apps, origin } = yield* caseApps("probeCredential", options?.refresh === true);
         if (apps.length === 0) {
           return yield* failure(
             "probeCredential",
             "failed",
             "No app on this Executor keeps cases. An app needs cases.list, cases.get and desks.list tools.",
           );
-        }
-        const now = yield* Clock.currentTimeMillis;
-        const probeKey = `${known?.fingerprint ?? ""}\u0000${apps.map((a) => a.slug).join(",")}`;
-        if (
-          !refresh &&
-          probed !== undefined &&
-          probed.key === probeKey &&
-          now - probed.at < APPS_TTL_MS
-        ) {
-          return probed.result;
         }
         const listed = yield* Effect.forEach(
           apps,
@@ -484,12 +463,10 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, ExecutorMcp> 
         );
         const failed = listed.flatMap((r) => (Result.isFailure(r) ? [r.failure] : []));
         if (failed.length === listed.length) return yield* failed[0]!;
-        const result = {
+        return {
           account: origin.replace(/^https?:\/\//u, ""),
           scopes: listed.flatMap((r) => (Result.isSuccess(r) ? r.success : [])),
         };
-        probed = { key: probeKey, at: now, result };
-        return result;
       }),
       listIssues: Effect.fn("ExecutorIssueTracker.listIssues")(function* (input) {
         const { app, desk, origin } = yield* requireDesk("listIssues", input.scope, input.refresh);

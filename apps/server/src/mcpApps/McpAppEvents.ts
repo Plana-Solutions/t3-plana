@@ -456,7 +456,6 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     let server = initial;
     for (let reconnecting = false; ; reconnecting = true) {
       const outcome = yield* Effect.gen(function* () {
-        const listenStartedAt = yield* Clock.currentTimeMillis;
         const res = yield* execMcp(
           http.execute(
             statelessRequest(server, nextRpcId++, "subscriptions/listen", {
@@ -473,6 +472,8 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
             ? ("unsupported" as const)
             : ("ended" as const);
         }
+        // Only preserve discoveries started after the subscription headers were accepted.
+        const listenStartedAt = yield* Clock.currentTimeMillis;
         // The catalog may have changed while the event stream was disconnected.
         const rotated = yield* pages.watchCatalog(server, listenStartedAt);
         if (reconnecting) yield* pages.notifyCatalogChanged;

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense } from "react";
 
 import { FileSurfaceLoading } from "../components/files/fileSurfaceChrome";
 import { PreviewPanelShell } from "../components/preview/PreviewPanelShell";
@@ -25,10 +25,6 @@ export function ProjectPageFilePanel({
   environmentId: EnvironmentId;
   appId: string;
 }) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preload file preview chunk while viewing a project page so clicking a file opens without chunk latency
-  useEffect(() => {
-    void loadProjectFilePreview().catch(() => undefined);
-  }, []);
   const file = useAtomValue(projectPageFile);
   return file?.environmentId === environmentId && file.appId === appId ? (
     <PageFile environmentId={environmentId} file={file} />

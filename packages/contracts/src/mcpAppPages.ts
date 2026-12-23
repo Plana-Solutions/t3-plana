@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { McpServerName } from "./agentTools.ts";
+import { AssetCreateUrlResult } from "./assets.ts";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { McpAppCallToolResult } from "./mcpApps.ts";
 
@@ -94,9 +95,9 @@ export const McpAppPageOpened = Schema.Struct({
   /** Pre-signed inline asset URL & proof when `documentId` was supplied on the open request. */
   documentAsset: Schema.optionalKey(
     Schema.Struct({
-      relativeUrl: Schema.String,
-      expiresAt: Schema.String,
-      mcpAppDocumentProof: Schema.String,
+      relativeUrl: AssetCreateUrlResult.fields.relativeUrl,
+      expiresAt: Schema.Number,
+      mcpAppDocumentProof: TrimmedNonEmptyString,
     }),
   ),
   toolCall: Schema.Struct({

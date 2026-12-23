@@ -7,4 +7,5 @@ export function preloadMcpAppPageView(): void {
     preloaded = false;
   });
   void import("../plana/renderPageMarkdown").catch(() => undefined);
+  void import("../plana/ProjectFilePreview").catch(() => undefined);
 }

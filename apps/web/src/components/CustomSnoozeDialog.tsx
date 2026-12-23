@@ -10,8 +10,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import { Button } from "./ui/button";
 import { CalendarIcon, Settings2Icon } from "lucide-react";
-
-const LazyCalendar = lazy(() => import("./ui/calendar").then((m) => ({ default: m.Calendar })));
 import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
@@ -36,6 +34,8 @@ import {
   DialogPanel,
   DialogFooter,
 } from "./ui/dialog";
+
+const LazyCalendar = lazy(() => import("./ui/calendar").then((m) => ({ default: m.Calendar })));
 
 type SnoozeChoice = { readonly snoozedUntil: string };
 type Request = { readonly resolve: (choice: SnoozeChoice | null) => void };

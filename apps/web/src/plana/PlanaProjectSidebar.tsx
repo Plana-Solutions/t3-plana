@@ -101,7 +101,7 @@ import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
 import {
   OPEN_PROJECTS,
-  isStartingProjectChat,
+  startingProjectChat,
   planaDeskProjects,
   projectChatTarget,
   selectedProject,
@@ -232,15 +232,16 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const desk = scope?.app === appId ? scope?.desk : undefined;
   const key = project?.key;
   const title = project?.title;
+  const starting = useAtomValue(startingProjectChat) > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState retains the foreground chat's selection when a property chip leaves the chat route
   useLayoutEffect(() => {
     if (background || !environmentId || !appId || !canOperate) return;
-    if (!desk && isStartingProjectChat()) return;
+    if (!desk && starting) return;
     appAtomRegistry.set(
       planaSidebarView(environmentId, appId),
       desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
     );
-  }, [background, environmentId, appId, canOperate, desk, key, title]);
+  }, [background, environmentId, appId, canOperate, desk, key, title, starting]);
   const app =
     scope && catalog?.app && scope.app !== catalog.app.id
       ? findPropertyApp(catalog.shown, scope.app)
@@ -260,18 +261,20 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   if (!project) return { title: null };
   const matchesProject = (item: ProjectCase) =>
     item.key === project.key &&
-    app !== undefined &&
+    app != null &&
     executorDeskScope(app.id, item.desk) === project.scope;
   const fetched = app
     ? decodeProjectCase(projects.data?.structuredContent).find(matchesProject)
     : undefined;
   const loading = app ? projects.isPending : catalog.loading;
+  // Use the cached open-project list for presentation only; keep draft sending blocked until
+  // the authoritative `cases.get` response confirms the project has not been deleted.
   const fallback =
     !fetched && loading && app
       ? decodeProjectCases(AsyncResult.getOrElse(openList, () => null)).find(matchesProject)
       : undefined;
   const current = fetched ?? fallback;
-  const sendBlock = current && !current.deletedAt ? null : loading ? gt`Loading…` : gt`Unavailable`;
+  const sendBlock = fetched && !fetched.deletedAt ? null : loading ? gt`Loading…` : gt`Unavailable`;
   return {
     title: `${project.displayKey} ${current?.title ?? project.title}`,
     sendBlock,

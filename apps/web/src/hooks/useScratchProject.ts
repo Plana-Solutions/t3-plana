@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -76,7 +77,7 @@ export function createScratchProjectActions(input: {
           (project) =>
             project.environmentId === environmentId &&
             project.archivedAt == null &&
-            project.workspaceRoot === scratchRoot,
+            isScratchProject(project, scratchRoot),
         );
       if (existing !== undefined) return existing;
     }

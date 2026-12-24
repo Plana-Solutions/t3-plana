@@ -1,17 +1,22 @@
 import "../pageLayout.css";
-import { SidebarMenu } from "~/components/ui/sidebar";
+import { SidebarInset, SidebarMenu } from "~/components/ui/sidebar";
+import { Spinner } from "~/components/ui/spinner";
+import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
+import { useBlocker } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import { readCachedSidebarTool, sidebarCacheKey } from "../sidebarCache";
 import { authClient } from "~/auth/planaAuthClient";
-import { planaCatalog } from "../projectSidebarState";
+import { documentLibraryTool, enterPlanaPage, planaCatalog } from "../projectSidebarState";
 import { OPEN_PROJECTS } from "../projectChat";
 import { decodeProperties, decodeProjectCases } from "../projectSidebar.logic";
-import { DocumentLibraryButton } from "./LocalDocumentsButton";
+import { DocumentLibraryButton, useDocumentTarget } from "./LocalDocumentsButton";
 import { ShareRevision } from "./ShareRevision";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useLayoutEffect } from "react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -30,7 +35,11 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "~/components/ui/select";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
-import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { NativePreview, exportBody } from "./NativePreview";
 import {
   projectLink,
@@ -87,15 +96,12 @@ function Links({
 }
 
 export function LocalLibrary({
-  onDirty,
   example,
   scope = "example",
   choices: available = [],
   initialProject = "",
   share,
-  close,
 }: {
-  onDirty?: (dirty: boolean) => void;
   example?: Draft;
   scope?: string;
   choices?: Choice[];
@@ -103,7 +109,6 @@ export function LocalLibrary({
   share?:
     | { org: { name: string; id: string }; environmentId: EnvironmentId; app: string }
     | undefined;
-  close?: () => void;
 }) {
   const [{ library, saveDocument, getDocument }] = useState(() => documents(scope));
   const gt = useGT();
@@ -162,31 +167,36 @@ export function LocalLibrary({
     }
     setBusy(false);
   }
-  const leave = () => !dirty || window.confirm(gt`Leave without saving changes?`);
+  const leave = async () => {
+    if (!dirty) return true;
+    const message = gt`Leave without saving changes?`;
+    return (
+      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message)
+    );
+  };
+  useBlocker({ shouldBlockFn: async () => !(await leave()), enableBeforeUnload: () => dirty });
   function show(value: Draft | null, top?: number) {
     setDraft(value);
     setEdit(false);
     setShowExample(false);
     setDirty(false);
-    onDirty?.(false);
     setLatest(top ?? value?.version ?? 0);
     setHistory(false);
     setEpoch((n) => n + 1);
     setError("");
   }
-  const back = () => {
-    if (busy || !leave()) return;
+  const back = async () => {
+    if (busy || !(await leave())) return;
     show(null);
     void perform(async () => setCatalog(await library()));
   };
-  const open = (id: string, v: number, top?: number) => {
-    if (leave()) void perform(async () => show(await getDocument(id, v), top));
+  const open = async (id: string, v: number, top?: number) => {
+    if (await leave()) void perform(async () => show(await getDocument(id, v), top));
   };
   const change = (v: Draft) => {
     if (busy) return;
     setDraft(v);
     setDirty(true);
-    onDirty?.(true);
   };
   const save = (value: Draft) =>
     perform(async () => {
@@ -217,20 +227,21 @@ export function LocalLibrary({
       </Button>
     );
   const files = draft?.parts ?? [];
-  const docs = catalog?.filter(
+  const matches = catalog?.filter(
     (d) =>
       d.archived === archive &&
-      (!projectId || d.links.includes(projectId)) &&
       [d.name, names(d.links)].join(" ").toLowerCase().includes(query.toLowerCase()),
   );
+  const docs = matches?.filter((d) => !projectId || d.links.includes(projectId));
+  const hiddenByProject = (matches?.length ?? 0) - (docs?.length ?? 0);
   function row(entry: Entry) {
     const html = entry.files.some((f) => f.type === "html");
     return (
       <button
         key={entry.id}
         disabled={busy}
-        onClick={() => open(entry.id, entry.version)}
-        className="flex min-h-(--row-height) w-full items-center gap-2.5 border-b border-border px-2 py-1.5 text-left hover:bg-muted"
+        onClick={() => void open(entry.id, entry.version)}
+        className="flex min-h-(--row-height) w-full items-center gap-2.5 px-3 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span className="shrink-0 text-muted-foreground">
           {html ? <ChartColumnIcon className="size-4" /> : <FileTextIcon className="size-4" />}
@@ -240,12 +251,17 @@ export function LocalLibrary({
             {entry.name}
           </span>
           <span className="text-xs text-muted-foreground">
-            {entry.files
-              .map((f) => f.type)
-              .filter((t) => t !== "json")
-              .join(" + ")
-              .toUpperCase()}{" "}
-            · v{entry.version} {names(entry.links)}
+            {[
+              entry.files
+                .map((f) => f.type)
+                .filter((t) => t !== "json")
+                .join(" + ")
+                .toUpperCase(),
+              "v" + entry.version,
+              names(entry.links),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </span>
         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
@@ -259,53 +275,44 @@ export function LocalLibrary({
       {example && (
         <aside className="hidden w-56 shrink-0 border-r border-border bg-sidebar p-3 text-sidebar-foreground md:block">
           <SidebarMenu>
-            <DocumentLibraryButton onClick={back} />
+            <DocumentLibraryButton onClick={() => void back()} />
           </SidebarMenu>
         </aside>
       )}
-      <div
-        data-plana-page=""
-        className="flex h-full min-w-0 flex-1 flex-col overflow-hidden text-(length:--ui-size)"
-      >
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-(--page-gutter) py-2.5">
-          <div className="flex items-center gap-2">
-            {draft ? (
-              <Button variant="ghost" size="compact" disabled={busy} onClick={back}>
-                <ArrowLeftIcon />
-                {gt`Working documents`}
-              </Button>
-            ) : null}
-            <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
-              {gt`Local`}
-            </span>
-          </div>
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+        <header
+          className={cn(
+            "flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-4",
+            !isElectron && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          )}
+        >
+          {draft ? (
+            <Button variant="ghost" size="xs" disabled={busy} onClick={() => void back()}>
+              <ArrowLeftIcon />
+              {gt`Working documents`}
+            </Button>
+          ) : (
+            <span className="min-w-0 truncate text-sm font-semibold">{gt`Working documents`}</span>
+          )}
           <div className="flex gap-2">
             {draft && !showExample && !edit && !isOld && (
-              <Button variant="outline" size="compact" onClick={() => setEdit(true)}>
+              <Button variant="outline" size="xs" onClick={() => setEdit(true)}>
                 <PencilIcon />
                 {gt`Edit`}
               </Button>
             )}
             {draft?.id && (
-              <Button variant="outline" size="compact" onClick={() => setHistory(!history)}>
+              <Button variant="outline" size="xs" onClick={() => setHistory(!history)}>
                 <HistoryIcon />v{draft.version}
-              </Button>
-            )}
-            {close && (
-              <Button
-                variant="ghost"
-                size="compact"
-                disabled={busy}
-                onClick={() => {
-                  if (leave()) close();
-                }}
-              >
-                {gt`Close`}
               </Button>
             )}
           </div>
         </header>
-        <div className="flex-1 overflow-y-auto scrollbar-gutter-both" key={epoch}>
+        <div
+          data-plana-page=""
+          className="flex-1 overflow-y-auto scrollbar-gutter-both text-(length:--ui-size)"
+          key={epoch}
+        >
           <div
             className={`mx-auto space-y-(--section-gap) px-(--page-gutter) pt-(--page-top) pb-10 ${draft ? "max-w-3xl" : "max-w-(--page-width)"}`}
           >
@@ -317,9 +324,11 @@ export function LocalLibrary({
             {!draft ? (
               <>
                 <div className="space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-3 [--primary:var(--foreground)] [--primary-foreground:var(--background)]">
-                    <h1>{archive ? gt`Archived documents` : gt`Working documents`}</h1>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h1>{gt`Working documents`}</h1>
                     <Button
+                      variant="outline"
+                      size="sm"
                       onClick={() => {
                         show({
                           ...emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]),
@@ -363,10 +372,20 @@ export function LocalLibrary({
                       </Select>
                     </div>
                   )}
-                  <Button variant="outline" onClick={() => setArchive(!archive)}>
-                    <ArchiveIcon />
-                    {archive ? gt`Show active` : gt`Archived documents`}
-                  </Button>
+                  <ToggleGroup
+                    aria-label={gt`Documents to show`}
+                    value={[archive ? "archived" : "active"]}
+                    onValueChange={([value]) => {
+                      if (value) setArchive(value === "archived");
+                    }}
+                  >
+                    <ToggleGroupItem value="active">
+                      {gt({ context: "documents that are not archived" })`Active`}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="archived">
+                      {gt({ context: "documents that are archived" })`Archived`}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
                   {example && (
                     <Button
                       variant="ghost"
@@ -380,12 +399,22 @@ export function LocalLibrary({
                     </Button>
                   )}
                 </div>
-                <div>
-                  {docs?.map(row)}
-                  {docs?.length === 0 && (
-                    <p className="py-6 text-muted-foreground">{gt`No documents here yet.`}</p>
-                  )}
-                </div>
+                {docs && (
+                  <div className="divide-y divide-border/75 overflow-hidden rounded-lg border border-border/75 bg-card/40 shadow-xs/5">
+                    {docs.map(row)}
+                    {docs.length === 0 && (
+                      <div className="flex flex-col items-center gap-2 px-3 py-10 text-center text-muted-foreground">
+                        <FileTextIcon className="size-5" />
+                        <p>{query ? gt`No matches.` : gt`No documents here yet.`}</p>
+                        {hiddenByProject > 0 && (
+                          <Button variant="outline" size="xs" onClick={() => setProjectId("")}>
+                            {gt`All projects`} ({hiddenByProject})
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             ) : (
               <>
@@ -396,7 +425,7 @@ export function LocalLibrary({
                         variant={v === draft.version ? "secondary" : "outline"}
                         size="compact"
                         key={v}
-                        onClick={() => open(draft.id!, v, latest)}
+                        onClick={() => void open(draft.id!, v, latest)}
                       >
                         v{v}
                       </Button>
@@ -405,9 +434,7 @@ export function LocalLibrary({
                 )}
                 {edit ? (
                   <>
-                    <h1 className="text-xl font-semibold">
-                      {draft.id ? gt`Edit document` : gt`Save answer`}
-                    </h1>
+                    <h1>{draft.id ? gt`Edit document` : gt`Save answer`}</h1>
                     <label className="block space-y-2">
                       <span>{gt`Name`}</span>
                       <Input
@@ -482,12 +509,12 @@ export function LocalLibrary({
                       </p>
                     )}
                     {draft.id && (
-                      <>
+                      <div className="space-y-1">
                         <h1>{draft.name}</h1>
                         <p className="text-xs text-muted-foreground">
                           {names(draft.links)} {isOld ? gt`Previous version` : ""}
                         </p>
-                      </>
+                      </div>
                     )}
                     <div data-content="">
                       <NativePreview
@@ -497,7 +524,7 @@ export function LocalLibrary({
                     </div>
                   </>
                 )}
-                <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+                <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4 empty:hidden">
                   {showExample && !edit ? (
                     <Button disabled={busy} onClick={() => void save(draft)}>
                       <BookmarkIcon />
@@ -511,7 +538,7 @@ export function LocalLibrary({
                       variant="ghost"
                       onClick={() => {
                         if (draft.id || showExample) setEdit(false);
-                        else back();
+                        else void back();
                       }}
                     >
                       {gt`Back`}
@@ -559,65 +586,70 @@ export function LocalLibrary({
     </div>
   );
 }
-export default function Workspace({
-  scope,
+export function DocumentsPage({
+  environmentId,
   project,
-  close,
 }: {
-  scope: string;
+  environmentId: EnvironmentId;
   project: DocumentProject | undefined;
-  close: () => void;
 }) {
   const gt = useGT();
-  const [dirty, setDirty] = useState(false);
+  const target = useDocumentTarget(environmentId);
   const catalog = useAtomValue(planaCatalog);
   const { data: org } = authClient.useActiveOrganization();
-  const environmentId = catalog?.environmentId;
-  const app = catalog?.app;
-  const choices: Choice[] =
-    app && environmentId
-      ? [
-          ...decodeProperties(
-            readCachedSidebarTool(sidebarCacheKey(environmentId, app.id + ".properties.list", {})),
-          ).map((p) => ({
-            id: "p:" + p.id,
-            title: p.title,
-            ...(p.sourceFolder ? { folder: p.sourceFolder } : {}),
-          })),
-          ...decodeProjectCases(
-            readCachedSidebarTool(
-              sidebarCacheKey(environmentId, app.id + ".cases.list", OPEN_PROJECTS),
-            ),
-          ).map((c) => ({ id: projectLink(c), title: c.title })),
-        ]
-      : [];
-  const initialProject = project ? projectLink(project, app?.id) : "";
-  if (project && !choices.some((c) => c.id === initialProject))
-    choices.push({ id: initialProject, title: project.title });
+  const appId = target?.appId;
+  const link = project && projectLink(project, appId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the page's project to the Plana sidebar registry before paint, as MCP pages do
+  useLayoutEffect(() => {
+    if (!appId || !project) return;
+    enterPlanaPage(appAtomRegistry, environmentId, documentLibraryTool({ id: appId }), {
+      project: { app: project.app ?? appId, desk: project.desk, key: project.key },
+    });
+  }, [environmentId, appId, project]);
+  const choices: Choice[] = appId
+    ? [
+        ...decodeProperties(
+          readCachedSidebarTool(sidebarCacheKey(environmentId, appId + ".properties.list", {})),
+        ).map((p) => ({
+          id: "p:" + p.id,
+          title: p.title,
+          ...(p.sourceFolder ? { folder: p.sourceFolder } : {}),
+        })),
+        ...decodeProjectCases(
+          readCachedSidebarTool(
+            sidebarCacheKey(environmentId, appId + ".cases.list", OPEN_PROJECTS),
+          ),
+        ).map((c) => ({ id: projectLink(c), title: c.title })),
+      ]
+    : [];
+  if (project && link && !choices.some((c) => c.id === link))
+    choices.push({ id: link, title: project.title });
   return (
-    <Dialog
-      open
-      onOpenChange={(v) => {
-        if (
-          !v &&
-          (!dirty || window.confirm(gt`Close working documents and discard unsaved changes?`))
-        )
-          close();
-      }}
+    <SidebarInset
+      {...workspaceAreaProps("home", 1, gt`Working documents`)}
+      role="main"
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <DialogPopup showCloseButton={false} className="h-[88dvh] w-[94vw] max-w-6xl">
-        <DialogTitle className="sr-only">{gt`Working documents`}</DialogTitle>
-        <LocalLibrary
-          onDirty={setDirty}
-          close={close}
-          scope={scope}
-          initialProject={initialProject}
-          choices={choices}
-          share={
-            org && app?.filesTool && environmentId ? { org, environmentId, app: app.id } : undefined
-          }
-        />
-      </DialogPopup>
-    </Dialog>
+      {isElectron ? <WorkspacePageHeader electron /> : null}
+      <div className="min-h-0 flex-1 bg-background">
+        {target && !target.app ? (
+          <LocalLibrary
+            key={JSON.stringify([target.scope, link])}
+            scope={target.scope}
+            initialProject={link ?? ""}
+            choices={choices}
+            share={org && target.filesTool ? { org, environmentId, app: target.appId } : undefined}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+            {catalog?.app === null && catalog.loading ? (
+              <Spinner className="size-5" />
+            ) : (
+              <p>{gt`This page is not available.`}</p>
+            )}
+          </div>
+        )}
+      </div>
+    </SidebarInset>
   );
 }

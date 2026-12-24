@@ -546,7 +546,8 @@ export const devDocumentAppId =
     ? "cpamp-trial"
     : null;
 
-export const documentLibraryTool = (app: McpAppPagesApp) => app.id + ".artifacts.library";
+export const documentLibraryTool = (app: Pick<McpAppPagesApp, "id">) =>
+  app.id + ".artifacts.library";
 
 export function hasDocumentLibrary(app: McpAppPagesApp) {
   const tool = documentLibraryTool(app);

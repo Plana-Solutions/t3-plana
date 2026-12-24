@@ -486,6 +486,7 @@ function ActionRow(props: {
 function browserDocuments(
   target: PlanaSidebarTarget,
   canOpen: boolean,
+  onNavigate: () => void,
   project?: Pick<ProjectCase, "desk" | "key" | "title">,
 ) {
   if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
@@ -493,7 +494,13 @@ function browserDocuments(
   if (library && target.hidden.includes(library.id)) return null;
   return {
     pageTool: library ? documentLibraryTool(library) : null,
-    item: <DocumentSidebar environmentId={target.environmentId} project={project} />,
+    item: (
+      <DocumentSidebar
+        environmentId={target.environmentId}
+        project={project && { app: target.app.id, ...project }}
+        onNavigate={onNavigate}
+      />
+    ),
   };
 }
 
@@ -506,7 +513,7 @@ function ProjectApps(props: {
 }) {
   const { target } = props;
   const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const documents = browserDocuments(target, canOpenPages, {
+  const documents = browserDocuments(target, canOpenPages, props.onNavigate, {
     desk: props.desk,
     key: props.caseKey,
     title: props.title,
@@ -545,7 +552,7 @@ function AppsSection(props: {
 }) {
   const { environmentId } = props.target;
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const documents = browserDocuments(props.target, canOpenPages);
+  const documents = browserDocuments(props.target, canOpenPages, props.onNavigate);
   return (
     <SidebarSection
       section="apps"

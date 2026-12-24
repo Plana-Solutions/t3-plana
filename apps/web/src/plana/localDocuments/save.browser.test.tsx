@@ -9,7 +9,9 @@ import { ToastProvider, AnchoredToastProvider } from "~/components/ui/toast";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { randomUUID } from "~/lib/utils";
 import { DocumentSidebar, LocalDocumentsButton } from "./LocalDocumentsButton";
-import { documents } from "./files";
+import { documents, type DocumentProject } from "./files";
+import { DocumentsPage } from "./Workspace";
+import { useLocation } from "@tanstack/react-router";
 import "~/index.css";
 const mocks = vi.hoisted(() => ({
   userId: "test",
@@ -66,9 +68,17 @@ vi.mock("../projectSidebarState", async (original) => {
     appTool: mocks.command,
   };
 });
+function DocumentsOutlet({ environmentId }: { environmentId: EnvironmentId }) {
+  const location = useLocation();
+  const { project } = location.search as { project?: DocumentProject };
+  return location.pathname === "/env/documents" ? (
+    <DocumentsPage environmentId={environmentId} project={project} />
+  ) : null;
+}
 it.each([false, true])(
-  "saves once without a dialog using the configured store (native = %s)",
+  "saves once and opens the library as a page using the configured store (native = %s)",
   async (native) => {
+    await page.viewport(1280, 800);
     mocks.native = native;
     appAtomRegistry.refresh(planaCatalog);
     mocks.saveAnswer.mockClear();
@@ -103,6 +113,7 @@ it.each([false, true])(
                 <main>
                   <LocalDocumentsButton source={source} />
                 </main>
+                <DocumentsOutlet environmentId={environmentId} />
               </SharedTooltipProvider>
             </AnchoredToastProvider>
           </ToastProvider>
@@ -141,18 +152,16 @@ it.each([false, true])(
       parts: [],
       version: 0,
     });
-    await button("Arbetsdokument").click();
+    await screen.getByRole("link", { name: "Arbetsdokument" }).click();
     const filter = page.getByRole("combobox");
     await expect.element(filter).toHaveTextContent("Gustavsberg");
     await expect.element(page.getByText("Entréstudie", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Other desk")).not.toBeInTheDocument();
-    await filter.click();
-    await page.getByRole("option", { name: "Alla projekt" }).click();
+    await page.getByRole("textbox").fill("Other desk");
+    await page.getByRole("button", { name: "Alla projekt (1)" }).click();
     await expect.element(page.getByText("Other desk")).toBeVisible();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: /Entréstudie/ })
-      .click();
+    await page.getByRole("textbox").fill("");
+    await page.getByRole("button", { name: /Entréstudie/ }).click();
     await expect.element(page.getByRole("heading", { name: "Entréstudie" }).first()).toBeVisible();
     expect(mocks.command).not.toHaveBeenCalled();
   },

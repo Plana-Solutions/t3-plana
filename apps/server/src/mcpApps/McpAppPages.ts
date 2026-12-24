@@ -45,7 +45,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { MCP_APP_PAGE_ATTACHMENT_PREFIX } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
-import { expandServerTransport as sharedExpandServerTransport } from "../mcp/mcpEnvironmentReferences.ts";
+import {
+  environmentReferenceNames,
+  expandServerTransport as sharedExpandServerTransport,
+} from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { snapshotMcpApp } from "./McpAppSnapshot.ts";
 
@@ -101,6 +104,7 @@ export class McpAppPages extends Context.Service<
     readonly knownReads: (server: string) => Effect.Effect<ReadonlySet<string>>;
     readonly watchCatalog: (
       server: McpAppPagesResolvedServer,
+      listenStartedAt?: number,
     ) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
     readonly invalidateCatalog: Effect.Effect<void>;
     /** Drop discovery and tell clients to re-list without reopening their current frames. */
@@ -136,6 +140,7 @@ export const PAGE_DOCUMENT_PREFIX = MCP_APP_PAGE_ATTACHMENT_PREFIX;
 const CONNECT_TIMEOUT = "30 seconds";
 const REQUEST_TIMEOUT = "30 seconds";
 const TOOLS_CACHE_TTL_MS = 60_000;
+const WATCHED_TOOLS_CACHE_TTL_MS = 5 * 60_000;
 
 /** Executor's app slug: the tool-name prefix before the first ".". */
 const appIdOf = (toolName: string) => {
@@ -288,6 +293,8 @@ interface PagesServer {
   /** Changes with the server's name and address, so its documents stop being served. */
   readonly key: string;
   readonly hidden: ReadonlySet<string>;
+  readonly ready: ResolvedMcpServer | undefined;
+  readonly missing: ReadonlyArray<string>;
 }
 
 interface LiveConnection {
@@ -331,31 +338,38 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
   serverName: string,
 ) {
   let snapshot:
-    | { tools: ReadonlyArray<McpSchema.Tool>; reads: ReadonlySet<string>; expires: number }
+    | { tools: ReadonlyArray<McpSchema.Tool>; reads: ReadonlySet<string>; listedAt: number }
     | undefined;
+  let startedAt: number | undefined;
   // A new listing replaces the tool objects, even on a deploy that keeps the same URI.
   const documents = new WeakMap<McpSchema.Tool, McpAppReference>();
   const list = yield* Effect.cachedWithTTL(
     Effect.gen(function* () {
+      const begun = yield* Clock.currentTimeMillis;
+      if (startedAt === undefined || begun < startedAt) startedAt = begun;
       const tools = yield* client.listTools({ timeout: REQUEST_TIMEOUT });
+      startedAt = begun;
       snapshot = {
         tools,
         reads: readTools(tools, serverName),
-        expires: (yield* Clock.currentTimeMillis) + TOOLS_CACHE_TTL_MS,
+        listedAt: yield* Clock.currentTimeMillis,
       };
       return tools;
     }),
     0,
   );
-  const cached = Effect.gen(function* () {
+  const cached = Effect.fn("McpAppPages.discovery.cached")(function* (watched = false) {
+    if (snapshot === undefined) return undefined;
     const now = yield* Clock.currentTimeMillis;
-    return snapshot && now < snapshot.expires ? snapshot.tools : undefined;
+    const ttl = watched ? WATCHED_TOOLS_CACHE_TTL_MS : TOOLS_CACHE_TTL_MS;
+    return now < snapshot.listedAt + ttl ? snapshot.tools : undefined;
   });
   return {
     list,
     cached,
     documents,
     reads: () => snapshot?.reads,
+    startedBefore: (timestamp: number) => startedAt !== undefined && startedAt <= timestamp,
   };
 });
 
@@ -442,15 +456,25 @@ const make = Effect.gen(function* () {
   const expandServerTransport = (name: string, transport: PagesServer["config"]["transport"]) =>
     sharedExpandServerTransport(name, transport, spawner);
 
+  let memoizedServer:
+    | { readonly settings: object; readonly value: PagesServer | undefined }
+    | undefined;
+
   const currentServer = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    if (current !== undefined && memoizedServer?.settings === current) {
+      return memoizedServer.value;
+    }
     const name = current?.mcpAppPages.server ?? "";
     const entry = name === "" ? undefined : current?.mcpServers[name];
     if (current === undefined || entry === undefined || entry.transport.type !== "http") {
+      if (current !== undefined) memoizedServer = { settings: current, value: undefined };
       return undefined;
     }
     const httpEntry = entry as PagesServer["config"];
-    const { ready } = yield* expandServerTransport(name, httpEntry.transport);
+    const hasEnvRefs =
+      environmentReferenceNames([{ name, transport: httpEntry.transport }]).length > 0;
+    const { ready, missing } = yield* expandServerTransport(name, httpEntry.transport);
     const credentialKey =
       ready !== undefined && ready.transport.type === "http"
         ? encodeJson(
@@ -459,13 +483,17 @@ const make = Effect.gen(function* () {
               .toSorted(([a], [b]) => a.localeCompare(b)),
           )
         : encodeJson(httpEntry.transport.headers);
-    return {
+    const resolved: PagesServer = {
       name,
       config: httpEntry,
       fingerprint: encodeJson([name, httpEntry.transport, credentialKey]),
       key: shortHash(`${name}\u0000${httpEntry.transport.url}\u0000${credentialKey}`),
       hidden: new Set(current.mcpAppPages.hidden),
-    } satisfies PagesServer;
+      ready,
+      missing,
+    };
+    if (!hasEnvRefs) memoizedServer = { settings: current, value: resolved };
+    return resolved;
   });
 
   /** T3's OAuth token for the server, if it holds a sign-in. */
@@ -496,7 +524,7 @@ const make = Effect.gen(function* () {
     server: PagesServer,
     refusedToken: string | undefined,
   ) {
-    const { ready, missing } = yield* expandServerTransport(server.name, server.config.transport);
+    const { ready, missing } = server;
     if (ready === undefined || ready.transport.type !== "http") {
       return yield* fail(
         "request-failed",
@@ -657,7 +685,7 @@ const make = Effect.gen(function* () {
       connection.discovery = yield* makeDiscovery(connection.client, connection.resolved.name);
   });
 
-  const watchCatalog = (server: McpAppPagesResolvedServer) =>
+  const watchCatalog = (server: McpAppPagesResolvedServer, listenStartedAt?: number) =>
     Effect.acquireRelease(
       Effect.gen(function* () {
         const rotated = yield* Deferred.make<void>();
@@ -673,8 +701,15 @@ const make = Effect.gen(function* () {
             yield* Deferred.succeed(rotated, undefined);
           }
         }
-        // Deployments between initial discovery and stream establishment went unobserved.
-        yield* dropToolCache;
+        // Only drop a discovery that started before the subscription stream opened; a listing that
+        // began after listenStartedAt is already covered by this stream's notifications.
+        if (
+          listenStartedAt === undefined ||
+          live === undefined ||
+          live.discovery.startedBefore(listenStartedAt)
+        ) {
+          yield* dropToolCache;
+        }
         return rotated;
       }),
       (rotated) =>
@@ -693,10 +728,11 @@ const make = Effect.gen(function* () {
     withConnection(server, (connection) =>
       Effect.gen(function* () {
         const discovery = connection.discovery;
+        const watched = isWatched(connection);
         // A deployment can make a page writable before the catalog change notification arrives.
         const speculative = open?.reuseCatalog === "fresh-read-only";
-        const reuse = open?.reuseCatalog === true && isWatched(connection);
-        const snapshot = !open || reuse ? yield* discovery.cached : undefined;
+        const reuse = open?.reuseCatalog === true && watched;
+        const snapshot = !open || reuse ? yield* discovery.cached(watched) : undefined;
         // Keep speculative discovery separate so it cannot evict other pages’ warm documents.
         const tools = speculative
           ? yield* connection.client.listTools({ timeout: REQUEST_TIMEOUT })
@@ -706,7 +742,7 @@ const make = Effect.gen(function* () {
         const tool = tools.find(
           (candidate) => candidate.name === name && (!speculative || isAppRead(candidate)),
         );
-        const document = reuse && tool ? discovery.documents.get(tool) : undefined;
+        const document = tool && reuse ? discovery.documents.get(tool) : undefined;
         const warm =
           open && tool && document
             ? {
@@ -759,13 +795,14 @@ const make = Effect.gen(function* () {
     const server = yield* currentServer;
     if (server === undefined) return { _tag: "off" } as const;
     const requested = input.rowApps && new Set(input.rowApps);
-    return yield* withConnection(server, (connection) =>
-      requested?.size
-        ? connection.discovery.cached.pipe(
-            Effect.filterOrElse(Predicate.isNotUndefined, () => connection.discovery.list),
-          )
-        : connection.discovery.list,
-    ).pipe(
+    return yield* withConnection(server, (connection) => {
+      const watched = isWatched(connection);
+      return requested && requested.size > 0
+        ? connection.discovery
+            .cached(watched)
+            .pipe(Effect.filterOrElse(Predicate.isNotUndefined, () => connection.discovery.list))
+        : connection.discovery.list;
+    }).pipe(
       Effect.flatMap((tools) => {
         const pageApps = new Set(
           tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
@@ -826,6 +863,7 @@ const make = Effect.gen(function* () {
     page: Effect.Success<ReturnType<typeof resolvePage>>,
     input: McpAppOpenPageInput,
   ) {
+    // Keep separate retry boundaries so a resource read auth/session retry never replays a writable tool call.
     const [contents, result] = yield* Effect.all(
       [
         withConnection(page.server, (connection) =>
@@ -930,7 +968,7 @@ const make = Effect.gen(function* () {
     const connection = live;
     if (!connection || connection.resolved.name !== name) return new Set<string>();
     const discovery = connection.discovery;
-    if (!isWatched(connection) && !(yield* discovery.cached)) return new Set<string>();
+    if (!isWatched(connection) && !(yield* discovery.cached(false))) return new Set<string>();
     return discovery.reads() ?? new Set<string>();
   });
 
@@ -976,9 +1014,11 @@ const make = Effect.gen(function* () {
   const activeServer: McpAppPages["Service"]["activeServer"] = Effect.gen(function* () {
     const server = yield* currentServer;
     if (server === undefined) return undefined;
-    const { ready } = yield* expandServerTransport(server.name, server.config.transport);
     return {
-      url: ready?.transport.type === "http" ? ready.transport.url : server.config.transport.url,
+      url:
+        server.ready?.transport.type === "http"
+          ? server.ready.transport.url
+          : server.config.transport.url,
       fingerprint: server.fingerprint,
       hidden: server.hidden,
     };

@@ -189,6 +189,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
           Effect.forever,
           Effect.forkScoped,
         );
+        // Restore files first. The database marks a complete restore on subsequent boots.
         yield* deps.restoreFiles(config.stateDir, target);
         yield* deps.runCommand({
           command: "litestream",

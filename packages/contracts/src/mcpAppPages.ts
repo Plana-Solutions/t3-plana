@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { McpServerName } from "./agentTools.ts";
+import { AssetCreateUrlResult } from "./assets.ts";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { McpAppCallToolResult } from "./mcpApps.ts";
 
@@ -71,6 +72,8 @@ export const McpAppOpenPageInput = Schema.Struct({
   reuseCatalog: Schema.optionalKey(
     Schema.Union([Schema.Boolean, Schema.Literal("fresh-read-only")]),
   ),
+  /** Optional per-frame document id so the server can pre-sign the document URL in one round-trip. */
+  documentId: Schema.optionalKey(TrimmedNonEmptyString),
   arguments: ToolArguments,
 });
 export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;
@@ -89,6 +92,14 @@ export type McpAppPageVisit = typeof McpAppPageVisit.Type;
 export const McpAppPageOpened = Schema.Struct({
   /** A `McpAppReference`, read with `readMcpAppReference` as thread items are. */
   document: Schema.Unknown,
+  /** Pre-signed inline asset URL & proof when `documentId` was supplied on the open request. */
+  documentAsset: Schema.optionalKey(
+    Schema.Struct({
+      relativeUrl: AssetCreateUrlResult.fields.relativeUrl,
+      expiresAt: Schema.Number,
+      mcpAppDocumentProof: TrimmedNonEmptyString,
+    }),
+  ),
   toolCall: Schema.Struct({
     /** The tool that opened this page, for hostContext.toolInfo in ui/initialize. */
     tool: Schema.optionalKey(Schema.Unknown),

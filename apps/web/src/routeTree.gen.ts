@@ -57,8 +57,8 @@ import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.setti
 import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.access'
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
-import { Route as ChatEnvironmentIdDocumentsRouteImport } from './routes/_chat.$environmentId.documents'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
+import { Route as ChatEnvironmentIdPagesDocumentsRouteImport } from './routes/_chat.$environmentId.pages.documents'
 import { Route as ChatEnvironmentIdPagesPageToolRouteImport } from './routes/_chat.$environmentId.pages.$pageTool'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
@@ -307,16 +307,16 @@ const ChatDraftDraftIdRoute = ChatDraftDraftIdRouteImport.update({
   path: '/draft/$draftId',
   getParentRoute: () => ChatRoute,
 } as any)
-const ChatEnvironmentIdDocumentsRoute =
-  ChatEnvironmentIdDocumentsRouteImport.update({
-    id: '/$environmentId/documents',
-    path: '/$environmentId/documents',
-    getParentRoute: () => ChatRoute,
-  } as any)
 const ChatEnvironmentIdThreadIdRoute =
   ChatEnvironmentIdThreadIdRouteImport.update({
     id: '/$environmentId/$threadId',
     path: '/$environmentId/$threadId',
+    getParentRoute: () => ChatRoute,
+  } as any)
+const ChatEnvironmentIdPagesDocumentsRoute =
+  ChatEnvironmentIdPagesDocumentsRouteImport.update({
+    id: '/$environmentId/pages/documents',
+    path: '/$environmentId/pages/documents',
     getParentRoute: () => ChatRoute,
   } as any)
 const ChatEnvironmentIdPagesPageToolRoute =
@@ -352,7 +352,6 @@ export interface FileRoutesByFullPath {
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
-  '/$environmentId/documents': typeof ChatEnvironmentIdDocumentsRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
@@ -385,6 +384,7 @@ export interface FileRoutesByFullPath {
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/$environmentId/pages/$pageTool': typeof ChatEnvironmentIdPagesPageToolRoute
+  '/$environmentId/pages/documents': typeof ChatEnvironmentIdPagesDocumentsRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -405,7 +405,6 @@ export interface FileRoutesByTo {
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/': typeof ChatIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
-  '/$environmentId/documents': typeof ChatEnvironmentIdDocumentsRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
@@ -438,6 +437,7 @@ export interface FileRoutesByTo {
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/$environmentId/pages/$pageTool': typeof ChatEnvironmentIdPagesPageToolRoute
+  '/$environmentId/pages/documents': typeof ChatEnvironmentIdPagesDocumentsRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -460,7 +460,6 @@ export interface FileRoutesById {
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/_chat/': typeof ChatIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
-  '/_chat/$environmentId/documents': typeof ChatEnvironmentIdDocumentsRoute
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
   '/_chat/settings/access': typeof ChatSettingsAccessRoute
@@ -493,6 +492,7 @@ export interface FileRoutesById {
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/_chat/$environmentId/pages/$pageTool': typeof ChatEnvironmentIdPagesPageToolRoute
+  '/_chat/$environmentId/pages/documents': typeof ChatEnvironmentIdPagesDocumentsRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -515,7 +515,6 @@ export interface FileRouteTypes {
     | '/workflows'
     | '/projects/$projectKey'
     | '/$environmentId/$threadId'
-    | '/$environmentId/documents'
     | '/draft/$draftId'
     | '/settings/about'
     | '/settings/access'
@@ -548,6 +547,7 @@ export interface FileRouteTypes {
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
     | '/$environmentId/pages/$pageTool'
+    | '/$environmentId/pages/documents'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -568,7 +568,6 @@ export interface FileRouteTypes {
     | '/projects/$projectKey'
     | '/'
     | '/$environmentId/$threadId'
-    | '/$environmentId/documents'
     | '/draft/$draftId'
     | '/settings/about'
     | '/settings/access'
@@ -601,6 +600,7 @@ export interface FileRouteTypes {
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
     | '/$environmentId/pages/$pageTool'
+    | '/$environmentId/pages/documents'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -622,7 +622,6 @@ export interface FileRouteTypes {
     | '/projects/$projectKey'
     | '/_chat/'
     | '/_chat/$environmentId/$threadId'
-    | '/_chat/$environmentId/documents'
     | '/_chat/draft/$draftId'
     | '/_chat/settings/about'
     | '/_chat/settings/access'
@@ -655,6 +654,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/worktrees'
     | '/threads/$environmentId/$threadId'
     | '/_chat/$environmentId/pages/$pageTool'
+    | '/_chat/$environmentId/pages/documents'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -1010,18 +1010,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatDraftDraftIdRouteImport
       parentRoute: typeof ChatRoute
     }
-    '/_chat/$environmentId/documents': {
-      id: '/_chat/$environmentId/documents'
-      path: '/$environmentId/documents'
-      fullPath: '/$environmentId/documents'
-      preLoaderRoute: typeof ChatEnvironmentIdDocumentsRouteImport
-      parentRoute: typeof ChatRoute
-    }
     '/_chat/$environmentId/$threadId': {
       id: '/_chat/$environmentId/$threadId'
       path: '/$environmentId/$threadId'
       fullPath: '/$environmentId/$threadId'
       preLoaderRoute: typeof ChatEnvironmentIdThreadIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/$environmentId/pages/documents': {
+      id: '/_chat/$environmentId/pages/documents'
+      path: '/$environmentId/pages/documents'
+      fullPath: '/$environmentId/pages/documents'
+      preLoaderRoute: typeof ChatEnvironmentIdPagesDocumentsRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/$environmentId/pages/$pageTool': {
@@ -1118,9 +1118,9 @@ interface ChatRouteChildren {
   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
   ChatIndexRoute: typeof ChatIndexRoute
   ChatEnvironmentIdThreadIdRoute: typeof ChatEnvironmentIdThreadIdRoute
-  ChatEnvironmentIdDocumentsRoute: typeof ChatEnvironmentIdDocumentsRoute
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
   ChatEnvironmentIdPagesPageToolRoute: typeof ChatEnvironmentIdPagesPageToolRoute
+  ChatEnvironmentIdPagesDocumentsRoute: typeof ChatEnvironmentIdPagesDocumentsRoute
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 
@@ -1133,9 +1133,9 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatWorkflowsRoute: ChatWorkflowsRoute,
   ChatIndexRoute: ChatIndexRoute,
   ChatEnvironmentIdThreadIdRoute: ChatEnvironmentIdThreadIdRoute,
-  ChatEnvironmentIdDocumentsRoute: ChatEnvironmentIdDocumentsRoute,
   ChatDraftDraftIdRoute: ChatDraftDraftIdRoute,
   ChatEnvironmentIdPagesPageToolRoute: ChatEnvironmentIdPagesPageToolRoute,
+  ChatEnvironmentIdPagesDocumentsRoute: ChatEnvironmentIdPagesDocumentsRoute,
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute:
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,
 }

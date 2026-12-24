@@ -76,7 +76,7 @@ vi.mock("../projectSidebarState", async (original) => {
 function DocumentsOutlet({ environmentId }: { environmentId: EnvironmentId }) {
   const location = useLocation();
   const { project } = location.search as { project?: DocumentProject };
-  return location.pathname === "/env/documents" ? (
+  return location.pathname === "/env/pages/documents" ? (
     <DocumentsPage environmentId={environmentId} project={project} />
   ) : null;
 }

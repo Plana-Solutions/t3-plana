@@ -222,7 +222,7 @@ export function DocumentSidebar({
   // The title in the URL goes stale after a rename, so only the project's identity counts.
   const active = useLocation({
     select: ({ pathname, search }) =>
-      pathname === `/${environmentId}/documents` &&
+      pathname === `/${environmentId}/pages/documents` &&
       linkOf(isDocumentProject(search.project) ? search.project : undefined) === linkOf(project),
   });
   return target ? (
@@ -230,7 +230,7 @@ export function DocumentSidebar({
       isActive={active}
       render={
         <Link
-          to="/$environmentId/documents"
+          to="/$environmentId/pages/documents"
           params={{ environmentId }}
           search={project ? { project } : {}}
           preload="intent"

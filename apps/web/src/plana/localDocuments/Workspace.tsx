@@ -658,9 +658,9 @@ export function DocumentsPage({
   const { isLoaded, orgId, userId } = usePlanaAuth();
   // Follow the catalog, but never let it unmount a library with unsaved edits.
   const [kept, setKept] = useState(live);
-  const [dirty, setDirty] = useState(false);
+  const [dirtyScope, setDirtyScope] = useState<string | null>(null);
   const sameAccount = kept?.scope === JSON.stringify([orgId, userId, environmentId, kept?.appId]);
-  const hold = sameAccount && (dirty || !live);
+  const hold = sameAccount && (dirtyScope === kept?.scope || !live);
   if (live && !hold && live.scope !== kept?.scope) setKept(live);
   const target = hold ? kept : live;
   const { data: org } = authClient.useActiveOrganization();
@@ -718,12 +718,12 @@ export function DocumentsPage({
             initialProject={link ?? ""}
             choices={choices}
             isSamePage={({ pathname, search }) =>
-              pathname === `/${environmentId}/documents` &&
+              pathname === `/${environmentId}/pages/documents` &&
               ("project" in search && isDocumentProject(search.project)
                 ? projectLink(search.project, appId)
                 : undefined) === link
             }
-            onDirty={setDirty}
+            onDirty={(dirty) => setDirtyScope(dirty ? target.scope : null)}
             onStay={syncSidebar}
             share={org && target.filesTool ? { org, environmentId, app: target.appId } : undefined}
           />

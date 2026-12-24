@@ -5,7 +5,7 @@ import { localDocumentsEnabled } from "../plana/localDocuments/LocalDocumentsBut
 import { isDocumentProject, type DocumentProject } from "../plana/localDocuments/files";
 import { DocumentsPage } from "../plana/localDocuments/Workspace";
 
-export const Route = createFileRoute("/_chat/$environmentId/documents")({
+export const Route = createFileRoute("/_chat/$environmentId/pages/documents")({
   validateSearch: (search: Record<string, unknown>): { project?: DocumentProject } =>
     isDocumentProject(search.project) ? { project: search.project } : {},
   beforeLoad: () => {

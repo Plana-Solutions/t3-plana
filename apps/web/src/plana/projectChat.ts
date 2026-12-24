@@ -100,13 +100,8 @@ export const selectedProject = Atom.family(
       const loading = AsyncResult.isInitial(result) || result.waiting;
       let base = displayed ?? fetched;
       if (!base && loading) {
-        const listResult = get(
-          appTool(environmentId, app.showCaseTool, `${app.id}.cases.list`, OPEN_PROJECTS),
-        );
-        const liveList = AsyncResult.getOrElse(listResult, () => null);
         const listKey = sidebarCacheKey(environmentId, `${app.id}.cases.list`, OPEN_PROJECTS);
         base =
-          decodeProjectCases(liveList).find(matches) ??
           decodeProjectCase(readCachedSidebarTool(cacheKey)).find(matches) ??
           decodeProjectCases(readCachedSidebarTool(listKey)).find(matches);
       }

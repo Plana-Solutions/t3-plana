@@ -348,6 +348,7 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
       const begun = yield* Clock.currentTimeMillis;
       if (startedAt === undefined || begun < startedAt) startedAt = begun;
       const tools = yield* client.listTools({ timeout: REQUEST_TIMEOUT });
+      startedAt = begun;
       snapshot = {
         tools,
         reads: readTools(tools, serverName),
@@ -368,7 +369,7 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
     cached,
     documents,
     reads: () => snapshot?.reads,
-    startedBefore: (timestamp: number) => startedAt !== undefined && startedAt < timestamp,
+    startedBefore: (timestamp: number) => startedAt !== undefined && startedAt <= timestamp,
   };
 });
 

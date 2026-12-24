@@ -67,7 +67,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
-import { isChunkLoadError } from "../lib/chunkReloadGuard";
+import { isChunkLoadError, reloadOnceForChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
 const GuestShareDialogHost = lazy(() =>
@@ -131,6 +131,7 @@ class OptionalHostBoundary extends Component<
     return { failed: true };
   }
   override componentDidCatch(error: unknown) {
+    if (isChunkLoadError(error) && reloadOnceForChunkLoadError()) return;
     console.error("Optional host failed to render", error);
   }
   override render() {

@@ -13,7 +13,7 @@ import { Button } from "../components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { HtmlRenderDocument } from "../components/files/BrowserDocumentFrame";
 import { localDocumentsEnabled } from "./localDocuments/LocalDocumentsButton";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { resolveAssetUrl } from "../assets/assetUrls";
 import { AttachmentFilePreview } from "../components/files/AttachmentFilePreview";
@@ -69,8 +69,7 @@ export default function ProjectFilePreview(props: {
   const [report, setReport] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [direct, setDirect] = useState(false);
-  const resolvedOnceRef = useRef(false);
-  const sign = async (bypassCache?: boolean) => {
+  const sign = async () => {
     const access = await presignProjectFile(appAtomRegistry, {
       environmentId,
       pageTool,
@@ -78,7 +77,6 @@ export default function ProjectFilePreview(props: {
       desk,
       caseKey,
       key,
-      ...(bypassCache ? { bypassCache: true } : {}),
     });
     if (!access) throw new Error(gt`Could not open file.`);
     return access;
@@ -114,9 +112,7 @@ export default function ProjectFilePreview(props: {
       });
     // Overlap sandbox URL minting with Executor files.presign; only adopt if presign confirms the exact path.
     const speculativeAsset = candidate ? mintSandboxUrl(candidate).catch(() => null) : null;
-    const isRetry = disposition === undefined && resolvedOnceRef.current;
-    if (disposition === undefined) resolvedOnceRef.current = true;
-    const access = await sign(isRetry);
+    const access = await sign();
     const { sandboxPath, modelContext } = access;
     setContext(
       modelContext

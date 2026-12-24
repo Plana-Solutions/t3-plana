@@ -12,7 +12,7 @@ import {
 } from "./localDocuments/LocalDocumentsButton";
 import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
 import { useRightPanelStore } from "../rightPanelStore";
-import type { ProjectCase, PropertyApp } from "./projectSidebar.logic";
+import { isReadOnlyPageTool, type ProjectCase, type PropertyApp } from "./projectSidebar.logic";
 
 type Props = Pick<ComponentProps<typeof ThreadDetailsCard>, "threadRef" | "anchor" | "handle"> & {
   readonly app: PropertyApp;
@@ -56,7 +56,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
           </div>
           {properties?.map((property) => {
             const prefetch = () =>
-              prefetchAppPage(true, {
+              prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showPropertyTool), {
                 environmentId,
                 pageTool: app.showPropertyTool,
                 arguments: { id: property.id },
@@ -84,14 +84,14 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 className={row}
                 onClick={closePopover}
                 onPointerEnter={() =>
-                  prefetchAppPage(true, {
+                  prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showCaseTool), {
                     environmentId,
                     pageTool: app.showCaseTool,
                     arguments: { desk, key, section: files.id },
                   })
                 }
                 onFocus={() =>
-                  prefetchAppPage(true, {
+                  prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showCaseTool), {
                     environmentId,
                     pageTool: app.showCaseTool,
                     arguments: { desk, key, section: files.id },
@@ -112,14 +112,14 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 to={to}
                 onClick={closePopover}
                 onPointerEnter={() =>
-                  prefetchAppPage(true, {
+                  prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], library), {
                     environmentId,
                     pageTool: library,
                     arguments: { project: { app: app.id, desk, key } },
                   })
                 }
                 onFocus={() =>
-                  prefetchAppPage(true, {
+                  prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], library), {
                     environmentId,
                     pageTool: library,
                     arguments: { project: { app: app.id, desk, key } },
@@ -153,14 +153,14 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
               search={{ args: { desk, key } }}
               onClick={closePopover}
               onPointerEnter={() =>
-                prefetchAppPage(true, {
+                prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showCaseTool), {
                   environmentId,
                   pageTool: app.showCaseTool,
                   arguments: { desk, key },
                 })
               }
               onFocus={() =>
-                prefetchAppPage(true, {
+                prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showCaseTool), {
                   environmentId,
                   pageTool: app.showCaseTool,
                   arguments: { desk, key },

@@ -37,7 +37,8 @@ function pruneSidebarStorage(store: Storage, now: number) {
     }
   }
   if (entries.length <= CACHE_MAX_ENTRIES) return;
-  entries.sort((a, b) => a.savedAt - b.savedAt);
+  const priority = (key: string) => (key.includes('.cases.get"') ? 0 : 1);
+  entries.sort((a, b) => priority(a.key) - priority(b.key) || a.savedAt - b.savedAt);
   for (const entry of entries.slice(0, entries.length - CACHE_MAX_ENTRIES)) {
     store.removeItem(entry.key);
   }

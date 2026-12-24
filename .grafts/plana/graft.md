@@ -214,7 +214,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   Daytona wake").
 - **A waking sandbox shows as waking, not as a failure.** While the relay holds a connect to the
   account's own sandbox and answers with its endpoint timeout or a 504, the client says the
-  workspace is waking, for six failed attempts. After that, or when the wake fails, it shows the
+  workspace is waking, for thirteen failed attempts. After that, or when the wake fails, it shows the
   relay's error; on success it shows connected. The client derives the sandbox's id from the
   signed-in account, as the relay does.
   `packages/client-runtime/src/connection/errors.test.ts` ("calls the account's sandbox waking

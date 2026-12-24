@@ -19,6 +19,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -315,7 +316,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
           yield* begin(backupTarget);
         } else {
           // Existing database boots t3 immediately; acquire backup credentials in the background.
-          yield* fetchTarget.pipe(
+          const pending = yield* fetchTarget.pipe(
             Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 4 }),
             Effect.catch((error) =>
               Effect.logWarning(
@@ -337,6 +338,14 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
             ),
             Effect.flatMap(begin),
             Effect.forkScoped,
+          );
+          // Give an in-flight credential request time to register the final sync before teardown.
+          yield* Effect.addFinalizer(() =>
+            Fiber.await(pending).pipe(
+              Effect.interruptible,
+              Effect.timeoutOption("5 seconds"),
+              Effect.asVoid,
+            ),
           );
         }
       }

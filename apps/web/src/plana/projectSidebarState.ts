@@ -706,27 +706,12 @@ export async function changeProject(
   return true;
 }
 
-const PRESIGN_CACHE_TTL_MS = 2 * 60 * 1000;
-const PRESIGN_CACHE_MAX = 32;
-const presignCache = new Map<
-  string,
-  {
-    readonly expiresAt: number;
-    readonly value: NonNullable<ReturnType<typeof decodeProjectFileAccess>>;
-  }
->();
-
-export function clearPresignCache(): void {
-  presignCache.clear();
-}
-
 export async function presignProjectFile(
   registry: AtomRegistry.AtomRegistry,
   {
     environmentId,
     pageTool,
     name,
-    bypassCache,
     ...args
   }: {
     readonly environmentId: EnvironmentId;
@@ -735,45 +720,11 @@ export async function presignProjectFile(
     readonly desk: string;
     readonly caseKey: string;
     readonly key: string;
-    readonly bypassCache?: boolean;
   },
 ) {
-  const appId = pageAppId(pageTool);
-  const cacheKey = JSON.stringify([
-    environmentId,
-    registry.get(pagesConnection(environmentId)),
-    registry.get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId)),
-    registry.get(mcpAppPages.catalogChanges(environmentId)),
-    registry.get(mcpAppPages.changesFor(environmentId)),
-    registry.get(mcpAppPages.changesFor(environmentId, appId)),
-    pageTool,
-    name,
-    args.desk,
-    args.caseKey,
-    args.key,
-  ]);
-  if (bypassCache) {
-    presignCache.delete(cacheKey);
-  } else {
-    const cached = presignCache.get(cacheKey);
-    if (cached !== undefined && cached.expiresAt > Date.now()) {
-      return cached.value;
-    }
-  }
   const result = await invoke(registry, {
     environmentId,
     input: { pageTool, name, arguments: args },
   });
-  const decoded = result ? decodeProjectFileAccess(result.structuredContent, args) : null;
-  if (decoded !== null) {
-    presignCache.delete(cacheKey);
-    presignCache.set(cacheKey, { expiresAt: Date.now() + PRESIGN_CACHE_TTL_MS, value: decoded });
-    if (presignCache.size > PRESIGN_CACHE_MAX) {
-      const oldest = presignCache.keys().next().value;
-      if (oldest !== undefined) presignCache.delete(oldest);
-    }
-  } else {
-    presignCache.delete(cacheKey);
-  }
-  return decoded;
+  return result ? decodeProjectFileAccess(result.structuredContent, args) : null;
 }

@@ -660,7 +660,8 @@ export function DocumentsPage({
   const [kept, setKept] = useState(live);
   const [dirtyScope, setDirtyScope] = useState<string | null>(null);
   const sameAccount = kept?.scope === JSON.stringify([orgId, userId, environmentId, kept?.appId]);
-  const hold = sameAccount && (dirtyScope === kept?.scope || !live);
+  const hold = sameAccount && (dirtyScope === kept?.scope || !available);
+  if (!sameAccount && dirtyScope !== null) setDirtyScope(null);
   if (live && !hold && live.scope !== kept?.scope) setKept(live);
   const target = hold ? kept : live;
   const { data: org } = authClient.useActiveOrganization();
@@ -718,7 +719,7 @@ export function DocumentsPage({
             initialProject={link ?? ""}
             choices={choices}
             isSamePage={({ pathname, search }) =>
-              pathname === `/${environmentId}/pages/documents` &&
+              pathname === `/${environmentId}/pages/local/documents` &&
               ("project" in search && isDocumentProject(search.project)
                 ? projectLink(search.project, appId)
                 : undefined) === link

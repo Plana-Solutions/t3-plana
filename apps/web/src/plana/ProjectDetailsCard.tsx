@@ -90,7 +90,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
             {browserLibrary && (
               <Link
                 className={row}
-                to="/$environmentId/pages/documents"
+                to="/$environmentId/pages/local/documents"
                 onClick={closePopover}
                 params={{ environmentId }}
                 search={{ project: { app: app.id, desk, key, title } }}

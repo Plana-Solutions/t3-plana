@@ -96,6 +96,7 @@ import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
 import {
   OPEN_PROJECTS,
+  startingProjectChat,
   planaDeskProjects,
   projectChatTarget,
   selectedProject,
@@ -117,6 +118,7 @@ import {
   type ProjectCase,
   type PropertyApp,
   type PropertySelection,
+  isReadOnlyPageTool,
 } from "./projectSidebar.logic";
 import {
   appTool,
@@ -225,14 +227,16 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const desk = scope?.app === appId ? scope?.desk : undefined;
   const key = project?.key;
   const title = project?.title;
+  const starting = useAtomValue(startingProjectChat) > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState retains the foreground chat's selection when a property chip leaves the chat route
   useLayoutEffect(() => {
     if (background || !environmentId || !appId || !canOperate) return;
+    if (starting) return;
     appAtomRegistry.set(
       planaSidebarView(environmentId, appId),
       desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
     );
-  }, [background, environmentId, appId, canOperate, desk, key, title]);
+  }, [background, environmentId, appId, canOperate, desk, key, title, starting]);
   const app =
     scope && catalog?.app && scope.app !== catalog.app.id
       ? findPropertyApp(catalog.shown, scope.app)
@@ -242,16 +246,30 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       ? projectCaseRead(catalog.environmentId, app, scope.desk, project.key)
       : null,
   );
+
   if (!catalog || !thread || catalog.environmentId !== thread.environmentId)
     return draft ? { title: draft.title, sendBlock: gt`Unavailable` } : null;
   if (!project) return { title: null };
-  const current =
-    app &&
-    decodeProjectCase(projects.data?.structuredContent).find(
-      (item) => item.key === project.key && executorDeskScope(app.id, item.desk) === project.scope,
-    );
+  const matchesProject = (item: ProjectCase) =>
+    item.key === project.key &&
+    app != null &&
+    executorDeskScope(app.id, item.desk) === project.scope;
+  const fetched = app
+    ? decodeProjectCase(projects.data?.structuredContent).find(matchesProject)
+    : undefined;
   const loading = app ? projects.isPending : catalog.loading;
-  const sendBlock = loading ? gt`Loading…` : current && !current.deletedAt ? null : gt`Unavailable`;
+  // Use the cached open-project list for presentation only; keep draft sending blocked until
+  // the authoritative `cases.get` response confirms the project has not been deleted.
+  const fallback =
+    !background && !fetched && loading && app
+      ? decodeProjectCases(
+          readCachedSidebarTool(
+            sidebarCacheKey(catalog.environmentId, `${app.id}.cases.list`, OPEN_PROJECTS),
+          ),
+        ).find(matchesProject)
+      : undefined;
+  const current = fetched ?? fallback;
+  const sendBlock = loading ? gt`Loading…` : fetched && !fetched.deletedAt ? null : gt`Unavailable`;
   return {
     title: `${project.displayKey} ${current?.title ?? project.title}`,
     sendBlock,
@@ -268,12 +286,6 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
 
 function EmptyRow(props: { readonly children: ReactNode }) {
   return <p className="px-2 py-1 text-muted-foreground text-xs">{props.children}</p>;
-}
-
-function isReadOnlyPageTool(apps: ReadonlyArray<McpAppPagesApp>, pageTool: string): boolean {
-  return apps.some((app) =>
-    app.pages.some((page) => page.pageTool === pageTool && page.readOnly === true),
-  );
 }
 
 function useRowMenu() {

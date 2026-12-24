@@ -52,12 +52,20 @@ export function createPageVisitTracker() {
 
 const MCP_APP_FRAME_POOL_LIMIT = 6;
 
+export interface PooledPageDocumentAsset {
+  readonly relativeUrl: string;
+  readonly expiresAt: number;
+  readonly mcpAppDocumentProof: string;
+}
+
 export interface PooledPageFrame {
   readonly environmentId: EnvironmentId;
   readonly connection: string;
   readonly pageTool: string;
   readonly rowId: string | null;
   readonly document: McpAppReference;
+  readonly documentId?: string | undefined;
+  readonly documentAsset?: PooledPageDocumentAsset | undefined;
   readonly toolCall: McpAppToolCall;
   readonly refreshGeneration?: number;
   readonly lastUsed: number;
@@ -125,7 +133,14 @@ export function nextFramePool(
       existing.refreshGeneration !== active.refreshGeneration
     ) {
       const lastUsed = existing.lastUsed === tick - 1 ? existing.lastUsed : tick;
-      next = next.map((e) => (e === existing ? { ...active, lastUsed } : e));
+      const keepDocumentAsset =
+        existing.document.attachmentId === active.document.attachmentId &&
+        active.documentAsset === undefined &&
+        existing.documentAsset !== undefined;
+      const merged = keepDocumentAsset
+        ? { ...active, documentId: existing.documentId, documentAsset: existing.documentAsset }
+        : active;
+      next = next.map((e) => (e === existing ? { ...merged, lastUsed } : e));
     }
   }
   while (next.length > limit) {

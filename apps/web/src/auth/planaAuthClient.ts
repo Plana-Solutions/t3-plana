@@ -3,6 +3,7 @@ import { adminClient, jwtClient, organizationClient } from "better-auth/client/p
 import { createAuthClient } from "better-auth/react";
 import * as Effect from "effect/Effect";
 
+import { clearWebAccessTokenStore } from "../cloud/managedRelayLayer";
 import { clearCachedSidebar } from "../plana/sidebarCache";
 import { isPlanaAuthConfigured, resolvePlanaAuthUrl } from "./planaAuthConfig";
 import { SIGN_IN_PATH } from "./signInRedirect";
@@ -122,6 +123,7 @@ export function usePlanaAuth() {
 
 export async function signOutOfPlana(): Promise<void> {
   clearCachedSidebar();
+  clearWebAccessTokenStore();
   await authClient.signOut();
   window.location.assign(SIGN_IN_PATH);
 }
@@ -129,6 +131,7 @@ export async function signOutOfPlana(): Promise<void> {
 // Reload to discard organization and sidebar state held under the previous identity.
 export async function reloadPlatformAccount(path: "/" | "/?platform") {
   clearCachedSidebar();
+  clearWebAccessTokenStore();
   try {
     const relay = await import("../cloud/managedAuth");
     relay.deactivateManagedRelayAuthentication();

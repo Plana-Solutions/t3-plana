@@ -57,6 +57,7 @@ import * as ServerConfig from "./config.ts";
 import { explicitHostedAppUrlConfig } from "./cloud/publicConfig.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import * as McpAppPages from "./mcpApps/McpAppPages.ts";
+import { getCachedMcpAppSnapshotHtml } from "./mcpApps/McpAppSnapshot.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -296,15 +297,15 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
-    const bytes = yield* readMcpAppHtml(asset.path);
-    if (bytes === null) {
-      return HttpServerResponse.text("MCP app is too large to preview.", { status: 413 });
+    let rawHtml = getCachedMcpAppSnapshotHtml(asset.path);
+    if (rawHtml === undefined) {
+      const bytes = yield* readMcpAppHtml(asset.path);
+      if (bytes === null) {
+        return HttpServerResponse.text("MCP app is too large to preview.", { status: 413 });
+      }
+      rawHtml = new TextDecoder().decode(bytes);
     }
-    const html = pipe(
-      new TextDecoder().decode(bytes),
-      injectMcpAppThemeBootstrap,
-      injectMcpAppCookieBootstrap,
-    );
+    const html = pipe(rawHtml, injectMcpAppThemeBootstrap, injectMcpAppCookieBootstrap);
     // Never return the proof in a readable cross-origin fetch or cache it for one.
     const proof = asset.mcpAppDocumentProof;
     if (proof !== undefined) headers["Cache-Control"] = "private, no-store";

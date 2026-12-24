@@ -272,3 +272,9 @@ export const openProjectView = (
   caseKey: project.key,
   title: project.title,
 });
+
+export function isReadOnlyPageTool(apps: ReadonlyArray<McpAppPagesApp>, pageTool: string): boolean {
+  return apps.some((app) =>
+    app.pages.some((page) => page.pageTool === pageTool && page.readOnly === true),
+  );
+}

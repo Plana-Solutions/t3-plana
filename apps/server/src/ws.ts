@@ -12,6 +12,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
+import { mcpAppFileName, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -2733,7 +2734,8 @@ export const layerWsRpc = (
         [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
         [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
         [WS_METHODS.issuesReact]: (input) => issues.react(input),
-        [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
+        [WS_METHODS.issueTrackersList]: (input) =>
+          input.bindingsOnly === true ? issueTrackers.listBindings : issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
@@ -3549,7 +3551,34 @@ export const layerWsRpc = (
             .pipe(
               Effect.tap((catalog) => (catalog._tag === "ready" ? workspaceReady : Effect.void)),
             ),
-        [WS_METHODS.mcpAppsOpenPage]: (input) => mcpAppPages.open(input),
+        [WS_METHODS.mcpAppsOpenPage]:
+          /* Request instrumentation already owns the span; keep this helper in that context. */
+          Effect.fnUntraced(function* (input) {
+            const opened = yield* mcpAppPages.open(input);
+            if (input.documentId === undefined) return opened;
+            const doc = readMcpAppReference(opened.document);
+            if (doc === undefined) return opened;
+            const asset = yield* issueAssetUrl({
+              resource: {
+                _tag: "attachment",
+                attachmentId: doc.attachmentId,
+                fileName: mcpAppFileName(doc),
+                mimeType: "text/html",
+                disposition: "inline",
+                renderIntent: "mcp-app",
+                mcpAppDocumentId: input.documentId,
+              },
+            }).pipe(Effect.orElseSucceed(() => undefined));
+            if (asset?.mcpAppDocumentProof === undefined) return opened;
+            return {
+              ...opened,
+              documentAsset: {
+                relativeUrl: asset.relativeUrl,
+                expiresAt: asset.expiresAt,
+                mcpAppDocumentProof: asset.mcpAppDocumentProof,
+              },
+            };
+          }),
         [WS_METHODS.planaSubmitFeedback]: (input) =>
           analytics.submitFeedback?.(input) ?? Effect.succeed(false),
         [WS_METHODS.mcpAppsPageVisited]: (visit) =>

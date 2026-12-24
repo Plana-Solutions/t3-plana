@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import type { ThreadId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
@@ -214,16 +214,25 @@ export function DocumentSidebar({
   project?: DocumentProject | undefined;
   onNavigate?: (() => void) | undefined;
 }) {
-  return useDocumentTarget(environmentId) ? (
+  const target = useDocumentTarget(environmentId);
+  const linkOf = (value: DocumentProject | undefined) =>
+    value ? projectLink(value, target?.appId) : null;
+  // The title in the URL goes stale after a rename, so only the project's identity counts.
+  const active = useLocation({
+    select: ({ pathname, search }) =>
+      pathname === `/${environmentId}/documents` &&
+      typeof search.project !== "string" &&
+      linkOf(search.project) === linkOf(project),
+  });
+  return target ? (
     <DocumentLibraryButton
+      isActive={active}
       render={
         <Link
           to="/$environmentId/documents"
           params={{ environmentId }}
           search={project ? { project } : {}}
           preload="intent"
-          activeOptions={{ exact: true, includeSearch: true }}
-          activeProps={{ "data-active": true }}
           onClick={onNavigate}
         />
       }
@@ -232,7 +241,7 @@ export function DocumentSidebar({
 }
 
 export function DocumentLibraryButton(
-  props: Pick<ComponentProps<typeof SidebarMenuButton>, "onClick" | "render">,
+  props: Pick<ComponentProps<typeof SidebarMenuButton>, "isActive" | "onClick" | "render">,
 ) {
   const gt = useGT();
   return (

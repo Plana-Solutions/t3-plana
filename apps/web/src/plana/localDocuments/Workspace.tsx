@@ -4,16 +4,21 @@ import { Spinner } from "~/components/ui/spinner";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useGT, msg } from "gt-react";
+import { T, useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { useBlocker } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import { readCachedSidebarTool, sidebarCacheKey } from "../sidebarCache";
-import { authClient } from "~/auth/planaAuthClient";
-import { documentLibraryTool, enterPlanaPage, planaCatalog } from "../projectSidebarState";
+import { authClient, usePlanaAuth } from "~/auth/planaAuthClient";
+import {
+  documentLibraryTool,
+  enterPlanaPage,
+  planaCatalog,
+  planaSidebarView,
+} from "../projectSidebarState";
 import { OPEN_PROJECTS } from "../projectChat";
-import { decodeProperties, decodeProjectCases } from "../projectSidebar.logic";
+import { decodeProperties, decodeProjectCases, ROOT_VIEW } from "../projectSidebar.logic";
 import { DocumentLibraryButton, useDocumentTarget } from "./LocalDocumentsButton";
 import { ShareRevision } from "./ShareRevision";
 import { useState, useEffect, useLayoutEffect } from "react";
@@ -36,7 +41,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger } from "~/components/ui/
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { requestConfirmDialog } from "~/confirmDialog";
+import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
@@ -101,6 +106,7 @@ export function LocalLibrary({
   choices: available = [],
   initialProject = "",
   share,
+  onStay,
 }: {
   example?: Draft;
   scope?: string;
@@ -109,6 +115,7 @@ export function LocalLibrary({
   share?:
     | { org: { name: string; id: string }; environmentId: EnvironmentId; app: string }
     | undefined;
+  onStay?: () => void;
 }) {
   const [{ library, saveDocument, getDocument }] = useState(() => documents(scope));
   const gt = useGT();
@@ -169,12 +176,24 @@ export function LocalLibrary({
   }
   const leave = async () => {
     if (!dirty) return true;
+    if (isConfirmDialogActive()) return false;
     const message = gt`Leave without saving changes?`;
     return (
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message)
     );
   };
-  useBlocker({ shouldBlockFn: async () => !(await leave()), enableBeforeUnload: () => dirty });
+  useBlocker({
+    disabled: !dirty,
+    shouldBlockFn: async ({ current, next }) => {
+      if (!(await leave())) {
+        onStay?.();
+        return true;
+      }
+      if (next.pathname === current.pathname) showLibrary();
+      return false;
+    },
+    enableBeforeUnload: () => dirty,
+  });
   function show(value: Draft | null, top?: number) {
     setDraft(value);
     setEdit(false);
@@ -185,10 +204,12 @@ export function LocalLibrary({
     setEpoch((n) => n + 1);
     setError("");
   }
-  const back = async () => {
-    if (busy || !(await leave())) return;
+  function showLibrary() {
     show(null);
     void perform(async () => setCatalog(await library()));
+  }
+  const back = async () => {
+    if (!busy && (await leave())) showLibrary();
   };
   const open = async (id: string, v: number, top?: number) => {
     if (await leave()) void perform(async () => show(await getDocument(id, v), top));
@@ -289,12 +310,12 @@ export function LocalLibrary({
           {draft ? (
             <Button variant="ghost" size="xs" disabled={busy} onClick={() => void back()}>
               <ArrowLeftIcon />
-              {gt`Working documents`}
+              <span className="truncate">{gt`Working documents`}</span>
             </Button>
           ) : (
             <span className="min-w-0 truncate text-sm font-semibold">{gt`Working documents`}</span>
           )}
-          <div className="flex gap-2">
+          <div className="flex shrink-0 gap-2">
             {draft && !showExample && !edit && !isOld && (
               <Button variant="outline" size="xs" onClick={() => setEdit(true)}>
                 <PencilIcon />
@@ -408,7 +429,7 @@ export function LocalLibrary({
                         <p>{query ? gt`No matches.` : gt`No documents here yet.`}</p>
                         {hiddenByProject > 0 && (
                           <Button variant="outline" size="xs" onClick={() => setProjectId("")}>
-                            {gt`All projects`} ({hiddenByProject})
+                            {gt`All projects (${{ count: hiddenByProject }})`}
                           </Button>
                         )}
                       </div>
@@ -596,16 +617,22 @@ export function DocumentsPage({
   const gt = useGT();
   const target = useDocumentTarget(environmentId);
   const catalog = useAtomValue(planaCatalog);
+  const { isLoaded } = usePlanaAuth();
   const { data: org } = authClient.useActiveOrganization();
   const appId = target?.appId;
   const link = project && projectLink(project, appId);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the page's project to the Plana sidebar registry before paint, as MCP pages do
-  useLayoutEffect(() => {
-    if (!appId || !project) return;
+  const syncSidebar = () => {
+    if (!appId) return;
+    if (!project) {
+      appAtomRegistry.set(planaSidebarView(environmentId, appId), ROOT_VIEW);
+      return;
+    }
     enterPlanaPage(appAtomRegistry, environmentId, documentLibraryTool({ id: appId }), {
       project: { app: project.app ?? appId, desk: project.desk, key: project.key },
     });
-  }, [environmentId, appId, project]);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the page's project to the Plana sidebar registry before paint, as MCP pages do
+  useLayoutEffect(syncSidebar, [environmentId, appId, project]);
   const choices: Choice[] = appId
     ? [
         ...decodeProperties(
@@ -638,14 +665,17 @@ export function DocumentsPage({
             scope={target.scope}
             initialProject={link ?? ""}
             choices={choices}
+            onStay={syncSidebar}
             share={org && target.filesTool ? { org, environmentId, app: target.appId } : undefined}
           />
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            {catalog?.app === null && catalog.loading ? (
+            {!isLoaded || (catalog?.app === null && catalog.loading) ? (
               <Spinner className="size-5" />
             ) : (
-              <p>{gt`This page is not available.`}</p>
+              <p>
+                <T>This page is not available.</T>
+              </p>
             )}
           </div>
         )}

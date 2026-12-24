@@ -286,6 +286,7 @@ main > .property {
   min-width: 0;
 }
 .overview .ov-main {
+  container-type: inline-size;
   margin-top: 18px;
 }
 .property.overview section + section {
@@ -354,7 +355,7 @@ main > .property {
   overflow: hidden;
   border: var(--edge);
   border-radius: var(--group);
-  background: color-mix(in srgb, var(--card) 40%, transparent);
+  background: color-mix(in srgb, var(--card, var(--color-background-secondary)) 40%, transparent);
   box-shadow: var(--shadow-hairline);
 }
 .overview :is(.ov-group, .ov-notes) + .ov-ghost {
@@ -699,5 +700,11 @@ main > .property {
 @media (max-width: 720px) {
   .overview .ov-note {
     display: none;
+  }
+}
+@media (pointer: coarse) {
+  .overview :is(.ov-button, .ov-ghost),
+  .property.overview .ov-tabs button {
+    min-height: 44px;
   }
 }

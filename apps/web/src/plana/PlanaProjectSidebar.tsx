@@ -281,6 +281,8 @@ function useRowMenu() {
   return {
     menu: { open, onOpenChange },
     onContextMenu(event: React.MouseEvent) {
+      // React bubbles events from portaled dialogs opened by the row.
+      if (!event.currentTarget.contains(event.target as Node)) return;
       if (!event.currentTarget.querySelector('button[aria-haspopup="menu"]:enabled')) return;
       event.preventDefault();
       onOpenChange(true);

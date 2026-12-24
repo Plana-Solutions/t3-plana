@@ -447,9 +447,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
     const projectLink = screen.getByRole("link", { name: cases[0]!.title });
     const href = new URL(projectLink.element().getAttribute("href")!, window.location.href);
     expect(JSON.parse(href.searchParams.get("args")!)).toEqual({ desk: "general", key: "1" });
-    for (const name of ["Översikt", "Tidsplan", "Filer"]) {
-      expect(screen.getByRole("link", { name, exact: true }).elements()).toHaveLength(0);
-    }
     expect(appTool).not.toHaveBeenCalledWith(
       environmentId,
       app.showCaseTool,

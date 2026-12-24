@@ -9,9 +9,11 @@ import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { useBlocker } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { readCachedSidebarTool, sidebarCacheKey } from "../sidebarCache";
 import { authClient, usePlanaAuth } from "~/auth/planaAuthClient";
 import {
+  appTool,
   documentLibraryTool,
   enterPlanaPage,
   planaCatalog,
@@ -308,7 +310,13 @@ export function LocalLibrary({
           )}
         >
           {draft ? (
-            <Button variant="ghost" size="xs" disabled={busy} onClick={() => void back()}>
+            <Button
+              className="min-w-0 shrink"
+              variant="ghost"
+              size="xs"
+              disabled={busy}
+              onClick={() => void back()}
+            >
               <ArrowLeftIcon />
               <span className="truncate">{gt`Working documents`}</span>
             </Button>
@@ -607,6 +615,22 @@ export function LocalLibrary({
     </div>
   );
 }
+const noList = Atom.make(AsyncResult.initial<unknown>());
+
+function useAppList(
+  environmentId: EnvironmentId,
+  app: { id: string; showCaseTool: string } | null,
+  list: string,
+  args: Readonly<Record<string, unknown>>,
+) {
+  const name = `${app?.id}.${list}`;
+  const result = useAtomValue(app ? appTool(environmentId, app.showCaseTool, name, args) : noList);
+  return (
+    AsyncResult.getOrElse(result, () => null) ??
+    readCachedSidebarTool(sidebarCacheKey(environmentId, name, args))
+  );
+}
+
 export function DocumentsPage({
   environmentId,
   project,
@@ -621,32 +645,30 @@ export function DocumentsPage({
   const { data: org } = authClient.useActiveOrganization();
   const appId = target?.appId;
   const link = project && projectLink(project, appId);
+  const app = (target && catalog?.app) || null;
+  const properties = decodeProperties(useAppList(environmentId, app, "properties.list", {}));
+  const cases = decodeProjectCases(useAppList(environmentId, app, "cases.list", OPEN_PROJECTS));
   const syncSidebar = () => {
     if (!appId) return;
-    if (!project) {
+    // The sidebar shows the primary app's projects. Another app's project only filters the page.
+    if (!project || (project.app ?? appId) !== appId) {
       appAtomRegistry.set(planaSidebarView(environmentId, appId), ROOT_VIEW);
       return;
     }
     enterPlanaPage(appAtomRegistry, environmentId, documentLibraryTool({ id: appId }), {
-      project: { app: project.app ?? appId, desk: project.desk, key: project.key },
+      project: { app: appId, desk: project.desk, key: project.key },
     });
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the page's project to the Plana sidebar registry before paint, as MCP pages do
   useLayoutEffect(syncSidebar, [environmentId, appId, project]);
   const choices: Choice[] = appId
     ? [
-        ...decodeProperties(
-          readCachedSidebarTool(sidebarCacheKey(environmentId, appId + ".properties.list", {})),
-        ).map((p) => ({
+        ...properties.map((p) => ({
           id: "p:" + p.id,
           title: p.title,
           ...(p.sourceFolder ? { folder: p.sourceFolder } : {}),
         })),
-        ...decodeProjectCases(
-          readCachedSidebarTool(
-            sidebarCacheKey(environmentId, appId + ".cases.list", OPEN_PROJECTS),
-          ),
-        ).map((c) => ({ id: projectLink(c), title: c.title })),
+        ...cases.map((c) => ({ id: projectLink(c), title: c.title })),
       ]
     : [];
   if (project && link && !choices.some((c) => c.id === link))

@@ -17,9 +17,6 @@ const mocks = vi.hoisted(() => ({
   userId: "test",
   native: false,
   saveAnswer: vi.fn(async () => true),
-  command: vi.fn(() => {
-    throw Error("unexpected Executor tool");
-  }),
 }));
 vi.mock("~/state/entities", async (original) => ({
   ...(await original<typeof import("~/state/entities")>()),
@@ -40,7 +37,7 @@ vi.mock("~/auth/planaAuthClient", async (original) => ({
   authClient: { useActiveOrganization: () => ({ data: { id: "org", name: "Team" } }) },
 }));
 vi.mock("../projectSidebarState", async (original) => {
-  const { Atom } = await import("effect/reactivity");
+  const { AsyncResult, Atom } = await import("effect/reactivity");
   const id = "arbetsdokument-local";
   const apps = [
     {
@@ -65,7 +62,10 @@ vi.mock("../projectSidebarState", async (original) => {
       shown: mocks.native ? apps : [],
       pages: { apps: mocks.native ? apps : [] },
     })),
-    appTool: mocks.command,
+    appTool: (_environment: string, _page: string, name: string) => {
+      if (!name.endsWith(".list")) throw Error("unexpected Executor tool");
+      return Atom.make(AsyncResult.initial());
+    },
   };
 });
 function DocumentsOutlet({ environmentId }: { environmentId: EnvironmentId }) {
@@ -163,6 +163,5 @@ it.each([false, true])(
     await page.getByRole("textbox").fill("");
     await page.getByRole("button", { name: /Entréstudie/ }).click();
     await expect.element(page.getByRole("heading", { name: "Entréstudie" }).first()).toBeVisible();
-    expect(mocks.command).not.toHaveBeenCalled();
   },
 );

@@ -687,6 +687,7 @@ export async function changeProject(
   project: { readonly desk: string; readonly key: string },
   change:
     | ProjectLifecycleChange
+    | { readonly action: "update"; readonly title: string }
     | {
         readonly action: "linkProperties" | "unlinkProperties";
         readonly properties: readonly string[];

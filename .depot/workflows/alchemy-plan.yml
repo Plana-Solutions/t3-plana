@@ -1,6 +1,5 @@
 name: Alchemy Plan
 on:
-  pull_request:
   pull_request_target:
   workflow_dispatch:
 permissions:
@@ -15,7 +14,7 @@ permissions:
   statuses: read
 jobs:
   probe:
-    name: v9e fork probe
+    name: v10 target-event probe
     runs-on: depot-ubuntu-latest
     timeout-minutes: 5
     permissions:

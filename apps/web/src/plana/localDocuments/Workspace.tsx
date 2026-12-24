@@ -116,6 +116,7 @@ export function LocalLibrary({
   initialProject = "",
   share,
   isSamePage,
+  onDirty,
   onStay,
 }: {
   example?: Draft;
@@ -126,6 +127,7 @@ export function LocalLibrary({
     | { org: { name: string; id: string }; environmentId: EnvironmentId; app: string }
     | undefined;
   isSamePage?: (next: { pathname: string; search: object }) => boolean;
+  onDirty?: (dirty: boolean) => void;
   onStay?: () => void;
 }) {
   const [{ library, saveDocument, getDocument }] = useState(() => documents(scope));
@@ -196,7 +198,11 @@ export function LocalLibrary({
   useBlocker({
     disabled: !dirty,
     shouldBlockFn: async ({ next }) => {
-      if (isSamePage?.(next) || (await leave())) return false;
+      if (isSamePage?.(next)) return false;
+      if (await leave()) {
+        onDirty?.(false);
+        return false;
+      }
       onStay?.();
       return true;
     },
@@ -207,6 +213,7 @@ export function LocalLibrary({
     setEdit(false);
     setShowExample(false);
     setDirty(false);
+    onDirty?.(false);
     setLatest(top ?? value?.version ?? 0);
     setHistory(false);
     setEpoch((n) => n + 1);
@@ -224,6 +231,7 @@ export function LocalLibrary({
     if (busy) return;
     setDraft(v);
     setDirty(true);
+    onDirty?.(true);
   };
   const save = (value: Draft) =>
     perform(async () => {
@@ -648,11 +656,13 @@ export function DocumentsPage({
   const live = available && !available.app ? available : null;
   const catalog = useAtomValue(planaCatalog);
   const { isLoaded, orgId, userId } = usePlanaAuth();
-  // Hold on to the library until the user leaves. Catalog changes must not unmount an unsaved draft.
+  // Follow the catalog, but never let it unmount a library with unsaved edits.
   const [kept, setKept] = useState(live);
+  const [dirty, setDirty] = useState(false);
   const sameAccount = kept?.scope === JSON.stringify([orgId, userId, environmentId, kept?.appId]);
-  if (live && !sameAccount) setKept(live);
-  const target = sameAccount && live?.scope !== kept?.scope ? kept : live;
+  const hold = sameAccount && (dirty || !live);
+  if (live && !hold && live.scope !== kept?.scope) setKept(live);
+  const target = hold ? kept : live;
   const { data: org } = authClient.useActiveOrganization();
   const appId = target?.appId;
   const link = project && projectLink(project, appId);
@@ -713,6 +723,7 @@ export function DocumentsPage({
                 ? projectLink(search.project, appId)
                 : undefined) === link
             }
+            onDirty={setDirty}
             onStay={syncSidebar}
             share={org && target.filesTool ? { org, environmentId, app: target.appId } : undefined}
           />

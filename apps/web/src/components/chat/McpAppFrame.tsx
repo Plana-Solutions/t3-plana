@@ -278,33 +278,23 @@ export function McpAppFrameView(props: {
   const waitingForPageTool = page && lookup.isPending && lookup.data === null;
   // The frame keeps its first URL: a re-minted one would reload the app.
   const preparedConnection = usePreparedConnection(props.environmentId);
-  const [mountedAt] = useState(() => Date.now());
-  const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
-  const presignedUrl =
-    appDocument === null &&
-    !waitingForPageTool &&
-    props.initialDocumentId !== undefined &&
-    documentId === props.initialDocumentId &&
-    props.initialDocumentAsset !== undefined &&
-    props.initialDocumentAsset.expiresAt > mountedAt + 5_000 &&
-    preparedConnection._tag === "Some"
-      ? resolveAssetUrl(
-          preparedConnection.value.httpBaseUrl,
-          props.initialDocumentAsset.relativeUrl,
-        )
-      : null;
-  if (appDocument === null && presignedUrl !== null && props.initialDocumentAsset !== undefined) {
-    const url = new URL(presignedUrl);
+  const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(() => {
+    const initial = props.initialDocumentAsset;
+    if (
+      waitingForPageTool ||
+      preparedConnection._tag !== "Some" ||
+      documentId !== props.initialDocumentId ||
+      !initial ||
+      initial.expiresAt <= Date.now() + 5_000
+    )
+      return null;
+    const src = resolveAssetUrl(preparedConnection.value.httpBaseUrl, initial.relativeUrl);
+    if (!src) return null;
+    const url = new URL(src);
     url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
-    setAppDocument({
-      src: url.toString(),
-      proof: props.initialDocumentAsset.mcpAppDocumentProof,
-    });
-  }
-  const asset = useLongLivedAssetUrl(
-    appDocument === null && presignedUrl === null ? props.environmentId : null,
-    resource,
-  );
+    return { src: url.toString(), proof: initial.mcpAppDocumentProof };
+  });
+  const asset = useLongLivedAssetUrl(appDocument === null ? props.environmentId : null, resource);
   if (
     appDocument === null &&
     !waitingForPageTool &&

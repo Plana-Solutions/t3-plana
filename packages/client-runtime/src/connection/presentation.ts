@@ -34,8 +34,8 @@ export interface EnvironmentConnectionPresentation {
 }
 
 /**
- * Failed connects shown as a waking sandbox before they show as failures. With the supervisor's
- * backoff and the relay holding each connect for 6 s, six span about 80 s, past a restart's 50 s.
+ * Allow a cold restore to finish before showing an error. Thirteen 7 s relay waits
+ * plus twelve 750 ms retries cover about 100 s.
  */
 export const SANDBOX_WAKE_ATTEMPTS = 13;
 

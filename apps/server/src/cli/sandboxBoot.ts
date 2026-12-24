@@ -19,7 +19,6 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -156,22 +155,27 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
   const needsRestore = fetchTarget && !(yield* deps.dbExists(dbPath));
 
   let backupTarget: SandboxBackupTarget | undefined;
-  if (fetchTarget && needsRestore) {
-    yield* reportPhase({ phase: "restoring" });
+  if (fetchTarget) {
+    if (needsRestore) yield* reportPhase({ phase: "restoring" });
     const fetchResult = yield* fetchTarget.pipe(
-      Effect.tapError(() => reportPhase({ phase: "restoring" })),
+      Effect.tapError(() => (needsRestore ? reportPhase({ phase: "restoring" }) : Effect.void)),
       Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 4 }),
       Effect.result,
     );
     if (fetchResult._tag === "Success") {
       backupTarget = fetchResult.success;
-    } else {
+    } else if (needsRestore) {
       yield* reportPhase({
         phase: "failed",
         reason: "backup_credentials_failed",
         detail: fetchResult.failure.detail,
       });
       return yield* fetchResult.failure;
+    } else {
+      yield* Effect.logWarning(
+        "Backup credentials unavailable on boot; continuing with existing database without backups.",
+        { detail: fetchResult.failure.detail },
+      );
     }
   }
 
@@ -185,8 +189,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
           Effect.forever,
           Effect.forkScoped,
         );
-        // Restore files before the database: `statev2.sqlite` marks a complete restore for
-        // subsequent boots, so publishing it first would let sync delete unrestored R2 files.
+        // Restore files first. The database marks a complete restore on subsequent boots.
         yield* deps.restoreFiles(config.stateDir, target);
         yield* deps.runCommand({
           command: "litestream",
@@ -315,37 +318,14 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
         if (backupTarget) {
           yield* begin(backupTarget);
         } else {
-          // Existing database boots t3 immediately; acquire backup credentials in the background.
-          const pending = yield* fetchTarget.pipe(
-            Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 4 }),
-            Effect.catch((error) =>
-              Effect.logWarning(
-                "Backup credentials unavailable on boot; continuing with existing database without backups.",
-                { detail: error.detail },
-              ).pipe(
-                Effect.andThen(
-                  Effect.sleep("30 seconds").pipe(
-                    Effect.andThen(fetchTarget),
-                    Effect.retry(Schedule.forever),
-                    Effect.tap(() =>
-                      Effect.logInfo(
-                        "Backup credentials recovered; starting Litestream and file sync.",
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+          yield* Effect.sleep("30 seconds").pipe(
+            Effect.andThen(fetchTarget),
+            Effect.retry(Schedule.forever),
+            Effect.tap(() =>
+              Effect.logInfo("Backup credentials recovered; starting Litestream and file sync."),
             ),
             Effect.flatMap(begin),
             Effect.forkScoped,
-          );
-          // Give an in-flight credential request time to register the final sync before teardown.
-          yield* Effect.addFinalizer(() =>
-            Fiber.await(pending).pipe(
-              Effect.interruptible,
-              Effect.timeoutOption("5 seconds"),
-              Effect.asVoid,
-            ),
           );
         }
       }

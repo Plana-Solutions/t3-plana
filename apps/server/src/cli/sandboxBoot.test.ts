@@ -201,7 +201,6 @@ describe("runSandboxBoot", () => {
       const exit = yield* Fiber.await(fiber);
       expect(Exit.isFailure(exit)).toBe(true);
       expect(yield* Ref.get(restoreAttempts)).toBe(4);
-      // Never publish statev2.sqlite before restoreFiles succeeds; otherwise the next boot skips restore and sync deletes R2 files.
       expect(yield* Ref.get(harness.commands)).toEqual([]);
       const lastPhase = (yield* Ref.get(harness.phases)).at(-1);
       expect(lastPhase?.phase).toBe("failed");
@@ -211,31 +210,21 @@ describe("runSandboxBoot", () => {
     }),
   );
 
-  it.effect(
-    "skips restore for an existing database and flushes if credentials arrive during shutdown",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeDeps({
-          dbExists: () => Effect.succeed(true),
-        });
-        const fiber = yield* Effect.forkChild(
-          runSandboxBoot(BASE_CONFIG, {
-            ...harness.deps,
-            fetchBackupTarget: (url, token) =>
-              harness.deps.fetchBackupTarget(url, token).pipe(Effect.delay("1 second")),
-          }),
-        );
-        yield* TestClock.adjust(0);
-        yield* Deferred.succeed(harness.shutdown, undefined);
-        yield* TestClock.adjust("1 second");
-        yield* Fiber.join(fiber);
-        expect(yield* Ref.get(harness.syncCount)).toBe(1);
+  it.effect("skips restore when statev2.sqlite already exists", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeDeps({
+        dbExists: () => Effect.succeed(true),
+      });
+      const fiber = yield* Effect.forkChild(runSandboxBoot(BASE_CONFIG, harness.deps));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(harness.shutdown, undefined);
+      yield* Fiber.join(fiber);
 
-        const phases = (yield* Ref.get(harness.phases)).map((entry) => entry.phase);
-        expect(phases).toEqual(["starting", "serving"]);
-        expect(
-          (yield* Ref.get(harness.commands)).some((cmd) => cmd.startsWith("litestream restore")),
-        ).toBe(false);
-      }),
+      const phases = (yield* Ref.get(harness.phases)).map((entry) => entry.phase);
+      expect(phases).toEqual(["starting", "serving"]);
+      expect(
+        (yield* Ref.get(harness.commands)).some((cmd) => cmd.startsWith("litestream restore")),
+      ).toBe(false);
+    }),
   );
 });

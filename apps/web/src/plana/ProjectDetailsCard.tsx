@@ -1,8 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { AppWindowIcon, Building2Icon, FilesIcon, LayoutDashboardIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
+import { planaCatalogFor } from "./projectSidebarState";
 import { cn } from "../lib/utils";
 import { prefetchAppPage } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import {
@@ -27,6 +29,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const { environmentId } = card.threadRef;
   const { desk, key, title, state, properties, sidebarSections } = project;
   const files = sidebarSections?.find((section) => section.id === "files");
+  const shown = useAtomValue(planaCatalogFor(environmentId))?.shown ?? [];
   const documents = useDocumentTarget(environmentId);
   const library = documents?.projectTool;
   const params = { environmentId, pageTool: app.showCaseTool };
@@ -56,7 +59,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
           </div>
           {properties?.map((property) => {
             const prefetch = () =>
-              prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showPropertyTool), {
+              prefetchAppPage(isReadOnlyPageTool(shown, app.showPropertyTool), {
                 environmentId,
                 pageTool: app.showPropertyTool,
                 arguments: { id: property.id },
@@ -84,14 +87,14 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 className={row}
                 onClick={closePopover}
                 onPointerEnter={() =>
-                  prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showCaseTool), {
+                  prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
                     environmentId,
                     pageTool: app.showCaseTool,
                     arguments: { desk, key, section: files.id },
                   })
                 }
                 onFocus={() =>
-                  prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showCaseTool), {
+                  prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
                     environmentId,
                     pageTool: app.showCaseTool,
                     arguments: { desk, key, section: files.id },
@@ -112,14 +115,14 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 to={to}
                 onClick={closePopover}
                 onPointerEnter={() =>
-                  prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], library), {
+                  prefetchAppPage(isReadOnlyPageTool(shown, library), {
                     environmentId,
                     pageTool: library,
                     arguments: { project: { app: app.id, desk, key } },
                   })
                 }
                 onFocus={() =>
-                  prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], library), {
+                  prefetchAppPage(isReadOnlyPageTool(shown, library), {
                     environmentId,
                     pageTool: library,
                     arguments: { project: { app: app.id, desk, key } },
@@ -153,14 +156,14 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
               search={{ args: { desk, key } }}
               onClick={closePopover}
               onPointerEnter={() =>
-                prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showCaseTool), {
+                prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
                   environmentId,
                   pageTool: app.showCaseTool,
                   arguments: { desk, key },
                 })
               }
               onFocus={() =>
-                prefetchAppPage(isReadOnlyPageTool(documents?.shown ?? [], app.showCaseTool), {
+                prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
                   environmentId,
                   pageTool: app.showCaseTool,
                   arguments: { desk, key },

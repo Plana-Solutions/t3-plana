@@ -20,7 +20,13 @@ import {
   planaSidebarView,
 } from "../projectSidebarState";
 import { OPEN_PROJECTS } from "../projectChat";
-import { decodeProperties, decodeProjectCases, ROOT_VIEW } from "../projectSidebar.logic";
+import {
+  decodeProjectCase,
+  decodeProjectCases,
+  decodeProperties,
+  findPropertyApp,
+  ROOT_VIEW,
+} from "../projectSidebar.logic";
 import { DocumentLibraryButton, useDocumentTarget } from "./LocalDocumentsButton";
 import { ShareRevision } from "./ShareRevision";
 import { useState, useEffect, useLayoutEffect } from "react";
@@ -615,15 +621,16 @@ export function LocalLibrary({
     </div>
   );
 }
+
 const noList = Atom.make(AsyncResult.initial<unknown>());
 
-function useAppList(
+function useAppData(
   environmentId: EnvironmentId,
   app: { id: string; showCaseTool: string } | null,
-  list: string,
+  tool: string,
   args: Readonly<Record<string, unknown>>,
 ) {
-  const name = `${app?.id}.${list}`;
+  const name = `${app?.id}.${tool}`;
   const result = useAtomValue(app ? appTool(environmentId, app.showCaseTool, name, args) : noList);
   return (
     AsyncResult.getOrElse(result, () => null) ??
@@ -639,19 +646,35 @@ export function DocumentsPage({
   project: DocumentProject | undefined;
 }) {
   const gt = useGT();
-  const target = useDocumentTarget(environmentId);
+  const available = useDocumentTarget(environmentId);
+  const live = available && !available.app ? available : null;
   const catalog = useAtomValue(planaCatalog);
-  const { isLoaded } = usePlanaAuth();
+  const { isLoaded, orgId, userId } = usePlanaAuth();
+  // A dropped connection can empty the catalog. Keep the editor mounted so its draft survives.
+  const [kept, setKept] = useState(live);
+  if (live && live.scope !== kept?.scope) setKept(live);
+  const keep =
+    !catalog?.app && kept?.scope === JSON.stringify([orgId, userId, environmentId, kept?.appId]);
+  const target = live ?? (keep ? kept : null);
   const { data: org } = authClient.useActiveOrganization();
   const appId = target?.appId;
   const link = project && projectLink(project, appId);
-  const app = (target && catalog?.app) || null;
-  const properties = decodeProperties(useAppList(environmentId, app, "properties.list", {}));
-  const cases = decodeProjectCases(useAppList(environmentId, app, "cases.list", OPEN_PROJECTS));
+  const app = target && { id: target.appId, showCaseTool: target.showCaseTool };
+  const properties = decodeProperties(useAppData(environmentId, app, "properties.list", {}));
+  const cases = decodeProjectCases(useAppData(environmentId, app, "cases.list", OPEN_PROJECTS));
+  const secondary = project?.app !== undefined && project.app !== appId;
+  const [current] = decodeProjectCase(
+    useAppData(
+      environmentId,
+      project && target ? (secondary ? findPropertyApp(target.shown, project.app) : app) : null,
+      "cases.get",
+      { desk: project?.desk, key: project?.key },
+    ),
+  );
   const syncSidebar = () => {
     if (!appId) return;
     // The sidebar shows the primary app's projects. Another app's project only filters the page.
-    if (!project || (project.app ?? appId) !== appId) {
+    if (!project || secondary) {
       appAtomRegistry.set(planaSidebarView(environmentId, appId), ROOT_VIEW);
       return;
     }
@@ -672,7 +695,7 @@ export function DocumentsPage({
       ]
     : [];
   if (project && link && !choices.some((c) => c.id === link))
-    choices.push({ id: link, title: project.title });
+    choices.push({ id: link, title: current?.title ?? project.title });
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, gt`Working documents`)}
@@ -681,7 +704,7 @@ export function DocumentsPage({
     >
       {isElectron ? <WorkspacePageHeader electron /> : null}
       <div className="min-h-0 flex-1 bg-background">
-        {target && !target.app ? (
+        {target ? (
           <LocalLibrary
             key={JSON.stringify([target.scope, link])}
             scope={target.scope}

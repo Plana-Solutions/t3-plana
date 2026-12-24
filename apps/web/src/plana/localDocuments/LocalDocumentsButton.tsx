@@ -67,6 +67,7 @@ export function useDocumentTarget(environmentId: EnvironmentId) {
     return null;
   return {
     appId: catalog.app.id,
+    showCaseTool: catalog.app.showCaseTool,
     filesTool: catalog.app.filesTool,
     shown: catalog.shown,
     projectTool: app && app.projectTool === documentLibraryTool(app) ? app.projectTool : null,

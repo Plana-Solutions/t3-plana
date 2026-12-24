@@ -16,6 +16,7 @@ import "~/index.css";
 const mocks = vi.hoisted(() => ({
   userId: "test",
   native: false,
+  offline: false,
   saveAnswer: vi.fn(async () => true),
 }));
 vi.mock("~/state/entities", async (original) => ({
@@ -56,14 +57,18 @@ vi.mock("../projectSidebarState", async (original) => {
   return {
     ...(await original<typeof import("../projectSidebarState")>()),
     saveAnswer: mocks.saveAnswer,
-    planaCatalog: Atom.make(() => ({
-      environmentId: "env",
-      app: { id: "app" },
-      shown: mocks.native ? apps : [],
-      pages: { apps: mocks.native ? apps : [] },
-    })),
+    planaCatalog: Atom.make(() =>
+      mocks.offline
+        ? null
+        : {
+            environmentId: "env",
+            app: { id: "app" },
+            shown: mocks.native ? apps : [],
+            pages: { apps: mocks.native ? apps : [] },
+          },
+    ),
     appTool: (_environment: string, _page: string, name: string) => {
-      if (!name.endsWith(".list")) throw Error("unexpected Executor tool");
+      if (!/\.(list|get)$/.test(name)) throw Error("unexpected Executor tool");
       return Atom.make(AsyncResult.initial());
     },
   };
@@ -163,5 +168,15 @@ it.each([false, true])(
     await page.getByRole("textbox").fill("");
     await page.getByRole("button", { name: /Entréstudie/ }).click();
     await expect.element(page.getByRole("heading", { name: "Entréstudie" }).first()).toBeVisible();
+    await page.getByRole("button", { name: "Redigera" }).click();
+    await page.getByLabelText("Namn").fill("Osparat namn");
+    mocks.offline = true;
+    appAtomRegistry.refresh(planaCatalog);
+    await expect
+      .element(screen.getByRole("link", { name: "Arbetsdokument" }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByLabelText("Namn")).toHaveValue("Osparat namn");
+    mocks.offline = false;
+    appAtomRegistry.refresh(planaCatalog);
   },
 );

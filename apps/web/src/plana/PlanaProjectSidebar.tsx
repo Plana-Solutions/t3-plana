@@ -1616,7 +1616,7 @@ function ProjectView(props: {
                 params={{ environmentId, pageTool: app.showCaseTool }}
                 search={{ args: caseArgs }}
                 preload="intent"
-                className="wrap-anywhere min-w-0 rounded-sm font-semibold text-sm leading-tight outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
+                className="wrap-anywhere min-w-0 pointer-coarse:py-2 rounded-sm font-semibold text-sm leading-tight outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
                 onClick={props.onNavigate}
                 onFocus={prefetchCase}
                 onPointerEnter={prefetchCase}

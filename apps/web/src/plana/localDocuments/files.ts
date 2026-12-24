@@ -1,4 +1,5 @@
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
+import * as Schema from "effect/Schema";
 import { randomUUID } from "~/lib/utils";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
@@ -6,7 +7,14 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import { readThreadTurnItems } from "~/state/entities";
 import type { Source } from "./LocalDocumentsButton";
 
-export type DocumentProject = { app?: string; desk: string; key: string; title: string };
+const DocumentProject = Schema.Struct({
+  app: Schema.optionalKey(Schema.NonEmptyString),
+  desk: Schema.NonEmptyString,
+  key: Schema.NonEmptyString,
+  title: Schema.String,
+});
+export type DocumentProject = typeof DocumentProject.Type;
+export const isDocumentProject = Schema.is(DocumentProject);
 // The browser library already scopes legacy desk:key links to its primary app.
 export const projectLink = ({ app, desk, key }: Omit<DocumentProject, "title">, primary?: string) =>
   app && app !== primary

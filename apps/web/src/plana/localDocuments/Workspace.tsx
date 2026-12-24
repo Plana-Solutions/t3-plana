@@ -55,6 +55,7 @@ import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { NativePreview, exportBody } from "./NativePreview";
 import {
+  isDocumentProject,
   projectLink,
   projectLabel,
   emptyDraft,
@@ -114,6 +115,7 @@ export function LocalLibrary({
   choices: available = [],
   initialProject = "",
   share,
+  isSamePage,
   onStay,
 }: {
   example?: Draft;
@@ -123,6 +125,7 @@ export function LocalLibrary({
   share?:
     | { org: { name: string; id: string }; environmentId: EnvironmentId; app: string }
     | undefined;
+  isSamePage?: (next: { pathname: string; search: object }) => boolean;
   onStay?: () => void;
 }) {
   const [{ library, saveDocument, getDocument }] = useState(() => documents(scope));
@@ -192,13 +195,10 @@ export function LocalLibrary({
   };
   useBlocker({
     disabled: !dirty,
-    shouldBlockFn: async ({ current, next }) => {
-      if (!(await leave())) {
-        onStay?.();
-        return true;
-      }
-      if (next.pathname === current.pathname) showLibrary();
-      return false;
+    shouldBlockFn: async ({ next }) => {
+      if (isSamePage?.(next) || (await leave())) return false;
+      onStay?.();
+      return true;
     },
     enableBeforeUnload: () => dirty,
   });
@@ -212,12 +212,10 @@ export function LocalLibrary({
     setEpoch((n) => n + 1);
     setError("");
   }
-  function showLibrary() {
+  const back = async () => {
+    if (busy || !(await leave())) return;
     show(null);
     void perform(async () => setCatalog(await library()));
-  }
-  const back = async () => {
-    if (!busy && (await leave())) showLibrary();
   };
   const open = async (id: string, v: number, top?: number) => {
     if (await leave()) void perform(async () => show(await getDocument(id, v), top));
@@ -650,12 +648,11 @@ export function DocumentsPage({
   const live = available && !available.app ? available : null;
   const catalog = useAtomValue(planaCatalog);
   const { isLoaded, orgId, userId } = usePlanaAuth();
-  // A dropped connection can empty the catalog. Keep the editor mounted so its draft survives.
+  // Hold on to the library until the user leaves. Catalog changes must not unmount an unsaved draft.
   const [kept, setKept] = useState(live);
-  if (live && live.scope !== kept?.scope) setKept(live);
-  const keep =
-    !catalog?.app && kept?.scope === JSON.stringify([orgId, userId, environmentId, kept?.appId]);
-  const target = live ?? (keep ? kept : null);
+  const sameAccount = kept?.scope === JSON.stringify([orgId, userId, environmentId, kept?.appId]);
+  if (live && !sameAccount) setKept(live);
+  const target = sameAccount && live?.scope !== kept?.scope ? kept : live;
   const { data: org } = authClient.useActiveOrganization();
   const appId = target?.appId;
   const link = project && projectLink(project, appId);
@@ -710,6 +707,12 @@ export function DocumentsPage({
             scope={target.scope}
             initialProject={link ?? ""}
             choices={choices}
+            isSamePage={({ pathname, search }) =>
+              pathname === `/${environmentId}/documents` &&
+              ("project" in search && isDocumentProject(search.project)
+                ? projectLink(search.project, appId)
+                : undefined) === link
+            }
             onStay={syncSidebar}
             share={org && target.filesTool ? { org, environmentId, app: target.appId } : undefined}
           />

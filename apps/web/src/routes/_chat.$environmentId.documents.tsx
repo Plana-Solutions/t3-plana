@@ -1,21 +1,13 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import * as Schema from "effect/Schema";
 
 import { localDocumentsEnabled } from "../plana/localDocuments/LocalDocumentsButton";
+import { isDocumentProject, type DocumentProject } from "../plana/localDocuments/files";
 import { DocumentsPage } from "../plana/localDocuments/Workspace";
 
-const ProjectSearch = Schema.Struct({
-  app: Schema.optionalKey(Schema.NonEmptyString),
-  desk: Schema.NonEmptyString,
-  key: Schema.NonEmptyString,
-  title: Schema.String,
-});
-const isProject = Schema.is(ProjectSearch);
-
 export const Route = createFileRoute("/_chat/$environmentId/documents")({
-  validateSearch: (search: Record<string, unknown>): { project?: typeof ProjectSearch.Type } =>
-    isProject(search.project) ? { project: search.project } : {},
+  validateSearch: (search: Record<string, unknown>): { project?: DocumentProject } =>
+    isDocumentProject(search.project) ? { project: search.project } : {},
   beforeLoad: () => {
     if (!localDocumentsEnabled) throw redirect({ to: "/", replace: true });
   },

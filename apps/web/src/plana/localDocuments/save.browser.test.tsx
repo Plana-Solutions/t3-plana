@@ -85,6 +85,7 @@ it.each([false, true])(
   async (native) => {
     await page.viewport(1280, 800);
     mocks.native = native;
+    mocks.offline = false;
     appAtomRegistry.refresh(planaCatalog);
     mocks.saveAnswer.mockClear();
     const environmentId = EnvironmentId.make("env");

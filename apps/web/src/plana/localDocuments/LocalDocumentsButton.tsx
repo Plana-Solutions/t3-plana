@@ -25,6 +25,7 @@ import {
   saveAnswer,
 } from "../projectSidebarState";
 import {
+  isDocumentProject,
   projectLink,
   attachments,
   documents,
@@ -222,8 +223,7 @@ export function DocumentSidebar({
   const active = useLocation({
     select: ({ pathname, search }) =>
       pathname === `/${environmentId}/documents` &&
-      typeof search.project !== "string" &&
-      linkOf(search.project) === linkOf(project),
+      linkOf(isDocumentProject(search.project) ? search.project : undefined) === linkOf(project),
   });
   return target ? (
     <DocumentLibraryButton

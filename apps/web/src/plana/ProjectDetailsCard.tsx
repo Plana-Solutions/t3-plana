@@ -5,13 +5,8 @@ import { AppWindowIcon, Building2Icon, FilesIcon, LayoutDashboardIcon } from "lu
 import type { ComponentProps } from "react";
 
 import { planaCatalogFor } from "./projectSidebarState";
-import { cn } from "../lib/utils";
 import { prefetchAppPage } from "../mcpAppPages/McpAppPagesSidebarGroup";
-import {
-  LibraryLauncher,
-  useDocumentTarget,
-  localDocumentsEnabled,
-} from "./localDocuments/LocalDocumentsButton";
+import { useDocumentTarget, localDocumentsEnabled } from "./localDocuments/LocalDocumentsButton";
 import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
 import { useRightPanelStore } from "../rightPanelStore";
 import { isReadOnlyPageTool, type ProjectCase, type PropertyApp } from "./projectSidebar.logic";
@@ -32,11 +27,12 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const shown = useAtomValue(planaCatalogFor(environmentId))?.shown ?? [];
   const documents = useDocumentTarget(environmentId);
   const library = documents?.projectTool;
+  const browserLibrary = localDocumentsEnabled && documents !== null && !documents.app;
   const params = { environmentId, pageTool: app.showCaseTool };
   const to = "/$environmentId/pages/$pageTool";
   const closePopover = () =>
     useRightPanelStore.getState().setThreadPanelOpen(card.threadRef, "popover", false);
-  const details = (openLibrary?: () => void) => (
+  return (
     <ThreadDetailsCard
       {...card}
       contentKey={JSON.stringify([
@@ -46,7 +42,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
         state.name,
         properties?.length,
         files?.id,
-        Boolean(library || openLibrary),
+        Boolean(library || browserLibrary),
       ])}
     >
       {() => (
@@ -136,18 +132,17 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 <span className="truncate">{gt`Working documents`}</span>
               </Link>
             )}
-            {openLibrary && (
-              <button
-                type="button"
-                className={cn(row, "w-full text-start")}
-                onClick={() => {
-                  closePopover();
-                  openLibrary();
-                }}
+            {browserLibrary && (
+              <Link
+                className={row}
+                to="/$environmentId/pages/local/documents"
+                onClick={closePopover}
+                params={{ environmentId }}
+                search={{ project: { app: app.id, desk, key, title } }}
               >
                 <AppWindowIcon />
                 <span className="truncate">{gt`Working documents`}</span>
-              </button>
+              </Link>
             )}
             <Link
               className={row}
@@ -178,15 +173,5 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
         </div>
       )}
     </ThreadDetailsCard>
-  );
-  return documents && !documents.app && localDocumentsEnabled ? (
-    <LibraryLauncher
-      key={documents.scope}
-      scope={documents.scope}
-      project={{ app: app.id, desk, key, title }}
-      render={details}
-    />
-  ) : (
-    details()
   );
 }

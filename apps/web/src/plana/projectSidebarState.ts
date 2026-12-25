@@ -546,7 +546,8 @@ export const devDocumentAppId =
     ? "cpamp-trial"
     : null;
 
-export const documentLibraryTool = (app: McpAppPagesApp) => app.id + ".artifacts.library";
+export const documentLibraryTool = (app: Pick<McpAppPagesApp, "id">) =>
+  app.id + ".artifacts.library";
 
 export function hasDocumentLibrary(app: McpAppPagesApp) {
   const tool = documentLibraryTool(app);
@@ -686,6 +687,7 @@ export async function changeProject(
   project: { readonly desk: string; readonly key: string },
   change:
     | ProjectLifecycleChange
+    | { readonly action: "update"; readonly title: string }
     | {
         readonly action: "linkProperties" | "unlinkProperties";
         readonly properties: readonly string[];

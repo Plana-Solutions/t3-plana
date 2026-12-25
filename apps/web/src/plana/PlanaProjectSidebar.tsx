@@ -25,18 +25,13 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
-  ActivityIcon,
   AppWindowIcon,
   ArrowLeftIcon,
   Building2Icon,
-  CalendarDaysIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   EllipsisIcon,
-  FileIcon,
   FolderIcon,
-  InfoIcon,
-  LayoutDashboardIcon,
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
@@ -298,6 +293,8 @@ function useRowMenu() {
   return {
     menu: { open, onOpenChange },
     onContextMenu(event: React.MouseEvent) {
+      // React bubbles events from portaled dialogs opened by the row.
+      if (!event.currentTarget.contains(event.target as Node)) return;
       if (!event.currentTarget.querySelector('button[aria-haspopup="menu"]:enabled')) return;
       event.preventDefault();
       onOpenChange(true);
@@ -498,6 +495,7 @@ function ActionRow(props: {
 function browserDocuments(
   target: PlanaSidebarTarget,
   canOpen: boolean,
+  onNavigate: () => void,
   project?: Pick<ProjectCase, "desk" | "key" | "title">,
 ) {
   if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
@@ -505,7 +503,13 @@ function browserDocuments(
   if (library && target.hidden.includes(library.id)) return null;
   return {
     pageTool: library ? documentLibraryTool(library) : null,
-    item: <DocumentSidebar environmentId={target.environmentId} project={project} />,
+    item: (
+      <DocumentSidebar
+        environmentId={target.environmentId}
+        project={project && { app: target.app.id, ...project }}
+        onNavigate={onNavigate}
+      />
+    ),
   };
 }
 
@@ -518,7 +522,7 @@ function ProjectApps(props: {
 }) {
   const { target } = props;
   const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const documents = browserDocuments(target, canOpenPages, {
+  const documents = browserDocuments(target, canOpenPages, props.onNavigate, {
     desk: props.desk,
     key: props.caseKey,
     title: props.title,
@@ -557,7 +561,7 @@ function AppsSection(props: {
 }) {
   const { environmentId } = props.target;
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const documents = browserDocuments(props.target, canOpenPages);
+  const documents = browserDocuments(props.target, canOpenPages, props.onNavigate);
   return (
     <SidebarSection
       section="apps"
@@ -1084,13 +1088,19 @@ function ItemDialog(
     readonly target: PlanaSidebarTarget;
     readonly onClose: () => void;
   } & (
-    | { readonly kind: "project"; readonly onCreate: (project: ProjectCase) => void }
-    | { readonly kind: "property"; readonly property?: PropertySelection }
+    | {
+        readonly kind: "project" | "property";
+        readonly project?: undefined;
+        readonly property?: undefined;
+        readonly onCreate: (project: ProjectCase) => void;
+      }
+    | { readonly kind: "project"; readonly project: ProjectCase }
+    | { readonly kind: "property"; readonly property: PropertySelection }
   ),
 ) {
   const gt = useGT();
   const formId = useId();
-  const existing = props.kind === "property" ? props.property : undefined;
+  const existing = props.kind === "property" ? props.property : props.project;
   const [name, setName] = useState(existing?.title ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1101,17 +1111,22 @@ function ItemDialog(
     if (saving || !name.trim() || name.trim() === existing?.title) return;
     setSaving(true);
     setError(null);
-    if (property) {
+    if (props.kind === "property") {
       if (
         await saveProperty(
           appAtomRegistry,
           environmentId,
           app,
-          existing ? { id: existing.id, title: name.trim() } : { title: name.trim() },
+          props.property ? { id: props.property.id, title: name.trim() } : { title: name.trim() },
         )
       )
         return props.onClose();
       setError(existing ? gt`Could not update property.` : gt`Could not create property.`);
+    } else if (props.project) {
+      const change = { action: "update", title: name.trim() } as const;
+      if (await changeProject(appAtomRegistry, environmentId, app.id, props.project, change))
+        return props.onClose();
+      setError(gt`Could not update project.`);
     } else {
       const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
       if (project) {
@@ -1403,13 +1418,6 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
   );
 }
 
-const sectionIcons = new Map([
-  ["schedule", CalendarDaysIcon],
-  ["files", FolderIcon],
-  ["activity", ActivityIcon],
-  ["details", InfoIcon],
-]);
-
 function nextProjectState(project: ProjectCase) {
   return project.state.category === "open"
     ? (project.states?.find(
@@ -1419,7 +1427,7 @@ function nextProjectState(project: ProjectCase) {
 }
 
 function ProjectActions({
-  target: { environmentId, app },
+  target,
   project,
   onDeleted,
   menu,
@@ -1429,9 +1437,11 @@ function ProjectActions({
   readonly menu: ReturnType<typeof useRowMenu>["menu"];
   readonly onDeleted: () => void;
 }) {
+  const { environmentId, app } = target;
   const gt = useGT();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const canRestore = useCanRestore();
   const update = async (change: ProjectLifecycleChange) => {
     if (saving) return;
@@ -1471,23 +1481,35 @@ function ProjectActions({
   const open = project.state.category === "open";
   const next = nextProjectState(project);
   const canDelete = project.supportsProjectDeletion && canRestore;
-  if (!next && !canDelete) return null;
   return (
-    <RowMenu menu={menu} label={gt`Project actions`} disabled={saving}>
-      {next && (
-        <MenuItem onClick={() => void update({ action: "setState", state: next.name })}>
-          {open ? <T>Close project</T> : <T>Reopen project</T>}
+    <>
+      <RowMenu menu={menu} label={gt`Project actions`} disabled={saving}>
+        <MenuItem onClick={() => setRenaming(true)}>
+          <T>Rename</T>
         </MenuItem>
-      )}
-      {canDelete && (
-        <>
-          {next && <MenuSeparator />}
-          <MenuItem variant="destructive" onClick={() => void update({ action: "delete" })}>
-            <T>Delete project</T>
+        {next && (
+          <MenuItem onClick={() => void update({ action: "setState", state: next.name })}>
+            {open ? <T>Close project</T> : <T>Reopen project</T>}
           </MenuItem>
-        </>
+        )}
+        {canDelete && (
+          <>
+            <MenuSeparator />
+            <MenuItem variant="destructive" onClick={() => void update({ action: "delete" })}>
+              <T>Delete project</T>
+            </MenuItem>
+          </>
+        )}
+      </RowMenu>
+      {renaming && (
+        <ItemDialog
+          kind="project"
+          project={project}
+          target={target}
+          onClose={() => setRenaming(false)}
+        />
       )}
-    </RowMenu>
+    </>
   );
 }
 
@@ -1570,7 +1592,13 @@ function ProjectView(props: {
     }
   };
 
-  const showCaseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
+  const caseArgs = { desk: props.desk, key: props.caseKey };
+  const prefetchCase = () =>
+    prefetchAppPage(isReadOnlyPageTool(target.apps, app.showCaseTool), {
+      environmentId,
+      pageTool: app.showCaseTool,
+      arguments: caseArgs,
+    });
   const overviewReadOnly =
     app.overviewTool !== null && isReadOnlyPageTool(target.apps, app.overviewTool);
   const prefetchOverview = () => {
@@ -1594,9 +1622,24 @@ function ProjectView(props: {
             className="group/menu-item flex w-full items-start justify-between gap-1"
             onContextMenu={row.onContextMenu}
           >
-            <span className="wrap-anywhere min-w-0 font-semibold text-sm leading-tight">
-              {project?.title ?? props.title}
-            </span>
+            {canOperate ? (
+              <Link
+                to="/$environmentId/pages/$pageTool"
+                params={{ environmentId, pageTool: app.showCaseTool }}
+                search={{ args: caseArgs }}
+                preload="intent"
+                className="wrap-anywhere min-w-0 pointer-coarse:py-2 rounded-sm font-semibold text-sm leading-tight outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
+                onClick={props.onNavigate}
+                onFocus={prefetchCase}
+                onPointerEnter={prefetchCase}
+              >
+                {project?.title ?? props.title}
+              </Link>
+            ) : (
+              <span className="wrap-anywhere min-w-0 font-semibold text-sm leading-tight">
+                {project?.title ?? props.title}
+              </span>
+            )}
             {project && canOperate && !project.deletedAt && (
               <ProjectActions
                 menu={row.menu}
@@ -1637,33 +1680,14 @@ function ProjectView(props: {
             </Badge>
           )}
         </div>
-        <SidebarMenu>
-          <PageRow
-            environmentId={environmentId}
-            pageTool={app.showCaseTool}
-            args={{ desk: props.desk, key: props.caseKey }}
-            readOnly={showCaseReadOnly}
-            icon={<LayoutDashboardIcon className="size-4" />}
-            label={gt`Overview`}
-            onClick={props.onNavigate}
-          />
-          {project?.sidebarSections?.map(({ id, label }) => {
-            const Icon = sectionIcons.get(id) ?? FileIcon;
-            return (
-              <PageRow
-                key={id}
-                environmentId={environmentId}
-                pageTool={app.showCaseTool}
-                args={{ desk: props.desk, key: props.caseKey, section: id }}
-                readOnly={showCaseReadOnly}
-                icon={<Icon className="size-4" />}
-                label={label}
-                onClick={props.onNavigate}
-              />
-            );
-          })}
-        </SidebarMenu>
       </SidebarGroup>
+      <ProjectApps
+        title={project?.title ?? props.title}
+        target={target}
+        desk={props.desk}
+        caseKey={props.caseKey}
+        onNavigate={props.onNavigate}
+      />
       <SidebarSection section="project-chats" title={<T>Chats</T>}>
         <SidebarMenu>
           {chats.map((chat) => (
@@ -1723,13 +1747,6 @@ function ProjectView(props: {
           ) : null}
         </SidebarMenu>
       </SidebarSection>
-      <ProjectApps
-        title={project?.title ?? props.title}
-        target={target}
-        desk={props.desk}
-        caseKey={props.caseKey}
-        onNavigate={props.onNavigate}
-      />
     </>
   );
 }

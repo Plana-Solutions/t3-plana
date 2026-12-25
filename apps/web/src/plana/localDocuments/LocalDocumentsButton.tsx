@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Link, useLocation } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import type { ThreadId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { BookmarkIcon, CheckIcon, AppWindowIcon } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "~/components/ui/sidebar";
@@ -24,6 +25,7 @@ import {
   saveAnswer,
 } from "../projectSidebarState";
 import {
+  isDocumentProject,
   projectLink,
   attachments,
   documents,
@@ -50,8 +52,6 @@ export type Source = {
   | { kind: "html"; title: string; attachmentId: string }
 );
 
-const Workspace = lazy(() => import("./Workspace"));
-
 export function useDocumentTarget(environmentId: EnvironmentId) {
   const { orgId, userId } = usePlanaAuth();
   const catalog = useAtomValue(planaCatalog);
@@ -68,6 +68,8 @@ export function useDocumentTarget(environmentId: EnvironmentId) {
     return null;
   return {
     appId: catalog.app.id,
+    showCaseTool: catalog.app.showCaseTool,
+    filesTool: catalog.app.filesTool,
     shown: catalog.shown,
     projectTool: app && app.projectTool === documentLibraryTool(app) ? app.projectTool : null,
     scope: JSON.stringify([orgId, userId, environmentId, catalog.app.id]),
@@ -208,45 +210,44 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
 export function DocumentSidebar({
   environmentId,
   project,
+  onNavigate,
 }: {
   environmentId: EnvironmentId;
   project?: DocumentProject | undefined;
+  onNavigate?: (() => void) | undefined;
 }) {
-  const scope = useDocumentTarget(environmentId)?.scope;
-  return scope ? <LibraryLauncher scope={scope} project={project} key={scope} /> : null;
+  const target = useDocumentTarget(environmentId);
+  const linkOf = (value: DocumentProject | undefined) =>
+    value ? projectLink(value, target?.appId) : null;
+  // The title in the URL goes stale after a rename, so only the project's identity counts.
+  const active = useLocation({
+    select: ({ pathname, search }) =>
+      pathname === `/${environmentId}/pages/local/documents` &&
+      linkOf(isDocumentProject(search.project) ? search.project : undefined) === linkOf(project),
+  });
+  return target ? (
+    <DocumentLibraryButton
+      isActive={active}
+      render={
+        <Link
+          to="/$environmentId/pages/local/documents"
+          params={{ environmentId }}
+          search={project ? { project } : {}}
+          preload="intent"
+          onClick={onNavigate}
+        />
+      }
+    />
+  ) : null;
 }
 
-export function LibraryLauncher({
-  scope,
-  project,
-  render,
-}: {
-  scope: string;
-  project?: DocumentProject | undefined;
-  render?: (open: () => void) => React.ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      {render ? (
-        render(() => setOpen(true))
-      ) : (
-        <DocumentLibraryButton onClick={() => setOpen(true)} />
-      )}
-      {open && (
-        <Suspense fallback={null}>
-          <Workspace scope={scope} project={project} close={() => setOpen(false)} />
-        </Suspense>
-      )}
-    </>
-  );
-}
-
-export function DocumentLibraryButton({ onClick }: { onClick: () => void }) {
+export function DocumentLibraryButton(
+  props: Pick<ComponentProps<typeof SidebarMenuButton>, "isActive" | "onClick" | "render">,
+) {
   const gt = useGT();
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton size="sm" onClick={onClick}>
+      <SidebarMenuButton size="sm" {...props}>
         <AppWindowIcon className="size-4" />
         <span className="min-w-0 flex-1 truncate">{gt`Working documents`}</span>
       </SidebarMenuButton>

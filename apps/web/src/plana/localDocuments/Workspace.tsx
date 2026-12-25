@@ -256,6 +256,7 @@ function LocalLibrary({
             {[
               entry.files
                 .map((f) => f.type)
+                .filter((t) => t !== "json")
                 .join(" + ")
                 .toUpperCase(),
               "v" + entry.version,

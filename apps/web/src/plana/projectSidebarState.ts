@@ -2,14 +2,18 @@ import type { McpAppToolCall } from "../components/chat/McpAppFrame";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
+  awaitAtomResult,
   environmentSessionGenerationAtom,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  parseExecutorDeskScope,
+  type ScopedThreadRef,
   ExecutorCaseArguments,
   McpAppProjectRef,
   type EnvironmentId,
   type McpAppCallToolInput,
+  type McpAppPagesApp,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -20,6 +24,8 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
 import { pageAppId } from "@t3tools/shared/mcpApp";
+import { readThreadShell } from "../state/entities";
+import { orchestrationEnvironment } from "../state/orchestration";
 import { mcpAppEnvironment } from "../state/mcpApps";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import {
@@ -27,6 +33,8 @@ import {
   decodeProjectFileAccess,
   decodeProjectCase,
   findPropertyApp,
+  isExecutorAppLink,
+  linkedCase,
   ROOT_VIEW,
   type PlanaSidebarView,
   type ProjectFileTarget,
@@ -92,6 +100,7 @@ const caseResults = Atom.family(
 
 const isPageArguments = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 const isPageProject = Schema.is(McpAppProjectRef);
+const isSavedDocument = Schema.is(Schema.Struct({ id: Schema.NonEmptyString }));
 const isCaseArguments = Schema.is(ExecutorCaseArguments);
 
 export const isCasePage = (pageTool: string, input: unknown): input is ExecutorCaseArguments =>
@@ -381,6 +390,30 @@ export function showMoreItems(
   else registry.update(pageLimits(key), (count) => count + 1);
 }
 
+const devOrigin = "https://dashboard-dev.planasolutions.ai";
+export const devDocumentAppId =
+  import.meta.env.VITE_HOSTED_APP_URL === devOrigin &&
+  typeof location !== "undefined" &&
+  location.origin === devOrigin
+    ? "cpamp-trial"
+    : null;
+
+export const documentLibraryTool = (app: McpAppPagesApp) => app.id + ".artifacts.library";
+
+export function hasDocumentLibrary(app: McpAppPagesApp) {
+  const tool = documentLibraryTool(app);
+  return app.pages.some((page) => page.sidebar && page.pageTool === tool);
+}
+
+export function documentApp(apps: ReadonlyArray<McpAppPagesApp>) {
+  return apps.find(
+    (app) =>
+      app.id === (devDocumentAppId ?? "arbetsdokument-local") &&
+      hasDocumentLibrary(app) &&
+      app.pages.some((page) => page.pageTool === app.id + ".artifacts.open" && page.readOnly),
+  );
+}
+
 function refreshApp(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
@@ -388,6 +421,71 @@ function refreshApp(
 ) {
   clearCachedSidebar(environmentId);
   mcpAppPages.applyPagesChanged(registry, environmentId, { app });
+}
+
+async function loadOriginalThread(
+  registry: AtomRegistry.AtomRegistry,
+  { environmentId, threadId }: ScopedThreadRef,
+) {
+  const matches = (entry: { id: string }) => entry.id === threadId;
+  const result = await Effect.runPromiseExit(
+    Effect.gen(function* () {
+      const family = orchestrationEnvironment.threadFamily({ environmentId, input: { threadId } });
+      const original = (yield* awaitAtomResult(registry, family)).threads.find(matches);
+      if (original) return original;
+      // The family excludes archived originals. Deleted originals have no links to inherit.
+      const archive = orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} });
+      return (yield* awaitAtomResult(registry, archive, { refresh: true })).threads.find(matches);
+    }),
+  );
+  if (result._tag === "Failure") throw Error();
+  return result.value;
+}
+
+export async function readThreadProject(
+  registry: AtomRegistry.AtomRegistry,
+  ref: ScopedThreadRef,
+  { appId, shown }: { appId: string; shown: ReadonlyArray<McpAppPagesApp> },
+) {
+  const thread = readThreadShell(ref) ?? (await loadOriginalThread(registry, ref));
+  const links = thread?.issues?.filter((issue) => isExecutorAppLink(issue, null));
+  const link = linkedCase(links, appId);
+  const desk = link && parseExecutorDeskScope(link.scope);
+  if (!link || !desk || (desk.app !== appId && !findPropertyApp(shown, desk.app))) return null;
+  return { ...desk, key: link.key };
+}
+
+export async function saveAnswer(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: McpAppPagesApp,
+  answer: {
+    name: string;
+    source: string;
+    project?: { app: string; desk: string; key: string };
+    text: string;
+    visualizations: ReadonlyArray<{ title: string; body: string }>;
+  },
+) {
+  const catalog = registry.get(planaCatalog);
+  if (
+    !catalog?.app ||
+    catalog.environmentId !== environmentId ||
+    (devDocumentAppId !== null && catalog.app.id !== devDocumentAppId) ||
+    documentApp(catalog.shown)?.id !== app.id
+  )
+    return false;
+  const result = await invoke(registry, {
+    environmentId,
+    input: {
+      pageTool: documentLibraryTool(app),
+      name: app.id + ".artifacts.save_answer",
+      arguments: app.id === devDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
+    },
+  });
+  if (!isSavedDocument(result?.structuredContent)) return false;
+  refreshApp(registry, environmentId, app.id);
+  return true;
 }
 
 export async function saveProperty(

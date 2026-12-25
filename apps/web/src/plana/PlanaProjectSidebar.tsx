@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { localDocumentsEnabled, DocumentSidebar } from "./localDocuments/LocalDocumentsButton";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -126,6 +127,9 @@ import {
 } from "./projectSidebar.logic";
 import {
   appTool,
+  documentApp,
+  documentLibraryTool,
+  hasDocumentLibrary,
   showMoreItems,
   createBlankProject,
   saveProperty,
@@ -488,17 +492,40 @@ function ActionRow(props: {
   );
 }
 
+function browserDocuments(
+  target: PlanaSidebarTarget,
+  canOpen: boolean,
+  project?: Pick<ProjectCase, "desk" | "key" | "title">,
+) {
+  if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
+  const library = target.apps.find(hasDocumentLibrary);
+  if (library && target.hidden.includes(library.id)) return null;
+  return {
+    pageTool: library ? documentLibraryTool(library) : null,
+    item: <DocumentSidebar environmentId={target.environmentId} project={project} />,
+  };
+}
+
 function ProjectApps(props: {
+  readonly title: string;
   readonly target: PlanaSidebarTarget;
   readonly desk: string;
   readonly caseKey: string;
   readonly onNavigate: () => void;
 }) {
   const { target } = props;
+  const canOpenPages = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const documents = browserDocuments(target, canOpenPages, {
+    desk: props.desk,
+    key: props.caseKey,
+    title: props.title,
+  });
   const pages = target.sidebarApps.flatMap((app) =>
-    app.pages.filter((page) => page.pageTool === app.projectTool),
+    app.pages.filter(
+      (page) => page.pageTool === app.projectTool && page.pageTool !== documents?.pageTool,
+    ),
   );
-  if (pages.length === 0) return null;
+  if (pages.length === 0 && !documents) return null;
   const project = { app: target.app.id, desk: props.desk, key: props.caseKey };
   return (
     <SidebarSection section="project-apps" title={<T>Apps</T>}>
@@ -515,6 +542,7 @@ function ProjectApps(props: {
             onClick={props.onNavigate}
           />
         ))}
+        {documents?.item}
       </SidebarMenu>
     </SidebarSection>
   );
@@ -526,6 +554,7 @@ function AppsSection(props: {
 }) {
   const { environmentId } = props.target;
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const documents = browserDocuments(props.target, canOpenPages);
   return (
     <SidebarSection
       section="apps"
@@ -541,10 +570,18 @@ function AppsSection(props: {
     >
       <AppPagesMenu
         environmentId={environmentId}
-        apps={props.target.sidebarApps}
+        apps={
+          documents?.pageTool
+            ? props.target.sidebarApps.map((app) => ({
+                ...app,
+                pages: app.pages.filter((page) => page.pageTool !== documents.pageTool),
+              }))
+            : props.target.sidebarApps
+        }
         onNavigate={props.onNavigate}
         layout="flat"
       >
+        {documents?.item}
         {canOpenPages && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
       </AppPagesMenu>
     </SidebarSection>
@@ -1662,6 +1699,7 @@ function ProjectView(props: {
         </SidebarMenu>
       </SidebarSection>
       <ProjectApps
+        title={project?.title ?? props.title}
         target={target}
         desk={props.desk}
         caseKey={props.caseKey}

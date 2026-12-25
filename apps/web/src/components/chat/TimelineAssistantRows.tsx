@@ -17,6 +17,10 @@ import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
+import {
+  documentSaveEnabled,
+  LocalDocumentsButton,
+} from "../../plana/localDocuments/LocalDocumentsButton";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
@@ -256,6 +260,19 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
+      {documentSaveEnabled && !copyStreaming && !message.streaming && message.text?.trim() && (
+        <LocalDocumentsButton
+          source={{
+            kind: "answer",
+            sourceThreadId: projectedItem?.sourceThreadId,
+            environmentId: ctx.activeThreadEnvironmentId,
+            messageId: message.id,
+            text: message.text,
+            thread: ctx.threadRef ?? null,
+            run: projectedItem?.item.runId ?? message.runId ?? null,
+          }}
+        />
+      )}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
@@ -402,6 +419,7 @@ export function HtmlRenderTimelineRow({
         key={row.htmlRender.attachmentId}
         environmentId={ctx.activeThreadEnvironmentId}
         htmlRender={row.htmlRender}
+        sourceThreadId={row.sourceThreadId}
         threadRef={ctx.threadRef ?? undefined}
         onFullscreenChange={onFullscreenChange}
       />

@@ -93,6 +93,7 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/older
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
+import { usePropertyChat } from "./usePropertyChat";
 import { FolderImport } from "./FolderImport";
 import {
   OPEN_PROJECTS,
@@ -1087,6 +1088,7 @@ function ItemDialog(
   props: {
     readonly target: PlanaSidebarTarget;
     readonly onClose: () => void;
+    readonly onNavigate?: () => void;
   } & (
     | {
         readonly kind: "project" | "property";
@@ -1107,6 +1109,25 @@ function ItemDialog(
   const property = props.kind === "property";
   const label = property ? gt`Property name or designation` : gt`Project name`;
   const { environmentId, app } = props.target;
+  const startChat = usePropertyChat(environmentId);
+  const designation = name.trim();
+  const prompt =
+    property && !existing && designation && startChat
+      ? gt`Find the property “${{ designation }}” in ${{ target: props.target.server + "/" + app.id }}. Ask if the match is unclear. Create it if missing, save verified details and tell me what was saved or why it failed.`
+      : null;
+  const createInChat = async () => {
+    if (saving || !startChat || !prompt) return;
+    setSaving(true);
+    setError(null);
+    const outcome = await startChat(designation, prompt);
+    if (typeof outcome === "string") {
+      props.onClose();
+      if (outcome === "opened") props.onNavigate?.();
+      return;
+    }
+    setError(outcome.error);
+    setSaving(false);
+  };
   const submit = async () => {
     if (saving || !name.trim() || name.trim() === existing?.title) return;
     setSaving(true);
@@ -1171,6 +1192,18 @@ function ItemDialog(
               required
             />
           </form>
+          {prompt && (
+            <div className="flex flex-col gap-2 text-sm">
+              <p className="text-muted-foreground">
+                <T>The chat is private. The saved property is visible to your organization.</T>
+              </p>
+              <blockquote className="border-l-2 pl-3 wrap-anywhere">{prompt}</blockquote>
+              <Button type="button" variant="secondary" disabled={saving} onClick={createInChat}>
+                <MessageSquareIcon />
+                <T>Create in chat</T>
+              </Button>
+            </div>
+          )}
           {error ? (
             <Alert variant="error">
               <AlertDescription>{error}</AlertDescription>
@@ -1326,6 +1359,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
           target={target}
           onClose={() => setCreating(null)}
           onCreate={openProject}
+          onNavigate={props.onNavigate}
         />
       ) : null}
       <SidebarSection

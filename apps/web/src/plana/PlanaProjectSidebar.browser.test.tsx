@@ -26,6 +26,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
 import { PlanaProjectSidebar, ProjectTrash } from "./PlanaProjectSidebar";
+import { usePropertyChat } from "./usePropertyChat";
 import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.logic";
 import {
   appTool,
@@ -50,6 +51,7 @@ vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ openScratchProject: async () => null }),
 }));
+vi.mock("./usePropertyChat", () => ({ usePropertyChat: vi.fn(() => null) }));
 vi.mock(import("../mcpAppPages/state"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -365,9 +367,31 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(section("Checklistor")).toHaveAttribute("aria-expanded", "false");
     await section("Checklistor").click();
     await expect.element(screen.getByRole("link", { name: "Ny checklista" })).toBeVisible();
+    const startPropertyChat = vi
+      .fn()
+      .mockResolvedValueOnce({ error: "Ingen leverantör tillgänglig" })
+      .mockResolvedValue("opened");
+    vi.mocked(usePropertyChat).mockReturnValue(startPropertyChat);
+    stack.defer(() => vi.mocked(usePropertyChat).mockReset());
     const create = vi.mocked(saveProperty).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     await userEvent.click(screen.getByRole("button", { name: "Ny fastighet" }));
     const newProperty = page.getByRole("dialog");
+    await userEvent.fill(newProperty.getByRole("textbox"), "  Ängen 2:1  ");
+    const preview = newProperty.getByText(/Hitta fastigheten/).element().textContent;
+    expect(preview).toContain("Ängen 2:1");
+    expect(preview).toContain("executor/" + APP_ID);
+    expect(startPropertyChat).not.toHaveBeenCalled();
+    const chatAction = newProperty.getByRole("button", { name: "Skapa i chatt" });
+    onNavigate.mockClear();
+    await chatAction.click();
+    await expect.element(newProperty.getByText("Ingen leverantör tillgänglig")).toBeVisible();
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(startPropertyChat).toHaveBeenCalledExactlyOnceWith("Ängen 2:1", preview);
+    await chatAction.click();
+    await expect.element(newProperty).not.toBeInTheDocument();
+    expect(onNavigate).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Ny fastighet" }));
     const save = newProperty.getByRole("button", { name: "Skapa", exact: true });
     await expect.element(save).toBeDisabled();
     await userEvent.fill(newProperty.getByRole("textbox"), "Gustavshem 6");

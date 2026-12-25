@@ -25024,5 +25024,17 @@
   "048211f148cc6062": "Goście mogą śledzić wątek i wysyłać zatwierdzane przez Ciebie wiadomości. Wyłączenie tej opcji dezaktywuje wszystkie linki dla gości.",
   "98c886715336e9cd": "Pozwól agentom pracować na połączonych komputerach. Po wyłączeniu nowe zadania nie będą uruchamiane, a trwające zostaną dokończone.",
   "3d5b8dde6a4bee39": "Użyj własnej puli Simlock dla symulatorów i emulatorów. Ta eksperymentalna funkcja nie instaluje Simlock.",
-  "d50bfefe9b7076c2": "Brama MCP jest wyłączona. Nie możesz się tutaj zalogować, a agenci nie mogą używać tych danych logowania."
+  "d50bfefe9b7076c2": "Brama MCP jest wyłączona. Nie możesz się tutaj zalogować, a agenci nie mogą używać tych danych logowania.",
+  "57165fa3bad4d6d3": [
+    "Znajdź nieruchomość „",
+    ["designation"],
+    "” w ",
+    ["target"],
+    ". W razie wątpliwości zapytaj mnie. Dodaj ją, jeśli jej brakuje, zapisz potwierdzone dane i podaj, co zapisano lub dlaczego się nie udało."
+  ],
+  "bb7e4250d6d51a38": "Nie udało się rozpocząć czatu.",
+  "2de190ba6c55e853": "Czat jest prywatny. Zapisaną nieruchomość zobaczą osoby w Twojej organizacji.",
+  "239bb326a6289475": "Utwórz na czacie",
+  "6247e5959de5c40b": "Przed ponowną próbą sprawdź czaty. Prośba mogła już zostać wysłana.",
+  "15670168db4b70b3": "Rozpoczęto czat. Otwórz go w sekcji Czaty."
 }

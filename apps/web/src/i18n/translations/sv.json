@@ -23232,5 +23232,17 @@
   "048211f148cc6062": "Gäster kan följa en tråd och skicka meddelanden som du godkänner. När du stänger av funktionen slutar alla gästlänkar att fungera.",
   "98c886715336e9cd": "Låt agenter arbeta på länkade datorer. När du stänger av funktionen kan inga nya uppgifter startas, men pågående uppgifter slutförs.",
   "3d5b8dde6a4bee39": "Använd din egen Simlock-pool för simulatorer och emulatorer. Den här experimentella funktionen installerar inte Simlock.",
-  "d50bfefe9b7076c2": "MCP-gatewayen är avstängd. Du kan inte logga in här och agenter kan inte använda de här inloggningarna."
+  "d50bfefe9b7076c2": "MCP-gatewayen är avstängd. Du kan inte logga in här och agenter kan inte använda de här inloggningarna.",
+  "57165fa3bad4d6d3": [
+    "Hitta fastigheten ”",
+    ["designation"],
+    "” i ",
+    ["target"],
+    ". Fråga mig om träffen är osäker. Skapa fastigheten om den saknas, spara verifierade uppgifter och berätta vad som sparades eller varför det misslyckades."
+  ],
+  "bb7e4250d6d51a38": "Det gick inte att starta chatten.",
+  "2de190ba6c55e853": "Chatten är privat. Den sparade fastigheten är synlig för din organisation.",
+  "239bb326a6289475": "Skapa i chatt",
+  "6247e5959de5c40b": "Kontrollera dina chattar innan du försöker igen. Begäran kan ha skickats.",
+  "15670168db4b70b3": "Chatten har startat. Öppna den under Chattar."
 }

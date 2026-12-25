@@ -23083,5 +23083,17 @@
   "048211f148cc6062": "Guests can follow a thread and send messages you approve. Turning this off stops every guest link.",
   "98c886715336e9cd": "Let agents work across linked machines. Turning this off prevents new tasks but lets running tasks finish.",
   "3d5b8dde6a4bee39": "Use your own Simlock pool for simulators and emulators. This experimental feature does not install Simlock.",
-  "d50bfefe9b7076c2": "The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins."
+  "d50bfefe9b7076c2": "The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins.",
+  "57165fa3bad4d6d3": [
+    "Find the property “",
+    ["designation"],
+    "” in ",
+    ["target"],
+    ". Ask if the match is unclear. Create it if missing, save verified details and tell me what was saved or why it failed."
+  ],
+  "bb7e4250d6d51a38": "Could not start the chat.",
+  "2de190ba6c55e853": "The chat is private. The saved property is visible to your organization.",
+  "239bb326a6289475": "Create in chat",
+  "6247e5959de5c40b": "Check your chats before trying again. The request may have been sent.",
+  "15670168db4b70b3": "Chat started. Open it from Chats."
 }

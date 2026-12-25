@@ -3,6 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Infisical from "@alchemy.run/infisical";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
+import * as Secrets from "alchemy/Secrets";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,6 +13,7 @@ import * as PlanaAiGateway from "./src/aiGateway.ts";
 import { BraintrustPromptSecrets } from "./src/braintrustDeployment.ts";
 import { companyFileBuckets, orgPrefix } from "./src/projectFiles.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
+import { assertValidStageName } from "./src/stagePolicy.ts";
 import * as SandboxReleases from "./src/sandboxReleases.ts";
 import * as PolicyWorker from "./src/worker.ts";
 
@@ -20,23 +22,29 @@ export default Alchemy.Stack(
   {
     providers: Layer.mergeAll(Cloudflare.providers(), Infisical.providers()),
     state: Cloudflare.state(),
-    secrets: [...planaStackSecrets("/", "/braintrust"), BraintrustPromptSecrets],
+    // Rank ProcessEnv before BraintrustPromptSecrets so PLANA_SKIP_PROMPT_FETCH=1 is visible
+    // during emergency rollback, drift, lease acquisition, and teardown, and again after so
+    // explicit shell overrides still take precedence over resolved prompt output.
+    secrets: [
+      ...planaStackSecrets("/", "/braintrust"),
+      Secrets.ProcessEnv(),
+      BraintrustPromptSecrets,
+      Secrets.ProcessEnv(),
+    ],
   },
   Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
+    assertValidStageName(stage);
     const enabledProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
     const aiGateway =
       enabledProviders.length > 0 ? yield* PlanaAiGateway.PlanaAiGateway : undefined;
     if (enabledProviders.includes("anthropic")) {
       yield* PlanaAiGateway.PlanaAiGatewayAnthropicKey;
     }
-    const azureOpenAi = enabledProviders.includes("azure-openai")
-      ? yield* Effect.gen(function* () {
-          const config = yield* PlanaAiGateway.PlanaAzureOpenAiConfig;
-          yield* PlanaAiGateway.PlanaAiGatewayAzureOpenAiKey;
-          return config;
-        })
-      : undefined;
-    const { stage } = yield* Alchemy.Stack;
+    const azureEnabled = enabledProviders.includes("azure-openai");
+    if (azureEnabled) {
+      yield* PlanaAiGateway.PlanaAiGatewayAzureOpenAiKey;
+    }
     const companies = yield* companyFileBuckets;
     for (const { id, orgId, bucket } of companies) {
       const reader = yield* Cloudflare.ApiToken.AccountApiToken(`CompanyReader${id}`, {
@@ -80,12 +88,12 @@ export default Alchemy.Stack(
 
     return {
       ...(aiGateway === undefined ? {} : { aiGatewayId: aiGateway.gatewayId }),
-      ...(azureOpenAi === undefined
-        ? {}
-        : {
-            azureOpenAiResource: azureOpenAi.resourceName,
-            azureOpenAiDeployment: azureOpenAi.deploymentName,
-          }),
+      ...(azureEnabled
+        ? {
+            azureOpenAiResource: PlanaAiGateway.PLANA_AZURE_OPENAI.resourceName,
+            azureOpenAiDeployment: PlanaAiGateway.PLANA_AZURE_OPENAI.deploymentName,
+          }
+        : {}),
       aiGatewayProviders: enabledProviders,
       companyBuckets: Object.fromEntries(
         companies.map(({ orgId, bucket }) => [orgId, bucket.bucketName]),

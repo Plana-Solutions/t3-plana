@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
@@ -34,10 +35,13 @@ const fakeHttpClient = (
   respond: (attempt: number) => Response = () => new Response("", { status: 200 }),
 ) => {
   const bodies: Array<unknown> = [];
+  const requestInits: Array<RequestInit | undefined> = [];
   const layer = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
+        requestInits.push(init._tag === "Some" ? init.value : undefined);
         bodies.push(
           request.body._tag === "Uint8Array"
             ? JSON.parse(new TextDecoder().decode(request.body.body))
@@ -47,7 +51,7 @@ const fakeHttpClient = (
       }),
     ),
   );
-  return { bodies, layer };
+  return { bodies, requestInits, layer };
 };
 
 const check = <E>(bucket: BackupBucket<E>) => checkBackups({ bucket, stage: "prod", webhookUrl });
@@ -75,16 +79,48 @@ describe("evaluateBackups", () => {
     expect(evaluateBackups([archive(key, BACKUP_MAX_AGE_MS + 1)], NOW_MS).status).toBe("stale");
   });
 
-  it("ignores empty objects and other keys", () => {
+  it("ignores empty, undersized directory-only archives, and other keys", () => {
     const result = evaluateBackups(
       [
         archive("executor-20261208T020000Z.tar.zst.age", HOUR_MS, 0),
+        archive("executor-20261208T020000Z.tar.zst.age", HOUR_MS, 541),
         archive("executor-20261208T020000Z.tmp", HOUR_MS),
+        archive("executor-20261399T020000Z.tar.zst.age", HOUR_MS),
         archive("notes.txt", HOUR_MS),
       ],
       NOW_MS,
     );
     expect(result).toEqual({ status: "missing" });
+  });
+
+  it("ages retried archives by their capture timestamp rather than upload time", () => {
+    // Yesterday's 02:00 snapshot retried and uploaded today at 02:00 is 28h old at 06:00.
+    const retried = archive("executor-20261207T020000Z.tar.zst.age", 4 * HOUR_MS);
+    const result = evaluateBackups([retried], NOW_MS);
+    expect(result).toMatchObject({
+      status: "stale",
+      newest: { key: "executor-20261207T020000Z.tar.zst.age" },
+      ageMs: 28 * HOUR_MS,
+    });
+  });
+
+  it("rejects future-dated archives beyond small capture clock skew while allowing benign skew", () => {
+    const futureDated = archive("executor-20261209T020000Z.tar.zst.age", 4 * HOUR_MS);
+    expect(evaluateBackups([futureDated], NOW_MS)).toEqual({ status: "missing" });
+
+    const staleReal = archive("executor-20261206T020000Z.tar.zst.age", 52 * HOUR_MS);
+    expect(evaluateBackups([futureDated, staleReal], NOW_MS)).toMatchObject({
+      status: "stale",
+      newest: { key: "executor-20261206T020000Z.tar.zst.age" },
+    });
+
+    // Capture timestamp 2 minutes ahead of R2 upload time is within the 5-minute skew allowance.
+    const smallSkew = archive("executor-20261208T020200Z.tar.zst.age", 4 * HOUR_MS);
+    expect(evaluateBackups([smallSkew], NOW_MS)).toMatchObject({
+      status: "fresh",
+      newest: { key: "executor-20261208T020200Z.tar.zst.age" },
+      ageMs: 4 * HOUR_MS,
+    });
   });
 });
 
@@ -185,6 +221,24 @@ describe("checkBackups", () => {
       expect(error.reason._tag).toBe("StatusCodeError");
       if (error.reason._tag === "StatusCodeError") {
         expect(error.reason.response.status).toBe(400);
+      }
+    }),
+  );
+
+  it.effect("rejects 3xx webhook redirects using manual redirect handling", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const http = fakeHttpClient(
+        () => new Response("", { status: 302, headers: { location: "https://login.example.com" } }),
+      );
+
+      const error = yield* check(bucketOf([])).pipe(Effect.provide(http.layer), Effect.flip);
+
+      expect(http.requestInits).toEqual([{ redirect: "manual" }]);
+      expect(http.bodies).toHaveLength(1);
+      expect(error.reason._tag).toBe("StatusCodeError");
+      if (error.reason._tag === "StatusCodeError") {
+        expect(error.reason.response.status).toBe(302);
       }
     }),
   );

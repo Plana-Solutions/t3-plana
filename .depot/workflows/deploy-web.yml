@@ -7,10 +7,6 @@ name: Deploy Web
 # Upstream splits these into two jobs so the alias waits for the release; Plana has no release
 # to wait for, so both run in one job.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       promote_betterauth:
@@ -36,13 +32,6 @@ env:
 jobs:
   deploy_web:
     name: Build and deploy hosted web app
-    # Automatic deploys follow only a green CI run of a push to main, at the commit it tested.
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' || (
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_sha != '') }}
     runs-on: depot-ubuntu-24.04-8
     timeout-minutes: 15
     # No VITE_HOSTED_APP_CHANNEL: it turns on upstream's latest/nightly switcher, whose
@@ -54,31 +43,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: |
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
 
       # `depot ci run` applies local, unpushed changes on top of the checkout while GITHUB_SHA
-      # stays the pushed commit. Record before anything else writes to the tree whether it is
-      # exactly the target commit; only such a tree may go live.
+      # stays the pushed commit. Verify before any repository-local action or credentialed OIDC
+      # exchange that the checkout is an unmodified pushed commit.
       - id: tree
-        name: Check the tree is the pushed commit
+        name: Check the tree is an unmodified pushed commit
         shell: bash
         env:
-          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # Assigned first so a failing git command fails the step instead of reading as clean.
           head=$(git rev-parse HEAD)
           changes=$(git status --porcelain)
-          if [[ "$head" == "$TARGET_SHA" && -z "$changes" ]]; then
-            echo "pristine=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "The tree differs from $TARGET_SHA; this run will only stage."
-            echo "pristine=false" >> "$GITHUB_OUTPUT"
+          if [[ "$head" != "$TARGET_SHA" || -n "$changes" ]]; then
+            echo "Working tree differs from pushed commit $TARGET_SHA; refusing to mint prod credentials." >&2
+            exit 1
           fi
+          echo "pristine=true" >> "$GITHUB_OUTPUT"
 
       - name: Setup dependencies
         uses: ./.depot/actions/setup-ci-deps
@@ -140,7 +126,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ steps.infisical.outputs.cloudflare_account_id }}
           CLOUDFLARE_API_TOKEN: ${{ steps.infisical.outputs.cloudflare_api_token }}
-          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          TARGET_SHA: ${{ github.sha }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
         run: |
           set -euo pipefail
@@ -160,7 +146,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ steps.infisical.outputs.cloudflare_account_id }}
           CLOUDFLARE_API_TOKEN: ${{ steps.infisical.outputs.cloudflare_api_token }}
-          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          TARGET_SHA: ${{ github.sha }}
           VERSION_ID: ${{ steps.stage.outputs.version_id }}
           PRISTINE: ${{ steps.tree.outputs.pristine }}
           CUTOVER_APPROVED: ${{ vars.PLANA_AUTH_PROD_READY == 'true' || (github.event_name == 'workflow_dispatch' && inputs.promote_betterauth == true) }}

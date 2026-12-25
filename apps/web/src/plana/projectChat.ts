@@ -39,7 +39,7 @@ import { readCachedSidebarTool, sidebarCacheKey } from "./sidebarCache";
 export const deskProjectsFor = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const connections = AsyncResult.getOrElse(
-      get(issueTrackerEnvironment.connections({ environmentId, input: {} })),
+      get(issueTrackerEnvironment.connections({ environmentId, input: { bindingsOnly: true } })),
       () => null,
     );
     if (!connections) return null;
@@ -88,8 +88,8 @@ export const selectedProject = Atom.family(
       const current = get(activeCaseResult(environmentId, app.id, desk, key));
       const matches = (item: ProjectCase) => item.desk === desk && item.key === key;
       const displayed = decodeProjectCase(current?.case).find(matches);
-      // Only the last project can be restored on reload. Check its desk and key before use.
-      const cacheKey = sidebarCacheKey(environmentId, `${app.id}.cases.get`, {});
+      // Key per project so switching between recent projects keeps warm SWR data.
+      const cacheKey = sidebarCacheKey(environmentId, `${app.id}.cases.get`, { desk, key });
       if (displayed?.states || displayed?.deletedAt)
         return { ...view, project: displayed, cacheKey, liveCase: current?.case };
       const result = get(
@@ -154,7 +154,7 @@ export async function resolveProjectChatLink(
       Effect.zipWith(
         awaitAtomResult(
           appAtomRegistry,
-          issueTrackerEnvironment.connections({ environmentId, input: {} }),
+          issueTrackerEnvironment.connections({ environmentId, input: { bindingsOnly: true } }),
         ),
         (result) => result,
         { concurrent: true },

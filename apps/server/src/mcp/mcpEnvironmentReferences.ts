@@ -1,10 +1,17 @@
 import type { McpServerTransport, McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { readLoginShellVariables } from "../os-jank.ts";
+
+const LOGIN_SHELL_CACHE_TTL_MS = 60_000;
+const loginShellCacheBySpawner = new WeakMap<
+  ChildProcessSpawner.ChildProcessSpawner["Service"],
+  Map<string, { readonly at: number; readonly value: string }>
+>();
 
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
 export const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
@@ -111,13 +118,41 @@ export const expandServerTransports = Effect.fn("mcpEnvironmentReferences.expand
     }
     const environment = yield* HostProcess.Environment;
     const unset = names.filter((name) => environment[name] === undefined);
-    const shell: Partial<Record<string, string>> =
-      unset.length === 0 || Option.isNone(spawner)
-        ? {}
-        : yield* readLoginShellVariables(unset).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-            Effect.orElseSucceed(() => ({})),
-          );
+    const shell: Partial<Record<string, string>> = {};
+    if (unset.length > 0 && Option.isSome(spawner)) {
+      const now = yield* Clock.currentTimeMillis;
+      let loginShellCache = loginShellCacheBySpawner.get(spawner.value);
+      if (loginShellCache === undefined) {
+        loginShellCache = new Map();
+        loginShellCacheBySpawner.set(spawner.value, loginShellCache);
+      }
+      const toProbe: Array<string> = [];
+      for (const name of unset) {
+        const cached = loginShellCache.get(name);
+        if (
+          cached !== undefined &&
+          now >= cached.at &&
+          now - cached.at < LOGIN_SHELL_CACHE_TTL_MS
+        ) {
+          shell[name] = cached.value;
+        } else {
+          toProbe.push(name);
+        }
+      }
+      if (toProbe.length > 0) {
+        const fetched = yield* readLoginShellVariables(toProbe).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+        );
+        // Cache only resolved values: readLoginShellVariables collapses probe failures into {}.
+        for (const name of toProbe) {
+          const value = fetched[name];
+          if (value !== undefined) {
+            loginShellCache.set(name, { at: now, value });
+            shell[name] = value;
+          }
+        }
+      }
+    }
     const lookup = (name: string) => environment[name] ?? shell[name];
     const expanded: Array<ResolvedMcpServer> = [];
     const missing: Array<string> = [];

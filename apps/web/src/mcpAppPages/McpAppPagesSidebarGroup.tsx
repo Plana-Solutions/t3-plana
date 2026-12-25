@@ -268,6 +268,8 @@ export function prefetchAppPage(
   input: Parameters<typeof mcpAppPages.prefetchPage>[1],
 ) {
   void import("./McpAppPageView").catch(() => undefined);
+  void import("../plana/renderPageMarkdown").catch(() => undefined);
+  void import("../plana/ProjectFilePreview").catch(() => undefined);
   if (readOnly) mcpAppPages.prefetchPage(appAtomRegistry, input);
 }
 

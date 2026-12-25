@@ -31,6 +31,7 @@ import { Minimize2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
 import { flushSync } from "react-dom";
 
+import { resolveAssetUrl } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
 import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
@@ -42,6 +43,7 @@ import { m } from "~/i18n/messages";
 import { cn, randomUUID } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
+import { usePreparedConnection } from "~/state/session";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
@@ -191,6 +193,14 @@ export function McpAppFrameView(props: {
   readonly environmentId: EnvironmentId;
   readonly target: McpAppTarget;
   readonly app: McpAppReference;
+  readonly initialDocumentId?: string | undefined;
+  readonly initialDocumentAsset?:
+    | {
+        readonly relativeUrl: string;
+        readonly expiresAt: number;
+        readonly mcpAppDocumentProof: string;
+      }
+    | undefined;
   readonly toolCall: McpAppToolCall | undefined;
   readonly active: boolean;
   readonly handlers: McpAppFrameHandlers;
@@ -214,7 +224,7 @@ export function McpAppFrameView(props: {
   const [bridgeMissing, setBridgeMissing] = useState(false);
   const [displayMode, setDisplayMode] = useState<McpAppDisplayMode>("inline");
   const [closed, setClosed] = useState(false);
-  const [documentId, setDocumentId] = useState(randomUUID);
+  const [documentId, setDocumentId] = useState(() => props.initialDocumentId ?? randomUUID());
   // Closing and reopening replaces the box, which re-attaches this.
   const attachBox = (box: HTMLDivElement) => {
     boxRef.current = box;
@@ -265,7 +275,23 @@ export function McpAppFrameView(props: {
   // Older servers omit the page tool. Apps can read its namespace just once, during ui/initialize.
   const waitingForPageTool = page && lookup.isPending && lookup.data === null;
   // The frame keeps its first URL: a re-minted one would reload the app.
-  const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
+  const preparedConnection = usePreparedConnection(props.environmentId);
+  const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(() => {
+    const initial = props.initialDocumentAsset;
+    if (
+      waitingForPageTool ||
+      preparedConnection._tag !== "Some" ||
+      documentId !== props.initialDocumentId ||
+      !initial ||
+      initial.expiresAt <= Date.now() + 5_000
+    )
+      return null;
+    const src = resolveAssetUrl(preparedConnection.value.httpBaseUrl, initial.relativeUrl);
+    if (!src) return null;
+    const url = new URL(src);
+    url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
+    return { src: url.toString(), proof: initial.mcpAppDocumentProof };
+  });
   const asset = useLongLivedAssetUrl(appDocument === null ? props.environmentId : null, resource);
   if (
     appDocument === null &&

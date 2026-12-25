@@ -20,6 +20,8 @@ A page tool that takes `project: { app, desk, key }` is the app's **project page
 
 A page with no other arguments still appears in the Apps section when `project` is optional. When `project` is required, the page is project-only and the app appears with no global entry. If several tools qualify, the first by name wins. Hidden apps have no `projectTool`.
 
+An app that supplies Plana's project pages must also provide `cases.update`: the project sidebar always offers Rename.
+
 For Arbetsdokument, enable project support on `artifacts.library` only after `artifacts.save_answer` accepts the same optional `project` argument and stores it for filtering. Executor can expose the save tool through its gateway without listing its input schema. Verify both a project save and an unlinked save before rollout.
 
 ### Navigating between records

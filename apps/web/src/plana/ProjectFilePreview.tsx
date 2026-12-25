@@ -29,6 +29,25 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import type { ProjectFileTarget } from "./projectSidebar.logic";
 import { planaCatalog, presignProjectFile } from "./projectSidebarState";
 
+const createUrlOptions = {
+  refresh: true,
+  reportFailure: false,
+} as const;
+
+function candidateSandboxPath(key: string): string | null {
+  if (!/^orgs\/[^/]+\//.test(key)) return null;
+  const path = key.split("/").slice(2).join("/");
+  if (
+    !/^(files|outputs|projects)\//.test(path) ||
+    path.includes("\\") ||
+    path.includes("\0") ||
+    path.split("/").some((part) => part === "" || part === "." || part === "..")
+  ) {
+    return null;
+  }
+  return path;
+}
+
 export default function ProjectFilePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly file: ProjectFileTarget;
@@ -42,10 +61,7 @@ export default function ProjectFilePreview(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const connection = usePreparedConnection(environmentId);
-  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
-    refresh: true,
-    reportFailure: false,
-  });
+  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, createUrlOptions);
   const [context, setContext] = useState<ReturnType<typeof mcpAppResourceContextRecord> | null>(
     null,
   );
@@ -79,6 +95,23 @@ export default function ProjectFilePreview(props: {
     }
   };
   const resolveUrl = useStableCallback(async (disposition?: "attachment") => {
+    const candidate = canRead && connection._tag === "Some" ? candidateSandboxPath(key) : null;
+    const mintSandboxUrl = (path: string) =>
+      createUrl({
+        environmentId,
+        input: {
+          resource: {
+            _tag: "draft-workspace-file",
+            cwd: SANDBOX_FILES_ROOT,
+            path,
+            ...(disposition || !isWorkspacePreviewEntryPath(path)
+              ? { disposition: "attachment" as const }
+              : {}),
+          },
+        },
+      });
+    // Overlap sandbox URL minting with Executor files.presign; only adopt if presign confirms the exact path.
+    const speculativeAsset = candidate ? mintSandboxUrl(candidate).catch(() => null) : null;
     const access = await sign();
     const { sandboxPath, modelContext } = access;
     setContext(
@@ -98,20 +131,11 @@ export default function ProjectFilePreview(props: {
 
     // Hosted sandboxes mount R2. T3's exact-file grants support remote range reads without R2 CORS.
     if (sandboxPath && canRead && connection._tag === "Some") {
-      const result = await createUrl({
-        environmentId,
-        input: {
-          resource: {
-            _tag: "draft-workspace-file",
-            cwd: SANDBOX_FILES_ROOT,
-            path: sandboxPath,
-            ...(disposition || !isWorkspacePreviewEntryPath(sandboxPath)
-              ? { disposition: "attachment" as const }
-              : {}),
-          },
-        },
-      });
-      if (result._tag === "Success") {
+      const result =
+        speculativeAsset !== null && sandboxPath === candidate
+          ? await speculativeAsset
+          : await mintSandboxUrl(sandboxPath);
+      if (result?._tag === "Success") {
         setDirect(false);
         return resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
       }

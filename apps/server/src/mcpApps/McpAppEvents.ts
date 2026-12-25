@@ -391,8 +391,10 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
             ? ("unsupported" as const)
             : ("ended" as const);
         }
+        // Only preserve discoveries started after the subscription headers were accepted.
+        const listenStartedAt = yield* Clock.currentTimeMillis;
         // The catalog may have changed while the event stream was disconnected.
-        const rotated = yield* pages.watchCatalog(server);
+        const rotated = yield* pages.watchCatalog(server, listenStartedAt);
         if (reconnecting) yield* pages.notifyCatalogChanged;
         const notifications = sseMessages(res.stream).pipe(
           Stream.filter(

@@ -6,12 +6,20 @@ import type { McpAppToolCall } from "../components/chat/McpAppFrame";
 
 const MCP_APP_FRAME_POOL_LIMIT = 6;
 
+export interface PooledPageDocumentAsset {
+  readonly relativeUrl: string;
+  readonly expiresAt: number;
+  readonly mcpAppDocumentProof: string;
+}
+
 export interface PooledPageFrame {
   readonly environmentId: EnvironmentId;
   readonly connection: string;
   readonly pageTool: string;
   readonly rowId: string | null;
   readonly document: McpAppReference;
+  readonly documentId?: string | undefined;
+  readonly documentAsset?: PooledPageDocumentAsset | undefined;
   readonly toolCall: McpAppToolCall;
   readonly refreshGeneration: number;
   readonly lastUsed: number;
@@ -70,8 +78,16 @@ export function nextFramePool(
     const key = poolKey(active);
     const index = next.findIndex((entry) => poolKey(entry) === key);
     const latest = Math.max(0, ...pool.map((entry) => entry.lastUsed));
-    if (active !== next[index] || next[index]?.lastUsed !== latest) {
-      next[index < 0 ? next.length : index] = { ...active, lastUsed: latest + 1 };
+    const existing = next[index];
+    if (active !== existing || existing.lastUsed !== latest) {
+      // A refresh of the same document carries no new URL, so the mounted frame keeps its own.
+      const signed =
+        existing !== undefined &&
+        active.documentAsset === undefined &&
+        existing.document.attachmentId === active.document.attachmentId
+          ? { documentId: existing.documentId, documentAsset: existing.documentAsset }
+          : {};
+      next[index < 0 ? next.length : index] = { ...active, ...signed, lastUsed: latest + 1 };
     }
   }
   while (next.length > limit) {

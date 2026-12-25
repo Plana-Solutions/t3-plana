@@ -135,7 +135,9 @@ export class SandboxWake extends Context.Service<
   }
 >()("t3code-relay/environments/SandboxWake") {}
 
-const CONNECT_WAKE_WAIT = Duration.seconds(6);
+// Stay below RELAY_REQUEST_DEADLINE_MS (9 s) and the client's 10 s HTTP timeout so the
+// structured waking/504 response and token minting always beat outer request aborts.
+const CONNECT_WAKE_WAIT = Duration.seconds(7);
 
 export const beforeConnect = Effect.fn("relay.sandbox_wake.before_connect")(function* (
   wake: SandboxWake["Service"],

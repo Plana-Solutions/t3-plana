@@ -206,6 +206,7 @@ function hostedDashboardAssetsPlugin({
           } else if (
             chunk.name === "managedAuth" ||
             chunk.name === "_chat" ||
+            chunk.name === "_chat.index" ||
             chunk.name === "sv"
           ) {
             preloadModules.add(chunk.fileName);

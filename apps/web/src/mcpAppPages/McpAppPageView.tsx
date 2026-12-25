@@ -364,6 +364,8 @@ function PooledPage({
         environmentId={environmentId}
         target={{ pageTool }}
         app={entry.document}
+        initialDocumentId={entry.documentId}
+        initialDocumentAsset={entry.documentAsset}
         toolCall={toolCall}
         active={active}
         handlers={handlers}

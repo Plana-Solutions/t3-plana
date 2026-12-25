@@ -7,6 +7,7 @@ import { STARTING_LOOK } from "./startingLook";
 
 const CACHE_PREFIX = "plana:sidebar-swr:";
 const CACHE_TTL_MS = 30 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 24;
 
 type Catalog = Extract<McpAppPagesState, { readonly _tag: "ready" }>;
 
@@ -16,6 +17,31 @@ function storage(): Storage | null {
     return window.sessionStorage;
   } catch {
     return null;
+  }
+}
+
+function pruneSidebarStorage(store: Storage, now: number) {
+  const entries: Array<{ readonly key: string; readonly savedAt: number }> = [];
+  for (let i = store.length - 1; i >= 0; i--) {
+    const key = store.key(i);
+    if (!key?.startsWith(CACHE_PREFIX)) continue;
+    try {
+      const raw = store.getItem(key);
+      const parsed = raw ? (JSON.parse(raw) as { savedAt?: unknown } | null) : null;
+      if (typeof parsed?.savedAt !== "number" || now - parsed.savedAt >= CACHE_TTL_MS) {
+        store.removeItem(key);
+      } else {
+        entries.push({ key, savedAt: parsed.savedAt });
+      }
+    } catch {
+      store.removeItem(key);
+    }
+  }
+  if (entries.length <= CACHE_MAX_ENTRIES) return;
+  const priority = (key: string) => (key.includes('.cases.get"') ? 0 : 1);
+  entries.sort((a, b) => priority(a.key) - priority(b.key) || a.savedAt - b.savedAt);
+  for (const entry of entries.slice(0, entries.length - CACHE_MAX_ENTRIES)) {
+    store.removeItem(entry.key);
   }
 }
 
@@ -44,7 +70,10 @@ export function readCachedSidebarTool(key: string): unknown {
     const raw = store.getItem(key);
     if (!raw) return null;
     const entry = decodeEntry(raw);
-    if (Option.isNone(entry) || Date.now() - entry.value.savedAt >= CACHE_TTL_MS) return null;
+    if (Option.isNone(entry) || Date.now() - entry.value.savedAt >= CACHE_TTL_MS) {
+      store.removeItem(key);
+      return null;
+    }
     return entry.value.value;
   } catch {
     return null;
@@ -78,7 +107,8 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
     const store = storage();
     if (!store) return;
     try {
-      const raw = encodeEntry({ savedAt: Date.now(), value });
+      const now = Date.now();
+      const raw = encodeEntry({ savedAt: now, value });
       try {
         store.setItem(key, raw);
       } catch (error) {
@@ -86,6 +116,7 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
         clearCachedSidebar();
         store.setItem(key, raw);
       }
+      pruneSidebarStorage(store, now);
     } catch {
       // Storage may be full or disabled.
     }

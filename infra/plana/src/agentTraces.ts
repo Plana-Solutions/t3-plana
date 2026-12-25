@@ -1,3 +1,4 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import { agentTraceRevisionFor, allowsTraceRevision } from "@t3tools/contracts";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Schema from "effect/Schema";
@@ -5,19 +6,13 @@ import { TraceFeedback, TraceBatch, type TraceSpan } from "@t3tools/contracts/sa
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as Request from "effect/http/HttpClientRequest";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
 import * as OtlpResource from "effect/observability/OtlpResource";
-import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import type { TraceData } from "effect/observability/OtlpTracer";
 
 import {
-  apiBaseUrl,
   refreshProject,
   applyBraintrustPolicy,
   type PromptVersions,
@@ -159,20 +154,6 @@ function traceData(
   };
 }
 
-const writeNative = Effect.fn("AgentTraces.writeNative")(function* (
-  project: Project,
-  operation: "feedback" | "insert",
-  body: object,
-) {
-  yield* Request.post(apiBaseUrl + "/v1/project_logs/" + project.projectId + "/" + operation).pipe(
-    Request.bearerToken(Redacted.value(project.token)),
-    Request.bodyJson(body),
-    Effect.flatMap(HttpClient.execute),
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-    Effect.timeout("2 seconds"),
-  );
-});
 const denied = Response.empty({ status: 403 });
 export const ingest = Effect.fn("AgentTraces.ingest")(
   function* (
@@ -233,36 +214,29 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
     if ("comment" in batch) {
       const traceId = agentTraceId(batch.revision, hashTelemetryId(batch.runId));
       const id = hashTelemetryId(traceId + ":t3.run:" + batch.runId).slice(0, 16);
-      yield* writeNative(project, "feedback", {
-        feedback: [{ id, comment: batch.comment, source: "external" }],
-      });
+      yield* project.writer
+        .feedback({
+          feedback: [{ id, comment: batch.comment, source: "external" }],
+        })
+        .pipe(Effect.timeout("2 seconds"));
       return Response.empty({ status: 204 });
     }
     const version = request.headers["x-t3-server-version"]?.match(
       /^\d+\.\d+\.\d+-plana(?:\.\d{1,16})?$/,
     )?.[0];
-    const encoder = yield* OtlpSerialization.OtlpSerialization;
-    const result = yield* Request.post(apiBaseUrl + "/otel/v1/traces").pipe(
-      Request.bearerToken(Redacted.value(project.token)),
-      Request.setHeader("x-bt-parent", "project_id:" + project.projectId),
-      Request.setBody(
-        encoder.traces(traceData(project, policyView.organizationId, versions, batch, version)),
-      ),
-      HttpClient.execute,
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.timeout("4 seconds"),
-    );
-    if (result.status < 200 || result.status >= 300) return Response.empty({ status: 502 });
-    // A full OTLP protobuf acknowledgement is empty. A partial response cannot tell
-    // us which root spans were rejected, so do not mark the batch as linkable.
-    if (result.status !== 204) {
-      const body = yield* result.arrayBuffer.pipe(
-        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.kilobytes(16)),
-        Effect.timeout("2 seconds"),
+    const status = yield* project.writer
+      .export(traceData(project, policyView.organizationId, versions, batch, version))
+      .pipe(
+        Effect.match({
+          onFailure: (error) =>
+            error._tag === "TimeoutError" ||
+            (error._tag === "HttpClientError" && error.reason._tag !== "StatusCodeError")
+              ? 503
+              : 502,
+          onSuccess: (ack) => (ack._tag === "Partial" ? 202 : 204),
+        }),
       );
-      if (body.byteLength && new TextDecoder().decode(body).trim() !== "{}")
-        return Response.empty({ status: 202 });
-    }
+    if (status !== 204) return Response.empty({ status });
     const events = batch.flatMap((span) => {
       if (
         !["chat", "agent.turn", "t3.run"].includes(span.name) ||
@@ -272,6 +246,7 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       const label = versions.get(span.revision)?.[span.driver];
       if (!label || label.includes(",")) return [];
       const [id, version] = label.split(/[+@]/);
+      if (!id || !version) return [];
       return [
         {
           id: span.spanId,
@@ -280,12 +255,16 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
         },
       ];
     });
-    if (events.length)
-      yield* writeNative(project, "insert", { events }).pipe(
-        Effect.catch(() => Effect.logWarning("Braintrust prompt origin unavailable")),
+    // The exporter needs the OTLP acknowledgement before its five-second deadline.
+    if (events.length) {
+      yield* Cloudflare.waitUntil(
+        project.writer.insert({ events }).pipe(
+          Effect.timeout("2 seconds"),
+          Effect.catchCause(() => Effect.logWarning("Braintrust prompt origin unavailable")),
+        ),
       );
+    }
     return Response.empty({ status: 204 });
   },
-  Effect.provide([FetchHttpClient.layer, OtlpSerialization.layerProtobuf]),
   Effect.catchCause(() => Effect.succeed(Response.empty({ status: 503 }))),
 );

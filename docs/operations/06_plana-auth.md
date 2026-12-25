@@ -271,6 +271,10 @@ Each deployment environment has one internal Braintrust EU project. Organization
 
 The policy stack reads `BRAINTRUST_PROJECT_ID` and `BRAINTRUST_TRACE_TOKEN` from the stage's `/braintrust` folder in Infisical EU. Give the writer only `update` on that project's logs. Deploy the policy Worker, relay and sandbox server through the normal release process. Hosts with signed project-files identity and the trace capability automatically participate. Preview stages stay off. For a stage-wide shutdown remove the project ID and redeploy policy. For one organization set managed `limits.telemetry` to `false`. The Worker checks current policy on every batch and the server honors local telemetry opt-outs.
 
+The Worker uses the same credential names as Infisical. Alchemy binds `BRAINTRUST_TRACE_TOKEN` for OTLP export, prompt links and feedback. It binds the separate `BRAINTRUST_API_KEY` reader only when prompts or Parameters need live refresh. Keep both keys scoped to the stage's project.
+
+The Worker acknowledges a fully accepted trace batch before the prompt link finishes. Cloudflare keeps the link write running in the background. Feedback waits for Braintrust to confirm the write. A partial trace acknowledgement skips linking and leaves those runs ineligible for feedback.
+
 Check the next completed hosted run in Traces. New sandboxes use the deployed image. Check the running server version against the [sandbox release](#sandbox-server-releases). A resumed sandbox can run a newer version than its original image. After an export failure, check a new turn because the exporter drops the failed batch.
 
 In Braintrust, group by `metadata.conversation_id` and open Timeline. The server records tool categories, public tool names, error classes and exit codes. Executor gateway spans measure the HTTP request through response headers. A gateway span nests under a uniquely matching active tool when possible. An HTTP success can still contain an MCP failure.

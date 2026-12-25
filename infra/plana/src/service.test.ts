@@ -1,3 +1,8 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { ExecutionContext } from "@cloudflare/workers-types";
+import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
+import { packEnvValue, unpackEnvValue } from "alchemy/RuntimeContext";
 import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import { assert, it } from "@effect/vitest";
 import {
@@ -12,8 +17,10 @@ import { TraceDriver } from "@t3tools/contracts/sandbox";
 import { agentTraceId, hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -21,7 +28,12 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as AgentTraces from "./agentTraces.ts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as TestClock from "effect/testing/TestClock";
-import { applyBraintrustPolicy, refreshProject, type Project } from "./braintrust.ts";
+import {
+  applyBraintrustPolicy,
+  projectForStage,
+  refreshProject,
+  type Project,
+} from "./braintrust.ts";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
@@ -1163,16 +1175,46 @@ it.effect("only resolves a private file parent after verifying current membershi
   }),
 );
 
+const braintrustFixture = Effect.fnUntraced(function* (
+  projectId: string,
+  claudeAgent: Project["prompts"]["claudeAgent"] = [],
+) {
+  const env: Record<string, string> = {};
+  const runtime = Alchemy.RuntimeContext.of({
+    Type: "worker",
+    id: "policy-test",
+    env,
+    get: <T>(key: string) => Effect.succeed(unpackEnvValue<T>(env[key])),
+    set: (key, output) => {
+      if (!Output.isNamedExpr(output) || !Output.isLiteralExpr(output.expr))
+        return Effect.die("Expected a named literal Braintrust binding");
+      env[key] = packEnvValue(output.expr.value);
+      return Effect.succeed(key);
+    },
+  });
+  const project = yield* projectForStage("dev").pipe(
+    Effect.provideService(Alchemy.RuntimeContext, runtime),
+    Effect.provide(
+      ConfigProvider.layer(
+        ConfigProvider.fromUnknown({
+          BRAINTRUST_PROJECT_ID: projectId,
+          BRAINTRUST_TRACE_TOKEN: "test-writer",
+          BRAINTRUST_API_KEY: "reader",
+          PLANA_RESOLVED_PROMPTS: JSON.stringify({ claudeAgent, codex: [] }),
+        }),
+      ),
+    ),
+  );
+  assert.isDefined(project);
+  return { runtime, project, env };
+});
+
 it.effect(
   "shares one stage project while keeping signed organizations and conversations distinct",
   () =>
     Effect.gen(function* () {
-      const project: Project = {
-        stage: "dev",
-        projectId: "3e7dc540-4149-4dbb-8c2c-b0e42d75f563",
-        token: Redacted.make("test-writer"),
-        prompts: { claudeAgent: [], codex: [] },
-      };
+      const { project, env } = yield* braintrustFixture("3e7dc540-4149-4dbb-8c2c-b0e42d75f563");
+      assert.isUndefined(env.BRAINTRUST_API_KEY);
       const first = applyBraintrustPolicy(STARTING_ORG_POLICY, project, "first-private-org");
       const second = applyBraintrustPolicy(STARTING_ORG_POLICY, project, "second-private-org");
       assert.notEqual(first.organizationId, second.organizationId);
@@ -1216,24 +1258,25 @@ it.effect(
       };
       const { layer } = makeTestLayer();
       let partial = false;
+      let exportStatus = 200;
+      let nativeStatus = 200;
+      const background: Promise<unknown>[] = [];
+      const insert = yield* Latch.make();
+      const execution = Cloudflare.fromExecutionContext({
+        waitUntil: (promise) => {
+          background.push(promise);
+        },
+      } as ExecutionContext);
       const native: Request[] = [];
       const sent: Request[] = [];
-      const live = { ...project, reader: Redacted.make("reader") };
+      const promptId = "a74efaaa-4a60-42da-a7f1-482f32e936e2";
+      const { project: bound, runtime } = yield* braintrustFixture(project.projectId, [
+        { id: promptId, version: "42", text: "private instructions", latest: true },
+      ]);
+      const live = { ...bound, prompts: project.prompts };
       const legacy = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org", false);
       assert.equal(legacy.document.agentTraceRevision, first.document.agentTraceRevision);
-      const prior = applyBraintrustPolicy(
-        STARTING_ORG_POLICY,
-        {
-          ...live,
-          prompts: {
-            claudeAgent: [
-              { id: project.projectId, version: "42", text: "private instructions", latest: true },
-            ],
-            codex: [],
-          },
-        },
-        "first-private-org",
-      );
+      const prior = applyBraintrustPolicy(STARTING_ORG_POLICY, bound, "first-private-org");
       const revision = prior.document.agentTraceRevision!;
       const current = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org").document
         .agentTraceRevision;
@@ -1250,7 +1293,13 @@ it.effect(
             }),
           ),
           key,
-          live,
+          {
+            ...live,
+            writer: {
+              ...live.writer,
+              insert: (request) => insert.whenOpen(live.writer.insert(request)),
+            },
+          },
           () => Effect.succeed(member ? "member" : null),
           (orgId, revisions) =>
             Effect.succeed(
@@ -1260,11 +1309,26 @@ it.effect(
             ),
         ).pipe(
           Effect.provide(layer),
+          Effect.provideService(Alchemy.RuntimeContext, runtime),
+          Effect.provideService(Cloudflare.WorkerExecutionContext, execution),
           Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
             const outbound = new Request(input, init);
-            (outbound.url.includes("/project_logs/") ? native : sent).push(outbound);
-            if (partial) return new Response(new Uint8Array([10, 2, 8, 1]));
-            return new Response(null, { status: 204 });
+            if (outbound.url.includes("/project_logs/")) {
+              native.push(outbound);
+              return Response.json(
+                outbound.url.endsWith("/feedback")
+                  ? { status: "success" }
+                  : { row_ids: [span.spanId] },
+                { status: nativeStatus, headers: { location: "https://redirect.invalid/" } },
+              );
+            }
+            sent.push(outbound);
+            if (exportStatus !== 200)
+              return new Response(null, {
+                status: exportStatus,
+                headers: { location: "https://redirect.invalid/" },
+              });
+            return Response.json(partial ? { partialSuccess: { rejectedSpans: 1 } } : {});
           }),
           Effect.map((response) => response.status),
         );
@@ -1285,10 +1349,13 @@ it.effect(
       for (const [index, view] of [first, second].entries()) {
         const request = sent[index]!;
         assert.equal(request.url, "https://api-eu.braintrust.dev/otel/v1/traces");
+        assert.equal(request.redirect, "manual");
         assert.equal(request.headers.get("x-bt-parent"), "project_id:" + project.projectId);
         assert.equal(request.headers.get("authorization"), "Bearer test-writer");
-        assert.equal(request.headers.get("content-type"), "application/x-protobuf");
+        assert.equal(request.headers.get("content-type"), "application/json");
         const body = yield* Effect.promise(() => request.text());
+        assert.include(body, agentTraceId(view.document.agentTraceRevision!, span.runHash));
+        assert.include(body, span.spanId);
         assert.include(body, "braintrust.metadata.organization_id");
         assert.include(body, view.organizationId);
         assert.include(body, hashTelemetryId(view.organizationId + ":" + span.conversationId));
@@ -1303,8 +1370,11 @@ it.effect(
         403,
       );
       assert.equal(yield* send(token, [previous, { ...span, revision: current }]), 204);
+      assert.lengthOf(background, 1);
+      yield* insert.open;
+      yield* Effect.promise(() => background[0]!);
       const encoded = yield* Effect.promise(() => sent[2]!.text());
-      assert.include(encoded, project.projectId + "@42");
+      assert.include(encoded, promptId + "@42");
       assert.deepEqual(yield* Effect.promise(() => native[0]!.json()), {
         events: [
           {
@@ -1313,12 +1383,18 @@ it.effect(
             origin: {
               object_type: "prompt",
               object_id: project.projectId,
-              id: project.projectId,
+              id: promptId,
               _xact_id: "42",
             },
           },
         ],
       });
+      assert.equal(
+        native[0]!.url,
+        "https://api-eu.braintrust.dev/v1/project_logs/" + project.projectId + "/insert",
+      );
+      assert.equal(native[0]!.headers.get("authorization"), "Bearer test-writer");
+      assert.equal(native[0]!.redirect, "manual");
       assert.notInclude(encoded, "private instructions");
       const feedback = {
         revision,
@@ -1329,7 +1405,12 @@ it.effect(
       assert.equal(yield* send(other, feedback), 403);
       assert.equal(yield* send(token, feedback, false), 403);
       assert.equal(yield* send(token, feedback), 204);
-      assert.isTrue(native[1]!.url.endsWith("/feedback"));
+      assert.equal(
+        native[1]!.url,
+        "https://api-eu.braintrust.dev/v1/project_logs/" + project.projectId + "/feedback",
+      );
+      assert.equal(native[1]!.headers.get("authorization"), "Bearer test-writer");
+      assert.equal(native[1]!.redirect, "manual");
       const traceId = agentTraceId(revision, hashTelemetryId(feedback.runId));
       assert.deepEqual(yield* Effect.promise(() => native[1]!.json()), {
         feedback: [
@@ -1398,19 +1479,31 @@ it.effect(
       );
       partial = true;
       assert.equal(yield* send(token, previous), 202);
+      for (const status of [307, 503]) {
+        exportStatus = status;
+        const exports = sent.length;
+        assert.equal(yield* send(token, previous), 502);
+        assert.lengthOf(sent, exports + 1);
+      }
+      assert.lengthOf(background, 1);
+      assert.lengthOf(native, 2);
+      const before = sent.length;
+      for (const status of [307, 503]) {
+        nativeStatus = status;
+        const attempts = native.length;
+        assert.equal(yield* send(token, feedback), 503);
+        assert.lengthOf(native, attempts + 1);
+        assert.lengthOf(sent, before);
+      }
     }),
 );
 
 it.effect("refreshes saved instructions and retains the last valid project-local version", () =>
   Effect.gen(function* () {
     const id = "3e7dc540-4149-4dbb-8c2c-b0e42d75f563";
-    const project: Project = {
-      stage: "dev",
-      projectId: "e35b8363-e865-4c94-b9e3-e448aee07e83",
-      token: Redacted.make("writer"),
-      reader: Redacted.make("reader"),
-      prompts: { claudeAgent: [{ id, version: "1", text: "snapshot", latest: true }], codex: [] },
-    };
+    const { project, runtime } = yield* braintrustFixture("e35b8363-e865-4c94-b9e3-e448aee07e83", [
+      { id, version: "1", text: "snapshot", latest: true },
+    ]);
     const read = (
       version: string,
       content: string,
@@ -1418,8 +1511,12 @@ it.effect("refreshes saved instructions and retains the last valid project-local
       source = project,
     ) =>
       refreshProject(source, "org").pipe(
-        Effect.provideService(FetchHttpClient.Fetch, async () =>
-          Response.json({
+        Effect.provideService(Alchemy.RuntimeContext, runtime),
+        Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+          const request = new Request(input, init);
+          assert.equal(request.headers.get("authorization"), "Bearer reader");
+          assert.equal(new URL(request.url).origin, "https://api-eu.braintrust.dev");
+          return Response.json({
             id,
             _xact_id: version,
             project_id: projectId,
@@ -1428,8 +1525,8 @@ it.effect("refreshes saved instructions and retains the last valid project-local
             slug: "default",
             name: "Default",
             prompt_data: { prompt: { type: "chat", messages: [{ role: "system", content }] } },
-          }),
-        ),
+          });
+        }),
       );
     const text = "Plana's rules\nUse Executor.";
     const first = yield* read("2", text);
@@ -1476,20 +1573,19 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const id = "a517a57c-d473-413d-99ef-a2fa4cec4335";
-      const project: Project = {
-        stage: "dev",
-        projectId: "6e28ceb3-95fc-4f3c-889d-5637799104aa",
-        reader: Redacted.make("reader"),
-        token: Redacted.make("writer"),
-        prompts: {
-          claudeAgent: [{ id, version: "8", text: "Shared\n{{organization_instructions}}" }],
-          codex: [],
-        },
-      };
+      const { project, runtime } = yield* braintrustFixture(
+        "6e28ceb3-95fc-4f3c-889d-5637799104aa",
+        [{ id, version: "8", text: "Shared\n{{organization_instructions}}" }],
+      );
       const read = (org: string, text: string | null, version = "1", owner = org) =>
         refreshProject(project, org).pipe(
-          Effect.provideService(FetchHttpClient.Fetch, async (input) => {
-            const slug = new URL(new Request(input).url).searchParams.get("slug");
+          Effect.provideService(Alchemy.RuntimeContext, runtime),
+          Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+            const request = new Request(input, init);
+            assert.equal(request.headers.get("authorization"), "Bearer reader");
+            const url = new URL(request.url);
+            assert.equal(url.searchParams.get("project_id"), project.projectId);
+            const slug = url.searchParams.get("slug");
             if (slug !== "org-" + planaOrganizationId(org).slice(0, 32))
               return Response.json({ objects: [] });
             return Response.json({

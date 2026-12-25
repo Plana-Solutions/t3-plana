@@ -538,11 +538,11 @@ export function showMoreItems(
   else registry.update(pageLimits(key), (count) => count + 1);
 }
 
-const devOrigin = "https://dashboard-dev.planasolutions.ai";
-export const devDocumentAppId =
-  import.meta.env.VITE_HOSTED_APP_URL === devOrigin &&
+const stagingOrigin = "https://staging.dashboard.planasolutions.ai";
+export const stagingDocumentAppId =
+  import.meta.env.VITE_HOSTED_APP_URL === stagingOrigin &&
   typeof location !== "undefined" &&
-  location.origin === devOrigin
+  location.origin === stagingOrigin
     ? "cpamp-trial"
     : null;
 
@@ -557,7 +557,7 @@ export function hasDocumentLibrary(app: McpAppPagesApp) {
 export function documentApp(apps: ReadonlyArray<McpAppPagesApp>) {
   return apps.find(
     (app) =>
-      app.id === (devDocumentAppId ?? "arbetsdokument-local") &&
+      app.id === (stagingDocumentAppId ?? "arbetsdokument-local") &&
       hasDocumentLibrary(app) &&
       app.pages.some((page) => page.pageTool === app.id + ".artifacts.open" && page.readOnly),
   );
@@ -620,7 +620,7 @@ export async function saveAnswer(
   if (
     !catalog?.app ||
     catalog.environmentId !== environmentId ||
-    (devDocumentAppId !== null && catalog.app.id !== devDocumentAppId) ||
+    (stagingDocumentAppId !== null && catalog.app.id !== stagingDocumentAppId) ||
     documentApp(catalog.shown)?.id !== app.id
   )
     return false;
@@ -629,7 +629,8 @@ export async function saveAnswer(
     input: {
       pageTool: documentLibraryTool(app),
       name: app.id + ".artifacts.save_answer",
-      arguments: app.id === devDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
+      arguments:
+        app.id === stagingDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
     },
   });
   const doc = result?.structuredContent;

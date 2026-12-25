@@ -1,11 +1,7 @@
 name: Deploy Web
 
-# Plana's port of upstream release.yml `build_web` / `deploy_web`: the same build, deployed to
-# the Cloudflare Worker `plana-dashboard-web` (apps/web/wrangler.jsonc) instead of Vercel.
-# Like upstream it stages first and then promotes: `wrangler versions upload` stands in for
-# `vercel deploy --skip-domain`, and `wrangler versions deploy` for `vercel alias set`.
-# Upstream splits these into two jobs so the alias waits for the release; Plana has no release
-# to wait for, so both run in one job.
+# Green main builds go to staging. Production requires an explicit dispatch.
+# Vite embeds the target service URLs, so rebuild the same commit for production.
 on:
   workflow_run:
     workflows: [CI]
@@ -14,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       promote_betterauth:
-        description: Promote this BetterAuth web build to production after verifying prod Policy and Relay
+        description: Deploy to production instead of staging after verifying Policy and Relay
         type: boolean
         default: false
 
@@ -29,7 +25,7 @@ concurrency:
 env:
   WRANGLER_VERSION: 4.165.0
   INFISICAL_API_URL: https://eu.infisical.com
-  # Infisical project `plana-policy-d-yib`, environment prod, path `/`.
+  # The hosted staging stacks keep their original Infisical dev resource bindings.
   INFISICAL_PROJECT_ID: 44700023-a45c-40a7-9f95-2ca69713cce2
   INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID }}
 
@@ -48,9 +44,21 @@ jobs:
     # No VITE_HOSTED_APP_CHANNEL: it turns on upstream's latest/nightly switcher, whose
     # /__t3code/channel route exists only in apps/web/vercel.ts.
     env:
-      VITE_HOSTED_APP_URL: https://dashboard.planasolutions.ai
-      VITE_PLANA_POLICY_URL: https://policy.planasolutions.ai
+      DEPLOY_PROD: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_betterauth == true }}
     steps:
+      - name: Select dashboard
+        shell: bash
+        run: |
+          if [[ "$DEPLOY_PROD" == "true" ]]; then
+            echo "INFISICAL_ENV=prod" >> "$GITHUB_ENV"
+            echo "VITE_HOSTED_APP_URL=https://dashboard.planasolutions.ai" >> "$GITHUB_ENV"
+            echo "VITE_PLANA_POLICY_URL=https://policy.planasolutions.ai" >> "$GITHUB_ENV"
+          else
+            echo "INFISICAL_ENV=dev" >> "$GITHUB_ENV"
+            echo "VITE_HOSTED_APP_URL=https://staging.dashboard.planasolutions.ai" >> "$GITHUB_ENV"
+            echo "VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev" >> "$GITHUB_ENV"
+          fi
+
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -107,14 +115,14 @@ jobs:
           secrets=$(curl -fsS -G "$INFISICAL_API_URL/api/v3/secrets/raw" \
             -H "Authorization: Bearer $INFISICAL_ACCESS_TOKEN" \
             --data-urlencode "workspaceId=$INFISICAL_PROJECT_ID" \
-            --data-urlencode environment=prod \
+            --data-urlencode "environment=$INFISICAL_ENV" \
             --data-urlencode secretPath=/ \
             --data-urlencode expandSecretReferences=true)
           for name in T3CODE_RELAY_URL CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
             value=$(jq -r --arg k "$name" '.secrets[] | select(.secretKey == $k) | .secretValue' <<<"$secrets")
             # An unresolved Infisical reference comes back as literal `${...}` text.
             if [[ -z "$value" || "$value" == *$'\n'* || "$value" == *'${'* ]]; then
-              echo "Infisical prod / has no usable $name." >&2
+              echo "Infisical $INFISICAL_ENV / has no usable $name." >&2
               exit 1
             fi
             echo "::add-mask::$value"
@@ -128,7 +136,7 @@ jobs:
       - name: Build
         env:
           # The plana Worker serves sign-in on the dashboard's own host (infra/plana/src/worker.ts).
-          VITE_PLANA_AUTH_URL: https://dashboard.planasolutions.ai
+          VITE_PLANA_AUTH_URL: ${{ env.VITE_HOSTED_APP_URL }}
         run: |
           vp run --filter @t3tools/web build
           node scripts/apply-web-brand-assets.ts --channel latest
@@ -144,7 +152,9 @@ jobs:
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
         run: |
           set -euo pipefail
-          vp dlx "wrangler@$WRANGLER_VERSION" versions upload \
+          target=(--env staging)
+          if [[ "$DEPLOY_PROD" == "true" ]]; then target=(--name plana-dashboard-web); fi
+          vp dlx "wrangler@$WRANGLER_VERSION" versions upload "${target[@]}" \
             --message "${TARGET_SHA::12}" --tag "${TARGET_SHA::12}"
           version_id=$(jq -er 'select(.type == "version-upload") | .version_id' "$WRANGLER_OUTPUT_FILE_PATH")
           echo "Staged version $version_id."
@@ -163,7 +173,6 @@ jobs:
           TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           VERSION_ID: ${{ steps.stage.outputs.version_id }}
           PRISTINE: ${{ steps.tree.outputs.pristine }}
-          CUTOVER_APPROVED: ${{ vars.PLANA_AUTH_PROD_READY == 'true' || (github.event_name == 'workflow_dispatch' && inputs.promote_betterauth == true) }}
         run: |
           set -euo pipefail
           if [[ "$PRISTINE" != "true" ]]; then
@@ -175,23 +184,17 @@ jobs:
             echo "::warning::main is at $main, not $TARGET_SHA; leaving version $VERSION_ID staged."
             exit 0
           fi
-          # Hold automatic prod promotion until prod Policy and Relay are both migrated to BetterAuth
-          # and verified end-to-end, then set repo variable PLANA_AUTH_PROD_READY=true (or run a manual
-          # workflow_dispatch with promote_betterauth=true for the cutover promotion).
-          if [[ "$CUTOVER_APPROVED" != "true" ]]; then
-            echo "::warning::PLANA_AUTH_PROD_READY is not enabled; leaving BetterAuth web version $VERSION_ID staged until prod Policy and Relay cutover is verified."
-            exit 0
-          fi
-          # The web bundle gates every route behind BetterAuth at dashboard.planasolutions.ai/api/plana-auth/*.
-          if ! curl -fsS --retry 3 --retry-delay 2 https://dashboard.planasolutions.ai/api/plana-auth/jwks \
+          target=(--env staging)
+          if [[ "$DEPLOY_PROD" == "true" ]]; then target=(--name plana-dashboard-web); fi
+          if ! curl -fsS --retry 3 --retry-delay 2 "$VITE_HOSTED_APP_URL/api/plana-auth/jwks" \
             | jq -e '.keys | type == "array" and length > 0' >/dev/null 2>&1; then
-            echo "::warning::Production BetterAuth JWKS is not live at https://dashboard.planasolutions.ai/api/plana-auth/jwks; leaving version $VERSION_ID staged."
+            echo "::warning::BetterAuth JWKS is unavailable at $VITE_HOSTED_APP_URL; leaving version $VERSION_ID staged."
             exit 0
           fi
           if ! curl -fsS --retry 3 --retry-delay 2 "${T3CODE_RELAY_URL%/}/health" \
             | jq -e '.ok == true' >/dev/null 2>&1; then
-            echo "::warning::Production Relay health check failed at ${T3CODE_RELAY_URL%/}/health; leaving version $VERSION_ID staged."
+            echo "::warning::Relay health check failed at ${T3CODE_RELAY_URL%/}/health; leaving version $VERSION_ID staged."
             exit 0
           fi
-          vp dlx "wrangler@$WRANGLER_VERSION" versions deploy "$VERSION_ID@100%" --yes \
+          vp dlx "wrangler@$WRANGLER_VERSION" versions deploy "$VERSION_ID@100%" "${target[@]}" --yes \
             --message "${TARGET_SHA::12}"

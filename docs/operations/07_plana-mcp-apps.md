@@ -49,19 +49,25 @@ The dashboard and Executor apps ship separately. Deploy the host first and verif
 the capability on the target dashboard before switching an app to host rendering.
 An older dashboard will show the Markdown source, including link syntax.
 
-### Test a host change on the dev dashboard
+### Test a host change on the staging dashboard
 
-These commands update the existing `plana-dashboard-web-dev` Worker. Version uploads
+The staging dashboard keeps the existing `plana-dashboard-web-dev` Worker and the
+Alchemy `dev` stacks for policy, relay and sandbox wake. Switching those stacks to
+`--stage staging` would create new resources without the existing accounts and workspaces.
+Only the web Wrangler environment is named `staging`. Version uploads
 and deployments leave domain triggers unchanged. Cloudflare must route
-`dashboard-dev.planasolutions.ai/api/plana-auth/*` to `plana-policy-api-dev` ahead of
+`staging.dashboard.planasolutions.ai/api/plana-auth/*` to `plana-policy-api-dev` ahead of
 the static site. This route is managed outside the repo. If it disappears, add
 the pattern above as a Worker route for `plana-policy-api-dev` in the Cloudflare
 dashboard for the `planasolutions.ai` zone. Keep the dashboard's custom domain
-on the static Worker. The dev policy Worker's
-`PLANA_AUTH_BASE_URL` must be `https://dashboard-dev.planasolutions.ai`.
+on the static Worker. Keep `dashboard-dev.planasolutions.ai` attached to the same
+static Worker. A Cloudflare Single Redirect on that host sends GET and HEAD requests to staging with the original path and query. In Infisical dev, set `PLANA_AUTH_BASE_URL` in `/`,
+`PLANA_AUTH_ISSUER` in `/relay`, and `T3CODE_HOSTED_APP_URL` in `/sandbox-wake`
+to `https://staging.dashboard.planasolutions.ai`. The hosted policy stack uses
+`/braintrust` from Infisical staging. Local development retains dev credentials.
 
 Run this in Bash at the repo root in a clean checkout without local env files.
-Vite embeds service URLs at build time. Keep `--env dev` on both Wrangler commands
+Vite embeds service URLs at build time. Keep `--env staging` on both Wrangler commands
 because the default target is production. The signing key check rejects the static
 site's HTML fallback if the auth route is missing.
 
@@ -76,26 +82,26 @@ site's HTML fallback if the auth route is missing.
   done
   unset APP_VERSION "${!VITE_@}" "${!T3CODE_@}" "${!EXPO_PUBLIC_@}" "${!PLANA_@}"
   export NODE_ENV=production
-  export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
+  export VITE_HOSTED_APP_URL=https://staging.dashboard.planasolutions.ai
   export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
   export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
   export T3CODE_RELAY_URL=https://relay-dev.planasolutions.ai
   node --input-type=module -e '
     const res = await fetch(process.env.VITE_PLANA_AUTH_URL + "/api/plana-auth/jwks")
     const { keys } = await res.json().catch(() => ({}))
-    if (!res.ok || !Array.isArray(keys) || !keys.length) throw Error("Check dev auth routing")
+    if (!res.ok || !Array.isArray(keys) || !keys.length) throw Error("Check staging auth routing")
   '
   vp run --filter @t3tools/web build
   node scripts/apply-web-brand-assets.ts --channel latest
   cd apps/web
-  vp dlx wrangler@4.165.0 versions upload --env dev --tag "$tag" --message "$tag"
+  vp dlx wrangler@4.165.0 versions upload --env staging --tag "$tag" --message "$tag"
 )
 ```
 
 After a successful upload, use the version ID it printed. Run from the repo root.
 
 ```sh
-(cd apps/web && vp dlx wrangler@4.165.0 versions deploy "<uploaded-version-id>@100%" --env dev --yes)
+(cd apps/web && vp dlx wrangler@4.165.0 versions deploy "<uploaded-version-id>@100%" --env staging --yes)
 ```
 
 For Markdown changes, check that `**Status** [Report](https://example.org/)` in a standalone app page

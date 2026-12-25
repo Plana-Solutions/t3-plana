@@ -1,5 +1,5 @@
 // Cloudflare static assets for the dashboard, the Plana counterpart of upstream's vercel.ts.
-// .depot/workflows/deploy-web.yml uses the production defaults. Pass --env dev for dashboard-dev.
+// .depot/workflows/deploy-web.yml uses the production defaults. Staging keeps the existing Worker and its version history.
 {
   "name": "plana-dashboard-web",
   "compatibility_date": "2026-11-09",
@@ -11,9 +11,12 @@
   "workers_dev": false,
   "preview_urls": false,
   "env": {
-    "dev": {
+    "staging": {
       "name": "plana-dashboard-web-dev",
-      "routes": [{ "pattern": "dashboard-dev.planasolutions.ai", "custom_domain": true }],
+      "routes": [
+        { "pattern": "staging.dashboard.planasolutions.ai", "custom_domain": true },
+        { "pattern": "dashboard-dev.planasolutions.ai", "custom_domain": true },
+      ],
     },
   },
 }

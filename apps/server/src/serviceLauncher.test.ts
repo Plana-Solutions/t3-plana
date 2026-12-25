@@ -186,7 +186,7 @@ it.layer(NodeServices.layer)("service state persistence", (it) => {
       yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
       yield* fs.writeFileString(databasePath, "before trial");
       const childSource = `
-const fs = require("node:fs");
+import * as fs from "node:fs";
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 if (context.update?.status === "pending") {
   if (context.childVersion !== context.update.targetVersion) throw new Error("wrong trial version");
@@ -301,7 +301,16 @@ setInterval(() => {}, 1_000);
           }),
       );
       const beforeSpawns = spawnedChildren.length;
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)));
+      const replication: boolean[] = [];
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          setDatabaseReplication: async (enabled) => {
+            replication.push(enabled);
+          },
+        },
+      );
       const running = launcher.run();
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
@@ -332,8 +341,10 @@ setInterval(() => {}, 1_000);
         yield* fs.exists(backupPath),
         scenario === "trial exit" || scenario === "failed trial start",
       );
-      if (scenario === "trial exit")
+      if (scenario === "trial exit") {
+        assert.deepEqual(replication, []);
         assert.equal(yield* fs.readFileString(databasePath), "migrated");
+      }
       if (scenario === "failed trial start") {
         yield* fs.remove(path.join(root, "runtime", "versions", "1.1.0"), { recursive: true });
       }
@@ -344,6 +355,8 @@ setInterval(() => {}, 1_000);
       // Stopping drains the queue, including the backup drop that follows the "committed" reply.
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       const state = yield* Effect.promise(() => readServiceState(statePath));
+      if (scenario === "update handoff") assert.deepEqual(replication, [true, false, true]);
+      if (scenario === "trial exit") assert.deepEqual(replication, [true]);
       assert.equal(
         state.activeVersion,
         ["pending update", "update handoff"].includes(scenario) ? "1.1.0" : "1.0.0",
@@ -714,7 +727,8 @@ process.exit(0);
         path,
         path.join(root, "runtime", "versions", "1.0.0"),
         [
-          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+          `import { DatabaseSync } from "node:sqlite";`,
+          `const db = new DatabaseSync(${JSON.stringify(ownerPath)});`,
           `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
           `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
           'process.send("owner");',
@@ -791,13 +805,15 @@ process.exit(0);
             path,
             path.join(root, "runtime", "versions", version),
             [
-              `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+              `import { DatabaseSync } from "node:sqlite";`,
+              `const db = new DatabaseSync(${JSON.stringify(ownerPath)});`,
               `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
               `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
               "const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);",
-              `require("node:fs").appendFileSync(${JSON.stringify(startsPath)}, context.childVersion + "\\n");`,
+              'import * as fs from "node:fs";',
+              `fs.appendFileSync(${JSON.stringify(startsPath)}, context.childVersion + "\\n");`,
               'if (context.update?.status === "pending") {',
-              `  require("node:fs").writeFileSync(${JSON.stringify(databasePath)}, "migrated by failed trial");`,
+              `  fs.writeFileSync(${JSON.stringify(databasePath)}, "migrated by failed trial");`,
               "  process.exit(1);",
               "}",
               'process.send("active");',
@@ -1429,7 +1445,7 @@ if (context.update?.status === "pending") {
         markerPath: path.join(root, "runtime", SERVICE_STOP_MARKER_FILE),
       });
       const childSource = `
-const fs = require("node:fs");
+import * as fs from "node:fs";
 const paths = ${encoded};
 process.on("message", (message) => {
   if (message.type !== "stop") return;

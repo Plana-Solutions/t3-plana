@@ -7091,7 +7091,7 @@
   ],
   "f2364cf2e915fb11": "Não foi possível criar a prova de autorização do websocket.",
   "fa218ed09d743bea": "Seu login na nuvem mudou. Entre novamente para autorizar o ambiente.",
-  "b333695edbedd54d": "Aguardando o login do T3 Connect carregar.",
+  "a3c77235143b874e": "Aguardando o login carregar.",
   "84d2e00915e85ac4": "Não foi possível criar a prova de autorização do ambiente.",
   "bb92b468263bf828": "Não foi possível carregar a chave de autorização do ambiente.",
   "10a08bee0ec77b65": "Tempo esgotado ao renovar a credencial do ambiente.",
@@ -13688,5 +13688,12 @@
     ]
   ],
   "172bd168010e1783": "Nenhum modelo de voz corresponde.",
-  "15cf1e5f6faf65ee": "Nenhuma voz corresponde."
+  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
+  "d0e3cbd0f0d6bbb1": "Ativando seu espaço de trabalho…",
+  "9f9dada02adab17f": "Relay workspace preparation timed out.",
+  "138ffb82155214a3": "Could not prepare your workspace.",
+  "7f477b6675bbf1c2": "Could not prepare your workspace:",
+  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
+  "2f265aafcdfec00f": "Could not register your workspace.",
+  "6beaa38a87b0ae29": "Workspace took too long to start."
 }

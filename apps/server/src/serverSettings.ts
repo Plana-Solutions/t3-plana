@@ -1,3 +1,4 @@
+import { readMcpServerSnippets } from "@t3tools/shared/agentTools";
 import {
   DEFAULT_SERVER_SETTINGS,
   type McpServerName,
@@ -59,6 +60,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
+import { jsonValuesEqual } from "@t3tools/shared/managedPolicySettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -366,6 +368,13 @@ export class ServerSettingsService extends Context.Service<
     /** The administrator's policy as clients see it; absent when unmanaged. */
     readonly managedPolicy?: ManagedPolicySummary | undefined;
 
+    /** Live updates whenever the active managed policy changes while running. */
+    readonly subscribeManagedPolicyChanges?: Effect.Effect<
+      Stream.Stream<ManagedPolicySummary | undefined>,
+      never,
+      Scope.Scope
+    >;
+
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateSettings: (
@@ -519,74 +528,6 @@ const LegacyProviderSettingsJson = fromLenientJson(
   }),
 );
 const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProviderSettingsJson);
-
-/**
- * An MCP server written the way other agents' configs and server docs write one, as
- * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. Headers (often a login)
- * and the OAuth client secret read as sensitive: clients see them redacted, and saving the
- * redacted entry moves the value to the secret store.
- */
-function readMcpServerSnippet(entry: unknown): unknown {
-  if (!Predicate.isObject(entry) || "transport" in entry) return entry;
-  const variables = (values: unknown, sensitive?: true) =>
-    Predicate.isObject(values)
-      ? Object.entries(values).map(([name, value]) => ({
-          name,
-          value,
-          ...(sensitive && { sensitive }),
-        }))
-      : values;
-  const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
-  if (typeof entry.command === "string") {
-    const { args, env } = entry;
-    const transport = { type: "stdio", command: entry.command, args, env: variables(env) };
-    return { ...enabled, transport: withoutUndefined(transport) };
-  }
-  // Google's docs and some editors write `serverUrl`.
-  const url = typeof entry.url === "string" ? entry.url : entry.serverUrl;
-  if (typeof url === "string") {
-    const { oauth } = entry;
-    const transport = {
-      type: "http",
-      url,
-      headers: variables(entry.headers, true),
-      oauth:
-        Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
-          ? { ...oauth, clientSecret: { value: oauth.clientSecret, sensitive: true } }
-          : oauth,
-    };
-    return { ...enabled, transport: withoutUndefined(transport) };
-  }
-  return entry;
-}
-
-const withoutUndefined = (value: Record<string, unknown>) =>
-  Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined));
-
-function readMcpServerSnippets(file: unknown): unknown {
-  if (!Predicate.isObject(file)) return file;
-  const servers = (value: unknown) =>
-    Predicate.isObject(value)
-      ? Object.fromEntries(
-          Object.entries(value).map(([name, entry]) => [name, readMcpServerSnippet(entry)]),
-        )
-      : value;
-  const projects = file.projectSettingsOverrides;
-  return withoutUndefined({
-    ...file,
-    mcpServers: servers(file.mcpServers),
-    projectSettingsOverrides: Predicate.isObject(projects)
-      ? Object.fromEntries(
-          Object.entries(projects).map(([id, overrides]) => [
-            id,
-            Predicate.isObject(overrides) && overrides.mcpServers !== undefined
-              ? { ...overrides, mcpServers: servers(overrides.mcpServers) }
-              : overrides,
-          ]),
-        )
-      : projects,
-  });
-}
 
 /** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
 function readInstanceBinaryPaths(file: unknown): unknown {
@@ -930,17 +871,16 @@ const make = Effect.gen(function* () {
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const sql = yield* SqlClient.SqlClient;
-  const {
-    settings: managed,
-    providers: managedProviders,
-    summary: managedPolicy,
-  } = yield* ManagedPolicy.ManagedPolicy;
+  const managedPolicyService = yield* ManagedPolicy.ManagedPolicy;
   // Locks are laid over every settings value that leaves this service, never persisted.
-  const toEffective = (settings: ServerSettings) =>
-    resolveTextGenerationProvider(
+  const toEffective = (settings: ServerSettings) => {
+    const managed = managedPolicyService.settings;
+    const managedProviders = managedPolicyService.providers;
+    return resolveTextGenerationProvider(
       managedProviders.applyLimits(managed.applyLocks(settings)),
       managedProviders.isDriverAllowed,
     );
+  };
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
@@ -983,6 +923,7 @@ const make = Effect.gen(function* () {
 
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings) {
+      const managed = managedPolicyService.settings;
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
       const sparseSettingsJson = yield* encodeServerSettingsJson(
         managed.keepStored === undefined
@@ -1058,6 +999,7 @@ const make = Effect.gen(function* () {
   );
 
   const loadSettingsFromDisk = Effect.gen(function* () {
+    const managed = managedPolicyService.settings;
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
@@ -1512,6 +1454,9 @@ const make = Effect.gen(function* () {
           ),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
+        const managed = managedPolicyService.settings;
+        const managedProviders = managedPolicyService.providers;
+        const managedPolicy = managedPolicyService.summary;
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
         if (vetted._tag === "Locked") {
           return yield* new ServerSettingsError({
@@ -1702,6 +1647,29 @@ const make = Effect.gen(function* () {
     );
     // Edits made once `start` returns must reach a registered watch.
     yield* Deferred.await(linkTargetReady);
+
+    // Subscribe before the watch starts, so the first reload cannot slip past.
+    const policySettingsState = (snapshot: ManagedPolicy.ManagedPolicySnapshot) => ({
+      settings: snapshot.document?.settings,
+      maxRuntimeMode: snapshot.document?.limits?.maxRuntimeMode,
+      providers: snapshot.document?.limits?.providers,
+    });
+    let lastPolicySettings = policySettingsState(managedPolicyService);
+    const policyChanges = yield* managedPolicyService.subscribeChanges.pipe(
+      Effect.provideService(Scope.Scope, watcherScope),
+    );
+    yield* policyChanges.pipe(
+      Stream.filter((snapshot) => {
+        const next = policySettingsState(snapshot);
+        if (jsonValuesEqual(lastPolicySettings, next)) return false;
+        lastPolicySettings = next;
+        return true;
+      }),
+      Stream.runForEach(() => revalidateAndEmitSafely),
+      Effect.ignoreCause({ log: true }),
+      Effect.forkIn(watcherScope),
+    );
+    yield* managedPolicyService.watch.pipe(Effect.provideService(Scope.Scope, watcherScope));
   });
 
   const start = Effect.gen(function* () {
@@ -1725,7 +1693,12 @@ const make = Effect.gen(function* () {
   });
 
   return {
-    managedPolicy,
+    get managedPolicy() {
+      return managedPolicyService.summary;
+    },
+    subscribeManagedPolicyChanges: managedPolicyService.subscribeChanges.pipe(
+      Effect.map((stream) => stream.pipe(Stream.map((snapshot) => snapshot.summary))),
+    ),
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,

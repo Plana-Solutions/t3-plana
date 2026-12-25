@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -14,6 +16,10 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
+import { planaChatEnvironment } from "../plana/projectSidebarState";
+import { captureProjectNavigation } from "../plana/projectChat";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../state/session";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
@@ -35,6 +41,10 @@ function ChatIndexRouteView() {
 }
 
 function IndexDraftLanding() {
+  const plana = useAtomValue(planaChatEnvironment);
+  const canStart = useEnvironmentScope(plana, AuthOrchestrationOperateScope);
+  const denied = useEnvironmentScopeDenied(plana, AuthOrchestrationOperateScope);
+  const { openScratchProject, startUnlinkedThread } = useScratchProject();
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
@@ -53,12 +63,27 @@ function IndexDraftLanding() {
     )[0] ?? null;
   const attempt = startState.retryRequest;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the index opens one draft through the router after the environment is ready
   useEffect(() => {
     // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+    if (startedAttemptRef.current === attempt || !isStillOnIndex()) return;
+    if (plana) {
+      if (!canStart || !bootstrapped) return;
+      startedAttemptRef.current = attempt;
+      const isCurrent = captureProjectNavigation(router);
+      void openScratchProject(plana, undefined, isCurrent)
+        .then(async (project) => {
+          if (!isStillOnIndex()) return;
+          const opened =
+            isCurrent() &&
+            project &&
+            (await startUnlinkedThread(scopeProjectRef(plana, project.id), { replace: true }));
+          if (!opened) setStartState((state) => ({ ...state, failed: true }));
+        })
+        .catch(() => setStartState((state) => ({ ...state, failed: true })));
       return;
     }
+    if (mostRecentProject === null) return;
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
     if (readProject(projectRef) === null) {
       return;
@@ -73,9 +98,20 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [
+    attempt,
+    handleNewThread,
+    mostRecentProject,
+    plana,
+    canStart,
+    bootstrapped,
+    openScratchProject,
+    startUnlinkedThread,
+    router,
+  ]);
 
-  if (mostRecentProject !== null) {
+  if (plana && denied) return <NoProjectsHero />;
+  if (plana || mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError
         onRetry={() => {

@@ -121,6 +121,7 @@ export type TimelineEntry = (
   | {
       readonly id: string;
       readonly kind: "html-render";
+      readonly sourceThreadId: ThreadId;
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly htmlRender: HtmlRenderReference;
@@ -141,6 +142,7 @@ export type TimelineEntry = (
       readonly itemId: TurnItemId;
       readonly revision: string;
       readonly mcpApp: McpAppReference;
+      readonly toolInput: unknown;
     }
   | {
       readonly id: string;
@@ -735,6 +737,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       entries.push({
         id: item.id,
         kind: "html-render",
+        sourceThreadId: row.sourceThreadId,
         createdAt,
         historyOrdinal: item.ordinal,
         runId: item.runId,
@@ -780,7 +783,8 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       ...attemptMetadata,
     });
 
-    const mcpApp = item.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
+    if (item.type !== "dynamic_tool") continue;
+    const mcpApp = mcpAppFromToolItem(item);
     if (mcpApp !== undefined) {
       entries.push({
         id: `mcp-app:${item.id}`,
@@ -792,6 +796,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         itemId: row.sourceItemId,
         revision: turnItemDetailRevision(item),
         mcpApp,
+        toolInput: item.input,
         ...attemptMetadata,
       });
     }

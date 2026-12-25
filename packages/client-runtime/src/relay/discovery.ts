@@ -41,6 +41,7 @@ export interface RelayEnvironmentDiscoveryState {
   readonly refreshing: boolean;
   readonly offline: boolean;
   readonly error: Option.Option<ConnectionAttemptError>;
+  readonly accountId?: string | undefined;
 }
 
 export class RelayEnvironmentDiscovery extends Context.Service<
@@ -294,6 +295,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         ...current,
         environments: next,
         listed: true,
+        accountId: Option.getOrUndefined(accountId),
       }));
 
       yield* Effect.forEach(

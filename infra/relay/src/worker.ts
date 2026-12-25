@@ -14,7 +14,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { Jwks } from "effect/jose";
 import * as Etag from "effect/http/Etag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -29,6 +32,7 @@ import {
   withoutCapturedParentSpan,
 } from "./http/Api.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
+import * as PlanaTokens from "./auth/PlanaTokens.ts";
 import * as RelayHttpApi from "./http/Api.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
 import {
@@ -70,6 +74,7 @@ import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublishSignatures.ts";
+import * as RelaySandboxes from "./environments/RelaySandboxes.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
@@ -171,21 +176,68 @@ export const layer = Api.make(
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
 
-    const clerkSecretKey = yield* Config.Redacted("CLERK_SECRET_KEY");
-    const clerkPublishableKey = yield* Config.String("CLERK_PUBLISHABLE_KEY");
-    const clerkJwtAudience = yield* Config.String("CLERK_JWT_AUDIENCE");
-    const clerkWebhookSigningSecret = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("CLERK_WEBHOOK_SIGNING_SECRET")),
-        (value) => Redacted.value(value).trim().length > 0,
-      ),
+    const optString = (name: string) =>
+      Config.option(Config.String(name)).pipe(
+        Effect.map(Option.filter((v) => v.trim().length > 0)),
+      );
+    const optRedacted = (name: string) =>
+      Config.option(Config.Redacted(name)).pipe(
+        Effect.map(Option.filter((v) => Redacted.value(v).trim().length > 0)),
+      );
+    const isProd = stage === "prod";
+    const configuredPlanaAuthIssuer = yield* optString("PLANA_AUTH_ISSUER");
+    const configuredPlanaAuthAudience = yield* optString("PLANA_AUTH_AUDIENCE");
+    if (isProd && Option.isNone(configuredPlanaAuthIssuer)) {
+      return yield* Effect.die("PLANA_AUTH_ISSUER is required and must be non-empty in prod");
+    }
+    if (isProd && Option.isNone(configuredPlanaAuthAudience)) {
+      return yield* Effect.die("PLANA_AUTH_AUDIENCE is required and must be non-empty in prod");
+    }
+    const pairedStage = stage === "staging" ? "staging" : "dev";
+    const planaAuthIssuer = Option.getOrElse(
+      configuredPlanaAuthIssuer,
+      () => `https://plana-policy-api-${pairedStage}.planasolutions.workers.dev`,
+    ).trim();
+    const planaAuthAudience = Option.getOrElse(
+      configuredPlanaAuthAudience,
+      () => `https://relay-${pairedStage}.planasolutions.ai`,
+    ).trim();
+    const planaAccountWebhookSecret = Option.getOrUndefined(
+      yield* optRedacted("PLANA_ACCOUNT_WEBHOOK_SECRET"),
     );
-    const t3ChatLinkSecret = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("T3CHAT_LINK_SECRET")),
-        (value) => Redacted.value(value).trim().length > 0,
+    const clerkSecretKey = Option.getOrUndefined(yield* optRedacted("CLERK_SECRET_KEY"));
+    const clerkPublishableKey = Option.getOrUndefined(yield* optString("CLERK_PUBLISHABLE_KEY"));
+    const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
+    const sandboxes = yield* RelaySandboxes.make(alchemyRuntimeContext);
+    const configuredPlanaAuthJwksUrl = yield* optString("PLANA_AUTH_JWKS_URL");
+    if (
+      isProd &&
+      Option.isNone(sandboxes.policyClient) &&
+      Option.isNone(configuredPlanaAuthJwksUrl)
+    ) {
+      return yield* Effect.die(
+        "RELAY_POLICY_STACK (or explicit PLANA_AUTH_JWKS_URL) is required in prod to avoid Cloudflare same-zone JWKS routing bypass",
+      );
+    }
+    const planaJwks = yield* Jwks.makeRemote({
+      url: Option.isSome(sandboxes.policyClient)
+        ? PlanaTokens.jwksUrl(planaAuthIssuer)
+        : Option.getOrElse(configuredPlanaAuthJwksUrl, () =>
+            PlanaTokens.jwksUrl(planaAuthIssuer),
+          ).trim(),
+    }).pipe(
+      Effect.provide(
+        Option.match(sandboxes.policyClient, {
+          onSome: (policyClient) => Layer.succeed(HttpClient.HttpClient, policyClient),
+          onNone: () =>
+            FetchHttpClient.layer.pipe(
+              Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
+            ),
+        }),
       ),
+      Effect.orDie,
     );
+    const t3ChatLinkSecret = Option.getOrUndefined(yield* optRedacted("T3CHAT_LINK_SECRET"));
     const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
       Config.withDefault("https://t3.chat"),
     );
@@ -243,15 +295,6 @@ export const layer = Api.make(
       },
     );
     const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
-    const mobileTelemetryToken = yield* observability.mobileTelemetryIngestToken.token;
-    const mobileTracesUrl = yield* observability.traces.otelTracesEndpoint;
-    const mobileTracesDataset = yield* observability.traces.name;
-    const mobileLogsUrl = yield* observability.mobileLogs.otelLogsEndpoint;
-    const mobileLogsDataset = yield* observability.mobileLogs.name;
-    const mobileMetricsUrl = yield* observability.mobileMetrics.otelMetricsEndpoint;
-    const mobileMetricsDataset = yield* observability.mobileMetrics.name;
-
-    const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
 
     // Every stage sends from the production subdomain; only production owns it.
     const accountEmailSender = AccountEmails.accountEmailSender(relayApiZoneName);
@@ -274,10 +317,11 @@ export const layer = Api.make(
         ...(fcmServiceAccount ? { fcmServiceAccount } : {}),
         apns: apnsCredentials,
         apnsDeliveryJobSigningSecret: yield* apnsDeliveryJobSigningSecret,
-        clerkSecretKey,
-        clerkPublishableKey,
-        clerkJwtAudience,
-        ...(clerkWebhookSigningSecret ? { clerkWebhookSigningSecret } : {}),
+        planaAuthIssuer,
+        planaAuthAudience,
+        ...(planaAccountWebhookSecret ? { planaAccountWebhookSecret } : {}),
+        ...(clerkSecretKey ? { clerkSecretKey } : {}),
+        ...(clerkPublishableKey ? { clerkPublishableKey } : {}),
         cloudMintPrivateKey: yield* cloudMintPrivateKey,
         cloudMintPublicKey: yield* cloudMintPublicKey,
         managedEndpointBaseDomain: yield* managedEndpointZoneName,
@@ -332,7 +376,7 @@ export const layer = Api.make(
         HostRequests.layer.pipe(
           Layer.provideMerge(EnvironmentLinker.layer),
           Layer.provideMerge(
-            Layer.mergeAll(HostRequests.layerStore, HostRequests.layerClerkAccountAddresses),
+            Layer.mergeAll(HostRequests.layerStore, HostRequests.layerPrincipalAccountAddresses),
           ),
         ),
       ),
@@ -395,11 +439,18 @@ export const layer = Api.make(
         Layer.mergeAll(
           CloudflareApiPause.layer,
           EnvironmentLinks.layer,
+          sandboxes.layer,
           ManagedEndpointAllocations.layer,
           ManagedTunnelLimits.layer,
         ),
       ),
-      Layer.provideMerge(Layer.mergeAll(LiveActivities.layer, T3ChatAccounts.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          LiveActivities.layer,
+          T3ChatAccounts.layer,
+          PlanaTokens.layer.pipe(Layer.provide(Layer.succeed(Jwks.Jwks, planaJwks))),
+        ),
+      ),
       Layer.provideMerge(DeliveryAttempts.layer),
       Layer.provideMerge(RelayTokens.layer.pipe(Layer.provideMerge(CloudMintSigner.layer))),
       Layer.provideMerge(
@@ -463,32 +514,44 @@ export const layer = Api.make(
           ),
       }),
     );
-    const layerMobileTelemetry = MobileTelemetry.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.effect(
-            MobileTelemetry.MobileTelemetrySettings,
-            Effect.gen(function* () {
-              return MobileTelemetry.MobileTelemetrySettings.of({
-                axiomToken: yield* mobileTelemetryToken,
-                destinations: {
-                  traces: { url: yield* mobileTracesUrl, dataset: yield* mobileTracesDataset },
-                  logs: { url: yield* mobileLogsUrl, dataset: yield* mobileLogsDataset },
-                  metrics: { url: yield* mobileMetricsUrl, dataset: yield* mobileMetricsDataset },
-                },
-              });
-            }),
-          ),
-          Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
-            allow: allowWith(
-              mobileTelemetryRateLimit,
-              "relay.mobile_telemetry.rate_limiter_failed_open",
+    const layerMobileTelemetryApi = yield* Effect.gen(function* () {
+      const { mobile, relay } = observability;
+      if (mobile === undefined || relay === undefined) return MobileTelemetry.layerDisabledApi;
+      const mobileTelemetryToken = yield* mobile.mobileTelemetryIngestToken.token;
+      const mobileTracesUrl = yield* relay.traces.otelTracesEndpoint;
+      const mobileTracesDataset = yield* relay.traces.name;
+      const mobileLogsUrl = yield* mobile.mobileLogs.otelLogsEndpoint;
+      const mobileLogsDataset = yield* mobile.mobileLogs.name;
+      const mobileMetricsUrl = yield* mobile.mobileMetrics.otelMetricsEndpoint;
+      const mobileMetricsDataset = yield* mobile.mobileMetrics.name;
+      const layerMobileTelemetry = MobileTelemetry.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.effect(
+              MobileTelemetry.MobileTelemetrySettings,
+              Effect.gen(function* () {
+                return MobileTelemetry.MobileTelemetrySettings.of({
+                  axiomToken: yield* mobileTelemetryToken,
+                  destinations: {
+                    traces: { url: yield* mobileTracesUrl, dataset: yield* mobileTracesDataset },
+                    logs: { url: yield* mobileLogsUrl, dataset: yield* mobileLogsDataset },
+                    metrics: { url: yield* mobileMetricsUrl, dataset: yield* mobileMetricsDataset },
+                  },
+                });
+              }),
             ),
-          }),
-          Layer.succeed(MobileTelemetry.SourceMaps, mobileSourceMapLookups),
+            Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
+              allow: allowWith(
+                mobileTelemetryRateLimit,
+                "relay.mobile_telemetry.rate_limiter_failed_open",
+              ),
+            }),
+            Layer.succeed(MobileTelemetry.SourceMaps, mobileSourceMapLookups),
+          ),
         ),
-      ),
-    );
+      );
+      return MobileTelemetry.layerApi.pipe(Layer.provide(layerMobileTelemetry));
+    });
 
     const layerApp = Layer.mergeAll(
       layerRelayApi.pipe(Layer.provide(layerHostRequestRateLimiter)),
@@ -496,7 +559,7 @@ export const layer = Api.make(
         Layer.provide(HookForwarder.layer),
         Layer.provide(layerHookRateLimiter),
       ),
-      MobileTelemetry.layerApi.pipe(Layer.provide(layerMobileTelemetry)),
+      layerMobileTelemetryApi,
       AccountDeletion.layerApi,
     ).pipe(
       Layer.provideMerge(RelayHttpApi.layerClientAuth),
@@ -536,6 +599,8 @@ export const layer = Api.make(
           Effect.provide(layerRuntime),
         ),
     );
+
+    yield* sandboxes.consumeEnsureQueue(layerRuntime);
 
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(
@@ -644,19 +709,38 @@ export const layer = Api.make(
         Layer.provideMerge(Cloudflare.R2.ReadBucketBinding),
         Layer.provideMerge(Cloudflare.Email.SendBinding),
         Layer.provideMerge(HookInboxObject.layer),
+        Layer.provideMerge(RelaySandboxes.layerBindings),
         // Disable the duplicate runtime span; ours applies route/header/token redaction and rejects sender traceparent.
         Layer.provideMerge(
           Alchemy.Telemetry.layer(Layer.succeed(HttpMiddleware.TracerDisabledWhen)(() => true)),
         ),
         Layer.provideMerge(
           Layer.unwrap(
-            Effect.map(RelayObservability, (observability) =>
-              Axiom.Telemetry({
+            Effect.gen(function* () {
+              const { relay } = yield* RelayObservability;
+              if (relay === undefined) return Layer.empty;
+              const { traces, workerIngestToken } = relay;
+              const targetToken = yield* Config.option(
+                Config.Redacted("AXIOM_RELAY_WORKER_INGEST_TOKEN"),
+              ).pipe(Effect.map(Option.filter((token) => Redacted.value(token).trim().length > 0)));
+              if (Option.isNone(targetToken)) {
+                return Axiom.Telemetry({
+                  serviceName: "t3code-relay",
+                  token: workerIngestToken,
+                  traces,
+                });
+              }
+              return Alchemy.Telemetry.layerOtlp({
                 serviceName: "t3code-relay",
-                token: observability.workerIngestToken,
-                traces: observability.traces,
-              }),
-            ),
+                traces: {
+                  url: traces.otelTracesEndpoint,
+                  headers: {
+                    Authorization: Redacted.make(`Bearer ${Redacted.value(targetToken.value)}`),
+                    "X-Axiom-Dataset": traces.name,
+                  },
+                },
+              });
+            }),
           ),
         ),
       ),

@@ -5,9 +5,11 @@ import * as Planetscale from "@alchemy.run/planetscale";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import { relayDatabaseMode } from "./dbConfig.ts";
 
@@ -44,14 +46,25 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
   });
 
   const mode = relayDatabaseMode(stage);
+  // Set these before the first prod deploy and keep them. On an existing database a new size
+  // resizes it, and a new region or replica count fails the deploy.
+  const label = Schema.Trim.check(Schema.isNonEmpty());
+  const region = yield* Config.schema(label, "RELAY_DB_REGION").pipe(Config.withDefault("us-west"));
+  const clusterSize = yield* Config.schema(label, "RELAY_DB_CLUSTER_SIZE").pipe(
+    Config.withDefault("PS_160"),
+  );
+  const replicas = yield* Config.schema(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    "RELAY_DB_REPLICAS",
+  ).pipe(Config.withDefault(2));
   const database =
     mode === "shared-database"
       ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
           name: "t3coderelay",
-          region: { slug: "us-west" },
-          clusterSize: "PS_160",
+          region: { slug: region },
+          clusterSize,
           migrations: { dir: schema.out, table: "relay_migrations" },
-          replicas: 2,
+          replicas,
         }).pipe(RemovalPolicy.retain())
       : yield* Planetscale.PostgresDatabase.ref("RelayPostgresDatabase", {
           stage: "prod",

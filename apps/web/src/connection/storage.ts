@@ -1,3 +1,6 @@
+import { customerShellSnapshot } from "@t3tools/shared/customerShell";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
+import { customerThread } from "@t3tools/shared/customerProjection";
 import {
   ConnectionCatalogDocument,
   type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
@@ -936,11 +939,12 @@ export const layer = Layer.effectContext(
                 Effect.mapError((cause) => persistenceError("load-shell", cause)),
                 Effect.map((stored) =>
                   stored.environmentId === environmentId
-                    ? Option.some(
-                        stored.origin === undefined
-                          ? stored.snapshot
-                          : { ...stored.snapshot, origin: stored.origin },
-                      )
+                    ? Option.some({
+                        ...(isPlanaAuthConfigured()
+                          ? customerShellSnapshot(stored.snapshot)
+                          : stored.snapshot),
+                        ...(stored.origin === undefined ? {} : { origin: stored.origin }),
+                      })
                     : Option.none(),
                 ),
               ),
@@ -955,7 +959,7 @@ export const layer = Layer.effectContext(
           const encoded = yield* encodeStoredShellSnapshot({
             schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
             environmentId,
-            snapshot,
+            snapshot: isPlanaAuthConfigured() ? customerShellSnapshot(snapshot) : snapshot,
             ...(origin === undefined ? {} : { origin }),
           }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
           yield* writeDatabaseValue(database, SHELL_STORE_NAME, environmentId, encoded);
@@ -1021,7 +1025,14 @@ export const layer = Layer.effectContext(
                   Effect.mapError((cause) => persistenceError("load-thread", cause)),
                   Effect.map((stored) =>
                     stored.environmentId === environmentId && stored.threadId === threadId
-                      ? Option.some(stored.snapshot)
+                      ? Option.some(
+                          isPlanaAuthConfigured()
+                            ? {
+                                ...stored.snapshot,
+                                projection: customerThread(stored.snapshot.projection),
+                              }
+                            : stored.snapshot,
+                        )
                       : Option.none(),
                   ),
                 ),
@@ -1043,7 +1054,9 @@ export const layer = Layer.effectContext(
           const encoded = yield* encodeStoredThreadSnapshot({
             environmentId,
             threadId: snapshot.projection.thread.id,
-            snapshot,
+            snapshot: isPlanaAuthConfigured()
+              ? { ...snapshot, projection: customerThread(snapshot.projection) }
+              : snapshot,
           }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
           if (!isLatest()) return;
           // An older copy of a thread now too large to keep would paint stale on reopen.

@@ -19,6 +19,7 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import { isProjectFileTarget, type ProjectFileTarget } from "./plana/projectSidebar.logic";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -66,12 +67,13 @@ export type RightPanelSurface =
       folderTrail?: string;
     }
   | {
-      id: `file:${string}` | `attachment:${string}`;
+      id: `file:${string}` | `attachment:${string}` | `project-file:${string}`;
       kind: "file";
       relativePath: string;
       revealLine: number | null;
       revealRequestId: number;
       attachment?: ChatFileAttachment;
+      projectFile?: ProjectFileTarget;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
     }
@@ -221,6 +223,7 @@ interface RightPanelStoreState {
     folderTrail: string,
     keepSource?: boolean,
   ) => void;
+  openProjectFile: (ref: ScopedThreadRef, file: ProjectFileTarget) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
@@ -728,6 +731,11 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       surface = rest;
                     }
                     if (surface.kind === "file") {
+                      if (
+                        surface.projectFile !== undefined &&
+                        !isProjectFileTarget(surface.projectFile)
+                      )
+                        return [];
                       const revealLine =
                         typeof surface.revealLine === "number" &&
                         Number.isFinite(surface.revealLine)
@@ -1207,6 +1215,19 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...current, isOpen: true, activeSurfaceId: target.id, surfaces };
           }),
         ),
+      openProjectFile: (ref, file) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, {
+              id: `project-file:${JSON.stringify([file.appId, file.desk, file.caseKey, file.key])}`,
+              kind: "file",
+              relativePath: file.name,
+              revealLine: null,
+              revealRequestId: 0,
+              projectFile: file,
+            }),
+          ),
+        ),
       openAttachment: (ref, attachment) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1403,7 +1424,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surfaces = current.surfaces.filter(
               (surface) =>
                 surface.kind !== "files" &&
-                (surface.kind !== "file" || surface.attachment !== undefined),
+                (surface.kind !== "file" ||
+                  surface.attachment !== undefined ||
+                  surface.projectFile !== undefined),
             );
             if (surfaces.length === current.surfaces.length) return current;
             const activeStillExists = surfaces.some(

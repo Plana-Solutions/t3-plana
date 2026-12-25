@@ -1,11 +1,18 @@
+import { activeInspector } from "../orchestration-v2/RestrictedThreadDetails.ts";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@t3tools/contracts";
+import {
+  AuthAdministrativeClientScopes,
+  AuthCreatePairingCredentialInput,
+  connectDeviceVerificationCode,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -20,6 +27,7 @@ import * as SessionStore from "./SessionStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const TEST_SERVER_PORT = 13_773;
+const isPairingCredentialInput = Schema.is(AuthCreatePairingCredentialInput);
 
 const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
   Layer.effect(
@@ -367,6 +375,111 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(yield* refused(idle.access_token, key.thumbprint)).toBe(
           "ServerAuthInvalidCredentialError",
         );
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("limits inspection to a short, device-bound T3 Connect session", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const mayRequestSummaries = activeInspector(serverAuth);
+        expect(yield* mayRequestSummaries).toBe(false);
+        const inspectScope = "orchestration:inspect";
+        const connect = (input: {
+          readonly deviceKey: string;
+          readonly inspect: boolean;
+          readonly requireApproval?: boolean;
+        }) =>
+          serverAuth.issueConnectCredential({
+            proofKeyThumbprint: input.deviceKey,
+            requireApproval: input.requireApproval ?? false,
+            inspect: input.inspect,
+          });
+        const exchange = (credential: string, deviceKey: string) =>
+          serverAuth.exchangeBootstrapCredentialForAccessToken(
+            credential,
+            undefined,
+            requestMetadata,
+            { proofKeyThumbprint: deviceKey },
+          );
+
+        const limited = yield* serverAuth.issueConnectCredential({
+          proofKeyThumbprint: "acting",
+          requireApproval: false,
+          sessionDeadline: DateTime.add(yield* DateTime.now, { seconds: 90 }),
+        });
+        yield* TestClock.adjust("30 seconds");
+        const acting = yield* exchange(limited.credential, "acting");
+        expect(acting.expires_in).toBe(60);
+        const actingSession = yield* sessions.verify(acting.access_token);
+        const actingSocket = yield* sessions
+          .awaitInvalidation(actingSession.sessionId, "acting")
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("60 seconds");
+        yield* Fiber.join(actingSocket);
+        expect(yield* sessions.verify(acting.access_token).pipe(Effect.isFailure)).toBe(true);
+
+        const mobile = yield* connect({ deviceKey: "mobile", inspect: true });
+        const mobileToken = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          mobile.credential,
+          undefined,
+          { ...requestMetadata, deviceType: "mobile" },
+          { proofKeyThumbprint: "mobile" },
+        );
+        expect(mobileToken.scope.split(" ")).not.toContain(inspectScope);
+        expect(yield* mayRequestSummaries).toBe(false);
+        const issued = yield* connect({ deviceKey: "device", inspect: true });
+        expect(
+          (yield* serverAuth
+            .exchangeBootstrapCredentialForAccessToken(
+              issued.credential,
+              undefined,
+              requestMetadata,
+            )
+            .pipe(Effect.flip))._tag,
+        ).toBe("ServerAuthInvalidCredentialError");
+        expect(
+          (yield* serverAuth
+            .createBrowserSession(issued.credential, requestMetadata)
+            .pipe(Effect.flip))._tag,
+        ).toBe("ServerAuthInvalidCredentialError");
+        const inspecting = yield* exchange(issued.credential, "device");
+        expect(inspecting.scope.split(" ")).toContain(inspectScope);
+        expect(inspecting.expires_in).toBe(10 * 60);
+        const first = yield* sessions.verify(inspecting.access_token);
+        expect(yield* mayRequestSummaries).toBe(true);
+
+        const socket = yield* sessions
+          .awaitInvalidation(first.sessionId, "device")
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("9 minutes");
+        const kept = yield* connect({ deviceKey: "device", inspect: true });
+        yield* exchange(kept.credential, "device");
+        yield* TestClock.adjust("9 minutes");
+        expect(socket.pollUnsafe()).toBeUndefined();
+        const refused = yield* connect({ deviceKey: "device", inspect: false });
+        const plain = yield* exchange(refused.credential, "device");
+        expect(plain.scope.split(" ")).not.toContain(inspectScope);
+        expect(plain.expires_in).toBe(60 * 60);
+        yield* TestClock.adjust("2 minutes");
+        yield* Fiber.join(socket);
+        expect(yield* mayRequestSummaries).toBe(false);
+
+        yield* connect({
+          deviceKey: "Kq3vZ8sYbTn0eW1pLr5uXc7dHf9gJm2aQs4tVw6yBzE",
+          inspect: true,
+          requireApproval: true,
+        });
+        const [pending] = (yield* serverAuth.listPairingLinks()).filter(
+          (link) => link.connectDeviceRequest !== undefined,
+        );
+        expect(pending?.permissions).not.toContain(inspectScope);
+
+        expect((yield* serverAuth.issueSession()).scopes).not.toContain(inspectScope);
+        const paired = yield* serverAuth.issuePairingCredential();
+        const pairedToken = yield* exchange(paired.credential, "device");
+        expect(pairedToken.scope.split(" ")).not.toContain(inspectScope);
+        expect(isPairingCredentialInput({ scopes: [inspectScope] })).toBe(false);
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 

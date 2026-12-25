@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import {
   RelayDpopAccessTokenScope,
   RelayEnvironmentConnectScope,
@@ -34,6 +35,8 @@ const LinkChallengeClaims = Schema.Struct({
   notificationsEnabled: Schema.Boolean,
   liveActivitiesEnabled: Schema.Boolean,
   managedTunnelsEnabled: Schema.Boolean,
+  /** Set on a link grant: only this environment may link with it, and without a bearer. */
+  environmentId: Schema.optionalKey(EnvironmentId),
 });
 export type LinkChallengeClaims = typeof LinkChallengeClaims.Type;
 
@@ -44,6 +47,7 @@ const RelayDpopAccessTokenClaims = Schema.Struct({
   jti: Schema.String,
   iat: Schema.Int,
   exp: Schema.Int,
+  impersonating: Schema.optionalKey(Schema.Literal(true)),
   client_id: Schema.Literals([RelayMobileClientId, RelayWebClientId]),
   scope: Schema.String,
   cnf: Schema.Struct({ jkt: Schema.String }),
@@ -84,6 +88,7 @@ export class RelayTokens extends Context.Service<
       readonly jti: string;
       readonly issuedAtEpochSeconds: number;
       readonly expiresAtEpochSeconds: number;
+      readonly environmentId?: EnvironmentId;
     }) => Effect.Effect<string, RelayJwtError>;
     readonly verifyLinkChallenge: (input: {
       readonly token: string;
@@ -96,6 +101,7 @@ export class RelayTokens extends Context.Service<
       readonly jti: string;
       readonly issuedAtEpochSeconds: number;
       readonly expiresAtEpochSeconds: number;
+      readonly impersonating?: boolean;
       readonly clientId: RelayPublicClientId;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
     }) => Effect.Effect<string, RelayJwtError>;
@@ -124,6 +130,7 @@ const make = Effect.gen(function* () {
         iat: input.issuedAtEpochSeconds,
         exp: input.expiresAtEpochSeconds,
         ...input.request,
+        ...(input.environmentId === undefined ? {} : { environmentId: input.environmentId }),
       },
     });
   });
@@ -166,6 +173,7 @@ const make = Effect.gen(function* () {
         jti: input.jti,
         iat: input.issuedAtEpochSeconds,
         exp: input.expiresAtEpochSeconds,
+        ...(input.impersonating ? { impersonating: true } : {}),
         client_id: input.clientId,
         scope: encodeOAuthScope(input.scopes),
         cnf: { jkt: input.proofKeyThumbprint },

@@ -10,7 +10,7 @@ import {
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState, type ElementType } from "react";
 import type {
@@ -24,6 +24,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { issueTrackerPresentation } from "../issue/issuePresentation";
 import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
@@ -128,7 +129,10 @@ function TrackerRow({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const Icon = TRACKER_ICONS[tracker.tracker];
+  const keyless = tracker.keyless === true;
+  const Icon = keyless
+    ? issueTrackerPresentation(tracker.tracker).Icon
+    : TRACKER_ICONS[tracker.tracker];
   const canEdit = useAtomValue(issueTrackerEnvironment.connect.permissionAtom(environmentId));
   const connect = useAtomCommand(issueTrackerEnvironment.connect, {
     label: `connect ${tracker.displayName}`,
@@ -180,8 +184,23 @@ function TrackerRow({
   };
 
   const inputId = `issue-tracker-${tracker.tracker}-${tracker.accountId ?? ""}-${environmentId}`;
-  const usable = tracker.connected && tracker.account !== null;
-  const summary = issueTrackerSummary(tracker, bindings, messages);
+  const usable = (keyless || tracker.connected) && tracker.account !== null;
+  const linked = Object.values(bindings).filter(
+    (binding) => boundIssueTrackerScopes(tracker, binding).length > 0,
+  ).length;
+  const summary = !keyless
+    ? issueTrackerSummary(tracker, bindings, messages)
+    : !usable
+      ? (tracker.detail ?? gt`Not connected.`)
+      : linked === 0
+        ? gt`Connected to ${{ account: tracker.account }} · no projects linked yet. Link one to a ${{ scope: tracker.scopeNoun }} to list its issues.`
+        : gt`${plural(
+            { count: linked },
+            {
+              one: part`Connected to ${{ account: tracker.account }} · ${{ count: linked }} project linked`,
+              other: part`Connected to ${{ account: tracker.account }} · ${{ count: linked }} projects linked`,
+            },
+          )}`;
 
   return (
     <div className="first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20">
@@ -204,7 +223,7 @@ function TrackerRow({
             {tracker.workspace ? (
               <span className="truncate text-xs text-muted-foreground">{tracker.workspace}</span>
             ) : null}
-            {tracker.connected && tracker.account === null ? (
+            {!keyless && tracker.connected && tracker.account === null ? (
               <Badge variant="destructive" size="sm">
                 <T>Credential rejected</T>
               </Badge>
@@ -230,66 +249,92 @@ function TrackerRow({
           {/* Locked while saving, so an edit made mid-request is not overwritten by the saved value. */}
           <fieldset disabled={!canEdit || busy} className="contents">
             <div className="px-3 pb-4 pt-1 sm:px-4">
-              <CredentialFieldRows
-                tracker={tracker}
-                inputId={inputId}
-                values={drafts}
-                onChange={setDrafts}
-              />
-              <SettingsRow
-                title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
-                description={
-                  <>
-                    <T>Stored on the server.</T>
-                    {tracker.credential.helpUrl ? (
-                      <>
-                        {" "}
-                        <InlineButton
-                          render={
-                            <a
-                              href={tracker.credential.helpUrl}
-                              target="_blank"
-                              rel="noreferrer noopener"
-                            />
-                          }
-                        >
-                          <T>Create one</T>
-                          <ExternalLinkIcon aria-hidden className="size-3" />
-                        </InlineButton>
-                      </>
-                    ) : null}
-                    {failure && !failure.adding ? (
-                      <span className="block text-destructive">{failure.text}</span>
-                    ) : null}
-                  </>
-                }
-                control={
-                  <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
-                    <SecretInput
-                      id={inputId}
-                      size="sm"
-                      className="min-w-0 flex-1"
-                      configured={tracker.connected}
-                      value=""
-                      onCommit={(next) => {
-                        if (next.trim()) void submit(next.trim());
-                      }}
-                    />
-                    {tracker.connected ? (
+              {keyless ? (
+                <SettingsRow
+                  title={gt`Connection`}
+                  description={
+                    usable
+                      ? gt`Uses the app server from Settings → Tools, so there is no key to add here.`
+                      : summary
+                  }
+                  control={
+                    usable ? undefined : (
                       <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost-destructive"
+                        size="xs"
+                        variant="outline"
+                        disabled={busy}
                         onClick={() => void submit(null)}
-                        aria-label={gt`Disconnect ${{ tracker: tracker.displayName }}`}
                       >
-                        <XIcon className="size-3.5" />
+                        <T>Retry</T>
                       </Button>
-                    ) : null}
-                  </div>
-                }
-              />
-              {usable ? (
+                    )
+                  }
+                />
+              ) : null}
+              {keyless ? null : (
+                <CredentialFieldRows
+                  tracker={tracker}
+                  inputId={inputId}
+                  values={drafts}
+                  onChange={setDrafts}
+                />
+              )}
+              {keyless ? null : (
+                <SettingsRow
+                  title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
+                  description={
+                    <>
+                      <T>Stored on the server.</T>
+                      {tracker.credential.helpUrl ? (
+                        <>
+                          {" "}
+                          <InlineButton
+                            render={
+                              <a
+                                href={tracker.credential.helpUrl}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                              />
+                            }
+                          >
+                            <T>Create one</T>
+                            <ExternalLinkIcon aria-hidden className="size-3" />
+                          </InlineButton>
+                        </>
+                      ) : null}
+                      {failure && !failure.adding ? (
+                        <span className="block text-destructive">{failure.text}</span>
+                      ) : null}
+                    </>
+                  }
+                  control={
+                    <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
+                      <SecretInput
+                        id={inputId}
+                        size="sm"
+                        className="min-w-0 flex-1"
+                        configured={tracker.connected}
+                        value=""
+                        onCommit={(next) => {
+                          if (next.trim()) void submit(next.trim());
+                        }}
+                      />
+                      {tracker.connected ? (
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost-destructive"
+                          onClick={() => void submit(null)}
+                          aria-label={gt`Disconnect ${{ tracker: tracker.displayName }}`}
+                        >
+                          <XIcon className="size-3.5" />
+                        </Button>
+                      ) : null}
+                    </div>
+                  }
+                />
+              )}
+              {usable || keyless ? (
                 <ProjectBindings
                   environmentId={environmentId}
                   tracker={tracker}
@@ -298,7 +343,7 @@ function TrackerRow({
                   refreshFailed={refreshFailed}
                 />
               ) : null}
-              {canAddAccount ? (
+              {!keyless && canAddAccount ? (
                 <AddAccountRow
                   tracker={tracker}
                   failure={failure?.adding ? failure.text : null}

@@ -15,6 +15,11 @@ import {
   type RuntimeMode,
   type ServerSettings,
 } from "@t3tools/contracts";
+import {
+  pinnedFields,
+  validateProviderPins,
+  type PinnedConfigField,
+} from "@t3tools/shared/managedPolicySettings";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
 import { fxClient } from "@t3tools/provider-fx/client";
@@ -26,7 +31,7 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
 interface KnownDriver {
   readonly label: string;
-  readonly configFields: ReadonlySet<string>;
+  readonly settingsSchema: { readonly fields: object };
   readonly hasDefaultInstance: boolean;
 }
 
@@ -35,11 +40,7 @@ const known = (
   label: string,
   settingsSchema: { readonly fields: object },
   hasDefaultInstance = true,
-) =>
-  [
-    ProviderDriverKind.make(driverKind),
-    { label, configFields: new Set(Object.keys(settingsSchema.fields)), hasDefaultInstance },
-  ] as const;
+) => [ProviderDriverKind.make(driverKind), { label, settingsSchema, hasDefaultInstance }] as const;
 
 const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   cursorClient,
@@ -78,9 +79,6 @@ const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
 /** Each driver a policy may name, with the label users see. */
 export const knownDriverLabels = () =>
   Array.from(KNOWN_DRIVERS, ([driver, { label }]) => ({ driver, label }));
-
-const PINNED_CONFIG_FIELDS = ["binaryPath", "launchArgs"] as const;
-type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
 
 /**
  * Fields that decide what a provider starts and reads on startup; a driver has those its schema
@@ -225,8 +223,17 @@ const sameVariable = (
     sameValue(left.value, right.value) &&
     left.sensitive === right.sensitive);
 
-const pinnedFields = (pin: ManagedProviderInstance): ReadonlyArray<PinnedConfigField> =>
-  PINNED_CONFIG_FIELDS.filter((field) => pin[field] !== undefined);
+/**
+ * Fields a locked pin holds empty. Antigravity sends a saved key as GOOGLE_API_KEY, which outranks
+ * a Vertex project, so a pinned project and location mean Application Default Credentials.
+ */
+const clearedFields = (pin: ManagedProviderInstance | undefined): ReadonlyArray<string> =>
+  pin?.locked === true &&
+  pin.authMethod === "agent-platform" &&
+  pin.gcpProject !== undefined &&
+  pin.gcpLocation !== undefined
+    ? ["apiKey"]
+    : [];
 
 /**
  * What the administrator owns on one driver's instances. `config` fields take the pin or the
@@ -260,7 +267,8 @@ const overlayInstance = (
   const pinnedEnvironment = (rule.pin?.environment ?? []).map((variable) => ({
     name: variable.name,
     value: variable.value,
-    sensitive: false,
+    sensitive: variable.sensitive === true,
+    ...(rule.pin?.locked === true ? { locked: true } : {}),
   }));
   const pinnedByName = new Map(
     pinnedEnvironment.map((variable) => [variableKey(variable.name), variable]),
@@ -308,46 +316,32 @@ export function makeManagedProviders(
   | { readonly _tag: "Invalid"; readonly reason: string } {
   // Windows reads a variable name without regard to case, so there a lock covers every spelling.
   const variableKey = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
-  for (const driver of limits.allowedDrivers ?? []) {
-    if (driver !== "grok" && !KNOWN_DRIVERS.has(driver)) {
-      return { _tag: "Invalid", reason: `"${driver}" in allowedDrivers is not a known provider` };
-    }
-  }
-  const pins = new Map<ProviderDriverKind, ManagedProviderInstance>();
-  for (const [rawDriver, pin] of Object.entries(limits.instances ?? {})) {
-    // A policy from before the ACP driver was retired must still enforce its allowlist.
-    if (rawDriver === "grok") continue;
-    const driver = ProviderDriverKind.make(rawDriver);
-    const known = KNOWN_DRIVERS.get(driver);
-    if (known === undefined) {
-      return { _tag: "Invalid", reason: `"${driver}" in instances is not a known provider` };
-    }
-    const unsupported = pinnedFields(pin).find((field) => !known.configFields.has(field));
-    if (unsupported !== undefined) {
-      return {
-        _tag: "Invalid",
-        reason: `the ${known.label} provider has no ${unsupported} setting`,
-      };
-    }
-    const names = (pin.environment ?? []).map((variable) => variableKey(variable.name));
-    if (new Set(names).size !== names.length) {
-      return { _tag: "Invalid", reason: `instances.${driver}.environment repeats a variable` };
-    }
-    pins.set(driver, pin);
-  }
+  const validated = validateProviderPins(limits, KNOWN_DRIVERS, variableKey);
+  if (validated._tag === "Invalid") return validated;
+  const { pins } = validated;
 
   const rules = new Map<ProviderDriverKind, DriverRule>();
   for (const [driver, known] of KNOWN_DRIVERS) {
     const pin = pins.get(driver);
     const bypasses = pin === undefined ? [] : Object.keys(PIN_BYPASS_FIELDS.get(driver) ?? {});
     if (maxRuntimeMode !== undefined) {
+      const launchFields = LAUNCH_CONFIG_FIELDS.filter((field) =>
+        Object.hasOwn(known.settingsSchema.fields, field),
+      );
+      // Other pinned fields, such as a Vertex project, apply as they would without a ceiling.
+      const otherPinned =
+        pin === undefined
+          ? []
+          : pinnedFields(pin).filter((field) => !launchFields.some((launch) => launch === field));
       rules.set(driver, {
         pin,
         config: [
-          ...LAUNCH_CONFIG_FIELDS.filter((field) => known.configFields.has(field)),
+          ...launchFields,
           ...bypasses,
+          ...(pin?.locked ? otherPinned : []),
+          ...clearedFields(pin),
         ],
-        fill: [],
+        fill: pin?.locked ? [] : otherPinned,
         environment: "all",
       });
     } else if (pin !== undefined) {
@@ -362,7 +356,12 @@ export function makeManagedProviders(
       rules.set(driver, {
         pin,
         config: pin.locked
-          ? [...pinnedFields(pin), ...bypasses, ...(homeLocked ? home.fields : [])]
+          ? [
+              ...pinnedFields(pin),
+              ...bypasses,
+              ...(homeLocked ? home.fields : []),
+              ...clearedFields(pin),
+            ]
           : [],
         fill: pin.locked ? [] : pinnedFields(pin),
         environment: pin.locked ? "locked" : "fill",
@@ -445,8 +444,17 @@ export function makeManagedProviders(
     const storedUnchanged = (variable: ProviderInstanceEnvironmentVariable) =>
       (stored?.environment ?? []).some((existing) => sameVariable(variable, existing));
     const echoed = (variable: ProviderInstanceEnvironmentVariable) =>
-      !variable.sensitive &&
-      pinned.some((pin) => pin.name === variable.name && pin.value === variable.value);
+      pinned.some((pin) => {
+        if (pin.name !== variable.name) return false;
+        if (pin.sensitive === true) {
+          return (
+            variable.sensitive &&
+            (variable.value === pin.value ||
+              (variable.valueRedacted === true && variable.value === ""))
+          );
+        }
+        return !variable.sensitive && variable.value === pin.value;
+      });
     if (rule.environment === "all") {
       // Only the pinned variables were shown, so the user's own stay as stored.
       for (const variable of next.environment ?? []) {

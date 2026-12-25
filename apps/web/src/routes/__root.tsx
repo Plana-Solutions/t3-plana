@@ -12,33 +12,38 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  Component,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
+import { PlanaFeedback } from "../plana/PlanaFeedback";
+import { McpAppPageHost } from "../mcpAppPages/McpAppPageHost";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
+import { PlanaSignInGate } from "../auth/PlanaSignInGate";
+import { isAuthPagePath } from "../auth/signInRedirect";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+import { useAppName } from "../hooks/useAppName";
+import { STARTING_LOOK } from "../plana/startingLook";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
-import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
-import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
-import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
-import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
-import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
-import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
-import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
-import { DevReplayHost } from "../components/DevReplayHost";
-import { FirstRunGate } from "../components/onboarding/FirstRunGate";
-import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
-import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
+import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
-import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
-import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
-import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
-import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
+import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
+import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
+import { FirstRunGate } from "../components/onboarding/FirstRunGate";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
-import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
@@ -61,10 +66,86 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
-
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
-import { isChunkLoadError } from "../lib/chunkReloadGuard";
+import { isChunkLoadError, reloadOnceForChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
+
+const GuestShareDialogHost = lazy(() =>
+  import("../components/chat/GuestShareControls").then((m) => ({
+    default: m.GuestShareDialogHost,
+  })),
+);
+const ThreadWorkspaceDialogHost = lazy(() =>
+  import("../components/chat/ThreadWorkspaceDialog").then((m) => ({
+    default: m.ThreadWorkspaceDialogHost,
+  })),
+);
+const ThreadHandoffDialogHost = lazy(() =>
+  import("../components/chat/ThreadHandoffDialog").then((m) => ({
+    default: m.ThreadHandoffDialogHost,
+  })),
+);
+const AddProjectToMachineDialogHost = lazy(() =>
+  import("../components/AddProjectToMachineDialog").then((m) => ({
+    default: m.AddProjectToMachineDialogHost,
+  })),
+);
+const DevReplayHost = lazy(() =>
+  import("../components/DevReplayHost").then((m) => ({ default: m.DevReplayHost })),
+);
+const ConnectOnboardingDialog = lazy(() =>
+  import("../components/cloud/ConnectOnboardingDialog").then((m) => ({
+    default: m.ConnectOnboardingDialog,
+  })),
+);
+const SnapShotCoordinator = lazy(() =>
+  import("../components/desktop/SnapShotCoordinator").then((m) => ({
+    default: m.SnapShotCoordinator,
+  })),
+);
+const DesktopAppActivationCoordinator = lazy(() =>
+  import("../components/desktop/DesktopAppActivationCoordinator").then((m) => ({
+    default: m.DesktopAppActivationCoordinator,
+  })),
+);
+const DesktopWebLinkCoordinator = lazy(() =>
+  import("../components/desktop/DesktopWebLinkCoordinator").then((m) => ({
+    default: m.DesktopWebLinkCoordinator,
+  })),
+);
+const RunningThreadKeepAlive = lazy(() =>
+  import("../components/desktop/RunningThreadKeepAlive").then((m) => ({
+    default: m.RunningThreadKeepAlive,
+  })),
+);
+const ThemeEditorHost = lazy(() =>
+  import("../components/settings/ThemeEditorHost").then((m) => ({ default: m.ThemeEditorHost })),
+);
+
+class OptionalHostBoundary extends Component<
+  { readonly children: ReactNode },
+  { readonly failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch(error: unknown) {
+    if (isChunkLoadError(error) && reloadOnceForChunkLoadError()) return;
+    console.error("Optional host failed to render", error);
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+function LazyHost({ children }: { readonly children: ReactNode }) {
+  return (
+    <OptionalHostBoundary>
+      <Suspense fallback={null}>{children}</Suspense>
+    </OptionalHostBoundary>
+  );
+}
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -115,11 +196,12 @@ export const Route = createRootRoute({
   errorComponent: RootRouteErrorView,
   notFoundComponent: RootRouteNotFoundView,
   head: () => ({
-    meta: [{ name: "title", content: APP_DISPLAY_NAME }],
+    meta: [{ name: "title", content: STARTING_LOOK?.policy.ui?.appName ?? APP_DISPLAY_NAME }],
   }),
 });
 
 function RootRouteNotFoundView() {
+  const appName = useAppName();
   return (
     <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6">
       <div className="flex max-w-sm flex-col items-center gap-4 text-center">
@@ -128,8 +210,8 @@ function RootRouteNotFoundView() {
         </h1>
         <p className="text-sm text-muted-foreground">
           <T>
-            This link doesn't point to a page in <Var>{APP_DISPLAY_NAME}</Var>. Go home to choose a
-            project or start a thread.
+            This link doesn't point to a page in <Var>{appName}</Var>. Go home to choose a project
+            or start a thread.
           </T>
         </p>
         <Button render={<Link to="/" replace />}>
@@ -149,7 +231,9 @@ function RootRouteView() {
         {/* One tooltip for every trigger in the app: mounting a tooltip per trigger made opening a
             thread, panel or message pay for tooltips nobody hovers. */}
         <SharedTooltipProvider>
-          <RootRouteBranch />
+          <PlanaSignInGate>
+            <RootRouteBranch />
+          </PlanaSignInGate>
         </SharedTooltipProvider>
       </AnchoredToastProvider>
     </ToastProvider>
@@ -169,7 +253,7 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
-  if (pathname === GUEST_PAGE_PATH) return <Outlet />;
+  if (pathname === GUEST_PAGE_PATH || isAuthPagePath(pathname)) return <Outlet />;
 
   if (
     pathname === "/pair" ||
@@ -194,40 +278,68 @@ function RootRouteBranch() {
   // first-run gate and the event router, whose first navigation would leave the page.
   const appHosts = (
     <>
-      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
-        <>
-          <DesktopAppActivationCoordinator />
-          <DesktopWebLinkCoordinator />
-        </>
-      ) : null}
-      {isElectron ? <RunningThreadKeepAlive /> : null}
-      <RelayClientInstallDialog />
-      <ConnectOnboardingDialog />
-      <SshPasswordPromptDialog />
-      <SnapShotCoordinator />
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
-      <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
-      <GuestShareDialogHost />
-      <ThreadHandoffDialogHost />
-      <ThreadWorkspaceDialogHost />
+      <UseInAnotherAppDialogHost />
+      <WorktreeLayoutApprovalDialogHost />
+      <RelayClientInstallDialog />
+      {isElectron ? <SshPasswordPromptDialog /> : null}
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
-      <AddProjectToMachineDialogHost />
-      <UseInAnotherAppDialogHost />
-      {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
+      {isElectron && (primaryEnvironmentAuthenticated || localEnvironmentDisabled) ? (
+        <>
+          <LazyHost>
+            <DesktopAppActivationCoordinator />
+          </LazyHost>
+          <LazyHost>
+            <DesktopWebLinkCoordinator />
+          </LazyHost>
+        </>
+      ) : null}
+      {isElectron ? (
+        <>
+          <LazyHost>
+            <RunningThreadKeepAlive />
+          </LazyHost>
+          <LazyHost>
+            <SnapShotCoordinator />
+          </LazyHost>
+        </>
+      ) : null}
+      <LazyHost>
+        <ConnectOnboardingDialog />
+      </LazyHost>
+      <LazyHost>
+        <GuestShareDialogHost />
+      </LazyHost>
+      <LazyHost>
+        <ThreadHandoffDialogHost />
+      </LazyHost>
+      <LazyHost>
+        <ThreadWorkspaceDialogHost />
+      </LazyHost>
+      <LazyHost>
+        <AddProjectToMachineDialogHost />
+      </LazyHost>
+      {import.meta.env.DEV && primaryEnvironmentAuthenticated ? (
+        <LazyHost>
+          <DevReplayHost />
+        </LazyHost>
+      ) : null}
     </>
   );
-  const appShell = (
+  const shell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
         <Outlet />
+        <McpAppPageHost />
       </AppSidebarLayout>
     </CommandPalette>
   );
 
+  const appShell = isPlanaAuthConfigured() ? <PlanaFeedback>{shell}</PlanaFeedback> : shell;
   return (
     <>
       <ChatGptWelcomeCoordinator />
@@ -249,7 +361,9 @@ function RootRouteBranch() {
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <ThemeEditorHost />
+      <LazyHost>
+        <ThemeEditorHost />
+      </LazyHost>
     </>
   );
 }
@@ -344,8 +458,9 @@ const MAX_ERROR_CAUSE_DEPTH = 5;
 
 // Use only pathname to keep query tokens off the clipboard.
 function errorReport(error: unknown, pathname: string): string {
+  const brandName = STARTING_LOOK?.policy.ui?.appName ?? APP_DISPLAY_NAME;
   const lines = [
-    `${APP_DISPLAY_NAME} ${APP_VERSION}`,
+    `${brandName} ${APP_VERSION}`,
     `Path: ${pathname}`,
     `Time: ${new Date().toISOString()}`,
     "",

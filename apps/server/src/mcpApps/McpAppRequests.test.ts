@@ -17,7 +17,16 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  inbox,
+  items,
+  makeFakeExecutor,
+  pageUri,
+  pagesLayer,
+  withToken,
+} from "./FakeExecutor.testkit.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
+import * as McpAppPages from "./McpAppPages.ts";
 import * as McpAppRequests from "./McpAppRequests.ts";
 
 const threadId = ThreadId.make("thread-app");
@@ -68,10 +77,12 @@ function makeLayer(input: {
   readonly item: OrchestrationV2TurnItem | null;
   readonly mcpApps?: ProviderAdapter.ProviderAdapterV2McpApps;
   readonly live?: boolean;
+  readonly pages?: Layer.Layer<McpAppPages.McpAppPages>;
 }) {
   return McpAppRequests.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.pages ?? Layer.mock(McpAppPages.McpAppPages)({}),
         Layer.mock(McpAppModelContext.McpAppModelContext)({
           set: (entry) =>
             Effect.sync(() => {
@@ -259,4 +270,113 @@ describe("McpAppRequests", () => {
       assert.isTrue(storedContext.has(`${deepForkId(70)}/${itemId}`));
     }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), live: false }))),
   );
+
+  describe("page target", () => {
+    const pageLayer = (hidden: Array<string> = []) =>
+      makeLayer({
+        item: null,
+        pages: pagesLayer(makeFakeExecutor({ apps: [inbox, items] }), { hidden }),
+      });
+
+    it.effect("calls its own app's tools, app-only ones included", () =>
+      Effect.gen(function* () {
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const result = yield* requests.callTool({
+          pageTool: "mcp-apps-inbox.list_inbox",
+          name: "mcp-apps-inbox.mark_read",
+          arguments: { id: "m1" },
+        });
+        assert.deepEqual(result.structuredContent, { id: "m1", unread: false });
+        const info = yield* requests.toolInfo({
+          pageTool: "mcp-apps-inbox.list_inbox",
+          name: "mcp-apps-inbox.mark_read",
+        });
+        assert.isTrue(info.callable);
+        assert.isFalse(info.readOnly);
+        const read = (readOnlyName: string) =>
+          requests.callTool({ pageTool: "mcp-apps-inbox.list_inbox", readOnlyName, arguments: {} });
+        assert.equal(yield* reason(read("mcp-apps-inbox.mark_read")), "tool-not-callable");
+        yield* read("mcp-apps-inbox.list_inbox");
+        assert.strictEqual(Object.getPrototypeOf(info.tool), Object.prototype);
+      }).pipe(withToken, Effect.provide(pageLayer())),
+    );
+
+    it.effect("refuses other apps' tools and hidden apps", () =>
+      Effect.gen(function* () {
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const inboxPage = "mcp-apps-inbox.list_inbox";
+        const call = (pageTool: string, name: string) =>
+          reason(requests.callTool({ pageTool, name, arguments: {} }));
+        assert.equal(yield* call(inboxPage, "items.show_items"), "tool-not-callable");
+        assert.equal(yield* call(inboxPage, "mcp-apps-inbox.gone"), "tool-not-callable");
+        assert.equal(yield* call("items.show_items", "items.show_items"), "app-hidden");
+        assert.equal(
+          yield* reason(
+            requests.readResource({ pageTool: "items.show_items", uri: "ui://items/x" }),
+          ),
+          "app-hidden",
+        );
+        assert.equal(
+          yield* reason(
+            requests.readResource({
+              pageTool: inboxPage,
+              uri: pageUri("items", "ui://items/list.html"),
+            }),
+          ),
+          "not-a-page",
+        );
+        assert.isFalse(
+          (yield* requests.toolInfo({ pageTool: inboxPage, name: "items.show_items" })).callable,
+        );
+      }).pipe(withToken, Effect.provide(pageLayer(["items"]))),
+    );
+
+    it.effect("allows unlisted app data tools via Executor's gateway through RPC validation", () =>
+      Effect.gen(function* () {
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const info = yield* requests.toolInfo({
+          pageTool: "items.show_items",
+          name: "items.cases.list",
+        });
+        assert.isTrue(info.callable);
+        assert.isFalse(info.readOnly);
+
+        const result = yield* requests.callTool({
+          pageTool: "items.show_items",
+          name: "items.cases.list",
+          arguments: { state: "open" },
+        });
+        assert.deepEqual(result.structuredContent, { items: [{ state: "open" }] });
+        assert.equal(
+          yield* reason(
+            requests.callTool({
+              pageTool: "items.show_items",
+              name: "mcp-apps-inbox.cases.list",
+              arguments: {},
+            }),
+          ),
+          "tool-not-callable",
+        );
+      }).pipe(
+        withToken,
+        Effect.provide(
+          makeLayer({
+            item: null,
+            pages: pagesLayer(
+              makeFakeExecutor({
+                apps: [inbox, items],
+                gateway: {
+                  'tools["items"].cases.list': (input) => ({ ok: true, value: { items: [input] } }),
+                  'tools["mcp-apps-inbox"].cases.list': () => ({
+                    ok: true,
+                    value: { items: ["leak"] },
+                  }),
+                },
+              }),
+            ),
+          }),
+        ),
+      ),
+    );
+  });
 });

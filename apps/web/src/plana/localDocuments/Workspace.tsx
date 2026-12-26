@@ -224,6 +224,7 @@ function LocalLibrary({
       const record = await saveDocument({ ...value, version: latest });
       show({ ...record, parts: value.parts });
       setArchive(record.archived);
+      refreshIndex();
     });
   const folders = choices.flatMap((c) =>
     c.folder && draft?.links.includes(c.id) ? [c.folder] : [],

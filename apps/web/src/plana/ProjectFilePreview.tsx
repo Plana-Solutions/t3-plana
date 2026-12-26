@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -6,7 +5,6 @@ import {
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind, isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
-import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { SANDBOX_FILES_ROOT } from "@t3tools/shared/sandboxOutputs";
 import { useGT } from "gt-react";
 import { Button } from "../components/ui/button";
@@ -27,7 +25,7 @@ import { assetEnvironment } from "../state/assets";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import type { ProjectFileTarget } from "./projectSidebar.logic";
-import { planaCatalog, presignProjectFile } from "./projectSidebarState";
+import { presignProjectFile } from "./projectSidebarState";
 
 const createUrlOptions = {
   refresh: true,
@@ -57,7 +55,6 @@ export default function ProjectFilePreview(props: {
   const { environmentId, file, onNewChat } = props;
   const { appId, desk, caseKey, key, name } = file;
   const gt = useGT();
-  const catalog = useAtomValue(planaCatalog);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const connection = usePreparedConnection(environmentId);
@@ -154,13 +151,7 @@ export default function ProjectFilePreview(props: {
           }
         }
       : undefined;
-  if (
-    !canOperate ||
-    catalog?.environmentId !== environmentId ||
-    catalog.app?.id !== appId ||
-    catalog.pages?.server !== EXECUTOR_MCP_SERVER
-  )
-    return <FileSurfaceFailure message={gt`Could not open file.`} />;
+  if (!canOperate) return <FileSurfaceFailure message={gt`Could not open file.`} />;
   const openReport = async () => {
     setLoading(true);
     try {

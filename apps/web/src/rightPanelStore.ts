@@ -3,7 +3,13 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EXECUTOR_TRACKER,
+  RunId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -768,6 +774,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       if (
                         typeof surface.projectId !== "string" ||
                         typeof surface.tracker !== "string" ||
+                        surface.tracker === EXECUTOR_TRACKER ||
                         typeof surface.scope !== "string" ||
                         typeof surface.key !== "string"
                       ) {

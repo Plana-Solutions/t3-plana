@@ -386,7 +386,6 @@ export const layer = PolicyApi.make(
       Layer.provide(OrgPolicyObject.layerPolicyStorage(orgPolicyNamespace, runtimeContext)),
     );
 
-    // Remember successful writes only. A cold isolate can safely replay the insert.
     const overlayReadPolicy: PolicyHttp.ReadPolicyOverlay = Effect.fn(
       "PolicyWorker.overlayReadPolicy",
     )(function* (input) {

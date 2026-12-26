@@ -28,7 +28,11 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  EXECUTOR_TRACKER,
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+} from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -1296,7 +1300,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     thread.archivedAt === null;
   const navigation = useNavigation();
   const handleOpenIssues = useCallback(() => {
-    if (issueCount === 1 && firstIssue) {
+    if (issueCount === 1 && firstIssue && firstIssue.tracker !== EXECUTOR_TRACKER) {
       navigation.dispatch(
         StackActions.push("Issue", {
           environmentId: String(thread.environmentId),

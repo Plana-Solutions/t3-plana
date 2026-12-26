@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  EXECUTOR_TRACKER,
   ChatFileAttachment,
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewSessionSnapshot,
@@ -107,6 +108,7 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
       return (
         typeof surface.projectId === "string" &&
         typeof surface.tracker === "string" &&
+        surface.tracker !== EXECUTOR_TRACKER &&
         typeof surface.scope === "string" &&
         typeof surface.key === "string" &&
         (surface.environmentId === undefined || typeof surface.environmentId === "string") &&

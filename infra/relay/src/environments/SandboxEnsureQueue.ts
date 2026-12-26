@@ -107,7 +107,6 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
   }
   const wake = yield* SandboxWake.SandboxWake;
   if (orgId !== undefined) {
-    if (existing && wake.setSelectedOrgId) yield* wake.setSelectedOrgId(userId, orgId);
     const policyProxy = yield* Effect.serviceOption(RelayPolicyProxy.RelayPolicyProxy);
     if (Option.isSome(policyProxy)) yield* policyProxy.value.invalidate(userId);
   }

@@ -142,15 +142,21 @@ export const verifyAccess = Effect.fn("Storage.verifyAccess")(function* (
   storage: Storage,
 ) {
   const account = config.accountId;
-  const tokens = yield* inventory(config);
   for (const role of ["reader", "parent"] as const) {
-    const token = tokens.get(storage[role]);
-    const policy = token?.policies?.[0];
+    const token = yield* accounts
+      .getToken({ accountId: account, tokenId: storage[role] })
+      .pipe(
+        Retry.none,
+        Effect.provide(cloudflare(config)),
+        storageFailure("Cloudflare token lookup"),
+      );
+    const policy = token.policies?.[0];
     const expected = rolePermissions(role);
     const resource = bucketResource(account, storage.bucket);
     if (
       storage.account !== account ||
-      token?.status !== "active" ||
+      token.id !== storage[role] ||
+      token.status !== "active" ||
       token.policies?.length !== 1 ||
       policy?.effect !== "allow" ||
       Object.keys(policy.resources).length !== 1 ||

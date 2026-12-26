@@ -27,7 +27,11 @@ describe("RelayPolicyProxy", () => {
 
             const bearer = auth?.replace(/^Bearer\s+/u, "") ?? "";
             const verified = yield* verifyPolicyReadToken(SIGNING_KEY, bearer);
-            expect(verified).toEqual({ orgId: orgForUser, userId: "user_1" });
+            expect(verified).toEqual({
+              orgId: orgForUser,
+              userId: "user_1",
+              environmentId: "env-laptop",
+            });
 
             if (ifNoneMatch === '"etag-v1"') {
               return HttpClientResponse.fromWeb(
@@ -69,7 +73,7 @@ describe("RelayPolicyProxy", () => {
         });
 
         // Initial load returns document + ETag.
-        const first = yield* proxy.getForUser({ userId: "user_1" });
+        const first = yield* proxy.getForUser({ userId: "user_1", environmentId: "env-laptop" });
         expect(seenRequests[0]?.headers["x-t3-locked-model"]).toBeUndefined();
         expect(first).toEqual({
           _tag: "Loaded",
@@ -81,6 +85,7 @@ describe("RelayPolicyProxy", () => {
         // Matching If-None-Match returns 304 NotModified without re-querying org membership within TTL.
         const second = yield* proxy.getForUser({
           userId: "user_1",
+          environmentId: "env-laptop",
           ifNoneMatch: '"etag-v1"',
           supportsLockedModel: true,
         });
@@ -94,7 +99,7 @@ describe("RelayPolicyProxy", () => {
         // After TTL expires, org switch applies live on the next poll.
         orgForUser = "org_beta";
         yield* TestClock.adjust("31 seconds");
-        const third = yield* proxy.getForUser({ userId: "user_1" });
+        const third = yield* proxy.getForUser({ userId: "user_1", environmentId: "env-laptop" });
         expect(third).toEqual({
           _tag: "Loaded",
           document: { schemaVersion: 1, organization: "org_beta" },
@@ -106,7 +111,7 @@ describe("RelayPolicyProxy", () => {
         // Explicit invalidation forces immediate org re-resolution before TTL expiry.
         orgForUser = "org_gamma";
         yield* proxy.invalidate("user_1");
-        const fourth = yield* proxy.getForUser({ userId: "user_1" });
+        const fourth = yield* proxy.getForUser({ userId: "user_1", environmentId: "env-laptop" });
         expect(fourth).toEqual({
           _tag: "Loaded",
           document: { schemaVersion: 1, organization: "org_gamma" },
@@ -152,6 +157,26 @@ describe("RelayPolicyProxy", () => {
     }),
   );
 
+  it.effect("ignores ambiguous or contradictory organization memberships", () =>
+    Effect.gen(function* () {
+      const membership = { id: "member", organizationId: "acme", joinedAt: 1 };
+      const resolve = (organizationIds: string[]) =>
+        RelayPolicyProxy.makeOrgMembershipsResolver({
+          policyToken: SIGNING_KEY,
+          policyBaseUrl: "http://plana-policy/",
+          policyClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, Response.json({ organizationIds, membership })),
+            ),
+          ),
+        })("user_1");
+
+      expect(yield* resolve(["acme"])).toEqual({ organizationIds: ["acme"], membership });
+      expect(yield* resolve(["acme", "other"])).toEqual({ organizationIds: [] });
+      expect(yield* resolve(["other"])).toEqual({ organizationIds: [] });
+    }),
+  );
+
   it.effect("returns NotFound when user has no organization membership", () =>
     Effect.gen(function* () {
       const proxy = yield* RelayPolicyProxy.makeLive({
@@ -160,7 +185,9 @@ describe("RelayPolicyProxy", () => {
         policyClient: HttpClient.make(() => Effect.die("should not call policy service")),
         resolveOrgId: () => Effect.succeed(null),
       });
-      expect(yield* proxy.getForUser({ userId: "user_unassigned" })).toEqual({ _tag: "NotFound" });
+      expect(
+        yield* proxy.getForUser({ userId: "user_unassigned", environmentId: "env-laptop" }),
+      ).toEqual({ _tag: "NotFound" });
     }),
   );
 });

@@ -59,6 +59,10 @@ Test with two controlled inbox aliases. Open the owner's invitation, set a passw
 
 ## Deploy order
 
+Before retiring Braintrust prompts, compare each organization's effective instructions with its locked provider settings. Migrate any required Claude `--append-system-prompt` and Codex `developer_instructions` values before switching. Keep prompt contents and credentials out of deployment logs.
+
+Deploy the policy Worker before the relay when introducing scoped policy tokens. The old Worker rejects new tokens. During the transition the updated Worker serves only base policy to the old relay. Verify sandbox access to the gateway after both steps.
+
 1. Run `node infra/plana/scripts/pack-sandbox-t3.ts` from the repository root. In `infra/plana`, deploy Sandbox Wake with `alchemy deploy sandboxWake.run.ts --stage prod`. This creates the sandbox backup bucket the policy Worker binds.
 2. Deploy the policy Worker with `alchemy deploy --stage prod` in `infra/plana`. This creates the auth database, its tables and the `/api/plana-auth/*` route.
 3. Deploy the relay with `alchemy deploy --stage prod` in `infra/relay`, with `RELAY_POLICY_STACK=PlanaPolicy` so JWKS and policy lookups use the `PlanaPolicyApi` service binding.
@@ -150,7 +154,7 @@ Manage access in Executor Next. Share an additional app with the company's group
 
 Approve **Plana company workspaces** once as the dedicated bot during company setup. Policy keeps the scoped refresh grant in the EU organization object. Each signed sandbox policy carries a short-lived, member-specific credential for the Policy MCP endpoint. Each request checks current membership and uses the company's assigned connection. Keep bot passwords and OAuth tokens outside sandboxes.
 
-When a member leaves, remove their Plana membership. Removal first blocks new wakes, stops the sandbox and disconnects its relay link. It keeps the sandbox disk and backups. If the relay misses a re-invitation, signing in again after service recovers lets the relay verify the new membership before relinking the sandbox. If the relay or Daytona is unavailable, retry removal once service recovers. Deploy the sandbox wake Worker and relay before enabling removal on the policy Worker. Revoke any earlier per-sandbox OAuth grants separately. Revoking the company grant in Executor disconnects the whole company. Use **Verify again** and approve a new grant to restore service. After replacing a grant, revoke the superseded client in Executor.
+When a member leaves, remove their Plana membership. Removal first blocks new wakes, stops the sandbox and disconnects its relay link. It keeps the sandbox disk and backups. After re-invitation, sign in again to refresh membership. If the retained sandbox fails its policy read with HTTP 401 before the server starts, relinking cannot proceed. Preserve the disk and backups and escalate for recovery. Do not clear the credential or bypass policy checks. If the relay or Daytona is unavailable, retry removal once service recovers. Deploy the sandbox wake Worker and relay before enabling removal on the policy Worker. Revoke any earlier per-sandbox OAuth grants separately. Revoking the company grant in Executor disconnects the whole company. Use **Verify again** and approve a new grant to restore service. After replacing a grant, revoke the superseded client in Executor.
 
 ## Sharing a company chat
 

@@ -1,6 +1,6 @@
 import { BetterAuth } from "@alchemy.run/better-auth";
-import type { BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
+import { getCurrentAuthEndpointContext } from "@better-auth/core/context";
+import { APIError } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
 import { platformAdmin, platformGuard } from "./platform.ts";
 import * as DateTime from "effect/DateTime";
@@ -31,36 +31,9 @@ export interface PlanaAuthSettings {
   readonly secret?: Redacted.Redacted<string> | undefined;
 }
 
-const MEMBERSHIP_CHANGE_PATHS = new Set([
-  "/organization/update-member-role",
-  "/organization/remove-member",
-  "/organization/leave",
-]);
-
-// End sessions on role change/removal so stale admin sessions stop minting admin tokens.
-const endSessionsOnMembershipChange = {
-  id: "plana-membership-sessions",
-  hooks: {
-    after: [
-      {
-        matcher: (ctx) => ctx.path !== undefined && MEMBERSHIP_CHANGE_PATHS.has(ctx.path),
-        handler: createAuthMiddleware(async (ctx) => {
-          const returned: unknown = ctx.context.returned;
-          if (!returned || typeof returned !== "object" || isAPIError(returned)) return;
-          const changed = "member" in returned ? returned.member : returned;
-          if (
-            changed &&
-            typeof changed === "object" &&
-            "userId" in changed &&
-            typeof changed.userId === "string"
-          ) {
-            await ctx.context.internalAdapter.deleteUserSessions(changed.userId);
-          }
-        }),
-      },
-    ],
-  },
-} satisfies BetterAuthPlugin;
+// Sessions carry the organization role used when minting workspace tokens.
+const endMemberSessions = ({ member }: { member: { userId: string } }) =>
+  getCurrentAuthEndpointContext().context.internalAdapter.deleteUserSessions(member.userId);
 
 export const make = (settings: PlanaAuthSettings) => {
   const baseURL = settings.baseURL.replace(/\/+$/, "");
@@ -193,6 +166,8 @@ export const make = (settings: PlanaAuthSettings) => {
         allowUserToCreateOrganization: false,
         disableOrganizationDeletion: true,
         organizationHooks: {
+          afterUpdateMemberRole: endMemberSessions,
+          afterRemoveMember: endMemberSessions,
           beforeUpdateMemberRole: async ({ newRole }) => {
             if (newRole !== "owner" && newRole !== "admin" && newRole !== "member")
               throw new APIError("FORBIDDEN");
@@ -226,7 +201,6 @@ export const make = (settings: PlanaAuthSettings) => {
         setup: settings.setup,
         setupToken: settings.setupToken,
       }),
-      endSessionsOnMembershipChange,
     ],
   }).pipe(
     Effect.map((instance) => {

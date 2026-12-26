@@ -21,7 +21,7 @@ import {
   type RelayLiveActivityRegistrationRequest,
   RelayMobileRegistrationScope,
   type RelayOkResponse,
-  type RelayPublicClientId,
+  RelayPublicClientId,
   type RelayT3ChatLinkRequestResponse,
   type RelayT3ChatLinkResponse,
   RelayRegisterDeviceEndpoint,
@@ -378,15 +378,16 @@ export class ManagedRelayDpopSigner extends Context.Service<
 
 export const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
-export interface ManagedRelayAccessTokenCacheEntry {
-  readonly accountId: string;
-  readonly clientId: RelayPublicClientId;
-  readonly relayUrl: string;
-  readonly thumbprint: string;
-  readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
-  readonly accessToken: string;
-  readonly expiresAtMillis: number;
-}
+export const ManagedRelayAccessTokenCacheEntry = Schema.Struct({
+  accountId: Schema.String,
+  clientId: RelayPublicClientId,
+  relayUrl: Schema.String,
+  thumbprint: Schema.String,
+  scopes: Schema.Array(RelayDpopAccessTokenScope),
+  accessToken: Schema.String,
+  expiresAtMillis: Schema.Number,
+});
+export type ManagedRelayAccessTokenCacheEntry = typeof ManagedRelayAccessTokenCacheEntry.Type;
 
 export interface ManagedRelayAccessTokenStore {
   readonly load: Effect.Effect<ReadonlyArray<ManagedRelayAccessTokenCacheEntry>>;

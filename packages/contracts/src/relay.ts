@@ -1457,6 +1457,27 @@ const RelayMobileTelemetryGroup = HttpApiGroup.make("mobileTelemetry")
 
 export const RELAY_ACCOUNT_WEBHOOK_PATH = "/v1/webhooks/plana";
 
+const AccountMembership = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  orgId: TrimmedNonEmptyString,
+  memberId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+
+export const RelayAccountEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("sandbox.wake"),
+    data: Schema.Struct({ id: Schema.NonEmptyString }),
+  }),
+  Schema.Struct({ type: Schema.Literal("user.created"), data: AccountMembership }),
+  Schema.Struct({ type: Schema.Literal("member.removed"), data: AccountMembership }),
+  Schema.Struct({ type: Schema.Literal("member.check"), data: AccountMembership }),
+  Schema.Struct({
+    type: Schema.Literal("user.deleted"),
+    data: Schema.Struct({ id: Schema.NonEmptyString, email: Schema.optional(Schema.String) }),
+  }),
+]).pipe(Schema.toTaggedUnion("type"));
+export type RelayAccountEvent = typeof RelayAccountEvent.Type;
+
 // Signed with Standard Webhooks headers; the handler reads raw bytes to verify the signature.
 const RelayAccountWebhooksGroup = HttpApiGroup.make("accountWebhooks")
   .add(HttpApiEndpoint.post("plana", RELAY_ACCOUNT_WEBHOOK_PATH))

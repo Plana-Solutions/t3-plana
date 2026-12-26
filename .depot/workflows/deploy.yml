@@ -204,8 +204,8 @@ jobs:
 
   deploy_relay:
     name: Deploy T3 Code Relay (${{ needs.detect.outputs.stage }})
-    needs: detect
-    if: ${{ !cancelled() && contains(needs.detect.outputs.targets, 'relay') }}
+    needs: [detect, deploy_plana_policy]
+    if: ${{ !cancelled() && contains(needs.detect.outputs.targets, 'relay') && (!contains(needs.detect.outputs.targets, 'plana-policy') || needs.deploy_plana_policy.result == 'success') }}
     concurrency:
       group: t3code-relay-${{ needs.detect.outputs.stage }}
       cancel-in-progress: false

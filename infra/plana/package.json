@@ -17,6 +17,7 @@
     "@alchemy.run/daytona": "file:../../packages/sandbox-core/deps/alchemy-daytona-9d6ed7b.tgz",
     "@alchemy.run/depot": "file:../../packages/sandbox-core/deps/alchemy-depot-21f397f.tgz",
     "@alchemy.run/infisical": "catalog:",
+    "@better-auth/core": "1.7.27",
     "@distilled.cloud/aws4signer": "file:../../packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz",
     "@distilled.cloud/axiom": "file:../../packages/sandbox-core/deps/distilled-axiom-346a99f.tgz",
     "@distilled.cloud/cloudflare": "catalog:",

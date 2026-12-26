@@ -90,6 +90,7 @@ export const StorageBlock = Schema.Literals([
   "R2 bucket creation",
   "Bucket jurisdiction mismatch",
   "Cloudflare token listing",
+  "Cloudflare token lookup",
   "Incomplete token inventory",
   "Cloudflare token creation",
   "Ambiguous one-time token",

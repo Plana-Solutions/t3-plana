@@ -98,8 +98,6 @@ const layerPolicyBinding = Layer.effect(
 
 // Built once per isolate: `fetch` rebuilds its layers per request, which would empty the org cache.
 const makePolicyProxyLayer = Effect.fnUntraced(function* (
-  runtimeContext: Alchemy.BaseRuntimeContext,
-  wakeObjects: Effect.Success<typeof SandboxWakeObject.SandboxWakeObject>,
   options: RelayPolicyProxy.PolicyBinding["Service"]["options"],
 ) {
   if (!options) return RelayPolicyProxy.layerNoop;
@@ -108,23 +106,8 @@ const makePolicyProxyLayer = Effect.fnUntraced(function* (
     yield* RelayPolicyProxy.makeLive({
       ...options,
       resolveOrgId: Effect.fn("RelaySandboxes.resolveOrgId")(function* (userId: string) {
-        const [selected, memberships] = yield* Effect.all(
-          [
-            wakeObjects
-              .getByName(userId)
-              .getSelectedOrgId()
-              .pipe(
-                Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-                Effect.orElseSucceed(() => null),
-              ),
-            options.resolveMemberships(userId).pipe(Effect.map((result) => result.organizationIds)),
-          ],
-          { concurrency: 2 },
-        );
-        if (memberships.length === 0) return null;
-        return selected !== null && memberships.includes(selected)
-          ? selected
-          : (memberships[0] ?? null);
+        const { organizationIds } = yield* options.resolveMemberships(userId);
+        return organizationIds[0] ?? null;
       }),
     }),
   );
@@ -142,7 +125,7 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
   const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
   const wakeObjects = yield* SandboxWakeObject.SandboxWakeObject;
   const { client: policyClient, options } = yield* RelayPolicyProxy.PolicyBinding;
-  const policyProxyLayer = yield* makePolicyProxyLayer(runtimeContext, wakeObjects, options);
+  const policyProxyLayer = yield* makePolicyProxyLayer(options);
   if (Option.isNone(binding)) {
     return {
       layer: Layer.mergeAll(
@@ -211,14 +194,6 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
           (o) => o.changeMembership(change),
           "Sandbox membership update failed",
           false,
-        ),
-      ),
-      setSelectedOrgId: Effect.fn("SandboxWake.setSelectedOrgId")((userId, orgId) =>
-        callObj(
-          userId,
-          (o) => o.setSelectedOrgId(orgId),
-          "Sandbox setSelectedOrgId failed",
-          undefined,
         ),
       ),
       clear: Effect.fn("SandboxWake.clear")((userId) =>

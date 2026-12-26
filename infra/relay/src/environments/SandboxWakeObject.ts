@@ -25,14 +25,11 @@ export class SandboxWakeObject extends Cloudflare.DurableObject<
     ) => Call<SandboxWake.SandboxUnlinkedEnsureResult>;
     readonly canJoin: (orgId: string) => Call<boolean | null>;
     readonly changeMembership: (change: SandboxWake.MembershipChange) => Call<boolean>;
-    readonly getSelectedOrgId: () => Call<string | null>;
-    readonly setSelectedOrgId: (orgId: string) => Call<void>;
     readonly clear: () => Call<void>;
   }
 >()("SandboxWakeObject") {}
 
 const RESTART_ATTEMPTED_AT_KEY = "restartAttemptedAt";
-const SELECTED_ORG_ID_KEY = "selectedOrgId";
 
 export const layer = SandboxWakeObject.make(
   Effect.gen(function* () {
@@ -40,22 +37,13 @@ export const layer = SandboxWakeObject.make(
     const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
     const { options } = yield* RelayPolicyProxy.PolicyBinding;
     return Effect.sync(() => {
-      const getSelectedOrgId = () =>
-        state.storage
-          .get<string>(SELECTED_ORG_ID_KEY)
-          .pipe(Effect.map((v) => (typeof v === "string" && v.length > 0 ? v : null)));
-      const setSelectedOrgId = (orgId: string) => state.storage.put(SELECTED_ORG_ID_KEY, orgId);
-
       if (Option.isNone(binding)) {
-        // RelaySandboxes installs SandboxWake.layerNoop without a binding; only the org-selection reads reach this object.
         const unavailable = () => Effect.die("sandbox wake not configured");
         return {
           awaitReady: unavailable,
           ensureUnlinked: unavailable,
           canJoin: unavailable,
           changeMembership: unavailable,
-          getSelectedOrgId,
-          setSelectedOrgId,
           clear: unavailable,
         };
       }
@@ -117,15 +105,12 @@ export const layer = SandboxWakeObject.make(
             }),
           ),
         ensureUnlinked: (userId: string, orgId: string, linkGrant: string) =>
-          setSelectedOrgId(orgId).pipe(
-            Effect.andThen(waker.ensureUnlinked(userId, orgId, linkGrant)),
+          waker.ensureUnlinked(userId, orgId, linkGrant).pipe(
             Effect.withSpan("relay.sandbox_wake.ensure_unlinked", {
               root: true,
               attributes: { "relay.user_id": userId, "relay.org_id": orgId },
             }),
           ),
-        getSelectedOrgId,
-        setSelectedOrgId,
         clear: () =>
           waker
             .clear()

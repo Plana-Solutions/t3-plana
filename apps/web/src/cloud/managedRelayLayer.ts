@@ -1,9 +1,5 @@
 import { DpopProof, ManagedRelay } from "@t3tools/client-runtime/relay";
-import {
-  RelayDpopAccessTokenScope,
-  RelayPublicClientId,
-  RelayWebClientId,
-} from "@t3tools/contracts/relay";
+import { RelayWebClientId } from "@t3tools/contracts/relay";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,18 +10,8 @@ import { loadOrCreateProofKey } from "./dpop";
 
 const RELAY_TOKEN_STORAGE_PREFIX = "t3code:relay-dpop-tokens:v1:";
 
-const ManagedRelayAccessTokenCacheEntrySchema = Schema.Struct({
-  accountId: Schema.String,
-  clientId: RelayPublicClientId,
-  relayUrl: Schema.String,
-  thumbprint: Schema.String,
-  scopes: Schema.Array(RelayDpopAccessTokenScope),
-  accessToken: Schema.String,
-  expiresAtMillis: Schema.Number,
-});
-
 const ManagedRelayAccessTokenCacheSchema = Schema.fromJsonString(
-  Schema.Array(ManagedRelayAccessTokenCacheEntrySchema),
+  Schema.Array(ManagedRelay.ManagedRelayAccessTokenCacheEntry),
 );
 const decodeAccessTokenCache = Schema.decodeUnknownOption(ManagedRelayAccessTokenCacheSchema);
 const encodeAccessTokenCache = Schema.encodeOption(ManagedRelayAccessTokenCacheSchema);

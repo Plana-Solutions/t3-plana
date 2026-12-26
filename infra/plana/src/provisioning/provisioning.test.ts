@@ -98,23 +98,31 @@ const makeFakeStorageClient = (state: {
               return json(200, { success: true, result: created });
             }
           }
-          if (url.pathname === `/client/v4/accounts/${storageConfig.accountId}/tokens`) {
+          const tokensPath = `/client/v4/accounts/${storageConfig.accountId}/tokens`;
+          if (url.pathname === tokensPath || url.pathname.startsWith(tokensPath + "/")) {
             if (request.method === "GET") {
-              return json(200, {
-                success: true,
-                result_info: { total_pages: 1 },
-                result: state.tokens.map((token) => ({
-                  ...token,
-                  policies: token.policies.map((policy) => ({
-                    id: "policy",
-                    ...policy,
-                    permission_groups: policy.permission_groups.map((group) => ({
-                      id: "group",
-                      ...group,
-                    })),
+              const tokens = state.tokens.map((token) => ({
+                ...token,
+                policies: token.policies.map((policy) => ({
+                  id: "policy",
+                  ...policy,
+                  permission_groups: policy.permission_groups.map((group) => ({
+                    id: "group",
+                    ...group,
                   })),
                 })),
-              });
+              }));
+              if (url.pathname === tokensPath) {
+                return json(200, {
+                  success: true,
+                  result_info: { total_pages: 1 },
+                  result: tokens,
+                });
+              }
+              const token = tokens.find((item) => url.pathname === tokensPath + "/" + item.id);
+              return token
+                ? json(200, { success: true, result: token })
+                : json(404, { success: false });
             }
             if (request.method === "POST") {
               const id = `tok_${++seq}`;

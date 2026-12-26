@@ -2,6 +2,7 @@ import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -526,14 +527,15 @@ it.effect("denies /v1/project-files credentials once the sandbox owner leaves th
 );
 
 it.effect(
-  "overlays AI Gateway pins only for read callers without leaking tokens to org admins",
+  "overlays gateway credentials only for the member's managed sandbox and serves base policy to other hosts",
   () =>
     Effect.gen(function* () {
       let gatewayToken = "cf-aig-token-v1";
       const policySigningKey = Redacted.make("policy-hmac-signing-key");
+      const member = { orgId: "acme", userId: "user_acme" };
       const acmeSandboxToken = yield* signPolicyReadToken(policySigningKey, {
-        orgId: "acme",
-        userId: "user_acme",
+        ...member,
+        environmentId: sandboxEnvironmentIdForUser(member.userId),
       });
       const auth: Partial<PolicyHttp.PolicyHttpAuthConfig> = {
         verifyPlanaToken: makePlanaVerifier({
@@ -576,6 +578,14 @@ it.effect(
       const sandboxBody = yield* Effect.promise(() => sandboxRead.text());
       assert.include(sandboxBody, `cf-aig-authorization: Bearer ${gatewayToken}`);
       assert.include(sandboxBody, String.raw`cf-aig-metadata: {\"orgId\":\"acme\"}`);
+
+      for (const claims of [member, { ...member, environmentId: "env-laptop" }]) {
+        const token = yield* signPolicyReadToken(policySigningKey, claims);
+        const base = yield* read("acme", token, { "if-none-match": sandboxEtagV1 });
+        assert.equal(base.status, 200);
+        assert.equal(base.headers.get("etag"), adminEtag);
+        assert.deepEqual(yield* Effect.promise(() => base.json()), STARTING_ORG_POLICY);
+      }
 
       // Matching ETag returns 304 Not Modified.
       const cached = yield* read("acme", acmeSandboxToken, { "if-none-match": sandboxEtagV1 });
@@ -676,7 +686,11 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
       (raw as { settings?: Record<string, { value?: { transport?: { url: string } } }> })
         .settings?.["mcpServers.executor"]?.value?.transport?.url;
     const sandboxToken = (orgId: string) =>
-      signPolicyReadToken(policySigningKey, { orgId, userId: `user_${orgId}` });
+      signPolicyReadToken(policySigningKey, {
+        orgId,
+        userId: `user_${orgId}`,
+        environmentId: sandboxEnvironmentIdForUser(`user_${orgId}`),
+      });
 
     const acmeToken = yield* sandboxToken("acme");
     const acme = yield* read("acme", acmeToken);

@@ -1791,6 +1791,7 @@ export const layerServerApi = HttpApiBuilder.group(
           const result = yield* policyProxy
             .getForUser({
               userId: owner.userId,
+              environmentId: principal.environmentId,
               ifNoneMatch: headers["if-none-match"],
               supportsLockedModel: headers[HOST_POLICY_CAPABILITY_HEADERS.lockedModel] === "1",
             })

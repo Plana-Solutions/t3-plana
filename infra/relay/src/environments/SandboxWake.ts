@@ -130,7 +130,6 @@ export class SandboxWake extends Context.Service<
     }) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError>;
     readonly canJoin: (userId: string, orgId: string) => Effect.Effect<boolean | null>;
     readonly changeMembership: (change: MembershipChange) => Effect.Effect<boolean>;
-    readonly setSelectedOrgId?: (userId: string, orgId: string) => Effect.Effect<void>;
     readonly clear: (userId: string) => Effect.Effect<void>;
   }
 >()("t3code-relay/environments/SandboxWake") {}
@@ -178,7 +177,6 @@ export const layerNoop = Layer.succeed(
     changeMembership: Effect.fn("SandboxWake.changeMembership")(({ removed }) =>
       Effect.succeed(!removed),
     ),
-    setSelectedOrgId: Effect.fn("SandboxWake.setSelectedOrgId")(() => Effect.void),
     clear: Effect.fn("SandboxWake.clear")(() => Effect.void),
   }),
 );

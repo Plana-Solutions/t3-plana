@@ -1,19 +1,16 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { msg } from "gt-i18n";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { RelayConnectionRegistration } from "../connection/catalog.ts";
-import * as Connectivity from "../connection/connectivity.ts";
 import { mapManagedRelayError } from "../connection/errors.ts";
 import {
   ConnectionTransientError,
@@ -21,9 +18,9 @@ import {
   type ConnectionAttemptError,
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import { RelayEnvironmentDiscovery } from "./discovery.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 
 export type SandboxEnsureState =
@@ -38,9 +35,8 @@ export const IDLE_SANDBOX_ENSURE_STATE: SandboxEnsureState = { _tag: "idle" };
 export class SandboxEnsure extends Context.Service<
   SandboxEnsure,
   {
-    readonly state: SubscriptionRef.SubscriptionRef<SandboxEnsureState>;
-    readonly ensure: Effect.Effect<void>;
-    readonly retry: Effect.Effect<void>;
+    readonly state: Stream.Stream<SandboxEnsureState>;
+    readonly retryLinked: Effect.Effect<void, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/relay/sandboxEnsure") {}
 
@@ -62,27 +58,11 @@ const timeoutError = () =>
 export const make = Effect.fn("SandboxEnsure.make")(function* () {
   const relay = yield* ManagedRelay.ManagedRelayClient;
   const session = yield* ClientCapabilities.CloudSession;
-  const connectivity = yield* Connectivity.Connectivity;
-  const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  const discovery = yield* RelayEnvironmentDiscovery;
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const scope = yield* Effect.scope;
 
-  const state = yield* SubscriptionRef.make<SandboxEnsureState>(IDLE_SANDBOX_ENSURE_STATE);
-  const ensureLock = yield* Semaphore.make(1);
-  const hasEnsured = yield* Ref.make(false);
-  const activeRun = yield* FiberHandle.make<void, never>();
-
-  const waitWhileOffline = Effect.gen(function* () {
-    if ((yield* connectivity.status) !== "offline") return;
-    yield* connectivity.changes.pipe(
-      Stream.filter((status) => status === "online"),
-      Stream.runHead,
-      Effect.asVoid,
-    );
-  });
-
   const ensureOnce = Effect.gen(function* () {
-    yield* waitWhileOffline;
     const clerkToken = yield* session.clerkToken;
     return yield* relay.ensureSandbox({ clerkToken }).pipe(Effect.mapError(mapManagedRelayError));
   });
@@ -99,18 +79,72 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
     );
   });
 
-  const registerSandbox = Effect.fn("SandboxEnsure.registerSandbox")(function* (
-    environmentId: EnvironmentId,
-    relayGeneration: number,
-    forceRegister: boolean,
-  ) {
-    if ((yield* SubscriptionRef.get(registry.entries)).has(environmentId)) return;
+  const provision = Effect.fn("SandboxEnsure.provision")(function* (environmentId: EnvironmentId) {
+    const result = yield* ensureAttempt.pipe(
+      Effect.repeat({ schedule: startingPolls, while: (result) => result.status === "starting" }),
+      Effect.timeoutOrElse({
+        duration: SANDBOX_ENSURE_DEADLINE,
+        orElse: () => Effect.fail(timeoutError()),
+      }),
+    );
+    if (result.status === "unavailable") return { _tag: "unavailable" } as const;
+
+    // Adoption can unmount the empty screen before discovery finishes the other hosts' checks.
+    const refresh = yield* discovery.refresh.pipe(Effect.forkIn(scope));
+    yield* Fiber.join(refresh);
+    if (!(yield* SubscriptionRef.get(discovery.state)).environments.has(environmentId)) {
+      return yield* timeoutError();
+    }
+    return { _tag: "registered", environmentId } as const;
+  });
+
+  const state = SubscriptionRef.changes(discovery.state).pipe(
+    // A refresh briefly clears the listing. Only a completed list can establish a missing link.
+    Stream.filter((current) => !current.refreshing || current.listed),
+    Stream.map((current) => {
+      if (!current.accountId || !current.listed || current.offline || Option.isSome(current.error))
+        return null;
+      const environmentId = sandboxEnvironmentIdForUser(current.accountId);
+      return { environmentId, linked: current.environments.has(environmentId) };
+    }),
+    Stream.changesWith((a, b) => a?.environmentId === b?.environmentId && a?.linked === b?.linked),
+    Stream.switchMap((target): Stream.Stream<SandboxEnsureState> => {
+      if (!target) return Stream.succeed(IDLE_SANDBOX_ENSURE_STATE);
+      const { environmentId, linked } = target;
+      if (linked) return Stream.succeed({ _tag: "registered", environmentId });
+      return Stream.concat(
+        Stream.succeed({ _tag: "provisioning" } as const),
+        Stream.fromEffect(
+          provision(environmentId).pipe(
+            Effect.catch((error) =>
+              Effect.succeed(
+                error._tag === "ConnectionBlockedError" && error.reason === "authentication"
+                  ? IDLE_SANDBOX_ENSURE_STATE
+                  : { _tag: "failed" as const, error },
+              ),
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+
+  // Explicit Retry can restore a link the user previously removed from this device.
+  const retryLinked = Effect.gen(function* () {
+    const current = yield* SubscriptionRef.get(discovery.state);
+    const identity = yield* session.identity;
+    if (!current.accountId || current.accountId !== Option.getOrUndefined(identity)?.accountId)
+      return;
+    const environmentId = sandboxEnvironmentIdForUser(current.accountId);
+    const entry = current.environments.get(environmentId);
+    if (!entry) return;
+    if ((yield* SubscriptionRef.get(registry.entries)).has(environmentId))
+      return yield* registry.retryNow(environmentId);
     yield* registry
       .register(
         new RelayConnectionRegistration({
-          target: new RelayConnectionTarget({ environmentId, label: environmentId }),
+          target: new RelayConnectionTarget({ environmentId, label: entry.environment.label }),
         }),
-        forceRegister ? undefined : { adopt: relayGeneration },
       )
       .pipe(
         Effect.mapError(
@@ -123,75 +157,7 @@ export const make = Effect.fn("SandboxEnsure.make")(function* () {
         ),
       );
   });
-
-  const runEnsure = (force: boolean) =>
-    ensureLock.withPermits(1)(
-      Effect.gen(function* () {
-        yield* Ref.set(hasEnsured, true);
-        if (!force) {
-          const current = yield* SubscriptionRef.get(state);
-          if (current._tag === "registered" || current._tag === "unavailable") return;
-        }
-
-        const execute = Effect.gen(function* () {
-          yield* waitWhileOffline;
-          yield* session.clerkToken;
-          const relayGeneration = yield* registry.relayGeneration;
-          yield* SubscriptionRef.set(state, { _tag: "provisioning" });
-
-          const result = yield* ensureAttempt.pipe(
-            Effect.repeat({
-              schedule: startingPolls,
-              while: (result) => result.status === "starting",
-            }),
-          );
-
-          if (result.status === "unavailable") {
-            yield* SubscriptionRef.set(state, { _tag: "unavailable" });
-            return;
-          }
-          yield* registerSandbox(result.environmentId, relayGeneration, force);
-          yield* SubscriptionRef.set(state, {
-            _tag: "registered",
-            environmentId: result.environmentId,
-          });
-        }).pipe(
-          Effect.timeoutOption(SANDBOX_ENSURE_DEADLINE),
-          Effect.flatMap((done) =>
-            Option.isSome(done) ? Effect.void : Effect.fail(timeoutError()),
-          ),
-          Effect.catch((error) =>
-            SubscriptionRef.set(
-              state,
-              error._tag === "ConnectionBlockedError" && error.reason === "authentication"
-                ? IDLE_SANDBOX_ENSURE_STATE
-                : { _tag: "failed", error },
-            ),
-          ),
-        );
-
-        const fiber = yield* FiberHandle.run(activeRun, execute);
-        yield* Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
-      }),
-    );
-
-  const ensure = runEnsure(false);
-  const retry = runEnsure(true);
-
-  yield* wakeups.changes.pipe(
-    Stream.runForEach((reason) =>
-      reason === "credentials-changed"
-        ? Effect.gen(function* () {
-            yield* FiberHandle.clear(activeRun);
-            yield* SubscriptionRef.set(state, IDLE_SANDBOX_ENSURE_STATE);
-            if (yield* Ref.get(hasEnsured)) yield* ensure.pipe(Effect.forkIn(scope));
-          })
-        : Effect.void,
-    ),
-    Effect.forkScoped,
-  );
-
-  return SandboxEnsure.of({ state, ensure, retry });
+  return SandboxEnsure.of({ state, retryLinked });
 });
 
 export const layer = Layer.effect(SandboxEnsure, make());

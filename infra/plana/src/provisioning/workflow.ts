@@ -136,7 +136,7 @@ const implementation = Workflows.layer(
     const parentToken = Option.getOrUndefined(yield* loadParentReader);
     const legacyIds = new Set(Object.values((yield* loadExecutorConnections) ?? {}));
 
-    return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }, execution) {
+    return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }) {
       const readCurrent = read(db, orgId).pipe(
         Effect.map((row) => (row?.generation === generation ? row : null)),
       );
@@ -155,9 +155,9 @@ const implementation = Workflows.layer(
       const markStep = (step: "storage" | "executor" | "verify") =>
         db
           .prepare(
-            "UPDATE plana_provisioning SET step=?, execution=?, consent_url=NULL WHERE org_id=? AND generation=? AND blocked IS NULL",
+            "UPDATE plana_provisioning SET step=?, consent_url=NULL WHERE org_id=? AND generation=? AND blocked IS NULL",
           )
-          .bind(step, execution, orgId, generation)
+          .bind(step, orgId, generation)
           .run();
 
       if (!config || !parentToken) {
@@ -423,19 +423,26 @@ export const make = Effect.fn("Provisioning.make")(function* (
         )
           return null;
 
+        // A pending run may have been started by an older workflow version.
+        const executionId = (row: NonNullable<typeof current>) =>
+          row.execution !== null
+            ? Effect.succeed(row.execution)
+            : Onboard.executionId({ orgId, stage: environment, generation: row.generation });
+
         if (action === "consent") {
           if (
             !current ||
             current.step !== "verify" ||
             current.blocked !== "consent" ||
             !current.consentUrl ||
-            !current.execution ||
             !consentCallback ||
             !isValidConsentCallback(consentCallback)
           ) {
             return null;
           }
-          yield* client.get(current.execution).signal(consentSubmitted, consentCallback.trim());
+          yield* client
+            .get(yield* executionId(current))
+            .signal(consentSubmitted, consentCallback.trim());
         } else if (action === "start" && !current) {
           yield* db
             .prepare(
@@ -450,15 +457,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
         } else if (current && (action === "resume" || action === "verify")) {
           let failed = false;
           if (action === "resume" && current.step !== "ready" && !current.blocked) {
-            // The first activity may have failed before it could record the execution in D1.
-            const id =
-              current.execution ??
-              (yield* Onboard.executionId({
-                orgId,
-                stage: environment,
-                generation: current.generation,
-              }));
-            const status = yield* client.get(id).status;
+            const status = yield* client.get(yield* executionId(current)).status;
             failed =
               status._tag === "Died" || status._tag === "Failed" || status._tag === "Interrupted";
           }

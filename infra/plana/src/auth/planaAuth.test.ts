@@ -20,7 +20,8 @@ import * as Schema from "effect/Schema";
 import * as PolicyHttp from "../http.ts";
 import { PolicyControlPlane } from "../service.ts";
 import { policyTestLayer, testRuntime } from "../policyTestLayer.ts";
-import { AccountEventNotDelivered, type AccountEvent } from "./accountWebhook.ts";
+import type { RelayAccountEvent } from "@t3tools/contracts/relay";
+import { AccountEventNotDelivered } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
 import { inviteMember, isInviteError, type InviteContext } from "./invite.ts";
 import * as PlanaAuth from "./planaAuth.ts";
@@ -33,7 +34,7 @@ const PASSWORD = "a-long-enough-passphrase";
 const SETUP_TOKEN = "plana-setup-token";
 
 const sentEmails: PlanaEmail[] = [];
-const accountEvents: AccountEvent[] = [];
+const accountEvents: RelayAccountEvent[] = [];
 let relayDown = false;
 const whileRelayDown = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.suspend(() => {

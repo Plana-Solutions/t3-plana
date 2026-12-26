@@ -101,7 +101,6 @@ export const clientApi = (input: {
       Layer.mock(HostRequests.HostRequests, {}),
       input.wake
         ? Layer.mock(SandboxWake.SandboxWake, {
-            setSelectedOrgId: () => Effect.void,
             ...input.wake,
           })
         : SandboxWake.layerNoop,

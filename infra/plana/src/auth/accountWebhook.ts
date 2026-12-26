@@ -11,30 +11,10 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { RELAY_ACCOUNT_WEBHOOK_PATH } from "@t3tools/contracts/relay";
+import { RELAY_ACCOUNT_WEBHOOK_PATH, RelayAccountEvent } from "@t3tools/contracts/relay";
 import { signStandardWebhook } from "@t3tools/shared/planaWebhook";
 
-export const AccountEvent = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("sandbox.wake"),
-    data: Schema.Struct({ id: Schema.NonEmptyString }),
-  }),
-  Schema.Struct({
-    type: Schema.Literals(["user.created", "member.removed", "member.check"]),
-    data: Schema.Struct({
-      id: Schema.String,
-      orgId: Schema.String,
-      memberId: Schema.optionalKey(Schema.NonEmptyString),
-    }),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("user.deleted"),
-    data: Schema.Struct({ id: Schema.String, email: Schema.String }),
-  }),
-]);
-export type AccountEvent = typeof AccountEvent.Type;
-
-const encodeAccountEvent = Schema.encodeEffect(Schema.fromJsonString(AccountEvent));
+const encodeAccountEvent = Schema.encodeEffect(Schema.fromJsonString(RelayAccountEvent));
 
 export class AccountEventNotDelivered extends Schema.TaggedError<AccountEventNotDelivered>()(
   "AccountEventNotDelivered",
@@ -42,7 +22,7 @@ export class AccountEventNotDelivered extends Schema.TaggedError<AccountEventNot
 ) {}
 
 export type SendAccountEvent = (
-  event: AccountEvent,
+  event: RelayAccountEvent,
 ) => Effect.Effect<void, AccountEventNotDelivered>;
 
 const senderLayer = Layer.mergeAll(FetchHttpClient.layer, SecureRandom.layerWebCrypto);

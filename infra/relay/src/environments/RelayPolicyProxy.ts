@@ -32,6 +32,7 @@ export class RelayPolicyProxyError extends Schema.TaggedError<RelayPolicyProxyEr
 ) {}
 
 interface HostPolicyRequest {
+  readonly environmentId: string;
   readonly userId: string;
   readonly ifNoneMatch?: string | undefined;
   readonly supportsLockedModel?: boolean;
@@ -60,7 +61,7 @@ export const layerNoop = Layer.succeed(
 );
 
 const OrgMemberships = Schema.Struct({
-  organizationIds: Schema.Array(Schema.NonEmptyString),
+  organizationIds: Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(1)),
   membership: Schema.optionalKey(
     Schema.Struct({
       id: Schema.NonEmptyString,
@@ -109,7 +110,11 @@ export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (option
       const { userId, ifNoneMatch, supportsLockedModel } = input;
       const orgId = yield* Cache.get(orgCache, userId);
       if (orgId === null) return { _tag: "NotFound" };
-      const token = yield* signPolicyReadToken(options.policySigningKey, { orgId, userId });
+      const token = yield* signPolicyReadToken(options.policySigningKey, {
+        orgId,
+        userId,
+        environmentId: input.environmentId,
+      });
       const getPolicy = yield* HttpApiClient.endpoint(StrictPolicyHttpApi, {
         group: "orgs",
         endpoint: "getPolicy",
@@ -197,6 +202,11 @@ export const makeOrgMembershipsResolver = (input: {
       });
     }
     return yield* decodeOrgMemberships(response).pipe(
+      Effect.map((result) =>
+        result.membership && result.membership.organizationId !== result.organizationIds[0]
+          ? { organizationIds: [] }
+          : result,
+      ),
       Effect.catchIf(
         (error) => Schema.isSchemaError(error) || error.reason.cause instanceof SyntaxError,
         () => Effect.succeed({ organizationIds: [] }),

@@ -1,7 +1,6 @@
 import { verifyStandardWebhook } from "@t3tools/shared/planaWebhook";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
-import { RelayApi } from "@t3tools/contracts/relay";
+import { RelayAccountEvent, RelayApi } from "@t3tools/contracts/relay";
 import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -429,21 +428,9 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(AccountDeletion, make);
 
-const AccountEvent = Schema.fromJsonString(
-  Schema.Struct({ type: Schema.String, data: Schema.Unknown }),
-);
-const decodeAccountEvent = Schema.decodeUnknownEffect(AccountEvent);
-const AccountUser = Schema.Struct({
-  id: Schema.String.check(Schema.isNonEmpty()),
-  email: Schema.optional(Schema.String),
-});
-const decodeAccountUser = Schema.decodeUnknownEffect(AccountUser);
-const decodeMemberEvent = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    id: TrimmedNonEmptyString,
-    orgId: TrimmedNonEmptyString,
-    memberId: Schema.optionalKey(TrimmedNonEmptyString),
-  }),
+const decodeAccountEvent = Schema.decodeUnknownOption(Schema.fromJsonString(RelayAccountEvent));
+const decodeEnvelope = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ type: Schema.String, data: Schema.Unknown })),
 );
 
 /** Signed account events and linked sandbox wakes from the Plana policy Worker. */
@@ -471,17 +458,19 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
     yield* Effect.annotateCurrentSpan({ "relay.account_webhook.rejected": true });
     return HttpServerResponse.empty({ status: 401 });
   }
-  const event = yield* decodeAccountEvent(body).pipe(Effect.option);
+  const event = decodeAccountEvent(body);
   if (event._tag === "None") {
-    return HttpServerResponse.empty({ status: 400 });
+    // A newer policy Worker may send events this relay does not handle yet.
+    const envelope = decodeEnvelope(body);
+    const unknown =
+      envelope._tag === "Some" && !Object.hasOwn(RelayAccountEvent.cases, envelope.value.type);
+    return HttpServerResponse.empty({ status: unknown ? 204 : 400 });
   }
   yield* Effect.annotateCurrentSpan({ "relay.account_webhook.type": event.value.type });
   if (event.value.type === "sandbox.wake") {
-    const owner = yield* decodeAccountUser(event.value.data).pipe(Effect.option);
-    if (owner._tag === "None") return HttpServerResponse.empty({ status: 400 });
     // No orgId: a share may wake an existing link, never create one or change its organization.
     const result = yield* SandboxEnsureQueue.ensureForAccount({
-      userId: owner.value.id,
+      userId: event.value.data.id,
       // Return 202 before the relay deadline so shared chats can retry the same wake.
       waitBudgetMs: 5_000,
     }).pipe(Effect.orElseSucceed(() => ({ status: "unavailable" as const })));
@@ -489,14 +478,8 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
       status: result.status === "ready" ? 200 : result.status === "starting" ? 202 : 503,
     });
   }
-  if (
-    event.value.type === "member.check" ||
-    event.value.type === "user.created" ||
-    event.value.type === "member.removed"
-  ) {
-    const member = yield* decodeMemberEvent(event.value.data).pipe(Effect.option);
-    if (member._tag === "None") return HttpServerResponse.empty({ status: 400 });
-    const { id: userId, orgId } = member.value;
+  if (event.value.type !== "user.deleted") {
+    const { id: userId, orgId, memberId } = event.value.data;
     if (event.value.type === "member.check") {
       const allowed = yield* (yield* SandboxWake.SandboxWake).canJoin(userId, orgId);
       return HttpServerResponse.empty({ status: allowed === null ? 503 : allowed ? 200 : 409 });
@@ -506,7 +489,7 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
       userId,
       orgId,
       removed,
-      memberId: member.value.memberId,
+      memberId,
       signedAt: Number(request.headers["webhook-timestamp"]),
     });
     if (!updated) return HttpServerResponse.empty({ status: 503 });
@@ -523,16 +506,10 @@ export const handleAccountWebhook = Effect.fn("relay.account_webhook.handle")(fu
     const unlinked = yield* (yield* AccountDeletion).unlinkSandbox(userId).pipe(Effect.isSuccess);
     return HttpServerResponse.empty({ status: unlinked ? 200 : 503 });
   }
-  if (event.value.type !== "user.deleted") {
-    return HttpServerResponse.empty({ status: 204 });
-  }
-  const user = yield* decodeAccountUser(event.value.data).pipe(Effect.option);
-  if (user._tag === "None") {
-    return HttpServerResponse.empty({ status: 400 });
-  }
+  const { id: userId, email: notifyEmail } = event.value.data;
   const accounts = yield* AccountDeletion;
   // Once recorded, the deletion is ours to retry. The sender retries only if recording fails.
-  return yield* accounts.request({ userId: user.value.id, notifyEmail: user.value.email }).pipe(
+  return yield* accounts.request({ userId, notifyEmail }).pipe(
     Effect.as(HttpServerResponse.empty({ status: 200 })),
     Effect.catch((error) =>
       Effect.logError("Could not record account deletion", { cause: error.cause }).pipe(

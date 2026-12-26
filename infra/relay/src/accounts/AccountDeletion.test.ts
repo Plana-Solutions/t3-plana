@@ -92,6 +92,8 @@ describe("Plana account webhook", () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
       const userDeleted = { type: "user.deleted", data: { id: "user_1" } };
+      expect(yield* respond(webhookRequest({ type: "future.event", data: {} }))).toBe(204);
+      expect(yield* respond(webhookRequest({ type: "member.check", data: {} }))).toBe(400);
       expect(
         yield* respond(
           webhookRequest(userDeleted, { key: new TextEncoder().encode("some-other-signing-key") }),

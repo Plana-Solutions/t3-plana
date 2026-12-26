@@ -26,6 +26,7 @@ import {
   userInspectionPath,
   userOrganizationsPath,
 } from "@t3tools/contracts";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Http from "alchemy/Http";
 import * as Effect from "effect/Effect";
@@ -139,11 +140,12 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
     const verified = yield* verifyPolicyReadToken(auth.policySigningKey, token);
     if (verified !== undefined) {
       const removed = (yield* auth.resolveUserOrgRole(verified)) === null;
+      const sandbox = verified.environmentId === sandboxEnvironmentIdForUser(verified.userId);
       return {
         level: removed ? "none" : "read",
         scopedOrgId: verified.orgId,
-        sandboxUser: verified.userId,
-        identity: `sandbox-policy:${verified.orgId}:${verified.userId}`,
+        ...(sandbox ? { sandboxUser: verified.userId } : {}),
+        identity: `host-policy:${verified.orgId}:${verified.userId}`,
       };
     }
   }

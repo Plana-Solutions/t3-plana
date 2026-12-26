@@ -19,7 +19,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import { candidateSandboxPath, type ProjectFileTarget } from "./projectSidebar.logic";
+import type { ProjectFileTarget } from "./projectSidebar.logic";
 import { presignProjectFile } from "./projectSidebarState";
 
 const createUrlOptions = {
@@ -71,23 +71,6 @@ export default function ProjectFilePreview(props: {
     }
   };
   const resolveUrl = useStableCallback(async (disposition?: "attachment") => {
-    const candidate = canRead && connection._tag === "Some" ? candidateSandboxPath(key) : null;
-    const mintSandboxUrl = (path: string) =>
-      createUrl({
-        environmentId,
-        input: {
-          resource: {
-            _tag: "draft-workspace-file",
-            cwd: SANDBOX_FILES_ROOT,
-            path,
-            ...(disposition || !isWorkspacePreviewEntryPath(path)
-              ? { disposition: "attachment" as const }
-              : {}),
-          },
-        },
-      });
-    // Overlap sandbox URL minting with Executor page.files.presign; only adopt if presign confirms the exact path.
-    const speculativeAsset = candidate ? mintSandboxUrl(candidate).catch(() => null) : null;
     const access = await sign();
     const { sandboxPath, modelContext } = access;
     setContext(
@@ -107,11 +90,20 @@ export default function ProjectFilePreview(props: {
 
     // Hosted sandboxes mount R2. T3's exact-file grants support remote range reads without R2 CORS.
     if (sandboxPath && canRead && connection._tag === "Some") {
-      const result =
-        speculativeAsset !== null && sandboxPath === candidate
-          ? await speculativeAsset
-          : await mintSandboxUrl(sandboxPath);
-      if (result?._tag === "Success") {
+      const result = await createUrl({
+        environmentId,
+        input: {
+          resource: {
+            _tag: "draft-workspace-file",
+            cwd: SANDBOX_FILES_ROOT,
+            path: sandboxPath,
+            ...(disposition || !isWorkspacePreviewEntryPath(sandboxPath)
+              ? { disposition: "attachment" as const }
+              : {}),
+          },
+        },
+      });
+      if (result._tag === "Success") {
         setDirect(false);
         return resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
       }

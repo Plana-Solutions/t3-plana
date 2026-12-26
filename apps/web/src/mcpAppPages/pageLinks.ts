@@ -1,4 +1,19 @@
-import type { McpAppPagesState } from "@t3tools/contracts";
+import type { EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
+
+export function sidebarCatalog(
+  environmentId: EnvironmentId,
+  pages: Extract<McpAppPagesState, { readonly _tag: "ready" }>,
+  hidden: readonly string[],
+) {
+  return {
+    environmentId,
+    server: pages.server,
+    apps: pages.apps,
+    hidden,
+    shown: pages.apps.filter((app) => !hidden.includes(app.id)),
+    rowApps: pages.rowApps?.filter((id) => !hidden.includes(id)),
+  };
+}
 
 export interface McpAppPageLink {
   readonly pageTool: string;

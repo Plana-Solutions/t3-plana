@@ -5,7 +5,7 @@ import {
   type ManagedPolicyDocument,
   type ManagedProviderInstance,
 } from "@t3tools/contracts";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { quoteCliArg, splitCliFlag, tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
@@ -15,10 +15,6 @@ import * as Schema from "effect/Schema";
 
 export const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic", "azure-openai"] as const;
 export type ManagedAiGatewayProvider = (typeof MANAGED_AI_GATEWAY_PROVIDERS)[number];
-
-const AI_GATEWAY_PROVIDER_ALIASES: Readonly<Record<string, ManagedAiGatewayProvider>> = {
-  azure: "azure-openai",
-};
 
 export const resolveEnabledAiGatewayProviders = (
   raw: string | undefined,
@@ -32,7 +28,7 @@ export const resolveEnabledAiGatewayProviders = (
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
   if (tokens.includes("none")) return [];
-  const normalized = new Set(tokens.map((token) => AI_GATEWAY_PROVIDER_ALIASES[token] ?? token));
+  const normalized = new Set(tokens.map((token) => (token === "azure" ? "azure-openai" : token)));
   return MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => normalized.has(provider));
 };
 
@@ -94,10 +90,6 @@ export const aiGatewayAzureOpenAiBaseUrl = (
 ): string =>
   `${aiGatewayBaseUrl(ctx)}/azure-openai/${encodeURIComponent(ctx.resourceName)}/openai/v1`;
 
-const quoteCli = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
-const formatCliToken = (token: string) =>
-  /^[A-Za-z0-9_./:@%+=,-]+$/.test(token) ? token : quoteCli(token);
-
 const CODEX_GATEWAY_CONFIG_KEY =
   /^\s*(?:model|model_provider|profile|openai_base_url|model_providers(?:\.(?:plana-azure|"plana-azure"|'plana-azure')(?:\.[^=\s]+)?)?|shell_environment_policy(?:\.exclude)?|features\.multi_agent(?:_v2)?|agents\.enabled)\s*=/;
 
@@ -122,16 +114,10 @@ const stripConflictingCodexArgs = (launchArgs: string | undefined): Array<string
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index]!;
     if (token === "--oss") continue;
-    const normalized = token.replace(/^(-[cmp])(?=[^=])/u, "$1=");
-    const eq = normalized.indexOf("=");
-    const conflicts = CODEX_CONFLICTING_FLAGS.get(eq === -1 ? normalized : normalized.slice(0, eq));
-    if (conflicts) {
-      if (eq !== -1) {
-        if (conflicts(normalized.slice(eq + 1))) continue;
-      } else if (conflicts(tokens[index + 1] ?? "")) {
-        index++;
-        continue;
-      }
+    const { flag, inline } = splitCliFlag(token, "cmp");
+    if (CODEX_CONFLICTING_FLAGS.get(flag)?.(inline ?? tokens[index + 1] ?? "")) {
+      if (inline === undefined) index++;
+      continue;
     }
     kept.push(token);
   }
@@ -177,8 +163,10 @@ const buildCodexGatewayLaunchArgs = (
     "features.multi_agent_v2=false",
     "agents.enabled=false",
   ];
-  const preserved = stripConflictingCodexArgs(existingLaunchArgs).map(formatCliToken);
-  return [...preserved, ...overrides.flatMap((entry) => ["-c", quoteCli(entry)])].join(" ");
+  const preserved = stripConflictingCodexArgs(existingLaunchArgs);
+  return [...preserved, ...overrides.flatMap((entry) => ["-c", entry])]
+    .map((token) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(token) ? token : quoteCliArg(token)))
+    .join(" ");
 };
 
 export const applyAiGatewayPolicy = (
@@ -290,38 +278,21 @@ export const PlanaAiGatewayRunToken = Effect.gen(function* () {
   });
 });
 
-export const PlanaAiGatewayAnthropicKey = Effect.gen(function* () {
+export const providerKey = Effect.fn(function* (providerSlug: ManagedAiGatewayProvider) {
   const { stage } = yield* Alchemy.Stack;
   const store = yield* PlanaAiGatewayStore;
   const gateway = yield* PlanaAiGateway;
-  const value = yield* Config.schema(
-    Schema.RedactedFromValue(Schema.NonEmptyString),
-    "ANTHROPIC_API_KEY",
-  );
-  return yield* Cloudflare.AI.ProviderKey("PlanaAiGatewayAnthropicKey", {
+  const [id, secret] =
+    providerSlug === "anthropic"
+      ? (["PlanaAiGatewayAnthropicKey", "ANTHROPIC_API_KEY"] as const)
+      : (["PlanaAiGatewayAzureOpenAiKey", "AZURE_OPENAI_API_KEY"] as const);
+  const value = yield* Config.schema(Schema.RedactedFromValue(Schema.NonEmptyString), secret);
+  return yield* Cloudflare.AI.ProviderKey(id, {
     store,
     gatewayId: gateway.gatewayId,
-    providerSlug: "anthropic",
+    providerSlug,
     defaultConfig: true,
     value,
-    comment: `Plana managed anthropic key (${stage})`,
-  });
-});
-
-export const PlanaAiGatewayAzureOpenAiKey = Effect.gen(function* () {
-  const { stage } = yield* Alchemy.Stack;
-  const store = yield* PlanaAiGatewayStore;
-  const gateway = yield* PlanaAiGateway;
-  const value = yield* Config.schema(
-    Schema.RedactedFromValue(Schema.NonEmptyString),
-    "AZURE_OPENAI_API_KEY",
-  );
-  return yield* Cloudflare.AI.ProviderKey("PlanaAiGatewayAzureOpenAiKey", {
-    store,
-    gatewayId: gateway.gatewayId,
-    providerSlug: "azure-openai",
-    defaultConfig: true,
-    value,
-    comment: `Plana managed azure-openai key (${stage})`,
+    comment: `Plana managed ${providerSlug} key (${stage})`,
   });
 });

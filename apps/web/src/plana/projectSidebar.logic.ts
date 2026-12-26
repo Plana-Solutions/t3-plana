@@ -117,7 +117,7 @@ const decodePresignResult = Schema.decodeUnknownOption(
     ),
   }),
 );
-export function candidateSandboxPath(key: string): string | null {
+function candidateSandboxPath(key: string): string | null {
   if (!/^orgs\/[^/]+\//.test(key)) return null;
   const path = key.split("/").slice(2).join("/");
   if (

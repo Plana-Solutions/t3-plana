@@ -17,7 +17,6 @@ import {
   threadIssueKeysEqual,
   type EnvironmentId,
   type InitialThreadIssue,
-  type McpAppPagesApp,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { Link, useRouter } from "@tanstack/react-router";
@@ -66,11 +65,10 @@ import { type NewThreadHandler, useNewThreadHandler } from "../hooks/useHandleNe
 import { Skeleton } from "../components/ui/skeleton";
 import {
   AppPageButton,
-  AppPagesMenu,
+  AppPagesSection,
   appPageLinkProps,
   prefetchAppPage,
   useAppPageLink,
-  ManageAppsButton,
   McpAppPagesSidebarGroup,
 } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { formatAppPageTitle } from "../mcpAppPages/pageLabels";
@@ -83,8 +81,7 @@ import {
 } from "../state/entities";
 import { issueEnvironment } from "../state/issues";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
-import { useEnvironmentQuery, useEnvironmentQueryData } from "../state/query";
-import { mcpAppPages } from "../mcpAppPages/state";
+import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { FolderImport } from "./FolderImport";
 import {
@@ -125,44 +122,21 @@ import {
 import {
   readCachedSidebarTool,
   sidebarCacheKey,
-  useCacheSidebarCatalog,
+  catalogKey,
   useCacheSidebarValue,
 } from "./sidebarCache";
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
 const LOOSE_CHAT_LIMIT = 20;
 
-interface PlanaSidebarTarget {
-  readonly environmentId: EnvironmentId;
+type PlanaSidebarTarget = ComponentProps<typeof AppPagesSection>["catalog"] & {
   readonly app: PropertyApp;
-  readonly shown: ReadonlyArray<McpAppPagesApp>;
-  readonly rowApps?: ReadonlyArray<string> | undefined;
-  readonly apps: ReadonlyArray<McpAppPagesApp>;
-  readonly hidden: ReadonlyArray<string>;
-  readonly server: string;
-}
+};
 
-interface PendingCatalog {
-  readonly catalogOnly?: boolean;
-  readonly environmentId: EnvironmentId;
-  readonly app: null;
-  readonly loading: boolean;
-}
-
-export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
+export function usePlanaSidebar() {
   const catalog = useAtomValue(planaCatalog);
-  useCacheSidebarCatalog(catalog?.environmentId, catalog?.livePages, catalog?.hidden);
-  if (!catalog?.app) return catalog;
-  const { environmentId, pages, hidden, shown, app } = catalog;
-  return {
-    environmentId,
-    app,
-    shown,
-    rowApps: catalog.livePages?.rowApps?.filter((id) => shown.some((app) => app.id === id)),
-    apps: pages.apps,
-    hidden,
-    server: pages.server,
-  };
+  useCacheSidebarValue(catalog ? catalogKey(catalog.environmentId) : undefined, catalog?.livePages);
+  return catalog;
 }
 
 export function usePlanaNewChat(handleNewThread: NewThreadHandler, onNavigate: () => void) {
@@ -459,58 +433,6 @@ function ProjectApps(props: {
   );
 }
 
-function AppsSection(props: {
-  readonly target: PlanaSidebarTarget;
-  readonly onNavigate: () => void;
-}) {
-  const { environmentId } = props.target;
-  return (
-    <SidebarSection
-      section="apps"
-      title={<T>Apps</T>}
-      action={
-        <ManageAppsButton
-          environmentId={environmentId}
-          server={props.target.server}
-          apps={props.target.apps}
-          hidden={props.target.hidden}
-        />
-      }
-    >
-      <AppRows {...props} />
-    </SidebarSection>
-  );
-}
-
-function AppRows({ target, onNavigate }: Pick<ProjectSidebarProps, "target" | "onNavigate">) {
-  const { environmentId, rowApps, app } = target;
-  const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const detail = useEnvironmentQueryData(
-    rowApps?.length ? mcpAppPages.pages({ environmentId, input: { rowApps } }) : null,
-  );
-  const apps = target.shown.map((entry) => {
-    const rows =
-      rowApps?.includes(entry.id) && detail?._tag === "ready" && detail.server === target.server
-        ? (detail.apps.find((other) => other.id === entry.id)?.rows ?? [])
-        : entry.rows;
-    if (entry.id !== app.id) return { ...entry, rows };
-    return {
-      ...entry,
-      rows: rows.filter(
-        (row) =>
-          row.action === "create" ||
-          (row.pageTool !== app.showCaseTool && row.pageTool !== app.showPropertyTool),
-      ),
-      pages: entry.pages.filter((page) => page.pageTool !== app.overviewTool),
-    };
-  });
-  return (
-    <AppPagesMenu environmentId={environmentId} apps={apps} onNavigate={onNavigate} layout="flat">
-      {canOpenPages && <FolderImport environmentId={environmentId} app={app.id} />}
-    </AppPagesMenu>
-  );
-}
-
 function useAppItems<A>(
   target: PlanaSidebarTarget,
   name: string,
@@ -641,8 +563,10 @@ function useOpenProject(
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject } = useScratchProject();
   return async (project: ProjectCase) => {
-    appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
-    if (!canOperate) return;
+    if (!canOperate) {
+      appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
+      return;
+    }
     const isCurrent = beginProjectNavigation(router, environmentId, app.id);
     onNavigate?.();
     const chat = projectChatTarget(environmentId, app, project);
@@ -653,7 +577,12 @@ function useOpenProject(
         openScratchProject,
         isCurrent,
       });
-      if (started || !isCurrent()) return;
+      if (!isCurrent()) return;
+      if (started) {
+        // Reusing the current draft can leave the route unchanged.
+        appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
+        return;
+      }
     }
     await router.navigate({
       to: "/$environmentId/pages/$pageTool",
@@ -930,7 +859,25 @@ function RootView(props: ProjectSidebarProps) {
       >
         <PropertyRows target={target} onNavigate={props.onNavigate} />
       </SidebarSection>
-      <AppsSection target={target} onNavigate={props.onNavigate} />
+      <AppPagesSection
+        catalog={target}
+        onNavigate={props.onNavigate}
+        filterApp={(entry) =>
+          entry.id !== app.id
+            ? entry
+            : {
+                ...entry,
+                rows: entry.rows.filter(
+                  (row) =>
+                    row.action === "create" ||
+                    (row.pageTool !== app.showCaseTool && row.pageTool !== app.showPropertyTool),
+                ),
+                pages: entry.pages.filter((page) => page.pageTool !== app.overviewTool),
+              }
+        }
+      >
+        {canOperate && <FolderImport environmentId={environmentId} app={app.id} />}
+      </AppPagesSection>
       <PlanaSharedChats />
       <LooseChats
         threads={props.threads}
@@ -1088,18 +1035,7 @@ function ProjectView(
       </SidebarSection>
       <SidebarSection section="project-properties" title={<T>Properties</T>}>
         <SidebarMenu>
-          <PropertyLinks
-            target={target}
-            properties={properties}
-            onNavigate={() => {
-              if (project)
-                appAtomRegistry.set(
-                  planaSidebarView(environmentId, app.id),
-                  openProjectView(project),
-                );
-              props.onNavigate();
-            }}
-          />
+          <PropertyLinks target={target} properties={properties} onNavigate={props.onNavigate} />
           {project && properties.length === 0 ? (
             <EmptyRow>
               <T>No linked properties.</T>
@@ -1128,12 +1064,12 @@ export function PlanaDrafts(props: ComponentProps<typeof SidebarDraftBlock>) {
 }
 
 export function PlanaProjectSidebar(props: {
-  readonly target: PlanaSidebarTarget | PendingCatalog;
+  readonly target: NonNullable<ReturnType<typeof usePlanaSidebar>>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly onNavigate: () => void;
 }): ReactNode {
   const { target, onNavigate } = props;
-  if (target.app !== null) return <ProjectSidebar {...props} target={target} />;
+  if (target.app) return <ProjectSidebar {...props} target={{ ...target, app: target.app }} />;
   return (
     <>
       {target.loading ? (
@@ -1148,18 +1084,17 @@ export function PlanaProjectSidebar(props: {
             <LoadingRows />
           </SidebarSection>
         </div>
+      ) : target.livePages ? (
+        <AppPagesSection catalog={target} onNavigate={onNavigate} />
       ) : (
-        <McpAppPagesSidebarGroup
-          catalogOnly={target.catalogOnly === true}
-          onNavigate={onNavigate}
-        />
+        <McpAppPagesSidebarGroup catalogOnly onNavigate={onNavigate} />
       )}
       <PlanaSharedChats />
       <LooseChats
         threads={props.threads}
         key={target.environmentId}
         environmentId={target.environmentId}
-        appId={target.catalogOnly === false && !target.loading ? undefined : null}
+        appId={target.livePages ? undefined : null}
         onNavigate={onNavigate}
       />
     </>

@@ -109,122 +109,99 @@ function hostedDashboardAssetsPlugin({
   relayUrl: string;
   hostedAppUrl: string | undefined;
 }): Plugin {
-  const relayOrigin = URL.parse(relayUrl)?.origin;
   const policyOrigin = URL.parse(policyUrl)?.origin;
+  const origins = new Set([
+    URL.parse(relayUrl)?.origin,
+    policyOrigin !== URL.parse(hostedAppUrl ?? "")?.origin ? policyOrigin : undefined,
+    URL.parse(STARTING_ORG_POLICY.ui.logoUrl)?.origin,
+  ]);
   return {
     name: "plana:hosted-dashboard-assets",
     apply: "build",
     generateBundle: {
       order: "post",
       handler(_, bundle) {
-        // Cloudflare Workers Assets caps `_headers` at 100 rules, and a wildcard `/assets/*` would
-        // cache SPA fallback HTML for missing chunks. Prioritize boot-critical static deps first,
-        // then fill the remaining budget with ChatView/McpAppPageView/auth chunks by byte size.
-        const hashedAsset =
-          /^assets\/.+-[\w-]{8}\.(?:js|mjs|css|woff2|wasm|svg|png|webp|glb|zst)$/u;
-        const collectTier = (pattern: RegExp) => {
-          const files = new Set<string>();
-          const visit = (file: string) => {
-            const entry = bundle[file];
-            if (entry?.type !== "chunk" || files.has(file)) return;
-            files.add(file);
-            for (const dep of entry.imports) visit(dep);
-          };
-          for (const chunk of Object.values(bundle)) {
-            if (chunk.type === "chunk" && pattern.test(chunk.name)) visit(chunk.fileName);
-          }
-          return files;
-        };
-        // `app` is the codeSplitting group vite.config.ts names for src/main.tsx.
-        const tier0 = collectTier(/^(?:index|app|managedAuth|_chat|_chat\.index|sv)$/u);
-        const hashedFiles = Object.keys(bundle).filter((file) => hashedAsset.test(file));
-        const criticalStatic = hashedFiles.filter((file) =>
-          /^assets\/(?:(?:app|entry~epub-preview~main)-[\w-]{8}\.css|(?:inter|instrument-sans)-latin-wght-normal-[\w-]{8}\.woff2)$/u.test(
-            file,
-          ),
+        const chunks = Object.values(bundle).filter((entry) => entry.type === "chunk");
+        const startup = chunks.filter((chunk) =>
+          /^(?:index|app|managedAuth|_chat|_chat\.index|sv)$/u.test(chunk.name),
         );
-        for (const file of criticalStatic) tier0.add(file);
-        const tier1 = collectTier(/^(?:ChatView|McpAppPageView)$/u);
-        const tier2 = collectTier(/^(?:sign-in|PlanaAuthPage)$/u);
-        const byteSize = (file: string) => {
+        const dependencies = (roots: typeof chunks) => {
+          const files = new Set(roots.map((chunk) => chunk.fileName));
+          for (const file of files) {
+            const chunk = bundle[file];
+            if (chunk?.type === "chunk") {
+              for (const dep of chunk.imports) files.add(dep);
+            }
+          }
+          return [...files];
+        };
+        const boot = dependencies(startup);
+        const styles = new Set(
+          boot.flatMap((file) => {
+            const entry = bundle[file];
+            return entry?.type === "chunk" ? [...(entry.viteMetadata?.importedCss ?? [])] : [];
+          }),
+        );
+        const fonts = Object.keys(bundle).filter((file) =>
+          /^assets\/(?:inter|instrument-sans)-latin-wght-normal-[\w-]{8}\.woff2$/u.test(file),
+        );
+
+        // Cloudflare allows 100 rules. A wildcard would also cache SPA fallback HTML for missing chunks.
+        const size = (file: string) => {
           const entry = bundle[file];
           if (!entry) return 0;
-          if (entry.type === "chunk") return entry.code.length;
-          return typeof entry.source === "string" ? entry.source.length : entry.source.byteLength;
+          return entry.type === "chunk" ? entry.code.length : entry.source.length;
         };
-        const headerSet = new Set<string>();
-        for (const tier of [tier0, tier1, tier2]) {
-          const sorted = [...tier]
-            .filter((file) => hashedAsset.test(file) && !headerSet.has(file))
-            .toSorted((a, b) => byteSize(b) - byteSize(a));
-          for (const file of sorted) {
-            if (headerSet.size >= 100) break;
-            headerSet.add(file);
+        const cached = new Set<string>();
+        for (const tier of [
+          [...boot, ...styles, ...fonts],
+          dependencies(
+            chunks.filter((chunk) => chunk.name === "ChatView" || chunk.name === "McpAppPageView"),
+          ),
+          dependencies(
+            chunks.filter((chunk) => chunk.name === "sign-in" || chunk.name === "PlanaAuthPage"),
+          ),
+        ]) {
+          for (const file of tier.sort((a, b) => size(b) - size(a))) {
+            if (cached.size >= 100) break;
+            if (bundle[file] && /^assets\/.+-[\w-]{8}\.(?:m?js|css|woff2)$/u.test(file)) {
+              cached.add(file);
+            }
           }
         }
-        const headerFiles = [...headerSet].toSorted();
-        if (headerFiles.length > 0) {
-          this.emitFile({
-            type: "asset",
-            fileName: "_headers",
-            source: headerFiles
-              .map((file) => `/${file}\n  Cache-Control: public, max-age=31536000, immutable\n`)
-              .join("\n"),
-          });
-        }
+        this.emitFile({
+          type: "asset",
+          fileName: "_headers",
+          source: [...cached]
+            .sort()
+            .map((file) => `/${file}\n  Cache-Control: public, max-age=31536000, immutable\n`)
+            .join("\n"),
+        });
 
-        // Inject preconnect + critical modulepreload/preload hints into index.html so the browser
-        // fetches app, CSS, fonts, auth, and Plana's Swedish catalog on Round-Trip #1.
         const indexAsset = bundle["index.html"];
         if (indexAsset?.type !== "asset" || typeof indexAsset.source !== "string") return;
-
-        const hints: Array<string> = [];
-        const preconnectOrigins = new Set<string>();
-        if (relayOrigin) preconnectOrigins.add(relayOrigin);
-        if (policyOrigin && policyOrigin !== URL.parse(hostedAppUrl ?? "")?.origin) {
-          preconnectOrigins.add(policyOrigin);
+        const hints: string[] = [];
+        for (const origin of origins) {
+          if (origin) hints.push(`    <link rel="preconnect" href="${origin}" crossorigin />`);
         }
-        const logoOrigin = URL.parse(STARTING_ORG_POLICY.ui.logoUrl)?.origin;
-        if (logoOrigin) preconnectOrigins.add(logoOrigin);
-        for (const origin of preconnectOrigins) {
-          hints.push(`    <link rel="preconnect" href="${origin}" crossorigin />`);
-        }
-
-        const preloadModules = new Set<string>();
-        for (const chunk of Object.values(bundle)) {
-          if (chunk.type !== "chunk") continue;
-          if (chunk.name === "app") {
-            preloadModules.add(chunk.fileName);
-            // Preload only substantial static imports (>48 kB) so tiny shared chunks don't clog
-            // the browser's HTTP/2 preload queue during initial HTML parse.
-            for (const dep of chunk.imports) {
-              const depChunk = bundle[dep];
-              if (depChunk?.type === "chunk" && depChunk.code.length >= 48 * 1024) {
-                preloadModules.add(dep);
-              }
-            }
-          } else if (
-            chunk.name === "managedAuth" ||
-            chunk.name === "_chat" ||
-            chunk.name === "_chat.index" ||
-            chunk.name === "sv"
-          ) {
-            preloadModules.add(chunk.fileName);
+        const modules = new Set<string>();
+        for (const chunk of startup) {
+          modules.add(chunk.fileName);
+          if (chunk.name !== "app") continue;
+          // Tiny shared chunks compete with the critical imports in the browser's preload queue.
+          for (const dep of chunk.imports) {
+            const entry = bundle[dep];
+            if (entry?.type === "chunk" && entry.code.length >= 48 * 1024) modules.add(dep);
           }
         }
-        for (const file of preloadModules) {
-          if (!indexAsset.source.includes(`/${file}`)) {
-            hints.push(`    <link rel="modulepreload" crossorigin href="/${file}" />`);
-          }
-        }
-
-        for (const file of criticalStatic) {
+        for (const file of [...modules, ...styles, ...fonts]) {
           if (indexAsset.source.includes(`/${file}`)) continue;
-          hints.push(
-            file.endsWith(".css")
-              ? `    <link rel="preload" as="style" crossorigin href="/${file}" />`
-              : `    <link rel="preload" as="font" type="font/woff2" crossorigin href="/${file}" />`,
-          );
+          const attrs = styles.has(file)
+            ? 'rel="preload" as="style"'
+            : modules.has(file)
+              ? 'rel="modulepreload"'
+              : 'rel="preload" as="font" type="font/woff2"';
+          hints.push(`    <link ${attrs} crossorigin href="/${file}" />`);
         }
 
         // Start Better Auth's session check at HTML parse time (before JS parses) so the session

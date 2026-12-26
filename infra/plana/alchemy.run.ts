@@ -31,16 +31,10 @@ export default Alchemy.Stack(
     const enabledProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
     const aiGateway =
       enabledProviders.length > 0 ? yield* PlanaAiGateway.PlanaAiGateway : undefined;
-    if (enabledProviders.includes("anthropic")) {
-      yield* PlanaAiGateway.PlanaAiGatewayAnthropicKey;
-    }
     const azureOpenAi = enabledProviders.includes("azure-openai")
-      ? yield* Effect.gen(function* () {
-          const config = yield* PlanaAiGateway.PlanaAzureOpenAiConfig;
-          yield* PlanaAiGateway.PlanaAiGatewayAzureOpenAiKey;
-          return config;
-        })
+      ? yield* PlanaAiGateway.PlanaAzureOpenAiConfig
       : undefined;
+    for (const provider of enabledProviders) yield* PlanaAiGateway.providerKey(provider);
     const { stage } = yield* Alchemy.Stack;
     const companies = yield* companyFileBuckets;
     for (const { id, orgId, bucket } of companies) {

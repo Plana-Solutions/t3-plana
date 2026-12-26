@@ -4,6 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   EnvironmentId,
   IssueTrackerKind,
+  McpServerName,
   ProjectId,
   ThreadId,
   type McpAppPagesApp,
@@ -17,6 +18,7 @@ import { render } from "../../test/render";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { DraftId } from "../composerDraftStore";
+import { sidebarCatalog } from "../mcpAppPages/pageLinks";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
@@ -26,7 +28,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
 import { PlanaProjectSidebar } from "./PlanaProjectSidebar";
 import { findPropertyApp, ROOT_VIEW } from "./projectSidebar.logic";
-import { appTool, planaSidebarView } from "./projectSidebarState";
+import { appTool, enterPlanaPage, planaSidebarView } from "./projectSidebarState";
 
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/query", { spy: true });
@@ -237,12 +239,14 @@ const shells = [
 
 const app = findPropertyApp(apps)!;
 const target = {
-  environmentId,
+  ...sidebarCatalog(
+    environmentId,
+    { _tag: "ready", server: McpServerName.make("executor"), apps },
+    [],
+  ),
   app,
-  shown: apps,
-  apps,
-  hidden: [],
-  server: "executor",
+  livePages: undefined,
+  loading: false,
 };
 
 describe("PlanaProjectSidebar in Chromium", () => {
@@ -403,8 +407,14 @@ describe("PlanaProjectSidebar in Chromium", () => {
     });
     await expect.element(looseChat).toHaveAttribute("data-active", "false");
 
-    openScratchProject.mockResolvedValue({ id: hiddenProjectId });
+    const scratch = Promise.withResolvers<{ id: string }>();
+    openScratchProject
+      .mockReturnValueOnce(scratch.promise)
+      .mockResolvedValue({ id: hiddenProjectId });
     await userEvent.click(screen.getByText(cases[0]!.title));
+    await expect.element(heading("Projekt")).toBeVisible();
+    scratch.resolve({ id: hiddenProjectId });
+    await expect.element(screen.getByText("Alla projekt")).toBeVisible();
 
     const linkedDraft = {
       initialIssue: {
@@ -422,7 +432,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
       linkedDraft,
     );
     startThread.mockClear();
-    await expect.element(screen.getByText("Alla projekt")).toBeVisible();
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
     expect(screen.getByText(cases[1]!.title).elements()).toHaveLength(0);
     await expect.element(screen.getByText("Projekt · 1 fastighet")).toBeVisible();
@@ -475,6 +484,12 @@ describe("PlanaProjectSidebar in Chromium", () => {
         args: { desk: closedCase.desk, key: closedCase.key },
       });
     });
+    enterPlanaPage(
+      appAtomRegistry,
+      environmentId,
+      app.showCaseTool,
+      screen.router!.state.location.search.args,
+    );
     await expect.element(screen.getByText("Alla projekt")).toBeVisible();
     await expect.element(screen.getByText("Avslutad", { exact: true })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Ny chatt" })).toBeEnabled();

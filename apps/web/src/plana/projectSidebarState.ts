@@ -18,6 +18,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { sidebarCatalog } from "../mcpAppPages/pageLinks";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
 import { pageAppId } from "@t3tools/shared/mcpApp";
 import { mcpAppEnvironment } from "../state/mcpApps";
@@ -134,17 +135,25 @@ export const planaCatalog = Atom.make((get) =>
   get(planaCatalogFor(get(globalEnvironmentIdAtom))),
 ).pipe(Atom.withLabel("plana:catalog"));
 
+function cachedCatalog(environmentId: EnvironmentId, hidden: readonly string[] = []) {
+  const pages = readCachedSidebarCatalog(environmentId);
+  if (!pages) return;
+  const catalog = sidebarCatalog(environmentId, pages, hidden);
+  const app = findPropertyApp(catalog.shown);
+  // Cached pages cannot authorize a row lookup before the live catalog arrives.
+  if (app) return { ...catalog, app, rowApps: undefined, livePages: undefined, loading: true };
+}
+
+function pendingCatalog(environmentId: EnvironmentId, loading: boolean) {
+  return { environmentId, app: null, loading, livePages: undefined, shown: [] };
+}
+
 function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | null) {
   if (environmentId === null) {
     if (!STARTING_LOOK) return null;
     const [only, other] = enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom));
     if (!only || other) return null;
-    const cached = readCachedSidebarCatalog(only);
-    if (cached) {
-      const app = findPropertyApp(cached.apps);
-      if (app) return { environmentId: only, pages: cached, hidden: [], shown: cached.apps, app };
-    }
-    return { environmentId: only, app: null, loading: true };
+    return cachedCatalog(only) ?? pendingCatalog(only, true);
   }
   get(mcpAppPages.pagesChangedListener(environmentId));
   const settings = get(serverEnvironment.settingsValueAtom(environmentId));
@@ -161,31 +170,21 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
       result._tag === "Failure" && isConnectionTransientError(Cause.squash(result.cause));
     const loading = AsyncResult.isInitial(result) || result.waiting || reconnecting;
     if (loading) {
-      const cached = readCachedSidebarCatalog(environmentId);
-      if (cached) {
-        const hidden = settings?.mcpAppPages.hidden ?? [];
-        const visible = cached.apps.filter((entry) => !hidden.includes(entry.id));
-        const app = findPropertyApp(visible);
-        if (app) return { environmentId, pages: cached, hidden, shown: visible, app };
-      }
+      const cached = cachedCatalog(environmentId, settings?.mcpAppPages.hidden);
+      if (cached) return cached;
     }
-    return {
-      environmentId,
-      app: null,
-      catalogOnly: hosted,
-      loading,
-    };
+    return pendingCatalog(environmentId, loading);
   }
-  const pages = result.value;
-  const hidden = settings?.mcpAppPages.hidden ?? [];
-  const visible = pages.apps.filter((app) => !hidden.includes(app.id));
-  const livePages = hosted && settings ? pages : undefined;
-  const app = findPropertyApp(visible);
-  if (!app)
-    return hosted
-      ? { environmentId, app: null, loading: false, catalogOnly: false, livePages, hidden }
-      : null;
-  return { environmentId, pages, hidden, shown: visible, app, livePages };
+  const catalog = sidebarCatalog(environmentId, result.value, settings?.mcpAppPages.hidden ?? []);
+  // Until settings hydrate on the next launch, the cache alone determines visibility.
+  const livePages =
+    hosted && settings
+      ? { ...result.value, apps: catalog.shown, rowApps: catalog.rowApps }
+      : undefined;
+  const app = findPropertyApp(catalog.shown);
+  if (!app && !hosted) return null;
+  if (!app && !settings) return pendingCatalog(environmentId, true);
+  return { ...catalog, app, loading: false, livePages, rowApps: livePages?.rowApps };
 }
 
 export const planaChatEnvironment = Atom.map(

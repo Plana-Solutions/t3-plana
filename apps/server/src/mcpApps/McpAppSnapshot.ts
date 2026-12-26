@@ -23,39 +23,7 @@ import { createAttachmentId, createDeterministicAttachmentId } from "../attachme
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const SNAPSHOT_HTML_CACHE_MAX = 32;
-const SNAPSHOT_HTML_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const SNAPSHOT_MTIME_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
-const snapshotHtmlCache = new Map<string, { readonly html: string; readonly byteLength: number }>();
-let snapshotHtmlCacheBytes = 0;
-function rememberSnapshotHtml(filePath: string, html: string, byteLength: number) {
-  const existing = snapshotHtmlCache.get(filePath);
-  if (existing !== undefined) {
-    snapshotHtmlCacheBytes -= existing.byteLength;
-    snapshotHtmlCache.delete(filePath);
-  }
-  if (byteLength > SNAPSHOT_HTML_CACHE_MAX_BYTES) return;
-  snapshotHtmlCache.set(filePath, { html, byteLength });
-  snapshotHtmlCacheBytes += byteLength;
-  while (
-    snapshotHtmlCache.size > SNAPSHOT_HTML_CACHE_MAX ||
-    snapshotHtmlCacheBytes > SNAPSHOT_HTML_CACHE_MAX_BYTES
-  ) {
-    const oldest = snapshotHtmlCache.entries().next().value;
-    if (oldest === undefined) break;
-    snapshotHtmlCache.delete(oldest[0]);
-    snapshotHtmlCacheBytes -= oldest[1].byteLength;
-  }
-}
-
-/** Returns recently snapshotted MCP app HTML from RAM so iframe loads avoid disk reads. */
-export function getCachedMcpAppSnapshotHtml(filePath: string): string | undefined {
-  const entry = snapshotHtmlCache.get(filePath);
-  if (entry === undefined) return undefined;
-  snapshotHtmlCache.delete(filePath);
-  snapshotHtmlCache.set(filePath, entry);
-  return entry.html;
-}
 
 function readMcpAppDocument(
   contents: ReadonlyArray<unknown>,
@@ -156,7 +124,6 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
         Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
       );
     }
-    rememberSnapshotHtml(filePath, stored, expectedByteLength);
   });
   yield* "pageSegment" in input ? input.locks.withLock(filePath, write) : write;
   const permissions = readMcpAppPermissions(ui.permissions);

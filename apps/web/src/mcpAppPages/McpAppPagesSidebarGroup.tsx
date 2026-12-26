@@ -24,6 +24,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
+import { sidebarCatalog } from "./pageLinks";
 import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
 import { mcpAppPages } from "./state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -49,17 +50,9 @@ function AppPagesNotice({
   );
 }
 
-export function ManageAppsButton({
-  environmentId,
-  server,
-  apps,
-  hidden,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly server: string;
-  readonly apps: ReadonlyArray<McpAppPagesApp>;
-  readonly hidden: ReadonlyArray<string>;
-}): ReactNode {
+type Catalog = ReturnType<typeof sidebarCatalog>;
+
+function ManageAppsButton({ environmentId, server, apps, hidden }: Catalog): ReactNode {
   const gt = useGT();
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const policy = useManagedPolicy(environmentId);
@@ -139,29 +132,17 @@ function AppPagesGroup({
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   if (state === null ? !(settings?.mcpAppPages.server ?? "") : state._tag === "off") return null;
 
-  const apps = state?._tag === "ready" ? state.apps : [];
-  const shownApps = apps.filter((app) => !hidden.includes(app.id));
-  const hasEntries = shownApps.some(
-    (app) => app.rows.length || app.pages.some((page) => page.sidebar),
-  );
-  const loading =
-    (state === null && query.error === null) || (query.isPending && state?._tag !== "ready");
-
+  if (state?._tag === "ready") {
+    return (
+      <AppPagesSection
+        catalog={sidebarCatalog(environmentId, state, hidden)}
+        onNavigate={onNavigate}
+      />
+    );
+  }
+  const loading = (state === null && query.error === null) || query.isPending;
   return (
-    <SidebarSection
-      section="apps"
-      title={<T>Apps</T>}
-      action={
-        state?._tag === "ready" && apps.length > 0 ? (
-          <ManageAppsButton
-            environmentId={environmentId}
-            server={state.server}
-            apps={apps}
-            hidden={hidden}
-          />
-        ) : null
-      }
-    >
+    <SidebarSection section="apps" title={<T>Apps</T>}>
       {loading ? (
         <div
           role="status"
@@ -192,23 +173,7 @@ function AppPagesGroup({
             <Var>{state.server}</Var> could not be reached.
           </T>
         </AppPagesNotice>
-      ) : state._tag !== "ready" || hasEntries ? null : (
-        <AppPagesNotice>
-          {apps.length > 0 && shownApps.length === 0 ? (
-            <T>All apps are hidden.</T>
-          ) : (
-            <T>
-              <Var>{state.server}</Var> has no pages yet.
-            </T>
-          )}
-        </AppPagesNotice>
-      )}
-      <AppPagesMenu
-        apps={shownApps}
-        environmentId={environmentId}
-        onNavigate={onNavigate}
-        layout="grouped"
-      />
+      ) : null}
     </SidebarSection>
   );
 }
@@ -313,21 +278,65 @@ export function AppPageButton({
   );
 }
 
-export function AppPagesMenu({
-  environmentId,
-  apps,
-  onNavigate,
-  layout,
-  children,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly apps: ReadonlyArray<McpAppPagesApp>;
+interface AppPagesSectionProps {
+  readonly catalog: Catalog;
   readonly onNavigate: () => void;
+  readonly filterApp?: (app: McpAppPagesApp) => McpAppPagesApp;
   readonly children?: ReactNode;
-  readonly layout: "flat" | "grouped";
-}) {
+}
+
+export function AppPagesSection(props: AppPagesSectionProps) {
+  return (
+    <SidebarSection
+      section="apps"
+      title={<T>Apps</T>}
+      action={props.catalog.apps.length > 0 && <ManageAppsButton {...props.catalog} />}
+    >
+      <AppPagesMenu {...props} />
+    </SidebarSection>
+  );
+}
+
+function AppPagesMenu({ catalog, onNavigate, filterApp, children }: AppPagesSectionProps) {
+  const { environmentId, server, shown, rowApps } = catalog;
   const link = useAppPageLink(environmentId);
-  const flat = layout === "flat";
+  const flat = filterApp !== undefined;
+  const {
+    data: detail,
+    error,
+    refresh,
+  } = useEnvironmentQuery(
+    rowApps?.length ? mcpAppPages.pages({ environmentId, input: { rowApps } }) : null,
+  );
+  const apps = shown.map((entry) => {
+    const rows =
+      rowApps?.includes(entry.id) && detail?._tag === "ready" && detail.server === server
+        ? detail.apps.find((other) => other.id === entry.id)?.rows
+        : undefined;
+    const app = rows ? { ...entry, rows } : entry;
+    return filterApp ? filterApp(app) : app;
+  });
+  const hasEntries = apps.some((app) => app.rows.length || app.pages.some((page) => page.sidebar));
+  if (!flat && !hasEntries) {
+    if (rowApps?.length && detail?._tag !== "ready") {
+      return detail || error ? (
+        <AppPagesNotice onRetry={refresh}>
+          <T>Apps could not be loaded.</T>
+        </AppPagesNotice>
+      ) : null;
+    }
+    return (
+      <AppPagesNotice>
+        {catalog.apps.length > 0 && !shown.length ? (
+          <T>All apps are hidden.</T>
+        ) : (
+          <T>
+            <Var>{server}</Var> has no pages yet.
+          </T>
+        )}
+      </AppPagesNotice>
+    );
+  }
   return (
     <SidebarMenu>
       {apps.map((app) => {

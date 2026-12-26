@@ -231,7 +231,7 @@ const make = Effect.gen(function* () {
   const plana = yield* PlanaShare.make;
   const hosted = yield* restrictedThreadDetails;
   const shownItem = (item: OrchestrationV2TurnItem) =>
-    hosted ? customerReadOnly.item(item) : item;
+    hosted ? customerReadOnly.item(item) : withoutFileText(item);
   const signer = yield* PayloadSigner.make(SIGNING_SECRET_NAME);
   /** A truncated HMAC keeps invite links short. 128 bits is still far beyond guessing range. */
   const inviteSignature = (shareId: string) =>
@@ -654,14 +654,18 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-    const projection = hosted ? customerReadOnly.thread(snapshot.projection) : snapshot.projection;
+    const projection = snapshot.projection;
     const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
-      projection: projectThreadProjectionForWire({
-        ...projection,
-        turnItems: projection.turnItems.map(withoutFileText),
-        visibleTurnItems: projection.visibleTurnItems.map(rowWithoutFileText),
-      }),
+      projection: projectThreadProjectionForWire(
+        hosted
+          ? customerReadOnly.thread(projection)
+          : {
+              ...projection,
+              turnItems: projection.turnItems.map(withoutFileText),
+              visibleTurnItems: projection.visibleTurnItems.map(rowWithoutFileText),
+            },
+      ),
     });
     const openingSnapshot = {
       kind: "snapshot" as const,
@@ -756,7 +760,7 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    return { item: projectTurnItemForDetail(withoutFileText(shownItem(item))) };
+    return { item: projectTurnItemForDetail(shownItem(item)) };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -771,8 +775,9 @@ const make = Effect.gen(function* () {
       share.id,
       page.items.map((row) => row.item),
     );
-    const shown = hosted ? customerReadOnly.history(page) : page;
-    return { ...shown, items: shown.items.map(rowWithoutFileText) };
+    return hosted
+      ? customerReadOnly.history(page)
+      : { ...page, items: page.items.map(rowWithoutFileText) };
   });
 
   const commandOutput = Effect.fn("GuestShareService.commandOutput")(function* (

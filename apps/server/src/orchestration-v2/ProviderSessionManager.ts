@@ -63,15 +63,10 @@ import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { worktreeExecutor } from "../mcp/worktreeExecutor.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
-import {
-  environmentReferenceNames,
-  expandEnvironmentReferences,
-} from "../mcp/mcpEnvironmentReferences.ts";
-import { readLoginShellVariables } from "../os-jank.ts";
+import { expandServerTransports } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -511,21 +506,8 @@ export const layerWithOptions = (
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
-        const names = environmentReferenceNames(tools.servers);
-        if (names.length === 0) return tools;
-        const environment = yield* HostProcess.Environment;
-        // Read each time, so a token rotated in the shell profile reaches the next session.
-        const unset = names.filter((name) => environment[name] === undefined);
-        const shell: Partial<Record<string, string>> =
-          unset.length === 0 || Option.isNone(spawner)
-            ? {}
-            : yield* readLoginShellVariables(unset).pipe(
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-              );
-        const expanded = expandEnvironmentReferences(
-          tools.servers,
-          (name) => environment[name] ?? shell[name],
-        );
+        const expanded = yield* expandServerTransports(tools.servers, spawner, "session");
+        if (!expanded.dynamic) return tools;
         if (expanded.missing.length > 0) {
           yield* Effect.logWarning("Left out MCP servers whose environment variables aren't set.", {
             threadId,

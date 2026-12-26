@@ -455,7 +455,7 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
       name: company.key,
       slug: "north",
       repository: null,
-      hostDeployment: null,
+      hostDeployment: null as string | null,
     };
     const files = [{ path: "index.ts", content: "approved" }];
     const input = { ...company, expected: undefined, commit: "approved", intent: null };
@@ -487,6 +487,7 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
           };
         if (path.endsWith("/app_north/deploy")) {
           assert.deepEqual(body, { commit: "fresh" });
+          copy.hostDeployment = "deployed";
           return {};
         }
         if (path.endsWith("/app_north/source"))
@@ -507,6 +508,8 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
     assert.equal(yield* Effect.flip(run()), "Working files changed");
     drift = false;
     assert.equal((yield* run()).hostDeployment, "deployed");
+    copy.hostDeployment = "other";
+    assert.equal(yield* Effect.flip(run()), "Check deployed copy");
     assert.deepEqual(writes, [
       "/api/organizations/test/apps",
       "/api/organizations/test/apps/app_north/deploy",

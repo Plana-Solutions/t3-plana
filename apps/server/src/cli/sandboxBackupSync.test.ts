@@ -11,11 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import {
-  createSandboxBackupSyncState,
-  restoreSandboxFiles,
-  syncSandboxFiles,
-} from "./sandboxBackupSync.ts";
+import { makeSandboxBackupSync } from "./sandboxBackupSync.ts";
 
 const TestLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
 
@@ -104,7 +100,7 @@ function makeFakeR2(initial: Record<string, string | Uint8Array> = {}, pageSize 
 
 describe("sandboxBackupSync", () => {
   it.effect(
-    "restores paginated objects with private permissions, blocks traversal, and populates digests",
+    "restores paginated objects with private permissions, blocks traversal, and avoids reuploading restored files",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -118,14 +114,11 @@ describe("sandboxBackupSync", () => {
           },
           2,
         );
-        const syncState = createSandboxBackupSyncState();
+        const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+          Effect.provideService(HttpClient.HttpClient, r2.httpClient),
+        );
 
-        yield* restoreSandboxFiles({
-          stateDir,
-          credentials: TEST_CREDS,
-          httpClient: r2.httpClient,
-          syncState,
-        });
+        yield* backup.restore(TEST_CREDS);
 
         expect(NodeFS.readFileSync(NodePath.join(stateDir, "settings.json"), "utf8")).toBe(
           '{"theme":"plana"}',
@@ -137,7 +130,6 @@ describe("sandboxBackupSync", () => {
           "hello attachment",
         );
         expect(NodeFS.existsSync(NodePath.join(stateDir, "..", "escape.txt"))).toBe(false);
-        expect(syncState.digests.size).toBe(3);
 
         // Unfinished uploads and secret writes must not trigger a backup.
         const countBefore = r2.requests.length;
@@ -150,12 +142,7 @@ describe("sandboxBackupSync", () => {
           "unfinished",
         );
 
-        yield* syncSandboxFiles({
-          stateDir,
-          credentials: TEST_CREDS,
-          httpClient: r2.httpClient,
-          syncState,
-        });
+        yield* backup.sync(TEST_CREDS);
         expect(r2.requests.length).toBe(countBefore);
       }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
@@ -167,7 +154,9 @@ describe("sandboxBackupSync", () => {
         const fs = yield* FileSystem.FileSystem;
         const stateDir = yield* fs.makeTempDirectoryScoped();
         const r2 = makeFakeR2({ "env-1/files/secrets/stale.json": "old-secret" });
-        const syncState = createSandboxBackupSyncState();
+        const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+          Effect.provideService(HttpClient.HttpClient, r2.httpClient),
+        );
 
         NodeFS.mkdirSync(NodePath.join(stateDir, "attachments"), { recursive: true });
         NodeFS.mkdirSync(NodePath.join(stateDir, "secrets"), { recursive: true });
@@ -177,12 +166,7 @@ describe("sandboxBackupSync", () => {
         NodeFS.writeFileSync(NodePath.join(stateDir, "statev2.sqlite"), "ignored-sqlite");
         NodeFS.writeFileSync(NodePath.join(stateDir, "secrets/partial.tmp.123"), "ignored-tmp");
 
-        yield* syncSandboxFiles({
-          stateDir,
-          credentials: TEST_CREDS,
-          httpClient: r2.httpClient,
-          syncState,
-        });
+        yield* backup.sync(TEST_CREDS);
 
         // First sync reconciles remote inventory and removes stale objects from prior boots.
         expect([...r2.objects.keys()].sort()).toEqual([
@@ -198,12 +182,7 @@ describe("sandboxBackupSync", () => {
         NodeFS.unlinkSync(NodePath.join(stateDir, "secrets/key.json"));
 
         const beforeSecond = r2.requests.length;
-        yield* syncSandboxFiles({
-          stateDir,
-          credentials: TEST_CREDS,
-          httpClient: r2.httpClient,
-          syncState,
-        });
+        yield* backup.sync(TEST_CREDS);
 
         const secondRequests = r2.requests.slice(beforeSecond);
         expect(secondRequests.map((r) => r.method).sort()).toEqual(["DELETE", "PUT"]);

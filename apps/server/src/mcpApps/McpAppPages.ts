@@ -49,10 +49,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { MCP_APP_PAGE_ATTACHMENT_PREFIX } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
-import {
-  environmentReferenceNames,
-  expandServerTransport,
-} from "../mcp/mcpEnvironmentReferences.ts";
+import { expandServerTransports } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { snapshotMcpApp } from "./McpAppSnapshot.ts";
 
@@ -353,7 +350,12 @@ const make = Effect.gen(function* () {
       return undefined;
     }
     const { transport } = entry;
-    const { ready, missing } = yield* expandServerTransport(name, transport, spawner);
+    const { servers, missing, dynamic } = yield* expandServerTransports(
+      [{ name, transport }],
+      spawner,
+      "ui",
+    );
+    const ready = missing.length ? undefined : servers[0];
     const resolved = ready?.transport.type === "http" ? ready.transport : undefined;
     const url = resolved?.url ?? transport.url;
     const credentialKey = resolved
@@ -373,7 +375,7 @@ const make = Effect.gen(function* () {
       hidden: new Set(current.mcpAppPages.hidden),
     };
     // An environment variable can change while the settings stay the same.
-    if (environmentReferenceNames([{ name, transport }]).length === 0) {
+    if (!dynamic) {
       memoizedServer = { settings: current, value: server };
     }
     return server;

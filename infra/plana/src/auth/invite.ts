@@ -42,21 +42,12 @@ interface InviteInput {
   readonly inviterEmail: string;
 }
 
-export class InviteError extends Schema.TaggedError<InviteError>()("InviteError", {
-  reason: Schema.Literals([
-    "organization_not_found",
-    "already_member",
-    "in_other_organization",
-    "email_failed",
-  ]),
-  cause: Schema.optional(Schema.Defect()),
-}) {
-  override get message(): string {
-    return `The invitation could not be sent (${this.reason}).`;
-  }
-}
-
-export const isInviteError = Schema.is(InviteError);
+const REFUSALS = {
+  organization_not_found: ["BAD_REQUEST", "No active organization."],
+  already_member: ["CONFLICT", "This person is already a member."],
+  in_other_organization: ["CONFLICT", "This person cannot be invited."],
+  email_failed: ["INTERNAL_SERVER_ERROR", "The invitation email could not be sent."],
+} as const;
 
 const newToken = (): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -121,16 +112,23 @@ export const inviteMember = async (
   deps: InviteDeps,
   input: InviteInput,
 ): Promise<void> => {
+  const refusal = (reason: keyof typeof REFUSALS) => {
+    if (input.ownerAction) {
+      return new APIError("CONFLICT", { message: `The invitation could not be sent (${reason}).` });
+    }
+    const [status, message] = REFUSALS[reason];
+    return new APIError(status, { message });
+  };
   const email = input.email.trim().toLowerCase();
   const organization = await context.adapter.findOne<{ id: string; name: string }>({
     model: "organization",
     where: [{ field: "id", value: input.organizationId }],
   });
-  if (organization === null) throw new InviteError({ reason: "organization_not_found" });
+  if (organization === null) throw refusal("organization_not_found");
 
   const { user, accounts, newUser } = await ensureInvitedUser(context, email);
   if ("role" in user && user.role != null && user.role !== "user") {
-    throw new InviteError({ reason: "in_other_organization" });
+    throw refusal("in_other_organization");
   }
   const initialOwner = input.ownerAction === "invite";
   const activated = isActivated({ user, accounts });
@@ -140,10 +138,10 @@ export const inviteMember = async (
       where: [{ field: "userId", value: user.id }],
     });
     if (memberships.some((member) => member.organizationId !== organization.id)) {
-      throw new InviteError({ reason: "in_other_organization" });
+      throw refusal("in_other_organization");
     }
     const current = memberships[0];
-    if (current && (activated || initialOwner)) throw new InviteError({ reason: "already_member" });
+    if (current && (activated || initialOwner)) throw refusal("already_member");
     return current;
   };
 
@@ -152,7 +150,7 @@ export const inviteMember = async (
     (input.ownerAction === "resend" && primaryRole(member?.role) !== "owner") ||
     (initialOwner && activated)
   ) {
-    throw new InviteError({ reason: "already_member" });
+    throw refusal("already_member");
   }
   if (!member) {
     const data = { id: user.id, orgId: organization.id };
@@ -162,8 +160,7 @@ export const inviteMember = async (
         deps.sendAccountEvent({ type: "member.check", data }).pipe(Effect.result),
       );
       if (Result.isFailure(check)) {
-        if (check.failure.status === 409)
-          throw new InviteError({ reason: "in_other_organization" });
+        if (check.failure.status === 409) throw refusal("in_other_organization");
         throw new APIError("SERVICE_UNAVAILABLE", {
           message: "Could not verify workspace access. Retry the invitation.",
         });
@@ -187,7 +184,7 @@ export const inviteMember = async (
       member = await pendingMembership();
       if (!member) {
         if (initialOwner && (await findOwner(context, organization.id)))
-          throw new InviteError({ reason: "already_member" });
+          throw refusal("already_member");
         throw error;
       }
     }
@@ -229,7 +226,7 @@ export const inviteMember = async (
       ].join("\n"),
     }),
   );
-  if (Exit.isFailure(sent)) throw new InviteError({ reason: "email_failed", cause: sent.cause });
+  if (Exit.isFailure(sent)) throw refusal("email_failed");
 };
 
 export const Email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/));
@@ -240,13 +237,6 @@ const InviteBody = Schema.toStandardSchemaV1(
     role: Schema.Literals(["admin", "member"]),
   }),
 );
-
-const REFUSALS = {
-  organization_not_found: ["BAD_REQUEST", "No active organization."],
-  already_member: ["CONFLICT", "This person is already a member."],
-  in_other_organization: ["CONFLICT", "This person cannot be invited."],
-  email_failed: ["INTERNAL_SERVER_ERROR", "The invitation email could not be sent."],
-} as const;
 
 /** `POST /plana/invite-member`: how an organization owner or admin adds a person. */
 export const planaInvitePlugin = (deps: InviteDeps) =>
@@ -281,12 +271,6 @@ export const planaInvitePlugin = (deps: InviteDeps) =>
             email: ctx.body.email,
             role: ctx.body.role,
             inviterEmail: user.email,
-          }).catch((error: unknown) => {
-            if (isInviteError(error)) {
-              const [status, message] = REFUSALS[error.reason];
-              throw new APIError(status, { message });
-            }
-            throw error;
           });
           return ctx.json({ ok: true });
         },

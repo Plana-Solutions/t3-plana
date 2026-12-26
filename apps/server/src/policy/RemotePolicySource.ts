@@ -9,7 +9,6 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
-import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -23,16 +22,6 @@ export interface RemotePolicySourceOptions {
   readonly bootRetries?: number | undefined;
   readonly bootRetryDelay?: Duration.Input | undefined;
 }
-
-type FetchOutcome =
-  | {
-      readonly _tag: "Loaded";
-      readonly document: ManagedPolicyDocument;
-      readonly etag?: string;
-    }
-  | { readonly _tag: "NotModified" }
-  | { readonly _tag: "Deferred" | "NoPolicy" }
-  | { readonly _tag: "Unreachable"; readonly reason: string; readonly cause?: unknown };
 
 const REMOTE_POLICY_TIMEOUT = Duration.seconds(10);
 const REMOTE_POLICY_POLL_INTERVAL = Duration.seconds(30);
@@ -67,8 +56,8 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const sandboxUpdates = (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1";
-  let cache: CacheEntry | undefined;
-  let hasCompletedInitialRead = false;
+  // Undefined until the initial read completes, null after an unmanaged start.
+  let cache: CacheEntry | null | undefined;
   const bootRetries = options.bootRetries ?? 3;
   const bootRetryDelay = Duration.fromInputUnsafe(options.bootRetryDelay ?? Duration.seconds(1));
 
@@ -97,129 +86,104 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         )
       : Effect.void;
 
-  const fetchOnce = Effect.gen(function* (): Effect.fn.Return<
-    FetchOutcome,
-    ManagedPolicyFileError
-  > {
-    let req = HttpClientRequest.get(options.url).pipe(
+  // Neither a disk entry nor a fresh ETag is usable until the sandbox accepts the policy.
+  const candidate = (entry: CacheEntry, persist = false) => ({
+    path: entry.url,
+    document: entry.document,
+    accept: Effect.suspend(() => {
+      cache = entry;
+      return persist ? writePersistedCache(entry) : Effect.void;
+    }),
+  });
+
+  const path = options.url;
+  const missing = Effect.fnUntraced(function* (deferred: boolean) {
+    if (cache && deferred && !sandboxUpdates) return { path, document: cache.document };
+    const persisted = cache === undefined ? yield* readPersistedCache : undefined;
+    if (deferred && persisted) return candidate(persisted);
+    // A 404 can mean access was revoked. Never restore credentials or drop locks in that case.
+    if (cache || persisted) {
+      return yield* new ManagedPolicyFileError({
+        path,
+        reason: deferred ? "Policy credentials unavailable" : "HTTP 404",
+      });
+    }
+    cache = null;
+    return { path, document: undefined };
+  });
+
+  const read = Effect.gen(function* () {
+    let req = HttpClientRequest.get(path).pipe(
       HttpClientRequest.setHeader("accept", "application/json"),
       // Older hosts reject unknown managed policy fields.
       HttpClientRequest.setHeader(HOST_POLICY_CAPABILITY_HEADERS.lockedModel, "1"),
     );
     const token = options.bearerToken && (yield* options.bearerToken);
-    if (token === null) return { _tag: "Deferred" };
+    if (token === null) return yield* missing(true);
     if (token) req = HttpClientRequest.bearerToken(req, token);
     if (cache?.etag) req = HttpClientRequest.setHeader(req, "if-none-match", cache.etag);
 
-    const response = yield* timed(
+    const res = yield* timed(
       client.execute(req),
       "remote policy request failed",
       "remote policy request timed out",
-    ).pipe(Effect.result);
-    if (Result.isFailure(response)) return response.failure;
-    const res = response.success;
-    if (res.status === 304) return { _tag: "NotModified" };
-    if (res.status === 404) return { _tag: "NoPolicy" };
-    if (res.status >= 500) return { _tag: "Unreachable", reason: `HTTP ${res.status}` };
+    );
+    if (res.status === 304) {
+      if (!cache) {
+        return yield* new ManagedPolicyFileError({
+          path,
+          reason: "HTTP 304 received without a previously validated policy",
+        });
+      }
+      return { path, document: cache.document };
+    }
+    if (res.status === 404) return yield* missing(false);
+    if (res.status >= 500)
+      return yield* Effect.fail({ _tag: "Unreachable" as const, reason: `HTTP ${res.status}` });
     if (res.status < 200 || res.status >= 300 || res.status === 204) {
-      return yield* new ManagedPolicyFileError({ path: options.url, reason: `HTTP ${res.status}` });
+      return yield* new ManagedPolicyFileError({ path, reason: `HTTP ${res.status}` });
     }
     const text = yield* timed(
       res.text,
       "failed to read remote policy body",
       "timed out reading remote policy body",
-    ).pipe(Effect.result);
-    if (Result.isFailure(text)) return text.failure;
-    const decoded = decodePolicyJsonExit(text.success);
+    );
+    const decoded = decodePolicyJsonExit(text);
     if (Exit.isFailure(decoded)) {
       return yield* new ManagedPolicyFileError({
-        path: options.url,
+        path,
         reason: "response does not match ManagedPolicyDocument schema",
         cause: decoded.cause,
       });
     }
-    const etag = res.headers.etag ?? undefined;
-    return {
-      _tag: "Loaded",
-      document: decoded.value,
-      ...(etag ? { etag } : {}),
-    };
-  });
-
-  // Neither a disk entry nor a fresh ETag is usable until the sandbox accepts the policy.
-  const candidate = (entry: CacheEntry, origin: "network" | "disk" | "unchanged") => ({
-    path: entry.url,
-    document: entry.document,
-    accept: Effect.suspend(() => {
-      cache = entry;
-      hasCompletedInitialRead = true;
-      return origin === "network" ? writePersistedCache(entry) : Effect.void;
+    const etag = res.headers.etag;
+    return candidate({ url: path, document: decoded.value, ...(etag ? { etag } : {}) }, true);
+  }).pipe(
+    Effect.retry({
+      ...(Duration.toMillis(bootRetryDelay) > 0
+        ? { schedule: Schedule.spaced(bootRetryDelay) }
+        : {}),
+      times: bootRetries,
+      while: (error) => cache === undefined && error._tag === "Unreachable",
     }),
-  });
-
-  const read = Effect.gen(function* () {
-    const outcome = !hasCompletedInitialRead
-      ? yield* fetchOnce.pipe(
-          Effect.repeat({
-            ...(Duration.toMillis(bootRetryDelay) > 0
-              ? { schedule: Schedule.spaced(bootRetryDelay) }
-              : {}),
-            times: bootRetries,
-            while: (r) => r._tag === "Unreachable",
-          }),
-        )
-      : yield* fetchOnce;
-    const path = options.url;
-    switch (outcome._tag) {
-      case "Loaded": {
-        const { document, etag } = outcome;
-        return candidate({ url: path, document, ...(etag ? { etag } : {}) }, "network");
-      }
-      case "NotModified":
-        if (!cache) {
-          return yield* new ManagedPolicyFileError({
-            path,
-            reason: "HTTP 304 received without a previously validated policy",
-          });
-        }
-        return candidate(cache, "unchanged");
-      case "Deferred":
-      case "NoPolicy": {
-        const deferred = outcome._tag === "Deferred";
-        if (cache && deferred && !sandboxUpdates) return { path, document: cache.document };
+    Effect.catchTags({
+      Unreachable: Effect.fnUntraced(function* (error) {
         const persisted =
-          !cache && !hasCompletedInitialRead ? yield* readPersistedCache : undefined;
-        if (deferred && persisted) return candidate(persisted, "disk");
-        // A 404 can mean access was revoked. Never restore credentials or drop locks in that case.
-        if (cache || persisted) {
-          return yield* new ManagedPolicyFileError({
-            path,
-            reason: deferred ? "Policy credentials unavailable" : "HTTP 404",
-          });
-        }
-        hasCompletedInitialRead = true;
-        return { path, document: undefined };
-      }
-      case "Unreachable": {
-        const persisted =
-          cache || (sandboxUpdates && hasCompletedInitialRead)
-            ? undefined
-            : yield* readPersistedCache;
+          cache || (sandboxUpdates && cache === null) ? undefined : yield* readPersistedCache;
         if (!persisted) {
           return yield* new ManagedPolicyFileError({
             path,
-            reason: outcome.reason,
-            cause: outcome.cause,
+            reason: error.reason,
+            cause: "cause" in error ? error.cause : undefined,
           });
         }
         yield* Effect.logWarning(
           "Remote managed policy is unreachable at boot; falling back to persisted policy cache.",
-          { url: path, reason: outcome.reason },
+          { url: path, reason: error.reason },
         );
-        return candidate(persisted, "disk");
-      }
-    }
-  }).pipe(
+        return candidate(persisted);
+      }),
+    }),
     Effect.withSpan("RemotePolicySource.read"),
     // Refuse redirects so an HTTPS policy endpoint cannot redirect to cleartext HTTP.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),

@@ -1,6 +1,7 @@
 import { McpAppHostRefusal } from "@t3tools/client-runtime/mcp-apps";
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
+  environmentSessionGenerationAtom,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
@@ -8,6 +9,7 @@ import {
 import {
   WS_METHODS,
   type EnvironmentId,
+  type McpAppCallToolInput,
   type McpAppOpenPageInput,
   type McpAppPageOpened,
   type McpAppRequestError,
@@ -26,6 +28,7 @@ import { msg } from "gt-react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { m } from "../i18n/messages";
 import { randomUUID } from "../lib/utils";
+import { mcpAppEnvironment } from "../state/mcpApps";
 import { serverEnvironment } from "../state/server";
 import {
   matchesRecord,
@@ -326,7 +329,7 @@ export function createMcpAppPagesAtoms<R, E>(
       refreshTrigger: ({ environmentId, input }) => pagesConfig(environmentId, input.rowApps),
     }),
     invalidateRows,
-    catalogChanges,
+    pagesConfig,
     changesFor,
     appChanges,
     framePool,
@@ -343,3 +346,19 @@ export const mcpAppPages = createMcpAppPagesAtoms(
   connectionAtomRuntime,
   serverEnvironment.settingsValueAtom,
 );
+
+export type PageRead = {
+  readonly environmentId: EnvironmentId;
+  readonly input: Extract<McpAppCallToolInput, { readOnlyName: string }>;
+};
+
+export const readPageData = Atom.family(({ environmentId, input }: PageRead) => {
+  const config = mcpAppPages.pagesConfig(environmentId, [pageAppId(input.pageTool)]);
+  return Atom.make((get) => {
+    get(config);
+    get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId));
+    return mcpAppEnvironment.callTool
+      .run(get.registry, { environmentId, input })
+      .pipe(Effect.map((result) => (result.isError ? null : result)));
+  }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`mcp-app-pages:read:${input.readOnlyName}`));
+});

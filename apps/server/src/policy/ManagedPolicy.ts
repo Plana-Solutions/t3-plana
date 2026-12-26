@@ -24,9 +24,9 @@ import * as Redacted from "effect/Redacted";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -344,7 +344,7 @@ export const layerFromSource = Layer.effect(
       });
     }
 
-    let currentSnapshot = initial;
+    const current = yield* SubscriptionRef.make<ManagedPolicySnapshot>(initial);
     // Only the sandbox launcher rechecks update policy before handing off a staged release.
     const sandboxUpdates = (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1";
     const liveKeys: ReadonlyArray<keyof ManagedPolicyLimits> = sandboxUpdates
@@ -360,11 +360,9 @@ export const layerFromSource = Layer.effect(
           }
         : undefined;
     let lastWarnedBootLimits = startupBootOnlyLimits;
-    const reloadLock = yield* Semaphore.make(1);
-    const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
-
-    const reload = reloadLock.withPermits(1)(
-      Effect.gen(function* () {
+    const reload = SubscriptionRef.modifySomeEffect(
+      current,
+      Effect.fnUntraced(function* (previous: ManagedPolicySnapshot) {
         const { path, document, accept } = yield* source.read;
         const incomingBootOnlyLimits = Struct.omit(document?.limits ?? {}, liveKeys);
         const bootLimitsChanged = !Equal.equals(incomingBootOnlyLimits, startupBootOnlyLimits);
@@ -381,19 +379,15 @@ export const layerFromSource = Layer.effect(
           const limits = { ...startupBootOnlyLimits, ...Struct.pick(incoming, liveKeys) };
           effective = Object.keys(limits).length ? { ...rest, limits } : rest;
         }
-        const next = yield* snapshotFromDocument(path, effective).pipe(
-          Effect.provideService(HostProcess.Platform, platform),
-        );
+        const unchanged = path === previous.path && Equal.equals(effective, previous.document);
+        const next = unchanged
+          ? previous
+          : yield* snapshotFromDocument(path, effective).pipe(
+              Effect.provideService(HostProcess.Platform, platform),
+            );
+        // A new ETag may describe an already validated document.
         if (accept) yield* accept;
-        if (
-          next.path === currentSnapshot.path &&
-          Equal.equals(next.document, currentSnapshot.document)
-        ) {
-          return currentSnapshot;
-        }
-        currentSnapshot = next;
-        yield* PubSub.publish(changesPubSub, next);
-        return next;
+        return [next, unchanged ? Option.none() : Option.some(next)] as const;
       }),
     );
 
@@ -417,22 +411,23 @@ export const layerFromSource = Layer.effect(
 
     return ManagedPolicy.of({
       get path() {
-        return currentSnapshot.path;
+        return SubscriptionRef.getUnsafe(current).path;
       },
       get document() {
-        return currentSnapshot.document;
+        return SubscriptionRef.getUnsafe(current).document;
       },
       get settings() {
-        return currentSnapshot.settings;
+        return SubscriptionRef.getUnsafe(current).settings;
       },
       get providers() {
-        return currentSnapshot.providers;
+        return SubscriptionRef.getUnsafe(current).providers;
       },
       get summary() {
-        return currentSnapshot.summary;
+        return SubscriptionRef.getUnsafe(current).summary;
       },
-      subscribeChanges: PubSub.subscribe(changesPubSub).pipe(
-        Effect.map((subscription) => Stream.fromSubscription(subscription)),
+      // Subscribe before the watcher starts. Only the replayed snapshot predates this subscription.
+      subscribeChanges: PubSub.subscribe(current.pubsub).pipe(
+        Effect.map((subscription) => Stream.fromSubscription(subscription).pipe(Stream.drop(1))),
       ),
       reload,
       watch,

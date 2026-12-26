@@ -9,12 +9,11 @@ import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import type { PlatformError } from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
+import type * as Scope from "effect/Scope";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -139,48 +138,40 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
   deps: SandboxFilesDeps,
   mount: SandboxFilesMount,
 ) {
-  let held:
-    | { readonly scope: Scope.Closeable; readonly renewAt: number; readonly expiresAt: number }
-    | undefined;
-  const release = Effect.suspend(() => {
-    const current = held;
-    held = undefined;
-    return current ? Scope.close(current.scope, Exit.void) : Effect.void;
-  }).pipe(Effect.uninterruptible);
-  yield* Effect.addFinalizer(() => release);
-
-  for (;;) {
-    const now = yield* Clock.currentTimeMillis;
-    if (!held || now >= held.renewAt) {
-      const fetched = yield* deps.fetchCredentials(mount).pipe(Effect.result);
-      if (fetched._tag === "Failure") {
-        const { denied, detail } = fetched.failure;
-        yield* Effect.logWarning("Sandbox files credentials unavailable", {
-          mount: mount.path,
-          denied,
-          detail,
-        });
-        if (denied || (held && now >= held.expiresAt)) yield* release;
-      } else {
-        yield* release;
-        const scope = yield* Scope.make();
-        const mounted = yield* deps.mount(toMountOptions(mount, fetched.success)).pipe(
-          Effect.provideService(Scope.Scope, scope),
-          Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
-          Effect.result,
-        );
-        if (mounted._tag === "Failure") {
-          yield* Effect.logWarning("Sandbox files mount failed", {
-            mount: mount.path,
-            error: mounted.failure._tag,
-          });
-        } else {
-          const expiresAt = Date.parse(fetched.success.Expiration);
-          held = { scope, renewAt: expiresAt - Duration.toMillis(RENEW_MARGIN), expiresAt };
-        }
+  const fetch = deps.fetchCredentials(mount).pipe(
+    Effect.tapError(({ denied, detail }) =>
+      Effect.logWarning("Sandbox files credentials unavailable", {
+        mount: mount.path,
+        denied,
+        detail,
+      }),
+    ),
+  );
+  // Keep the current writer while fetching its replacement. Close its scope before reusing the cache.
+  const mounted = Effect.fn("SandboxFiles.mounted")(
+    function* (credentials: SandboxBackupCredentials) {
+      yield* deps.mount(toMountOptions(mount, credentials));
+      const expiresAt = Date.parse(credentials.Expiration);
+      const renewAt = expiresAt - Duration.toMillis(RENEW_MARGIN);
+      for (;;) {
+        yield* Effect.sleep(TICK);
+        if ((yield* Clock.currentTimeMillis) < renewAt) continue;
+        const next = yield* Effect.result(fetch);
+        if (next._tag === "Success") return next.success;
+        if (next.failure.denied || (yield* Clock.currentTimeMillis) >= expiresAt) return;
       }
-    }
-    yield* Effect.sleep(TICK);
+    },
+    Effect.scoped,
+    Effect.catch((error) =>
+      Effect.logWarning("Sandbox files mount failed", { mount: mount.path, error: error._tag }),
+    ),
+  );
+
+  let credentials: SandboxBackupCredentials | void = undefined;
+  for (;;) {
+    credentials ??= yield* fetch.pipe(Effect.orElseSucceed(() => undefined));
+    if (credentials) credentials = yield* mounted(credentials);
+    if (!credentials) yield* Effect.sleep(TICK);
   }
 });
 
@@ -190,7 +181,7 @@ export const runSandboxFiles = Effect.fn("SandboxFiles.run")(function* (
 ) {
   yield* Effect.forEach(
     project === undefined ? SANDBOX_FILES_MOUNTS : [projectOutputsMount(project)],
-    (mount) => superviseSandboxFilesMount(deps, mount).pipe(Effect.scoped),
+    (mount) => superviseSandboxFilesMount(deps, mount),
     { concurrency: "unbounded", discard: true },
   );
 });

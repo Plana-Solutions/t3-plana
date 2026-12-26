@@ -34,14 +34,17 @@ const makeSandbox = (options: {
     unlinkedGate: undefined as Deferred.Deferred<void> | undefined,
   };
   const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
-    run: () =>
+    ensureSandbox: (request) =>
       Effect.gen(function* () {
-        sandbox.runs += 1;
-        if (sandbox.runGate !== undefined) yield* Deferred.await(sandbox.runGate);
-      }),
-    ensureUnlinked: (_userId, _orgId, linkGrant) =>
-      Effect.gen(function* () {
-        sandbox.unlinkedGrants.push(linkGrant);
+        if (request.linked) {
+          sandbox.runs += 1;
+          if (sandbox.runGate !== undefined) yield* Deferred.await(sandbox.runGate);
+          return {
+            status: "ready" as const,
+            environmentId: EnvironmentId.make(TARGET.environmentId),
+          };
+        }
+        sandbox.unlinkedGrants.push(request.linkGrant);
         if (sandbox.unlinkedGate !== undefined) yield* Deferred.await(sandbox.unlinkedGate);
         return {
           status: "starting" as const,
@@ -53,12 +56,13 @@ const makeSandbox = (options: {
         sandbox.restarts += 1;
         if (options.restartFails) {
           return Effect.fail(
-            new SandboxWake.SandboxWakeStepFailed({ step: "restart", cause: "daytona 503" }),
+            new SandboxEnsureError({ reason: "restart_failed", cause: "daytona 503" }),
           );
         }
         sandbox.serverUp = options.restartBringsServerUp;
         return Effect.void;
       }),
+    probeBootPhase: () => Effect.succeed(null),
     serverAnswers: () =>
       Effect.sync((): SandboxWake.SandboxServerProbe => (sandbox.serverUp ? "ready" : "not_ready")),
     restartAttemptedAt: {
@@ -78,8 +82,12 @@ const makeSandbox = (options: {
 const makeWaker = (ops: Partial<SandboxWake.SandboxWakeOperations<Scope.Scope>> = {}) => {
   const counts = { restarts: 0 };
   const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
-    run: () => Effect.void,
-    ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
+    ensureSandbox: () =>
+      Effect.succeed({
+        status: "ready" as const,
+        environmentId: EnvironmentId.make(TARGET.environmentId),
+      }),
+    probeBootPhase: () => Effect.succeed(null),
     restart: () => Effect.sync(() => void (counts.restarts += 1)),
     serverAnswers: () => Effect.succeed("not_ready" as const),
     restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
@@ -373,8 +381,8 @@ describe("SandboxWake.makeSandboxWaker", () => {
   it.effect("a Daytona wake that fails ends failed without a restart", () =>
     Effect.gen(function* () {
       const { waker, counts } = makeWaker({
-        run: () =>
-          Effect.fail(new SandboxWake.SandboxWakeStepFailed({ step: "run", cause: "quota" })),
+        ensureSandbox: () =>
+          Effect.fail(new SandboxEnsureError({ reason: "ensure_failed", cause: "quota" })),
       });
       expect(yield* waker.awaitReady(TARGET, LONG_WAIT)).toEqual({
         status: "failed",

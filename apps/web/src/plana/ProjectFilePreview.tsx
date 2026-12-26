@@ -15,12 +15,12 @@ import { FileSurfaceFailure } from "../components/files/fileSurfaceChrome";
 import { toastManager } from "../components/ui/toast";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { appAtomRegistry } from "../rpc/atomRegistry";
+import { mcpAppEnvironment } from "../state/mcpApps";
+import { useAtomCommand } from "../state/use-atom-command";
 import { assetEnvironment } from "../state/assets";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import type { ProjectFileTarget } from "./projectSidebar.logic";
-import { presignProjectFile } from "./projectSidebarState";
+import { decodeProjectFileAccess, type ProjectFileTarget } from "./projectSidebar.logic";
 
 const createUrlOptions = {
   refresh: true,
@@ -45,15 +45,20 @@ export default function ProjectFilePreview(props: {
   );
   const pageTool = `${appId}.show_case`;
   const [direct, setDirect] = useState(false);
+  const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const sign = async () => {
-    const access = await presignProjectFile(appAtomRegistry, {
+    const result = await callTool({
       environmentId,
-      pageTool,
-      name: `${appId}.page.files.presign`,
-      desk,
-      caseKey,
-      key,
+      input: {
+        pageTool,
+        readOnlyName: `${appId}.page.files.presign`,
+        arguments: { desk, caseKey, key },
+      },
     });
+    const access =
+      result._tag === "Success" &&
+      !result.value.isError &&
+      decodeProjectFileAccess(result.value.structuredContent, file);
     if (!access) throw new Error(gt`Could not open file.`);
     return access;
   };

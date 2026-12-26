@@ -6,7 +6,12 @@ import {
   type ClientSettingsPatch,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
-import { setNestedPath } from "@t3tools/shared/managedPolicySettings";
+import {
+  applyManagedEntries,
+  managedEntries,
+  setNestedPath,
+} from "@t3tools/shared/managedPolicySettings";
+import * as Arr from "effect/Array";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
@@ -24,53 +29,31 @@ export function applyManagedClientSettings({
   readonly persistedKeys?: ReadonlySet<string> | undefined;
   readonly policy: Pick<ManagedPolicySummary, "clientSettings"> | undefined;
 }): ClientSettings {
-  const managedEntries = policy?.clientSettings;
-  if (!managedEntries || Object.keys(managedEntries).length === 0) return persisted;
+  if (!policy?.clientSettings) return persisted;
+  const entries = managedEntries(policy.clientSettings);
+  const overlays = [
+    ...entries.filter(
+      ({ locked, path, segments }) =>
+        !locked && !persistedKeys?.has(path) && !persistedKeys?.has(segments[0]!),
+    ),
+    ...entries.filter((entry) => entry.locked),
+  ];
+  if (!overlays.length) return persisted;
 
   let currentEncoded: unknown = encodeClientSettingsSync(persisted);
-  let currentDecoded: ClientSettings = persisted;
-  let changed = false;
-
-  type Overlay = {
-    readonly segments: ReadonlyArray<string>;
-    readonly value: unknown;
-    readonly locked: boolean;
-  };
-  const groups = new Map<string, Array<Overlay>>();
-  const addOverlay = (segments: ReadonlyArray<string>, value: unknown, locked: boolean) => {
-    const head = segments[0];
-    if (head !== undefined)
-      groups.set(head, [...(groups.get(head) ?? []), { segments, value, locked }]);
-  };
-
-  for (const [path, s] of Object.entries(managedEntries)) {
-    const segments = path.split(".");
-    const head = segments[0];
-    if (
-      !s.locked &&
-      !(persistedKeys?.has(path) || (head !== undefined && persistedKeys?.has(head)))
-    ) {
-      addOverlay(segments, s.value, false);
-    }
-  }
-  for (const [path, s] of Object.entries(managedEntries)) {
-    if (s.locked) addOverlay(path.split("."), s.value, true);
-  }
-
-  const tryApply = (base: unknown, entries: ReadonlyArray<Overlay>) => {
-    const candidate = entries.reduce<unknown>(
-      (t, e) => setNestedPath(t, e.segments, e.value),
-      base,
-    );
+  let currentDecoded = persisted;
+  const tryApply = (base: unknown, entries: typeof overlays) => {
+    const candidate = applyManagedEntries(base, entries);
     const decoded = decodeClientSettingsExit(candidate);
     if (!Exit.isSuccess(decoded)) return false;
     currentEncoded = candidate;
     currentDecoded = decoded.value;
-    changed = true;
     return true;
   };
 
-  for (const [head, entries] of groups) {
+  // Only a conflict with persisted siblings needs independent recovery by setting.
+  if (tryApply(currentEncoded, overlays)) return currentDecoded;
+  for (const [head, entries] of Object.entries(Arr.groupBy(overlays, (e) => e.segments[0]!))) {
     if (tryApply(currentEncoded, entries)) continue;
     const locked = entries.filter((e) => e.locked);
     if (locked.length === 0) continue;
@@ -80,7 +63,7 @@ export function applyManagedClientSettings({
       tryApply(resetBase, locked);
     }
   }
-  return changed ? currentDecoded : persisted;
+  return currentDecoded;
 }
 
 export function filterUnlockedClientSettingsPatch(

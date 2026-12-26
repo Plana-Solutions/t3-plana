@@ -60,25 +60,16 @@ export const layer = SandboxWakeObject.make(
         read: state.storage.get<SandboxWake.MembershipChange>("membership"),
         write: (change) => state.storage.put("membership", change),
       });
-      const stepFailed = (step: "run" | "restart") => (cause: unknown) =>
-        new SandboxWake.SandboxWakeStepFailed({ step, cause });
       const waker = SandboxWake.makeSandboxWaker<Alchemy.RuntimeContext>({
-        run: (userId) =>
-          access
-            .whenActive(client.ensureSandbox({ userId, linked: true }))
-            .pipe(Effect.asVoid, Effect.mapError(stepFailed("run"))),
-        ensureUnlinked: (userId, orgId, linkGrant) =>
+        ensureSandbox: (request) =>
           access.whenActive(
-            client.ensureSandbox({ userId, orgId, linked: false, linkGrant }),
-            orgId,
+            client.ensureSandbox(request),
+            request.linked ? undefined : request.orgId,
           ),
-        restart: (userId) =>
-          access
-            .whenActive(client.restartSandbox({ userId }))
-            .pipe(Effect.mapError(stepFailed("restart"))),
+        restart: (userId) => access.whenActive(client.restartSandbox({ userId })),
         serverAnswers: (target) =>
           SandboxWake.serverAnswers(target).pipe(Effect.provide(FetchHttpClient.layer)),
-        probeBootPhase: (userId) => client.probeBootPhase(userId),
+        probeBootPhase: client.probeBootPhase,
         restartAttemptedAt: {
           get: state.storage
             .get<number>(RESTART_ATTEMPTED_AT_KEY)

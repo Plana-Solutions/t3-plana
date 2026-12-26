@@ -1,5 +1,9 @@
 import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
-import type { SandboxBootPhase, SandboxEnsureResult } from "@t3tools/contracts/sandbox";
+import type {
+  SandboxBootPhase,
+  SandboxEnsureRequest,
+  SandboxEnsureResult,
+} from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -10,7 +14,6 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
-import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
@@ -180,25 +183,19 @@ export const layerNoop = Layer.succeed(
   }),
 );
 
-export class SandboxWakeStepFailed extends Schema.TaggedError<SandboxWakeStepFailed>()(
-  "SandboxWakeStepFailed",
-  { step: Schema.Literals(["run", "restart"]), cause: Schema.Defect() },
-) {}
-
 export type SandboxServerProbe = "ready" | "not_ready" | "mismatch";
 
 export interface SandboxWakeOperations<R> {
-  readonly run: (userId: string) => Effect.Effect<void, SandboxWakeStepFailed, R>;
-  readonly ensureUnlinked: (
-    userId: string,
-    orgId: string,
-    linkGrant: string,
+  readonly ensureSandbox: (
+    request: SandboxEnsureRequest,
   ) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError, R>;
-  readonly restart: (userId: string) => Effect.Effect<void, SandboxWakeStepFailed, R>;
+  readonly restart: (
+    userId: string,
+  ) => Effect.Effect<void, EnvironmentWakeClient.SandboxEnsureError, R>;
   readonly serverAnswers: (
     target: SandboxWakeTarget,
   ) => Effect.Effect<SandboxServerProbe, never, R>;
-  readonly probeBootPhase?: (userId: string) => Effect.Effect<SandboxBootPhase | null, never, R>;
+  readonly probeBootPhase: (userId: string) => Effect.Effect<SandboxBootPhase | null, never, R>;
   readonly restartAttemptedAt: {
     readonly get: Effect.Effect<number | undefined, never, R>;
     readonly set: (atMillis: number | undefined) => Effect.Effect<void, never, R>;
@@ -221,13 +218,6 @@ const READY: SandboxReadiness = { status: "ready" };
 const failed = (
   reason: "wake_failed" | "timed_out" | "backup_restore_failed",
 ): SandboxReadiness => ({ status: "failed", reason });
-
-const isTerminalBootFailure = (boot: SandboxBootPhase | null | undefined) =>
-  boot?.phase === "failed" &&
-  (boot.reason === "backup_restore_failed" || boot.reason === "backup_credentials_failed");
-
-const isFreshRestore = (boot: SandboxBootPhase | null | undefined, nowMs: number) =>
-  boot?.phase === "restoring" && nowMs - boot.updatedAtMs < RESTORE_HEARTBEAT_FRESHNESS_MS;
 
 export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
   const inflight: Slot<SandboxReadiness> = { current: undefined };
@@ -268,35 +258,31 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
 
   const wake = Effect.fnUntraced(function* (target: SandboxWakeTarget) {
     const lastRestartAt = yield* operations.restartAttemptedAt.get;
-    const ran = yield* Effect.result(operations.run(target.userId));
+    const ran = yield* Effect.result(
+      operations.ensureSandbox({ userId: target.userId, linked: true }),
+    );
     if (Result.isFailure(ran)) {
-      yield* Effect.logWarning("Sandbox wake failed", { cause: ran.failure.cause });
+      yield* Effect.logWarning("Sandbox wake failed", { cause: ran.failure });
       return failed("wake_failed");
     }
-    const initial = yield* probeServer(target, lastRestartAt !== undefined);
-    if (initial !== null) return initial;
-
-    if (operations.probeBootPhase) {
+    for (const timeout of [SERVER_ANSWER_TIMEOUT, RESTORE_WAIT_EXTENSION]) {
+      const result = yield* probeServer(target, lastRestartAt !== undefined, timeout);
+      if (result !== null) return result;
       const boot = yield* operations.probeBootPhase(target.userId);
-      if (isTerminalBootFailure(boot)) {
+      if (boot?.phase === "failed" && boot.reason !== "server_crashed") {
         yield* Effect.logWarning("Sandbox boot reported terminal backup failure", {
-          reason: boot?.phase === "failed" ? boot.reason : undefined,
-          detail: boot?.phase === "failed" ? boot.detail : undefined,
+          reason: boot.reason,
+          detail: boot.detail,
         });
         return failed("backup_restore_failed");
       }
-      if (isFreshRestore(boot, yield* Clock.currentTimeMillis)) {
-        // Never reboot mid-restore: extend wait budget while restore is heartbeating.
-        const afterRestore = yield* probeServer(
-          target,
-          lastRestartAt !== undefined,
-          RESTORE_WAIT_EXTENSION,
-        );
-        if (afterRestore !== null) return afterRestore;
-        const post = yield* operations.probeBootPhase(target.userId);
-        if (isTerminalBootFailure(post)) return failed("backup_restore_failed");
-        if (isFreshRestore(post, yield* Clock.currentTimeMillis)) return failed("timed_out");
-      }
+      if (
+        boot?.phase !== "restoring" ||
+        (yield* Clock.currentTimeMillis) - boot.updatedAtMs >= RESTORE_HEARTBEAT_FRESHNESS_MS
+      )
+        break;
+      // A second fresh heartbeat defers recovery to a future wake instead of rebooting mid-restore.
+      if (timeout === RESTORE_WAIT_EXTENSION) return failed("timed_out");
     }
 
     const now = yield* Clock.currentTimeMillis;
@@ -307,7 +293,7 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     yield* operations.restartAttemptedAt.set(now);
     const restarted = yield* Effect.result(operations.restart(target.userId));
     if (Result.isFailure(restarted)) {
-      yield* Effect.logWarning("Sandbox restart failed", { cause: restarted.failure.cause });
+      yield* Effect.logWarning("Sandbox restart failed", { cause: restarted.failure });
       yield* operations.restartAttemptedAt.set(undefined);
       return failed("wake_failed");
     }
@@ -374,7 +360,7 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
         "Unlinked sandbox ensure crashed",
         () => {
           readyCache = undefined;
-          return operations.ensureUnlinked(userId, orgId, linkGrant).pipe(
+          return operations.ensureSandbox({ userId, orgId, linked: false, linkGrant }).pipe(
             Effect.match({
               onFailure: ({ reason }) => ({ status: "failed" as const, reason }),
               onSuccess: (result) => result,

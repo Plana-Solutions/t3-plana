@@ -14,13 +14,8 @@ import {
   executorMcpResource,
   oauthServer,
   type Executor,
-  type ProvisioningConfig,
-  type OutcomeProfile,
-  type Stage,
   type Storage,
 } from "./model.ts";
-import { reconcileExecutor } from "./executor.ts";
-import { verifyAccess } from "./storage.ts";
 import { renewGrant } from "./workspace.ts";
 
 const response = Schema.decodeUnknownEffect(
@@ -150,21 +145,9 @@ const oauthRequest = <T>(request: () => Promise<T>) =>
 // The PKCE verifier stays inside the Cloudflare Workflow step state; only the
 // authorize URL is surfaced for the maintainer's browser consent.
 export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function* (
-  config: ProvisioningConfig,
-  input: {
-    readonly stage: Stage;
-    readonly orgId: string;
-    readonly storage: Storage;
-    readonly executor: Executor;
-    readonly outcomeProfile: OutcomeProfile | null;
-  },
+  origin: string,
+  copy: Executor,
 ) {
-  yield* verifyAccess(config, input.storage).pipe(
-    Effect.catchCause(() => Effect.fail("storage" as const)),
-  );
-  const copy = yield* reconcileExecutor(config, input);
-  // reconcileExecutor has already rejected an origin this stage may not use.
-  const origin = config.nextOrigin;
   const resource = executorMcpResource(origin, copy.connection);
   const server = oauthServer(origin);
   const options = { [OAuth.allowInsecureRequests]: origin.startsWith("http://127.0.0.1:") };

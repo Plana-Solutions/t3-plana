@@ -1,6 +1,7 @@
 import { Memory } from "@alchemy.run/better-auth";
 import { assert, it } from "@effect/vitest";
 import { RuntimeContext } from "alchemy";
+import { APIError } from "better-auth/api";
 import { getSchema } from "better-auth/db";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -23,7 +24,7 @@ import { policyTestLayer, testRuntime } from "../policyTestLayer.ts";
 import type { RelayAccountEvent } from "@t3tools/contracts/relay";
 import { AccountEventNotDelivered } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
-import { inviteMember, isInviteError, type InviteContext } from "./invite.ts";
+import { inviteMember, type InviteContext } from "./invite.ts";
 import * as PlanaAuth from "./planaAuth.ts";
 import { makePolicyAuth } from "./planaToken.ts";
 
@@ -733,10 +734,9 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
             (error: unknown) => error,
           ),
         );
-        if (!isInviteError(conflictResult)) {
-          assert.fail(`Expected InviteError, received ${String(conflictResult)}`);
-        }
-        assert.equal(conflictResult.reason, "in_other_organization");
+        assert.instanceOf(conflictResult, APIError);
+        assert.equal(conflictResult.statusCode, 409);
+        assert.equal(conflictResult.message, "This person cannot be invited.");
       }),
   );
 

@@ -88,7 +88,7 @@ const signedIn = Schema.decodeUnknownEffect(
 );
 const decodeExecutor = Schema.decodeUnknownEffect(Executor);
 
-export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function* (
+const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function* (
   stage: Stage,
   origin: string,
 ) {
@@ -306,19 +306,27 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
 
   setStep("audience");
   const path = api + "/apps/" + copy.id + "/access";
-  let acl = yield* access(yield* admin(path));
-  if (acl.creator !== owner || acl.app !== copy.id)
-    return yield* Effect.fail("Unexpected app owner");
+  const readAcl = Effect.gen(function* () {
+    const acl = yield* access(yield* admin(path));
+    if (acl.creator !== owner || acl.app !== copy.id)
+      return yield* Effect.fail("Unexpected app owner");
+    return acl;
+  });
+  let acl = yield* readAcl;
   if (profile) {
     setStep("settings");
     const path = settingsPath(copy.id);
-    const { settings } = yield* decodeSettings(yield* admin(path));
-    const field = settings.find((s) => s.name === "ASSESSMENT_OUTCOMES");
-    if (field?.kind !== "text" || (field.set ? field.value !== profile : expected !== null))
-      return yield* Effect.fail("Wrong assessment profile");
-    if (!field.set) {
+    const readProfile = Effect.gen(function* () {
+      const { settings } = yield* decodeSettings(yield* admin(path));
+      return settings.find((s) => s.name === "ASSESSMENT_OUTCOMES");
+    });
+    let field = yield* readProfile;
+    if (!expected && field?.kind === "text" && !field.set) {
       yield* admin(path + "/ASSESSMENT_OUTCOMES", { value: profile }, "PUT");
+      field = yield* readProfile;
     }
+    if (field?.kind !== "text" || !field.set || field.value !== profile)
+      return yield* Effect.fail("Wrong assessment profile");
   }
 
   setStep("audience");
@@ -328,7 +336,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
       { revision: acl.revision, audience: { kind: "groups", groups: [group.id, developers] } },
       "PATCH",
     );
-    acl = yield* access(yield* admin(path));
+    acl = yield* readAcl;
   }
   const audience = acl.audience.groups ?? [];
   if (

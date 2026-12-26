@@ -1,4 +1,4 @@
-import type { McpServerTransport, McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
+import type { McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -8,9 +8,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { readLoginShellVariables } from "../os-jank.ts";
 
 const LOGIN_SHELL_CACHE_TTL_MS = 60_000;
+type ShellCache = Map<string, { readonly at: number; readonly value: string }>;
 const loginShellCacheBySpawner = new WeakMap<
   ChildProcessSpawner.ChildProcessSpawner["Service"],
-  Map<string, { readonly at: number; readonly value: string }>
+  ShellCache
 >();
 
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
@@ -32,7 +33,7 @@ const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
       ];
 
 /** The environment variables the servers name, each once. */
-export function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServer>) {
+function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServer>) {
   const names = new Set<string>();
   for (const server of servers) {
     for (const value of serverValues(server)) {
@@ -44,11 +45,12 @@ export function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServ
 
 /**
  * The servers with each reference replaced by its variable's value. A server naming a variable
- * that isn't set, with no default, is left out: it would start without its credential.
+ * that isn't set, with no default, must not start without its credential.
  */
-export function expandEnvironmentReferences(
+function expandEnvironmentReferences(
   servers: ReadonlyArray<ResolvedMcpServer>,
   lookup: (name: string) => string | undefined,
+  keepMissing: boolean,
 ): { readonly servers: ReadonlyArray<ResolvedMcpServer>; readonly missing: ReadonlyArray<string> } {
   const missing: string[] = [];
   const expanded = servers.flatMap((server): ReadonlyArray<ResolvedMcpServer> => {
@@ -95,90 +97,55 @@ export function expandEnvironmentReferences(
           };
     if (unset.size > 0) {
       missing.push(...[...unset].map((name) => `${server.name} ${name}`));
-      return [];
+      return keepMissing ? [server] : [];
     }
     return [{ ...server, transport }];
   });
   return { servers: expanded, missing };
 }
 
-/**
- * Expands `${NAME}` references for `servers` from `HostProcess.Environment` and login-shell
- * variables, returning a 1:1 list in which a server with an unset variable keeps its references,
- * plus the unset names (`missing`).
- */
+// Every new agent session sees fresh credentials. Sign-in keeps unresolved servers in place
+// for route lookup, and pages refuse them. Both can reuse successful shell probes briefly.
 export const expandServerTransports = Effect.fn("mcpEnvironmentReferences.expandServerTransports")(
   function* (
     servers: ReadonlyArray<ResolvedMcpServer>,
     spawner: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]>,
+    target: "session" | "ui",
   ) {
     const names = environmentReferenceNames(servers);
-    if (names.length === 0) {
-      return { servers, missing: [] as ReadonlyArray<string> };
-    }
+    if (!names.length) return { servers, missing: [] as ReadonlyArray<string>, dynamic: false };
     const environment = yield* HostProcess.Environment;
     const unset = names.filter((name) => environment[name] === undefined);
     const shell: Partial<Record<string, string>> = {};
-    if (unset.length > 0 && Option.isSome(spawner)) {
+    if (unset.length && Option.isSome(spawner)) {
       const now = yield* Clock.currentTimeMillis;
-      let loginShellCache = loginShellCacheBySpawner.get(spawner.value);
-      if (loginShellCache === undefined) {
-        loginShellCache = new Map();
-        loginShellCacheBySpawner.set(spawner.value, loginShellCache);
-      }
-      const toProbe: Array<string> = [];
-      for (const name of unset) {
-        const cached = loginShellCache.get(name);
-        if (
-          cached !== undefined &&
-          now >= cached.at &&
-          now - cached.at < LOGIN_SHELL_CACHE_TTL_MS
-        ) {
-          shell[name] = cached.value;
-        } else {
-          toProbe.push(name);
-        }
-      }
-      if (toProbe.length > 0) {
+      const cache: ShellCache | undefined =
+        target === "ui" ? (loginShellCacheBySpawner.get(spawner.value) ?? new Map()) : undefined;
+      const toProbe = unset.filter((name) => {
+        const entry = cache?.get(name);
+        if (!entry || now < entry.at || now - entry.at >= LOGIN_SHELL_CACHE_TTL_MS) return true;
+        shell[name] = entry.value;
+        return false;
+      });
+      if (toProbe.length) {
         const fetched = yield* readLoginShellVariables(toProbe).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
         );
-        // Cache only resolved values: readLoginShellVariables collapses probe failures into {}.
-        for (const name of toProbe) {
-          const value = fetched[name];
-          if (value !== undefined) {
-            loginShellCache.set(name, { at: now, value });
-            shell[name] = value;
-          }
+        if (cache) loginShellCacheBySpawner.set(spawner.value, cache);
+        for (const [name, value] of Object.entries(fetched)) {
+          if (value === undefined) continue;
+          shell[name] = value;
+          cache?.set(name, { at: now, value });
         }
       }
     }
-    const lookup = (name: string) => environment[name] ?? shell[name];
-    const expanded: Array<ResolvedMcpServer> = [];
-    const missing: Array<string> = [];
-    for (const server of servers) {
-      const result = expandEnvironmentReferences([server], lookup);
-      missing.push(...result.missing);
-      expanded.push(result.servers[0] ?? server);
-    }
-    return { servers: expanded, missing };
-  },
-);
-
-/** Expands `${NAME}` references on one server transport, returning it when HTTP and fully set. */
-export const expandServerTransport = Effect.fn("mcpEnvironmentReferences.expandServerTransport")(
-  function* (
-    name: string,
-    transport: McpServerTransport,
-    spawner: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]>,
-  ) {
-    const {
-      servers: [ready],
-      missing,
-    } = yield* expandServerTransports([{ name, transport }], spawner);
     return {
-      ready: missing.length === 0 && ready?.transport.type === "http" ? ready : undefined,
-      missing,
+      ...expandEnvironmentReferences(
+        servers,
+        (name) => environment[name] ?? shell[name],
+        target === "ui",
+      ),
+      dynamic: true,
     };
   },
 );

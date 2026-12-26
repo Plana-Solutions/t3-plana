@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Alchemy from "alchemy";
+import * as Layer from "effect/Layer";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -74,17 +75,13 @@ export const makeDaytonaWakeHandlers = ({
   deleteBackup,
   provisioning,
 }: DaytonaWakeHandlersOptions) => {
-  const provideRuntime = <A, E>(effect: Effect.Effect<A, E, Alchemy.RuntimeContext>) =>
-    Effect.provideService(effect, Alchemy.RuntimeContext, runtimeContext);
-
   // The relay gets the reason only; provider error text stays in this Worker's log.
   const runFor = <A, E>(
     environmentId: EnvironmentId,
     reason: SandboxEnsureErrorReason,
     effect: Effect.Effect<A, E, Alchemy.RuntimeContext>,
-  ): Effect.Effect<A, SandboxEnsureRpcError> =>
+  ): Effect.Effect<A, SandboxEnsureRpcError, Alchemy.RuntimeContext> =>
     effect.pipe(
-      provideRuntime,
       Effect.tapError((cause) =>
         isRpcError(cause)
           ? Effect.void
@@ -94,6 +91,16 @@ export const makeDaytonaWakeHandlers = ({
         isRpcError(cause) ? cause : new SandboxEnsureRpcError({ environmentId, reason }),
       ),
     );
+
+  const accountAction =
+    <E>(
+      reason: SandboxEnsureErrorReason,
+      run: (environmentId: EnvironmentId) => Effect.Effect<void, E, Alchemy.RuntimeContext>,
+    ) =>
+    ({ userId }: SandboxAccountRequest) => {
+      const environmentId = sandboxEnvironmentIdForUser(userId);
+      return runFor(environmentId, reason, run(environmentId));
+    };
 
   // Long-polls Daytona until the sandbox reaches `status`; `wait` also returns at the next
   // settled state (`running`, `stopped`, `paused`). Undefined once the sandbox is gone.
@@ -201,10 +208,9 @@ export const makeDaytonaWakeHandlers = ({
       target: EnvironmentWakeTarget,
     ) {
       if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return false;
-      const found = yield* client.find(target.environmentId).pipe(
-        provideRuntime,
-        Effect.orElseSucceed(() => undefined),
-      );
+      const found = yield* client
+        .find(target.environmentId)
+        .pipe(Effect.orElseSucceed(() => undefined));
       return found !== undefined && !isGoneStatus(found.status);
     }),
 
@@ -238,115 +244,89 @@ export const makeDaytonaWakeHandlers = ({
       return { status: "starting" as const, environmentId };
     }),
 
-    restartSandbox: Effect.fn("SandboxWakeWorker.restartSandbox")(function* (
-      request: SandboxAccountRequest,
-    ) {
-      const environmentId = sandboxEnvironmentIdForUser(request.userId);
-      if (!provisioning) {
-        return yield* new SandboxEnsureRpcError({ environmentId, reason: "restart_failed" });
-      }
-      yield* runFor(
-        environmentId,
-        "restart_failed",
-        Effect.gen(function* () {
-          const found = yield* client.find(environmentId);
-          if (!found) {
-            return yield* new DaytonaWakeError({
-              message: `Daytona sandbox '${environmentId}' was not found`,
-            });
-          }
-          yield* found.sandbox.restartSandbox();
-          yield* client.waitUntilRunning(found.sandbox.sandboxId);
-        }),
-      );
-    }),
-
-    stopSandbox: Effect.fn("SandboxWakeWorker.stopSandbox")(function* ({
-      userId,
-    }: SandboxAccountRequest) {
-      const environmentId = sandboxEnvironmentIdForUser(userId);
-      yield* runFor(
-        environmentId,
-        "stop_failed",
-        Effect.gen(function* () {
-          // Search can miss a newly created sandbox for several seconds.
-          const found = yield* client.find(environmentId).pipe(
-            Effect.repeat({
-              schedule: Schedule.spaced(FIND_RETRY_DELAY),
-              until: (found) => found !== undefined,
-              times: FIND_MAX_RETRIES,
-            }),
-          );
-          if (!found) return;
-          const id = found.sandbox.sandboxId;
-          let status: string | undefined = found.status;
-          if (status !== "running" && status !== "paused" && status !== "stopped") {
-            if (isGoneStatus(status)) return;
-            status = yield* settle(id);
-          }
-          if (status === "running" || status === "paused") {
-            yield* found.sandbox.stopSandbox();
-            status = yield* waitForStatus(id, { wait_exact: "stopped" });
-          }
-          if (status === undefined || status === "stopped") return;
-          return yield* new SandboxEnsureRpcError({ environmentId, reason: "stop_failed" });
-        }),
-      );
-    }),
-
-    deleteSandbox: Effect.fn("SandboxWakeWorker.deleteSandbox")(function* (
-      request: SandboxAccountRequest,
-    ) {
-      const environmentId = sandboxEnvironmentIdForUser(request.userId);
-      const findLiveMatches = Effect.fnUntraced(function* () {
-        const liveIds: Array<string> = [];
-        let cursor: string | undefined;
-        let pages = 0;
-        do {
-          const page = yield* client.search({
-            labels: { name: environmentId },
-            ...(cursor ? { cursor } : {}),
+    restartSandbox: accountAction(
+      "restart_failed",
+      Effect.fn("SandboxWakeWorker.restartSandbox")(function* (environmentId) {
+        if (!provisioning)
+          return yield* new SandboxEnsureRpcError({ environmentId, reason: "restart_failed" });
+        const found = yield* client.find(environmentId);
+        if (!found)
+          return yield* new DaytonaWakeError({
+            message: `Daytona sandbox '${environmentId}' was not found`,
           });
-          for (const s of page.sandboxes) {
-            if ((s.name === undefined || s.name === environmentId) && !isGoneStatus(s.status)) {
-              liveIds.push(s.id);
+        yield* found.sandbox.restartSandbox();
+        yield* client.waitUntilRunning(found.sandbox.sandboxId);
+      }),
+    ),
+
+    stopSandbox: accountAction(
+      "stop_failed",
+      Effect.fn("SandboxWakeWorker.stopSandbox")(function* (environmentId) {
+        // Search can miss a newly created sandbox for several seconds.
+        const found = yield* client.find(environmentId).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced(FIND_RETRY_DELAY),
+            until: (found) => found !== undefined,
+            times: FIND_MAX_RETRIES,
+          }),
+        );
+        if (!found) return;
+        const id = found.sandbox.sandboxId;
+        let status: string | undefined = found.status;
+        if (status !== "running" && status !== "paused" && status !== "stopped") {
+          if (isGoneStatus(status)) return;
+          status = yield* settle(id);
+        }
+        if (status === "running" || status === "paused") {
+          yield* found.sandbox.stopSandbox();
+          status = yield* waitForStatus(id, { wait_exact: "stopped" });
+        }
+        if (status === undefined || status === "stopped") return;
+        return yield* new SandboxEnsureRpcError({ environmentId, reason: "stop_failed" });
+      }),
+    ),
+
+    deleteSandbox: accountAction(
+      "delete_failed",
+      Effect.fn("SandboxWakeWorker.deleteSandbox")(function* (environmentId) {
+        const findLiveMatches = Effect.fnUntraced(function* () {
+          const liveIds: Array<string> = [];
+          let cursor: string | undefined;
+          let pages = 0;
+          do {
+            const page = yield* client.search({
+              labels: { name: environmentId },
+              ...(cursor ? { cursor } : {}),
+            });
+            for (const s of page.sandboxes) {
+              if ((s.name === undefined || s.name === environmentId) && !isGoneStatus(s.status)) {
+                liveIds.push(s.id);
+              }
             }
-          }
-          cursor = page.next_cursor ?? undefined;
-          pages += 1;
-        } while (cursor && pages < MAX_DELETE_SEARCH_PAGES);
-        return { liveIds, truncated: cursor !== undefined };
-      });
+            cursor = page.next_cursor ?? undefined;
+            pages += 1;
+          } while (cursor && pages < MAX_DELETE_SEARCH_PAGES);
+          return { liveIds, truncated: cursor !== undefined };
+        });
 
-      yield* runFor(
-        environmentId,
-        "delete_failed",
-        Effect.gen(function* () {
-          const initial = yield* findLiveMatches();
-          yield* Effect.forEach(initial.liveIds, (id) => client.delete(id), { discard: true });
-          const remaining = initial.liveIds.length > 0 ? yield* findLiveMatches() : undefined;
-          if (initial.truncated || remaining?.truncated || (remaining?.liveIds.length ?? 0) > 0) {
-            return yield* new SandboxEnsureRpcError({ environmentId, reason: "delete_pending" });
-          }
-          yield* deleteBackup(environmentId);
-        }),
-      );
-    }),
+        const initial = yield* findLiveMatches();
+        yield* Effect.forEach(initial.liveIds, (id) => client.delete(id), { discard: true });
+        const remaining = initial.liveIds.length > 0 ? yield* findLiveMatches() : undefined;
+        if (initial.truncated || remaining?.truncated || (remaining?.liveIds.length ?? 0) > 0) {
+          return yield* new SandboxEnsureRpcError({ environmentId, reason: "delete_pending" });
+        }
+        yield* deleteBackup(environmentId);
+      }),
+    ),
 
-    keepSandboxAwake: Effect.fn("SandboxWakeWorker.keepSandboxAwake")(function* (
-      request: SandboxAccountRequest,
-    ) {
-      if (!provisioning) return;
-      const environmentId = sandboxEnvironmentIdForUser(request.userId);
-      yield* runFor(
-        environmentId,
-        "keep_awake_failed",
-        Effect.gen(function* () {
-          const found = yield* client.find(environmentId);
-          if (found?.status === "running") yield* found.sandbox.resetSandboxIdleTimer();
-        }),
-      );
-    }),
+    keepSandboxAwake: accountAction(
+      "keep_awake_failed",
+      Effect.fn("SandboxWakeWorker.keepSandboxAwake")(function* (environmentId) {
+        if (!provisioning) return;
+        const found = yield* client.find(environmentId);
+        if (found?.status === "running") yield* found.sandbox.resetSandboxIdleTimer();
+      }),
+    ),
 
     probeBootPhase: Effect.fn("SandboxWakeWorker.probeBootPhase")(function* (
       request: SandboxAccountRequest,
@@ -359,12 +339,9 @@ export const makeDaytonaWakeHandlers = ({
         return decodeSandboxBootPhase(
           yield* found.sandbox.files.readText(SANDBOX_BOOT_STATUS_PATH),
         );
-      }).pipe(
-        provideRuntime,
-        Effect.orElseSucceed(() => null),
-      );
+      }).pipe(Effect.orElseSucceed(() => null));
     }),
-  });
+  }).pipe(Layer.provide(Layer.succeed(Alchemy.RuntimeContext, runtimeContext)));
 };
 
 export const makeSandboxWakeHttpEffect = RpcServer.toHttpEffect(EnvironmentWakeRpcs).pipe(

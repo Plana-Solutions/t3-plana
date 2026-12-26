@@ -112,10 +112,14 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
     return yield* Effect.fail("Working files changed");
   if (!copy.hostDeployment) {
     yield* request(target + "/deploy", { commit: snapshot.revision.commit });
+    const { id, slug } = copy;
+    copy = (yield* listManaged).find((a) => a.id === id && a.slug === slug);
+    if (!copy || copy.repository === base.repository)
+      return yield* Effect.fail("Company assignment changed");
   }
   const deployed = yield* deployment(yield* request(target + "/source"));
   if (
-    (copy.hostDeployment && copy.hostDeployment !== deployed.id) ||
+    copy.hostDeployment !== deployed.id ||
     deployed.sourceCommit !== snapshot.revision.commit ||
     !Equal.equals(pinned, byPath(deployed.files))
   )

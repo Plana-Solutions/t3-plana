@@ -19,7 +19,6 @@ import {
   findOwner,
   inviteMember,
   isActivated,
-  isInviteError,
   type InviteContext,
   type InviteDeps,
 } from "./invite.ts";
@@ -239,15 +238,7 @@ export const planaProvisionPlugin = (
           ) {
             throw new APIError("NOT_FOUND");
           }
-          const result = await provisionCustomer(ctx.context, deps, ctx.body).catch(
-            (error: unknown) => {
-              if (isInviteError(error)) {
-                throw new APIError("CONFLICT", { message: error.message });
-              }
-              throw error;
-            },
-          );
-          return ctx.json(result);
+          return ctx.json(await provisionCustomer(ctx.context, deps, ctx.body));
         },
       ),
     },

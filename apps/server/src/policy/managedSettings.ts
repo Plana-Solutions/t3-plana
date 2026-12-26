@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   isRuntimeModeAbove,
+  sameJsonValue as jsonEqual,
   type ManagedPolicySetting,
   ProjectSettingsOverrides,
   type RuntimeMode,
@@ -10,9 +11,9 @@ import {
 import {
   DERIVED_SERVER_SETTING_KEYS,
   ENVIRONMENT_OVERRIDDEN_SERVER_SETTING_KEYS,
-  getNestedPath,
-  jsonValuesEqual,
-  setNestedPath,
+  applyManagedEntries,
+  getNestedPath as getPath,
+  setNestedPath as setPath,
   UNMANAGEABLE_SERVER_SETTING_KEYS,
   validateManagedServerSettings,
   type ValidatedManagedSettingEntry,
@@ -41,10 +42,6 @@ const syncIdleCompaction = (settings: ServerSettings): ServerSettings =>
   settings.idleCompaction === undefined
     ? settings
     : withIdleCompaction(settings, settings.idleCompaction);
-
-const getPath = getNestedPath;
-const setPath = setNestedPath;
-const jsonEqual = jsonValuesEqual;
 
 /** Fills keys `target` lacks from `defaults`, recursing into objects both sides hold. */
 const fillMissing = (target: unknown, defaults: unknown): unknown => {
@@ -223,10 +220,7 @@ export function makeManagedSettings(
   if (validated._tag === "Invalid") return validated;
   const { defaults, locks, decoded, builtIn } = validated;
 
-  const defaultsTree = defaults.reduce<unknown>(
-    (tree, entry) => setPath(tree, entry.segments, entry.value),
-    {},
-  );
+  const defaultsTree = applyManagedEntries({}, defaults);
   const lockEntries: ReadonlyArray<Lock> = locks.map((entry) => ({
     ...entry,
     decodedValue: getPath(decoded, entry.segments),
@@ -349,14 +343,7 @@ export function makeManagedSettings(
     settings: {
       keepStored,
       withDefaults: (persisted) => fillMissing(persisted, withoutLegacyChoices(persisted)),
-      defaults: syncIdleCompaction(
-        decodeSettings(
-          defaults.reduce<unknown>(
-            (tree, entry) => setPath(tree, entry.segments, entry.value),
-            builtIn,
-          ),
-        ),
-      ),
+      defaults: syncIdleCompaction(decodeSettings(applyManagedEntries(builtIn, defaults))),
       applyLocks,
       vetWrite,
       lockedPaths,

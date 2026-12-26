@@ -1,31 +1,18 @@
 import type { McpAppToolCall } from "../components/chat/McpAppFrame";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import {
-  environmentSessionGenerationAtom,
-  runAtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  ExecutorCaseArguments,
-  McpAppProjectRef,
-  type EnvironmentId,
-  type McpAppCallToolInput,
-} from "@t3tools/contracts";
+import { ExecutorCaseArguments, McpAppProjectRef, type EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
-import { connectionAtomRuntime } from "../connection/runtime";
 import { sidebarCatalog } from "../mcpAppPages/pageLinks";
-import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
+import { mcpAppPages, readPageData, type PageRead } from "../mcpAppPages/state";
 import { pageAppId } from "@t3tools/shared/mcpApp";
-import { mcpAppEnvironment } from "../state/mcpApps";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import {
   decodeListPage,
-  decodeProjectFileAccess,
   projectFromPage,
   findPropertyApp,
   ROOT_VIEW,
@@ -59,12 +46,7 @@ export const activeCaseResult = Atom.family(
     app,
     desk,
     key,
-  }: {
-    readonly environmentId: EnvironmentId;
-    readonly app: string;
-    readonly desk: string;
-    readonly key: string;
-  }) =>
+  }: McpAppProjectRef & { readonly environmentId: EnvironmentId }) =>
     Atom.make((get) => {
       const frame = get(mcpAppPages.framePool).find((entry) => {
         const args = entry.toolCall.arguments;
@@ -192,51 +174,13 @@ export const planaChatEnvironment = Atom.map(
   (catalog) => catalog?.environmentId ?? null,
 );
 
-const pagesConnection = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
-    const settings = get(serverEnvironment.settingsValueAtom(environmentId));
-    return settings === null ? null : mcpAppPagesConnectionKey(settings);
-  }).pipe(Atom.withLabel(`plana:pages-connection:${environmentId}`)),
-);
-
-type PageRequest = {
-  readonly environmentId: EnvironmentId;
-  readonly input: Extract<McpAppCallToolInput, { readOnlyName: string }>;
-};
-
-async function invoke(registry: AtomRegistry.AtomRegistry, request: PageRequest) {
-  const result = await runAtomCommand(registry, mcpAppEnvironment.callTool, request, {
-    reportFailure: false,
-    label: "environment-command:plana:app-tool",
-  });
-  return result._tag === "Success" && !result.value.isError ? result.value : null;
-}
-
-const appToolResult = Atom.family((request: PageRequest) =>
-  Atom.make((get) => {
-    const {
-      environmentId,
-      input: { pageTool },
-    } = request;
-    get(mcpAppPages.catalogChanges(environmentId));
-    get(mcpAppPages.changesFor(environmentId));
-    get(mcpAppPages.changesFor(environmentId, pageAppId(pageTool)));
-    get(pagesConnection(environmentId));
-    get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId));
-    return Effect.promise(() => invoke(get.registry, request));
-  }).pipe(
-    Atom.setIdleTTL("5 minutes"),
-    Atom.withLabel(`plana:app-tool:${request.input.readOnlyName}`),
-  ),
-);
-
 export function projectCaseRead(
   environmentId: EnvironmentId,
   app: { id: string; showCaseTool: string },
   desk: string,
   key: string,
 ) {
-  return appToolResult({
+  return readPageData({
     environmentId,
     input: {
       pageTool: app.showCaseTool,
@@ -246,96 +190,61 @@ export function projectCaseRead(
   });
 }
 
-const pageLimits = Atom.family((key: PageRequest) =>
-  Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.readOnlyName}`)),
-);
-
-const pageChain = Atom.family((key: PageRequest) =>
-  Atom.make((get) => {
-    const limit = get(pageLimits(key));
-    let request = appToolResult(key);
-    const seen = new Set<string>();
+const sidebarItems = Atom.family((key: PageRead) => {
+  const pageCount = Atom.make(1);
+  return Atom.make((get) => {
+    const limit = get(pageCount);
+    const registry = get.registry;
     const items: unknown[] = [];
-    let lastPage: { hasClosed: boolean; nextCursor: string } | undefined;
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    let hasClosed = false;
     for (;;) {
-      const result = AsyncResult.map(
-        get(request),
-        (value): unknown => value?.structuredContent ?? null,
+      const request = readPageData(
+        cursor
+          ? { ...key, input: { ...key.input, arguments: { ...key.input.arguments, cursor } } }
+          : key,
       );
-      const raw = result._tag === "Success" ? result.value : null;
-      const page = decodeListPage(raw);
+      const result = get(request);
+      const page = decodeListPage(AsyncResult.getOrElse(result, () => null)?.structuredContent);
+      const loading = AsyncResult.isInitial(result) || result.waiting;
       if (!page) {
-        return lastPage
-          ? {
-              result: AsyncResult.success({ ...lastPage, items }, { waiting: result.waiting }),
-              retry: request,
-            }
-          : { result };
-      }
-      items.push(...page.items);
-      const hasClosed = lastPage?.hasClosed ?? page.hasClosed === true;
-      const cursor = page.nextCursor;
-      const more = typeof cursor === "string" && cursor.length > 0 && !seen.has(cursor);
-      if (!more || seen.size + 1 >= limit) {
         return {
-          result: AsyncResult.success(
-            { items, hasClosed, nextCursor: more ? cursor : null },
-            { waiting: result.waiting },
-          ),
+          result: AsyncResult.success(cursor ? { items, hasClosed, nextCursor: cursor } : null, {
+            waiting: loading,
+          }),
+          more: () => registry.refresh(request),
         };
       }
-      lastPage = { hasClosed, nextCursor: cursor };
+      if (!cursor) hasClosed = page.hasClosed === true;
+      items.push(...page.items);
+      const next = page.nextCursor;
+      cursor = typeof next === "string" && next && !seen.has(next) ? next : undefined;
+      if (!cursor || seen.size + 1 >= limit) {
+        return {
+          result: AsyncResult.success(
+            { items, hasClosed, nextCursor: cursor ?? null },
+            { waiting: loading },
+          ),
+          more: () => registry.set(pageCount, limit + 1),
+        };
+      }
       seen.add(cursor);
-      request = appToolResult({
-        ...key,
-        input: { ...key.input, arguments: { ...key.input.arguments, cursor } },
-      });
     }
-  }).pipe(Atom.withLabel(`plana:pages:${key.input.readOnlyName}`)),
+  }).pipe(Atom.withLabel(`plana:pages:${key.input.readOnlyName}`));
+});
+
+const pageResults = Atom.family((key: PageRead) =>
+  Atom.map(sidebarItems(key), (state): AsyncResult.AsyncResult<unknown> => state.result),
 );
-
-const pagedTool = Atom.family((key: PageRequest) => Atom.map(pageChain(key), (c) => c.result));
-
 export const appTool = (
   environmentId: EnvironmentId,
   pageTool: string,
-  name: string,
-  args: Readonly<Record<string, unknown>> = {},
-) => pagedTool({ environmentId, input: { pageTool, readOnlyName: name, arguments: args } });
-
-export function showMoreItems(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  pageTool: string,
-  name: string,
+  readOnlyName: string,
   args: Readonly<Record<string, unknown>>,
-) {
-  const key = { environmentId, input: { pageTool, readOnlyName: name, arguments: args } };
-  const chain = registry.get(pageChain(key));
-  if (chain.result.waiting) return;
-  if (chain.retry) registry.refresh(chain.retry);
-  else registry.update(pageLimits(key), (count) => count + 1);
-}
+) => pageResults({ environmentId, input: { pageTool, readOnlyName, arguments: args } });
 
-export async function presignProjectFile(
-  registry: AtomRegistry.AtomRegistry,
-  {
-    environmentId,
-    pageTool,
-    name,
-    ...args
-  }: {
-    readonly environmentId: EnvironmentId;
-    readonly pageTool: string;
-    readonly name: string;
-    readonly desk: string;
-    readonly caseKey: string;
-    readonly key: string;
-  },
-) {
-  const result = await invoke(registry, {
-    environmentId,
-    input: { pageTool, readOnlyName: name, arguments: args },
-  });
-  return result ? decodeProjectFileAccess(result.structuredContent, args) : null;
+export function showMoreItems(registry: AtomRegistry.AtomRegistry, key: PageRead) {
+  const { result, more } = registry.get(sidebarItems(key));
+  if (!result.waiting) more();
 }

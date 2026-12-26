@@ -459,13 +459,10 @@ function useAppItems<A>(
           label: gt`Show more`,
           disabled: result.waiting,
           onClick: () =>
-            showMoreItems(
-              appAtomRegistry,
-              target.environmentId,
-              target.app.showCaseTool,
-              name,
-              args,
-            ),
+            showMoreItems(appAtomRegistry, {
+              environmentId: target.environmentId,
+              input: { pageTool: target.app.showCaseTool, readOnlyName: name, arguments: args },
+            }),
         }
       : null,
   };

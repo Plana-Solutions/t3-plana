@@ -1,7 +1,4 @@
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
   type ProviderInstanceId,
   type ServerSettings,
   type UsageLimitSourceId,
@@ -9,34 +6,17 @@ import {
   secretSettingsFields,
 } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { cursorClient } from "@t3tools/provider-cursor/client";
-import { fxClient } from "@t3tools/provider-fx/client";
-import { kiroClient } from "@t3tools/provider-kiro/client";
-import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
-import { piClient } from "@t3tools/provider-pi/client";
+import { providerClients } from "./provider/providerClients.ts";
 import { SOURCE_CONTROL_HOST_SECRET_FIELDS } from "./sourceControl/sourceControlHostSecrets.ts";
 import { makeSettingsSecretMapper, SECRET_REDACTED } from "@t3tools/shared/settingsSecrets";
 export { SECRET_REDACTED, type SettingsSecret } from "@t3tools/shared/settingsSecrets";
 
-const providerSecretFields = new Map([
-  ["codex", secretSettingsFields(CodexSettings)],
-  ["claudeAgent", secretSettingsFields(ClaudeSettings)],
-  ["antigravity", secretSettingsFields(AntigravitySettings)],
-  ...[
-    cursorClient,
-    fxClient,
-    kiroClient,
-    museClient,
-    openCodeClient,
-    piClient,
-    acpRegistryClient,
-  ].map(
-    (definition) =>
-      [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
+const providerSecretFields = new Map(
+  providerClients.definitions.map(
+    ({ driverKind, settingsSchema }) => [driverKind, secretSettingsFields(settingsSchema)] as const,
   ),
-]);
+);
 
 export const { mapSettingsSecrets, mapSettingsSecretValues, settingsHoldCredential } =
   makeSettingsSecretMapper(providerSecretFields, SOURCE_CONTROL_HOST_SECRET_FIELDS);

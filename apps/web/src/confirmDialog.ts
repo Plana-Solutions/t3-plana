@@ -28,8 +28,14 @@ let activeConfirmation: PendingConfirmation | null = null;
 let queuedConfirmations: PendingConfirmation[] = [];
 const listeners = new Set<() => void>();
 
+let closing: PromiseWithResolvers<void> | undefined;
+
 function publish(next: ConfirmDialogState): void {
   state = next;
+  if (next.status !== "closing") {
+    closing?.resolve();
+    closing = undefined;
+  }
   for (const listener of listeners) {
     listener();
   }
@@ -108,6 +114,14 @@ export function respondToConfirmDialog(confirmed: boolean): void {
     variant: state.variant,
     initialFocus: state.initialFocus,
   });
+}
+
+// A confirmed app can request navigation as soon as the tool returns. The dialog
+// still owns focus until its close transition finishes.
+export function waitForConfirmDialogClose() {
+  if (state.status !== "closing") return;
+  closing ??= Promise.withResolvers<void>();
+  return closing.promise;
 }
 
 export function completeConfirmDialogClose(): void {

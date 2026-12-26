@@ -56,7 +56,6 @@ import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { useManagedPolicy } from "../state/managedPolicy";
 import { isManagedExecutor } from "../plana/pageConfirmation";
 import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
-import { ProjectPropertyAction } from "../plana/ProjectPropertyAction";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
   projectChatTarget,
@@ -85,8 +84,7 @@ import {
 } from "./framePool";
 import { formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
-import { MCP_APP_HOST_CONTROLS_CSS } from "./hostControls";
-import { PLANA_PAGE_CSS } from "~/plana/mcpPageStyles";
+import { MCP_APP_HOST_CSS } from "./hostControls";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 
 const NO_ARGUMENTS = {};
@@ -368,14 +366,7 @@ function PooledPage({
         toolCall={toolCall}
         active={active}
         handlers={handlers}
-        hostControlsCss={MCP_APP_HOST_CONTROLS_CSS}
-        documentCss={
-          !executor || state?._tag !== "ready"
-            ? undefined
-            : appId === propertyApp?.id
-              ? PLANA_PAGE_CSS
-              : ""
-        }
+        hostCss={MCP_APP_HOST_CSS}
       />
     </>
   );
@@ -628,19 +619,6 @@ export function McpAppPageView({
           projectApp?.filesTool === pageTool ? (
             <FolderImport header environmentId={environmentId} app={found.app.id} />
           ) : null}
-          {displayedProject?.supportsPropertyLinks && (
-            <ProjectPropertyAction
-              key={JSON.stringify([
-                environmentId,
-                pageTool,
-                displayedProject.desk,
-                displayedProject.key,
-              ])}
-              appId={pageAppId(pageTool)}
-              environmentId={environmentId}
-              project={displayedProject}
-            />
-          )}
           {projectApp?.showCaseTool === pageTool ? (
             displayedProject && (
               <ProjectChatAction

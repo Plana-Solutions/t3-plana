@@ -9329,15 +9329,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "baaf07d893736ec8": "Créer",
   "777bcd512498bc96": "Partagés avec moi",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
-  "5d6280780d12d0ab": "Nom ou désignation du bien",
-  "99f6453e24717501": "Impossible de créer le bien.",
-  "669732096f737c8f": "Impossible de créer le projet.",
   "9cdee20b768684da": "Nouveau bien",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
@@ -23175,42 +23171,7 @@
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "ff9b71ac1fb5a900": "Dissocier le bien",
-  "4564aaafeb198a15": "Associer un bien",
-  "4fdae16f6bd4c614": "Rechercher des biens",
-  "944c158c116e8ea2": "Créer et associer",
-  "89d78f39e9542fc0": [
-    "Dissocier ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de ce projet ? Le bien et ses fichiers seront conservés."
-  ],
-  "919cc093139c4743": "Impossible de charger les biens.",
-  "d57344b61e27b12d": [
-    "Créer ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " et l’associer à ce projet ?"
-  ],
-  "75b277a4a60c9eba": "Aucun bien trouvé.",
-  "9e0e71048f2e77ca": "Archivé",
-  "58a56cb3f0905132": "Afficher plus",
-  "ef6d3e1bec38205f": "Impossible de mettre à jour les liens avec les biens.",
-  "6732783eb49f39de": "Supprimer le projet ?",
-  "190a93912cd6f8e5": "Impossible de mettre à jour le projet.",
-  "fc63d8a53889b8b7": "Aucun projet supprimé.",
-  "ae941769cc6d8b56": "Restaurer le projet",
-  "574d769b71b6aade": "Clôturer le projet",
-  "719dc840fb34f05c": "Rouvrir le projet",
-  "8a71aa97fd850811": "Supprimer le projet",
   "d6c8fad26b565faa": "Supprimé",
-  "3c2751eb97f2c61f": "Le projet sera supprimé pour toute l’organisation. Les discussions, les fichiers et les liens avec les biens seront conservés. Vous pourrez le restaurer sous Paramètres → Organisation → Corbeille.",
-  "afd5ff761625cc9a": "Corbeille",
-  "7a18660403650f50": "Impossible de charger les projets.",
   "b00468fb9cdc79db": "Approbation de l’appareil en attente.",
   "cee77bf216e366f3": "Mettez le serveur à jour pour utiliser les discussions secondaires.",
   "f33418d1acd8ecb5": "Connectez-vous pour accéder à votre espace de travail.",
@@ -23225,14 +23186,7 @@
   ],
   "1175db73781c5e3e": "Espaces de travail indisponibles. Contactez votre administrateur.",
   "5f816dd865e07e5f": "Connexion impossible à votre espace de travail. Réessayez.",
-  "0341469b22fb6b49": "Supprimer le bien ?",
-  "0cbc91e8279784cb": "Ce bien sera supprimé pour toute votre organisation. Vous pourrez le restaurer dans Paramètres → Organisation → Corbeille.",
-  "2ebb5dce188c7548": "Impossible de mettre à jour le bien.",
   "f03b8f83cc083a23": "Actions sur le bien",
-  "2a0c0d5f8639b76c": "Aucun bien supprimé.",
-  "bed9527054ac5e1b": "Restaurer le bien",
-  "9b20df3e21a3d401": "Renommer",
-  "74c812741b0107d0": "Supprimer le bien",
   "30f7358d3c74cea2": [["server"], " nécessite une connexion"],
   "0382861f045492b5": [
     "Envoyé par ",
@@ -23265,7 +23219,6 @@
   "9a7c5f805f0599d9": "Désactivé dans les paramètres. L’application reste connectée.",
   "6807714cb21d7d7b": "Fonctionne sur cet ordinateur. L’application reste connectée.",
   "887dd7d6d8814128": "Serveurs configurés par vos agents. L’ajout copie le serveur ici sans modifier leurs fichiers.",
-  "43f59792a9d2f5fa": "Chargez la suite pour rechercher les biens supprimés.",
   "b4954cddb49bfa0f": "Type de connexion",
   "0e53eb37f6a4f5e7": ["Ces paramètres seront ignorés : ", ["settings"], "."],
   "41afd7df5d417dd2": "Tous les agents peuvent utiliser ce serveur sans modifier leur configuration.",
@@ -23290,5 +23243,7 @@
   "d50bfefe9b7076c2": "La passerelle MCP est désactivée. Vous ne pouvez pas vous connecter ici et les agents ne peuvent pas utiliser ces connexions.",
   "e5be373f2ed5006d": "Vos collègues peuvent voir cette conversation et les messages précédents. Vous approuvez ou refusez chaque message proposé.",
   "a3c77235143b874e": "En attente du chargement de la connexion.",
-  "fc3218b755579619": "Vérification de la connexion…"
+  "fc3218b755579619": "Vérification de la connexion…",
+  "4fb7ff89f6c5f46c": "Corbeille",
+  "7b0aa21dde485b57": "Ouvrir"
 }

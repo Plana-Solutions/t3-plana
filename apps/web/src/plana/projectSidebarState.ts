@@ -25,13 +25,12 @@ import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import {
   decodeListPage,
   decodeProjectFileAccess,
-  decodeProjectCase,
   findPropertyApp,
   ROOT_VIEW,
   type PlanaSidebarView,
   type ProjectFileTarget,
 } from "./projectSidebar.logic";
-import { clearCachedSidebar, readCachedSidebarCatalog } from "./sidebarCache";
+import { readCachedSidebarCatalog } from "./sidebarCache";
 import { isHostedExecutorPages, STARTING_LOOK } from "./startingLook";
 import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 
@@ -222,13 +221,10 @@ const pagesConnection = Atom.family((environmentId: EnvironmentId) =>
 
 type PageRequest = {
   readonly environmentId: EnvironmentId;
-  readonly input: Extract<McpAppCallToolInput, { pageTool: string; name: string }>;
+  readonly input: Extract<McpAppCallToolInput, { readOnlyName: string }>;
 };
 
-async function invoke(
-  registry: AtomRegistry.AtomRegistry,
-  request: { environmentId: EnvironmentId; input: McpAppCallToolInput },
-) {
+async function invoke(registry: AtomRegistry.AtomRegistry, request: PageRequest) {
   const result = await runAtomCommand(registry, mcpAppEnvironment.callTool, request, {
     reportFailure: false,
     label: "environment-command:plana:app-tool",
@@ -240,23 +236,18 @@ const appToolResult = Atom.family((request: PageRequest) =>
   Atom.make((get) => {
     const {
       environmentId,
-      input: { pageTool, name, arguments: args },
+      input: { pageTool },
     } = request;
-    const files = name === pageAppId(pageTool) + ".show_files";
-    if (files) get(mcpAppPages.catalogChanges(environmentId));
+    get(mcpAppPages.catalogChanges(environmentId));
     get(mcpAppPages.changesFor(environmentId));
     get(mcpAppPages.changesFor(environmentId, pageAppId(pageTool)));
     get(pagesConnection(environmentId));
     get(environmentSessionGenerationAtom(connectionAtomRuntime, environmentId));
-    return Effect.promise(() =>
-      invoke(
-        get.registry,
-        files
-          ? { environmentId, input: { pageTool, readOnlyName: name, arguments: args } }
-          : request,
-      ),
-    );
-  }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),
+    return Effect.promise(() => invoke(get.registry, request));
+  }).pipe(
+    Atom.setIdleTTL("5 minutes"),
+    Atom.withLabel(`plana:app-tool:${request.input.readOnlyName}`),
+  ),
 );
 
 export function projectCaseRead(
@@ -267,7 +258,11 @@ export function projectCaseRead(
 ) {
   return appToolResult({
     environmentId,
-    input: { pageTool: app.showCaseTool, name: app.id + ".cases.get", arguments: { desk, key } },
+    input: {
+      pageTool: app.showCaseTool,
+      readOnlyName: app.id + ".page.cases.get",
+      arguments: { desk, key },
+    },
   });
 }
 
@@ -293,7 +288,7 @@ export function projectFilesRead(
     environmentId,
     input: {
       pageTool,
-      name,
+      readOnlyName: name,
       arguments: {
         desk: args.desk,
         caseKey: args.caseKey,
@@ -304,7 +299,7 @@ export function projectFilesRead(
 }
 
 const pageLimits = Atom.family((key: PageRequest) =>
-  Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.name}`)),
+  Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.readOnlyName}`)),
 );
 
 const pageChain = Atom.family((key: PageRequest) =>
@@ -314,8 +309,6 @@ const pageChain = Atom.family((key: PageRequest) =>
     const seen = new Set<string>();
     const items: unknown[] = [];
     let lastPage: Record<string, unknown> | undefined;
-    const permissions: { supportsPropertyUpdates?: boolean; supportsProjectDeletion?: boolean } =
-      {};
     for (;;) {
       const result = AsyncResult.map(
         get(request),
@@ -331,31 +324,25 @@ const pageChain = Atom.family((key: PageRequest) =>
             }
           : { result };
       }
-      // An omitted flag on a later cursor must not undo an earlier denial.
-      for (const flag of ["supportsPropertyUpdates", "supportsProjectDeletion"] as const) {
-        if (Object.hasOwn(page, flag)) {
-          permissions[flag] = permissions[flag] !== false && page[flag] === true;
-        }
-      }
       items.push(...page.items);
       const cursor = page.nextCursor;
       const more = typeof cursor === "string" && cursor.length > 0 && !seen.has(cursor);
       if (!more || seen.size + 1 >= limit) {
         return {
           result: AsyncResult.success(
-            { ...page, ...permissions, items, nextCursor: more ? cursor : null },
+            { ...page, items, nextCursor: more ? cursor : null },
             { waiting: result.waiting },
           ),
         };
       }
-      lastPage = { ...page, ...permissions, nextCursor: cursor };
+      lastPage = { ...page, nextCursor: cursor };
       seen.add(cursor);
       request = appToolResult({
         ...key,
         input: { ...key.input, arguments: { ...key.input.arguments, cursor } },
       });
     }
-  }).pipe(Atom.withLabel(`plana:pages:${key.input.name}`)),
+  }).pipe(Atom.withLabel(`plana:pages:${key.input.readOnlyName}`)),
 );
 
 const pagedTool = Atom.family((key: PageRequest) => Atom.map(pageChain(key), (c) => c.result));
@@ -365,7 +352,7 @@ export const appTool = (
   pageTool: string,
   name: string,
   args: Readonly<Record<string, unknown>> = {},
-) => pagedTool({ environmentId, input: { pageTool, name, arguments: args } });
+) => pagedTool({ environmentId, input: { pageTool, readOnlyName: name, arguments: args } });
 
 export function showMoreItems(
   registry: AtomRegistry.AtomRegistry,
@@ -374,89 +361,11 @@ export function showMoreItems(
   name: string,
   args: Readonly<Record<string, unknown>>,
 ) {
-  const key = { environmentId, input: { pageTool, name, arguments: args } };
+  const key = { environmentId, input: { pageTool, readOnlyName: name, arguments: args } };
   const chain = registry.get(pageChain(key));
   if (chain.result.waiting) return;
   if (chain.retry) registry.refresh(chain.retry);
   else registry.update(pageLimits(key), (count) => count + 1);
-}
-
-function refreshApp(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  app: string,
-) {
-  clearCachedSidebar(environmentId);
-  mcpAppPages.applyPagesChanged(registry, environmentId, { app });
-}
-
-export async function saveProperty(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  app: { readonly id: string; readonly showPropertyTool: string },
-  change:
-    | { readonly title: string }
-    | { readonly id: string; readonly title: string }
-    | { readonly id: string; readonly archived: boolean },
-) {
-  const result = await invoke(registry, {
-    environmentId,
-    input: {
-      pageTool: app.showPropertyTool,
-      name: `${app.id}.properties.${"id" in change ? "update" : "create"}`,
-      arguments: change,
-    },
-  });
-  if (!result) return false;
-  refreshApp(registry, environmentId, app.id);
-  return true;
-}
-
-export async function createBlankProject(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  app: { readonly id: string; readonly showCaseTool: string },
-  title: string,
-) {
-  const result = await invoke(registry, {
-    environmentId,
-    input: { pageTool: app.showCaseTool, name: `${app.id}.cases.create`, arguments: { title } },
-  });
-  if (!result) return null;
-  refreshApp(registry, environmentId, app.id);
-  return decodeProjectCase(result.structuredContent)[0] ?? null;
-}
-
-export type ProjectLifecycleChange =
-  | { readonly action: "setState"; readonly state: string }
-  | { readonly action: "delete" | "restore" };
-
-export async function changeProject(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  appId: string,
-  project: { readonly desk: string; readonly key: string },
-  change:
-    | ProjectLifecycleChange
-    | { readonly action: "update"; readonly title: string }
-    | {
-        readonly action: "linkProperties" | "unlinkProperties";
-        readonly properties: readonly string[];
-        readonly create?: { title: string };
-      },
-) {
-  const { action, ...args } = change;
-  const result = await invoke(registry, {
-    environmentId,
-    input: {
-      pageTool: `${appId}.show_case`,
-      name: `${appId}.cases.${action}`,
-      arguments: { desk: project.desk, key: project.key, ...args },
-    },
-  });
-  if (!result) return false;
-  refreshApp(registry, environmentId, appId);
-  return true;
 }
 
 export async function presignProjectFile(
@@ -477,7 +386,7 @@ export async function presignProjectFile(
 ) {
   const result = await invoke(registry, {
     environmentId,
-    input: { pageTool, name, arguments: args },
+    input: { pageTool, readOnlyName: name, arguments: args },
   });
   return result ? decodeProjectFileAccess(result.structuredContent, args) : null;
 }

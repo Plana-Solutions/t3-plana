@@ -10223,15 +10223,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "baaf07d893736ec8": "Utwórz",
   "777bcd512498bc96": "Udostępnione mi",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
-  "5d6280780d12d0ab": "Nazwa lub oznaczenie nieruchomości",
-  "99f6453e24717501": "Nie udało się utworzyć nieruchomości.",
-  "669732096f737c8f": "Nie udało się utworzyć projektu.",
   "9cdee20b768684da": "Nowa nieruchomość",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
@@ -24705,42 +24701,7 @@
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
   "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "ff9b71ac1fb5a900": "Odłącz nieruchomość",
-  "4564aaafeb198a15": "Połącz nieruchomość",
-  "4fdae16f6bd4c614": "Szukaj nieruchomości",
-  "944c158c116e8ea2": "Utwórz i połącz",
-  "89d78f39e9542fc0": [
-    "Odłączyć ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " od tego projektu? Nieruchomość i jej pliki zostaną zachowane."
-  ],
-  "919cc093139c4743": "Nie udało się wczytać nieruchomości.",
-  "d57344b61e27b12d": [
-    "Utworzyć ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " i połączyć z tym projektem?"
-  ],
-  "75b277a4a60c9eba": "Nie znaleziono nieruchomości.",
-  "9e0e71048f2e77ca": "Zarchiwizowano",
-  "58a56cb3f0905132": "Pokaż więcej",
-  "ef6d3e1bec38205f": "Nie udało się zaktualizować powiązań nieruchomości.",
-  "6732783eb49f39de": "Usunąć projekt?",
-  "190a93912cd6f8e5": "Nie udało się zaktualizować projektu.",
-  "fc63d8a53889b8b7": "Brak usuniętych projektów.",
-  "ae941769cc6d8b56": "Przywróć projekt",
-  "574d769b71b6aade": "Zamknij projekt",
-  "719dc840fb34f05c": "Otwórz projekt ponownie",
-  "8a71aa97fd850811": "Usuń projekt",
   "d6c8fad26b565faa": "Usunięto",
-  "3c2751eb97f2c61f": "Projekt zostanie usunięty dla wszystkich w organizacji. Czaty, pliki i powiązania z nieruchomościami zostaną zachowane. Projekt można przywrócić w sekcji Ustawienia → Organizacja → Kosz.",
-  "afd5ff761625cc9a": "Kosz",
-  "7a18660403650f50": "Nie udało się wczytać projektów.",
   "b00468fb9cdc79db": "Oczekiwanie na zatwierdzenie urządzenia.",
   "cee77bf216e366f3": "Zaktualizuj serwer, aby korzystać z czatów bocznych.",
   "f33418d1acd8ecb5": "Zaloguj się, aby połączyć się z obszarem roboczym.",
@@ -24755,14 +24716,7 @@
   ],
   "1175db73781c5e3e": "Obszary robocze są niedostępne. Skontaktuj się z administratorem.",
   "5f816dd865e07e5f": "Nie udało się połączyć z obszarem roboczym. Spróbuj ponownie.",
-  "0341469b22fb6b49": "Usunąć nieruchomość?",
-  "0cbc91e8279784cb": "Nieruchomość zostanie usunięta dla całej organizacji. Można ją przywrócić w sekcji Ustawienia → Organizacja → Kosz.",
-  "2ebb5dce188c7548": "Nie udało się zaktualizować nieruchomości.",
   "f03b8f83cc083a23": "Działania na nieruchomości",
-  "2a0c0d5f8639b76c": "Brak usuniętych nieruchomości.",
-  "bed9527054ac5e1b": "Przywróć nieruchomość",
-  "9b20df3e21a3d401": "Zmień nazwę",
-  "74c812741b0107d0": "Usuń nieruchomość",
   "30f7358d3c74cea2": [["server"], " wymaga logowania"],
   "0382861f045492b5": [
     "Nadawca: ",
@@ -24791,7 +24745,6 @@
   "9a7c5f805f0599d9": "Wyłączono w ustawieniach. Aplikacja zachowuje sesję.",
   "6807714cb21d7d7b": "Działa na tym komputerze. Aplikacja zachowuje sesję.",
   "887dd7d6d8814128": "Serwery z konfiguracji agentów. Dodanie kopiuje serwer tutaj bez zmiany ich plików.",
-  "43f59792a9d2f5fa": "Wczytaj więcej, aby znaleźć usunięte nieruchomości.",
   "b4954cddb49bfa0f": "Typ połączenia",
   "0e53eb37f6a4f5e7": ["Te ustawienia zostaną pominięte: ", ["settings"], "."],
   "41afd7df5d417dd2": "Wszyscy agenci mogą używać tego serwera bez zmiany swojej konfiguracji.",
@@ -24816,5 +24769,7 @@
   "d50bfefe9b7076c2": "Brama MCP jest wyłączona. Nie możesz się tutaj zalogować, a agenci nie mogą używać tych danych logowania.",
   "e5be373f2ed5006d": "Współpracownicy widzą ten czat i wcześniejsze wiadomości. Każdą proponowaną wiadomość zatwierdzasz lub odrzucasz.",
   "a3c77235143b874e": "Oczekiwanie na wczytanie logowania.",
-  "fc3218b755579619": "Sprawdzanie połączenia…"
+  "fc3218b755579619": "Sprawdzanie połączenia…",
+  "4fb7ff89f6c5f46c": "Kosz",
+  "7b0aa21dde485b57": "Otwórz"
 }

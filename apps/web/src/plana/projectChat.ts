@@ -47,29 +47,25 @@ export const selectedProject = Atom.family(
       const matches = (item: ProjectCase) => item.desk === desk && item.key === key;
       const displayed = decodeProjectCase(current?.case).find(matches);
       // Key per project so switching between recent projects keeps warm SWR data.
-      const cacheKey = sidebarCacheKey(environmentId, `${app.id}.cases.get`, { desk, key });
-      if (displayed?.states || displayed?.deletedAt)
-        return { ...view, project: displayed, cacheKey, liveCase: current?.case };
-      const result = get(
-        appTool(environmentId, app.showCaseTool, `${app.id}.cases.get`, { desk, key }),
-      );
+      const name = `${app.id}.page.cases.get`;
+      const cacheKey = sidebarCacheKey(environmentId, name, { desk, key });
+      if (displayed) return { ...view, project: displayed, cacheKey, liveCase: current?.case };
+      const result = get(appTool(environmentId, app.showCaseTool, name, { desk, key }));
       const liveCase = AsyncResult.getOrElse(result, () => null);
       const fetched = decodeProjectCase(liveCase).find(matches);
       const loading = AsyncResult.isInitial(result) || result.waiting;
-      let base = displayed ?? fetched;
-      if (!base && loading) {
-        const listKey = sidebarCacheKey(environmentId, `${app.id}.cases.list`, OPEN_PROJECTS);
-        base =
+      let project = fetched;
+      if (!project && loading) {
+        const listKey = sidebarCacheKey(environmentId, `${app.id}.page.cases.list`, OPEN_PROJECTS);
+        project =
           decodeProjectCase(readCachedSidebarTool(cacheKey)).find(matches) ??
           decodeProjectCases(readCachedSidebarTool(listKey)).find(matches);
       }
-      const project =
-        base && fetched?.states && !base.states ? { ...base, states: fetched.states } : base;
       return {
         ...view,
         project,
         cacheKey,
-        liveCase: fetched ? liveCase : displayed ? current?.case : undefined,
+        liveCase: fetched ? liveCase : undefined,
       };
     }),
 );

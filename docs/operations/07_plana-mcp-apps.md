@@ -20,7 +20,7 @@ A page tool that takes `project: { app, desk, key }` is the app's **project page
 
 A page with no other arguments still appears in the Apps section when `project` is optional. When `project` is required, the page is project-only and the app appears with no global entry. If several tools qualify, the first by name wins. Hidden apps have no `projectTool`.
 
-An app that supplies Plana's project pages must also provide `cases.update`: the project sidebar always offers Rename.
+Page calls must target a tool listed for the same app. The page host never translates a missing tool into an Executor gateway call.
 
 ### Navigating between records
 
@@ -32,7 +32,7 @@ When the host advertises `hostCapabilities.experimental["plana/project-file-prev
 `show_case` and project-scoped `show_files` can open a file from a user click. Send
 `ui/open-link` with the same `#page=show_case&desk=general&key=4` fragment and add
 `fileKey` and `fileName` through `URLSearchParams`. Use the object key from the listing.
-The host checks the active project and requests fresh access through `files.presign`.
+The host checks the active project and requests fresh access through `page.files.presign`.
 Keep signed URLs out of navigation and model context. For hosts without this capability,
 the app can still request a download link.
 
@@ -107,24 +107,11 @@ In the generic Apps menu, add `collection` to group rows under an app-supplied h
 
 A `create` row opens a form. Its target must be a model-visible, app-callable page of the same app with `readOnlyHint: true`. Opening or refreshing the page must never create a record. On submission, call the same app operation that agents use. Keep validation and duplicate handling there. Return updated rows on the next `list_items` call. Existing clients display the action as an ordinary page link.
 
-### Project lifecycle
+### Project and property lifecycle
 
-Return `nextState` on a case to choose the target for Close or Reopen. Use a state object
-accepted by `cases.setState` by name, or `null` to offer neither action. Older copies that
-omit it use the first completed or open state. Include `supportsPropertyUpdates` on the case
-to avoid fetching the property list for linked property menus. The app must still validate
-every change. A deleted-project listing must identify deleted records with `deletedAt`.
+The property provider opens `overview` with an optional `action` of `newProject`, `newProperty` or `trash`. Opening a form is read-only. The app owns the forms, project links, state transitions and recovery. Keep existing IDs and links when restoring records. A deleted project must return `deletedAt` so T3 can prevent new project chats.
 
-### Property lifecycle
-
-Property apps can advertise `supportsPropertyUpdates` on `properties.list`. An explicit
-false disables the actions. For older apps, Plana treats a boolean `archived` on list
-records as the lifecycle contract. Omit it for read-only lists without update support.
-
-- `properties.update({ id, title })` renames an existing property without changing its ID.
-- `properties.update({ id, archived })` archives or restores it without deleting files or project links.
-- `properties.list({ includeArchived: true })` returns both active and archived records with
-  their archive state, including on subsequent pages. The default list excludes archived records.
+Expose `page.cases.list`, `page.cases.get`, `page.properties.list` and `page.files.presign` with `readOnlyHint: true`, the page resource URI and app-only visibility. Sidebar reads use the installed slug as a prefix. Bind page helpers and agent operations to the same handlers. Declare mutations separately from reads so the host can request confirmation. Release the app and host together.
 
 ## 3. Support in-place updates (`ui/notifications/tool-result`)
 
@@ -133,7 +120,7 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 - Always listen for repeated `ui/notifications/tool-input` and `ui/notifications/tool-result` messages over `postMessage` and re-render from `params.structuredContent` (do not assume they arrive only once at load).
 - When calling tools from inside the page (`tools/call`), prefix tool names with `<app-slug>.<tool>` (derived from `hostContext.toolInfo.tool.name` in the `ui/initialize` response if the page shouldn't hardcode its slug).
 - Use the host-injected CSS variables rather than hardcoding colors or fonts so the app automatically matches the organization's Plana theme and light/dark mode.
-- Property template copies share the [Plana page stylesheet](../../apps/web/src/plana/mcpPage.css). Keep the template's semantic classes stable across copies. Change shared spacing, typography and row layouts there, and check the published MCP resource against the stylesheet when changing markup. The frame reuses one stylesheet per document, so replacement tool results and theme changes must reuse the same structure and CSS variables.
+- Keep layout and component styles in the app resource. Read the host font faces from `hostContext.styles.css.fonts` when available.
 
 ## 4. Live auto-refresh
 

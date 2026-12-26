@@ -157,7 +157,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   completes a configured MCP server tool call", "Layer 2 verifies Standard Webhooks challenge,
   rejects invalid HMAC, delivers executor.app_event, renews, and unsubscribes on scope close", "Layer 2
   degrades silently when MCP server does not support events/subscribe"),
-  `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("updates the stylesheet and row
+  `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("updates the row
   call without reloading the app"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").
 - **Apps supply sidebar collections.** Generic app rows can group records and open a creation form on a read-only page of the same app. An inbox or checklist needs no property tools. See `apps/server/src/mcpApps/McpAppPages.test.ts` ("lists pages, sidebar pages and list_items rows") and `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` ("drills into a project").
@@ -175,21 +175,15 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   of age, including after undoing a discard. `apps/web/src/lib/discardComposerDraft.test.ts`,
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
   and `apps/web/src/plana/projectSidebarState.test.ts`.
-- **Property links belong to the selected project.** Linking and unlinking send only the
-  chosen property IDs to the current app, desk and case. A missing property can be created
-  and linked in a single action. `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
+- **Executor owns project and property changes.** Creation and Trash open read-only overview
+  forms. The app handles linking, renaming, closing, archiving, deletion and recovery.
+  T3 keeps linked chats and files accessible and blocks new chats for deleted projects.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
 - **Project files open in the right panel.** Previewing a file from a project needs no
   chat. The file key, app, desk and case identify the selection. Only a matching Executor
   response can supply the file context for a message.
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` and
   `apps/web/src/plana/projectSidebarState.test.ts`.
-- **Property deletion is reversible.** Renaming preserves the property ID. Confirmed deletion
-  archives the property for the organization. Restoring it from Trash uses the same ID.
-  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
-- **Closing and deleting projects are reversible.** Closed projects can still start chats.
-  Deleting requires confirmation. Deleted projects keep existing chats and files accessible
-  but cannot start new project chats or change property links until restored.
-  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
 - **The relay wakes a user's sandbox.** Only the account's own sandbox environment
   (`sandboxEnvironmentIdForUser`) is woken; other environments connect as upstream's do. One
   per-account Durable Object runs each wake, so concurrent connects and ensure polls cause one

@@ -3,7 +3,6 @@ import {
   EXECUTOR_TRACKER,
   EXECUTOR_HOST,
   ExecutorCase,
-  ExecutorCaseState,
   ExecutorItemsPage,
   executorDeskScope,
   McpAppContextObject,
@@ -55,15 +54,10 @@ export type PropertySelection = typeof PropertyRef.Type;
 
 const ProjectCase = Schema.Struct({
   ...ExecutorCase.fields,
-  states: Schema.optional(Schema.Array(ExecutorCaseState)),
-  nextState: Schema.optional(Schema.NullOr(ExecutorCaseState)),
-  supportsPropertyUpdates: Schema.optional(Schema.Boolean),
   properties: Schema.optional(Schema.Array(PropertyRef)),
   sidebarSections: Schema.optional(
     Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
   ),
-  supportsPropertyLinks: Schema.optional(Schema.Boolean),
-  supportsProjectDeletion: Schema.optional(Schema.Boolean),
   deletedAt: Text,
 });
 export type ProjectCase = typeof ProjectCase.Type;
@@ -71,16 +65,12 @@ export type ProjectCase = typeof ProjectCase.Type;
 const Property = Schema.Struct({
   ...PropertyRef.fields,
   subtitle: Text,
-  archived: Schema.optional(Schema.Boolean),
 });
 const decodeItemsPage = Schema.decodeUnknownOption(ExecutorItemsPage);
 
-// Flags of a different type are read as absent or false rather than dropping the page.
 const ListPage = Schema.Struct({
   ...ExecutorItemsPage.fields,
   nextCursor: Schema.optional(Schema.Unknown),
-  supportsPropertyUpdates: Schema.optionalKey(Schema.Unknown),
-  supportsProjectDeletion: Schema.optionalKey(Schema.Unknown),
 });
 const decodeListPageOption = Schema.decodeUnknownOption(ListPage);
 export const decodeListPage = (raw: unknown) => Option.getOrUndefined(decodeListPageOption(raw));

@@ -9226,15 +9226,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Översikt",
-  "baaf07d893736ec8": "Skapa",
   "777bcd512498bc96": "Delat med mig",
   "8c832a04815bdfdd": "Chattar",
   "40dd8ed894fb6039": "Inga chattar utanför projekt.",
   "3a16e63273d7d383": "Projekt",
   "2a63e8ae6c452300": "Inga öppna projekt.",
-  "5d6280780d12d0ab": "Fastighetsnamn eller fastighetsbeteckning",
-  "99f6453e24717501": "Kunde inte skapa fastigheten.",
-  "669732096f737c8f": "Kunde inte skapa projektet.",
   "9cdee20b768684da": "Ny fastighet",
   "f2308757ebc94c9d": "Fastigheter",
   "98a7c1a47c931ca6": "Inga fastigheter än.",
@@ -22913,42 +22909,7 @@
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
   "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "ff9b71ac1fb5a900": "Koppla bort fastighet",
-  "4564aaafeb198a15": "Koppla fastighet",
-  "4fdae16f6bd4c614": "Sök fastigheter",
-  "944c158c116e8ea2": "Skapa och koppla",
-  "89d78f39e9542fc0": [
-    "Vill du koppla bort ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " från projektet? Fastigheten och dess filer finns kvar."
-  ],
-  "919cc093139c4743": "Kunde inte läsa in fastigheter.",
-  "d57344b61e27b12d": [
-    "Vill du skapa ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " och koppla fastigheten till projektet?"
-  ],
-  "75b277a4a60c9eba": "Inga fastigheter hittades.",
-  "9e0e71048f2e77ca": "Arkiverad",
-  "58a56cb3f0905132": "Visa fler",
-  "ef6d3e1bec38205f": "Kunde inte uppdatera fastighetskopplingarna.",
-  "6732783eb49f39de": "Ta bort projektet?",
-  "190a93912cd6f8e5": "Kunde inte uppdatera projektet.",
-  "fc63d8a53889b8b7": "Inga borttagna projekt.",
-  "ae941769cc6d8b56": "Återställ projekt",
-  "574d769b71b6aade": "Avsluta projekt",
-  "719dc840fb34f05c": "Öppna projekt igen",
-  "8a71aa97fd850811": "Ta bort projekt",
   "d6c8fad26b565faa": "Borttaget",
-  "3c2751eb97f2c61f": "Projektet tas bort för alla i organisationen. Chattar, filer och kopplingar till fastigheter finns kvar. Du kan återställa projektet under Inställningar → Organisation → Papperskorg.",
-  "afd5ff761625cc9a": "Papperskorg",
-  "7a18660403650f50": "Det gick inte att läsa in projekten.",
   "b00468fb9cdc79db": "Väntar på att enheten ska godkännas.",
   "cee77bf216e366f3": "Uppdatera servern för att använda sidochattar.",
   "f33418d1acd8ecb5": "Logga in för att ansluta till din arbetsyta.",
@@ -22963,14 +22924,7 @@
   ],
   "1175db73781c5e3e": "Arbetsytorna är inte tillgängliga. Kontakta din administratör.",
   "5f816dd865e07e5f": "Det gick inte att ansluta till arbetsytan. Försök igen.",
-  "0341469b22fb6b49": "Ta bort fastigheten?",
-  "0cbc91e8279784cb": "Fastigheten tas bort för alla i organisationen. Du kan återställa den under Inställningar → Organisation → Papperskorg.",
-  "2ebb5dce188c7548": "Det gick inte att uppdatera fastigheten.",
   "f03b8f83cc083a23": "Fastighetsåtgärder",
-  "2a0c0d5f8639b76c": "Inga borttagna fastigheter.",
-  "bed9527054ac5e1b": "Återställ fastighet",
-  "9b20df3e21a3d401": "Byt namn",
-  "74c812741b0107d0": "Ta bort fastighet",
   "30f7358d3c74cea2": [["server"], " kräver inloggning"],
   "0382861f045492b5": [
     "Skickat av ",
@@ -22999,7 +22953,6 @@
   "9a7c5f805f0599d9": "Avstängd i inställningarna. Appen behåller inloggningen.",
   "6807714cb21d7d7b": "Körs på den här datorn. Appen behåller inloggningen.",
   "887dd7d6d8814128": "Servrar från agenternas egna konfigurationer. När du lägger till en server kopieras den hit utan att agenternas filer ändras.",
-  "43f59792a9d2f5fa": "Läs in fler för att hitta borttagna fastigheter.",
   "b4954cddb49bfa0f": "Anslutningstyp",
   "0e53eb37f6a4f5e7": ["Följande inställningar hoppas över: ", ["settings"], "."],
   "41afd7df5d417dd2": "Alla agenter kan använda servern utan att ändra sin egen konfiguration.",
@@ -23024,5 +22977,7 @@
   "d50bfefe9b7076c2": "MCP-gatewayen är avstängd. Du kan inte logga in här och agenter kan inte använda de här inloggningarna.",
   "e5be373f2ed5006d": "Kollegor kan se den här chatten och tidigare meddelanden. Du godkänner eller avvisar varje föreslaget meddelande.",
   "a3c77235143b874e": "Väntar på att inloggningen ska laddas.",
-  "fc3218b755579619": "Kontrollerar anslutningen…"
+  "fc3218b755579619": "Kontrollerar anslutningen…",
+  "4fb7ff89f6c5f46c": "Papperskorg",
+  "7b0aa21dde485b57": "Öppna"
 }

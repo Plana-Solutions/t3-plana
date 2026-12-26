@@ -9270,15 +9270,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "baaf07d893736ec8": "Crear",
   "777bcd512498bc96": "Compartido conmigo",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
-  "5d6280780d12d0ab": "Nombre o designación del inmueble",
-  "99f6453e24717501": "No se pudo crear el inmueble.",
-  "669732096f737c8f": "No se pudo crear el proyecto.",
   "9cdee20b768684da": "Nuevo inmueble",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
@@ -23064,42 +23060,7 @@
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
   "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "ff9b71ac1fb5a900": "Desvincular inmueble",
-  "4564aaafeb198a15": "Vincular inmueble",
-  "4fdae16f6bd4c614": "Buscar inmuebles",
-  "944c158c116e8ea2": "Crear y vincular",
-  "89d78f39e9542fc0": [
-    "¿Desvincular ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de este proyecto? Se conservarán el inmueble y sus archivos."
-  ],
-  "919cc093139c4743": "No se pudieron cargar los inmuebles.",
-  "d57344b61e27b12d": [
-    "¿Crear ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " y vincularlo a este proyecto?"
-  ],
-  "75b277a4a60c9eba": "No se encontraron inmuebles.",
-  "9e0e71048f2e77ca": "Archivado",
-  "58a56cb3f0905132": "Mostrar más",
-  "ef6d3e1bec38205f": "No se pudieron actualizar los vínculos de los inmuebles.",
-  "6732783eb49f39de": "¿Eliminar el proyecto?",
-  "190a93912cd6f8e5": "No se pudo actualizar el proyecto.",
-  "fc63d8a53889b8b7": "No hay proyectos eliminados.",
-  "ae941769cc6d8b56": "Restaurar proyecto",
-  "574d769b71b6aade": "Cerrar proyecto",
-  "719dc840fb34f05c": "Reabrir proyecto",
-  "8a71aa97fd850811": "Eliminar proyecto",
   "d6c8fad26b565faa": "Eliminado",
-  "3c2751eb97f2c61f": "Se eliminará el proyecto para toda la organización. Se conservarán los chats, los archivos y los vínculos a los inmuebles. Puedes restaurarlo en Configuración → Organización → Papelera.",
-  "afd5ff761625cc9a": "Papelera",
-  "7a18660403650f50": "No se pudieron cargar los proyectos.",
   "b00468fb9cdc79db": "Esperando la aprobación del dispositivo.",
   "cee77bf216e366f3": "Actualiza el servidor para usar chats secundarios.",
   "f33418d1acd8ecb5": "Inicia sesión para conectarte a tu espacio de trabajo.",
@@ -23114,14 +23075,7 @@
   ],
   "1175db73781c5e3e": "Los espacios de trabajo no están disponibles. Contacta con el administrador.",
   "5f816dd865e07e5f": "No se pudo conectar al espacio de trabajo. Inténtalo de nuevo.",
-  "0341469b22fb6b49": "¿Eliminar propiedad?",
-  "0cbc91e8279784cb": "La propiedad se eliminará para toda la organización. Puedes restaurarla en Configuración → Organización → Papelera.",
-  "2ebb5dce188c7548": "No se pudo actualizar la propiedad.",
   "f03b8f83cc083a23": "Acciones de la propiedad",
-  "2a0c0d5f8639b76c": "No hay propiedades eliminadas.",
-  "bed9527054ac5e1b": "Restaurar propiedad",
-  "9b20df3e21a3d401": "Cambiar nombre",
-  "74c812741b0107d0": "Eliminar propiedad",
   "30f7358d3c74cea2": [["server"], " requiere iniciar sesión"],
   "0382861f045492b5": [
     "Enviado por ",
@@ -23154,7 +23108,6 @@
   "9a7c5f805f0599d9": "Desactivado en la configuración. La aplicación mantiene la sesión.",
   "6807714cb21d7d7b": "Se ejecuta en este equipo. La aplicación mantiene la sesión.",
   "887dd7d6d8814128": "Servidores de la configuración de tus agentes. Al añadir uno, se copia aquí sin modificar sus archivos.",
-  "43f59792a9d2f5fa": "Carga más para buscar propiedades eliminadas.",
   "b4954cddb49bfa0f": "Tipo de conexión",
   "0e53eb37f6a4f5e7": ["Se omitirán estos ajustes: ", ["settings"], "."],
   "41afd7df5d417dd2": "Todos los agentes pueden usar este servidor sin cambiar su configuración.",
@@ -23179,5 +23132,7 @@
   "d50bfefe9b7076c2": "La pasarela MCP está desactivada. No puedes iniciar sesión aquí y los agentes no pueden usar estos inicios de sesión.",
   "e5be373f2ed5006d": "Tus compañeros pueden ver este chat y sus mensajes anteriores. Tú apruebas o rechazas cada mensaje propuesto.",
   "a3c77235143b874e": "Esperando a que cargue el inicio de sesión.",
-  "fc3218b755579619": "Comprobando la conexión…"
+  "fc3218b755579619": "Comprobando la conexión…",
+  "4fb7ff89f6c5f46c": "Papelera",
+  "7b0aa21dde485b57": "Abrir"
 }

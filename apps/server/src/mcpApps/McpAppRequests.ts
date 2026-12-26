@@ -147,7 +147,7 @@ const make = Effect.gen(function* () {
     name: string,
   ) {
     const tool = (yield* source.listTools).find((candidate) => candidate.name === name);
-    if (!tool) return { callable: source.gatewayCallable?.(name) === true, readOnly: false };
+    if (!tool) return { callable: false, readOnly: false };
     const title = toolTitle(tool);
     return {
       callable: mcpAppToolCallableByApp(tool._meta),

@@ -34,7 +34,11 @@ import { flushSync } from "react-dom";
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
-import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
+import {
+  isConfirmDialogActive,
+  requestConfirmDialog,
+  waitForConfirmDialogClose,
+} from "~/confirmDialog";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
@@ -204,8 +208,7 @@ export function McpAppFrameView(props: {
   readonly toolCall: McpAppToolCall | undefined;
   readonly active: boolean;
   readonly handlers: McpAppFrameHandlers;
-  readonly hostControlsCss?: string;
-  readonly documentCss?: string | undefined;
+  readonly hostCss?: McpAppHostContext["styles"]["css"];
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -320,7 +323,6 @@ export function McpAppFrameView(props: {
     displayMode,
     toolDefinition,
   }));
-  const documentLinkRef = useRef<ReturnType<typeof attachMcpAppDocumentLink> | null>(null);
   const hostRef = useRef<McpAppHost | null>(null);
 
   const [stepAsideFor, setStepAsideFor] = useState(props.awaitingUser);
@@ -378,9 +380,7 @@ export function McpAppFrameView(props: {
         theme: current.theme.appearance,
         styles: {
           variables: mcpAppStyleVariables(current.theme.variables),
-          ...(current.props.hostControlsCss === undefined
-            ? {}
-            : { css: { controls: current.props.hostControlsCss } }),
+          ...(current.props.hostCss === undefined ? {} : { css: current.props.hostCss }),
         },
         displayMode: current.displayMode,
         availableDisplayModes: canFullscreen ? ["inline", "fullscreen"] : ["inline"],
@@ -446,7 +446,6 @@ export function McpAppFrameView(props: {
         else setNavigatedAway(true);
         setDisplayMode("inline");
       },
-      readLive().props.documentCss,
     );
     const host = makeMcpAppHost({
       app,
@@ -507,7 +506,10 @@ export function McpAppFrameView(props: {
           input: { ...input, name, arguments: args },
         });
         if (result._tag !== "Success") throw commandFailure(result);
-        if (!info.value.readOnly) readLive().props.handlers.afterChange?.();
+        if (!info.value.readOnly && !result.value.isError) {
+          readLive().props.handlers.afterChange?.();
+          await waitForConfirmDialogClose();
+        }
         return result.value;
       },
       readResource: async ({ uri }) => {
@@ -607,7 +609,6 @@ export function McpAppFrameView(props: {
         if (size.height !== undefined) setHeight(clampMcpAppHeight(size.height));
       },
     });
-    documentLinkRef.current = documentLink;
     hostRef.current = host;
     lastPageCall.current = undefined;
     sendToolCall(host);
@@ -616,21 +617,15 @@ export function McpAppFrameView(props: {
       frameRef.current = null;
       void host.teardown();
       host.dispose();
-      documentLinkRef.current = null;
       documentLink.dispose();
     };
   });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pooled iframe can attach before the app catalog identifies its stylesheet
-  useEffect(() => {
-    documentLinkRef.current?.setDocumentCss(props.documentCss);
-  }, [props.documentCss]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes theme, size, display mode and tool definition to the MCP app host in the iframe
   useEffect(() => {
     hostRef.current?.updateHostContext();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
-  }, [theme, width, boxHeight, displayMode, toolDefinition, props.hostControlsCss]);
+  }, [theme, width, boxHeight, displayMode, toolDefinition, props.hostCss]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends a changed tool call to the MCP app host; a new host gets it when it attaches
   useEffect(() => {

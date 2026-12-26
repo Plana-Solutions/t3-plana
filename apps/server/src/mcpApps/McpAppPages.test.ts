@@ -687,40 +687,47 @@ describe("McpAppPages", () => {
     }).pipe(atServer("executor.test", "original"), Effect.provide(pagesLayer(fake)));
   });
 
-  it.effect("reaches an app's unlisted data tools through Executor's call gateway", () => {
+  it.effect("uses only listed tools and read hints even when Executor advertises call", () => {
+    const cases = projectOnly();
     const fake = makeFakeExecutor({
-      apps: [inbox, items],
-      gateway: {
-        'tools["items"].cases.list': (input) => ({ ok: true, value: { items: [input] } }),
-        'tools["items"].cases.get': () => ({ ok: false, error: { message: "No such case." } }),
-        'tools["mcp-apps-inbox"].cases.list': () => ({ ok: true, value: { items: ["leak"] } }),
-      },
+      apps: [
+        {
+          ...cases,
+          slug: "property-base",
+          tools: [
+            ...cases.tools,
+            { name: "show_property", readOnly: true, uri: CASES_URI, value: () => ({}) },
+            {
+              name: "cases.list",
+              readOnly: true,
+              visibility: ["app"],
+              uri: CASES_URI,
+              value: (args) => ({ items: [args] }),
+            },
+          ],
+        },
+        {
+          slug: "",
+          tools: [{ name: "call", readOnly: false, uri: CASES_URI, value: () => ({}) }],
+          pages: {},
+        },
+      ],
     });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      const source = yield* pages.source("items.show_items");
-
-      assert.deepStrictEqual(plain(yield* source.callTool("items.cases.list", { state: "open" })), {
-        content: [{ type: "text", text: '{"items":[{"state":"open"}]}' }],
-        structuredContent: { items: [{ state: "open" }] },
-        isError: false,
-      });
-      assert.deepStrictEqual(
-        fake.requests.filter((request) => request.method === "tools/call").at(-1)?.params,
-        {
-          name: "call",
-          arguments: { calls: { path: 'tools["items"].cases.list', input: { state: "open" } } },
-        },
-      );
-      assert.deepStrictEqual(plain(yield* source.callTool("items.cases.get", { key: "x" })), {
-        content: [{ type: "text", text: "No such case." }],
-        isError: true,
-      });
-
-      // Another app's tools, the gateway itself, and paths that could escape the app stay refused.
-      for (const name of ["mcp-apps-inbox.cases.list", "call", 'items.x"].evil', "items."]) {
+      const source = yield* pages.source("property-base.show_case");
+      const reads = yield* pages.knownReads("executor");
+      assert.isTrue(reads.has("property-base.cases.list"));
+      assert.isFalse(reads.has("property-base.cases.get"));
+      for (const name of ["property-base.cases.get", "call"]) {
         assert.strictEqual(yield* reason(source.callTool(name, {})), "tool-not-callable");
       }
+      const result = yield* source.callTool("property-base.cases.list", { state: "open" });
+      assert.deepStrictEqual(plain(result.structuredContent), { items: [{ state: "open" }] });
+      assert.deepStrictEqual(
+        fake.requests.filter((r) => r.method === "tools/call").map((r) => r.params.name),
+        ["property-base.cases.list"],
+      );
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 

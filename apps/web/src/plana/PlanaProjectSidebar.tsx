@@ -35,21 +35,17 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import { use, useId, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  use,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
 import { BackgroundThreadContext } from "../components/chat/backgroundThread";
-import { Alert, AlertDescription } from "../components/ui/alert";
-import {
-  Dialog,
-  DialogPopup,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-  DialogPanel,
-} from "../components/ui/dialog";
-import { Input } from "../components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
-import { requestConfirmDialog } from "../confirmDialog";
 import { toastManager } from "../components/ui/toast";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -66,7 +62,6 @@ import { SidebarSection } from "../components/sidebar/SidebarSection";
 import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { type NewThreadHandler, useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
@@ -90,7 +85,6 @@ import { issueEnvironment } from "../state/issues";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
-import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
 import {
   OPEN_PROJECTS,
@@ -122,10 +116,6 @@ import {
 import {
   appTool,
   showMoreItems,
-  createBlankProject,
-  saveProperty,
-  changeProject,
-  type ProjectLifecycleChange,
   planaCatalog,
   planaCatalogFor,
   planaSidebarView,
@@ -253,12 +243,12 @@ export function usePlanaChat(
     : undefined;
   const loading = app ? projects.isPending : catalog.loading;
   // Use the cached open-project list for presentation only; keep draft sending blocked until
-  // the authoritative `cases.get` response confirms the project has not been deleted.
+  // the authoritative `page.cases.get` response confirms the project has not been deleted.
   const fallback =
     !background && !fetched && loading && app
       ? decodeProjectCases(
           readCachedSidebarTool(
-            sidebarCacheKey(catalog.environmentId, `${app.id}.cases.list`, OPEN_PROJECTS),
+            sidebarCacheKey(catalog.environmentId, `${app.id}.page.cases.list`, OPEN_PROJECTS),
           ),
         ).find(matchesProject)
       : undefined;
@@ -299,22 +289,16 @@ function useRowMenu() {
 function RowMenu({
   menu,
   label,
-  disabled,
   children,
 }: {
   readonly menu: ReturnType<typeof useRowMenu>["menu"];
   readonly label: string;
-  readonly disabled?: boolean;
   readonly children: ReactNode;
 }) {
   return (
     <div className="shrink-0 pointer-fine:opacity-0 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 has-[[data-popup-open]]:opacity-100">
       <Menu open={menu.open} onOpenChange={menu.onOpenChange}>
-        <MenuTrigger
-          render={<Button size="icon-xs" variant="ghost" />}
-          aria-label={label}
-          disabled={disabled ?? false}
-        >
+        <MenuTrigger render={<Button size="icon-xs" variant="ghost" />} aria-label={label}>
           <EllipsisIcon className="size-4" />
         </MenuTrigger>
         <MenuPopup align="end">{children}</MenuPopup>
@@ -553,19 +537,14 @@ function AppsSection(props: {
   );
 }
 
-const noItems = Atom.make(AsyncResult.success<unknown>(null));
-
 function useAppItems<A>(
   target: PlanaSidebarTarget,
   name: string,
   args: Readonly<Record<string, unknown>>,
   decode: (structured: unknown) => ReadonlyArray<A>,
-  enabled = true,
 ) {
   const gt = useGT();
-  const result = useAtomValue(
-    enabled ? appTool(target.environmentId, target.app.showCaseTool, name, args) : noItems,
-  );
+  const result = useAtomValue(appTool(target.environmentId, target.app.showCaseTool, name, args));
   const livePage = AsyncResult.getOrElse(result, () => null);
   const loading = AsyncResult.isInitial(result) || result.waiting;
   const cacheKey = sidebarCacheKey(target.environmentId, name, args);
@@ -574,10 +553,8 @@ function useAppItems<A>(
   const listPage = decodeListPage(page);
   const more = !!listPage?.nextCursor;
   return {
-    page: listPage,
     items: decode(page),
     loading: loading && page === null,
-    unavailable: !loading && !page,
     more: more
       ? {
           icon: <ChevronDownIcon className="size-4" />,
@@ -633,7 +610,7 @@ function ClosedProjects(props: {
   const [expanded, setExpanded] = useState(false);
   const projects = useAppItems(
     props.target,
-    `${props.target.app.id}.cases.list`,
+    `${props.target.app.id}.page.cases.list`,
     { state: "closed", limit: OPEN_PROJECTS.limit },
     decodeProjectCases,
   );
@@ -696,209 +673,6 @@ function useOpenProject(
   };
 }
 
-function useCanRestore() {
-  const ui = usePrimaryUiSurfaces();
-  return isPlanaAuthConfigured() && ui.settingsSectionVisible("/settings/organization");
-}
-
-function usePropertyList(target: PlanaSidebarTarget, includeArchived = false, enabled = true) {
-  const list = useAppItems(
-    target,
-    `${target.app.id}.properties.list`,
-    includeArchived ? { includeArchived: true } : {},
-    decodeProperties,
-    enabled,
-  );
-  // Older property apps expose the archive state on records instead of a list flag.
-  const supportsUpdates =
-    list.page && "supportsPropertyUpdates" in list.page
-      ? list.page.supportsPropertyUpdates === true
-      : list.items.some((item) => typeof item.archived === "boolean");
-  return { ...list, supportsUpdates };
-}
-
-export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }) {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <section className="rounded-lg border border-border bg-card p-4">
-      <h2>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-          <T>Trash</T>
-        </Button>
-      </h2>
-      {expanded && <TrashContents target={target} />}
-    </section>
-  );
-}
-
-function TrashContents({ target }: { readonly target: PlanaSidebarTarget }) {
-  const properties = usePropertyList(target, true);
-  return (
-    <>
-      <h3 className="mt-3 text-sm font-medium">
-        <T>Projects</T>
-      </h3>
-      <DeletedProjects target={target} />
-      {(properties.supportsUpdates || properties.unavailable) && (
-        <>
-          <h3 className="mt-3 text-sm font-medium">
-            <T>Properties</T>
-          </h3>
-          <DeletedProperties target={target} properties={properties} />
-        </>
-      )}
-    </>
-  );
-}
-
-function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
-  const { environmentId, app } = target;
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const openProject = useOpenProject(target, canOperate);
-  const projects = useAppItems(
-    target,
-    `${app.id}.cases.list`,
-    { state: "deleted", limit: OPEN_PROJECTS.limit },
-    decodeProjectCases,
-  );
-  if (projects.loading) return <LoadingRows />;
-  if (projects.unavailable)
-    return (
-      <EmptyRow>
-        <T>Could not load projects.</T>
-      </EmptyRow>
-    );
-  const deleted = projects.items.filter((project) => project.deletedAt);
-  if (projects.page?.supportsProjectDeletion === false || !deleted.length)
-    return (
-      <EmptyRow>
-        <T>No deleted projects.</T>
-      </EmptyRow>
-    );
-  return (
-    <ul className="mt-2 divide-y divide-border">
-      {deleted.map((project) => (
-        <li key={JSON.stringify([project.desk, project.key])}>
-          <Button variant="ghost" disabled={!canOperate} onClick={() => openProject(project)}>
-            <FolderIcon />
-            <span className="truncate">{project.title}</span>
-          </Button>
-        </li>
-      ))}
-      {projects.more && (
-        <li>
-          <Button variant="ghost" disabled={projects.more.disabled} onClick={projects.more.onClick}>
-            {projects.more.label}
-          </Button>
-        </li>
-      )}
-    </ul>
-  );
-}
-
-function DeletedProperties({
-  target,
-  properties,
-}: {
-  readonly target: PlanaSidebarTarget;
-  readonly properties: ReturnType<typeof usePropertyList>;
-}) {
-  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  if (properties.unavailable)
-    return (
-      <EmptyRow>
-        <T>Could not load properties.</T>
-      </EmptyRow>
-    );
-  const deleted = properties.items.filter((item) => item.archived);
-  return (
-    <>
-      {deleted.length > 0 && (
-        <ul className="divide-y divide-border">
-          {deleted.map((property) => (
-            <li key={property.id} className="flex items-center justify-between gap-2 py-1">
-              <span className="min-w-0 truncate text-sm">{property.title}</span>
-              {canOperate && <RestoreProperty target={target} property={property} />}
-            </li>
-          ))}
-        </ul>
-      )}
-      {!deleted.length && properties.more && (
-        <EmptyRow>
-          <T>Load more to look for deleted properties.</T>
-        </EmptyRow>
-      )}
-      {!deleted.length && !properties.more && (
-        <EmptyRow>
-          <T>No deleted properties.</T>
-        </EmptyRow>
-      )}
-      {properties.more && (
-        <Button
-          variant="ghost"
-          disabled={properties.more.disabled}
-          onClick={properties.more.onClick}
-        >
-          {properties.more.label}
-        </Button>
-      )}
-    </>
-  );
-}
-
-function usePropertyArchive(
-  target: PlanaSidebarTarget,
-  property: PropertySelection,
-  archived: boolean,
-) {
-  const gt = useGT();
-  const [saving, setSaving] = useState(false);
-  const toggleArchive = async () => {
-    if (saving) return;
-    if (
-      !archived &&
-      !(await requestConfirmDialog(
-        [
-          gt`Delete property?`,
-          property.title,
-          gt`This property will be removed for everyone in your organization. You can restore it in Settings → Organization → Trash.`,
-        ].join("\n\n"),
-        { variant: "destructive" },
-      ))
-    )
-      return;
-    setSaving(true);
-    const ok = await saveProperty(appAtomRegistry, target.environmentId, target.app, {
-      id: property.id,
-      archived: !archived,
-    });
-    setSaving(false);
-    if (!ok) toastManager.add({ type: "error", title: gt`Could not update property.` });
-  };
-  return { saving, toggleArchive };
-}
-
-function RestoreProperty({
-  target,
-  property,
-}: {
-  readonly target: PlanaSidebarTarget;
-  readonly property: PropertySelection;
-}) {
-  const { saving, toggleArchive } = usePropertyArchive(target, property, true);
-  return (
-    <Button size="xs" variant="outline" disabled={saving} onClick={() => void toggleArchive()}>
-      <T>Restore property</T>
-    </Button>
-  );
-}
-
 function propertyReference(
   { environmentId, app }: PlanaSidebarTarget,
   property: PropertySelection,
@@ -916,15 +690,11 @@ function propertyReference(
 }
 
 function PropertyRow({
-  supportsUpdates,
   target,
   property,
-  project,
   onNavigate,
 }: {
   target: PlanaSidebarTarget;
-  project?: ProjectCase | undefined;
-  supportsUpdates: boolean;
   property: PropertySelection & { readonly subtitle?: string | null | undefined };
   onNavigate: () => void;
 }) {
@@ -949,210 +719,32 @@ function PropertyRow({
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const row = useRowMenu();
-  const [dialog, setDialog] = useState<"rename" | "unlink" | null>(null);
-  const { saving, toggleArchive } = usePropertyArchive(target, property, false);
-  const editable = canOperate && !project?.deletedAt;
-  const canRestore = useCanRestore();
-  const showMenu =
-    (editable && (supportsUpdates || project?.supportsPropertyLinks)) ||
-    (canOperate && draft !== null);
   return (
-    <>
-      <PageRow
-        environmentId={environmentId}
-        pageTool={app.showPropertyTool}
-        args={ref.arguments}
-        readOnly={isReadOnlyPageTool(target.apps, app.showPropertyTool)}
-        icon={<Building2Icon className="size-4" />}
-        label={property.title}
-        detail={property.subtitle ?? undefined}
-        onClick={onNavigate}
-        onContextMenu={row.onContextMenu}
-        action={
-          showMenu && (
-            <RowMenu
-              menu={row.menu}
-              label={gt`Property actions` + " · " + property.title}
-              disabled={saving}
-            >
-              {draft !== null && (
-                <MenuItem
-                  disabled={!!attached}
-                  onClick={() => {
-                    useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
-                    onNavigate();
-                  }}
-                >{gt`Add to chat`}</MenuItem>
-              )}
-              {editable && (
-                <>
-                  {supportsUpdates && (
-                    <MenuItem onClick={() => setDialog("rename")}>
-                      <T>Rename</T>
-                    </MenuItem>
-                  )}
-                  {project?.supportsPropertyLinks && (
-                    <MenuItem onClick={() => setDialog("unlink")}>{gt`Unlink property`}</MenuItem>
-                  )}
-                  {supportsUpdates && canRestore && (
-                    <>
-                      <MenuSeparator />
-                      <MenuItem variant="destructive" onClick={() => void toggleArchive()}>
-                        <T>Delete property</T>
-                      </MenuItem>
-                    </>
-                  )}
-                </>
-              )}
-            </RowMenu>
-          )
-        }
-      />
-      {editable && supportsUpdates && dialog === "rename" && (
-        <ItemDialog
-          kind="property"
-          property={property}
-          target={target}
-          onClose={() => setDialog(null)}
-        />
-      )}
-      {editable && project?.supportsPropertyLinks && dialog === "unlink" && (
-        <PropertyDialog
-          environmentId={environmentId}
-          appId={app.id}
-          project={project}
-          unlink={property}
-          onClose={() => setDialog(null)}
-        />
-      )}
-    </>
-  );
-}
-
-function ItemDialog(
-  props: {
-    readonly target: PlanaSidebarTarget;
-    readonly onClose: () => void;
-  } & (
-    | {
-        readonly kind: "project" | "property";
-        readonly project?: undefined;
-        readonly property?: undefined;
-        readonly onCreate: (project: ProjectCase) => void;
-      }
-    | { readonly kind: "project"; readonly project: ProjectCase }
-    | { readonly kind: "property"; readonly property: PropertySelection }
-  ),
-) {
-  const gt = useGT();
-  const formId = useId();
-  const existing = props.kind === "property" ? props.property : props.project;
-  const [name, setName] = useState(existing?.title ?? "");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const property = props.kind === "property";
-  const label = property ? gt`Property name or designation` : gt`Project name`;
-  const { environmentId, app } = props.target;
-  const submit = async () => {
-    if (saving || !name.trim() || name.trim() === existing?.title) return;
-    setSaving(true);
-    setError(null);
-    if (props.kind === "property") {
-      if (
-        await saveProperty(
-          appAtomRegistry,
-          environmentId,
-          app,
-          props.property ? { id: props.property.id, title: name.trim() } : { title: name.trim() },
-        )
-      )
-        return props.onClose();
-      setError(existing ? gt`Could not update property.` : gt`Could not create property.`);
-    } else if (props.project) {
-      const change = { action: "update", title: name.trim() } as const;
-      if (await changeProject(appAtomRegistry, environmentId, app.id, props.project, change)) {
-        const key = caseIssueKey(app.id, props.project);
-        useComposerDraftStore.setState((state) => {
-          const drafts = { ...state.draftThreadsByThreadKey };
-          for (const [id, draft] of Object.entries(drafts)) {
-            const issue = draft.initialIssue;
-            if (
-              draft.environmentId === environmentId &&
-              issue &&
-              threadIssueKeysEqual(issue, key)
-            ) {
-              drafts[id] = { ...draft, initialIssue: { ...issue, title: change.title } };
-            }
-          }
-          return { draftThreadsByThreadKey: drafts };
-        });
-        return props.onClose();
-      }
-      setError(gt`Could not update project.`);
-    } else {
-      const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
-      if (project) {
-        props.onClose();
-        props.onCreate(project);
-        return;
-      }
-      setError(gt`Could not create project.`);
-    }
-    setSaving(false);
-  };
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !saving) props.onClose();
-      }}
-    >
-      <DialogPopup showCloseButton={!saving}>
-        <DialogHeader>
-          <DialogTitle>
-            {existing ? gt`Rename` : property ? gt`New property` : gt`New project`}
-          </DialogTitle>
-        </DialogHeader>
-        <DialogPanel>
-          <form
-            id={formId}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
-          >
-            <Input
-              aria-label={label}
-              placeholder={label}
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-                setError(null);
+    <PageRow
+      environmentId={environmentId}
+      pageTool={app.showPropertyTool}
+      args={ref.arguments}
+      readOnly={isReadOnlyPageTool(target.apps, app.showPropertyTool)}
+      icon={<Building2Icon className="size-4" />}
+      label={property.title}
+      detail={property.subtitle ?? undefined}
+      onClick={onNavigate}
+      onContextMenu={row.onContextMenu}
+      action={
+        canOperate &&
+        draft !== null && (
+          <RowMenu menu={row.menu} label={gt`Property actions` + " · " + property.title}>
+            <MenuItem
+              disabled={!!attached}
+              onClick={() => {
+                useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
+                onNavigate();
               }}
-              disabled={saving}
-              required
-            />
-          </form>
-          {error ? (
-            <Alert variant="error">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
-        </DialogPanel>
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={saving} onClick={props.onClose}>
-            <T>Cancel</T>
-          </Button>
-          <Button
-            type="submit"
-            form={formId}
-            disabled={saving || !name.trim() || name.trim() === existing?.title}
-          >
-            {existing ? <T>Save changes</T> : <T>Create</T>}
-          </Button>
-        </DialogFooter>
-      </DialogPopup>
-    </Dialog>
+            >{gt`Add to chat`}</MenuItem>
+          </RowMenu>
+        )
+      }
+    />
   );
 }
 
@@ -1270,35 +862,38 @@ function RootView(props: ProjectSidebarProps) {
   const { target } = props;
   const { environmentId, app } = target;
   const gt = useGT();
-  const [creating, setCreating] = useState<"project" | "property" | null>(null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
-  const properties = usePropertyList(target);
+  const cases = useAppItems(target, `${app.id}.page.cases.list`, OPEN_PROJECTS, decodeProjectCases);
+  const properties = useAppItems(target, `${app.id}.page.properties.list`, {}, decodeProperties);
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
+  const createAction = (action: "newProject" | "newProperty", label: string) =>
+    canOperate && app.overviewTool ? (
+      <Button
+        aria-label={label}
+        title={label}
+        size="icon-xs"
+        variant="ghost"
+        render={
+          <Link
+            {...appPageLinkProps(
+              environmentId,
+              app.overviewTool,
+              { args: { action } },
+              isReadOnlyPageTool(target.apps, app.overviewTool),
+            )}
+            onClick={props.onNavigate}
+          />
+        }
+      >
+        <PlusIcon className="size-3.5" />
+      </Button>
+    ) : null;
   return (
     <>
-      {creating ? (
-        <ItemDialog
-          kind={creating}
-          target={target}
-          onClose={() => setCreating(null)}
-          onCreate={openProject}
-        />
-      ) : null}
       <SidebarSection
         section="projects"
         title={<T>Projects</T>}
-        action={
-          <Button
-            aria-label={gt`New project`}
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canOperate}
-            onClick={() => setCreating("project")}
-          >
-            <PlusIcon className="size-3.5" />
-          </Button>
-        }
+        action={createAction("newProject", gt`New project`)}
       >
         {cases.loading && cases.items.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
@@ -1331,24 +926,12 @@ function RootView(props: ProjectSidebarProps) {
       <SidebarSection
         section="properties"
         title={<T>Properties</T>}
-        action={
-          <Button
-            aria-label={gt`New property`}
-            title={gt`New property`}
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canOperate}
-            onClick={() => setCreating("property")}
-          >
-            <PlusIcon className="size-3.5" />
-          </Button>
-        }
+        action={createAction("newProperty", gt`New property`)}
       >
         {properties.loading && properties.items.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
           {properties.items.map((property) => (
             <PropertyRow
-              supportsUpdates={properties.supportsUpdates}
               key={property.id}
               target={target}
               property={property}
@@ -1376,103 +959,6 @@ function RootView(props: ProjectSidebarProps) {
   );
 }
 
-function nextProjectState(project: ProjectCase) {
-  if (project.nextState !== undefined) return project.nextState;
-  // Older Executor copies only publish their full state list.
-  return project.state.category === "open"
-    ? (project.states?.find(
-        (state) => state.category === "closed" && state.closeReason === "completed",
-      ) ?? project.states?.find((state) => state.category === "closed" && !state.closeReason))
-    : project.states?.find((state) => state.category === "open");
-}
-
-function ProjectActions({
-  target,
-  project,
-  onDeleted,
-  menu,
-}: {
-  readonly target: PlanaSidebarTarget;
-  readonly project: ProjectCase;
-  readonly menu: ReturnType<typeof useRowMenu>["menu"];
-  readonly onDeleted: () => void;
-}) {
-  const { environmentId, app } = target;
-  const gt = useGT();
-  const router = useRouter();
-  const [saving, setSaving] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const canRestore = useCanRestore();
-  const update = async (change: ProjectLifecycleChange) => {
-    if (saving) return;
-    const location = router.state.location;
-    if (change.action === "delete") {
-      const confirmed = await requestConfirmDialog(
-        [
-          gt`Delete project?`,
-          project.title,
-          gt`This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it in Settings → Organization → Trash.`,
-        ].join("\n\n"),
-        { variant: "destructive" },
-      );
-      if (!confirmed) return;
-    }
-    setSaving(true);
-    const ok = await changeProject(appAtomRegistry, environmentId, app.id, project, change);
-    setSaving(false);
-    if (!ok) {
-      toastManager.add({ type: "error", title: gt`Could not update project.` });
-    } else if (change.action === "delete" && router.state.location === location) {
-      onDeleted();
-    }
-  };
-  if (project.deletedAt) {
-    return project.supportsProjectDeletion ? (
-      <Button
-        size="xs"
-        variant="outline"
-        disabled={saving}
-        onClick={() => void update({ action: "restore" })}
-      >
-        <T>Restore project</T>
-      </Button>
-    ) : null;
-  }
-  const open = project.state.category === "open";
-  const next = nextProjectState(project);
-  const canDelete = project.supportsProjectDeletion && canRestore;
-  return (
-    <>
-      <RowMenu menu={menu} label={gt`Project actions`} disabled={saving}>
-        <MenuItem onClick={() => setRenaming(true)}>
-          <T>Rename</T>
-        </MenuItem>
-        {next && (
-          <MenuItem onClick={() => void update({ action: "setState", state: next.name })}>
-            {open ? <T>Close project</T> : <T>Reopen project</T>}
-          </MenuItem>
-        )}
-        {canDelete && (
-          <>
-            <MenuSeparator />
-            <MenuItem variant="destructive" onClick={() => void update({ action: "delete" })}>
-              <T>Delete project</T>
-            </MenuItem>
-          </>
-        )}
-      </RowMenu>
-      {renaming && (
-        <ItemDialog
-          kind="project"
-          project={project}
-          target={target}
-          onClose={() => setRenaming(false)}
-        />
-      )}
-    </>
-  );
-}
-
 function ProjectView(
   props: ProjectSidebarProps & {
     readonly desk: string;
@@ -1482,7 +968,6 @@ function ProjectView(
   },
 ) {
   const { target, project } = props;
-  const row = useRowMenu();
   const { openScratchProject } = useScratchProject();
   const { environmentId, app } = target;
   const gt = useGT();
@@ -1517,25 +1002,6 @@ function ProjectView(
           ),
         });
   const properties = project?.properties ?? [];
-  const legacyProperties = usePropertyList(
-    target,
-    false,
-    canOperate &&
-      !project?.deletedAt &&
-      properties.length > 0 &&
-      project?.supportsPropertyUpdates === undefined,
-  );
-  const supportsUpdates = project?.supportsPropertyUpdates ?? legacyProperties.supportsUpdates;
-  const linkProperty =
-    project?.supportsPropertyLinks && !project.deletedAt && canOperate ? (
-      <ProjectPropertyAction
-        environmentId={environmentId}
-        appId={app.id}
-        project={project}
-        compact={properties.length > 0}
-      />
-    ) : null;
-
   const startChat = async () => {
     if (!chat) return;
     await startProjectChat(chat, {
@@ -1577,37 +1043,24 @@ function ProjectView(
           />
         </SidebarMenu>
         <div className="flex flex-col items-start gap-1 px-2 pt-1.5 pb-2">
-          <div
-            className="group/menu-item flex w-full items-start justify-between gap-1"
-            onContextMenu={row.onContextMenu}
-          >
-            {canOperate ? (
-              <Link
-                {...appPageLinkProps(
-                  environmentId,
-                  app.showCaseTool,
-                  { args: { desk: props.desk, key: props.caseKey } },
-                  isReadOnlyPageTool(target.apps, app.showCaseTool),
-                )}
-                className="wrap-anywhere min-w-0 pointer-coarse:py-2 rounded-sm font-semibold text-sm leading-tight outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
-                onClick={props.onNavigate}
-              >
-                {project?.title ?? props.title}
-              </Link>
-            ) : (
-              <span className="wrap-anywhere min-w-0 font-semibold text-sm leading-tight">
-                {project?.title ?? props.title}
-              </span>
-            )}
-            {project && canOperate && !project.deletedAt && (
-              <ProjectActions
-                menu={row.menu}
-                project={project}
-                target={target}
-                onDeleted={backToProjects}
-              />
-            )}
-          </div>
+          {canOperate ? (
+            <Link
+              {...appPageLinkProps(
+                environmentId,
+                app.showCaseTool,
+                { args: { desk: props.desk, key: props.caseKey } },
+                isReadOnlyPageTool(target.apps, app.showCaseTool),
+              )}
+              className="wrap-anywhere min-w-0 pointer-coarse:py-2 rounded-sm font-semibold text-sm leading-tight outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
+              onClick={props.onNavigate}
+            >
+              {project?.title ?? props.title}
+            </Link>
+          ) : (
+            <span className="wrap-anywhere min-w-0 font-semibold text-sm leading-tight">
+              {project?.title ?? props.title}
+            </span>
+          )}
           {project && (
             <span className="text-muted-foreground text-xs">
               {gt`${plural(
@@ -1620,19 +1073,9 @@ function ProjectView(
             </span>
           )}
           {project?.deletedAt ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge size="sm" variant="secondary">
-                <T>Deleted</T>
-              </Badge>
-              {canOperate && (
-                <ProjectActions
-                  menu={row.menu}
-                  project={project}
-                  target={target}
-                  onDeleted={backToProjects}
-                />
-              )}
-            </div>
+            <Badge size="sm" variant="secondary">
+              <T>Deleted</T>
+            </Badge>
           ) : !project ? null : (
             <Badge size="sm" variant={project.state.category === "open" ? "info" : "secondary"}>
               {project.state.displayName ?? project.state.name}
@@ -1659,22 +1102,13 @@ function ProjectView(
           )}
         </SidebarMenu>
       </SidebarSection>
-      <SidebarSection
-        section="project-properties"
-        title={<T>Properties</T>}
-        action={properties.length > 0 ? linkProperty : null}
-      >
-        {properties.length === 0 && linkProperty ? (
-          <div className="px-2 py-1">{linkProperty}</div>
-        ) : null}
+      <SidebarSection section="project-properties" title={<T>Properties</T>}>
         <SidebarMenu>
           {properties.map((property) => (
             <PropertyRow
-              supportsUpdates={supportsUpdates}
               key={property.id}
               target={target}
               property={property}
-              project={project}
               onNavigate={() => {
                 if (project)
                   appAtomRegistry.set(
@@ -1685,7 +1119,7 @@ function ProjectView(
               }}
             />
           ))}
-          {project && properties.length === 0 && !linkProperty ? (
+          {project && properties.length === 0 ? (
             <EmptyRow>
               <T>No linked properties.</T>
             </EmptyRow>
@@ -1763,6 +1197,30 @@ function ProjectSidebar(props: ProjectSidebarProps): ReactNode {
     selectedProject({ environmentId: target.environmentId, app: target.app }),
   );
   useCacheSidebarValue(selected?.cacheKey, selected?.liveCase);
+  const { environmentId, app } = target;
+  const live = selected?.liveCase ? selected.project : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep persisted composer draft labels in sync with Executor renames.
+  useEffect(() => {
+    if (!live) return;
+    const key = caseIssueKey(app.id, live);
+    useComposerDraftStore.setState((state) => {
+      const current = state.draftThreadsByThreadKey;
+      let drafts = current;
+      for (const [id, draft] of Object.entries(current)) {
+        const issue = draft.initialIssue;
+        if (
+          draft.environmentId !== environmentId ||
+          !issue ||
+          issue.title === live.title ||
+          !threadIssueKeysEqual(issue, key)
+        )
+          continue;
+        if (drafts === current) drafts = { ...current };
+        drafts[id] = { ...draft, initialIssue: { ...issue, title: live.title } };
+      }
+      return drafts === current ? state : { draftThreadsByThreadKey: drafts };
+    });
+  }, [live, app.id, environmentId]);
   return selected ? (
     <ProjectView
       key={JSON.stringify([target.environmentId, target.app.id, selected.desk, selected.caseKey])}

@@ -29,7 +29,7 @@ function pruneSidebarStorage(store: Storage, now: number) {
     if (entry) entries.push({ key, savedAt: entry.savedAt });
   }
   if (entries.length <= CACHE_MAX_ENTRIES) return;
-  const priority = (key: string) => (key.includes('.cases.get"') ? 0 : 1);
+  const priority = (key: string) => (key.includes('.page.cases.get"') ? 0 : 1);
   entries.sort((a, b) => priority(a.key) - priority(b.key) || a.savedAt - b.savedAt);
   for (const entry of entries.slice(0, entries.length - CACHE_MAX_ENTRIES)) {
     store.removeItem(entry.key);

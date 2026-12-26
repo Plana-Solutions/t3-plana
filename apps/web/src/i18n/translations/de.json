@@ -9359,15 +9359,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "baaf07d893736ec8": "Erstellen",
   "777bcd512498bc96": "Mit mir geteilt",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
-  "5d6280780d12d0ab": "Immobilienname oder Bezeichnung",
-  "99f6453e24717501": "Immobilie konnte nicht erstellt werden.",
-  "669732096f737c8f": "Projekt konnte nicht erstellt werden.",
   "9cdee20b768684da": "Neue Immobilie",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
@@ -23138,40 +23134,7 @@
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
   "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "ff9b71ac1fb5a900": "Immobilie trennen",
-  "4564aaafeb198a15": "Immobilie verknüpfen",
-  "4fdae16f6bd4c614": "Immobilien suchen",
-  "944c158c116e8ea2": "Erstellen und verknüpfen",
-  "89d78f39e9542fc0": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " von diesem Projekt trennen? Die Immobilie und ihre Dateien bleiben erhalten."
-  ],
-  "919cc093139c4743": "Immobilien konnten nicht geladen werden.",
-  "d57344b61e27b12d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " erstellen und mit diesem Projekt verknüpfen?"
-  ],
-  "75b277a4a60c9eba": "Keine Immobilien gefunden.",
-  "9e0e71048f2e77ca": "Archiviert",
-  "58a56cb3f0905132": "Mehr anzeigen",
-  "ef6d3e1bec38205f": "Die Immobilienverknüpfungen konnten nicht aktualisiert werden.",
-  "6732783eb49f39de": "Projekt löschen?",
-  "190a93912cd6f8e5": "Projekt konnte nicht aktualisiert werden.",
-  "fc63d8a53889b8b7": "Keine gelöschten Projekte.",
-  "ae941769cc6d8b56": "Projekt wiederherstellen",
-  "574d769b71b6aade": "Projekt abschließen",
-  "719dc840fb34f05c": "Projekt wieder öffnen",
-  "8a71aa97fd850811": "Projekt löschen",
   "d6c8fad26b565faa": "Gelöscht",
-  "3c2751eb97f2c61f": "Das Projekt wird für alle in deiner Organisation entfernt. Chats, Dateien und Immobilienverknüpfungen bleiben erhalten. Unter „Einstellungen → Organisation → Papierkorb“ kannst du es wiederherstellen.",
-  "afd5ff761625cc9a": "Papierkorb",
-  "7a18660403650f50": "Projekte konnten nicht geladen werden.",
   "b00468fb9cdc79db": "Gerätefreigabe ausstehend.",
   "cee77bf216e366f3": "Aktualisiere den Server, um Nebenchats zu verwenden.",
   "f33418d1acd8ecb5": "Melde dich an, um dich mit deinem Arbeitsbereich zu verbinden.",
@@ -23186,14 +23149,7 @@
   ],
   "1175db73781c5e3e": "Arbeitsbereiche sind nicht verfügbar. Kontaktiere den Administrator.",
   "5f816dd865e07e5f": "Verbindung zum Arbeitsbereich fehlgeschlagen. Versuche es erneut.",
-  "0341469b22fb6b49": "Immobilie löschen?",
-  "0cbc91e8279784cb": "Diese Immobilie wird für alle in deiner Organisation entfernt. Du kannst sie unter Einstellungen → Organisation → Papierkorb wiederherstellen.",
-  "2ebb5dce188c7548": "Immobilie konnte nicht aktualisiert werden.",
   "f03b8f83cc083a23": "Immobilienaktionen",
-  "2a0c0d5f8639b76c": "Keine gelöschten Immobilien.",
-  "bed9527054ac5e1b": "Immobilie wiederherstellen",
-  "9b20df3e21a3d401": "Umbenennen",
-  "74c812741b0107d0": "Immobilie löschen",
   "30f7358d3c74cea2": [["server"], " erfordert eine Anmeldung"],
   "0382861f045492b5": [
     "Gesendet von ",
@@ -23226,7 +23182,6 @@
   "9a7c5f805f0599d9": "In den Einstellungen deaktiviert. Die App bleibt angemeldet.",
   "6807714cb21d7d7b": "Läuft auf diesem Computer. Die App bleibt angemeldet.",
   "887dd7d6d8814128": "Server aus den Konfigurationen deiner Agenten. Beim Hinzufügen wird der Server hierher kopiert, ohne die Dateien zu ändern.",
-  "43f59792a9d2f5fa": "Weitere Einträge laden, um gelöschte Immobilien zu finden.",
   "b4954cddb49bfa0f": "Verbindungstyp",
   "0e53eb37f6a4f5e7": ["Diese Einstellungen werden übersprungen: ", ["settings"], "."],
   "41afd7df5d417dd2": "Alle Agenten können diesen Server ohne eigene Konfigurationsänderungen nutzen.",
@@ -23251,5 +23206,7 @@
   "d50bfefe9b7076c2": "Das MCP-Gateway ist aus. Du kannst dich hier nicht anmelden und Agenten können diese Anmeldungen nicht nutzen.",
   "e5be373f2ed5006d": "Kollegen können diesen Chat und frühere Nachrichten sehen. Du kannst jede vorgeschlagene Nachricht genehmigen oder ablehnen.",
   "a3c77235143b874e": "Warte, bis die Anmeldung geladen ist.",
-  "fc3218b755579619": "Verbindung wird geprüft…"
+  "fc3218b755579619": "Verbindung wird geprüft…",
+  "4fb7ff89f6c5f46c": "Papierkorb",
+  "7b0aa21dde485b57": "Öffnen"
 }

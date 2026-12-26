@@ -9310,15 +9310,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "baaf07d893736ec8": "Criar",
   "777bcd512498bc96": "Compartilhados comigo",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
-  "5d6280780d12d0ab": "Nome ou identificação do imóvel",
-  "99f6453e24717501": "Não foi possível criar o imóvel.",
-  "669732096f737c8f": "Não foi possível criar o projeto.",
   "9cdee20b768684da": "Novo imóvel",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
@@ -23077,42 +23073,7 @@
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
   "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "ff9b71ac1fb5a900": "Desvincular imóvel",
-  "4564aaafeb198a15": "Vincular imóvel",
-  "4fdae16f6bd4c614": "Pesquisar imóveis",
-  "944c158c116e8ea2": "Criar e vincular",
-  "89d78f39e9542fc0": [
-    "Desvincular ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " deste projeto? O imóvel e seus arquivos serão mantidos."
-  ],
-  "919cc093139c4743": "Não foi possível carregar os imóveis.",
-  "d57344b61e27b12d": [
-    "Criar ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " e vincular a este projeto?"
-  ],
-  "75b277a4a60c9eba": "Nenhum imóvel encontrado.",
-  "9e0e71048f2e77ca": "Arquivado",
-  "58a56cb3f0905132": "Mostrar mais",
-  "ef6d3e1bec38205f": "Não foi possível atualizar os vínculos dos imóveis.",
-  "6732783eb49f39de": "Excluir projeto?",
-  "190a93912cd6f8e5": "Não foi possível atualizar o projeto.",
-  "fc63d8a53889b8b7": "Nenhum projeto excluído.",
-  "ae941769cc6d8b56": "Restaurar projeto",
-  "574d769b71b6aade": "Encerrar projeto",
-  "719dc840fb34f05c": "Reabrir projeto",
-  "8a71aa97fd850811": "Excluir projeto",
   "d6c8fad26b565faa": "Excluído",
-  "3c2751eb97f2c61f": "O projeto será removido para todas as pessoas da organização. Os chats, arquivos e vínculos com imóveis serão mantidos. Você pode restaurá-lo em Configurações → Organização → Lixeira.",
-  "afd5ff761625cc9a": "Lixeira",
-  "7a18660403650f50": "Não foi possível carregar os projetos.",
   "b00468fb9cdc79db": "Aguardando aprovação do dispositivo.",
   "cee77bf216e366f3": "Atualize o servidor para usar chats paralelos.",
   "f33418d1acd8ecb5": "Entre para acessar seu espaço de trabalho.",
@@ -23127,14 +23088,7 @@
   ],
   "1175db73781c5e3e": "Espaços de trabalho indisponíveis. Fale com o administrador.",
   "5f816dd865e07e5f": "Não foi possível conectar ao espaço de trabalho. Tente novamente.",
-  "0341469b22fb6b49": "Excluir imóvel?",
-  "0cbc91e8279784cb": "Este imóvel será removido para toda a organização. Você pode restaurá-lo em Configurações → Organização → Lixeira.",
-  "2ebb5dce188c7548": "Não foi possível atualizar o imóvel.",
   "f03b8f83cc083a23": "Ações do imóvel",
-  "2a0c0d5f8639b76c": "Nenhum imóvel excluído.",
-  "bed9527054ac5e1b": "Restaurar imóvel",
-  "9b20df3e21a3d401": "Renomear",
-  "74c812741b0107d0": "Excluir imóvel",
   "30f7358d3c74cea2": [["server"], " exige login"],
   "0382861f045492b5": [
     "Enviado por ",
@@ -23167,7 +23121,6 @@
   "9a7c5f805f0599d9": "Desativado nas configurações. O aplicativo mantém a sessão.",
   "6807714cb21d7d7b": "Executado neste computador. O aplicativo mantém a sessão.",
   "887dd7d6d8814128": "Servidores configurados pelos agentes. A adição copia o servidor aqui sem alterar os arquivos.",
-  "43f59792a9d2f5fa": "Carregue mais para procurar imóveis excluídos.",
   "b4954cddb49bfa0f": "Tipo de conexão",
   "0e53eb37f6a4f5e7": ["Estas configurações serão ignoradas: ", ["settings"], "."],
   "41afd7df5d417dd2": "Todos os agentes podem usar este servidor sem alterar suas configurações.",
@@ -23192,5 +23145,7 @@
   "d50bfefe9b7076c2": "O gateway MCP está desativado. Você não pode entrar aqui e os agentes não podem usar essas credenciais.",
   "e5be373f2ed5006d": "Seus colegas podem ver esta conversa e as mensagens anteriores. Você aprova ou rejeita cada mensagem proposta.",
   "a3c77235143b874e": "Aguardando o login carregar.",
-  "fc3218b755579619": "Verificando a conexão…"
+  "fc3218b755579619": "Verificando a conexão…",
+  "4fb7ff89f6c5f46c": "Lixeira",
+  "7b0aa21dde485b57": "Abrir"
 }

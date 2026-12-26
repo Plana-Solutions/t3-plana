@@ -17,7 +17,6 @@ import { render } from "../../test/render";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { DraftId } from "../composerDraftStore";
-import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
@@ -25,9 +24,9 @@ import { useEnvironmentThreadRefs, useServerConfigs } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
-import { PlanaProjectSidebar, ProjectTrash } from "./PlanaProjectSidebar";
-import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.logic";
-import { appTool, changeProject, saveProperty, planaSidebarView } from "./projectSidebarState";
+import { PlanaProjectSidebar } from "./PlanaProjectSidebar";
+import { findPropertyApp, ROOT_VIEW } from "./projectSidebar.logic";
+import { appTool, planaSidebarView } from "./projectSidebarState";
 
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/query", { spy: true });
@@ -50,14 +49,11 @@ vi.mock(import("./projectSidebarState"), async (original) => {
   return {
     ...actual,
     appTool: vi.fn(),
-    changeProject: vi.fn(),
-    saveProperty: vi.fn(),
   };
 });
 
 const environmentId = EnvironmentId.make("env-spike");
 const hiddenProjectId = ProjectId.make("plana-hidden-t3-project");
-vi.mock("../auth/planaAuthConfig", { spy: true });
 vi.mock("../auth/planaAuthClient", () => ({ usePlanaAuth: () => ({ userId: null }) }));
 vi.mock("../hooks/useThreadRouteTarget", () => ({ useThreadRouteTarget: vi.fn(() => null) }));
 
@@ -132,7 +128,6 @@ const cases = [
     desk: "general",
     url: null,
     state: { name: "Öppen", category: "open" },
-    supportsPropertyLinks: true,
     properties: [{ id: "prop-gustavshem-6", title: "Gustavshem 6" }],
   },
   {
@@ -156,7 +151,6 @@ const closedCase = {
   desk: "unbound",
   url: null,
   state: { name: "Avslutad", category: "closed" },
-  supportsPropertyLinks: true,
   properties: [],
 };
 
@@ -168,13 +162,13 @@ const properties = [
 
 const toolData = (name: string, args: Record<string, unknown>): unknown => {
   switch (name) {
-    case `${APP_ID}.cases.list`:
+    case `${APP_ID}.page.cases.list`:
       return { items: args["state"] === "closed" ? [closedCase] : cases };
-    case `${APP_ID}.cases.get`:
+    case `${APP_ID}.page.cases.get`:
       return args["key"] === closedCase.key
         ? closedCase
         : (cases.find((item) => item.key === args["key"]) ?? null);
-    case `${APP_ID}.properties.list`:
+    case `${APP_ID}.page.properties.list`:
       return { items: properties.filter((p) => p.title.includes(String(args["query"] ?? ""))) };
     default:
       return null;
@@ -343,23 +337,16 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(section("Checklistor")).toHaveAttribute("aria-expanded", "false");
     await section("Checklistor").click();
     await expect.element(screen.getByRole("link", { name: "Ny checklista" })).toBeVisible();
-    const create = vi.mocked(saveProperty).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    await userEvent.click(screen.getByRole("button", { name: "Ny fastighet" }));
-    const newProperty = page.getByRole("dialog");
-    const save = newProperty.getByRole("button", { name: "Skapa", exact: true });
-    await expect.element(save).toBeDisabled();
-    await userEvent.fill(newProperty.getByRole("textbox"), "Gustavshem 6");
-    await userEvent.click(save);
-    await expect.element(newProperty.getByText("Kunde inte skapa fastigheten.")).toBeVisible();
-    await userEvent.fill(newProperty.getByRole("textbox"), "  Ängen 2:1  ");
-    await userEvent.click(save);
-    await expect.element(newProperty).not.toBeInTheDocument();
-    await expect.element(propertiesToggle).toHaveAttribute("aria-expanded", "false");
+    for (const [label, action] of [
+      ["Nytt projekt", "newProject"],
+      ["Ny fastighet", "newProperty"],
+    ] as const) {
+      const link = screen.getByRole("link", { name: label });
+      const url = new URL(link.element().getAttribute("href")!, window.location.href);
+      expect(url.pathname).toBe(`/${environmentId}/pages/${app.overviewTool}`);
+      expect(JSON.parse(url.searchParams.get("args")!)).toEqual({ action });
+    }
     await propertiesToggle.click();
-    expect(create).toHaveBeenLastCalledWith(appAtomRegistry, environmentId, app, {
-      title: "Ängen 2:1",
-    });
-    expect(changeProject).not.toHaveBeenCalled();
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
     await expect.element(screen.getByText(cases[1]!.title)).toBeVisible();
     await expect
@@ -448,31 +435,6 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(screen.getByText("Gustavshem 6", { exact: true })).toBeVisible();
     expect(screen.getByText("Viby 19:3").elements()).toHaveLength(0);
     await expect.element(screen.getByText("Bygglovschecklista", { exact: true })).toBeVisible();
-    const changeLinks = vi.mocked(changeProject).mockResolvedValue(true);
-    await userEvent.click(screen.getByRole("button", { name: "Koppla fastighet" }));
-    const dialog = page.getByRole("dialog");
-    await expect.element(dialog.getByRole("checkbox", { name: /Gustavshem/ })).toBeDisabled();
-    await userEvent.click(dialog.getByRole("checkbox", { name: /Viby 19:3/ }));
-    await userEvent.click(dialog.getByRole("checkbox", { name: /Viby 19:1/ }));
-    await userEvent.click(dialog.getByRole("button", { name: /Länka/ }));
-    expect(changeLinks).toHaveBeenLastCalledWith(
-      appAtomRegistry,
-      environmentId,
-      APP_ID,
-      expect.objectContaining({ desk: "general", key: "1" }),
-      { action: "linkProperties", properties: ["prop-viby-19-3", "prop-viby-19-1"] },
-    );
-    await screen.getByRole("button", { name: /Fastighetsåtgärder · Gustavshem/ }).click();
-    await page.getByRole("menuitem", { name: "Koppla bort fastighet" }).click();
-    await userEvent.click(dialog.getByRole("button", { name: "Koppla bort fastighet" }));
-    expect(changeLinks).toHaveBeenLastCalledWith(
-      appAtomRegistry,
-      environmentId,
-      APP_ID,
-      expect.objectContaining({ desk: "general", key: "1" }),
-      { action: "unlinkProperties", properties: ["prop-gustavshem-6"] },
-    );
-
     await userEvent.click(screen.getByRole("button", { name: "Ny chatt" }));
     expect(startThread).toHaveBeenCalledExactlyOnceWith(
       scopeProjectRef(environmentId, hiddenProjectId),
@@ -500,199 +462,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     });
     await expect.element(screen.getByText("Alla projekt")).toBeVisible();
     await expect.element(screen.getByText("Avslutad", { exact: true })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Koppla fastighet" }));
-    await userEvent.fill(dialog.getByRole("searchbox"), "Fålhagen 12:3");
-    await expect.element(dialog.getByRole("button", { name: "Skapa och koppla" })).toBeEnabled();
-    await userEvent.click(dialog.getByRole("button", { name: "Skapa och koppla" }));
-    expect(changeLinks).toHaveBeenLastCalledWith(
-      appAtomRegistry,
-      environmentId,
-      APP_ID,
-      expect.objectContaining({ desk: closedCase.desk, key: "9" }),
-      { action: "linkProperties", properties: [], create: { title: "Fålhagen 12:3" } },
-    );
     await expect.element(screen.getByRole("button", { name: "Ny chatt" })).toBeEnabled();
-  });
-
-  it("keeps closed projects usable and requires confirmation before moving one to Trash", async () => {
-    using stack = new DisposableStack();
-    stack.defer(() => appAtomRegistry.set(planaSidebarView(environmentId, APP_ID), ROOT_VIEW));
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    stack.defer(() => style.remove());
-    vi.mocked(isPlanaAuthConfigured).mockReturnValue(true);
-    stack.defer(() => vi.mocked(isPlanaAuthConfigured).mockReset());
-    const states = [
-      cases[0]!.state,
-      { name: "Avbruten", category: "closed", closeReason: "canceled" },
-      { ...closedCase.state, closeReason: "completed" },
-      { name: "Återöppnad", category: "open" },
-    ];
-    const project = Atom.make<ProjectCase>({
-      ...cases[0]!,
-      states,
-      supportsProjectDeletion: true,
-    }).pipe(Atom.keepAlive);
-    const detail = Atom.map(project, (item) => AsyncResult.success<unknown>(item));
-    const list = Atom.family((state: string) =>
-      Atom.map(project, (item) =>
-        AsyncResult.success<unknown>({
-          supportsProjectDeletion: true,
-          items: state === (item.deletedAt ? "deleted" : item.state.category) ? [item] : [],
-        }),
-      ),
-    );
-    const property = Atom.make({ ...properties[0]!, archived: false }).pipe(Atom.keepAlive);
-    const propertyList = Atom.family((includeArchived: boolean) =>
-      Atom.map(property, (item) =>
-        AsyncResult.success<unknown>({ items: includeArchived || !item.archived ? [item] : [] }),
-      ),
-    );
-    const save = vi
-      .mocked(saveProperty)
-      .mockClear()
-      .mockImplementation(async (registry, _env, _app, change) => {
-        registry.update(property, (item) => ({ ...item, ...change }));
-        return true;
-      });
-    vi.mocked(appTool)
-      .mockClear()
-      .mockImplementation((env, tool, name, args = {}) => {
-        if (name === `${APP_ID}.properties.list`)
-          return propertyList(args["includeArchived"] === true);
-        if (name === `${APP_ID}.cases.list`) return list(String(args["state"]));
-        if (name === `${APP_ID}.cases.get`) return detail;
-        return fakeAppTool(env, tool, name, args);
-      });
-    vi.mocked(useEnvironmentThreadRefs).mockReturnValue(
-      shells.map((t) => scopeThreadRef(environmentId, t.id)),
-    );
-    vi.mocked(useEnvironmentScope).mockReturnValue(true);
-    vi.mocked(useServerConfigs).mockReturnValue(new Map());
-    vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
-    const change = vi
-      .mocked(changeProject)
-      .mockClear()
-      .mockImplementation(async (registry, _env, _app, _project, mutation) => {
-        registry.update(project, (item) => {
-          if (mutation.action === "setState") {
-            return {
-              ...item,
-              state: states.find((state) => state.name === mutation.state)!,
-              nextState: mutation.state === "Avslutad" ? states[3]! : null,
-            };
-          }
-          if (mutation.action === "update") return { ...item, title: mutation.title };
-          return { ...item, deletedAt: mutation.action === "delete" ? "2026-12-10" : null };
-        });
-        return true;
-      });
-    await using screen = await render(
-      <AppAtomRegistryProvider>
-        <ConfirmDialogHost />
-        <ProjectTrash target={target} />
-        <SidebarProvider>
-          <div className="w-72 bg-sidebar text-sidebar-foreground">
-            <PlanaProjectSidebar threads={shells} target={target} onNavigate={vi.fn()} />
-          </div>
-        </SidebarProvider>
-      </AppAtomRegistryProvider>,
-    );
-    const button = (name: string) => screen.getByRole("button", { name, exact: true });
-    const choose = async (name: string) => {
-      await userEvent.click(button("Project actions"));
-      await userEvent.click(page.getByRole("menuitem", { name, exact: true }));
-    };
-    const propertyMenu = (title: string) => button("Property actions · " + title);
-    (propertyMenu(properties[0]!.title).element() as HTMLButtonElement).focus();
-    await userEvent.keyboard("{Enter}");
-    await page.getByRole("menuitem", { name: "Rename" }).click();
-    const rename = page.getByRole("dialog");
-    await expect.element(rename.getByRole("textbox")).toHaveValue(properties[0]!.title);
-    await expect.element(rename.getByRole("button", { name: "Save changes" })).toBeDisabled();
-    await rename.getByRole("textbox").fill("  New name  ");
-    await rename.getByRole("button", { name: "Save changes" }).click();
-    for (const choice of ["Cancel", "Confirm"]) {
-      await propertyMenu("New name").click();
-      await page.getByRole("menuitem", { name: "Delete property" }).click();
-      const confirmation = page.getByRole("alertdialog");
-      await expect.element(confirmation).toBeVisible();
-      expect(confirmation.element().textContent).toContain("New name");
-      await confirmation.getByRole("button", { name: choice }).click();
-      if (choice === "Cancel") expect(save).toHaveBeenCalledTimes(1);
-    }
-    await expect.element(propertyMenu("New name")).not.toBeInTheDocument();
-    await button("Trash").click();
-    await button("Restore property").click();
-    await expect.element(propertyMenu("New name")).toBeVisible();
-    await button("Trash").click();
-    expect(save.mock.calls.map((call) => call[3])).toEqual([
-      { id: properties[0]!.id, title: "New name" },
-      { id: properties[0]!.id, archived: true },
-      { id: properties[0]!.id, archived: false },
-    ]);
-    vi.mocked(appTool).mockClear();
-    const title = screen.getByText(cases[0]!.title, { exact: true });
-    expect(button("Closed").elements()).toHaveLength(0);
-    await userEvent.click(title);
-    await choose("Close project");
-    await expect.element(screen.getByText("Avslutad", { exact: true })).toBeVisible();
-    await expect.element(button("New chat")).toBeEnabled();
-    await choose("Reopen project");
-    await expect.element(screen.getByText("Återöppnad", { exact: true })).toBeVisible();
-    await userEvent.click(button("Project actions"));
-    await expect.element(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
-    expect(page.getByRole("menuitem", { name: "Close project" }).elements()).toHaveLength(0);
-    await userEvent.keyboard("{Escape}");
-    await choose("Delete project");
-    const dialog = page.getByRole("alertdialog");
-    await expect.element(dialog).toBeVisible();
-    expect(dialog.element().textContent).toContain(cases[0]!.title);
-    await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
-    expect(change).toHaveBeenCalledTimes(2);
-    await choose("Rename");
-    await expect.element(rename.getByRole("textbox")).toHaveValue(cases[0]!.title);
-    await rename.getByRole("textbox").fill("  New project name  ");
-    change.mockResolvedValueOnce(false);
-    await rename.getByRole("button", { name: "Save changes" }).click();
-    await expect.element(rename.getByText("Could not update project.")).toBeVisible();
-    await rename.getByRole("button", { name: "Save changes" }).click();
-    await expect.element(rename).not.toBeInTheDocument();
-    await expect.element(screen.getByRole("link", { name: "New project name" })).toBeVisible();
-    await choose("Delete project");
-    await userEvent.click(dialog.getByRole("button", { name: "Confirm" }));
-    await expect.element(button("New project")).toBeVisible();
-    expect(button("Deleted projects").elements()).toHaveLength(0);
-    expect(change).toHaveBeenLastCalledWith(
-      appAtomRegistry,
-      environmentId,
-      APP_ID,
-      expect.objectContaining({ desk: "general", key: "1" }),
-      { action: "delete" },
-    );
-    expect(appTool).not.toHaveBeenCalledWith(
-      environmentId,
-      app.showCaseTool,
-      `${APP_ID}.cases.list`,
-      expect.objectContaining({ state: "deleted" }),
-    );
-    await userEvent.click(button("Trash"));
-    await userEvent.click(screen.getByText("New project name", { exact: true }));
-    await expect.element(screen.getByText("Deleted", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("Geoteknik för Gustavshem 6")).toBeVisible();
-    expect(button("New chat").elements()).toHaveLength(0);
-    expect(button("Link property").elements()).toHaveLength(0);
-    await userEvent.click(button("Restore project"));
-    await expect.element(button("New chat")).toBeEnabled();
-    expect(change.mock.calls.map((call) => call[4])).toEqual([
-      { action: "setState", state: "Avslutad" },
-      { action: "setState", state: "Återöppnad" },
-      { action: "update", title: "New project name" },
-      { action: "update", title: "New project name" },
-      { action: "delete" },
-      { action: "restore" },
-    ]);
   });
 
   it("keeps pages shut without permission to operate", async () => {

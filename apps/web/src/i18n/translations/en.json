@@ -9121,15 +9121,11 @@
     ]
   ],
   "d87f14c8d9a1e099": "Overview",
-  "baaf07d893736ec8": "Create",
   "777bcd512498bc96": "Shared with me",
   "8c832a04815bdfdd": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
-  "5d6280780d12d0ab": "Property name or designation",
-  "99f6453e24717501": "Could not create property.",
-  "669732096f737c8f": "Could not create project.",
   "9cdee20b768684da": "New property",
   "f2308757ebc94c9d": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
@@ -22771,42 +22767,7 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
-  "ff9b71ac1fb5a900": "Unlink property",
-  "4564aaafeb198a15": "Link property",
-  "4fdae16f6bd4c614": "Search properties",
-  "944c158c116e8ea2": "Create and link",
-  "89d78f39e9542fc0": [
-    "Unlink ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " from this project? The property and its files will be kept."
-  ],
-  "919cc093139c4743": "Could not load properties.",
-  "d57344b61e27b12d": [
-    "Create ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and link it to this project?"
-  ],
-  "75b277a4a60c9eba": "No properties found.",
-  "9e0e71048f2e77ca": "Archived",
-  "58a56cb3f0905132": "Show more",
-  "ef6d3e1bec38205f": "Could not update property links.",
-  "6732783eb49f39de": "Delete project?",
-  "190a93912cd6f8e5": "Could not update project.",
-  "fc63d8a53889b8b7": "No deleted projects.",
-  "ae941769cc6d8b56": "Restore project",
-  "574d769b71b6aade": "Close project",
-  "719dc840fb34f05c": "Reopen project",
-  "8a71aa97fd850811": "Delete project",
   "d6c8fad26b565faa": "Deleted",
-  "3c2751eb97f2c61f": "This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it in Settings → Organization → Trash.",
-  "afd5ff761625cc9a": "Trash",
-  "7a18660403650f50": "Could not load projects.",
   "b00468fb9cdc79db": "Waiting for device approval.",
   "cee77bf216e366f3": "Update the server to use side chats.",
   "f33418d1acd8ecb5": "Sign in to connect to your workspace.",
@@ -22821,14 +22782,7 @@
   ],
   "1175db73781c5e3e": "Workspaces are unavailable. Contact your administrator.",
   "5f816dd865e07e5f": "Could not connect to your workspace. Try again.",
-  "0341469b22fb6b49": "Delete property?",
-  "0cbc91e8279784cb": "This property will be removed for everyone in your organization. You can restore it in Settings → Organization → Trash.",
-  "2ebb5dce188c7548": "Could not update property.",
   "f03b8f83cc083a23": "Property actions",
-  "2a0c0d5f8639b76c": "No deleted properties.",
-  "bed9527054ac5e1b": "Restore property",
-  "9b20df3e21a3d401": "Rename",
-  "74c812741b0107d0": "Delete property",
   "30f7358d3c74cea2": [["server"], " requires sign-in"],
   "0382861f045492b5": [
     "Sent by ",
@@ -22857,7 +22811,6 @@
   "9a7c5f805f0599d9": "Turned off in settings. The app retains its sign-in.",
   "6807714cb21d7d7b": "Runs on this machine. The app retains its sign-in.",
   "887dd7d6d8814128": "Servers from your agents' own configs. Adding one copies it here without changing their files.",
-  "43f59792a9d2f5fa": "Load more to look for deleted properties.",
   "b4954cddb49bfa0f": "Connection type",
   "0e53eb37f6a4f5e7": ["These settings will be skipped: ", ["settings"], "."],
   "41afd7df5d417dd2": "All agents can use this server without changing their own configuration.",
@@ -22879,5 +22832,7 @@
   "d50bfefe9b7076c2": "The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins.",
   "e5be373f2ed5006d": "Colleagues can see this chat and its earlier messages. You approve or dismiss each proposed message.",
   "a3c77235143b874e": "Waiting for sign-in to load.",
-  "fc3218b755579619": "Checking connection…"
+  "fc3218b755579619": "Checking connection…",
+  "4fb7ff89f6c5f46c": "Trash",
+  "7b0aa21dde485b57": "Open"
 }

@@ -49,7 +49,7 @@ export default function ProjectFilePreview(props: {
     const access = await presignProjectFile(appAtomRegistry, {
       environmentId,
       pageTool,
-      name: `${appId}.files.presign`,
+      name: `${appId}.page.files.presign`,
       desk,
       caseKey,
       key,
@@ -86,7 +86,7 @@ export default function ProjectFilePreview(props: {
           },
         },
       });
-    // Overlap sandbox URL minting with Executor files.presign; only adopt if presign confirms the exact path.
+    // Overlap sandbox URL minting with Executor page.files.presign; only adopt if presign confirms the exact path.
     const speculativeAsset = candidate ? mintSandboxUrl(candidate).catch(() => null) : null;
     const access = await sign();
     const { sandboxPath, modelContext } = access;

@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -73,8 +72,6 @@ export interface McpAppSource {
   readonly readResource: (
     uri: string,
   ) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, McpAppRequestError>;
-  /** True when `name` is an unlisted app tool reachable through Executor's gateway `call` tool. */
-  readonly gatewayCallable?: (name: string) => boolean;
 }
 
 export interface McpAppPagesResolvedServer {
@@ -268,34 +265,8 @@ interface LiveConnection {
   discovery: Effect.Success<ReturnType<typeof makeDiscovery>>;
 }
 
-function readTools(tools: ReadonlyArray<McpSchema.Tool>, server: string) {
-  const listed = new Map(tools.map((tool) => [tool.name, tool.annotations?.readOnlyHint === true]));
-  const reads = new Set(tools.filter((tool) => listed.get(tool.name)).map((tool) => tool.name));
-  // These are the property app contract's gateway reads, not a permission grant.
-  if (server === EXECUTOR_MCP_SERVER) {
-    for (const name of listed.keys()) {
-      if (!name.endsWith(".show_case")) continue;
-      const app = pageAppId(name);
-      if (!reads.has(name) || !reads.has(`${app}.show_property`)) continue;
-      for (const read of [
-        "cases.get",
-        "cases.list",
-        "properties.get",
-        "properties.list",
-        "desks.list",
-        "files.list",
-      ]) {
-        const path = `${app}.${read}`;
-        if (!listed.has(path)) reads.add(path);
-      }
-    }
-  }
-  return reads;
-}
-
 const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
   client: McpClient.McpClient,
-  serverName: string,
 ) {
   let snapshot:
     | { tools: ReadonlyArray<McpSchema.Tool>; reads: ReadonlySet<string>; listedAt: number }
@@ -311,7 +282,9 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
       startedAt = begun;
       snapshot = {
         tools,
-        reads: readTools(tools, serverName),
+        reads: new Set(
+          tools.filter((tool) => tool.annotations?.readOnlyHint === true).map((tool) => tool.name),
+        ),
         listedAt: yield* Clock.currentTimeMillis,
       };
       return tools;
@@ -345,60 +318,6 @@ class ConnectionFailure extends Schema.TaggedError<ConnectionFailure>()(
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const toCallResult = Schema.encodeSync(McpSchema.CallToolResult);
-
-/** Executor's gateway tool: it reaches app tools that `tools/list` leaves out. */
-const GATEWAY_TOOL = "call";
-const APP_SLUG = /^[A-Za-z0-9][\w-]*$/u;
-const TOOL_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/u;
-
-/** The `call` path for `<appId>.<tool>`, or nothing when either part could escape the app. */
-const gatewayPathOf = (appId: string, name: string) => {
-  const rest = name.slice(appId.length + 1);
-  return APP_SLUG.test(appId) && TOOL_PATH.test(rest)
-    ? `tools[${JSON.stringify(appId)}].${rest}`
-    : undefined;
-};
-
-const decodeExecutorCall = Schema.decodeUnknownOption(
-  Schema.Struct({
-    status: Schema.String,
-    execution: Schema.optional(
-      Schema.Struct({
-        value: Schema.optional(
-          Schema.Struct({
-            ok: Schema.Boolean,
-            value: Schema.optional(Schema.Unknown),
-            error: Schema.optional(Schema.Unknown),
-          }),
-        ),
-      }),
-    ),
-  }),
-);
-
-const fromGateway = (
-  name: string,
-  result: McpSchema.CallToolResult,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult => {
-  if (result.isError === true) return toCallResult(result);
-  const answer = Option.getOrUndefined(decodeExecutorCall(result.structuredContent));
-  const unwrapped = answer?.execution?.value;
-  if (answer?.status !== "completed" || !unwrapped) {
-    const text = `Executor did not finish ${name} (${answer?.status ?? "unreadable"}). If it waits for approval, allow the tool in Executor.`;
-    return { content: [{ type: "text", text }], isError: true };
-  }
-  if (!unwrapped.ok) {
-    const message = Predicate.isObject(unwrapped.error) ? unwrapped.error["message"] : undefined;
-    const text = typeof message === "string" ? message : `Executor could not run ${name}.`;
-    return { content: [{ type: "text", text }], isError: true };
-  }
-  return {
-    content:
-      unwrapped.value === undefined ? [] : [{ type: "text", text: encodeJson(unwrapped.value) }],
-    ...(unwrapped.value !== undefined ? { structuredContent: unwrapped.value } : {}),
-    isError: false,
-  };
-};
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -547,7 +466,7 @@ const make = Effect.gen(function* () {
         resolved: resolved.resolved,
         client,
         token: resolved.token,
-        discovery: yield* makeDiscovery(client, server.name),
+        discovery: yield* makeDiscovery(client),
       };
       live = connection;
       if (
@@ -622,8 +541,7 @@ const make = Effect.gen(function* () {
 
   const dropToolCache = Effect.gen(function* () {
     const connection = live;
-    if (connection)
-      connection.discovery = yield* makeDiscovery(connection.client, connection.resolved.name);
+    if (connection) connection.discovery = yield* makeDiscovery(connection.client);
   });
 
   const watchCatalog = (server: McpAppPagesResolvedServer, listenStartedAt?: number) =>
@@ -829,41 +747,22 @@ const make = Effect.gen(function* () {
 
   const source: McpAppPages["Service"]["source"] = Effect.fn("McpAppPages.source")(
     function* (pageTool) {
-      const { server, appId, tools, resourceUri } = yield* resolvePage(pageTool);
+      const { server, appId, tools } = yield* resolvePage(pageTool);
       const namespaced = pageTool.indexOf(".") > 0;
-      const inApp = (name: string) => !namespaced || pageAppId(name) === appId;
-      const appPageUris = new Set(
-        tools.flatMap((tool) => {
-          const uri = inApp(tool.name) ? mcpAppToolResourceUri(tool._meta) : undefined;
-          return uri === undefined ? [] : [uri];
-        }),
-      );
-      appPageUris.add(resourceUri);
-      const gateway = namespaced
-        ? tools.find((candidate) => candidate.name === GATEWAY_TOOL)
-        : undefined;
-      const gatewayCallable = (name: string) =>
-        gateway !== undefined && inApp(name) && gatewayPathOf(appId, name) !== undefined;
+      const appTools = namespaced
+        ? tools.filter((tool) => tool.name.startsWith(`${appId}.`))
+        : tools;
       return {
         // RPCs carry the tool as JSON, and McpClient's tools are class instances.
-        listTools: Effect.succeed(
-          tools.filter((tool) => inApp(tool.name)).map((tool) => encodeTool(tool)),
-        ),
-        gatewayCallable,
+        listTools: Effect.succeed(appTools.map((tool) => encodeTool(tool))),
         callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
-          if (!inApp(name)) return yield* fail("tool-not-callable");
-          const tool = tools.find((candidate) => candidate.name === name);
-          if (tool !== undefined) return toCallResult(yield* callTool(server, tool, args));
-          // Executor lists only page tools; an app's data tools run through its gateway.
-          const path = gatewayPathOf(appId, name);
-          if (gateway === undefined || path === undefined) return yield* fail("tool-not-callable");
-          return fromGateway(
-            name,
-            yield* callTool(server, gateway, { calls: { path, input: args } }),
-          );
+          const tool = appTools.find((candidate) => candidate.name === name);
+          if (!tool || !mcpAppToolCallableByApp(tool._meta))
+            return yield* fail("tool-not-callable");
+          return toCallResult(yield* callTool(server, tool, args));
         }),
         readResource: (uri) =>
-          appPageUris.has(uri) ||
+          appTools.some((tool) => mcpAppToolResourceUri(tool._meta) === uri) ||
           (namespaced ? uri.startsWith(`ui://${appId}/`) : uri.startsWith("ui://"))
             ? withConnection(server, (connection) =>
                 connection.client.readResource({ uri }, { timeout: REQUEST_TIMEOUT }),

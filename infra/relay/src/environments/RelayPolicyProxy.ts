@@ -1,27 +1,30 @@
-import { hashTelemetryId, planaOrganizationId } from "@t3tools/shared/telemetryId";
 import {
-  PLANA_REPORTING_HEADER,
+  HOST_POLICY_CAPABILITY_HEADERS,
   ManagedPolicyDocument,
-  orgPolicyPath,
-  PlanaAnalyticsContext,
+  PolicyHttpApi,
+  userInspectionPath,
+  userOrganizationsPath,
 } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
-import * as Clock from "effect/Clock";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import type * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-export type RelayHostPolicyResult = (
+export type RelayHostPolicyResult =
   | { readonly _tag: "Loaded"; readonly document: ManagedPolicyDocument; readonly etag?: string }
   | { readonly _tag: "NotModified"; readonly etag?: string }
-  | { readonly _tag: "NotFound" }
-) & { readonly analytics?: PlanaAnalyticsContext };
+  | { readonly _tag: "NotFound" };
 
 export class RelayPolicyProxyError extends Schema.TaggedError<RelayPolicyProxyError>()(
   "RelayPolicyProxyError",
@@ -31,8 +34,6 @@ export class RelayPolicyProxyError extends Schema.TaggedError<RelayPolicyProxyEr
 interface HostPolicyRequest {
   readonly userId: string;
   readonly ifNoneMatch?: string | undefined;
-  readonly agentTraces?: boolean;
-  readonly traceHistory?: boolean;
   readonly supportsLockedModel?: boolean;
 }
 
@@ -58,8 +59,6 @@ export const layerNoop = Layer.succeed(
   }),
 );
 
-const isSurveyId = Schema.is(PlanaAnalyticsContext.fields.surveyId);
-const isAnalyticsContext = Schema.is(PlanaAnalyticsContext);
 const OrgMemberships = Schema.Struct({
   organizationIds: Schema.Array(Schema.NonEmptyString),
   membership: Schema.optionalKey(
@@ -70,122 +69,80 @@ const OrgMemberships = Schema.Struct({
     }),
   ),
 });
-const decodeOrgMemberships = Schema.decodeUnknownExit(Schema.fromJsonString(OrgMemberships));
-const decodePolicyDocument = Schema.decodeUnknownExit(
-  Schema.fromJsonString(ManagedPolicyDocument),
-  { onExcessProperty: "error" },
+const decodeOrgMemberships = HttpClientResponse.schemaBodyJson(OrgMemberships);
+const decodeInspection = HttpClientResponse.schemaBodyJson(
+  Schema.Struct({ inspect: Schema.Boolean }),
 );
-
-const decodeInspection = Schema.decodeUnknownExit(
-  Schema.fromJsonString(Schema.Struct({ inspect: Schema.Boolean })),
-);
-
-const ORG_CACHE_TTL_MS = 30_000;
-const INSPECTION_LOOKUP_TIMEOUT = "2 seconds";
-
-const executePolicyGet = Effect.fn("RelayPolicyProxy.executePolicyGet")((
-  client: HttpClient.HttpClient,
-  url: string,
-  bearer: string,
-  failLabel: string,
-  host: Omit<HostPolicyRequest, "userId"> = {},
-) => {
-  const { ifNoneMatch, agentTraces, traceHistory, supportsLockedModel } = host;
-  let req = HttpClientRequest.get(url).pipe(
-    HttpClientRequest.setHeader("accept", "application/json"),
-    HttpClientRequest.bearerToken(bearer),
-  );
-  if (agentTraces) req = HttpClientRequest.setHeader(req, "x-t3-agent-traces", "1");
-  if (agentTraces && traceHistory)
-    req = HttpClientRequest.setHeader(req, "x-t3-trace-history", "1");
-  if (supportsLockedModel) req = HttpClientRequest.setHeader(req, "x-t3-locked-model", "1");
-  if (ifNoneMatch?.trim()) req = HttpClientRequest.setHeader(req, "if-none-match", ifNoneMatch);
-  return client
-    .execute(req)
-    .pipe(Effect.mapError((cause) => new RelayPolicyProxyError({ reason: failLabel, cause })));
+const StrictPolicyHttpApi = PolicyHttpApi.annotate(HttpApi.SuccessParseOptions, {
+  onExcessProperty: "error",
 });
 
-export const makeLive = (options: {
-  readonly surveyId?: string | undefined;
-  readonly projectToken?: Redacted.Redacted<string> | undefined;
+const ORG_CACHE_TTL = "30 seconds";
+const ORG_CACHE_CAPACITY = 10_000;
+const INSPECTION_LOOKUP_TIMEOUT = "2 seconds";
+
+const executeInternalGet = Effect.fn("RelayPolicyProxy.executeInternalGet")(
+  (client: HttpClient.HttpClient, url: string, bearer: string, failLabel: string) =>
+    client
+      .execute(
+        HttpClientRequest.get(url).pipe(
+          HttpClientRequest.setHeader("accept", "application/json"),
+          HttpClientRequest.bearerToken(bearer),
+        ),
+      )
+      .pipe(Effect.mapError((cause) => new RelayPolicyProxyError({ reason: failLabel, cause }))),
+);
+
+export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (options: {
   readonly policySigningKey: Redacted.Redacted<string>;
   readonly policyBaseUrl: string;
   readonly policyClient: HttpClient.HttpClient;
   readonly resolveOrgId: (userId: string) => Effect.Effect<string | null, RelayPolicyProxyError>;
-}): RelayPolicyProxy["Service"] => {
-  const surveyId = options.surveyId?.trim();
-  const orgCache = new Map<string, { readonly orgId: string | null; readonly expiresAt: number }>();
-
-  const cachedOrgId = Effect.fn("RelayPolicyProxy.resolveOrgId")(function* (userId: string) {
-    const now = yield* Clock.currentTimeMillis;
-    const cached = orgCache.get(userId);
-    if (cached && cached.expiresAt > now) return cached.orgId;
-    const orgId = yield* options.resolveOrgId(userId);
-    orgCache.set(userId, { orgId, expiresAt: now + ORG_CACHE_TTL_MS });
-    return orgId;
+}) {
+  const orgCache = yield* Cache.makeWith(options.resolveOrgId, {
+    capacity: ORG_CACHE_CAPACITY,
+    timeToLive: (exit) => (Exit.isFailure(exit) ? Duration.zero : ORG_CACHE_TTL),
   });
 
   return RelayPolicyProxy.of({
     getForUser: Effect.fn("RelayPolicyProxy.getForUser")(function* (input) {
-      const { userId } = input;
-      const orgId = yield* cachedOrgId(userId);
+      const { userId, ifNoneMatch, supportsLockedModel } = input;
+      const orgId = yield* Cache.get(orgCache, userId);
       if (orgId === null) return { _tag: "NotFound" };
       const token = yield* signPolicyReadToken(options.policySigningKey, { orgId, userId });
-      const response = yield* executePolicyGet(
-        options.policyClient,
-        new URL(orgPolicyPath(orgId), options.policyBaseUrl).href,
-        token,
-        "policy service request failed",
-        input,
-      );
-      const etag = response.headers.etag ?? undefined;
-      const reportingId = response.headers[PLANA_REPORTING_HEADER];
-      const context = options.projectToken && {
-        ...(surveyId && isSurveyId(surveyId) ? { surveyId } : {}),
-        projectToken: Redacted.value(options.projectToken).trim(),
-        userId: hashTelemetryId(`plana:user:${userId}`),
-        organizationId: planaOrganizationId(orgId),
-        ...(reportingId !== undefined && { reportingId }),
-      };
-      const metadata = {
-        ...(etag ? { etag } : {}),
-        ...(isAnalyticsContext(context) ? { analytics: context } : {}),
-      };
-      if (response.status === 304) return { _tag: "NotModified", ...metadata };
-      if (response.status === 404) return { _tag: "NotFound" };
-      if (response.status < 200 || response.status >= 300) {
-        return yield* new RelayPolicyProxyError({
-          reason: `policy service returned HTTP ${response.status}`,
-        });
-      }
-      const bodyText = yield* response.text.pipe(
+      const getPolicy = yield* HttpApiClient.endpoint(StrictPolicyHttpApi, {
+        group: "orgs",
+        endpoint: "getPolicy",
+        httpClient: HttpClient.mapRequest(
+          options.policyClient,
+          HttpClientRequest.bearerToken(token),
+        ),
+        baseUrl: options.policyBaseUrl,
+      });
+      const response = yield* getPolicy({
+        params: { orgId },
+        headers: {
+          "if-none-match": ifNoneMatch?.trim() ? ifNoneMatch : undefined,
+          [HOST_POLICY_CAPABILITY_HEADERS.lockedModel]: supportsLockedModel ? "1" : undefined,
+        },
+      }).pipe(
         Effect.mapError(
-          (cause) =>
-            new RelayPolicyProxyError({ reason: "failed reading policy service response", cause }),
+          (cause) => new RelayPolicyProxyError({ reason: "policy service request failed", cause }),
         ),
       );
-      const decoded = decodePolicyDocument(bodyText);
-      if (Exit.isFailure(decoded)) {
-        return yield* new RelayPolicyProxyError({
-          reason: "policy service returned invalid ManagedPolicyDocument",
-          cause: decoded.cause,
-        });
-      }
-      return { _tag: "Loaded", document: decoded.value, ...metadata };
+      const { etag } = response.headers;
+      const metadata = etag ? { etag } : {};
+      if (response.body === undefined) return { _tag: "NotModified", ...metadata };
+      return { _tag: "Loaded", document: response.body, ...metadata };
     }),
     invalidate: Effect.fn("RelayPolicyProxy.invalidate")((userId) =>
-      Effect.sync(() => {
-        orgCache.delete(userId);
-      }),
+      Cache.invalidate(orgCache, userId),
     ),
     canInspect: Effect.fn("RelayPolicyProxy.canInspect")(
       function* (userId: string) {
-        const response = yield* executePolicyGet(
+        const response = yield* executeInternalGet(
           options.policyClient,
-          new URL(
-            `/v1/internal/users/${encodeURIComponent(userId)}/inspection`,
-            options.policyBaseUrl,
-          ).href,
+          new URL(userInspectionPath(encodeURIComponent(userId)), options.policyBaseUrl).href,
           Redacted.value(options.policySigningKey),
           "inspection lookup failed",
         );
@@ -194,8 +151,7 @@ export const makeLive = (options: {
             reason: `inspection lookup returned HTTP ${response.status}`,
           });
         }
-        const decoded = decodeInspection(yield* response.text);
-        return Exit.isSuccess(decoded) && decoded.value.inspect;
+        return (yield* decodeInspection(response)).inspect;
       },
       Effect.timeout(INSPECTION_LOOKUP_TIMEOUT),
       Effect.catch((error) =>
@@ -208,21 +164,16 @@ export const makeLive = (options: {
       ),
     ),
   });
-};
+});
 
 export class PolicyBinding extends Context.Service<
   PolicyBinding,
   {
     readonly client: Option.Option<HttpClient.HttpClient>;
     readonly options:
-      | {
-          surveyId?: string | undefined;
-          projectToken: Redacted.Redacted<string> | undefined;
-          policySigningKey: Redacted.Redacted<string>;
-          policyBaseUrl: string;
-          policyClient: HttpClient.HttpClient;
-          resolveMemberships: ReturnType<typeof makeOrgMembershipsResolver>;
-        }
+      | (Omit<Parameters<typeof makeLive>[0], "resolveOrgId"> & {
+          readonly resolveMemberships: ReturnType<typeof makeOrgMembershipsResolver>;
+        })
       | undefined;
   }
 >()("t3code-relay/environments/RelayPolicyProxy/PolicyBinding") {}
@@ -233,10 +184,9 @@ export const makeOrgMembershipsResolver = (input: {
   readonly policyClient: HttpClient.HttpClient;
 }): ((userId: string) => Effect.Effect<typeof OrgMemberships.Type, RelayPolicyProxyError>) =>
   Effect.fn("RelayPolicyProxy.resolveOrgMemberships")(function* (userId: string) {
-    const response = yield* executePolicyGet(
+    const response = yield* executeInternalGet(
       input.policyClient,
-      new URL(`/v1/internal/users/${encodeURIComponent(userId)}/organizations`, input.policyBaseUrl)
-        .href,
+      new URL(userOrganizationsPath(encodeURIComponent(userId)), input.policyBaseUrl).href,
       Redacted.value(input.policyToken),
       "org membership lookup failed",
     );
@@ -246,11 +196,13 @@ export const makeOrgMembershipsResolver = (input: {
         reason: `org membership lookup returned HTTP ${response.status}`,
       });
     }
-    const text = yield* response.text.pipe(
+    return yield* decodeOrgMemberships(response).pipe(
+      Effect.catchIf(
+        (error) => Schema.isSchemaError(error) || error.reason.cause instanceof SyntaxError,
+        () => Effect.succeed({ organizationIds: [] }),
+      ),
       Effect.mapError(
         (cause) => new RelayPolicyProxyError({ reason: "failed reading org memberships", cause }),
       ),
     );
-    const decoded = decodeOrgMemberships(text);
-    return Exit.isFailure(decoded) ? { organizationIds: [] } : decoded.value;
   });

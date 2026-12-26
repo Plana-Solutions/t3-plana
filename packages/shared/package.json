@@ -36,6 +36,14 @@
       "types": "./src/planaRoles.ts",
       "import": "./src/planaRoles.ts"
     },
+    "./planaOptionalConfig": {
+      "types": "./src/planaOptionalConfig.ts",
+      "import": "./src/planaOptionalConfig.ts"
+    },
+    "./planaExecutor": {
+      "types": "./src/planaExecutor.ts",
+      "import": "./src/planaExecutor.ts"
+    },
     "./customerShell": {
       "types": "./src/customerShell.ts",
       "import": "./src/customerShell.ts"
@@ -783,6 +791,10 @@
     "./planaPolicyToken": {
       "types": "./src/planaPolicyToken.ts",
       "import": "./src/planaPolicyToken.ts"
+    },
+    "./planaWebhook": {
+      "types": "./src/planaWebhook.ts",
+      "import": "./src/planaWebhook.ts"
     },
     "./planaConfig": {
       "types": "./src/planaConfig.ts",

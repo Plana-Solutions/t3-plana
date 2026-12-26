@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  EXECUTOR_TRACKER,
   ChatFileAttachment,
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewSessionSnapshot,
@@ -9,7 +10,6 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { isProjectFileTarget } from "./plana/projectSidebar.logic";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
@@ -71,11 +71,11 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
       return surface.resourceId === null || typeof surface.resourceId === "string";
     case "file":
       return (
+        !("projectFile" in surface) &&
         typeof surface.relativePath === "string" &&
         (surface.revealLine === null || Number.isSafeInteger(surface.revealLine)) &&
         Number.isSafeInteger(surface.revealRequestId) &&
-        (surface.attachment === undefined || isAttachment(surface.attachment)) &&
-        (surface.projectFile === undefined || isProjectFileTarget(surface.projectFile))
+        (surface.attachment === undefined || isAttachment(surface.attachment))
       );
     case "device":
       return (
@@ -108,6 +108,7 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
       return (
         typeof surface.projectId === "string" &&
         typeof surface.tracker === "string" &&
+        surface.tracker !== EXECUTOR_TRACKER &&
         typeof surface.scope === "string" &&
         typeof surface.key === "string" &&
         (surface.environmentId === undefined || typeof surface.environmentId === "string") &&
@@ -166,7 +167,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      version: 3,
+      version: 4,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;

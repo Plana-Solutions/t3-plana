@@ -6,3 +6,5 @@ export function resolvePolicyApiUrl(): string | null {
     (import.meta.env.VITE_PLANA_POLICY_URL as string | undefined) ?? "",
   );
 }
+
+export const IS_PLANA_BUILD = resolvePolicyApiUrl() !== null;

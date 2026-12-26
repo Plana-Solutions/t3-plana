@@ -14,6 +14,7 @@ import {
   reportingIdFor,
 } from "../provisioning/model.ts";
 import {
+  Email,
   inviteMember,
   isActivated,
   isInviteError,
@@ -22,7 +23,6 @@ import {
 } from "./invite.ts";
 import { primaryRole } from "@t3tools/shared/planaRoles";
 
-const email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/));
 const CustomerRequest = Schema.Struct({
   stage: Stage,
   action: Schema.optional(Schema.Literals(["start", "resume", "verify", "consent", "status"])),
@@ -36,8 +36,8 @@ const CustomerRequest = Schema.Struct({
   invitation: Schema.optional(
     Schema.Struct({
       action: Schema.Literals(["invite", "resend"]),
-      adminEmail: email,
-      inviterEmail: email,
+      adminEmail: Email,
+      inviterEmail: Email,
     }),
   ),
 });
@@ -189,8 +189,7 @@ const provisionCustomer = async (
     // User creation can succeed before the first membership insert fails.
     const unavailable =
       account &&
-      (account.user.emailVerified ||
-        account.accounts.length > 0 ||
+      (active ||
         (await context.adapter.findOne({
           model: "member",
           where: [{ field: "userId", value: account.user.id }],
@@ -221,7 +220,7 @@ const provisionCustomer = async (
     organizationId,
     email: address,
     role: "owner",
-    inviter: { name: "Plana", email: invite.inviterEmail },
+    inviterEmail: invite.inviterEmail,
     ownerAction: invite.action,
   });
   return { ...result, owner: "pending", invited: true };

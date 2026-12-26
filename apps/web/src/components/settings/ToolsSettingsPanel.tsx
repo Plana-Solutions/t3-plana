@@ -12,15 +12,10 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
+import { AppWindowIcon, BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
-import {
-  McpAppPagesServerBadge,
-  McpAppPagesServerMenuItem,
-  useCanSelectMcpAppPagesServer,
-} from "../../mcpAppPages/McpAppPagesServerControls";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -525,7 +520,33 @@ function McpGatewayServerRow({
       </Button>
     ) : null;
 
-  const canSelectPagesServer = useCanSelectMcpAppPagesServer(environmentId, config);
+  const policy = useManagedPolicy(environmentId);
+  const canSelectPagesServer =
+    config?.transport.type === "http" && !isManagedSettingPath(policy, "mcpAppPages.server");
+  const shown = useAtomValue(
+    serverEnvironment.settingsValueAtom(environmentId),
+    (settings) => settings?.mcpAppPages.server === server.name,
+  );
+  const togglePages = async () => {
+    const result = await save({
+      environmentId,
+      input: { patch: { mcpAppPages: { server: shown ? "" : server.name } } },
+    });
+    toastManager.add(
+      result._tag === "Failure"
+        ? {
+            type: "error",
+            title: gt`Couldn't change which apps the sidebar shows`,
+            description: formatEnvironmentQueryError(result.cause, m),
+          }
+        : {
+            type: "success",
+            title: shown
+              ? gt`Apps from ${{ server: server.name }} no longer show in the sidebar`
+              : gt`Apps from ${{ server: server.name }} now show in the sidebar`,
+          },
+    );
+  };
   const menuLockedReason = canSelectPagesServer ? undefined : lockedReason;
   const actions = !canManage ? null : (
     <div className="flex items-center justify-end gap-1.5">
@@ -555,11 +576,11 @@ function McpGatewayServerRow({
             >
               <T>Edit</T>
             </MenuItem>
-            <McpAppPagesServerMenuItem
-              environmentId={environmentId}
-              server={server.name}
-              config={config}
-            />
+            {canSelectPagesServer && (
+              <MenuItem onClick={() => void togglePages()}>
+                {shown ? <T>Hide apps from the sidebar</T> : <T>Show apps in the sidebar</T>}
+              </MenuItem>
+            )}
             <MenuItem
               variant="destructive"
               disabled={lockedReason !== undefined}
@@ -591,22 +612,8 @@ function McpGatewayServerRow({
             command={config?.transport.type === "stdio"}
             dimmed={turnedOff}
           />
-          {lockedReason === undefined ? null : (
-            <SharedTooltipTrigger
-              render={
-                <span
-                  tabIndex={0}
-                  role="img"
-                  aria-label={lockedReason}
-                  className="inline-flex shrink-0 cursor-default items-center rounded-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                />
-              }
-              label={lockedReason}
-            >
-              <BuildingIcon aria-hidden className="size-3.5" />
-            </SharedTooltipTrigger>
-          )}
-          <McpAppPagesServerBadge environmentId={environmentId} server={server.name} />
+          {lockedReason && <ServerBadge label={lockedReason} icon={BuildingIcon} />}
+          {shown && <ServerBadge label={gt`Its apps show in the sidebar.`} icon={AppWindowIcon} />}
           {note === null ? null : (
             <span className="inline-flex shrink-0 @min-[42rem]/tools-table:hidden">
               <McpServerNoteBadge note={note} />
@@ -681,6 +688,24 @@ const NOTE_DOT_CLASSNAME: Readonly<Record<McpServerNoteTone, string>> = {
   warning: "bg-warning",
   error: "bg-destructive",
 };
+
+function ServerBadge({ label, icon: Icon }: { label: string; icon: typeof BuildingIcon }) {
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          tabIndex={0}
+          role="img"
+          aria-label={label}
+          className="inline-flex shrink-0 cursor-default items-center rounded-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
+      label={label}
+    >
+      <Icon aria-hidden className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
+}
 
 function McpServerNoteBadge({ note }: { readonly note: McpServerNote }) {
   const gt = useGT();

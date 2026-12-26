@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { McpAppPageOpened, type McpAppRequestError } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -391,7 +392,7 @@ describe("McpAppPages", () => {
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 
-  it.effect("stops sending T3's sign-in once the user signs out", () => {
+  it.effect("sends only the OAuth bearer while signed in and stops after sign-out", () => {
     const fake = makeFakeExecutor({ apps: [items] });
     let token: string | undefined = "signed-in-token";
     const oauth = Layer.mock(McpClientOAuth.McpClientOAuth)({
@@ -403,7 +404,14 @@ describe("McpAppPages", () => {
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       yield* pages.list();
-      assert.isTrue(carriesToken(0));
+      assert.isAbove(fake.requests.length, 0);
+      for (const request of fake.requests) {
+        assert.deepStrictEqual(
+          Object.keys(request.headers).filter((key) => key.toLowerCase() === "authorization"),
+          ["authorization"],
+        );
+        assert.strictEqual(request.authorization, "Bearer signed-in-token");
+      }
       const signedOut = fake.requests.length;
       token = undefined;
       yield* pages.list();
@@ -652,55 +660,31 @@ describe("McpAppPages", () => {
     }),
   );
 
-  it.effect("strips case-variant Authorization headers before setting OAuth Bearer token", () => {
-    const fake = makeFakeExecutor({ apps: [items] });
-    const oauth = Layer.mock(McpClientOAuth.McpClientOAuth)({
-      holdsToken: () => Effect.succeed(true),
-      accessToken: () => Effect.succeed("oauth-token"),
-    });
-    return Effect.gen(function* () {
-      const pages = yield* McpAppPages.McpAppPages;
-      yield* pages.list();
-      assert.isAbove(fake.requests.length, 0);
-      for (const request of fake.requests) {
-        const authKeys = Object.keys(request.headers).filter(
-          (key) => key.toLowerCase() === "authorization",
-        );
-        assert.deepStrictEqual(authKeys, ["authorization"]);
-        assert.strictEqual(request.authorization, "Bearer oauth-token");
-      }
-    }).pipe(withToken, Effect.provide(pagesLayer(fake).pipe(Layer.provide(oauth))));
-  });
-
-  it.effect("revokes cached documents when resolved credentials change", () => {
+  it.effect("revokes cached documents when resolved credentials or server address change", () => {
+    const atServer = (HOST: string, TOKEN: string) =>
+      Effect.provideService(HostProcess.Environment, { HOST, TOKEN });
     const fake = makeFakeExecutor({ apps: [items] });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const settings = yield* ServerSettings.ServerSettingsService;
-      const opened = yield* pages.open({ pageTool: "items.show_items", arguments: {} });
-      const ref = readMcpAppReference(opened.document)!;
-      assert.isTrue(yield* pages.documentAllowed(ref.attachmentId));
-
       yield* settings.updateSettings({
         mcpServers: {
           executor: {
             enabled: false,
             transport: {
               type: "http",
-              url: "https://executor.test/mcp",
-              headers: [
-                {
-                  name: "Authorization",
-                  value: "Bearer rotated-api-key",
-                  sensitive: false,
-                },
-              ],
+              url: "https://${HOST}/mcp",
+              headers: [{ name: "Authorization", value: "Bearer ${TOKEN}", sensitive: false }],
             },
           },
         },
       });
-      assert.isFalse(yield* pages.documentAllowed(ref.attachmentId));
-    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
+      const opened = yield* pages.open({ pageTool: "items.show_items", arguments: {} });
+      const allowed = pages.documentAllowed(readMcpAppReference(opened.document)!.attachmentId);
+      assert.isTrue(yield* allowed);
+      assert.isFalse(yield* allowed.pipe(atServer("executor.test", "rotated")));
+      assert.isFalse(yield* allowed.pipe(atServer("other.test", "original")));
+    }).pipe(atServer("executor.test", "original"), Effect.provide(pagesLayer(fake)));
   });
 
   it.effect("reaches an app's unlisted data tools through Executor's call gateway", () => {
@@ -737,14 +721,6 @@ describe("McpAppPages", () => {
       for (const name of ["mcp-apps-inbox.cases.list", "call", 'items.x"].evil', "items."]) {
         assert.strictEqual(yield* reason(source.callTool(name, {})), "tool-not-callable");
       }
-      const settings = yield* ServerSettings.ServerSettingsService;
-      yield* settings.updateSettings({ mcpAppPages: { hidden: ["items"] } });
-      assert.strictEqual(yield* reason(pages.source("items.show_items")), "app-hidden");
-      const inboxSource = yield* pages.source("mcp-apps-inbox.list_inbox");
-      assert.strictEqual(
-        yield* reason(inboxSource.callTool("items.cases.list", {})),
-        "tool-not-callable",
-      );
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 

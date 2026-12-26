@@ -276,6 +276,7 @@ export function showBootError(error: unknown) {
     announcement = setTimeout(() => (status.textContent = text), 100);
   };
 
+  // The boot chunk imports nothing, so this cannot use IS_PLANA_BUILD.
   const hosted = Boolean(import.meta.env.VITE_PLANA_POLICY_URL);
   const message = element("div", {}, [
     element("h1", {

@@ -9,6 +9,7 @@ import { Self } from "alchemy/Self";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -18,11 +19,10 @@ import {
   projectOutputsMount,
   fetchSandboxFilesCredentials,
   runSandboxFiles,
-  sandboxFilesConfigFromEnv,
+  sandboxFilesConfig,
 } from "./sandboxFiles.ts";
 
 const decodeProjectSlug = Schema.decodeUnknownEffect(ProjectSlug);
-const config = sandboxFilesConfigFromEnv(process.env);
 const runtimeContext: Alchemy.BaseRuntimeContext = {
   Type: "Plana.Sandbox",
   id: "SandboxFiles",
@@ -37,9 +37,11 @@ const MountBucketHost = Cloudflare.R2.MountBucketLive.pipe(
 );
 
 const program = Effect.gen(function* () {
-  if (!config) {
+  const configured = yield* sandboxFilesConfig;
+  if (Option.isNone(configured)) {
     return yield* Effect.logInfo("PLANA_PROJECT_FILES_URL/TOKEN not set; no files to mount");
   }
+  const config = configured.value;
   const [, , flag, slug] = process.argv;
   if (flag !== undefined && (flag !== "--project" || process.argv.length !== 4)) {
     return yield* Effect.die("Usage: plana-sandbox-files [--project <slug>]");

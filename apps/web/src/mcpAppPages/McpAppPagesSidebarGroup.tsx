@@ -25,7 +25,6 @@ import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
-import { preloadMcpAppPageView } from "./preload";
 import { mcpAppPages } from "./state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
@@ -142,9 +141,8 @@ function AppPagesGroup({
 
   const apps = state?._tag === "ready" ? state.apps : [];
   const shownApps = apps.filter((app) => !hidden.includes(app.id));
-  const shownEntryCount = shownApps.reduce(
-    (count, app) => count + app.pages.filter((page) => page.sidebar).length + app.rows.length,
-    0,
+  const hasEntries = shownApps.some(
+    (app) => app.rows.length || app.pages.some((page) => page.sidebar),
   );
   const loading =
     (state === null && query.error === null) || (query.isPending && state?._tag !== "ready");
@@ -194,7 +192,7 @@ function AppPagesGroup({
             <Var>{state.server}</Var> could not be reached.
           </T>
         </AppPagesNotice>
-      ) : state._tag !== "ready" || shownEntryCount > 0 ? null : (
+      ) : state._tag !== "ready" || hasEntries ? null : (
         <AppPagesNotice>
           {apps.length > 0 && shownApps.length === 0 ? (
             <T>All apps are hidden.</T>
@@ -229,8 +227,10 @@ export function useAppPageLink(environmentId: EnvironmentId) {
   const canOpen = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   return (
     pageTool: string,
-    onClick?: () => void,
-    search?: { row?: string; args?: Readonly<Record<string, unknown>> },
+    onClick: (() => void) | undefined,
+    search: { row?: string; args?: Readonly<Record<string, unknown>> } | undefined,
+    readOnly: boolean | undefined,
+    pageArgs?: Readonly<Record<string, unknown>>,
   ) => {
     const params = { environmentId, pageTool };
     const to = "/$environmentId/pages/$pageTool";
@@ -238,22 +238,27 @@ export function useAppPageLink(environmentId: EnvironmentId) {
       (row ?? null) === (search?.row ?? null) &&
       matchRoute({ to, params }) !== false &&
       (!search || search.row !== undefined || deepEqual(args ?? {}, search.args ?? {}));
+    if (!canOpen) return { isActive, disabled: true };
+    const prefetch = () =>
+      prefetchAppPage(readOnly, {
+        environmentId,
+        pageTool,
+        rowId: search?.row ?? null,
+        arguments: pageArgs ?? search?.args ?? {},
+      });
     return {
       isActive,
-      disabled: !canOpen,
-      ...(canOpen
-        ? {
-            render: (
-              <Link
-                to={to}
-                params={params}
-                preload="intent"
-                {...(search ? { search } : {})}
-                onClick={onClick}
-              />
-            ),
-          }
-        : {}),
+      disabled: false,
+      ...(!isActive && { onFocus: prefetch, onPointerEnter: prefetch }),
+      render: (
+        <Link
+          to={to}
+          params={params}
+          preload="intent"
+          {...(search && { search })}
+          onClick={onClick}
+        />
+      ),
     };
   };
 }
@@ -262,7 +267,9 @@ export function prefetchAppPage(
   readOnly: boolean | undefined,
   input: Parameters<typeof mcpAppPages.prefetchPage>[1],
 ) {
-  preloadMcpAppPageView();
+  void import("./McpAppPageView").catch(() => undefined);
+  void import("../plana/renderPageMarkdown").catch(() => undefined);
+  void import("../plana/ProjectFilePreview").catch(() => undefined);
   if (readOnly) mcpAppPages.prefetchPage(appAtomRegistry, input);
 }
 
@@ -298,24 +305,16 @@ export function AppPagesMenu({
         const showAppHeading = !flat && pages.length !== 1 && groups.size > 0;
         const rows = Array.from(groups, ([collection, entries]) => {
           const items = entries.map((row) => {
-            const target = link(row.pageTool, onNavigate, { row: row.id });
-            const prefetch = () => {
-              if (target.disabled || target.isActive) return;
-              prefetchAppPage(row.action !== "create" && readOnlyPages.has(row.pageTool), {
-                environmentId,
-                pageTool: row.pageTool,
-                rowId: row.id,
-                arguments: row.arguments,
-              });
-            };
+            const target = link(
+              row.pageTool,
+              onNavigate,
+              { row: row.id },
+              row.action !== "create" && readOnlyPages.has(row.pageTool),
+              row.arguments,
+            );
             return (
               <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
-                <SidebarMenuButton
-                  size="sm"
-                  {...target}
-                  onFocus={prefetch}
-                  onPointerEnter={prefetch}
-                >
+                <SidebarMenuButton size="sm" {...target}>
                   {row.action === "create" ? (
                     <PlusIcon className="size-4" />
                   ) : flat ? (
@@ -358,19 +357,10 @@ export function AppPagesMenu({
         return (
           <Fragment key={app.id}>
             {pages.map((page) => {
-              const target = link(page.pageTool, onNavigate, flat ? {} : undefined);
-              const prefetch = () => {
-                if (target.disabled || target.isActive) return;
-                prefetchAppPage(page.readOnly, { environmentId, pageTool: page.pageTool });
-              };
+              const target = link(page.pageTool, onNavigate, flat ? {} : undefined, page.readOnly);
               return (
                 <SidebarMenuItem key={page.pageTool}>
-                  <SidebarMenuButton
-                    size={flat ? "sm" : "default"}
-                    {...target}
-                    onFocus={prefetch}
-                    onPointerEnter={prefetch}
-                  >
+                  <SidebarMenuButton size={flat ? "sm" : "default"} {...target}>
                     <AppWindowIcon className="size-4" />
                     <span className={flat ? "min-w-0 flex-1 truncate" : "flex-1 truncate"}>
                       {formatAppPageTitle(page.title, page.pageTool)}

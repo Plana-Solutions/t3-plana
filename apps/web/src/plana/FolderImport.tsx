@@ -1,4 +1,11 @@
-import { isTemporaryPlanaUpload, type EnvironmentId } from "@t3tools/contracts";
+import {
+  isHiddenPlanaUploadPath,
+  isTemporaryPlanaUpload,
+  isValidPlanaUploadPath,
+  orgFilesPath,
+  PLANA_UPLOAD_MAX_BYTES,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { T, Var, useGT } from "gt-react";
 import { FolderUpIcon } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
@@ -36,19 +43,14 @@ interface Props {
 function prepareFolder(orgId: string, selection: FileList, folder?: string) {
   const files: { file: File; path: string }[] = [];
   const omitted: string[] = [];
-  const encoder = new TextEncoder();
   const paths = new Set<string>();
   for (const file of Array.from(selection)) {
     const path = (folder ? folder + "/" + file.name : file.webkitRelativePath).normalize("NFC");
-    const parts = path.split("/");
-    if (!path || isTemporaryPlanaUpload(path) || parts.some((part) => part.startsWith(".")))
-      continue;
+    if (!path || isTemporaryPlanaUpload(path) || isHiddenPlanaUploadPath(path)) continue;
     if (
       (folder && file.name.includes("/")) ||
-      file.size > 100_000_000 ||
-      parts.includes("") ||
-      /[\\\p{Cc}]/u.test(path) ||
-      encoder.encode("orgs/" + orgId + "/files/" + path).length > 1024
+      file.size > PLANA_UPLOAD_MAX_BYTES ||
+      !isValidPlanaUploadPath(orgId, path)
     ) {
       omitted.push(path);
     } else {
@@ -74,10 +76,12 @@ export async function uploadFolder(
 ) {
   try {
     let token = await getBearerToken();
-    const url = new URL(`/v1/orgs/${encodeURIComponent(orgId)}/files`, apiUrl);
+    const url = new URL(orgFilesPath(encodeURIComponent(orgId)), apiUrl);
     for (const { file, path } of files.slice(added + skipped)) {
       if (!token) return 401;
       url.searchParams.set("path", path);
+      // Raw fetch, not PolicyHttpApi: HttpApiClient's binary payload buffers a
+      // Uint8Array, while a File body streams uploads of up to 100 MB.
       const put = (bearer: string) =>
         fetch(url, {
           method: "PUT",
@@ -115,10 +119,7 @@ function MemberImport(props: Props & { readonly apiUrl: string }) {
   return organization ? (
     <FolderPicker
       key={JSON.stringify([props.environmentId, organization.id, props.app])}
-      environmentId={props.environmentId}
-      app={props.app}
-      header={props.header}
-      {...(props.destination && { destination: props.destination })}
+      {...props}
       organizationName={organization.name}
       connection={{ apiUrl: props.apiUrl, orgId: organization.id, getBearerToken: getPlanaToken }}
     />

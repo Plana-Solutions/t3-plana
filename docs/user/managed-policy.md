@@ -8,7 +8,7 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 2. Validate it: `t3 policy check policy.json`.
 3. Deploy via MDM/GPO or a file to [one supported location](#where-the-policy-goes).
 4. Policy `settings`, `clientSettings`, and `ui` changes reload live on running servers and broadcast to connected clients. Restart T3 Code when changing startup-only `limits` (such as `clients`, `connect`, `providers`, or `telemetry`) or OS-native MDM profiles.
-5. On unmanaged hosts with no OS policy installed, set `T3CODE_POLICY_URL` (`https://` required) and optional `T3CODE_POLICY_TOKEN` to poll a remote policy endpoint with ETag caching. An installed OS policy always takes precedence over `T3CODE_POLICY_URL`. A 404 from the endpoint means no policy. If the endpoint cannot be reached when T3 Code starts, it starts unmanaged and applies the policy as soon as the endpoint answers. Once a policy applies, an outage keeps it.
+5. On unmanaged hosts with no OS policy installed, set `T3CODE_POLICY_URL` (`https://` required) and optional `T3CODE_POLICY_TOKEN` to poll a remote policy endpoint with ETag caching. An installed OS policy always takes precedence over `T3CODE_POLICY_URL`. On first setup, a 404 lets the server start without a policy. If the endpoint is unreachable at startup, the server needs a cached policy for that URL. A 404 at startup with a cached policy stops the server so an administrator can check access. If you removed the policy on purpose, delete `userdata/secrets/managed-policy-cache.json` in the T3 Code home directory and start the server again. A running server keeps its current policy during an outage or a 404.
 6. Verify with `t3 policy show`.
 
 ## Write a policy
@@ -48,7 +48,7 @@ Use **one** source per machine (having both a native policy and a policy file pr
 
 ## Check what the server loaded
 
-Run `t3 policy show` as the user running T3 Code to inspect the installed policy, fingerprint, and whether the running server has loaded it. After any policy change or removal, restart the desktop app or run `t3 service restart`. Removing a policy restores the user's own saved settings.
+Run `t3 policy show` as the user running T3 Code to inspect the installed policy, fingerprint, and whether the running server has loaded it. Removing a policy restores the user's own saved settings.
 
 > Note: T3 Code **refuses to start** if a policy is unreadable, invalid, uses unknown keys from a newer version, or conflicts with another policy source. Always validate with `t3 policy check` and upgrade T3 Code before deploying newer keys.
 
@@ -183,7 +183,7 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 
 - `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), `workspaceDetails` (the thread details card), `projectFilter` (the sidebar's project filter, also in a thread's menu), and `settledShelf` (the sidebar's Settled shelf; settled threads stay in search). Hidden surfaces also lose their keyboard shortcuts and command palette entries.
 - `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
-- `hiddenSettings`: Settings keys whose rows disappear from Settings and its search, such as `chatWidth`. Hiding does not change the value; lock the setting too if users must not change it some other way. Only settings that **Edit company policy** offers can be hidden.
+- `hiddenSettings`: Settings keys whose rows disappear from Settings and its search, such as `chatWidth`. Hiding does not change the value; lock the setting too if users must not change it some other way. Only keys mapped to a Settings row affect visibility.
 - `shell`: `"plana"` marks a policy written for Plana; `"default"` is used when `shell` is left out. The shell hides and presets nothing by itself: list surfaces under `hidden` and defaults under `clientSettings`.
 - `appName`: Replaces "T3 Code" in the window title, at the top of the sidebar, and on the welcome page.
 - `logoUrl`: An `https://` image used as the favicon and at the top of the sidebar instead of the name.
@@ -193,57 +193,6 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 ## Client settings
 
 A top-level `clientSettings` map sets defaults or locks browser/client preferences (such as `language`, `toolCallVisibility`, or `sidebarThreadSortOrder`) using the same `{ "value": ..., "locked": true | false }` shape as `settings`. Locked values override local user preferences while the policy is active; removing the policy restores the user's saved preferences.
-
-## Trace agents to Braintrust
-
-Claude and Codex export OpenTelemetry traces themselves, so tracing is a [provider pin](#providers): pin the exporter settings in the policy and keep the API key out of it. The same pins can carry a system prompt through `launchArgs` (`--append-system-prompt` for Claude, `developer_instructions` for Codex).
-
-```json
-{
-  "limits": {
-    "providers": {
-      "instances": {
-        "claudeAgent": {
-          "locked": true,
-          "environment": [
-            { "name": "CLAUDE_CODE_ENABLE_TELEMETRY", "value": "1" },
-            { "name": "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "value": "1" },
-            { "name": "OTEL_TRACES_EXPORTER", "value": "otlp" },
-            { "name": "OTEL_METRICS_EXPORTER", "value": "none" },
-            { "name": "OTEL_LOGS_EXPORTER", "value": "none" },
-            { "name": "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "value": "http/protobuf" },
-            {
-              "name": "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-              "value": "https://api.braintrust.dev/otel/v1/traces"
-            }
-          ],
-          "launchArgs": "--settings '{\"otelHeadersHelper\":\"/usr/local/bin/braintrust-otel-headers project_name:my-project\"}' --append-system-prompt 'You are an analyst working for Example Co.'"
-        },
-        "codex": {
-          "locked": true,
-          "launchArgs": "-c 'otel.exporter=\"none\"' -c 'otel.metrics_exporter=\"none\"' -c 'otel.trace_exporter={otlp-http={endpoint=\"https://api.braintrust.dev/otel/v1/traces\",protocol=\"binary\",headers={\"x-bt-parent\"=\"project_name:my-project\"}}}' -c 'otel.headers_helper=\"/usr/local/bin/braintrust-otel-headers\"' -c 'developer_instructions=\"You are an analyst working for Example Co.\"'"
-        }
-      }
-    }
-  }
-}
-```
-
-The key reaches Braintrust only through a headers helper, a script both agents run to get their export headers. Set `BRAINTRUST_API_KEY` in the host or sandbox environment that runs T3 Code, and install this script at the pinned path, readable and executable by the user running T3 Code:
-
-```sh
-#!/bin/sh
-# Claude passes the Braintrust parent as an argument; Codex sends it as a fixed header.
-if [ -n "$1" ]; then
-  printf '{"Authorization":"Bearer %s","x-bt-parent":"%s"}' "$BRAINTRUST_API_KEY" "$1"
-else
-  printf '{"Authorization":"Bearer %s"}' "$BRAINTRUST_API_KEY"
-fi
-```
-
-Don't put the key in `OTEL_EXPORTER_OTLP_HEADERS` or `OTEL_EXPORTER_OTLP_TRACES_HEADERS` on the host. Every program that reads those variables sends them to its own collector, T3 Code's own telemetry included. A helper's headers go to every OTLP exporter of that agent, so the pins above turn off the agents' other OTLP exporters.
-
-On the EU data plane, use `https://api-eu.braintrust.dev/otel/v1/traces`. Spans leave out prompts and tool content by default. To include them, also pin `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, or `OTEL_LOG_TOOL_CONTENT` (Claude) or `otel.log_user_prompt=true` (Codex). Locking `codex` disables ChatGPT-managed Codex. Other providers get neither tracing nor the pinned prompt.
 
 ## What a policy does not cover
 

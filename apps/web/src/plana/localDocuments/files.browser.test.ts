@@ -26,3 +26,27 @@ it("saving the same answer twice keeps a single entry and preserves edits", asyn
   await store.saveDocument(answer);
   expect(await store.library()).toMatchObject([{ name: "Edited", version: 2 }]);
 });
+
+it("reopens legacy form values by original part position and preserves them on save", async () => {
+  const store = documents(randomUUID());
+  const chart = { type: "html", title: "Chart", body: '<input type="number">' } as const;
+  const controls = '["42"]';
+  const { id } = await store.saveDocument(
+    emptyDraft("Old report", [
+      chart,
+      // @ts-expect-error Early v1 revisions stored form values in separate JSON parts.
+      { type: "json", title: "controls-0", body: "[]" },
+      chart,
+      // @ts-expect-error The suffix counts all original parts, including JSON.
+      { type: "json", title: "controls-2", body: controls },
+    ]),
+  );
+  const revision = await store.getDocument(id, 1);
+  const expected = [
+    { ...chart, controls: "[]" },
+    { ...chart, controls },
+  ];
+  expect(revision.parts).toEqual(expected);
+  await store.saveDocument(revision);
+  expect((await store.getDocument(id, 2)).parts).toEqual(expected);
+});

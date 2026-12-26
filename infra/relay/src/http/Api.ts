@@ -19,7 +19,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiError from "effect/http-api/HttpApiError";
-import { PLANA_ANALYTICS_HEADER, PlanaAnalyticsContext } from "@t3tools/contracts";
+import { HOST_POLICY_CAPABILITY_HEADERS } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
@@ -90,15 +90,17 @@ import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublis
 import * as MobileRegistrations from "../agentActivity/MobileRegistrations.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 import { withSpanAttributes } from "../observability.ts";
-import { isRelayHookPath, redactRelayHookUrl } from "../hooks/HookForwarder.ts";
+import {
+  isRelayHookPath,
+  redactRelayHookUrl,
+  relayRoutedSegments,
+} from "../hooks/HookForwarder.ts";
 import * as RelayDb from "../db.ts";
 
 // Delegated IDs exceed the router's default 100-character limit; match the environment server.
 export const RELAY_HTTP_ROUTER_CONFIG = {
   maxParamLength: 512,
 } as const;
-
-const encodeAnalytics = Schema.encodeSync(Schema.fromJsonString(PlanaAnalyticsContext));
 
 const appendRelayCredentialResponseHeaders = HttpEffect.appendPreResponseHandler(
   (_request, response) =>
@@ -183,13 +185,11 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
-export const isSandboxEnsurePath = (url: string) => {
-  try {
-    return /^\/v1\/sandbox\/ensure\/?$/i.test(new URL(url, "http://relay").pathname);
-  } catch {
-    return false;
-  }
-};
+const SANDBOX_ENSURE_ROUTE = RelayApi.groups.client.endpoints.ensureSandbox.path
+  .slice(1)
+  .toLowerCase();
+const isSandboxEnsurePath = (url: string) =>
+  relayRoutedSegments(url).join("/").toLowerCase() === SANDBOX_ENSURE_ROUTE;
 
 const relayRequestDeadline = <E, R>(
   httpEffect: Effect.Effect<
@@ -333,7 +333,7 @@ export const layerClientAuth = Layer.effect(
     return {
       clientBearer: Effect.fn("relay.auth.client.bearer")(function* (httpEffect, { credential }) {
         const token = readHttpAuthorizationCredential(credential);
-        const verified = yield* verifyRelayClientBearerToken(planaTokens, token).pipe(
+        const verified = yield* planaTokens.verify(token).pipe(
           Effect.tapError((error) =>
             Effect.annotateCurrentSpan(
               "relay.auth.verification_failure",
@@ -342,24 +342,18 @@ export const layerClientAuth = Layer.effect(
           ),
           Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
         );
-        if (!verified.sub) {
-          yield* Effect.annotateCurrentSpan({
-            "relay.auth.verification_failure": "missing_subject",
-          });
-          return yield* relayAuthInvalidError("invalid_bearer");
-        }
         yield* Effect.annotateCurrentSpan({
-          "relay.auth.mode": verified.mode,
-          "relay.auth.subject": verified.sub,
+          "relay.auth.mode": "plana_session_bearer",
+          "relay.auth.subject": verified.userId,
         });
 
         return yield* httpEffect.pipe(
-          withSpanAttributes({ "user.id": verified.sub }),
+          withSpanAttributes({ "user.id": verified.userId }),
           Effect.provideService(RelayClientPrincipal, {
-            userId: verified.sub,
+            userId: verified.userId,
             token,
-            ...(verified.orgId !== undefined ? { orgId: verified.orgId } : {}),
-            ...(verified.email !== undefined ? { email: verified.email } : {}),
+            ...(verified.orgId !== null ? { orgId: verified.orgId } : {}),
+            ...(verified.email !== null ? { email: verified.email } : {}),
           }),
         );
       }),
@@ -980,26 +974,27 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
     const hostRequests = yield* HostRequests.HostRequests;
     const rateLimiter = yield* HostRequests.HostRequestRateLimiter;
     const linker = yield* EnvironmentLinker.EnvironmentLinker;
+    const requireHostCreateAllowed = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      if (yield* rateLimiter.allowCreate(request.headers["cf-connecting-ip"] ?? "unknown")) return;
+      yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+        Effect.succeed(
+          HttpServerResponse.setHeader(
+            response,
+            "retry-after",
+            String(HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds),
+          ),
+        ),
+      );
+      return yield* new HostRequests.HostRequestRateLimited({});
+    });
     return handlers
       .handle(
         "createHostRequest",
         Effect.fn("relay.api.host.createHostRequest")(
           function* ({ payload }) {
             yield* appendRelayCredentialResponseHeaders;
-            const request = yield* HttpServerRequest.HttpServerRequest;
-            const clientIp = request.headers["cf-connecting-ip"] ?? "unknown";
-            if (!(yield* rateLimiter.allowCreate(clientIp))) {
-              yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-                Effect.succeed(
-                  HttpServerResponse.setHeader(
-                    response,
-                    "retry-after",
-                    String(HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds),
-                  ),
-                ),
-              );
-              return yield* new HostRequests.HostRequestRateLimited({});
-            }
+            yield* requireHostCreateAllowed;
             return yield* hostRequests.create({
               proof: payload.proof,
               observed: yield* observedHostNetwork,
@@ -1063,37 +1058,22 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
         Effect.fn("relay.api.host.linkEnvironmentWithGrant")(
           function* ({ payload }) {
             yield* appendRelayCredentialResponseHeaders;
-            const request = yield* HttpServerRequest.HttpServerRequest;
-            const clientIp = request.headers["cf-connecting-ip"] ?? "unknown";
-            if (!(yield* rateLimiter.allowCreate(clientIp))) {
-              const traceId = yield* currentTraceId;
-              return HttpServerResponse.jsonUnsafe(
-                { code: "host_request_rate_limited", traceId },
-                {
-                  status: 429,
-                  headers: {
-                    "retry-after": String(
-                      HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds,
-                    ),
-                  },
-                },
-              );
-            }
+            yield* requireHostCreateAllowed;
             const userId = yield* SandboxEnsureQueue.linkGrantAccount(payload.proof);
             const result = yield* linker.link({ userId, request: payload });
             return {
               ok: true,
               cloudUserId: userId,
-              environmentId: result.environmentId,
-              endpoint: result.endpoint,
-              endpointRuntime: result.endpointRuntime,
+              ...result,
               relayIssuer: config.relayIssuer,
-              environmentCredential: result.environmentCredential,
               cloudMintPublicKey: config.cloudMintPublicKey,
             };
           },
           Effect.tapError(appendCloudflareRetryAfter),
-          mapErrorTags(environmentLinkErrorCases),
+          mapErrorTags({
+            ...environmentLinkErrorCases,
+            HostRequestRateLimited: hostRequestErrorCases.HostRequestRateLimited,
+          }),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       );
@@ -1812,9 +1792,7 @@ export const layerServerApi = HttpApiBuilder.group(
             .getForUser({
               userId: owner.userId,
               ifNoneMatch: headers["if-none-match"],
-              agentTraces: headers["x-t3-agent-traces"] === "1",
-              traceHistory: headers["x-t3-trace-history"] === "1",
-              supportsLockedModel: headers["x-t3-locked-model"] === "1",
+              supportsLockedModel: headers[HOST_POLICY_CAPABILITY_HEADERS.lockedModel] === "1",
             })
             .pipe(
               Effect.catch((error) =>
@@ -1827,10 +1805,6 @@ export const layerServerApi = HttpApiBuilder.group(
           const responseHeaders = {
             ...(result.etag === undefined ? {} : { etag: result.etag }),
             "cache-control": "private, no-store",
-            ...(result.analytics &&
-            sandboxEnvironmentIdForUser(owner.userId) === principal.environmentId
-              ? { [PLANA_ANALYTICS_HEADER]: encodeAnalytics(result.analytics) }
-              : {}),
           };
           if (result._tag === "NotModified") {
             return HttpServerResponse.empty({ status: 304, headers: responseHeaders });
@@ -2047,20 +2021,6 @@ function verificationFailureReason(cause: unknown): string {
     return safeAuthFailureReason(cause.name);
   }
   return "unknown";
-}
-
-export function verifyRelayClientBearerToken(
-  planaTokens: PlanaTokens.PlanaTokens["Service"],
-  token: string,
-) {
-  return planaTokens.verify(token).pipe(
-    Effect.map((verified) => ({
-      sub: verified.userId,
-      mode: "plana_session_bearer" as const,
-      ...(verified.orgId === null ? {} : { orgId: verified.orgId }),
-      ...(verified.email === null ? {} : { email: verified.email }),
-    })),
-  );
 }
 
 const requireDpopPrincipalScope = Effect.fn("relay.api.require_dpop_principal_scope")(function* (

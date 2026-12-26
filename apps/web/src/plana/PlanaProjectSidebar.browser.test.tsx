@@ -27,28 +27,15 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
 import { PlanaProjectSidebar, ProjectTrash } from "./PlanaProjectSidebar";
 import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.logic";
-import {
-  appTool,
-  changeProject,
-  saveProperty,
-  caseLinks,
-  planaSidebarView,
-  type PendingCaseLink,
-} from "./projectSidebarState";
-
-const hoisted = vi.hoisted(() => ({
-  linkCase: vi.fn(),
-  newChatShell: null as null | Atom.Writable<{
-    readonly issues?: ReadonlyArray<ThreadIssueLink>;
-  } | null>,
-}));
+import { appTool, changeProject, saveProperty, planaSidebarView } from "./projectSidebarState";
 
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/query", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
+const openScratchProject = vi.hoisted(() => vi.fn<() => Promise<{ id: string } | null>>());
 vi.mock("../hooks/useScratchProject", () => ({
-  useScratchProject: () => ({ openScratchProject: async () => null }),
+  useScratchProject: () => ({ openScratchProject }),
 }));
 vi.mock(import("../mcpAppPages/state"), async (original) => {
   const actual = await original();
@@ -60,21 +47,11 @@ vi.mock(import("../mcpAppPages/state"), async (original) => {
 });
 vi.mock(import("./projectSidebarState"), async (original) => {
   const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const shell = Atom.make<{ readonly issues?: ReadonlyArray<ThreadIssueLink> } | null>(null).pipe(
-    Atom.keepAlive,
-  );
-  hoisted.newChatShell = shell;
-  hoisted.linkCase.mockResolvedValue({ _tag: "Success" });
   return {
     ...actual,
     appTool: vi.fn(),
     changeProject: vi.fn(),
     saveProperty: vi.fn(),
-    caseLinks: actual.createCaseLinkAtoms({
-      threadShellAtom: () => shell,
-      linkCase: hoisted.linkCase,
-    }),
   };
 });
 
@@ -263,7 +240,6 @@ const target = {
   apps,
   hidden: [],
   server: "executor",
-  deskProjects: new Map([[`${APP_ID}/general`, scopeProjectRef(environmentId, hiddenProjectId)]]),
 };
 
 describe("PlanaProjectSidebar in Chromium", () => {
@@ -429,16 +405,24 @@ describe("PlanaProjectSidebar in Chromium", () => {
     });
     await expect.element(looseChat).toHaveAttribute("data-active", "false");
 
+    openScratchProject.mockResolvedValue({ id: hiddenProjectId });
     await userEvent.click(screen.getByText(cases[0]!.title));
 
-    const ref = scopeThreadRef(environmentId, newThreadId);
-    await vi.waitFor(() =>
-      expect(caseLinks.forDraft(appAtomRegistry, ref, hiddenProjectId)?.key).toMatchObject({
+    const linkedDraft = {
+      initialIssue: {
+        tracker: "executor",
+        host: "executor",
         scope: `${APP_ID}/general`,
         key: "1",
-      }),
+        displayKey: "#1",
+        title: cases[0]!.title,
+        url: expect.stringContaining(`/${environmentId}/pages/${app.showCaseTool}`),
+      },
+    };
+    expect(startThread).toHaveBeenCalledExactlyOnceWith(
+      scopeProjectRef(environmentId, hiddenProjectId),
+      linkedDraft,
     );
-    caseLinks.clear(appAtomRegistry, ref);
     startThread.mockClear();
     await expect.element(screen.getByText("Alla projekt")).toBeVisible();
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
@@ -490,25 +474,8 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ny chatt" }));
     expect(startThread).toHaveBeenCalledExactlyOnceWith(
       scopeProjectRef(environmentId, hiddenProjectId),
+      linkedDraft,
     );
-    await vi.waitFor(() => expect(appAtomRegistry.get(caseLinks.pending)).toHaveLength(1));
-    expect(hoisted.linkCase).not.toHaveBeenCalled();
-
-    appAtomRegistry.set(hoisted.newChatShell!, { issues: [] });
-    await vi.waitFor(() => expect(hoisted.linkCase).toHaveBeenCalledTimes(1));
-    const link = hoisted.linkCase.mock.calls[0]![1] as PendingCaseLink;
-    expect(link).toMatchObject({
-      threadRef: scopeThreadRef(environmentId, newThreadId),
-      projectId: hiddenProjectId,
-      key: { tracker: "executor", host: "executor", scope: `${APP_ID}/general`, key: "1" },
-      displayKey: "#1",
-      title: cases[0]!.title,
-    });
-    expect(link.url).toContain(`/${environmentId}/pages/${app.showCaseTool}`);
-    await vi.waitFor(() => expect(appAtomRegistry.get(caseLinks.pending)).toEqual([]));
-    appAtomRegistry.set(hoisted.newChatShell!, { issues: [] });
-    expect(hoisted.linkCase).toHaveBeenCalledTimes(1);
-
     await userEvent.click(screen.getByRole("button", { name: "Alla projekt" }));
 
     await expect.element(heading("Projekt")).toBeVisible();
@@ -518,6 +485,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByText("Filer").elements()).toHaveLength(0);
 
     expect(screen.getByText(closedCase.title).elements()).toHaveLength(0);
+    openScratchProject.mockResolvedValue(null);
     await userEvent.click(screen.getByRole("button", { name: "Avslutade" }));
     await userEvent.click(screen.getByText(closedCase.title));
     await vi.waitFor(() => {

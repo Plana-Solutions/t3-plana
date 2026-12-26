@@ -9,7 +9,7 @@ import * as Redacted from "effect/Redacted";
 import { reportingIdFor, type ReportingSelection } from "../src/provisioning/model.ts";
 import type { PlanaEmail } from "../src/auth/email.ts";
 import * as PlanaAuth from "../src/auth/planaAuth.ts";
-import { parseCustomerFlag, setupCustomer, type CustomerSetup } from "./auth-setup.ts";
+import { setupCustomer, type CustomerSetup } from "./auth-setup.ts";
 
 const BASE_URL = "https://dashboard.plana.test";
 const sent: PlanaEmail[] = [];
@@ -104,20 +104,7 @@ const runSetup = Effect.fn("test.runSetup")(function* (
   );
 });
 
-it("parses --customer as slug=Name", () => {
-  assert.deepEqual(parseCustomerFlag("genova=Genova AB"), { slug: "genova", name: "Genova AB" });
-  assert.isNull(parseCustomerFlag("Genova"));
-});
-
 it.layer(testLayer)("auth-setup", (it) => {
-  it.effect("writes and sends nothing on a dry run", () =>
-    Effect.gen(function* () {
-      const result = yield* runSetup(false);
-      assert.isNull(result.organizationId);
-      assert.equal(sent.length, 0);
-    }),
-  );
-
   it.effect("pins mutations and never combines a workflow transition with an invitation", () =>
     Effect.gen(function* () {
       const identity = { slug: "fresh", name: "Fresh" };

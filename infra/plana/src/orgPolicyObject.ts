@@ -12,17 +12,14 @@ import * as Schema from "effect/Schema";
 
 import * as Semaphore from "effect/Semaphore";
 import * as Clock from "effect/Clock";
-import type { PromptVersions } from "./braintrust.ts";
 import { WorkspaceGrant, renewGrant } from "./provisioning/workspace.ts";
-import { executorNextOrigin, Runtime } from "./provisioning/model.ts";
+import { executorMcpResource, executorNextOrigin, Runtime } from "./provisioning/model.ts";
 import {
   PolicyStorage,
   PolicyStoreError,
   type WritePolicyAndAuditInput,
   type WritePolicyAndAuditOutcome,
 } from "./service.ts";
-
-export type { WritePolicyAndAuditInput, WritePolicyAndAuditOutcome };
 
 type Call<A> = Effect.Effect<A, never, Alchemy.RuntimeContext>;
 
@@ -34,14 +31,10 @@ const PolicyJson = Schema.fromJsonString(ManagedPolicyDocument);
 const encodePolicyJson = Schema.encodeEffect(PolicyJson);
 const decodePolicyJson = Schema.decodeUnknownEffect(PolicyJson);
 
-/** Per-organization SQLite Durable Object, pinned to the EU jurisdiction at call sites. */
+/** Per-organization SQLite Durable Object. Address it only through `euOrgObjects`. */
 export class OrgPolicyObject extends Cloudflare.DurableObject<
   OrgPolicyObject,
   {
-    readonly rememberPrompts: (revision: string, versions: PromptVersions) => Call<void>;
-    readonly promptVersions: (
-      revisions: readonly string[],
-    ) => Call<readonly (PromptVersions & { revision: string })[]>;
     readonly getRuntime: () => Call<(Runtime & { readonly hasWorkspaceGrant: boolean }) | null>;
     readonly workspaceAccess: (
       orgId: string,
@@ -65,28 +58,6 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
     ...args: ReadonlyArray<unknown>
   ) => sql.exec<Row>(stmt, ...args).pipe(Effect.flatMap((c) => c.toArray()));
 
-  yield* sql
-    .exec(
-      `CREATE TABLE IF NOT EXISTS org_policy (
-        id INTEGER PRIMARY KEY CHECK (id = 1), org_id TEXT NOT NULL, version INTEGER NOT NULL,
-        etag TEXT NOT NULL, document_json TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
-      )`,
-    )
-    .pipe(Effect.asVoid);
-  yield* sql
-    .exec(
-      `CREATE TABLE IF NOT EXISTS audit_log (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, org_id TEXT NOT NULL, scope TEXT NOT NULL,
-        action TEXT NOT NULL, key TEXT NOT NULL, actor TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL
-      )`,
-    )
-    .pipe(Effect.asVoid);
-
-  yield* state.storage.sql
-    .exec(`CREATE TABLE IF NOT EXISTS company_runtime (
-    id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL, config TEXT NOT NULL
-  )`)
-    .pipe(Effect.asVoid);
   const getRuntime = Effect.fn("OrgPolicyObject.getRuntime")(function* () {
     const [row] = yield* query<{ config: string; granted: number }>(
       `SELECT r.config, g.id IS NOT NULL AS granted FROM company_runtime r
@@ -94,37 +65,13 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
     );
     return row ? { ...(yield* decodeRuntime(row.config)), hasWorkspaceGrant: !!row.granted } : null;
   }, Effect.orDie);
-  yield* sql
-    .exec(
-      "CREATE TABLE IF NOT EXISTS workspace_grant (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, data TEXT NOT NULL)",
-    )
-    .pipe(Effect.asVoid);
-  yield* sql
-    .exec(
-      "CREATE TABLE IF NOT EXISTS trace_prompts (revision TEXT PRIMARY KEY, claudeAgent TEXT NOT NULL, codex TEXT NOT NULL)",
-    )
-    .pipe(Effect.asVoid);
   const encodeGrant = Schema.encodeEffect(Schema.fromJsonString(WorkspaceGrant));
   const decodeGrant = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceGrant));
   const lock = yield* Semaphore.make(1);
   const resourceFor = (runtime: Runtime) =>
-    executorNextOrigin + "/mcp?connection=" + runtime.executor.connection;
+    executorMcpResource(executorNextOrigin, runtime.executor.connection);
   return {
     getRuntime,
-    rememberPrompts: (revision: string, versions: PromptVersions) =>
-      sql
-        .exec(
-          "INSERT OR IGNORE INTO trace_prompts VALUES (?, ?, ?)",
-          revision,
-          versions.claudeAgent,
-          versions.codex,
-        )
-        .pipe(Effect.asVoid, Effect.orDie),
-    promptVersions: (revisions: readonly string[]) =>
-      query<PromptVersions & { revision: string }>(
-        "SELECT revision, claudeAgent, codex FROM trace_prompts WHERE revision IN (SELECT value FROM json_each(?))",
-        JSON.stringify(revisions),
-      ).pipe(Effect.orDie),
     workspaceAccess: Effect.fn("OrgPolicyObject.workspaceAccess")(
       function* (orgId: string, stage: string) {
         const runtime = yield* getRuntime();
@@ -170,7 +117,7 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
               if ((yield* encodeRuntime(previous)) !== encoded) return false;
               if (previous.hasWorkspaceGrant) return true;
             }
-            yield* state.storage.sql
+            yield* sql
               .exec(
                 "INSERT OR REPLACE INTO company_runtime (id, version, config) VALUES (1, ?, ?)",
                 runtime.version,
@@ -277,14 +224,24 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
 });
 
 export const layerObject = OrgPolicyObject.make(
-  Effect.map(Cloudflare.DurableObjectState, makeOrgPolicyHandler),
+  Effect.gen(function* () {
+    // Relative to infra/plana, where Alchemy runs. Kept apart from the D1 `./migrations` dir.
+    const migrations = yield* Cloudflare.SqlMigrations("./org-policy-migrations");
+    const state = yield* Cloudflare.DurableObjectState;
+    return migrations.apply().pipe(Effect.orDie, Effect.andThen(makeOrgPolicyHandler(state)));
+  }),
 );
+
+// The same name addresses a different, empty object in another jurisdiction.
+export const euOrgObjects = (objects: Effect.Success<typeof OrgPolicyObject>) =>
+  objects.jurisdiction("eu");
 
 export const layerPolicyStorage = (
   objects: Effect.Success<typeof OrgPolicyObject>,
   runtimeContext: Alchemy.BaseRuntimeContext,
 ) => {
-  const objectFor = (orgId: string) => objects.jurisdiction("eu").getByName(orgId);
+  const eu = euOrgObjects(objects);
+  const objectFor = (orgId: string) => eu.getByName(orgId);
   const run =
     <A>(operation: string) =>
     (effect: Call<A>): Effect.Effect<A, PolicyStoreError> =>

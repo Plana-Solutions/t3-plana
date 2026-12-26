@@ -2,19 +2,22 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   createSandboxBackupSyncState,
   restoreSandboxFiles,
-  signS3Request,
   syncSandboxFiles,
 } from "./sandboxBackupSync.ts";
+
+const TestLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
 
 const TEST_CREDS: SandboxBackupCredentials = {
   AccessKeyId: "AKIA_TEST_KEY",
@@ -36,7 +39,9 @@ function makeFakeR2(initial: Record<string, string | Uint8Array> = {}, pageSize 
   const httpClient = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push({ method: request.method, url: request.url });
-      expect(request.headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIA_TEST_KEY\//);
+      expect(request.headers.authorization).toMatch(
+        /^AWS4-HMAC-SHA256 Credential=AKIA_TEST_KEY\/\d{8}\/auto\/s3\/aws4_request,/,
+      );
       expect(request.headers["x-amz-security-token"]).toBe("test-session-token");
 
       const parsed = new URL(request.url);
@@ -98,30 +103,6 @@ function makeFakeR2(initial: Record<string, string | Uint8Array> = {}, pageSize 
 }
 
 describe("sandboxBackupSync", () => {
-  it.effect("signs path-style R2 requests with AWS4-HMAC-SHA256 and sorted query params", () =>
-    Effect.gen(function* () {
-      const signed = yield* signS3Request({
-        method: "GET",
-        credentials: TEST_CREDS,
-        query: { prefix: "env-1/files/", "list-type": "2" },
-        nowMs: Date.UTC(2026, 11, 10, 12, 0, 0),
-      });
-      expect(signed.url).toBe(
-        "https://acct.eu.r2.cloudflarestorage.com/plana-backups?list-type=2&prefix=env-1%2Ffiles%2F",
-      );
-      expect(signed.headers["x-amz-date"]).toBe("20261210T120000Z");
-      expect(signed.headers.authorization).toContain(
-        "Signature=803c3bdf0b70c8c7a5aa719a4d7661d5b39f2314bb5df73a2ec5de4b8fc8d6d5",
-      );
-      expect(signed.headers.authorization).toContain(
-        "Credential=AKIA_TEST_KEY/20261210/auto/s3/aws4_request",
-      );
-      expect(signed.headers.authorization).toContain(
-        "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token",
-      );
-    }),
-  );
-
   it.effect(
     "restores paginated objects with private permissions, blocks traversal, and populates digests",
     () =>
@@ -176,7 +157,7 @@ describe("sandboxBackupSync", () => {
           syncState,
         });
         expect(r2.requests.length).toBe(countBefore);
-      }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
   it.effect(
@@ -231,6 +212,6 @@ describe("sandboxBackupSync", () => {
         );
         expect(r2.objects.has("env-1/files/secrets/key.json")).toBe(false);
         expect(r2.objects.has("env-1/files/attachments/doc.tmp")).toBe(true);
-      }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });

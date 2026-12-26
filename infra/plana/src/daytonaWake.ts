@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import { signProjectFilesToken } from "./projectFiles.ts";
@@ -33,8 +34,9 @@ import {
 const LINK_TIMEOUT = Duration.seconds(45);
 const SERVER_ANSWER_TIMEOUT = Duration.seconds(20);
 const MAX_DELETE_SEARCH_PAGES = 20;
-const TRANSITIONAL_SETTLE_MAX_POLLS = 20;
-const TRANSITIONAL_SETTLE_DELAY = Duration.millis(500);
+const SETTLE_TIMEOUT_MS = 60_000;
+const FIND_MAX_RETRIES = 19;
+const FIND_RETRY_DELAY = Duration.millis(500);
 
 class DaytonaWakeError extends Schema.TaggedError<DaytonaWakeError>()("DaytonaWakeError", {
   message: Schema.String,
@@ -54,15 +56,11 @@ export interface DaytonaWakeHandlersOptions {
   readonly provisioning?:
     | {
         readonly relayUrl: string;
-        readonly env?: Readonly<Record<string, string>>;
+        readonly env: Readonly<Record<string, string>>;
         readonly requireBackup?: boolean | undefined;
         readonly backup?: {
           readonly key: Redacted.Redacted<string>;
-          readonly getCredentialsUrl: Effect.Effect<
-            string | undefined,
-            never,
-            Alchemy.RuntimeContext
-          >;
+          readonly credentialsUrl: string;
         };
       }
     | undefined;
@@ -98,35 +96,38 @@ export const makeDaytonaWakeHandlers = ({
       ),
     );
 
+  // Long-polls Daytona until the sandbox reaches `status`; `wait` also returns at the next
+  // settled state (`running`, `stopped`, `paused`). Undefined once the sandbox is gone.
+  const waitForStatus = (sandboxId: string, wait: { wait: string } | { wait_exact: string }) =>
+    client.waitMany({ ids: sandboxId, ...wait, timeout_ms: SETTLE_TIMEOUT_MS }).pipe(
+      Effect.map(({ sandboxes }) => sandboxes.find((s) => s.id === sandboxId)?.status),
+      Effect.map((status) => (status === undefined || isGoneStatus(status) ? undefined : status)),
+    );
+  const settle = (sandboxId: string) => waitForStatus(sandboxId, { wait: "running" });
+
   const wakeExisting = Effect.fn("DaytonaWake.wakeExisting")(function* (
     environmentId: EnvironmentId,
   ) {
-    let found = yield* client.find(environmentId);
+    const found = yield* client.find(environmentId);
     if (!found) {
       return yield* new DaytonaWakeError({
         message: `Missing orgId for sandbox '${environmentId}' provisioning`,
       });
     }
-    // Wait for transitional pausing/stopping states to settle before calling resume/start.
-    for (
-      let poll = 0;
-      (found.status === "pausing" || found.status === "stopping") &&
-      poll < TRANSITIONAL_SETTLE_MAX_POLLS;
-      poll += 1
-    ) {
-      yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
-      const next = yield* client.find(environmentId);
-      if (!next) {
+    let status = found.status;
+    if (status === "pausing" || status === "stopping") {
+      const settled = yield* settle(found.sandbox.sandboxId);
+      if (settled === undefined) {
         return yield* new DaytonaWakeError({
-          message: `Daytona sandbox '${environmentId}' disappeared while ${found.status}`,
+          message: `Daytona sandbox '${environmentId}' disappeared while ${status}`,
         });
       }
-      found = next;
+      status = settled;
     }
-    if (found.status === "running") return found.sandbox;
-    if (found.status === "paused") {
+    if (status === "running") return found.sandbox;
+    if (status === "paused") {
       yield* found.sandbox.resumeSandbox().pipe(Effect.catchTags({ Conflict: () => Effect.void }));
-    } else if (found.status === "stopped") {
+    } else if (status === "stopped") {
       yield* found.sandbox.startSandbox().pipe(Effect.catchTags({ Conflict: () => Effect.void }));
     }
     return yield* client.waitUntilRunning(found.sandbox.sandboxId);
@@ -143,28 +144,20 @@ export const makeDaytonaWakeHandlers = ({
     let backup: { readonly credentialsUrl: string; readonly token: string } | undefined;
     let projectFiles: { readonly url: string; readonly token: string } | undefined;
     if (provisioning.backup) {
-      const credentialsUrl = yield* provisioning.backup.getCredentialsUrl;
-      if (credentialsUrl) {
-        backup = {
-          credentialsUrl,
-          token: yield* signSandboxBackupToken(provisioning.backup.key, input.environmentId),
-        };
-        projectFiles = {
-          url: new URL(credentialsUrl).origin,
-          token: yield* signProjectFilesToken(provisioning.backup.key, {
-            environmentId: input.environmentId,
-            orgId: input.orgId,
-            userId: input.userId,
-          }),
-        };
-      } else {
-        yield* Effect.logWarning("PlanaPolicyApi has no URL, so new sandboxes are not backed up");
-      }
+      const { key, credentialsUrl } = provisioning.backup;
+      backup = { credentialsUrl, token: yield* signSandboxBackupToken(key, input.environmentId) };
+      projectFiles = {
+        url: new URL(credentialsUrl).origin,
+        token: yield* signProjectFilesToken(key, {
+          environmentId: input.environmentId,
+          orgId: input.orgId,
+          userId: input.userId,
+        }),
+      };
     }
     if (!backup && provisioning.requireBackup) {
       return yield* new DaytonaWakeError({
-        message:
-          "PLANA_SANDBOX_BACKUP_KEY and backup credentials URL are required to provision sandboxes in prod",
+        message: "PLANA_SANDBOX_BACKUP_KEY is required to provision sandboxes in prod",
       });
     }
     return yield* client.getOrCreate(
@@ -174,7 +167,7 @@ export const makeDaytonaWakeHandlers = ({
         ownerUserId: input.userId,
         orgId: input.orgId,
         relayUrl: provisioning.relayUrl,
-        ...(provisioning.env ? { extraEnv: provisioning.env } : {}),
+        extraEnv: provisioning.env,
         ...(backup ? { backup } : {}),
         ...(projectFiles ? { projectFiles } : {}),
       }),
@@ -240,21 +233,16 @@ export const makeDaytonaWakeHandlers = ({
         linkSandbox(sandbox, environmentId, request.linkGrant),
       );
       // Boot again with the persisted relay credential so startup-only org limits take effect.
-      if (
-        provisioning.env?.T3CODE_RELAY_POLICY === "1" &&
-        !provisioning.env.T3CODE_POLICY_URL?.trim()
-      ) {
-        yield* runFor(
-          environmentId,
-          "restart_failed",
-          sandbox
-            .restartSandbox()
-            .pipe(
-              Effect.catchTags({ Conflict: () => Effect.void }),
-              Effect.andThen(client.waitUntilRunning(sandbox.sandboxId)),
-            ),
-        );
-      }
+      yield* runFor(
+        environmentId,
+        "restart_failed",
+        sandbox
+          .restartSandbox()
+          .pipe(
+            Effect.catchTags({ Conflict: () => Effect.void }),
+            Effect.andThen(client.waitUntilRunning(sandbox.sandboxId)),
+          ),
+      );
       return { status: "starting" as const, environmentId };
     }),
 
@@ -289,22 +277,26 @@ export const makeDaytonaWakeHandlers = ({
         environmentId,
         "stop_failed",
         Effect.gen(function* () {
-          let stopping = false;
-          for (let poll = 0; poll < TRANSITIONAL_SETTLE_MAX_POLLS; poll++) {
-            const found = yield* client.find(environmentId);
-            // Search can miss a newly created sandbox for several seconds.
-            if (!found) {
-              if (!stopping && poll === TRANSITIONAL_SETTLE_MAX_POLLS - 1) return;
-              yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
-              continue;
-            }
-            if (isGoneStatus(found.status) || found.status === "stopped") return;
-            if (!stopping && (found.status === "running" || found.status === "paused")) {
-              yield* found.sandbox.stopSandbox();
-              stopping = true;
-            }
-            yield* Effect.sleep(TRANSITIONAL_SETTLE_DELAY);
+          // Search can miss a newly created sandbox for several seconds.
+          const found = yield* client.find(environmentId).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced(FIND_RETRY_DELAY),
+              until: (found) => found !== undefined,
+              times: FIND_MAX_RETRIES,
+            }),
+          );
+          if (!found) return;
+          const id = found.sandbox.sandboxId;
+          let status: string | undefined = found.status;
+          if (status !== "running" && status !== "paused" && status !== "stopped") {
+            if (isGoneStatus(status)) return;
+            status = yield* settle(id);
           }
+          if (status === "running" || status === "paused") {
+            yield* found.sandbox.stopSandbox();
+            status = yield* waitForStatus(id, { wait_exact: "stopped" });
+          }
+          if (status === undefined || status === "stopped") return;
           return yield* new SandboxEnsureRpcError({ environmentId, reason: "stop_failed" });
         }),
       );

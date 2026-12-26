@@ -140,6 +140,7 @@ import {
   canTurnThreadIntoProject,
   useAcknowledgeThreadWoke,
   useThreadActions,
+  useRenameThread,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
@@ -272,12 +273,11 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
-import { planaNewChat, startPlanaChat } from "../plana/projectChat";
-import { useScratchProject } from "../hooks/useScratchProject";
 import {
   PlanaDrafts,
   PlanaProjectSidebar,
   PlanaSharedChats,
+  usePlanaNewChat,
   usePlanaSidebar,
 } from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
@@ -1001,9 +1001,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
-  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
-    reportFailure: false,
-  });
+  const renameThread = useRenameThread();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -1054,8 +1052,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const plana = usePlanaSidebar();
-  const scratch = useScratchProject();
-  const chatTarget = useAtomValue(planaNewChat);
+  const closeMobile = () => {
+    if (isMobile) setOpenMobile(false);
+  };
+  const planaChat = usePlanaNewChat(handleNewThread, closeMobile);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1691,31 +1691,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const cancelThreadRename = () => setRenamingThreadRef(null);
   const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
-    const originalTitle = renamingOriginalTitleRef.current;
-    void (async () => {
-      if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-      const trimmed = title.trim();
-      setRenamingThreadRef(null);
-      if (trimmed.length === 0) {
-        toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
-        return;
-      }
-      if (trimmed === originalTitle) return;
-      const result = await updateThreadMetadata({
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, title: trimmed },
-      });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Failed to rename thread`,
-            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-          }),
-        );
-      }
-    })();
+    setRenamingThreadRef(null);
+    void renameThread(threadRef, renamingOriginalTitleRef.current, title);
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
@@ -3550,22 +3527,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </ComboboxPopup>
                 </Combobox>
               }
-              onNewThread={
-                plana === null
-                  ? handleNewThreadClick
-                  : () => {
-                      if (!chatTarget) return;
-                      void startPlanaChat(chatTarget, {
-                        ...scratch,
-                        router,
-                        handleNewThread,
-                        onNavigate: () => {
-                          if (isMobile) setOpenMobile(false);
-                        },
-                      });
-                    }
-              }
-              newThreadDisabled={plana ? !chatTarget : projects.length === 0}
+              onNewThread={plana === null ? handleNewThreadClick : planaChat.start}
+              newThreadDisabled={plana ? planaChat.disabled : projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={
@@ -3597,18 +3560,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ) : null}
         {plana === null && !isSearchingThreads ? <PlanaSharedChats /> : null}
         {plana === null ? (
-          <McpAppPagesSidebarGroup
-            onNavigate={() => {
-              if (isMobile) setOpenMobile(false);
-            }}
-          />
+          <McpAppPagesSidebarGroup onNavigate={closeMobile} />
         ) : isSearchingThreads ? null : (
-          <PlanaProjectSidebar
-            target={plana}
-            onNavigate={() => {
-              if (isMobile) setOpenMobile(false);
-            }}
-          />
+          <PlanaProjectSidebar target={plana} onNavigate={closeMobile} />
         )}
         <SidebarGroup
           className={plana !== null && !isSearchingThreads ? "hidden" : "flex-1"}

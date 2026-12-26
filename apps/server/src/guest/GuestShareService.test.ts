@@ -1,9 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Mac from "effect/crypto/Mac";
 import * as Hex from "effect/encoding/Hex";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Clock from "effect/Clock";
-import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -121,7 +121,7 @@ const layerCleanup = Layer.effect(
   }),
 ).pipe(
   Layer.provide(layerConfig),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, PlatformCrypto.layer)),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 class RecordedAnalytics extends Context.Service<
   RecordedAnalytics,
@@ -158,7 +158,7 @@ const layerTest = GuestShareService.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(DocumentText.layer),
   Layer.provideMerge(layerConfig),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
 const threadId = ThreadId.make("thread:guest-share-service");

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
@@ -7,13 +8,42 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schema from "effect/Schema";
 
 import { sign } from "@distilled.cloud/aws4signer";
+import * as S3 from "@distilled.cloud/s3";
+import { Credentials as S3Credentials } from "@distilled.cloud/s3/Credentials";
+import { Endpoint } from "@distilled.cloud/s3/Endpoint";
 import { R2 } from "@alchemy.run/cloudflare";
-import { companyFileId, projectFilesPrefix, projectOutputsPrefix } from "../projectFiles.ts";
-import { ParentSecret, projectId, type Runtime } from "./model.ts";
+import {
+  companyFileId,
+  companyFileSecretName,
+  euR2Endpoint,
+  projectFilesPrefix,
+  projectOutputsPrefix,
+} from "../projectFiles.ts";
+import { readSecret } from "../infisical.ts";
+import { ParentSecret, type Runtime, type Storage } from "./model.ts";
 
-const parentResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ secret: Schema.Struct({ secretValue: ParentSecret }) }),
-);
+const decodeParentSecret = Schema.decodeUnknownOption(ParentSecret);
+
+export const parentCredentialFor = (
+  raw: unknown,
+  orgId: string,
+  storage: Pick<Storage, "account" | "bucket" | "parent">,
+) =>
+  decodeParentSecret(raw).pipe(
+    Option.filter(
+      (parent) =>
+        parent.orgId === orgId &&
+        parent.bucketName === storage.bucket &&
+        parent.accessKeyId === storage.parent &&
+        parent.endpoint === euR2Endpoint(storage.account),
+    ),
+  );
+
+export const provideOutboundHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+  );
 
 // The Worker identity can only read /plana-parents in its own stage.
 export const readParent = Effect.fn("Provisioning.readParent")(
@@ -21,38 +51,38 @@ export const readParent = Effect.fn("Provisioning.readParent")(
     { orgId, stage, storage }: Pick<Runtime, "orgId" | "stage" | "storage">,
     token: Redacted.Redacted<string>,
   ) {
-    const name = `R2_${(yield* companyFileId(orgId)).toUpperCase()}`;
+    const name = companyFileSecretName(yield* companyFileId(orgId));
     if (name !== storage.secret) return yield* Effect.fail("Invalid credential reference");
-    const url = new URL(`https://eu.infisical.com/api/v4/secrets/${name}`);
-    url.search = new URLSearchParams({
-      projectId,
+    const raw = yield* readSecret(token, {
       environment: stage,
-      secretPath: "/plana-parents",
-      expandSecretReferences: "false",
-    }).toString();
-    const response = yield* HttpClientRequest.get(url).pipe(
-      HttpClientRequest.bearerToken(Redacted.value(token)),
-      HttpClient.execute,
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-    );
-    if (response.status !== 200) return yield* Effect.fail("Parent unavailable");
-    const {
-      secret: { secretValue: value },
-    } = yield* parentResponse(yield* response.json);
-    if (
-      value.orgId !== orgId ||
-      value.bucketName !== storage.bucket ||
-      value.accessKeyId !== storage.parent ||
-      value.accessKeyId === storage.reader ||
-      value.endpoint !== `https://${storage.account}.eu.r2.cloudflarestorage.com`
-    ) {
-      return yield* Effect.fail("Credential mismatch");
-    }
-    return value;
+      path: "/plana-parents",
+      name,
+    }).pipe(provideOutboundHttp);
+    if (storage.parent === storage.reader) return undefined;
+    return Option.getOrUndefined(parentCredentialFor(raw, orgId, storage));
   },
   Effect.catchCause(() => Effect.undefined),
 );
+
+type Grant = Effect.Success<ReturnType<typeof R2.signTempCredentials>>;
+
+const withGrant = <A, E>(
+  grant: Grant,
+  effect: Effect.Effect<A, E, S3Credentials | HttpClient.HttpClient>,
+) =>
+  effect.pipe(
+    Effect.provideService(
+      S3Credentials,
+      Effect.succeed({
+        accessKeyId: Redacted.make(grant.accessKeyId),
+        secretAccessKey: grant.secretAccessKey,
+        sessionToken: grant.sessionToken,
+        region: "auto",
+      }),
+    ),
+    Effect.provideService(Endpoint, Effect.succeed(grant.endpoint.replace(/\/+$/, ""))),
+    provideOutboundHttp,
+  );
 
 export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
   function* (
@@ -67,6 +97,8 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
       prefix,
       permission: "object-read-write",
     });
+    // Signed by hand: the S3 client's FetchHttpClient re-wraps stream bodies without a length,
+    // which R2 rejects, and buffering a whole folder can exhaust the isolate.
     const path = key.split("/").map(encodeURIComponent).join("/");
     const signed = yield* sign({
       method: "PUT",
@@ -78,23 +110,16 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
       secretAccessKey: grant.secretAccessKey,
       sessionToken: grant.sessionToken,
     });
-    // Keep the incoming fixed-length stream intact. Buffering a whole folder can exhaust the isolate.
     const response = yield* HttpClientRequest.put(signed.url, {
       body: HttpBody.raw(body ?? new Uint8Array(), { contentType }),
       headers: signed.headers,
-    }).pipe(
-      HttpClient.execute,
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-    );
+    }).pipe(HttpClient.execute, provideOutboundHttp);
     if (response.status === 412 || response.status === 409) return 409;
     return response.status === 200 ? 201 : 502;
   },
   Effect.catchCause(() => Effect.succeed(502)),
 );
 
-// Prove the same short-lived grant path as the sandbox. A configured
-// binding or a Cloudflare token record does not establish access to R2.
 export const checkParent = Effect.fn("Provisioning.checkParent")(
   function* (
     runtime: Pick<Runtime, "orgId" | "stage" | "storage">,
@@ -107,27 +132,11 @@ export const checkParent = Effect.fn("Provisioning.checkParent")(
       prefix,
       permission: "object-read-write",
     });
-    const url = new URL(grant.endpoint + "/" + grant.bucketName);
-    url.search = new URLSearchParams({
-      "list-type": "2",
-      prefix,
-      "max-keys": "1",
-    }).toString();
-    const signed = yield* sign({
-      url: url.href,
-      service: "s3",
-      region: "auto",
-      accessKeyId: grant.accessKeyId,
-      secretAccessKey: grant.secretAccessKey,
-      sessionToken: grant.sessionToken,
-    });
-    const res = yield* HttpClientRequest.get(signed.url).pipe(
-      HttpClientRequest.setHeaders(signed.headers),
-      HttpClient.execute,
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    yield* withGrant(
+      grant,
+      S3.listObjectsV2({ Bucket: grant.bucketName, Prefix: prefix, MaxKeys: 1 }),
     );
-    return res.status === 200;
+    return true;
   },
   Effect.catchCause(() => Effect.succeed(false)),
 );

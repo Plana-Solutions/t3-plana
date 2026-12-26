@@ -15,19 +15,19 @@ import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
-const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 /**
  * Writes Claude CLI settings JSON to a scoped temporary file so env/credentials stay out of argv.
  */
 export const writeScopedClaudeSettingsFile = Effect.fn("writeScopedClaudeSettingsFile")(function* (
-  settings: string | Readonly<Record<string, unknown>>,
-  prefix = "t3code-claude-settings-",
+  json: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const content = typeof settings === "string" ? settings : yield* encodeJsonString(settings);
-  const filePath = yield* fileSystem.makeTempFileScoped({ prefix, suffix: ".json" });
-  yield* fileSystem.writeFileString(filePath, content);
+  const filePath = yield* fileSystem.makeTempFileScoped({
+    prefix: "t3code-claude-settings-",
+    suffix: ".json",
+  });
+  yield* fileSystem.writeFileString(filePath, json);
   return filePath;
 });
 

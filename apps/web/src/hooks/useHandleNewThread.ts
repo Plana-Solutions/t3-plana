@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type InitialThreadIssue,
   type ScopedProjectRef,
   type T3ProjectFile,
   type ThreadId,
@@ -113,6 +114,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      initialIssue?: InitialThreadIssue;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -340,6 +342,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           projectRef,
           emptyStoredDraftThread.draftId,
           {
+            initialIssue: options?.initialIssue ?? null,
             threadId: emptyStoredDraftThread.threadId,
             ...workspaceContext,
             ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
@@ -384,6 +387,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
       }
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
+        initialIssue: options?.initialIssue ?? null,
         threadId: latestActiveDraftThread.threadId,
         createdAt: latestActiveDraftThread.createdAt,
         runtimeMode: latestActiveDraftThread.runtimeMode,
@@ -404,6 +408,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
+        initialIssue: options?.initialIssue ?? null,
         threadId,
         createdAt,
         branch: options?.branch ?? null,

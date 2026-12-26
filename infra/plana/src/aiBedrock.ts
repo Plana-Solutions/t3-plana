@@ -8,6 +8,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
+import { aiGatewayBaseUrl } from "./aiGateway.ts";
+
 const AWS_BUDGETS_MAX_SNS_SUBSCRIBERS = 1;
 const AWS_BUDGETS_MAX_EMAIL_SUBSCRIBERS = 10;
 
@@ -106,7 +108,7 @@ export const aiGatewayAwsBedrockBaseUrl = (input: {
   readonly gatewayId: string;
   readonly region: string;
 }): string =>
-  `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(input.accountId)}/${encodeURIComponent(input.gatewayId)}/aws-bedrock/bedrock-runtime/${encodeURIComponent(input.region)}`;
+  `${aiGatewayBaseUrl(input)}/aws-bedrock/bedrock-runtime/${encodeURIComponent(input.region)}`;
 
 export const buildAwsBedrockInvokePolicy = (input: {
   readonly accountId: string;
@@ -137,9 +139,7 @@ export const buildAwsBedrockInvokePolicy = (input: {
 export const buildAwsBedrockBudgetNotifications = (
   addresses: ReadonlyArray<string>,
 ): BudgetNotification[] => {
-  const unique = [...new Set(addresses)];
-  if (unique.length === 0) return [];
-  const subscribers = unique.map((address) => ({
+  const subscribers = addresses.map((address) => ({
     subscriptionType: address.startsWith("arn:") ? ("SNS" as const) : ("EMAIL" as const),
     address,
   }));

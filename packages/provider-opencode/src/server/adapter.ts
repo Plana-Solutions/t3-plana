@@ -70,7 +70,6 @@ import {
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { reportedCostUsd } from "./reportedCost.ts";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -220,17 +219,13 @@ type TerminalTurnStatus = Extract<
 
 type OpenCodeStepUsage = Pick<
   Extract<OpenCodePart, { readonly type: "step-finish" }>,
-  "id" | "tokens" | "cost"
-> & { readonly endedAt: number };
+  "id" | "tokens"
+>;
 
 interface OpenCodeTurnTokenUsageAccumulator {
-  observe?: (step: OpenCodeStepUsage, model: string) => void;
   readonly partIds: Set<string>;
   readonly promptMessageIds: Set<string>;
-  readonly assistantOwnershipByMessageId: Map<
-    string,
-    { ownership: "owned" | "other" | "unknown"; model: string }
-  >;
+  readonly assistantOwnershipByMessageId: Map<string, "owned" | "other" | "unknown">;
   readonly unresolvedStepsByMessageId: Map<string, Map<string, OpenCodeStepUsage>>;
   inputTokens: number;
   cachedInputTokens: number;
@@ -262,11 +257,9 @@ function makeOpenCodeTurnTokenUsageAccumulator(): OpenCodeTurnTokenUsageAccumula
 function accumulateOpenCodeStepUsage(
   accumulator: OpenCodeTurnTokenUsageAccumulator,
   part: OpenCodeStepUsage,
-  model: string,
 ): void {
   if (accumulator.partIds.has(part.id)) return;
   accumulator.partIds.add(part.id);
-  accumulator.observe?.(part, model);
   accumulator.inputTokens += part.tokens.input + part.tokens.cache.read + part.tokens.cache.write;
   accumulator.cachedInputTokens += part.tokens.cache.read;
   accumulator.cacheCreationTokens += part.tokens.cache.write;
@@ -2803,7 +2796,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           if (message.role === "assistant") {
             const usage = state.activeTurn?.usage;
             if (usage === undefined) return;
-            const prior = usage.assistantOwnershipByMessageId.get(message.id)?.ownership;
+            const prior = usage.assistantOwnershipByMessageId.get(message.id);
             const ownership =
               prior !== undefined && prior !== "unknown"
                 ? prior
@@ -2812,13 +2805,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   : usage.promptMessageIds.has(message.parentID)
                     ? "owned"
                     : "other";
-            const model = `${message.providerID}/${message.modelID}`;
-            usage.assistantOwnershipByMessageId.set(message.id, { ownership, model });
+            usage.assistantOwnershipByMessageId.set(message.id, ownership);
             if (ownership !== "unknown") {
               if (ownership === "owned") {
                 for (const step of usage.unresolvedStepsByMessageId.get(message.id)?.values() ??
                   []) {
-                  accumulateOpenCodeStepUsage(usage, step, model);
+                  accumulateOpenCodeStepUsage(usage, step);
                 }
               }
               usage.unresolvedStepsByMessageId.delete(message.id);
@@ -2861,16 +2853,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           }
           if (part.type === "step-finish") {
             const usage = turn.usage;
-            const assistant = usage.assistantOwnershipByMessageId.get(part.messageID);
-            const ownership = assistant?.ownership;
-            const step = {
-              id: part.id,
-              tokens: part.tokens,
-              cost: part.cost,
-              endedAt: DateTime.toEpochMillis(yield* DateTime.now),
-            };
-            if (assistant?.ownership === "owned")
-              accumulateOpenCodeStepUsage(usage, step, assistant.model);
+            const ownership = usage.assistantOwnershipByMessageId.get(part.messageID);
+            if (ownership === "owned") accumulateOpenCodeStepUsage(usage, part);
             else if (
               ownership === "unknown" ||
               (ownership === undefined && !state.messageRoles.has(part.messageID))
@@ -2878,7 +2862,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               const steps =
                 usage.unresolvedStepsByMessageId.get(part.messageID) ??
                 new Map<string, OpenCodeStepUsage>();
-              steps.set(part.id, step);
+              steps.set(part.id, { id: part.id, tokens: part.tokens });
               usage.unresolvedStepsByMessageId.set(part.messageID, steps);
             }
             return;
@@ -3956,20 +3940,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 runOrdinal: turnInput.runOrdinal,
                 startedAt,
                 itemOrdinals: new Map(),
-                usage: {
-                  ...makeOpenCodeTurnTokenUsageAccumulator(),
-                  observe: ({ tokens, endedAt, cost }, model) =>
-                    turnInput.onModelResponse?.(providerTurnId, {
-                      endedAt,
-                      model,
-                      reportedCostUsd: reportedCostUsd(cost, model),
-                      inputTokens: tokens.input + tokens.cache.read + tokens.cache.write,
-                      outputTokens: tokens.output + tokens.reasoning,
-                      cachedInputTokens: tokens.cache.read,
-                      cacheCreationTokens: tokens.cache.write,
-                      reasoningTokens: tokens.reasoning,
-                    }),
-                },
+                usage: makeOpenCodeTurnTokenUsageAccumulator(),
                 parts: new Map(),
                 partIdsByMessage: new Map(),
                 toolNamesByCallId: new Map(),

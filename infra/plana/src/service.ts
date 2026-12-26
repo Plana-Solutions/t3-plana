@@ -6,6 +6,8 @@ import {
 } from "@t3tools/contracts";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,12 +29,7 @@ export class PolicyConflictError extends Schema.TaggedError<PolicyConflictError>
   { message: Schema.String },
 ) {}
 
-export interface EffectiveOrgPolicy {
-  readonly orgId: string;
-  readonly version: number;
-  readonly etag: string;
-  readonly document: ManagedPolicyDocument;
-}
+type EffectiveOrgPolicy = Pick<StoredOrgPolicy, "orgId" | "version" | "etag" | "document">;
 
 export interface WritePolicyAndAuditInput {
   readonly orgId: string;
@@ -93,10 +90,10 @@ export const computePolicyEtag = Effect.fn("PolicyControlPlane.computePolicyEtag
   document: ManagedPolicyDocument,
 ) {
   const json = yield* encodePolicyJson(document).pipe(Effect.orDie);
-  const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", encoder.encode(json)));
-  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  const digest = yield* Digest.Digest;
+  const hex = yield* digest.digestHex(Digest.sha256, encoder.encode(json));
   return `"${hex.slice(0, 24)}"`;
-});
+}, Effect.provide(Digest.layerWebCrypto));
 
 const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolicyDocument")(
   function* (raw: unknown) {
@@ -116,6 +113,8 @@ const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolic
 
 const make = Effect.gen(function* () {
   const storage = yield* PolicyStorage;
+  const random = yield* SecureRandom.SecureRandom;
+  const startingEtag = yield* Effect.cached(computePolicyEtag(STARTING_ORG_POLICY));
 
   return PolicyControlPlane.of({
     getOrgPolicy: Effect.fn("PolicyControlPlane.getOrgPolicy")(function* (orgId: string) {
@@ -131,28 +130,21 @@ const make = Effect.gen(function* () {
       return {
         orgId,
         version: 0,
-        etag: yield* computePolicyEtag(STARTING_ORG_POLICY),
+        etag: yield* startingEtag,
         document: STARTING_ORG_POLICY,
       };
     }),
     putOrgPolicy: Effect.fn("PolicyControlPlane.putOrgPolicy")(function* (input) {
       const document = yield* validateOrgPolicyDocument(input.document);
-      const [etag, startingEtag, timestamp] = yield* Effect.all([
-        computePolicyEtag(document),
-        computePolicyEtag(STARTING_ORG_POLICY),
-        DateTime.now.pipe(Effect.map(DateTime.formatIso)),
-      ]);
-      // @effect-diagnostics cryptoRandomUUIDInEffect:off -- Uses WebCrypto randomUUID directly without SecureRandom wrapper.
-      const auditId = crypto.randomUUID();
       const outcome = yield* storage.writePolicyAndAudit({
         orgId: input.orgId,
         expectedEtag: input.expectedEtag,
-        startingEtag,
-        etag,
+        startingEtag: yield* startingEtag,
+        etag: yield* computePolicyEtag(document),
         document,
         actor: input.actor,
-        timestamp,
-        auditId,
+        timestamp: DateTime.formatIso(yield* DateTime.now),
+        auditId: yield* random.uuidV4(),
       });
       if (outcome._tag === "conflict") {
         return yield* new PolicyConflictError({
@@ -170,4 +162,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(PolicyControlPlane, make);
+export const layer = Layer.effect(PolicyControlPlane, make).pipe(
+  Layer.provide(SecureRandom.layerWebCrypto),
+);

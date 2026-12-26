@@ -15,7 +15,7 @@ import type { SendPlanaEmail } from "./email.ts";
 import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
 import { primaryRole } from "@t3tools/shared/planaRoles";
 
-export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
+import { PLANA_AUTH_BASE_PATH, PLANA_MIN_PASSWORD_LENGTH } from "@t3tools/contracts";
 
 // Use `?reset=` rather than `?token=`, which T3's client consumes and strips as a pairing token.
 export const setPasswordLink = (baseURL: string, token: string) =>
@@ -112,6 +112,8 @@ export const make = (settings: PlanaAuthSettings) => {
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
+      revokeSessionsOnPasswordReset: true,
+      minPasswordLength: PLANA_MIN_PASSWORD_LENGTH,
       sendResetPassword: ({ user, token }) =>
         Effect.runPromise(
           settings.sendEmail({
@@ -227,29 +229,26 @@ export const make = (settings: PlanaAuthSettings) => {
       endSessionsOnMembershipChange,
     ],
   }).pipe(
-    Effect.map((instance) => ({
-      ...instance,
-      canInspect: (userId: string) =>
-        instance.api
-          .userHasPermission({ body: { userId, permissions: { orchestration: ["inspect"] } } })
-          .pipe(
-            Effect.map((result) => result.success),
-            Effect.orElseSucceed(() => false),
-          ),
-      // Notify relay before BetterAuth deletes sessions/credentials so relay refusal leaves login intact.
-      deleteUser: Effect.fn("PlanaAuth.deleteUser")(function* (userId: string) {
-        const context = yield* instance.auth.pipe(
-          Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
-        );
-        const user = yield* Effect.promise(() => context.internalAdapter.findUserById(userId));
-        if (user === null) return;
-        yield* settings.sendAccountEvent({
-          type: "user.deleted",
-          data: { id: user.id, email: user.email },
-        });
-        yield* Effect.promise(() => context.internalAdapter.deleteUser(userId));
-      }),
-    })),
+    Effect.map((instance) => {
+      const context = instance.auth.pipe(
+        Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
+      );
+      return {
+        ...instance,
+        context,
+        // Notify relay before BetterAuth deletes sessions/credentials so relay refusal leaves login intact.
+        deleteUser: Effect.fn("PlanaAuth.deleteUser")(function* (userId: string) {
+          const { internalAdapter } = yield* context;
+          const user = yield* Effect.promise(() => internalAdapter.findUserById(userId));
+          if (user === null) return;
+          yield* settings.sendAccountEvent({
+            type: "user.deleted",
+            data: { id: user.id, email: user.email },
+          });
+          yield* Effect.promise(() => internalAdapter.deleteUser(userId));
+        }),
+      };
+    }),
   );
 };
 

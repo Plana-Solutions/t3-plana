@@ -1,22 +1,30 @@
-import * as Context from "effect/Context";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
-import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import {
+  ProjectSlug,
+  projectFilesCredentialsPaths,
+  sandboxBackupCredentialsPath,
+  type SandboxBackupCredentials,
+} from "@t3tools/contracts/sandbox";
+import {
+  HOST_POLICY_CAPABILITY_HEADERS,
+  isHiddenPlanaUploadPath,
   isTemporaryPlanaUpload,
-  PLANA_REPORTING_HEADER,
-  PolicyAccessLevel,
-  PolicyActor,
+  isValidPlanaUploadPath,
+  orgFilesPath,
+  PLANA_UPLOAD_MAX_BYTES,
   PolicyAdminAccess,
   PolicyBadRequest,
   PolicyForbidden,
   PolicyHttpApi,
   PolicyInternalError,
-  PolicyOrgScoped,
+  PolicyPrincipal,
   PolicyPreconditionFailed,
   PolicyReadAccess,
   PolicyRequestErrors,
   PolicyUnauthorized,
+  userInspectionPath,
+  userOrganizationsPath,
 } from "@t3tools/contracts";
 import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Http from "alchemy/Http";
@@ -33,7 +41,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
-import type { PlanaTokenVerifier } from "./auth/planaToken.ts";
+import type { PolicyAuth } from "./auth/planaToken.ts";
 import { isOrgAdminRole, primaryRole } from "@t3tools/shared/planaRoles";
 import {
   orgProjectsPrefix,
@@ -45,18 +53,12 @@ import {
 import { tokensEqual, verifySandboxBackupToken } from "./sandboxBackup.ts";
 import * as PolicyControlPlane from "./service.ts";
 
-const SandboxUser = Context.Reference<string | null>("Plana/SandboxUser", {
-  defaultValue: () => null,
-});
-type ReadPolicyOverlay = (input: {
+export type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
-  readonly orgScoped: boolean;
-  readonly sandboxUser?: string;
-  readonly agentTraces: boolean;
-  readonly traceHistory: boolean;
+  readonly sandboxUser: string;
   readonly supportsLockedModel: boolean;
-}) => Effect.Effect<{ readonly document: ManagedPolicyDocument; readonly reportingId?: string }>;
+}) => Effect.Effect<{ readonly document: ManagedPolicyDocument }>;
 
 export interface PolicyHttpR2Config {
   readonly tokenKey: Redacted.Redacted<string>;
@@ -68,18 +70,8 @@ export interface OrgScopedTokens {
   readonly admin?: Redacted.Redacted<string> | undefined;
 }
 
-export interface PolicyHttpAuthConfig {
-  readonly verifyPlanaToken: PlanaTokenVerifier;
-  readonly resolveUserOrgRole?:
-    | ((input: { readonly userId: string; readonly orgId: string }) => Effect.Effect<string | null>)
-    | undefined;
-  readonly listUserOrganizations?:
-    | ((
-        userId: string,
-      ) => Effect.Effect<ReadonlyArray<{ id: string; organizationId: string; joinedAt: number }>>)
-    | undefined;
+export interface PolicyHttpAuthConfig extends PolicyAuth {
   readonly policySigningKey?: Redacted.Redacted<string> | undefined;
-  readonly canInspect?: (userId: string) => Effect.Effect<boolean>;
   readonly readToken?: Redacted.Redacted<string> | undefined;
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
   readonly overlayReadPolicy?: ReadPolicyOverlay | undefined;
@@ -88,11 +80,10 @@ export interface PolicyHttpAuthConfig {
   readonly projectFiles?:
     | {
         readonly tokenKey: Redacted.Redacted<string>;
-        readonly resolve?: (
+        readonly resolve: (
           orgId: string,
         ) => Effect.Effect<Cloudflare.R2.S3CredentialsValue | undefined, "unavailable">;
-        readonly buckets: ReadonlyMap<string, Effect.Effect<Cloudflare.R2.S3CredentialsValue>>;
-        readonly upload?: (
+        readonly upload: (
           orgId: string,
           key: string,
           body: ReadableStream<Uint8Array> | null,
@@ -147,9 +138,7 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   if (auth.policySigningKey !== undefined) {
     const verified = yield* verifyPolicyReadToken(auth.policySigningKey, token);
     if (verified !== undefined) {
-      const removed =
-        auth.resolveUserOrgRole !== undefined &&
-        (yield* auth.resolveUserOrgRole(verified)) === null;
+      const removed = (yield* auth.resolveUserOrgRole(verified)) === null;
       return {
         level: removed ? "none" : "read",
         scopedOrgId: verified.orgId,
@@ -173,14 +162,14 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
     .verifyPlanaToken(token)
     .pipe(Effect.catchTags({ PlanaTokenRejected: () => Effect.succeed(null) }));
   if (claims === null) return null;
-  const identity = `user:${claims.userId}`;
+  const identity = claims.operatorId
+    ? `user:${claims.operatorId} as user:${claims.userId}`
+    : `user:${claims.userId}`;
   // Require both signed JWT role and live D1 membership so demoted/removed admins lose access immediately.
   if (claims.orgId === null || !isOrgAdminRole(claims.orgRole)) {
     return { level: "none", scopedOrgId: claims.orgId, identity };
   }
-  const liveRole = auth.resolveUserOrgRole
-    ? yield* auth.resolveUserOrgRole({ userId: claims.userId, orgId: claims.orgId })
-    : claims.orgRole;
+  const liveRole = yield* auth.resolveUserOrgRole({ userId: claims.userId, orgId: claims.orgId });
   return {
     level: isOrgAdminRole(liveRole) ? "admin" : "none",
     scopedOrgId: claims.orgId,
@@ -188,15 +177,7 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   };
 });
 
-const sanitizeActorLabel = (identity: string, raw: string | undefined): string => {
-  const trimmed = raw
-    ?.trim()
-    .replace(/[^A-Za-z0-9_.@-]/g, "")
-    .slice(0, 64);
-  return trimmed ? `${identity}(${trimmed})` : identity;
-};
-
-const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Service"]) => ({
+const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyPrincipal["Service"]["level"]) => ({
   bearer: Effect.fn("PolicyHttp.orgAccess")(function* <A, E, R>(
     httpEffect: Effect.Effect<A, E, R>,
     { credential }: { readonly credential: Redacted.Redacted<string> },
@@ -215,16 +196,12 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: PolicyAccessLevel["Ser
     ) {
       return yield* new PolicyForbidden({ error: "Forbidden" });
     }
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    return yield* httpEffect.pipe(
-      Effect.provideService(
-        PolicyActor,
-        sanitizeActorLabel(principal.identity, request.headers["x-actor"]),
-      ),
-      Effect.provideService(PolicyAccessLevel, principal.level),
-      Effect.provideService(SandboxUser, principal.sandboxUser ?? null),
-      Effect.provideService(PolicyOrgScoped, principal.scopedOrgId !== null),
-    );
+    return yield* Effect.provideService(httpEffect, PolicyPrincipal, {
+      actor: principal.identity,
+      level: principal.level,
+
+      ...(principal.sandboxUser && { sandboxUser: principal.sandboxUser }),
+    });
   }),
 });
 
@@ -265,21 +242,17 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             const stored = yield* service
               .getOrgPolicy(params.orgId)
               .pipe(Effect.catch(toHttpError));
-            const accessLevel = yield* PolicyAccessLevel;
-            const orgScoped = yield* PolicyOrgScoped;
-            const user = yield* SandboxUser;
-            const { document, reportingId } =
-              accessLevel === "read" && overlayReadPolicy
+            const { sandboxUser } = yield* PolicyPrincipal;
+            const { document } =
+              sandboxUser && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
                     document: stored.document,
-                    orgScoped,
-                    ...(user ? { sandboxUser: user } : {}),
-                    agentTraces: headers["x-t3-agent-traces"] === "1",
-                    traceHistory: headers["x-t3-trace-history"] === "1",
-                    supportsLockedModel: headers["x-t3-locked-model"] === "1",
+                    sandboxUser,
+                    supportsLockedModel:
+                      headers[HOST_POLICY_CAPABILITY_HEADERS.lockedModel] === "1",
                   })
-                : { document: stored.document, reportingId: undefined };
+                : { document: stored.document };
             const etag =
               document === stored.document
                 ? stored.etag
@@ -287,7 +260,6 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             const versionHeaders = {
               etag,
               "x-policy-version": stored.version,
-              ...(orgScoped && reportingId && { [PLANA_REPORTING_HEADER]: reportingId }),
             };
             if (opaqueEtag(headers["if-none-match"]) === etag) {
               return HttpApiSchema.withHeaders({ body: undefined, headers: versionHeaders });
@@ -314,7 +286,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
               .putOrgPolicy({
                 orgId: params.orgId,
                 document: payload,
-                actor: yield* PolicyActor,
+                actor: (yield* PolicyPrincipal).actor,
                 expectedEtag,
               })
               .pipe(Effect.catch(toHttpError));
@@ -368,7 +340,7 @@ const issueGrant = Effect.fn("PolicyHttp.issueGrant")(
 const backupRoute = (config: PolicyHttpAuthConfig["backup"]) =>
   HttpRouter.add(
     "GET",
-    "/v1/sandbox-backup-credentials",
+    sandboxBackupCredentialsPath,
     Effect.gen(function* () {
       if (!config) return HttpServerResponse.text("backups are not configured", { status: 503 });
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -403,18 +375,13 @@ const projectFilesRoute = (
       const token = stripBearer(request.headers.authorization);
       const identity = token ? yield* verifyProjectFilesToken(config.tokenKey, token) : undefined;
       if (!identity) return HttpServerResponse.text("unknown sandbox", { status: 401 });
-      if (auth.resolveUserOrgRole && (yield* auth.resolveUserOrgRole(identity)) === null) {
+      if ((yield* auth.resolveUserOrgRole(identity)) === null) {
         return HttpServerResponse.text("not a member of this organization", { status: 403 });
       }
       const { params } = yield* HttpRouter.RouteContext;
       const granted = grant(identity.orgId, params);
       if (!granted) return HttpServerResponse.text("invalid project slug", { status: 400 });
-      const credentials = config.buckets.get(identity.orgId);
-      const s3 = credentials
-        ? yield* credentials
-        : config.resolve && auth.resolveUserOrgRole
-          ? yield* config.resolve(identity.orgId).pipe(Effect.orElseSucceed(() => null))
-          : undefined;
+      const s3 = yield* config.resolve(identity.orgId).pipe(Effect.orElseSucceed(() => null));
       // A 403 unmounts active outputs. Keep valid grants on a temporary vault outage.
       if (s3 === null) {
         return HttpServerResponse.text("file credentials unavailable", { status: 503 });
@@ -425,51 +392,35 @@ const projectFilesRoute = (
     }),
   );
 
-const fromRelay = Effect.fn("PolicyHttp.fromRelay")(function* (auth: PolicyHttpAuthConfig) {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const token = stripBearer(request.headers.authorization);
-  return (
-    !!auth.policySigningKey &&
-    !!token &&
-    (yield* tokensEqual(token, Redacted.value(auth.policySigningKey)))
-  );
-});
-
-const unauthorized = HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401 });
-
-const layerUserInspectionRoute = (auth: PolicyHttpAuthConfig) =>
+const relayLookup = <A>(
+  auth: PolicyHttpAuthConfig,
+  path: HttpRouter.PathInput,
+  lookup: (userId: string) => Effect.Effect<A>,
+) =>
   HttpRouter.add(
     "GET",
-    "/v1/internal/users/:userId/inspection",
+    path,
     Effect.gen(function* () {
-      if (!(yield* fromRelay(auth))) return unauthorized;
-      const { params } = yield* HttpRouter.RouteContext;
-      const inspect = auth.canInspect ? yield* auth.canInspect(params.userId ?? "") : false;
-      return HttpServerResponse.jsonUnsafe({ inspect }, { headers: NO_STORE });
-    }),
-  );
-
-const layerUserOrganizationsRoute = (auth: PolicyHttpAuthConfig) =>
-  HttpRouter.add(
-    "GET",
-    "/v1/internal/users/:userId/organizations",
-    Effect.gen(function* () {
-      if (!(yield* fromRelay(auth))) return unauthorized;
-      if (!auth.listUserOrganizations) {
-        return HttpServerResponse.jsonUnsafe({ error: "Not found" }, { status: 404 });
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const token = stripBearer(request.headers.authorization);
+      if (
+        !auth.policySigningKey ||
+        !token ||
+        !(yield* tokensEqual(token, Redacted.value(auth.policySigningKey)))
+      ) {
+        return HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401 });
       }
       const { params } = yield* HttpRouter.RouteContext;
-      const members = yield* auth.listUserOrganizations(params.userId ?? "");
-      const organizationIds = members.map((member) => member.organizationId);
-      const membership = members.length === 1 ? members[0] : undefined;
-      return HttpServerResponse.jsonUnsafe({ organizationIds, membership }, { headers: NO_STORE });
+      return HttpServerResponse.jsonUnsafe(yield* lookup(params.userId ?? ""), {
+        headers: NO_STORE,
+      });
     }),
   );
 
 const uploadSource = (auth: PolicyHttpAuthConfig) =>
   HttpRouter.add(
     "PUT",
-    "/v1/orgs/:orgId/files",
+    orgFilesPath(":orgId"),
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { params } = yield* HttpRouter.RouteContext;
@@ -484,29 +435,26 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
         !orgId ||
         orgId !== params.orgId ||
         claims.orgRole === null ||
-        !auth.resolveUserOrgRole ||
         primaryRole(yield* auth.resolveUserOrgRole({ userId, orgId })) === null
       ) {
         return HttpServerResponse.empty({ status: 403 });
       }
       const upload = auth.projectFiles?.upload;
       if (!upload) return HttpServerResponse.empty({ status: 503 });
-      const url = new URL(request.url, "https://policy.plana.local");
-      const path = url.searchParams.get("path")?.normalize("NFC");
+      const raw = (yield* HttpServerRequest.ParsedSearchParams).path;
+      const path = typeof raw === "string" ? raw.normalize("NFC") : undefined;
       if (
         !path ||
         isTemporaryPlanaUpload(path) ||
-        path.split("/").some((part) => !part || part.startsWith(".")) ||
-        /[\\\p{Cc}]/u.test(path)
+        isHiddenPlanaUploadPath(path) ||
+        !isValidPlanaUploadPath(orgId, path)
       )
         return HttpServerResponse.empty({ status: 400 });
       const key = projectFileKey(orgId, undefined, path);
-      if (new TextEncoder().encode(key).length > 1024)
-        return HttpServerResponse.empty({ status: 400 });
       const length = Number(request.headers["content-length"]);
       if (!Number.isSafeInteger(length) || length < 0)
         return HttpServerResponse.empty({ status: 411 });
-      if (length > 100_000_000) return HttpServerResponse.empty({ status: 413 });
+      if (length > PLANA_UPLOAD_MAX_BYTES) return HttpServerResponse.empty({ status: 413 });
       const source = request.source;
       if (!(source instanceof Request)) return HttpServerResponse.empty({ status: 500 });
       return HttpServerResponse.empty({ status: yield* upload(orgId, key, source.body) });
@@ -533,19 +481,19 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       Layer.provide([Http.Platform, layerCors]),
     ),
     backupRoute(auth.backup),
-    projectFilesRoute("/v1/project-files/r2-credentials", auth, (orgId) => ({
+    projectFilesRoute(projectFilesCredentialsPaths.projects, auth, (orgId) => ({
       prefix: orgProjectsPrefix(orgId),
       scope: "object-read-only",
     })),
-    projectFilesRoute("/v1/project-files/files/r2-credentials", auth, (orgId) => ({
+    projectFilesRoute(projectFilesCredentialsPaths.files, auth, (orgId) => ({
       prefix: projectFilesPrefix(orgId),
       scope: "object-read-only",
     })),
-    projectFilesRoute("/v1/project-files/outputs/r2-credentials", auth, (orgId) => ({
+    projectFilesRoute(projectFilesCredentialsPaths.outputs, auth, (orgId) => ({
       prefix: projectOutputsPrefix(orgId),
       scope: "object-read-write",
     })),
-    projectFilesRoute("/v1/project-files/:slug/outputs/r2-credentials", auth, (orgId, params) =>
+    projectFilesRoute(projectFilesCredentialsPaths.projectOutputs(":slug"), auth, (orgId, params) =>
       Option.match(decodeProjectSlug(params.slug), {
         onNone: () => undefined,
         onSome: (slug) => ({
@@ -555,7 +503,16 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
       }),
     ),
     uploadSource(auth),
-    layerUserOrganizationsRoute(auth),
-    layerUserInspectionRoute(auth),
+    relayLookup(auth, userOrganizationsPath(":userId"), (id) =>
+      auth.listUserOrganizations(id).pipe(
+        Effect.map((members) => ({
+          organizationIds: members.map((member) => member.organizationId),
+          membership: members.length === 1 ? members[0] : undefined,
+        })),
+      ),
+    ),
+    relayLookup(auth, userInspectionPath(":userId"), (id) =>
+      auth.canInspect(id).pipe(Effect.map((inspect) => ({ inspect }))),
+    ),
     layerNotFoundRoute,
   );

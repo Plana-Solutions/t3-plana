@@ -1,9 +1,8 @@
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { TriangleAlertIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
-import type { ReactNode } from "react";
 
-import type { ManagedTunnelUpgrade } from "../../cloud/managedRelayState";
+import { useManagedTunnelUsage } from "../../cloud/managedRelayState";
 import { cn } from "../../lib/utils";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -30,24 +29,19 @@ export function TunnelUsageMeterSkeleton() {
 export function TunnelUsageMeter({
   used,
   limit,
-  action,
-  className,
 }: {
   readonly used: number;
   readonly limit: number;
-  readonly action?: ReactNode;
-  readonly className?: string;
 }) {
   const gt = useGT();
   const full = used >= limit;
   const fill = full ? "bg-warning" : "bg-foreground/72";
   return (
-    <div className={cn("flex max-w-sm flex-col gap-1.5", className)}>
+    <div className="flex max-w-sm flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-3 text-xs">
         <span className={cn("tabular-nums", full ? "text-warning-foreground" : "text-foreground")}>
           {gt`${{ used }} of ${{ limit }} tunnels in use`}
         </span>
-        {action}
       </div>
       <div
         role="meter"
@@ -78,32 +72,17 @@ export function TunnelUsageMeter({
 }
 
 /** Shown when the relay refuses a new tunnel because the account is at its cap. */
-export function TunnelLimitAlert({
-  upgrade: offeredUpgrade,
-  onLinkT3Chat,
-  onManageTunnels,
-}: {
-  readonly upgrade: ManagedTunnelUpgrade;
-  readonly onLinkT3Chat: (() => void) | null;
-  readonly onManageTunnels: (() => void) | null;
-}) {
+export function TunnelLimitAlert() {
   const gt = useGT();
-  const upgrade = usePrimaryUiSurfaces().visible("t3Chat") ? offeredUpgrade : null;
+  const offered = useManagedTunnelUsage().upgrade;
+  const upgrade = usePrimaryUiSurfaces().visible("t3Chat") ? offered : null;
   const action =
-    upgrade === "link" && onLinkT3Chat ? (
-      <Button size="sm" onClick={onLinkT3Chat}>
-        <T>Link T3 Chat</T>
-      </Button>
-    ) : upgrade === "pro" || upgrade === "premier" ? (
+    upgrade === "pro" || upgrade === "premier" ? (
       <Button
         size="sm"
         render={<a href={T3CHAT_SUBSCRIPTION_URL} target="_blank" rel="noopener noreferrer" />}
       >
         <T>Upgrade on T3 Chat</T>
-      </Button>
-    ) : onManageTunnels ? (
-      <Button size="sm" variant="outline" onClick={onManageTunnels}>
-        <T>Manage tunnels</T>
       </Button>
     ) : null;
   return (

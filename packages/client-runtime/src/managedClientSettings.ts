@@ -6,12 +6,14 @@ import {
   type ClientSettingsPatch,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
-import { isPlainRecord, setNestedPath } from "@t3tools/shared/managedPolicySettings";
+import { setNestedPath } from "@t3tools/shared/managedPolicySettings";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 const encodeClientSettingsSync = Schema.encodeSync(ClientSettingsSchema);
 const decodeClientSettingsExit = Schema.decodeUnknownExit(ClientSettingsSchema);
+const builtInEncoded: Readonly<Record<string, unknown>> =
+  encodeClientSettingsSync(DEFAULT_CLIENT_SETTINGS);
 
 export function applyManagedClientSettings({
   persisted,
@@ -25,7 +27,6 @@ export function applyManagedClientSettings({
   const managedEntries = policy?.clientSettings;
   if (!managedEntries || Object.keys(managedEntries).length === 0) return persisted;
 
-  const builtInEncoded: unknown = encodeClientSettingsSync(DEFAULT_CLIENT_SETTINGS);
   let currentEncoded: unknown = encodeClientSettingsSync(persisted);
   let currentDecoded: ClientSettings = persisted;
   let changed = false;
@@ -36,24 +37,24 @@ export function applyManagedClientSettings({
     readonly locked: boolean;
   };
   const groups = new Map<string, Array<Overlay>>();
-  const addOverlay = (path: string, value: unknown, locked: boolean) => {
-    const segments = path.split(".");
+  const addOverlay = (segments: ReadonlyArray<string>, value: unknown, locked: boolean) => {
     const head = segments[0];
     if (head !== undefined)
       groups.set(head, [...(groups.get(head) ?? []), { segments, value, locked }]);
   };
 
   for (const [path, s] of Object.entries(managedEntries)) {
-    const head = path.split(".")[0];
+    const segments = path.split(".");
+    const head = segments[0];
     if (
       !s.locked &&
       !(persistedKeys?.has(path) || (head !== undefined && persistedKeys?.has(head)))
     ) {
-      addOverlay(path, s.value, false);
+      addOverlay(segments, s.value, false);
     }
   }
   for (const [path, s] of Object.entries(managedEntries)) {
-    if (s.locked) addOverlay(path, s.value, true);
+    if (s.locked) addOverlay(path.split("."), s.value, true);
   }
 
   const tryApply = (base: unknown, entries: ReadonlyArray<Overlay>) => {
@@ -73,15 +74,9 @@ export function applyManagedClientSettings({
     if (tryApply(currentEncoded, entries)) continue;
     const locked = entries.filter((e) => e.locked);
     if (locked.length === 0) continue;
-    const resetBase = isPlainRecord(builtInEncoded)
-      ? setNestedPath(currentEncoded, [head], builtInEncoded[head])
-      : undefined;
-    if (resetBase !== undefined && tryApply(resetBase, entries)) continue;
-    if (
-      locked.length < entries.length &&
-      !tryApply(currentEncoded, locked) &&
-      resetBase !== undefined
-    ) {
+    const resetBase = setNestedPath(currentEncoded, [head], builtInEncoded[head]);
+    if (tryApply(resetBase, entries)) continue;
+    if (locked.length < entries.length && !tryApply(currentEncoded, locked)) {
       tryApply(resetBase, locked);
     }
   }

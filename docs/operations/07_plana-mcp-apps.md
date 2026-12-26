@@ -20,6 +20,8 @@ A page tool that takes `project: { app, desk, key }` is the app's **project page
 
 A page with no other arguments still appears in the Apps section when `project` is optional. When `project` is required, the page is project-only and the app appears with no global entry. If several tools qualify, the first by name wins. Hidden apps have no `projectTool`.
 
+An app that supplies Plana's project pages must also provide `cases.update`: the project sidebar always offers Rename.
+
 For Arbetsdokument, enable project support on `artifacts.library` only after `artifacts.save_answer` accepts the same optional `project` argument and stores it for filtering. Executor can expose the save tool through its gateway without listing its input schema. Verify both a project save and an unlinked save before rollout.
 
 ### Navigating between records
@@ -49,55 +51,7 @@ The dashboard and Executor apps ship separately. Deploy the host first and verif
 the capability on the target dashboard before switching an app to host rendering.
 An older dashboard will show the Markdown source, including link syntax.
 
-### Test a host change on the dev dashboard
-
-These commands update the existing `plana-dashboard-web-dev` Worker. Version uploads
-and deployments leave domain triggers unchanged. Cloudflare must route
-`dashboard-dev.planasolutions.ai/api/plana-auth/*` to `plana-policy-api-dev` ahead of
-the static site. This route is managed outside the repo. If it disappears, add
-the pattern above as a Worker route for `plana-policy-api-dev` in the Cloudflare
-dashboard for the `planasolutions.ai` zone. Keep the dashboard's custom domain
-on the static Worker. The dev policy Worker's
-`PLANA_AUTH_BASE_URL` must be `https://dashboard-dev.planasolutions.ai`.
-
-Run this in Bash at the repo root in a clean checkout without local env files.
-Vite embeds service URLs at build time. Keep `--env dev` on both Wrangler commands
-because the default target is production. The signing key check rejects the static
-site's HTML fallback if the auth route is missing.
-
-```bash
-(
-  set -e
-  tag=$(git rev-parse --short=12 HEAD)
-  changes=$(git status --porcelain)
-  if [ -n "$changes" ]; then echo "Use a clean checkout before tagging the build" >&2; exit 1; fi
-  for file in .env .env.local apps/web/.env apps/web/.env.local apps/web/.env.production apps/web/.env.production.local; do
-    if [ -f "$file" ]; then echo "Use a clean checkout without $file" >&2; exit 1; fi
-  done
-  unset APP_VERSION "${!VITE_@}" "${!T3CODE_@}" "${!EXPO_PUBLIC_@}" "${!PLANA_@}"
-  export NODE_ENV=production
-  export VITE_HOSTED_APP_URL=https://dashboard-dev.planasolutions.ai
-  export VITE_PLANA_AUTH_URL="$VITE_HOSTED_APP_URL"
-  export VITE_PLANA_POLICY_URL=https://plana-policy-api-dev.plana-marketing-site.workers.dev
-  export T3CODE_RELAY_URL=https://relay-dev.planasolutions.ai
-  node --input-type=module -e '
-    const res = await fetch(process.env.VITE_PLANA_AUTH_URL + "/api/plana-auth/jwks")
-    const { keys } = await res.json().catch(() => ({}))
-    if (!res.ok || !Array.isArray(keys) || !keys.length) throw Error("Check dev auth routing")
-  '
-  vp run --filter @t3tools/web build
-  node scripts/apply-web-brand-assets.ts --channel latest
-  cd apps/web
-  vp dlx wrangler@4.165.0 versions upload --env dev --tag "$tag" --message "$tag"
-)
-```
-
-After a successful upload, use the version ID it printed. Run from the repo root.
-
-```sh
-(cd apps/web && vp dlx wrangler@4.165.0 versions deploy "<uploaded-version-id>@100%" --env dev --yes)
-```
-
+To try a host change, deploy the dev dashboard (see [Deploy order](06_plana-auth.md#deploy-order)).
 For Markdown changes, check that `**Status** [Report](https://example.org/)` in a standalone app page
 shows bold text and a clickable link. Reopen the editor to verify the source is intact.
 
@@ -178,38 +132,5 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 ## 4. Live auto-refresh
 
 - **In-app clicks and agent edits** refresh the affected app’s sidebar rows. Agent edits and edits inside a project page also refresh the active page and mark other visited pages of that app stale. The sidebar uses the project page result for its header. Executor discovery (`search`, `describe`, `skills`) leaves pages alone. Calls with an unknown scope, mixed-app batches and `execute` refresh all apps.
-- **Installing or changing apps:** while a user has Plana open, T3 holds one `subscriptions/listen` stream open to Executor and re-lists the sidebar when the server sends `notifications/tools/list_changed` (a burst counts once). It needs no public URL and makes no polling calls. Open pages keep their data. If the stream drops, T3 reconnects after 15 seconds and re-lists once for anything missed. A server that answers `subscriptions/listen` with "method not found" is asked once per connection, then left alone.
+- **Installing or changing apps:** while a user has Plana open, T3 holds one `subscriptions/listen` stream open to Executor and re-lists the sidebar when the server sends `notifications/tools/list_changed` (a burst counts once). It needs no public URL and makes no polling calls. Open pages keep their data. If the stream drops, T3 reconnects after a short delay and re-lists once for anything missed. A server that answers `subscriptions/listen` with "method not found" is asked once per connection, then left alone.
 - **External changes (webhooks, cron jobs, teammates):** declare and emit an `McpServer.event` inside your app's write transaction. While a user has Plana open, T3 subscribes to Executor's `executor.app_event` webhook (`events/subscribe`) and triggers the same sidebar + in-place page refresh automatically (and unsubscribes when no clients are connected so paused sandboxes stay idle).
-
-## 5. Keep cases that T3 lists as issues
-
-T3's Issues page reads cases from any Executor app that has the tools below, through the same Executor connection the sidebar uses. Nothing is registered: T3 finds the app by its tool names, so the names and shapes are the contract. The reader is [ExecutorIssueTracker.ts](../../packages/issue-tracker-executor/src/server/ExecutorIssueTracker.ts); its schemas are the exact fields.
-
-- **Required:** `desks.list` (the desks a T3 Project can be linked to, `{ items: [{ key, name }] }`), `cases.list` and `cases.get`. An app without all three is not a tracker.
-- **Optional, each gating its own action:** `cases.create`, `cases.update`, `cases.setState`, `cases.comment`, `cases.candidates` (labels and assignee names to offer).
-- A case names its `desk`, its `state` (`{ name, category: "open" | "closed", closeReason? }`) and people as plain names. `cases.get` also returns `states` (every state it can move to, in order), all `comments`, and `events`.
-- Keep `key` a string and give dates as ISO 8601. An optional field may be left out or `null`.
-- An app that supplies Plana's project pages must also provide `cases.update`: the project sidebar always offers Rename.
-- These tools work in today's app format (`defineApp`) as well as apps 2. T3 calls them through Executor's `call` tool, not by name.
-
-Settings → Source control & issues → Executor links a **T3 Project** (workspace) to a desk. Each **Plana project** is a case in a desk. New case chats run in the uniquely bound workspace for that desk. A primary binding takes precedence over additional scopes. Unbound desks and chats outside a case use the scratch workspace. Resolve conflicting bindings in Settings. See the [Plana glossary](../internals/00_glossary.md#plana). There is no API key to enter. An app the user hid from the sidebar is not read.
-
-Executor does not tell an app who is calling, so a case filed or commented on from T3's Issues page has no author unless the tool input carries one. Agents pass their user's name as `actor`.
-
-## 6. Assessment receipts
-
-An Executor page can report a completed assessment through `<app>.assessments.save` and
-a confirmed outcome through `<app>.assessments.recordOutcome`. Return the receipt in
-`structuredContent` only after committing the change. Never echo a proposed change as a receipt.
-A reply, a case state change and a page refresh do not establish an assessment outcome.
-
-Both results include `desk`, `key` (the case key), a stable `assessmentId`, a positive integer
-`revision` and `persisted: true`. Keep the same revision on retries. Increment it on changes.
-When the exact originating question in the current workspace is known, include
-`sourceQuestion: { threadId, messageId }`. The server hashes these identifiers before enqueueing.
-Omit that link if the question is unknown or belongs to a different owner.
-
-A confirmed outcome additionally requires `confirmed: true` and an `outcome` snapshot with
-at least one supported measurement. Send calendar dates as YYYY-MM-DD and active time as
-whole minutes. Send the full confirmed snapshot on updates. See the [receipt schemas](../../apps/server/src/telemetry/PlanaAnalytics.ts)
-for the allowed fields and municipal review values. Do not send tenant details or notes.

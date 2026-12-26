@@ -13,14 +13,17 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
-import { mcpAppToolCallableByApp, type McpAppReference } from "@t3tools/shared/mcpApp";
+import {
+  mcpAppContextText,
+  mcpAppToolCallableByApp,
+  type McpAppReference,
+} from "@t3tools/shared/mcpApp";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -50,9 +53,6 @@ export class McpAppRequests extends Context.Service<
     ) => Effect.Effect<void, McpAppRequestError>;
   }
 >()("t3/mcpApps/McpAppRequests") {}
-
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const utf8 = new TextEncoder();
 
 const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterV2McpTool) =>
   Predicate.isObject(tool.annotations) && tool.annotations.readOnlyHint === true;
@@ -210,18 +210,9 @@ const make = Effect.gen(function* () {
     if (!(yield* descendsFrom(input.conversationThreadId, input.threadId))) {
       return yield* fail(input.threadId, "not-an-app");
     }
-    const texts: Array<string> = [];
-    for (const block of input.content ?? []) {
-      if (!Predicate.isObject(block) || block.type !== "text" || typeof block.text !== "string") {
-        return yield* fail(input.threadId, "unsupported-content");
-      }
-      texts.push(block.text);
-    }
-    if (input.structuredContent !== undefined) {
-      texts.push(encodeJson(input.structuredContent));
-    }
-    const text = texts.join("\n");
-    if (utf8.encode(text).byteLength > McpAppModelContext.MCP_APP_MODEL_CONTEXT_MAX_BYTES) {
+    const context = mcpAppContextText(input);
+    if (context.error === "unsupported-content") return yield* fail(input.threadId, context.error);
+    if (context.error === "too-large") {
       return yield* fail(
         input.threadId,
         "request-failed",
@@ -234,7 +225,7 @@ const make = Effect.gen(function* () {
         itemId: input.itemId,
         server: app.server,
         tool: app.tool,
-        text,
+        text: context.text,
       })
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
   });

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  addClaudeLedgerUsage,
   claudeLedgerDelta,
   claudeModelLedger,
   normalizeClaudeTurnTokenUsage,
@@ -132,25 +131,6 @@ describe("billable native turn usage", () => {
     expect(claudeLedgerDelta(ledger(25), ledger(10))).toBeUndefined();
     expect(claudeLedgerDelta(undefined, ledger(10))).toBeUndefined();
     expect(claudeModelLedger({})).toBeUndefined();
-
-    const priced = (outputTokens: number, costUSD: number, costBasis = "list") =>
-      claudeModelLedger({ model: { inputTokens: 10, outputTokens, costUSD, costBasis } });
-    const first = claudeLedgerDelta(priced(10, 4), priced(12, 4.25));
-    const second = claudeLedgerDelta(priced(12, 4.25), priced(15, 4.375));
-    const usage = (output_tokens: number) =>
-      normalizeClaudeTurnTokenUsage(
-        { subtype: "success", usage: { input_tokens: 0, output_tokens } },
-        false,
-        "completed",
-        [],
-        { ledger: addClaudeLedgerUsage(first, second) },
-      );
-    expect(usage(5)).toMatchObject({ reportedCostUsd: 0.375 });
-    expect(usage(4)).not.toHaveProperty("reportedCostUsd");
-    expect(claudeLedgerDelta(priced(10, 4), priced(12, 3))).not.toHaveProperty("costUsd");
-    expect(claudeLedgerDelta(priced(10, 4), priced(12, 5, "unknown"))).not.toHaveProperty(
-      "costUsd",
-    );
   });
 
   it("adds Claude steering segments to the final measured result once", () => {

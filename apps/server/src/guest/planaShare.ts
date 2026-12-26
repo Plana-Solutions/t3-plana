@@ -4,6 +4,7 @@ import {
   isOrganizationShare,
   type GuestShareCreateInput,
 } from "@t3tools/contracts";
+import { shareChatPath } from "@t3tools/contracts/sandbox";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,7 @@ const configuration = Effect.gen(function* () {
   const url = yield* Config.option(Config.NonEmptyString("PLANA_PROJECT_FILES_URL"));
   const token = yield* Config.option(Config.Redacted("PLANA_PROJECT_FILES_TOKEN"));
   if (Option.isNone(url) || Option.isNone(token)) return undefined;
-  const endpoint = URL.parse("/v1/internal/share-chat", url.value);
+  const endpoint = URL.parse(shareChatPath, url.value);
   if (endpoint?.protocol !== "https:" || !Redacted.value(token.value)) return undefined;
   return { endpoint, token: token.value };
 }).pipe(Effect.orDie);

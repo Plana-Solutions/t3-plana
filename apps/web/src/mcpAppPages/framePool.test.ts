@@ -1,16 +1,9 @@
 import { EnvironmentId, type McpAppPagesApp, type McpAppPagesState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfirmation";
-import {
-  createPageVisitTracker,
-  frameKey,
-  keepAliveKeys,
-  nextFramePool,
-  poolKey,
-  type PooledPageFrame,
-} from "./framePool";
-import { formatAppHeading, formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
+import { isManagedExecutor } from "../plana/pageConfirmation";
+import { frameKey, keepFrame, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
+import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 
 const ALPHA = EnvironmentId.make("alpha");
@@ -52,6 +45,7 @@ const opened = (
   connection: options.connection ?? CONNECTION,
   pageTool: `${app}.open`,
   rowId: options.rowId ?? null,
+  refreshGeneration: 0,
   document: {
     attachmentId: options.attachmentId ?? `doc-${app}`,
     server: "executor",
@@ -61,21 +55,8 @@ const opened = (
   toolCall: { arguments: {}, result: { content: [] } },
 });
 
-const keep = (
-  state: McpAppPagesState,
-  options: {
-    environmentId?: EnvironmentId;
-    hidden?: ReadonlyArray<string>;
-    pool?: ReadonlyArray<PooledPageFrame>;
-  } = {},
-) =>
-  keepAliveKeys({
-    environmentId: options.environmentId ?? ALPHA,
-    connection: CONNECTION,
-    state,
-    hidden: options.hidden ?? [],
-    pool: options.pool ?? [],
-  });
+const keep = (state: McpAppPagesState, hidden: string[] = []) =>
+  keepFrame(ALPHA, CONNECTION, state, hidden);
 
 /** Opens each page in turn, the way navigating the sidebar does, and returns the pool. */
 const visit = (
@@ -109,9 +90,7 @@ describe("framePool", () => {
   it("drops a page the server no longer lists or an app that is hidden", () => {
     const pool = visit([opened("a"), opened("b")], ready("a", "b"));
     expect(tools(nextFramePool(pool, undefined, keep(ready("b"))))).toEqual(["b.open"]);
-    expect(tools(nextFramePool(pool, undefined, keep(ready("a", "b"), { hidden: ["a"] })))).toEqual(
-      ["b.open"],
-    );
+    expect(tools(nextFramePool(pool, undefined, keep(ready("a", "b"), ["a"])))).toEqual(["b.open"]);
   });
 
   it("keeps this server's frames while its listing fails, and no other server's", () => {
@@ -120,27 +99,26 @@ describe("framePool", () => {
       ready("a", "b"),
     );
     const failed: McpAppPagesState = { _tag: "unreachable", server: "executor", detail: "down" };
-    expect(tools(nextFramePool(pool, undefined, keep(failed, { pool })))).toEqual(["a.open"]);
-    expect(nextFramePool(pool, undefined, keep(failed, { pool, hidden: ["a"] }))).toEqual([]);
+    expect(tools(nextFramePool(pool, undefined, keep(failed)))).toEqual(["a.open"]);
+    expect(nextFramePool(pool, undefined, keep(failed, ["a"]))).toEqual([]);
     const denied: McpAppPagesState = { _tag: "denied", server: "executor", detail: "signed out" };
-    expect(nextFramePool(pool, undefined, keep(denied, { pool }))).toEqual([]);
+    expect(nextFramePool(pool, undefined, keep(denied))).toEqual([]);
   });
 
   it("drops frames of another environment or of changed pages server settings", () => {
     const [alpha, beta] = [opened("a"), opened("a", { environmentId: BETA })];
     expect(poolKey(alpha)).not.toBe(poolKey(beta));
-    const onBeta = keep(ready("a"), { environmentId: BETA });
+    const onBeta = keepFrame(BETA, CONNECTION, ready("a"), []);
     expect(nextFramePool(visit([alpha], ready("a")), beta, onBeta)).toEqual([
       { ...beta, lastUsed: 2 },
     ]);
     const pool = visit([opened("a"), opened("b")], ready("a", "b"));
-    const elsewhere = keepAliveKeys({
-      environmentId: ALPHA,
-      connection: '["executor",{"url":"https://other.test/mcp"}]',
-      state: ready("a", "b"),
-      hidden: [],
-      pool,
-    });
+    const elsewhere = keepFrame(
+      ALPHA,
+      '["executor",{"url":"https://other.test/mcp"}]',
+      ready("a", "b"),
+      [],
+    );
     expect(nextFramePool(pool, undefined, elsewhere)).toEqual([]);
   });
 
@@ -253,58 +231,11 @@ describe("resolveMcpAppPageLink", () => {
 
 describe("app page labels", () => {
   it("strips raw tool name prefixes from row headings and humanizes raw tool names", () => {
-    expect(
-      formatAppPageHeading({
-        pageTitle: "show_note",
-        pageTool: "notes.show_note",
-        rowTitle: "Site visit",
-      }),
-    ).toBe("Site visit");
-    expect(
-      formatAppPageHeading({
-        pageTitle: "show_note",
-        pageTool: "notes.show_note",
-        rowTitle: "   ",
-      }),
-    ).toBe("Show note");
     expect(formatAppPageTitle("Inbox", "mcp-apps-inbox.list_inbox")).toBe("Inbox");
     expect(formatAppPageTitle(undefined, "notes.show_note")).toBe("Show note");
     expect(formatAppHeading("mcp-apps-inbox")).toBe("Inbox");
     expect(formatAppHeading("property-notes")).toBe("Property notes");
   });
-});
-
-it("counts visits to cached records once per navigation, independently of refreshes", () => {
-  const visit = createPageVisitTracker();
-  const project = { app: "projects", desk: "general", key: "7" };
-  const page = {
-    environmentId: ALPHA,
-    pageTool: "other.show_case",
-    rowId: null,
-    args: { project },
-  };
-  const call = {
-    arguments: { project: { ...project, notes: "private" } },
-    result: { content: [] },
-  };
-  expect(visit(page)).toBeUndefined();
-  expect(visit(page, { ...call, result: { content: [], isError: true } })).toBeUndefined();
-  expect(visit(page, call)).toEqual({ _tag: "case", ...project });
-  expect(visit({ ...page }, { ...call })).toBeUndefined();
-  expect(visit(page)).toBeUndefined();
-  expect(visit(page, call)).toBeUndefined();
-  visit(undefined);
-  expect(visit(page, call)).toEqual({ _tag: "case", ...project });
-  expect(visit({ ...page, pageTool: "other.show_files" }, call)).toEqual({ _tag: "files" });
-  expect(visit(page, call)).toEqual({ _tag: "case", ...project });
-  expect(visit(page, { ...call })).toBeUndefined();
-  const next = { desk: "general", key: "8" };
-  expect(visit({ ...page, args: next }, { ...call, arguments: next })).toEqual({
-    _tag: "case",
-    app: "other",
-    ...next,
-  });
-  expect(createPageVisitTracker()(page, call)).toEqual({ _tag: "case", ...project });
 });
 
 describe("Plana page write confirmation", () => {
@@ -324,33 +255,6 @@ describe("Plana page write confirmation", () => {
       isManagedExecutor(settings, {
         lockedSettings: ["mcpAppPages.server", "mcpServers.executor.transport.url"],
       }),
-    ).toBe(false);
-  });
-
-  it("limits the exception to ordinary actions in the same property app", () => {
-    for (const name of [
-      "cases.create",
-      "cases.update",
-      "cases.comment",
-      "properties.create",
-      "properties.update",
-      "files.presign",
-      "favorite_file",
-      "save_property_profile",
-      "save_project_plan",
-    ]) {
-      expect(isOrdinaryPropertyAction("property", `property.${name}`, {})).toBe(true);
-    }
-    for (const name of [
-      "other.cases.create",
-      "property.cases.setState",
-      "property.cases.delete",
-      "property.unknown",
-    ]) {
-      expect(isOrdinaryPropertyAction("property", name, {})).toBe(false);
-    }
-    expect(
-      isOrdinaryPropertyAction("property", "property.properties.update", { archived: true }),
     ).toBe(false);
   });
 });

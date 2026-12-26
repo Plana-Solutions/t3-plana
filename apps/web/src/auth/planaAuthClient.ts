@@ -1,3 +1,4 @@
+import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { adminClient, jwtClient, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
@@ -62,7 +63,7 @@ const sessionTokens = new WeakMap<object, string>();
 export const authClient = createAuthClient({
   baseURL: resolvePlanaAuthBaseUrl(),
   // T3's own server already owns `/api/auth/*` on any origin it serves.
-  basePath: "/api/plana-auth",
+  basePath: PLANA_AUTH_BASE_PATH,
   fetchOptions: {
     credentials: "include",
     customFetchImpl: (input, init) =>

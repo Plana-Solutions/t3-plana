@@ -14,10 +14,11 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
 
 import { ReportKey } from "../src/provisioning/model.ts";
 import { CustomerResult, type CustomerInput } from "../src/auth/customers.ts";
-import { PLANA_AUTH_BASE_PATH } from "../src/auth/planaAuth.ts";
+import { policyOrigin } from "../src/policyOrigin.ts";
 
 const encodeResult = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const ErrorResponse = Schema.Struct({ message: Schema.String });
@@ -52,11 +53,6 @@ export const setupCustomer = Effect.fn("AuthSetup.setupCustomer")(function* ({
   );
 });
 
-export const parseCustomerFlag = (customer: string) => {
-  const match = /^([a-z0-9-]+)=(.+)$/.exec(customer);
-  return match === null ? null : { slug: match[1]!, name: match[2]! };
-};
-
 const command = Command.make(
   "auth-setup",
   {
@@ -89,8 +85,9 @@ const command = Command.make(
   }) {
     if (action !== "start" && (Option.isSome(reportKey) || Option.isSome(outcomeProfile)))
       return yield* Effect.fail("Reporting and outcomes can only be selected at start.");
-    const identity = parseCustomerFlag(customer);
-    if (!identity) return yield* Effect.fail("Use --customer slug=Name");
+    const match = /^([a-z0-9-]+)=(.+)$/.exec(customer);
+    if (!match) return yield* Effect.fail("Use --customer slug=Name");
+    const identity = { slug: match[1]!, name: match[2]! };
     const organizationId = Option.getOrUndefined(org);
     const adminEmail = Option.getOrUndefined(admin)?.trim().toLowerCase();
     const invites = action === "invite" || action === "resend";
@@ -103,7 +100,9 @@ const command = Command.make(
             yield* Prompt.Password({ message: "Paste the loopback redirect URL here" }),
           )
         : undefined;
-    const baseURL = yield* Config.NonEmptyString("PLANA_POLICY_URL");
+    const baseURL = yield* Config.NonEmptyString("PLANA_POLICY_URL").pipe(
+      Config.withDefault(policyOrigin(stage)),
+    );
     const result = yield* setupCustomer({
       ...identity,
       ...(Option.isSome(reportKey) && { reportKey: reportKey.value }),

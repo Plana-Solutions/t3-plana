@@ -12,12 +12,10 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import {
-  customerReadOnly,
   customerAppThread,
-  customerEvent,
-  customerHistory,
   customerItem,
-  customerThread,
+  customerOwner,
+  customerReadOnly,
 } from "@t3tools/shared/customerProjection";
 
 export { restrictedThreadDetails } from "./RestrictedThreadDetails.ts";
@@ -69,12 +67,6 @@ const inspection = {
   event: inspectedEvent,
   history: inspectedHistory,
 };
-const owner = {
-  item: customerItem,
-  thread: customerThread,
-  event: customerEvent,
-  history: customerHistory,
-};
 
 export function threadVisibility(restricted: boolean, scopes: Iterable<AuthEnvironmentScope> = []) {
   const permissions = new Set(scopes);
@@ -85,7 +77,7 @@ export function threadVisibility(restricted: boolean, scopes: Iterable<AuthEnvir
     : inspect
       ? inspection
       : permissions.has(AuthOrchestrationOperateScope)
-        ? owner
+        ? customerOwner
         : customerReadOnly;
   return {
     inspect,

@@ -1,3 +1,4 @@
+import { resolvePermissionGroup } from "@alchemy.run/cloudflare/ApiToken";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Clock from "effect/Clock";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
@@ -42,7 +43,7 @@ interface FakeToken {
 }
 
 const permName = (id: string) =>
-  id === "6a018a9f2fc74eb6b293b0c548f38b39"
+  id === resolvePermissionGroup("Workers R2 Storage Bucket Item Read").id
     ? "Workers R2 Storage Bucket Item Read"
     : "Workers R2 Storage Bucket Item Write";
 
@@ -259,6 +260,22 @@ it.effect("provisions EU R2 bucket, scoped tokens, and Infisical secrets idempot
     }).pipe(Effect.provide(layer));
     assert.deepEqual(second, first);
     assert.equal(state.writes.length, 5);
+
+    for (const [path, mismatched] of [
+      ["executor-files", { ...readerJson, R2_ORG_PREFIX: orgPrefix("org_south") }],
+      ["plana-parents", { ...parentJson, accessKeyId: first.reader }],
+    ] as const) {
+      const key = `/${path}/${first.secret}`;
+      const original = state.secrets.get(key)!;
+      state.secrets.set(key, JSON.stringify(mismatched));
+      const error = yield* provisionStorage(storageConfig, {
+        orgId: "org_north",
+        stage: "prod",
+      }).pipe(Effect.provide(layer), Effect.flip);
+      assert.equal(error, "Ambiguous one-time token");
+      assert.equal(state.writes.length, 5);
+      state.secrets.set(key, original);
+    }
   }),
 );
 

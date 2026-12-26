@@ -7,13 +7,13 @@ import type * as Cookies from "effect/http/Cookies";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { companyFileId } from "../projectFiles.ts";
+import { createSecret, readSecret } from "../infisical.ts";
+import { companyExecutorKey, companyFileId } from "../projectFiles.ts";
 import { readFileCredential } from "./storage.ts";
 import { ensureCopy } from "./copy.ts";
 import {
   Executor,
   executorNextOrigin,
-  projectId,
   type Block,
   type ProvisioningConfig,
   type OutcomeProfile,
@@ -84,25 +84,10 @@ const connections = Schema.decodeUnknownEffect(
     }),
   ),
 );
-const secretResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ secret: Schema.Struct({ secretValue: Schema.NonEmptyString }) }),
-);
 const signedIn = Schema.decodeUnknownEffect(
   Schema.Struct({ user: Schema.Struct({ id: Schema.String, email: Schema.String }) }),
 );
 const decodeExecutor = Schema.decodeUnknownEffect(Executor);
-
-export type ExecutorConfig = Pick<
-  ProvisioningConfig,
-  | "infisicalToken"
-  | "nextOrigin"
-  | "nextOrg"
-  | "nextDevelopers"
-  | "nextMaintainer"
-  | "nextPassword"
-  | "propertyBase"
-  | "propertyCommit"
->;
 
 export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function* (
   stage: Stage,
@@ -119,28 +104,16 @@ export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function*
 
 const vault = (token: Redacted.Redacted<string>, stage: Stage) =>
   Effect.fn("Provisioning.secret")(function* (path: string, name: string, create?: string) {
-    const params = { projectId, environment: stage, secretPath: path };
-    const url = `https://eu.infisical.com/api/v4/secrets/${name}`;
-    const request =
-      create === undefined
-        ? HttpClientRequest.get(url).pipe(
-            HttpClientRequest.setUrlParams({ ...params, expandSecretReferences: false }),
-          )
-        : HttpClientRequest.post(url).pipe(
-            HttpClientRequest.bodyJsonUnsafe({
-              ...params,
-              secretValue: create,
-              skipMultilineEncoding: true,
-            }),
-          );
-    const response = yield* request.pipe(
-      HttpClientRequest.bearerToken(Redacted.value(token)),
-      HttpClient.execute,
-    );
-    if (response.status === 404 && create === undefined) return null;
-    if (response.status !== 200 && response.status !== 201)
-      return yield* Effect.fail("Secret unavailable");
-    return (yield* secretResponse(yield* response.json)).secret.secretValue;
+    const ref = { environment: stage, path, name };
+    if (create !== undefined) {
+      if (!(yield* createSecret(token, ref, create)))
+        return yield* Effect.fail("Secret unavailable");
+      return create;
+    }
+    const value = yield* readSecret(token, ref);
+    if (value === null) return null;
+    if (!value) return yield* Effect.fail("Secret unavailable");
+    return value;
   });
 
 const session = Effect.fn("Provisioning.session")(function* (origin: string, org: string) {
@@ -220,15 +193,8 @@ export const ensureCompanyConnection = Effect.fn("Provisioning.ensureCompanyConn
   return key;
 });
 
-const randomHex = (byteLength: number) =>
-  Effect.sync(() => {
-    const bytes = new Uint8Array(byteLength);
-    crypto.getRandomValues(bytes);
-    return Hex.encode(bytes);
-  });
-
 const reconcile = Effect.fn("Provisioning.reconcile")(function* (
-  config: ExecutorConfig,
+  config: ProvisioningConfig,
   input: {
     readonly stage: Stage;
     readonly orgId: string;
@@ -246,7 +212,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const source = expected?.source ?? config.propertyBase;
   const commit = expected?.commit ?? config.propertyCommit;
   const id = yield* companyFileId(orgId);
-  const key = `plana-${stage}-${id}`;
+  const key = companyExecutorKey(stage, id);
   const email = key + "@bots.plana.invalid";
   const api = "/api/organizations/" + encodeURIComponent(org);
   const secret = vault(config.infisicalToken, stage);
@@ -266,11 +232,11 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const botKey = "BOT_" + id.toUpperCase();
   let password = yield* secret("/executor-bots", botKey);
   if (!member && !expected) {
-    if (!password) {
-      yield* secret("/executor-bots", botKey, yield* randomHex(32));
-      password = yield* secret("/executor-bots", botKey);
-    }
-    if (!password) return yield* Effect.fail("Bot password unavailable");
+    password ||= yield* secret(
+      "/executor-bots",
+      botKey,
+      Hex.encode(crypto.getRandomValues(new Uint8Array(32))),
+    );
     const pending = (yield* invitations(
       yield* admin("/api/auth/organization/list-invitations?organizationId=" + org),
     )).filter((i) => i.email === email && i.status === "pending");
@@ -415,15 +381,8 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
 });
 
 export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(function* (
-  config: ExecutorConfig,
-  input: {
-    readonly stage: Stage;
-    readonly orgId: string;
-    readonly storage: Storage;
-    readonly executor: Executor | null;
-    readonly displayName?: string;
-    readonly outcomeProfile: OutcomeProfile | null;
-  },
+  config: ProvisioningConfig,
+  input: Parameters<typeof reconcile>[1],
 ) {
   let phase: Block = "directory";
   return yield* reconcile(config, input, (p) => {

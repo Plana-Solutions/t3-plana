@@ -9,14 +9,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { isRuntimeExternalCliDependency } from "../../../scripts/lib/cli-external-packages.ts";
+import serverManifest from "../../../apps/server/package.json" with { type: "json" };
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
 const serverDir = NodePath.join(repoRoot, "apps/server");
 const tarball = NodePath.join(import.meta.dirname, "../sandbox-image/t3.tgz");
 
-const serverManifest = JSON.parse(
-  NodeFS.readFileSync(NodePath.join(serverDir, "package.json"), "utf8"),
-) as { version: string; engines?: unknown; dependencies: Record<string, string> };
 // T3 compares exact semvers. The same source release must use the same number in both artifacts.
 const release =
   process.env.PLANA_RELEASE_NUMBER ??
@@ -54,7 +52,14 @@ NodeChildProcess.execFileSync("vp", ["pack"], {
 NodeChildProcess.execFileSync(process.execPath, ["--run", "build:bundle"], {
   cwd: serverDir,
   stdio: "inherit",
-  env: { ...process.env, APP_VERSION: version, T3CODE_SANDBOX_BUILD: "1" },
+  env: {
+    ...process.env,
+    APP_VERSION: version,
+    T3CODE_SANDBOX_BUILD: "1",
+    // Sandbox releases never ship as an official telemetry channel or a SEA executable.
+    T3CODE_TELEMETRY_CHANNEL: "dev",
+    T3CODE_PACK_EXE: "",
+  },
 });
 
 // The bundle inlines everything but the runtime externals, which npm installs at their locked

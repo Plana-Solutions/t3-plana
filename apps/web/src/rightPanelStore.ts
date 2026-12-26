@@ -3,7 +3,13 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EXECUTOR_TRACKER,
+  RunId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -19,7 +25,6 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
-import { isProjectFileTarget, type ProjectFileTarget } from "./plana/projectSidebar.logic";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -67,13 +72,12 @@ export type RightPanelSurface =
       folderTrail?: string;
     }
   | {
-      id: `file:${string}` | `attachment:${string}` | `project-file:${string}`;
+      id: `file:${string}` | `attachment:${string}`;
       kind: "file";
       relativePath: string;
       revealLine: number | null;
       revealRequestId: number;
       attachment?: ChatFileAttachment;
-      projectFile?: ProjectFileTarget;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
     }
@@ -142,7 +146,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -223,7 +227,6 @@ interface RightPanelStoreState {
     folderTrail: string,
     keepSource?: boolean,
   ) => void;
-  openProjectFile: (ref: ScopedThreadRef, file: ProjectFileTarget) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
@@ -731,11 +734,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       surface = rest;
                     }
                     if (surface.kind === "file") {
-                      if (
-                        surface.projectFile !== undefined &&
-                        !isProjectFileTarget(surface.projectFile)
-                      )
-                        return [];
+                      if ("projectFile" in surface) return [];
                       const revealLine =
                         typeof surface.revealLine === "number" &&
                         Number.isFinite(surface.revealLine)
@@ -775,6 +774,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       if (
                         typeof surface.projectId !== "string" ||
                         typeof surface.tracker !== "string" ||
+                        surface.tracker === EXECUTOR_TRACKER ||
                         typeof surface.scope !== "string" ||
                         typeof surface.key !== "string"
                       ) {
@@ -1215,19 +1215,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...current, isOpen: true, activeSurfaceId: target.id, surfaces };
           }),
         ),
-      openProjectFile: (ref, file) =>
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) =>
-            upsertSurface(current, {
-              id: `project-file:${JSON.stringify([file.appId, file.desk, file.caseKey, file.key])}`,
-              kind: "file",
-              relativePath: file.name,
-              revealLine: null,
-              revealRequestId: 0,
-              projectFile: file,
-            }),
-          ),
-        ),
       openAttachment: (ref, attachment) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1424,9 +1411,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surfaces = current.surfaces.filter(
               (surface) =>
                 surface.kind !== "files" &&
-                (surface.kind !== "file" ||
-                  surface.attachment !== undefined ||
-                  surface.projectFile !== undefined),
+                (surface.kind !== "file" || surface.attachment !== undefined),
             );
             if (surfaces.length === current.surfaces.length) return current;
             const activeStillExists = surfaces.some(

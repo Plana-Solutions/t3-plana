@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
@@ -21,6 +22,14 @@ addEventListener('load',()=>{
  for(const e of fields){e.addEventListener('input',send);e.addEventListener('change',send)}
 });
 </script>`;
+const isControlsMessage = Schema.is(
+  Schema.Struct({
+    method: Schema.Literal("plana/local-controls"),
+    values: Schema.Array(
+      Schema.Union([Schema.Boolean, Schema.String.check(Schema.isMaxLength(999))]),
+    ).check(Schema.isMaxLength(500)),
+  }),
+);
 export function htmlSource(body: string, state: string) {
   const html = body.includes('id="t3-theme"') ? body : injectHtmlRenderBootstrap(body);
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">`;
@@ -67,16 +76,10 @@ function Visual({ part, change }: { part: Part; change: (state: string) => void 
       if (
         !frame.current?.contentWindow ||
         event.source !== frame.current.contentWindow ||
-        event.data?.method !== "plana/local-controls"
+        !isControlsMessage(event.data)
       )
         return;
-      const values: unknown = event.data.values;
-      if (
-        Array.isArray(values) &&
-        values.length <= 500 &&
-        values.every((x) => typeof x === "boolean" || (typeof x === "string" && x.length < 1000))
-      )
-        change(JSON.stringify(values));
+      change(JSON.stringify(event.data.values));
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);

@@ -25,10 +25,7 @@ const PolicyReadTokenClaimsSchema = Schema.fromJsonString(
 const decodeClaims = Schema.decodeUnknownOption(PolicyReadTokenClaimsSchema);
 const encodeClaims = Schema.encodeSync(PolicyReadTokenClaimsSchema);
 
-export interface PolicyReadTokenClaims {
-  readonly orgId: string;
-  readonly userId: string;
-}
+export type PolicyReadTokenClaims = typeof PolicyReadTokenClaimsSchema.Type;
 
 /**
  * Mints a read-only HMAC-SHA256 policy token scoped to `{ orgId, userId }`:
@@ -37,9 +34,7 @@ export interface PolicyReadTokenClaims {
  */
 export const signPolicyReadToken = Effect.fn("PlanaPolicyToken.sign")(
   function* (key: Redacted.Redacted<string>, claims: PolicyReadTokenClaims) {
-    const payload = Base64Url.encode(
-      encoder.encode(encodeClaims({ orgId: claims.orgId, userId: claims.userId })),
-    );
+    const payload = Base64Url.encode(encoder.encode(encodeClaims(claims)));
     const mac = yield* Mac.Mac;
     const macKey = yield* Mac.key(Mac.hmacSha256, encoder.encode(Redacted.value(key)));
     const signature = yield* mac.sign(macKey, encoder.encode(`${TOKEN_DOMAIN}${payload}`));

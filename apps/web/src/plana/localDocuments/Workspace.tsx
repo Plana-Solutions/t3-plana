@@ -1,15 +1,18 @@
 import "../pageLayout.css";
-import { SidebarInset, SidebarMenu } from "~/components/ui/sidebar";
+import { SidebarInset } from "~/components/ui/sidebar";
 import { Spinner } from "~/components/ui/spinner";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { T, useGT, msg } from "gt-react";
 import { m } from "~/i18n/messages";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useBlocker } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { readCachedSidebarTool, sidebarCacheKey } from "../sidebarCache";
 import { authClient, usePlanaAuth } from "~/auth/planaAuthClient";
 import {
@@ -27,9 +30,9 @@ import {
   findPropertyApp,
   ROOT_VIEW,
 } from "../projectSidebar.logic";
-import { DocumentLibraryButton, useDocumentTarget } from "./LocalDocumentsButton";
+import { useDocumentTarget } from "./LocalDocumentsButton";
 import { ShareRevision } from "./ShareRevision";
-import { useState, useEffect, useLayoutEffect } from "react";
+import { useLayoutEffect, useState } from "react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -54,6 +57,7 @@ import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { NativePreview, exportBody } from "./NativePreview";
+import { downloadPlanAsTextFile } from "~/proposedPlan";
 import {
   isDocumentProject,
   projectLink,
@@ -67,18 +71,13 @@ import {
   partKey,
 } from "./files";
 
-function download(part: Part) {
-  const url = URL.createObjectURL(
-    new Blob([exportBody(part)], { type: "application/octet-stream" }),
-  );
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = part.title + "." + part.type;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 const errorText = (e: unknown) =>
   e instanceof Error ? e.message : m(msg("Something went wrong."));
+const libraryIndex = Atom.family((scope: string) =>
+  Atom.make(Effect.promise(() => documents(scope).library())).pipe(
+    Atom.withLabel(`plana:local-library:${scope}`),
+  ),
+);
 type Choice = { id: string; title: string; folder?: string };
 function Links({
   choices,
@@ -109,9 +108,8 @@ function Links({
   );
 }
 
-export function LocalLibrary({
-  example,
-  scope = "example",
+function LocalLibrary({
+  scope,
   choices: available = [],
   initialProject = "",
   share,
@@ -119,8 +117,7 @@ export function LocalLibrary({
   onDirty,
   onStay,
 }: {
-  example?: Draft;
-  scope?: string;
+  scope: string;
   choices?: Choice[];
   initialProject?: string;
   share?:
@@ -130,10 +127,9 @@ export function LocalLibrary({
   onDirty?: (dirty: boolean) => void;
   onStay?: () => void;
 }) {
-  const [{ library, saveDocument, getDocument }] = useState(() => documents(scope));
+  const [{ saveDocument, getDocument }] = useState(() => documents(scope));
   const gt = useGT();
-  const [draft, setDraft] = useState<Draft | null>(example ?? null);
-  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof library>>>();
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [archive, setArchive] = useState(false),
     [query, setQuery] = useState(""),
     [edit, setEdit] = useState(false),
@@ -141,7 +137,14 @@ export function LocalLibrary({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [history, setHistory] = useState(false),
-    [latest, setLatest] = useState(example?.version ?? 0);
+    [latest, setLatest] = useState(0);
+
+  const index = libraryIndex(scope);
+  const indexResult = useAtomValue(index);
+  const refreshIndex = useAtomRefresh(index);
+  const catalog = AsyncResult.getOrElse(indexResult, () => undefined);
+  const shownError =
+    error || (AsyncResult.isFailure(indexResult) ? errorText(Cause.squash(indexResult.cause)) : "");
 
   const [projectId, setProjectId] = useState(initialProject);
   const byId = new Map(available.map((choice) => [choice.id, { ...choice }]));
@@ -160,22 +163,6 @@ export function LocalLibrary({
   }
   const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title ?? id).join(" · ");
   const [epoch, setEpoch] = useState(0);
-  const [showExample, setShowExample] = useState(!!example);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the browser document index when the library opens
-  useEffect(() => {
-    let active = true;
-    void library().then(
-      (v) => {
-        if (active) setCatalog(v);
-      },
-      (e) => {
-        if (active) setError(errorText(e));
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [library]);
   async function perform(task: () => Promise<void>) {
     if (busy) return;
     setError("");
@@ -211,7 +198,6 @@ export function LocalLibrary({
   function show(value: Draft | null, top?: number) {
     setDraft(value);
     setEdit(false);
-    setShowExample(false);
     setDirty(false);
     onDirty?.(false);
     setLatest(top ?? value?.version ?? 0);
@@ -222,7 +208,7 @@ export function LocalLibrary({
   const back = async () => {
     if (busy || !(await leave())) return;
     show(null);
-    void perform(async () => setCatalog(await library()));
+    refreshIndex();
   };
   const open = async (id: string, v: number, top?: number) => {
     if (await leave()) void perform(async () => show(await getDocument(id, v), top));
@@ -235,33 +221,15 @@ export function LocalLibrary({
   };
   const save = (value: Draft) =>
     perform(async () => {
-      const { parts, name, links, archived, id } = value;
-      const record = await saveDocument({
-        name,
-        links,
-        archived,
-        ...(id ? { id } : {}),
-        version: latest,
-        parts,
-      });
-      show({ ...record, parts });
+      const record = await saveDocument({ ...value, version: latest });
+      show({ ...record, parts: value.parts });
       setArchive(record.archived);
+      refreshIndex();
     });
   const folders = choices.flatMap((c) =>
     c.folder && draft?.links.includes(c.id) ? [c.folder] : [],
   );
   const isOld = !!draft && draft.version < latest;
-  const controls = () =>
-    draft && (
-      <Button
-        disabled={busy || !draft.name.trim() || !draft.parts.some((p) => p.body.trim())}
-        onClick={() => void save(draft)}
-      >
-        <BookmarkIcon />
-        {isOld ? gt`Restore as new version` : draft.id ? gt`Save changes` : gt`Save and open`}
-      </Button>
-    );
-  const files = draft?.parts ?? [];
   const matches = catalog?.filter(
     (d) =>
       d.archived === archive &&
@@ -307,13 +275,6 @@ export function LocalLibrary({
   }
   return (
     <div inert={busy} aria-busy={busy} className="flex h-full min-h-0">
-      {example && (
-        <aside className="hidden w-56 shrink-0 border-r border-border bg-sidebar p-3 text-sidebar-foreground md:block">
-          <SidebarMenu>
-            <DocumentLibraryButton onClick={() => void back()} />
-          </SidebarMenu>
-        </aside>
-      )}
       <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         <header
           className={cn(
@@ -336,7 +297,7 @@ export function LocalLibrary({
             <span className="min-w-0 truncate text-sm font-semibold">{gt`Working documents`}</span>
           )}
           <div className="flex shrink-0 gap-2">
-            {draft && !showExample && !edit && !isOld && (
+            {draft && !edit && !isOld && (
               <Button variant="outline" size="xs" onClick={() => setEdit(true)}>
                 <PencilIcon />
                 {gt`Edit`}
@@ -357,9 +318,9 @@ export function LocalLibrary({
           <div
             className={`mx-auto space-y-(--section-gap) px-(--page-gutter) pt-(--page-top) pb-10 ${draft ? "max-w-3xl" : "max-w-(--page-width)"}`}
           >
-            {error && (
+            {shownError && (
               <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">
-                {error}
+                {shownError}
               </p>
             )}
             {!draft ? (
@@ -427,18 +388,6 @@ export function LocalLibrary({
                       {gt({ context: "documents that are archived" })`Archived`}
                     </ToggleGroupItem>
                   </ToggleGroup>
-                  {example && (
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      onClick={() => {
-                        show(example);
-                        setShowExample(true);
-                      }}
-                    >
-                      {gt`Show example`}
-                    </Button>
-                  )}
                 </div>
                 {docs && (
                   <div className="divide-y divide-border/75 overflow-hidden rounded-lg border border-border/75 bg-card/40 shadow-xs/5">
@@ -490,11 +439,7 @@ export function LocalLibrary({
                     </p>
                     <Links choices={choices} draft={draft} change={change} />
                     {draft.parts.map((p, i) => (
-                      <details
-                        key={partKey(draft.parts, p)}
-                        open={Boolean(draft.id) || !showExample}
-                        className="space-y-2"
-                      >
+                      <details key={partKey(draft.parts, p)} open className="space-y-2">
                         <summary className="cursor-pointer font-medium">
                           {p.title} · {p.type.toUpperCase()}
                         </summary>
@@ -544,11 +489,6 @@ export function LocalLibrary({
                   </>
                 ) : (
                   <>
-                    {showExample && (
-                      <p className="text-xs font-medium text-muted-foreground">
-                        {gt`Example answer · Markdown + HTML`}
-                      </p>
-                    )}
                     {draft.id && (
                       <div className="space-y-1">
                         <h1>{draft.name}</h1>
@@ -566,19 +506,26 @@ export function LocalLibrary({
                   </>
                 )}
                 <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4 empty:hidden">
-                  {showExample && !edit ? (
-                    <Button disabled={busy} onClick={() => void save(draft)}>
+                  {dirty || edit || isOld ? (
+                    <Button
+                      disabled={
+                        busy || !draft.name.trim() || !draft.parts.some((p) => p.body.trim())
+                      }
+                      onClick={() => void save(draft)}
+                    >
                       <BookmarkIcon />
-                      {gt`Save answer`}
+                      {isOld
+                        ? gt`Restore as new version`
+                        : draft.id
+                          ? gt`Save changes`
+                          : gt`Save and open`}
                     </Button>
-                  ) : dirty || edit || isOld ? (
-                    controls()
                   ) : null}
                   {edit && (
                     <Button
                       variant="ghost"
                       onClick={() => {
-                        if (draft.id || showExample) setEdit(false);
+                        if (draft.id) setEdit(false);
                         else void back();
                       }}
                     >
@@ -604,12 +551,14 @@ export function LocalLibrary({
                     />
                   )}
                   {edit &&
-                    files.map((f) => (
+                    draft.parts.map((f) => (
                       <Button
-                        key={partKey(files, f)}
+                        key={partKey(draft.parts, f)}
                         variant="ghost"
                         size="compact"
-                        onClick={() => download(f)}
+                        onClick={() =>
+                          downloadPlanAsTextFile(f.title + "." + f.type, exportBody(f))
+                        }
                       >
                         <DownloadIcon />
                         {f.type.toUpperCase()}

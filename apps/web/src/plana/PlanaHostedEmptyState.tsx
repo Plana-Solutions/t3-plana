@@ -2,8 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 import type { ReactNode } from "react";
 
-import { signOutOfPlana, usePlanaAuth } from "../auth/planaAuthClient";
-import { openSignIn } from "../auth/signInRedirect";
+import { signOutOfPlana } from "../auth/planaAuthClient";
 import { Button } from "../components/ui/button";
 import { EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { relayEnvironmentDiscovery, sandboxEnsure } from "../state/relay";
@@ -16,7 +15,7 @@ export function PlanaHostedEmptyState({
   readonly appName: string;
   readonly configured: boolean;
 }) {
-  if (configured) return <PlanaSignInContent appName={appName} />;
+  if (configured) return <PlanaSignInContent />;
   return (
     <EmptyHeader>
       <EmptyTitle>
@@ -31,56 +30,23 @@ export function PlanaHostedEmptyState({
   );
 }
 
-function PlanaSignInContent({ appName }: { readonly appName: string }) {
-  const { isLoaded, isSignedIn, orgId } = usePlanaAuth();
-  const signOutButton = (
-    <Button size="sm" variant="ghost" onClick={() => void signOutOfPlana()}>
-      <T>Sign out</T>
-    </Button>
-  );
-
-  if (!isSignedIn) {
-    return (
-      <>
-        <EmptyHeader>
-          <EmptyTitle>
-            <T>
-              Sign in to <Var>{appName}</Var>
-            </T>
-          </EmptyTitle>
-          <EmptyDescription>
-            <T>Sign in with your organization account to open your workspace.</T>
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button size="sm" disabled={!isLoaded} onClick={openSignIn}>
-            <T>Sign in</T>
-          </Button>
-        </EmptyContent>
-      </>
-    );
-  }
-
+// PlanaSignInGate only lets a signed-in member of an organization reach this screen.
+function PlanaSignInContent() {
   return (
     <>
       <EmptyHeader>
         <EmptyTitle>
-          {orgId ? <T>Preparing your workspace</T> : <T>Waiting for organization invite</T>}
+          <T>Preparing your workspace</T>
         </EmptyTitle>
         <EmptyDescription>
-          {orgId ? (
-            <T>Connecting to your cloud workspace…</T>
-          ) : (
-            <T>
-              Your account is not a member of an organization yet. Ask your administrator for an
-              invite, or sign in with another account.
-            </T>
-          )}
+          <T>Connecting to your cloud workspace…</T>
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        {orgId ? <PlanaSandboxStatusCard /> : null}
-        {signOutButton}
+        <PlanaSandboxStatusCard />
+        <Button size="sm" variant="ghost" onClick={() => void signOutOfPlana()}>
+          <T>Sign out</T>
+        </Button>
       </EmptyContent>
     </>
   );

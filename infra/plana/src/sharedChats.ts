@@ -4,9 +4,12 @@ import {
   GUEST_BAD_REQUEST,
   guestAccessStatus,
   GuestAccessReason,
+  isOrganizationShare,
+  OrganizationShareId,
   PLANA_SHARED_CHATS,
   PlanaChatRecipients,
 } from "@t3tools/contracts";
+import { shareChatPath } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Stream from "effect/Stream";
@@ -20,6 +23,8 @@ import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Layer from "effect/Layer";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import {
@@ -35,15 +40,12 @@ import {
 } from "./projectFiles.ts";
 import { hmacSign } from "./sandboxBackup.ts";
 
-const organizationShareId = Schema.String.check(Schema.isPattern(/^org_[A-Za-z0-9_-]{22}$/));
-const registration = Schema.decodeUnknownOption(
-  Schema.Struct({
-    shareId: organizationShareId,
-    host: Schema.String,
-    title: Schema.String.check(Schema.isMaxLength(512)),
-    colleagues: PlanaChatRecipients,
-  }),
-);
+const Registration = Schema.Struct({
+  shareId: OrganizationShareId,
+  host: Schema.String,
+  title: Schema.String.check(Schema.isMaxLength(512)),
+  colleagues: PlanaChatRecipients,
+});
 const encodeColleagues = Schema.encodeEffect(Schema.fromJsonString(PlanaChatRecipients));
 const denied = HttpServerResponse.empty({ status: 403 });
 const noStore = { "cache-control": "private, no-store, no-transform" };
@@ -61,6 +63,19 @@ const allowed = new Set([
   "media",
   "render",
 ]);
+
+// CROSS JOIN keeps the lookup on the supplied emails and member.userId even without
+// SQLite statistics. IN collapses duplicates, so only a complete, distinct list can match.
+export const registerChatSql = `WITH emails AS (SELECT value FROM json_each(?)),
+recipients AS MATERIALIZED (
+  SELECT o.id AS owner, v.id AS viewer FROM member o
+  CROSS JOIN user u CROSS JOIN member v
+  WHERE o.organizationId=? AND o.userId=? AND u.email IN (SELECT value FROM emails)
+    AND v.userId=u.id AND v.organizationId=o.organizationId AND v.id<>o.id
+)
+INSERT INTO plana_chat_access(share_id,environment_id,owner_member,viewer_member,title)
+SELECT ?,?,owner,viewer,? FROM recipients
+WHERE (SELECT count(*) FROM recipients)=(SELECT count(*) FROM emails)`;
 
 // Both membership ids are pinned. A removed viewer or owner immediately disappears from this join.
 const access = ` FROM plana_chat_access a
@@ -88,16 +103,15 @@ export const sharedChats = (config: {
     return managedEndpointHostname(stage, zone, hash);
   });
 
-  const register = Effect.fn("SharedChats.register")(function* (
-    request: HttpServerRequest.HttpServerRequest,
-  ) {
+  const register = Effect.fn("SharedChats.register")(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
     const token = request.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
     if (!token) return denied;
     const owner = yield* verifyProjectFilesToken(key, token);
     if (!owner) return denied;
     if (request.method === "DELETE") {
       const id = new URL(request.url, origin).searchParams.get("share");
-      if (!id || !Schema.is(organizationShareId)(id)) return denied;
+      if (!id || !isOrganizationShare(id)) return denied;
       yield* db
         .prepare(
           `DELETE FROM plana_chat_access WHERE share_id=? AND environment_id=?
@@ -108,33 +122,28 @@ export const sharedChats = (config: {
       return HttpServerResponse.empty({ status: 204 });
     }
     if (request.method !== "POST") return denied;
-    const body = registration(yield* request.json.pipe(Effect.orElseSucceed(() => null)));
+    const body = yield* HttpServerRequest.schemaBodyJson(Registration).pipe(Effect.option);
     if (Option.isNone(body) || body.value.host !== (yield* endpoint(owner))) return denied;
     const { shareId, title, colleagues } = body.value;
-    const rows = yield* db
-      .prepare(`SELECT o.id AS owner, v.id AS viewer FROM member o
-      JOIN member v ON o.organizationId=v.organizationId AND v.id<>o.id
-      JOIN user u ON u.id=v.userId
-      WHERE o.organizationId=? AND o.userId=? AND u.email IN (SELECT value FROM json_each(?))`)
-      .bind(owner.orgId, owner.userId, yield* encodeColleagues(colleagues).pipe(Effect.orDie))
-      .all<{ owner: string; viewer: string }>();
-    if (rows.results.length !== colleagues.length) return denied;
-    yield* db.batch(
-      rows.results.map(({ owner: member, viewer }) =>
-        db
-          .prepare(
-            "INSERT INTO plana_chat_access(share_id,environment_id,owner_member,viewer_member,title) VALUES(?,?,?,?,?)",
-          )
-          .bind(shareId, owner.environmentId, member, viewer, title),
-      ),
-    );
-    return HttpServerResponse.empty({ status: 204 });
+    const result = yield* db
+      .prepare(registerChatSql)
+      .bind(
+        yield* encodeColleagues(colleagues).pipe(Effect.orDie),
+        owner.orgId,
+        owner.userId,
+        shareId,
+        owner.environmentId,
+        title,
+      )
+      .run();
+    return result.meta.changes === colleagues.length
+      ? HttpServerResponse.empty({ status: 204 })
+      : denied;
   });
 
-  return Effect.gen(function* () {
+  const viewerRoute = Effect.fn("SharedChats.viewer")(function* (route?: string) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = new URL(request.url, origin);
-    if (url.pathname === "/v1/internal/share-chat") return yield* register(request);
     if (!(request.source instanceof Request)) return denied;
     const source = request.source;
     if (
@@ -149,7 +158,7 @@ export const sharedChats = (config: {
     const viewer = (yield* current)?.id;
     if (!viewer) return denied;
     const id = url.searchParams.get("share");
-    if (url.pathname === PLANA_SHARED_CHATS) {
+    if (route === undefined) {
       if (request.method !== "GET") return denied;
       const rows = yield* db
         .prepare(
@@ -161,7 +170,6 @@ export const sharedChats = (config: {
         .all();
       return HttpServerResponse.jsonUnsafe(rows.results, { headers: noStore });
     }
-    const route = url.pathname.slice(PLANA_SHARED_CHATS.length + 1);
     if (!id || !allowed.has(route) || request.method !== (route === "messages" ? "POST" : "GET"))
       return denied;
     const lookup = db
@@ -290,4 +298,14 @@ export const sharedChats = (config: {
       },
     });
   });
+
+  return Layer.mergeAll(
+    HttpRouter.add("*", shareChatPath, register()),
+    HttpRouter.add("*", PLANA_SHARED_CHATS, viewerRoute()),
+    HttpRouter.add(
+      "*",
+      `${PLANA_SHARED_CHATS}/*`,
+      Effect.flatMap(HttpRouter.params, (params) => viewerRoute(params["*"] ?? "")),
+    ),
+  );
 };

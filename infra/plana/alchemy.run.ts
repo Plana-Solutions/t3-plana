@@ -9,8 +9,13 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
 import * as PlanaAiGateway from "./src/aiGateway.ts";
-import { BraintrustPromptSecrets } from "./src/braintrustDeployment.ts";
-import { companyFileBuckets, orgPrefix } from "./src/projectFiles.ts";
+import {
+  companyFileBuckets,
+  companyFileSecretName,
+  euR2Endpoint,
+  orgPrefix,
+} from "./src/projectFiles.ts";
+import { INFISICAL_PROJECT_ID } from "./src/infisicalProject.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
 import * as SandboxReleases from "./src/sandboxReleases.ts";
 import * as PolicyWorker from "./src/worker.ts";
@@ -20,7 +25,7 @@ export default Alchemy.Stack(
   {
     providers: Layer.mergeAll(Cloudflare.providers(), Infisical.providers()),
     state: Cloudflare.state(),
-    secrets: [...planaStackSecrets("/", "/braintrust"), BraintrustPromptSecrets],
+    secrets: planaStackSecrets("/"),
   },
   Effect.gen(function* () {
     const enabledProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
@@ -53,17 +58,17 @@ export default Alchemy.Stack(
         ],
       });
       yield* Infisical.Secret(`CompanySettings${id}`, {
-        project: "44700023-a45c-40a7-9f95-2ca69713cce2",
+        project: INFISICAL_PROJECT_ID,
         environment: stage,
         path: "/executor-files",
-        name: `R2_${id.toUpperCase()}`,
+        name: companyFileSecretName(id),
         value: Output.all(bucket.accountId, bucket.bucketName, reader.tokenId, reader.value).pipe(
           Output.mapEffect(([account, name, key, value]) =>
             sha256(Redacted.value(value)).pipe(
               Effect.map((secret) =>
                 Redacted.make(
                   JSON.stringify({
-                    R2_ENDPOINT: `https://${account}.eu.r2.cloudflarestorage.com`,
+                    R2_ENDPOINT: euR2Endpoint(account),
                     R2_BUCKET: name,
                     R2_ORG_PREFIX: orgPrefix(orgId),
                     R2_ACCESS_KEY_ID: key,

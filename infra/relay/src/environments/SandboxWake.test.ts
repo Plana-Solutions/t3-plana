@@ -75,6 +75,25 @@ const makeSandbox = (options: {
   };
 };
 
+const makeWaker = (ops: Partial<SandboxWake.SandboxWakeOperations<Scope.Scope>> = {}) => {
+  const counts = { restarts: 0 };
+  const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
+    run: () => Effect.void,
+    ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
+    restart: () => Effect.sync(() => void (counts.restarts += 1)),
+    serverAnswers: () => Effect.succeed("not_ready" as const),
+    restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
+    background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
+    ...ops,
+  });
+  return { waker, counts };
+};
+
+const restoring = () =>
+  Clock.currentTimeMillis.pipe(
+    Effect.map((updatedAtMs) => ({ phase: "restoring" as const, updatedAtMs })),
+  );
+
 it.effect(
   "blocks delayed wakes across stop failure and eviction until a newer same-company invitation",
   () =>
@@ -234,12 +253,8 @@ describe("SandboxWake.makeSandboxWaker", () => {
     Effect.gen(function* () {
       for (const failHandoff of [Effect.die("handoff failed"), Effect.interrupt]) {
         let attempts = 0;
-        const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
-          run: () => Effect.void,
-          ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
-          restart: () => Effect.void,
+        const { waker } = makeWaker({
           serverAnswers: () => Effect.succeed("ready" as const),
-          restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
           background: (effect) =>
             Effect.suspend(() => {
               attempts += 1;
@@ -357,21 +372,15 @@ describe("SandboxWake.makeSandboxWaker", () => {
 
   it.effect("a Daytona wake that fails ends failed without a restart", () =>
     Effect.gen(function* () {
-      let restarts = 0;
-      const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
+      const { waker, counts } = makeWaker({
         run: () =>
           Effect.fail(new SandboxWake.SandboxWakeStepFailed({ step: "run", cause: "quota" })),
-        ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
-        restart: () => Effect.sync(() => void (restarts += 1)),
-        serverAnswers: () => Effect.succeed("not_ready" as const),
-        restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
-        background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
       });
       expect(yield* waker.awaitReady(TARGET, LONG_WAIT)).toEqual({
         status: "failed",
         reason: "wake_failed",
       });
-      expect(restarts).toBe(0);
+      expect(counts.restarts).toBe(0);
     }),
   );
 
@@ -379,32 +388,23 @@ describe("SandboxWake.makeSandboxWaker", () => {
     "extends wait without rebooting while boot phase reports an active backup restore",
     () =>
       Effect.gen(function* () {
-        let restarts = 0;
         let serverUp = false;
-        const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
-          run: () => Effect.void,
-          ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
-          restart: () => Effect.sync(() => void (restarts += 1)),
+        const { waker, counts } = makeWaker({
           serverAnswers: () =>
             Effect.sync((): SandboxWake.SandboxServerProbe => (serverUp ? "ready" : "not_ready")),
-          probeBootPhase: () =>
-            Clock.currentTimeMillis.pipe(
-              Effect.map((updatedAtMs) => ({ phase: "restoring" as const, updatedAtMs })),
-            ),
-          restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
-          background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
+          probeBootPhase: restoring,
         });
 
         const wake = yield* Effect.forkChild(waker.awaitReady(TARGET, Duration.minutes(3)));
         // Initial 30s probe window expires while restore is still active.
         yield* TestClock.adjust(SandboxWake.SERVER_ANSWER_TIMEOUT);
-        expect(restarts).toBe(0);
+        expect(counts.restarts).toBe(0);
 
         // Server comes up during the restore extension window without a reboot.
         serverUp = true;
         yield* TestClock.adjust(Duration.seconds(1));
         expect(yield* Fiber.join(wake)).toEqual({ status: "ready" });
-        expect(restarts).toBe(0);
+        expect(counts.restarts).toBe(0);
       }),
   );
 
@@ -412,12 +412,7 @@ describe("SandboxWake.makeSandboxWaker", () => {
     "fails immediately with backup_restore_failed without rebooting when boot phase reports failure",
     () =>
       Effect.gen(function* () {
-        let restarts = 0;
-        const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
-          run: () => Effect.void,
-          ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
-          restart: () => Effect.sync(() => void (restarts += 1)),
-          serverAnswers: () => Effect.succeed("not_ready" as const),
+        const { waker, counts } = makeWaker({
           probeBootPhase: () =>
             Effect.succeed({
               phase: "failed" as const,
@@ -425,8 +420,6 @@ describe("SandboxWake.makeSandboxWaker", () => {
               detail: "rclone exited 1",
               updatedAtMs: 0,
             }),
-          restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
-          background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
         });
 
         const wake = yield* Effect.forkChild(waker.awaitReady(TARGET, LONG_WAIT));
@@ -435,7 +428,7 @@ describe("SandboxWake.makeSandboxWaker", () => {
           status: "failed",
           reason: "backup_restore_failed",
         });
-        expect(restarts).toBe(0);
+        expect(counts.restarts).toBe(0);
       }),
   );
 
@@ -443,25 +436,13 @@ describe("SandboxWake.makeSandboxWaker", () => {
     "does not reboot when backup restore is still actively heartbeating after the wait extension",
     () =>
       Effect.gen(function* () {
-        let restarts = 0;
-        const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
-          run: () => Effect.void,
-          ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
-          restart: () => Effect.sync(() => void (restarts += 1)),
-          serverAnswers: () => Effect.succeed("not_ready" as const),
-          probeBootPhase: () =>
-            Clock.currentTimeMillis.pipe(
-              Effect.map((updatedAtMs) => ({ phase: "restoring" as const, updatedAtMs })),
-            ),
-          restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
-          background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
-        });
+        const { waker, counts } = makeWaker({ probeBootPhase: restoring });
 
         const wake = yield* Effect.forkChild(waker.awaitReady(TARGET, Duration.minutes(3)));
         yield* TestClock.adjust(SandboxWake.SERVER_ANSWER_TIMEOUT);
         yield* TestClock.adjust(Duration.seconds(60));
         expect(yield* Fiber.join(wake)).toEqual({ status: "failed", reason: "timed_out" });
-        expect(restarts).toBe(0);
+        expect(counts.restarts).toBe(0);
       }),
   );
 
@@ -469,9 +450,7 @@ describe("SandboxWake.makeSandboxWaker", () => {
     Effect.gen(function* () {
       let restarts = 0;
       let serverUp = false;
-      const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
-        run: () => Effect.void,
-        ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
+      const { waker } = makeWaker({
         restart: () =>
           Effect.sync(() => {
             restarts += 1;
@@ -486,8 +465,6 @@ describe("SandboxWake.makeSandboxWaker", () => {
             detail: "t3 exited 1",
             updatedAtMs: 0,
           }),
-        restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
-        background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
       });
 
       const wake = yield* Effect.forkChild(waker.awaitReady(TARGET, LONG_WAIT));
@@ -499,21 +476,15 @@ describe("SandboxWake.makeSandboxWaker", () => {
 
   it.effect("fails fast without restarting when the endpoint answers for another environment", () =>
     Effect.gen(function* () {
-      let restarts = 0;
-      const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
-        run: () => Effect.void,
-        ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
-        restart: () => Effect.sync(() => void (restarts += 1)),
+      const { waker, counts } = makeWaker({
         serverAnswers: () => Effect.succeed("mismatch" as const),
-        restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
-        background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
       });
 
       expect(yield* waker.awaitReady(TARGET, LONG_WAIT)).toEqual({
         status: "failed",
         reason: "wake_failed",
       });
-      expect(restarts).toBe(0);
+      expect(counts.restarts).toBe(0);
     }),
   );
 });

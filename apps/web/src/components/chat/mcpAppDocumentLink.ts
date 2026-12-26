@@ -15,7 +15,6 @@ export function attachMcpAppDocumentLink(
   let loaded = false;
   let handshakeTimeout: ReturnType<typeof setTimeout> | undefined;
   let nextProbe = 0;
-  let clickedAt = Number.NEGATIVE_INFINITY;
   const unconfirmed = new Map<number, unknown>();
 
   const dispose = () => {
@@ -54,10 +53,6 @@ export function attachMcpAppDocumentLink(
       if (supportsDocumentCss && documentCss) port.postMessage({ documentCss });
       port.onmessage = (reply: MessageEvent) => {
         if (disposed) return;
-        if (reply.data?.clicked === true) {
-          clickedAt = performance.now();
-          return;
-        }
         if (reply.data?.closed === true) {
           stop("navigated");
           return;
@@ -93,11 +88,6 @@ export function attachMcpAppDocumentLink(
       if (css === undefined || css === (documentCss ?? "")) return;
       documentCss = css;
       if (supportsDocumentCss) port?.postMessage({ documentCss: css });
-    },
-    consumeClick: () => {
-      const recent = performance.now() - clickedAt < 1_000;
-      clickedAt = Number.NEGATIVE_INFINITY;
-      return recent;
     },
     post: (message: unknown) => {
       port?.postMessage({ message, origin: window.location.origin });

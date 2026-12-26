@@ -176,12 +176,18 @@ function lenientThemeColorOverrides(
   return overrides;
 }
 
+// Themes saved before the tool error icon was a role drew it from their error text.
+function withThemeOverrides(
+  base: ThemeColors,
+  overrides: ReturnType<typeof lenientThemeColorOverrides>,
+): ThemeColors {
+  const colors = { ...base, ...overrides };
+  return overrides.toolErrorIcon ? colors : { ...colors, toolErrorIcon: colors.errorForeground };
+}
+
 function parseStoredThemeColors(value: unknown, appearance: ThemeAppearance): ThemeColors | null {
   if (!isRecord(value)) return null;
-  const overrides = lenientThemeColorOverrides(value);
-  const colors = { ...getDefaultThemeColors(appearance), ...overrides };
-  // Themes saved before the tool error icon was a role drew it from their error text.
-  return overrides.toolErrorIcon ? colors : { ...colors, toolErrorIcon: colors.errorForeground };
+  return withThemeOverrides(getDefaultThemeColors(appearance), lenientThemeColorOverrides(value));
 }
 
 function parseStoredThemeVariants(
@@ -321,11 +327,7 @@ function publishedThemeColors(
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
       : getDefaultThemeColors(appearance);
-  const overrides = lenientThemeColorOverrides(colors ?? {});
-  const resolved = { ...base, ...overrides };
-  return overrides.toolErrorIcon
-    ? resolved
-    : { ...resolved, toolErrorIcon: resolved.errorForeground };
+  return withThemeOverrides(base, lenientThemeColorOverrides(colors ?? {}));
 }
 
 function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
@@ -858,21 +860,7 @@ const STANDARD_STATUS_COLORS = {
   },
 } as const;
 
-function standardStatusColors(canvas: ThemeRgbColor): {
-  toolErrorIcon: string;
-  error: string;
-  errorForeground: string;
-  errorSurface: string;
-  warning: string;
-  warningForeground: string;
-  warningSurface: string;
-  success: string;
-  successForeground: string;
-  successSurface: string;
-  info: string;
-  infoForeground: string;
-  infoSurface: string;
-} {
+function standardStatusColors(canvas: ThemeRgbColor) {
   const appearance: ThemeAppearance = themeRelativeLuminance(canvas) < 0.179 ? "dark" : "light";
   const standard = STANDARD_STATUS_COLORS[appearance];
   const surfaceMix = appearance === "dark" ? 0.16 : 0.08;
@@ -1312,22 +1300,14 @@ export function updateThemeColorFamily(
         scrollbarHover: colorOf(mixThemeRgbColors(selectedOnCanvas, text, 0.2)),
       };
     }
-    case "success": {
-      const status = statusColors();
-      return {
-        ...colors,
-        success: normalized,
-        successForeground: status.foreground,
-        successSurface: status.surface,
-      };
-    }
+    case "success":
     case "info": {
       const status = statusColors();
       return {
         ...colors,
-        info: normalized,
-        infoForeground: status.foreground,
-        infoSurface: status.surface,
+        [role]: normalized,
+        [`${role}Foreground`]: status.foreground,
+        [`${role}Surface`]: status.surface,
       };
     }
     default:

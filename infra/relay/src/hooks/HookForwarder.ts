@@ -65,7 +65,7 @@ const DROPPED_REQUEST_HEADER_PREFIXES = ["proxy-", "cf-", "x-forwarded-", "x-b3-
  * escapes other than reserved characters, ignores empty segments and matches static segments
  * case-insensitively.
  */
-const relayRoutedSegments = (url: string): Array<string> => {
+export const relayRoutedSegments = (url: string): Array<string> => {
   const path = url.replace(/^https?:\/\/.*?\//, "/").split(/[?#;]/, 1)[0] ?? "";
   let decoded = path;
   try {

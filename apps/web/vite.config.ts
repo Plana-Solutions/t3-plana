@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vite indexes the built assets before the app runtime starts.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import { vite as gtCompiler } from "@generaltranslation/compiler";
@@ -16,12 +13,12 @@ import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
-import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { planaVite } from "./vite/plana";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -45,35 +42,10 @@ const configuredWsUrl = isSingleOriginDev ? undefined : process.env.VITE_WS_URL?
 const configuredHttpUrl = isSingleOriginDev ? undefined : process.env.VITE_HTTP_URL?.trim();
 const configuredRelayUrl = repoEnv.VITE_T3CODE_RELAY_URL?.trim() || "";
 const configuredClerkPublishableKey = repoEnv.VITE_CLERK_PUBLISHABLE_KEY?.trim() || "";
-const configuredPlanaAuthUrl = repoEnv.VITE_PLANA_AUTH_URL?.trim() || "";
 const configuredClerkCliOAuthClientId = repoEnv.VITE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || "";
 const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || "";
 const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
 const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
-const configuredPlanaPolicyUrl = repoEnv.VITE_PLANA_POLICY_URL?.trim() || "";
-const previewOrigins = new Map([
-  [`127.0.0.1:${port}`, `http://127.0.0.1:${port}`],
-  [`localhost:${port}`, `http://localhost:${port}`],
-]);
-const devServer = URL.parse(process.env.VITE_DEV_SERVER_URL ?? "");
-if (
-  devServer?.protocol === "https:" &&
-  devServer.hostname.endsWith(".ts.net") &&
-  devServer.port === String(port)
-) {
-  previewOrigins.set(devServer.host, devServer.origin);
-}
-function previewCookies(host: string | undefined) {
-  const secure = previewOrigins.get(host ?? "")?.startsWith("https:");
-  return { secure, prefix: `${secure ? "__Secure-" : ""}plana-dev-${port}.` };
-}
-const authOrigin = URL.parse(configuredPlanaAuthUrl);
-const workerCookie =
-  authOrigin?.protocol === "http:" &&
-  (authOrigin.hostname === "127.0.0.1" || authOrigin.hostname === "localhost")
-    ? "better-auth."
-    : "__Secure-better-auth.";
-
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
@@ -395,32 +367,10 @@ function bundledDevStableNamesPlugin(): Plugin {
 // Stamps index.html's title with the name branding.ts resolves once the app
 // loads, so a tab opens on the right channel instead of flashing another's.
 // Desktop swaps in its injected branding from an inline script in index.html.
-function bootstrapTitlePlugin(): Plugin {
-  const isPlanaBuild = configuredPlanaPolicyUrl.length > 0;
-  const { appName, logoUrl } = STARTING_ORG_POLICY.ui;
-  const manifest = JSON.stringify({
-    id: "/",
-    name: appName,
-    short_name: appName,
-    start_url: "/",
-    scope: "/",
-    display: "standalone",
-    icons: [{ src: logoUrl, sizes: "any", type: "image/svg+xml" }],
-  });
+function bootstrapTitlePlugin(plana: ReturnType<typeof planaVite>): Plugin {
   let development = false;
   return {
     name: "t3code:bootstrap-title",
-    configureServer(server) {
-      if (!isPlanaBuild) return;
-      server.middlewares.use("/plana.webmanifest", (_req, res) => {
-        res.setHeader("Content-Type", "application/manifest+json");
-        res.end(manifest);
-      });
-    },
-    generateBundle() {
-      if (isPlanaBuild)
-        this.emitFile({ type: "asset", fileName: "plana.webmanifest", source: manifest });
-    },
     configResolved(config) {
       // The same flag Vite exposes to the app as import.meta.env.DEV.
       development = !config.isProduction;
@@ -430,168 +380,10 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-
-      const baseName = isPlanaBuild ? STARTING_ORG_POLICY.ui.appName : "T3 Code";
-      const title = formatAppDisplayName({ baseName, stageLabel });
-      let next = html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
-      if (isPlanaBuild) {
-        next = next
-          .replace('href="/manifest.webmanifest"', 'href="/plana.webmanifest"')
-          .replace('<link rel="apple-touch-icon" href="/apple-touch-icon.png" />', "")
-          .replace(/<link rel="icon" href="[^"]*"[^>]*\/>/, `<link rel="icon" href="${logoUrl}" />`)
-          .replace(/aria-label="T3 Code splash screen"/, `aria-label="${baseName} splash screen"`)
-          .replace(
-            /<img id="boot-shell-logo" src="[^"]*" alt="[^"]*" \/>/,
-            `<img id="boot-shell-logo" src="${logoUrl}" alt="${baseName}" />`,
-          );
-      }
-      return next;
-    },
-  };
-}
-
-function hostedDashboardAssetsPlugin(previewAuth: boolean): Plugin {
-  const relayOrigin = URL.parse(configuredRelayUrl)?.origin;
-  const policyOrigin = URL.parse(configuredPlanaPolicyUrl)?.origin;
-  return {
-    name: "plana:hosted-dashboard-assets",
-    apply: "build",
-    generateBundle: {
-      order: "post",
-      handler(_, bundle) {
-        // Cloudflare Workers Assets caps `_headers` at 100 rules, and a wildcard `/assets/*` would
-        // cache SPA fallback HTML for missing chunks. Prioritize boot-critical static deps first,
-        // then fill the remaining budget with ChatView/McpAppPageView/auth chunks by byte size.
-        const hashedAsset =
-          /^assets\/.+-[\w-]{8}\.(?:js|mjs|css|woff2|wasm|svg|png|webp|glb|zst)$/u;
-        const collectTier = (pattern: RegExp) => {
-          const files = new Set<string>();
-          const visit = (file: string) => {
-            const entry = bundle[file];
-            if (entry?.type !== "chunk" || files.has(file)) return;
-            files.add(file);
-            for (const dep of entry.imports) visit(dep);
-          };
-          for (const chunk of Object.values(bundle)) {
-            if (chunk.type === "chunk" && pattern.test(chunk.name)) visit(chunk.fileName);
-          }
-          return files;
-        };
-        const tier0 = collectTier(/^(?:index|app|managedAuth|_chat|_chat\.index|sv)$/u);
-        const hashedFiles = Object.keys(bundle).filter((file) => hashedAsset.test(file));
-        for (const file of hashedFiles) {
-          if (
-            /^assets\/(?:app|entry~epub-preview~main|inter-latin-wght-normal|instrument-sans-latin-wght-normal)-[\w-]{8}\.(?:css|woff2)$/u.test(
-              file,
-            )
-          ) {
-            tier0.add(file);
-          }
-        }
-        const tier1 = collectTier(/^(?:ChatView|McpAppPageView)$/u);
-        const tier2 = collectTier(/^(?:sign-in|PlanaAuthPage)$/u);
-        const byteSize = (file: string) => {
-          const entry = bundle[file];
-          if (!entry) return 0;
-          if (entry.type === "chunk") return entry.code.length;
-          return typeof entry.source === "string" ? entry.source.length : entry.source.byteLength;
-        };
-        const headerSet = new Set<string>();
-        for (const tier of [tier0, tier1, tier2]) {
-          const sorted = [...tier]
-            .filter((file) => hashedAsset.test(file) && !headerSet.has(file))
-            .toSorted((a, b) => byteSize(b) - byteSize(a));
-          for (const file of sorted) {
-            if (headerSet.size >= 100) break;
-            headerSet.add(file);
-          }
-        }
-        const headerFiles = [...headerSet].toSorted();
-        if (headerFiles.length > 0) {
-          this.emitFile({
-            type: "asset",
-            fileName: "_headers",
-            source: headerFiles
-              .map((file) => `/${file}\n  Cache-Control: public, max-age=31536000, immutable\n`)
-              .join("\n"),
-          });
-        }
-
-        // Inject preconnect + critical modulepreload/preload hints into index.html so the browser
-        // fetches app, CSS, fonts, auth, and Plana's Swedish catalog on Round-Trip #1.
-        const indexAsset = bundle["index.html"];
-        if (indexAsset?.type !== "asset" || typeof indexAsset.source !== "string") return;
-
-        const hints: Array<string> = [];
-        const preconnectOrigins = new Set<string>();
-        if (relayOrigin) preconnectOrigins.add(relayOrigin);
-        if (policyOrigin && policyOrigin !== URL.parse(configuredHostedAppUrl ?? "")?.origin) {
-          preconnectOrigins.add(policyOrigin);
-        }
-        preconnectOrigins.add("https://planasolutions.ai");
-        for (const origin of preconnectOrigins) {
-          hints.push(`    <link rel="preconnect" href="${origin}" crossorigin />`);
-        }
-
-        const preloadModules = new Set<string>();
-        for (const chunk of Object.values(bundle)) {
-          if (chunk.type !== "chunk") continue;
-          if (chunk.name === "app") {
-            preloadModules.add(chunk.fileName);
-            // Preload only substantial static imports (>48 kB) so tiny shared chunks don't clog
-            // the browser's HTTP/2 preload queue during initial HTML parse.
-            for (const dep of chunk.imports) {
-              const depChunk = bundle[dep];
-              if (depChunk?.type === "chunk" && depChunk.code.length >= 48 * 1024) {
-                preloadModules.add(dep);
-              }
-            }
-          } else if (
-            chunk.name === "managedAuth" ||
-            chunk.name === "_chat" ||
-            chunk.name === "_chat.index" ||
-            chunk.name === "sv"
-          ) {
-            preloadModules.add(chunk.fileName);
-          }
-        }
-        for (const file of preloadModules) {
-          if (!indexAsset.source.includes(`/${file}`)) {
-            hints.push(`    <link rel="modulepreload" crossorigin href="/${file}" />`);
-          }
-        }
-
-        for (const file of hashedFiles) {
-          if (indexAsset.source.includes(`/${file}`)) continue;
-          if (/^assets\/(?:app|entry~epub-preview~main)-[\w-]{8}\.css$/u.test(file)) {
-            hints.push(`    <link rel="preload" as="style" crossorigin href="/${file}" />`);
-          } else if (
-            /^assets\/(?:instrument-sans|inter)-latin-wght-normal-[\w-]{8}\.woff2$/u.test(file)
-          ) {
-            hints.push(
-              `    <link rel="preload" as="font" type="font/woff2" crossorigin href="/${file}" />`,
-            );
-          }
-        }
-
-        // Start Better Auth's session check at HTML parse time (before JS parses) so the session
-        // and initial relay JWT are already in flight when planaAuthClient initializes.
-        if (configuredPlanaAuthUrl && !previewAuth) {
-          const sessionUrl = JSON.stringify(
-            `${configuredPlanaAuthUrl.replace(/\/+$/u, "")}/api/plana-auth/get-session`,
-          );
-          hints.push(
-            `    <script>(()=>{const p=location.pathname;if(p==="/sign-in"||p==="/set-password"||p==="/guest")return;const u=${sessionUrl};window.__planaSessionPreflight={url:u,expiresAt:Date.now()+10000,response:fetch(u,{credentials:"include"}).then(r=>r.ok?r:null).catch(()=>null)};})();</script>`,
-          );
-        }
-
-        if (hints.length > 0) {
-          indexAsset.source = indexAsset.source.replace(
-            "</head>",
-            `${hints.join("\n")}\n  </head>`,
-          );
-        }
-      },
+      const title = formatAppDisplayName({ baseName: plana.appName ?? "T3 Code", stageLabel });
+      return plana.rewriteBootShell(
+        html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`),
+      );
     },
   };
 }
@@ -604,15 +396,16 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
 export default defineConfig(({ command, mode }) => {
-  const sharedBuild = mode === "shared-preview";
-  const previewAuth =
-    (command === "serve" || sharedBuild) &&
-    mode !== "test" &&
-    host === "127.0.0.1" &&
-    configuredHostedAppChannel !== "" &&
-    configuredPlanaPolicyUrl !== "" &&
-    configuredPlanaAuthUrl !== "" &&
-    process.env.PLANA_LOCAL_PREVIEW === "1";
+  const plana = planaVite({
+    command,
+    mode,
+    env: repoEnv,
+    host,
+    port,
+    relayUrl: configuredRelayUrl,
+    hostedAppUrl: configuredHostedAppUrl,
+    hostedAppChannel: configuredHostedAppChannel,
+  });
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
   // manifest version. Only a production build is paired with a packed server.
   const configuredAppVersion =
@@ -634,26 +427,9 @@ export default defineConfig(({ command, mode }) => {
     // Safari can fail before React mounts if Vite serves native `using` declarations.
     ...(command === "serve" ? { oxc: { target: "es2024" } } : {}),
     plugins: [
-      bootstrapTitlePlugin(),
-      configuredPlanaPolicyUrl !== "" && hostedDashboardAssetsPlugin(previewAuth),
+      bootstrapTitlePlugin(plana),
+      ...plana.plugins,
       devCompressionPlugin(),
-      sharedBuild && {
-        name: "t3code:shared-preview-cache",
-        configurePreviewServer(server) {
-          const assets = NodePath.resolve(server.config.root, server.config.build.outDir, "assets");
-          const built = new Set(NodeFS.readdirSync(assets).map((file) => `/assets/${file}`));
-          server.middlewares.use((request, response, next) => {
-            if (
-              /^\/assets\/[^/?]+-[\w-]{8}\.(?:js|css|woff2)$/u.test(request.url ?? "") &&
-              built.has(request.url ?? "") &&
-              !request.headers.accept?.includes("text/html")
-            ) {
-              response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
-            }
-            next();
-          });
-        },
-      },
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
@@ -694,9 +470,6 @@ export default defineConfig(({ command, mode }) => {
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
       "import.meta.env.VITE_T3CODE_RELAY_URL": JSON.stringify(configuredRelayUrl),
       "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify(configuredClerkPublishableKey),
-      "import.meta.env.VITE_PLANA_AUTH_URL": previewAuth
-        ? "window.location.origin"
-        : JSON.stringify(configuredPlanaAuthUrl),
       "import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID": JSON.stringify(
         configuredClerkCliOAuthClientId,
       ),
@@ -705,7 +478,6 @@ export default defineConfig(({ command, mode }) => {
         configuredRelayTracingDataset,
       ),
       "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
-      "import.meta.env.VITE_PLANA_POLICY_URL": JSON.stringify(configuredPlanaPolicyUrl),
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
       "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
@@ -713,6 +485,7 @@ export default defineConfig(({ command, mode }) => {
       ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
+      ...plana.define,
     },
     resolve: {
       tsconfigPaths: true,
@@ -733,68 +506,24 @@ export default defineConfig(({ command, mode }) => {
       },
       watch: { exclude: rolldownWatchExclude },
       // Tests render against an in-process fake environment; a session's T3CODE_PORT would route them to a live server.
-      ...(previewAuth
+      ...(devProxyTarget && mode !== "test" && !plana.sharedBuild
         ? {
-            proxy: {
-              "/api/plana-auth/": {
-                target: configuredPlanaPolicyUrl,
-                changeOrigin: true,
-                bypass(req) {
-                  const { host, origin } = req.headers;
-                  const expected = previewOrigins.get(host ?? "");
-                  if (!expected || (origin && origin !== expected)) {
-                    return false;
-                  }
+            // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
+            proxy: Object.fromEntries(
+              DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
+                prefix,
+                {
+                  target: devProxyTarget,
+                  // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
+                  // all compare against the URL the client used.
+                  changeOrigin: false,
+                  ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
                 },
-                configure(proxy) {
-                  proxy.on("proxyReq", (request, incoming) => {
-                    if (incoming.headers.origin) {
-                      request.setHeader("origin", configuredPlanaAuthUrl);
-                    }
-                    const { prefix } = previewCookies(incoming.headers.host);
-                    const cookies = (incoming.headers.cookie ?? "")
-                      .split(/;\s*/)
-                      .filter((cookie) => cookie.startsWith(prefix))
-                      .map((cookie) => workerCookie + cookie.slice(prefix.length));
-                    request.removeHeader("cookie");
-                    if (cookies.length) request.setHeader("cookie", cookies.join("; "));
-                  });
-                  // Safari rejects the HTTPS worker's __Secure- cookies on HTTP loopback.
-                  proxy.on("proxyRes", (response, incoming) => {
-                    const cookies = response.headers["set-cookie"];
-                    if (!cookies) return;
-                    const { secure, prefix } = previewCookies(incoming.headers.host);
-                    response.headers["set-cookie"] = cookies
-                      .filter((cookie) => cookie.startsWith(workerCookie))
-                      .map((cookie) => {
-                        const scoped = (prefix + cookie.slice(workerCookie.length)).replace(
-                          /;\s*Path=\/(?=;|$)/i,
-                          "; Path=/api/plana-auth",
-                        );
-                        return secure ? scoped : scoped.replace(/;\s*Secure(?=;|$)/i, "");
-                      });
-                  });
-                },
-              },
-            },
+              ]),
+            ),
           }
-        : devProxyTarget && mode !== "test" && !sharedBuild
-          ? {
-              // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
-              proxy: Object.fromEntries(
-                DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
-                  prefix,
-                  {
-                    target: devProxyTarget,
-                    // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
-                    // all compare against the URL the client used.
-                    changeOrigin: false,
-                    ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
-                  },
-                ]),
-              ),
-            }
-          : {}),
+        : {}),
+      ...(plana.proxy && { proxy: plana.proxy }),
       // Electron needs an explicit HMR host; elsewhere derive it from page origin for Tailscale/LAN.
       ...(explicitHost
         ? {
@@ -810,12 +539,12 @@ export default defineConfig(({ command, mode }) => {
     css: {
       devSourcemap: buildSourcemap !== false,
     },
-    ...(sharedBuild ? { preview: { host, port, strictPort: true } } : {}),
+    ...(plana.sharedBuild ? { preview: { host, port, strictPort: true } } : {}),
     build: {
-      outDir: sharedBuild ? `build/shared-preview-${port}` : "dist",
+      outDir: plana.sharedBuild ? `build/shared-preview-${port}` : "dist",
       emptyOutDir: true,
       manifest: true,
-      sourcemap: sharedBuild ? false : buildSourcemap,
+      sourcemap: plana.sharedBuild ? false : buildSourcemap,
       ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         input: ["index.html", "epub-preview.html"],
@@ -824,6 +553,7 @@ export default defineConfig(({ command, mode }) => {
           codeSplitting: {
             groups: [
               { name: "entry", tags: ["$initial"], entriesAware: true, priority: 1 },
+              // vite/plana.ts finds the app chunk by this name.
               { name: "app", test: /\/src\/main\.tsx$/ },
             ],
           },

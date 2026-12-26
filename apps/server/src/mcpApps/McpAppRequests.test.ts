@@ -21,6 +21,7 @@ import {
   inbox,
   items,
   makeFakeExecutor,
+  type FakeExecutorOptions,
   pageUri,
   pagesLayer,
   withToken,
@@ -272,10 +273,13 @@ describe("McpAppRequests", () => {
   );
 
   describe("page target", () => {
-    const pageLayer = (hidden: Array<string> = []) =>
+    const pageLayer = (hidden: Array<string> = [], gateway?: FakeExecutorOptions["gateway"]) =>
       makeLayer({
         item: null,
-        pages: pagesLayer(makeFakeExecutor({ apps: [inbox, items] }), { hidden }),
+        pages: pagesLayer(
+          makeFakeExecutor({ apps: [inbox, items], ...(gateway ? { gateway } : {}) }),
+          { hidden },
+        ),
       });
 
     it.effect("calls its own app's tools, app-only ones included", () =>
@@ -312,12 +316,6 @@ describe("McpAppRequests", () => {
         assert.equal(yield* call("items.show_items", "items.show_items"), "app-hidden");
         assert.equal(
           yield* reason(
-            requests.readResource({ pageTool: "items.show_items", uri: "ui://items/x" }),
-          ),
-          "app-hidden",
-        );
-        assert.equal(
-          yield* reason(
             requests.readResource({
               pageTool: inboxPage,
               uri: pageUri("items", "ui://items/list.html"),
@@ -347,33 +345,11 @@ describe("McpAppRequests", () => {
           arguments: { state: "open" },
         });
         assert.deepEqual(result.structuredContent, { items: [{ state: "open" }] });
-        assert.equal(
-          yield* reason(
-            requests.callTool({
-              pageTool: "items.show_items",
-              name: "mcp-apps-inbox.cases.list",
-              arguments: {},
-            }),
-          ),
-          "tool-not-callable",
-        );
       }).pipe(
         withToken,
         Effect.provide(
-          makeLayer({
-            item: null,
-            pages: pagesLayer(
-              makeFakeExecutor({
-                apps: [inbox, items],
-                gateway: {
-                  'tools["items"].cases.list': (input) => ({ ok: true, value: { items: [input] } }),
-                  'tools["mcp-apps-inbox"].cases.list': () => ({
-                    ok: true,
-                    value: { items: ["leak"] },
-                  }),
-                },
-              }),
-            ),
+          pageLayer([], {
+            'tools["items"].cases.list': (input) => ({ ok: true, value: { items: [input] } }),
           }),
         ),
       ),

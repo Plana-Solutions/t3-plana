@@ -17,7 +17,12 @@ import {
 import { Input } from "../components/ui/input";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useDebouncedValue } from "../state/queries";
-import { decodeProperties, type ProjectCase, type PropertySelection } from "./projectSidebar.logic";
+import {
+  decodeListPage,
+  decodeProperties,
+  type ProjectCase,
+  type PropertySelection,
+} from "./projectSidebar.logic";
 import { appTool, changeProject, showMoreItems } from "./projectSidebarState";
 
 type Target = {
@@ -71,9 +76,10 @@ export function PropertyDialog({
   const page = AsyncResult.getOrElse(result, () => null);
   const loading = query !== search.trim() || AsyncResult.isInitial(result);
   const items = decodeProperties(page);
-  const rows = page && typeof page === "object" && "items" in page ? page.items : null;
-  const available = Array.isArray(rows);
-  const more = !!page && typeof page === "object" && "nextCursor" in page && !!page.nextCursor;
+  const listPage = decodeListPage(page);
+  const rows = listPage?.items;
+  const available = rows !== undefined;
+  const more = !!listPage?.nextCursor;
   const linked = new Set(project.properties?.map((p) => p.id));
   const create =
     !loading && available && !result.waiting && rows.length === 0 && !!query && !selected.length;

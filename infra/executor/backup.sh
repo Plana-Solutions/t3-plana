@@ -36,17 +36,5 @@ printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" | \
   curl -sS --fail-with-body --retry 3 --max-time 900 --aws-sigv4 "aws:amz:auto:s3" \
     -K - --upload-file "$ARCHIVE" "$R2_URL/$name"
 echo "Uploaded $name ($(stat -c %s "$ARCHIVE") bytes)"
-rm -f "$ARCHIVE"
-healthy=0
-for _ in $(seq 240); do
-  if curl -sf -o /dev/null --max-time 2 "$HEALTH_URL"; then
-    healthy=1
-    break
-  fi
-  sleep 0.5
-done
-if [ "$healthy" -ne 1 ]; then
-  echo "Executor is not healthy after the backup" >&2
-  exit 1
-fi
-[ -n "${EXECUTOR_BACKUP_HEALTHCHECK_URL:-}" ] && curl -fsS -m 10 "$EXECUTOR_BACKUP_HEALTHCHECK_URL" >/dev/null || true
+curl -sf -o /dev/null --max-time 2 --retry 120 --retry-delay 1 --retry-max-time 120 --retry-all-errors "$HEALTH_URL" ||
+  { echo "Executor is not healthy after the backup" >&2; exit 1; }

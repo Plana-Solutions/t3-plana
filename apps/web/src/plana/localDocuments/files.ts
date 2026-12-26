@@ -7,6 +7,8 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import { readThreadTurnItems } from "~/state/entities";
 import type { Source } from "./LocalDocumentsButton";
 
+export const WORKING_DOCUMENTS_FOLDER = "Arbetsdokument";
+
 const DocumentProject = Schema.Struct({
   app: Schema.optionalKey(Schema.NonEmptyString),
   desk: Schema.NonEmptyString,
@@ -99,17 +101,18 @@ export function documents(scope: string) {
         const read = tx.objectStore("versions").get([id, version]);
         read.onsuccess = () => {
           if (!read.result) return tx.abort();
-          // Older local revisions stored controls in separate JSON entries by original array position.
+          // Early v1 records keyed form state by position before JSON parts were removed.
           const parts: (Part | { type: "json"; title: string; body: string })[] = read.result.parts;
           const controls = new Map(
-            parts.filter((p) => p.type === "json").map((p) => [p.title, p.body]),
+            parts.filter((part) => part.type === "json").map(({ title, body }) => [title, body]),
           );
+          if (!controls.size) return done(read.result);
           done({
             ...read.result,
-            parts: parts.flatMap((p, i) => {
-              if (p.type === "json") return [];
-              const state = controls.get("controls-" + i);
-              return state && p.type === "html" ? [{ ...p, controls: state }] : [p];
+            parts: parts.flatMap((part, index) => {
+              if (part.type === "json") return [];
+              const state = controls.get("controls-" + index);
+              return part.type === "html" && state ? [{ ...part, controls: state }] : [part];
             }),
           });
         };

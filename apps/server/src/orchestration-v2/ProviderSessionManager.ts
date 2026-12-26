@@ -1,3 +1,4 @@
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -91,7 +92,6 @@ import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
-import { ResponseObservers } from "../telemetry/ModelResponses.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -560,7 +560,6 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
-      const observers = yield* ResponseObservers;
       // Read per turn, so the feedback instruction follows the setting without a restart.
       const agentFeedbackMode = Option.isNone(serverSettings)
         ? Effect.succeed("off" as const)
@@ -599,7 +598,7 @@ export const layerWithOptions = (
               local === undefined
                 ? resolved
                 : agentTools(
-                    resolved.servers.filter((server) => server.name !== "executor"),
+                    resolved.servers.filter((server) => server.name !== EXECUTOR_MCP_SERVER),
                     resolved.disabledSkills,
                   ),
             );
@@ -3137,13 +3136,7 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) =>
-                  runtime.startTurn({
-                    ...input,
-                    agentFeedback,
-                    onModelResponse: observers?.forTurn?.(input, runtime.driver),
-                  }),
-                ),
+                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3152,10 +3145,9 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!({
-                      ...input,
-                      onModelResponse: observers?.forTurn?.(input, runtime.driver),
-                    }).pipe(turnMetrics("resume", input.modelSelection.model)),
+                    runtime.resumeTurn!(input).pipe(
+                      turnMetrics("resume", input.modelSelection.model),
+                    ),
                   ),
               }),
           ...(runtime.compactThread === undefined
@@ -3163,10 +3155,9 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!({
-                      ...input,
-                      onModelResponse: observers?.forTurn?.(input, runtime.driver),
-                    }).pipe(turnMetrics("compact", input.modelSelection.model)),
+                    runtime.compactThread!(input).pipe(
+                      turnMetrics("compact", input.modelSelection.model),
+                    ),
                   ),
               }),
           steerTurn: (input) =>

@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import { optionalNonEmptyRedacted } from "@t3tools/shared/planaOptionalConfig";
 import {
   SandboxWakeWorker,
   makeDaytonaWakeHandlers,
@@ -36,10 +37,7 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
       "PLANA_SANDBOX_PROVISIONING is on, so set T3CODE_RELAY_URL (the relay URL new sandboxes link to)",
     );
   }
-  const backupKey = Option.filter(
-    yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY")),
-    (v) => Redacted.value(v).trim().length > 0,
-  );
+  const backupKey = yield* optionalNonEmptyRedacted("PLANA_SANDBOX_BACKUP_KEY");
   if (Option.isNone(backupKey)) {
     yield* Effect.logWarning(
       "PLANA_SANDBOX_BACKUP_KEY is not set, so new sandboxes are not backed up",
@@ -47,12 +45,7 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
   }
   const backupCredentialsUrl = yield* sandboxBackupCredentialsUrl(stage);
 
-  const env: Record<string, string> = {
-    T3CODE_ENVIRONMENT_LABEL: "Plana",
-    // Sandboxes fetch org policy through the relay's GET /v1/host/policy using their existing
-    // relay credential, so org switches and secret rotations apply live without frozen env vars.
-    T3CODE_RELAY_POLICY: "1",
-  };
+  const env: Record<string, string> = { T3CODE_ENVIRONMENT_LABEL: "Plana" };
   for (const name of SANDBOX_ENV_NAMES) {
     const value = yield* Config.option(Config.Redacted(name));
     if (Option.isSome(value)) env[name] = Redacted.value(value.value);
@@ -62,12 +55,7 @@ const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(f
     env,
     requireBackup: stage === "prod",
     ...(Option.isSome(backupKey)
-      ? {
-          backup: {
-            key: backupKey.value,
-            getCredentialsUrl: Effect.succeed<string | undefined>(backupCredentialsUrl),
-          },
-        }
+      ? { backup: { key: backupKey.value, credentialsUrl: backupCredentialsUrl } }
       : {}),
   };
 });

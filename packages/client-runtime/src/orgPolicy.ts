@@ -10,12 +10,12 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
-  isPlainRecord,
   validateProviderPins,
   validateManagedClientSettings,
   validateManagedServerSettings,
 } from "@t3tools/shared/managedPolicySettings";
 import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
+import * as Predicate from "effect/Predicate";
 
 import { providerClients } from "./providerClients.ts";
 
@@ -39,11 +39,11 @@ const isPlaintext = (value: unknown) =>
   typeof value === "string" && value.length > 0 && value !== "••••••";
 
 const holdsPlaintext = (fields: unknown, secretFields: ReadonlyArray<string>) =>
-  isPlainRecord(fields) &&
+  Predicate.isObject(fields) &&
   secretFields.some((field) => {
     const value = fields[field];
     if (isSecretReference(value)) return false;
-    return isPlainRecord(value) ? Object.values(value).some(isPlaintext) : isPlaintext(value);
+    return Predicate.isObject(value) ? Object.values(value).some(isPlaintext) : isPlaintext(value);
   });
 
 function settingsHoldCredential(settings: ServerSettings): boolean {

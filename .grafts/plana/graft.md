@@ -42,11 +42,9 @@ What the fork adds:
 - **App pages outside threads.** Executor's MCP apps open as pages on upstream's MCP app frame,
   from a section at the top of upstream's sidebar. An app can list sidebar records through its
   `<slug>.list_items` tool.
-- **Cases from Executor apps as issues.** `packages/issue-tracker-executor` is a tracker for
-  upstream's Issues page. It reads cases from any Executor app that has the case tools, over the
-  connection app pages already keep, so it stores no credential.
-- **Sandboxes.** `packages/sandbox-core`, `infra/plana` (the policy service and the sandbox wake
-  Worker), and the relay's wake path for a user's sandbox.
+- **Sandboxes.** `infra/plana` (the policy service and the sandbox wake Worker), the relay's wake
+  path for a user's sandbox, and `packages/sandbox-core/deps` (the vendored Alchemy/distilled
+  tarballs).
 - **CI on Depot.** Upstream's CI under `.depot/`, using Plana's own task cache.
 
 ## Invariants
@@ -56,8 +54,14 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 `verified` when this graft was created.
 
 - **Policy from a URL.** With `T3CODE_POLICY_URL` set, the server loads the org's policy and
-  reloads it live. It starts unmanaged while the policy is missing or unreachable, and keeps the
-  last valid policy after an error. `apps/server/src/policy/ManagedPolicy.test.ts`.
+  reloads it live, one reload at a time. A first-time 404 permits enrollment. After a successful load,
+  a boot-time 404 fails closed. Missing relay credentials or an outage can use the validated
+  cache for the same URL. A policy recovered after an unmanaged boot applies UI, settings,
+  `limits.providers` and `maxRuntimeMode` live, while boot-only limits stay pinned until restart.
+  Once a policy has been valid, a mid-run 404 or outage keeps it and its locks and pins active.
+  `apps/server/src/policy/RemotePolicySource.test.ts` ("starts unmanaged on boot 404, reloads
+  limits.providers and maxRuntimeMode live, and pins boot-only limits", "keeps the last valid
+  remote policy active on a mid-run 404 or outage", "serializes concurrent reload calls").
 - **Locked settings and pins hold.** Policy-pinned provider fields are applied when settings
   are read, and edits to locked fields are refused. Antigravity's Vertex project stays pinned
   under a runtime-mode ceiling. Sensitive pinned environment variables reach providers unredacted,
@@ -75,32 +79,28 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   wake Worker depend on this. `apps/server/src/environment/ServerEnvironment.test.ts`
   ("adopts T3CODE_ENVIRONMENT_ID on first start").
 - **Clients follow managed policy updates.** Updates are applied, deduplicated and cleared, and
-  the policy's default theme is adopted. Plana's theme lives in `@t3tools/shared/planaTheme`
-  (injected via `PlanaPolicyApi`'s read overlay and merged in memory with disk themes by
-  `EnvironmentThemeService`, where policy wins by id), while the fork retains status-color theme
-  roles (`success`, `info`, `attention`, `merged`, `guest`, `toolErrorIcon`, `scrollbar`) as a
-  declared theme-role extension; clients without `plana` cached locally fall back cleanly.
+  the policy's default theme is adopted. Plana's theme comes from `@t3tools/shared/planaTheme` and
+  is merged with disk themes, with policy winning by id. The fork's status-color theme roles are a
+  declared theme-role extension. Clients without `plana` cached fall back cleanly.
   `packages/client-runtime/src/state/serverConfigProjection.test.ts`,
   `apps/server/src/environmentTheme.test.ts` ("merges policy themes in memory with disk themes
   (policy wins by id)"), `apps/web/src/hooks/useDefaultTheme.test.ts` ("stays clean when
   defaultTheme plana is unpublished, then adopts it once published"),
-  `apps/web/src/themeBoot.test.ts` ("falls back cleanly when plana is not cached locally and paints
-  it when cached as an environment theme"), `apps/web/src/hooks/useSettings.test.ts`.
+  `apps/web/src/hooks/useSettings.test.ts`.
 - **Policy hides surfaces; the shell alone hides nothing.** Command palette rows, thread actions,
   keyboard shortcuts, account profile pages (`connect`, `t3Chat`, `mobileClients`), and
   `ConnectOnboardingDialog` for hidden surfaces are dropped, submenus included; `STARTING_ORG_POLICY`
   hides upstream Connect/Chat/Mobile surfaces and allow-lists Plana Settings sections, while Plana
   builds use the starting name and logo in the boot shell and install manifest. In hosted Plana, hiding Connect
   keeps the connection working and hides Environments from members.
-  Policy editors can open the upstream management UI. Sharing & access remains independent so
+  Sharing & access remains independent so
   authorized users can act on pending device requests without showing connected devices.
-  `apps/web/src/plana/companyPolicy.logic.test.ts`,
   `apps/web/src/components/CommandPalette.logic.test.ts`,
   `apps/web/src/components/threadActionMenu.logic.test.ts`, `apps/web/src/state/server.test.ts`,
   `apps/web/src/uiSurfaces.logic.test.ts`.
 - **Policy presets upstream's client settings.** Preferences the user hasn't changed, including
   the sidebar row layout, take the policy's defaults; a layout the user arranged stays.
-  `apps/web/src/managedClientSettings.logic.test.ts` ("presets a policy's sidebar row layout over
+  `packages/client-runtime/src/managedClientSettings.test.ts` ("presets a policy's sidebar row layout over
   a decoded, untouched layout").
 - **Private company assignments never enter editable policies.** D1 reserves each connection
   across organizations. A stale workflow cannot replace a newer runtime, and file grants check
@@ -112,9 +112,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 - **A new organization starts from Plana's policy.** The first read of an organization's policy
   creates it from the starting policy (Plana's hidden surfaces, locked `defaultTheme: "plana"`,
   `limits.providers.allowedDrivers: ["claudeAgent"]`, and client defaults including the row layout),
-  once. `infra/plana/src/service.test.ts` ("HTTP handler enforces auth"),
-  `apps/web/src/plana/companyPolicy.logic.test.ts` ("defaults STARTING_ORG_POLICY allowedDrivers
-  to claudeAgent and toggles cleanly").
+  once. `infra/plana/src/service.test.ts` ("GET is read-only (version 0 without storage writes),
+  enforces auth, and returns 304 on matching ETag").
 - **Before sign-in, a Plana build looks like the starting policy.** With `VITE_PLANA_POLICY_URL`
   set and no environment connected, the web app takes the starting policy
   (`packages/shared/src/planaStartingPolicy.ts`) as its policy and adopts its `plana` theme from
@@ -156,7 +155,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `apps/server/src/mcpApps/McpAppEvents.test.ts` ("skips only Executor discovery and scopes known
   gateway batches", "Layer 1 emits pagesChanged when an agent
   completes a configured MCP server tool call", "Layer 2 verifies Standard Webhooks challenge,
-  rejects invalid HMAC, delivers executor.app_event, and unsubscribes on scope close", "Layer 2
+  rejects invalid HMAC, delivers executor.app_event, renews, and unsubscribes on scope close", "Layer 2
   degrades silently when MCP server does not support events/subscribe"),
   `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("updates the stylesheet and row
   call without reloading the app"),
@@ -166,13 +165,13 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   from its URL selects the same app, desk and case in the sidebar. Property pages leave that
   selection intact. `apps/web/src/mcpAppPages/framePool.test.ts` and
   `apps/web/src/plana/projectSidebarState.test.ts`. Selecting a project in the sidebar opens a linked chat draft,
-  shows its linked chats and hides unrelated chats. Starting a chat there uses a bound workspace when available, or
-  the environment’s scratch workspace when unbound. The first turn carries the Executor app, desk
+  shows its linked chats and hides unrelated chats. Starting a chat there uses
+  the environment’s scratch workspace. The first turn carries the Executor app, desk
   and case key. A standalone MCP page can
   supply a named selection for a new scratch chat. T3 keeps the chip's reopening arguments
   locally and projects the app's selection through the shared composer path.
   Returning to all projects shows unlinked chats again. Reusing a draft outside a project
-  clears its pending case link. Saved drafts retain their project across reloads regardless
+  clears its case link. Saved drafts retain their project across reloads regardless
   of age, including after undoing a discard. `apps/web/src/lib/discardComposerDraft.test.ts`,
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
   and `apps/web/src/plana/projectSidebarState.test.ts`.
@@ -191,30 +190,25 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   Deleting requires confirmation. Deleted projects keep existing chats and files accessible
   but cannot start new project chats or change property links until restored.
   `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
-- **Executor cases list as issues without an API key.** The Executor tracker finds case apps by their
-  tools, reads and writes one desk's cases through Executor's `call` tool, and leaves hidden apps
-  alone. A tracker marked `keyless` reports its status without a stored credential, and connecting
-  it stores none. `packages/issue-tracker-executor/src/server/ExecutorIssueTracker.test.ts`,
-  `apps/server/src/issue/IssueTrackerConnections.test.ts` ("reads a keyless tracker without a
-  stored credential, and stores none").
 - **The relay wakes a user's sandbox.** Only the account's own sandbox environment
   (`sandboxEnvironmentIdForUser`) is woken; other environments connect as upstream's do. One
   per-account Durable Object runs each wake, so concurrent connects and ensure polls cause one
   Daytona wake. The sandbox counts as ready only when its server answers the descriptor with the
   sandbox's environment id; a running sandbox whose server never answers gets a restart (with a
-  15-minute cooldown before retrying, cleared on recovery or deletion), and then a clear timeout. `infra/relay/src/environments/SandboxWake.test.ts`,
+  cooldown before retrying, cleared on recovery or deletion), and then a clear timeout.
+  `infra/relay/src/environments/SandboxWake.test.ts`,
   `infra/relay/src/environments/EnvironmentConnector.test.ts` ("waits for the account's own
   sandbox, and no other environment, before minting", "fails a connect to a sandbox that is not
   ready without minting"),
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts`,
-  `infra/relay/src/http/Api.test.ts` ("answers ready for a linked sandbox only once its server
+  `infra/relay/src/http/PlanaSandboxApi.test.ts` ("answers ready for a linked sandbox only once its server
   answers"), `packages/client-runtime/src/relay/managedRelay.test.ts`. The Durable Object
-  probes every 250 ms and remembers a ready sandbox for 10 s, so a client's retry right after a
-  wake answers at once. `SandboxWake.test.ts` ("concurrent calls for one account share one
-  Daytona wake").
+  briefly remembers a ready sandbox, so a client's retry right after a wake answers at once.
+  `infra/relay/src/environments/SandboxWake.test.ts` ("concurrent calls for one account share
+  one Daytona wake").
 - **A waking sandbox shows as waking, not as a failure.** While the relay holds a connect to the
   account's own sandbox and answers with its endpoint timeout or a 504, the client says the
-  workspace is waking, for thirteen failed attempts. After that, or when the wake fails, it shows the
+  workspace is waking, for a bounded number of failed attempts. After that, or when the wake fails, it shows the
   relay's error; on success it shows connected. The client derives the sandbox's id from the
   signed-in account, as the relay does.
   `packages/client-runtime/src/connection/errors.test.ts` ("calls the account's sandbox waking
@@ -236,16 +230,13 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   dies stops asking, so its sandbox still pauses.
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts` ("asks the worker about sandbox
   environments only, and maps ensure errors"),
-  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("restarts the idle
-  clock of the account's running sandbox, waking none"),
-  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
-  `apps/server/src/background/KeepAwake.test.ts` ("uses relay keep-awake for provisioned sandboxes
-  and OS inhibitor only for local hosts").
+  `infra/plana/src/daytonaWake.test.ts`,
+  `apps/server/src/background/KeepAwake.test.ts`.
 - **A sandbox can upgrade T3 without replacing its disk.** The image seeds the native launcher.
   Startup and host wake check the provisioned policy mirror. A busy handoff defers activation,
   and a failed trial cannot immediately select itself again. `apps/server/src/cloud/selfUpdate.test.ts`
   ("pins sandbox upgrades to the provisioned mirror and defers a busy handoff without losing staging"),
-  `apps/server/src/orchestration-v2/ProjectionControlReads.test.ts`
+  `apps/server/src/background/SandboxUpdates.test.ts`
   ("serializes sandbox updates with run admission and preserves pending approvals"),
   `apps/server/src/cloud/ManagedEndpointRuntime.test.ts` ("restarts the relay client as soon as the host wakes from sleep")
   and `apps/server/src/serviceLauncher.test.ts` ("rolls back invalid trials with the startup environment").
@@ -278,18 +269,18 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   the policy Worker's signed `user.created` event (`/v1/webhooks/plana`) queues an ensure when an
   invite adds someone to an organization; on-demand ensure resolves `orgId` from the verified Plana
   token and rejects tokens without one. Sandboxes fetch policy live
-  through the relay's host-authenticated `GET /v1/host/policy` (`RelayPolicyProxy` resolves
-  `userId -> orgId`, mints an HMAC-signed read token, and proxies to `PlanaPolicyApi` with
-  `ETag`/`304`, injecting `PLANA_ENVIRONMENT_THEME`, AI Gateway pins, and, for an
-  organization-scoped caller, locked Executor MCP with that organization's scoped OAuth URL),
-  while `ManagedPolicy` reloads `limits.providers` and `maxRuntimeMode` live and persists a local
+  through the relay's host-authenticated `GET /v1/host/policy`: the relay resolves the sandbox's
+  organization and serves that organization's policy, including the Plana theme, AI Gateway pins
+  and, for an organization-scoped caller, locked Executor MCP with its scoped OAuth URL, while `ManagedPolicy` reloads `limits.providers` and `maxRuntimeMode` live and persists a local
   cache under `userdata/secrets/` for boot-outage fallback.
   `packages/shared/src/planaPolicyToken.test.ts`,
   `infra/plana/src/service.test.ts`,
   `infra/relay/src/environments/RelayPolicyProxy.test.ts`,
   `apps/server/src/policy/ManagedPolicy.test.ts`,
+  `apps/server/src/policy/RemotePolicySource.test.ts`,
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
-  `infra/relay/src/http/Api.test.ts`,
+  `infra/relay/src/http/PlanaSandboxApi.test.ts` ("rejects unlinked sandbox ensure when the Clerk
+  token carries no org_id"),
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
 - **Executor owns the company connection's permissions.** Provisioning runs inside the Cloudflare
   Effect Workflow, creates EU R2 storage and a scoped connection for the company's app copy, and on
@@ -299,11 +290,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   with account access instead of a public invitation. Policy checks both current memberships.
   The owner server checks the signed viewer and the live share, attributes each proposal and
   releases the directory entry when the share ends.
-  `apps/server/src/guest/GuestShareService.test.ts`, `apps/web/src/components/threadActionMenu.logic.test.ts`.
-- **Customer reports follow verified provisioning.** A reporting assignment is unique per stage.
-  A live organization-scoped policy read carries it even on a 304. Queued events cannot cross
-  report assignments. `infra/plana/src/orgPolicyObject.test.ts`, `infra/plana/src/service.test.ts`,
-  `infra/relay/src/environments/RelayPolicyProxy.test.ts`, `apps/server/src/telemetry/AnalyticsService.test.ts`.
+  `infra/plana/src/orgPolicyObject.test.ts`, `apps/server/src/guest/GuestShareService.test.ts`,
+  `apps/web/src/components/threadActionMenu.logic.test.ts`.
+- **Hosted sandboxes disable T3 product analytics.** See `apps/server/src/telemetry/AnalyticsService.test.ts`.
 - **A sandbox can only request files for its own organization.** The policy Worker verifies
   current membership for signed policy reads and file grants. It selects the company's R2 bucket
   from the signed organization ID and denies grants for unmapped organizations. Only output
@@ -319,33 +308,28 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   approves. The linker refuses a grant for any other environment, and the bearer-free route
   refuses any challenge without that claim. `infra/relay/src/environments/EnvironmentLinker.test.ts`
   ("links with a grant only the environment the grant names"),
-  `infra/relay/src/auth/RelayTokens.test.ts` ("carries a link grant's environment through
-  challenge verification"), `infra/relay/src/http/Api.test.ts` ("links the account the grant
-  names, with no bearer", "refuses a challenge that is no grant before linking anything",
+  `infra/relay/src/http/PlanaSandboxApi.test.ts` ("links the account the grant names, with no
+  bearer", "refuses a challenge that is no grant before linking anything",
   "ensures the bearer's own sandbox and links it with a grant for its environment"),
-  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("links with t3
-  connect --grant on the sandbox's state dir"), `apps/server/src/cli/connectGrant.test.ts`.
+  `infra/plana/src/daytonaWake.test.ts` ("creates one sandbox with one input, links via t3
+  connect --grant, and supports concurrent ensures"), `apps/server/src/cli/connectGrant.test.ts`.
 - **Deleting an account deletes its sandbox.** Every pass of the relay's account deletion asks
   the wake Worker to delete the account's sandbox, after the relay's own data. Daytona deletes
   every sandbox carrying the name, and a missing one counts as deleted.
   `infra/relay/src/accounts/AccountDeletion.test.ts` ("tears down tunnels, locks each
   environment identity before deleting its rows, then deletes the sandbox"),
-  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("deletes every
-  sandbox named after the account, and deleting again succeeds").
+  `infra/plana/src/daytonaWake.test.ts` ("deleteSandbox paginates past terminal rows, checks later
+  pages after delete, and stops at the page limit").
 - **The wake Worker knows a sandbox by its name alone.** The name is the environment id derived
   from the account, so the Worker stores no mapping and reads no owner label. It answers for an
   environment only when the id is the calling account's own, and looks the sandbox up with the
-  library's `find`, which never wakes or creates one.
-  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
-  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("knows an account's
-  sandbox by its name, without waking it").
-- **Sandbox boot reports typed phases and never stalls or reboots mid-restore.** `SandboxEnsure`
-  registers linked sandboxes directly into `EnvironmentRegistry` under a service-level deadline
-  with an exhaustive UI projection (`idle | provisioning | registered | unavailable | failed`),
-  while `t3 sandbox-boot` replaces bash retry loops with bounded Effect retries and atomic
-  `SandboxBootPhase` writes (`restoring | starting | serving | failed`) probed by `SandboxWake`
-  so active restores extend the wait budget and fatal restore errors surface immediately.
-  `packages/client-runtime/src/relay/sandboxEnsure.test.ts`,
+  library's `find`, which never wakes or creates one. `infra/plana/src/daytonaWake.test.ts`.
+- **Sandbox boot reports its phase and never stalls or reboots mid-restore.** The client
+  registers a linked sandbox as soon as it is ready, under a deadline. `t3 sandbox-boot` retries a
+  bounded number of times and writes its phase atomically. An active restore extends the wake's
+  wait, and a fatal restore error surfaces at once. `HostedEmptyState` routes into
+  `apps/web/src/plana/PlanaHostedEmptyState.tsx` and never falls back to `t3 pair` when manual
+  pairing is off. `packages/client-runtime/src/relay/sandboxEnsure.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`,
   `apps/server/src/cli/sandboxBoot.test.ts`,
   `infra/relay/src/environments/SandboxWake.test.ts`.
@@ -353,30 +337,17 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   Daytona's `getOrCreate`, named after its environment id, so concurrent first-time ensures make
   one sandbox. A restart looks up the existing sandbox with `find` (never creating an unlinked one),
   reboots it, and waits through Daytona's transient `stopped`. A sandbox Daytona can't bring up
-  fails the ensure as `ensure_failed`.
-  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts`,
-  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
+  fails the ensure as `ensure_failed`. `infra/plana/src/daytonaWake.test.ts`,
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts`.
 - **The sandbox image declaration loads inside a Worker.** The wake Worker declares the sandbox
   image it boots sandboxes from, and the image bakes in the cloudflared release the server pins.
   That table lives in `@t3tools/shared/cloudflaredRelease`, which imports nothing, because
   `relayClient` imports `node:sea` (through `HostProcess`) and workerd can't load it. When
   upstream bumps cloudflared in `relayClient`, move the new table there.
-  `packages/sandbox-core/src/bootstrap/sandboxBlueprint.test.ts` ("bakes in the cloudflared
+  `infra/plana/src/sandboxBlueprint.test.ts` ("bakes in the cloudflared
   release the server pins"), `packages/shared/src/relayClient.test.ts`.
-- **Only an organization's admins manage it.** Settings' company policy edit mode sends the
-  signed-in admin's Plana token, whose `org_id` is their one organization. The policy service takes the
-  organization from the token and refuses members and other organizations. Policy edit mode manages
-  `sidebarRowLayout` through its Settings row, renders the unmanageable font-size half of
-  `Interface font` inert, and reports clear errors on 412/403/500 save failures.
-  `apps/web/src/plana/companyPolicy.logic.test.ts` ("writes sidebarRowLayout into the policy and
-  leaves unmapped fontSizeInterface out"),
-  `apps/web/src/plana/companyPolicyState.test.ts` ("round-trips policy versions and encodes
-  conditional saves without content-type on GET", "atomically updates etag and version on save even
-  if the follow-up audit log fetch fails", "returns clear failure messages for 412, 403, and 500
-  policy saves"),
-  `apps/web/src/components/settings/TypographySettings.browser.test.tsx` ("renders the interface
-  font size half inert in policy edit mode while keeping family editable"),
+- **Only company owners and admins can change their own policy through the dashboard API.**
+  Check the signed role and current membership. See `infra/plana/src/service.test.ts` and
   `infra/plana/src/auth/planaAuth.test.ts`.
 - **Member removal stops and unlinks the sandbox without deleting its backup.** Failed revocation
   leaves removal retryable. A newer invitation or a live check of a replacement membership in the same company can unblock wakes.
@@ -393,27 +364,11 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   recent backups, and a scheduled Cloudflare Worker (`ExecutorBackupMonitor`) alerts via
   `EXECUTOR_BACKUP_ALERT_WEBHOOK_URL` if the newest valid archive is missing, unreadable, or older
   than 26 hours. `infra/executor/src/backupMonitor.test.ts`.
-- **Plana product config gates pre-auth pairing and direct sandbox HTML.** `packages/shared/src/planaConfig.ts`
-  sets `PLANA_PRODUCT_CONFIG` defaults (`manualPairing: false`, `directWebUiOnProvisionedSandbox: false`)
-  directly in code so manual `/pair?host=...` and manual remote-link pairing stay disabled by default
-  without env-var gating, and relay-provisioned sandboxes (`T3CODE_ENVIRONMENT_ID` set) do not serve web
-  UI HTML directly (redirecting to `T3CODE_HOSTED_APP_URL` when set, or 404, while keeping `/api/*`,
-  `/ws`, and relay endpoints intact). `packages/shared/src/planaConfig.test.ts`.
-- **Hosted sign-in, sandbox ensure, and discovery flow.** `HostedEmptyState` routes into
-  `apps/web/src/plana/PlanaHostedEmptyState.tsx` and never falls back to `t3 pair` when manual
-  pairing is disabled. `SandboxEnsure` (`packages/client-runtime/src/relay/sandboxEnsure.ts`)
-  owns polling, backoff, offline pause, `credentials-changed` cancellation, and registers the
-  linked sandbox directly on `"ready"`.
-  `packages/client-runtime/src/relay/sandboxEnsure.test.ts`,
-  `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
-- **Remote policy reloads never drop active locks on mid-run 404 and never advertise un-enforced
-  limits after an unmanaged boot.** `RemotePolicySource` (`apps/server/src/policy/RemotePolicySource.ts`)
-  treats mid-run 404s after a previously valid policy as unavailable so `ManagedPolicy.reload`
-  (serialized with a semaphore) keeps active locks/pins, and an unmanaged boot that recovers a
-  policy applies live settings/UI without advertising startup-only `limits` until restart.
-  `apps/server/src/policy/ManagedPolicy.test.ts` ("starts unmanaged while remote policy is
-  missing/unreachable and does not advertise recovered limits until restart", "keeps the last
-  valid remote policy active on a mid-run 404 or outage", "serializes concurrent reload calls").
+- **Plana builds disable pre-auth pairing and direct sandbox HTML.** Manual `/pair?host=…` and
+  manual remote-link pairing are off with no env-var switch. Relay-provisioned sandboxes
+  (`T3CODE_ENVIRONMENT_ID` set) serve no web UI HTML; they redirect to `T3CODE_HOSTED_APP_URL`
+  when set, else return 404, and keep `/api/*`, `/ws` and relay endpoints.
+  `packages/shared/src/planaConfig.test.ts`.
 - **Impersonation ends at the original deadline.** Redeeming a Connect credential late cannot
   extend sandbox access. Older hosts reject the distinct impersonation mint scope.
   `infra/relay/src/auth/RelayTokens.test.ts`, `apps/server/src/auth/EnvironmentAuth.test.ts`.
@@ -452,11 +407,6 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   and `usePlanaSidebar` in `PlanaProjectSidebar.tsx` for the execution workspace.
 - **MCP apps.** The client-runtime MCP app host (the postMessage bridge to an app's iframe),
   the web component that renders an app frame, and the server's MCP app request handlers.
-- **Issue trackers.** Upstream's standalone tracker registry, its connection service and its
-  Settings rows. The fork registers the Executor tracker there, lets a tracker declare itself
-  `keyless` in the contract, and renders keyless trackers inline in
-  `apps/web/src/components/settings/IssueTrackerSettings.tsx`. The tracker reaches Executor through
-  two members the fork adds to its own `McpAppPages`.
 - **Relay.** The relay Worker's environment connector (where a client connects to an
   environment), its HTTP API and its Worker entry. The fork binds a sandbox wake Worker there and
   adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox, and a
@@ -472,13 +422,10 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   source with BetterAuth (`apps/web/src/auth`); the relay verifies Plana tokens in place of Clerk
   client bearer tokens. Upstream changes to Clerk code in the web app or the relay's client auth
   need porting by hand.
-- **Company policy edit mode.** Upstream's Settings layout, its row component and the scoped
-  settings hook. The fork lets an admin switch Settings into editing the organization's policy,
-  where each manageable row gets Default and Lock controls.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
   strings next to upstream's.
 - **Depot CI & deploys.** `.depot/workflows/{ci,agent-context-budget}.yml` and `.depot/actions/*`
-  mirror upstream `.github/` CI for Depot runners; `.depot/workflows/{deploy,deploy-web,alchemy-plan}.yml`
+  mirror upstream `.github/` CI for Depot runners; `.depot/workflows/{deploy,deploy-web}.yml`
   replace upstream's `deploy-relay.yml` and `release.yml` web deploy steps for Plana's 4 Alchemy
   stacks and Cloudflare web Worker.
 - **Terms.** See the [Plana section of the shared glossary](../../docs/internals/00_glossary.md#plana) for business terms and
@@ -488,9 +435,8 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
 ## Anchors
 
 The variant is the whole fork: the diff from upstream at `verified` to this checkout
-(`@worktree` against `@verified`). Every hunk of that diff is an anchor. There are about 1,280,
-in about 250 files. Most are in `apps/web`, then `apps/server`, `infra/relay` and
-`packages/client-runtime`. Files that exist only in the fork can't miss.
+(`@worktree` against `@verified`). Every hunk of that diff is an anchor. Files that exist only
+in the fork can't miss.
 
 Fork-only `.depot/` mirrors of `.github/` workflows and actions can't produce anchor misses either,
 so `scripts/depot-ci-parity.test.ts` pins upstream `.github/` hashes and asserts required Depot

@@ -204,7 +204,7 @@ export const ManagedPolicyDocument = Schema.Struct({
   settings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   clientSettings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
-  /** Allow only scrubbed, bounded excerpts in managed agent traces. Off by default. */
+  /** Accepted for existing policies and cached snapshots from hosts that supported tracing. */
   agentTraceMessages: Schema.optionalKey(Schema.Literal("redacted")),
   agentTraceRevision: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   ui: Schema.optionalKey(ManagedPolicyUi),
@@ -212,23 +212,6 @@ export const ManagedPolicyDocument = Schema.Struct({
   themes: Schema.optionalKey(Schema.Array(EnvironmentTheme)),
 });
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
-
-export function agentTraceRevisionFor(document: ManagedPolicyDocument | undefined, driver: string) {
-  const limits = document?.limits;
-  const allowed = limits?.providers?.allowedDrivers;
-  if (
-    limits?.telemetry === false ||
-    (allowed && !allowed.includes(ProviderDriverKind.make(driver)))
-  )
-    return;
-  return document?.agentTraceRevision;
-}
-
-// Live prompt revisions share a 128-bit stage/project/organization prefix.
-// The collector additionally requires an exact record of the issued revision.
-export function allowsTraceRevision(current: string | undefined, revision: string) {
-  return current !== undefined && current.slice(0, 32) === revision.slice(0, 32);
-}
 
 /** What clients learn about the policy: enough to explain a locked control, plus client defaults/locks. */
 export const ManagedPolicySummary = Schema.Struct({
@@ -270,13 +253,10 @@ export function isManagedClientSettingPath(
   summary: Pick<ManagedPolicySummary, "clientSettings"> | undefined,
   path: string,
 ): boolean {
-  const entries = summary?.clientSettings;
-  if (entries === undefined) return false;
-  return Object.entries(entries).some(
-    ([locked, setting]) =>
-      setting.locked &&
-      (locked === path || locked.startsWith(`${path}.`) || path.startsWith(`${locked}.`)),
+  const lockedSettings = Object.entries(summary?.clientSettings ?? {}).flatMap(([key, setting]) =>
+    setting.locked ? [key] : [],
   );
+  return isManagedSettingPath({ lockedSettings }, path);
 }
 
 /** The one shape users see when policy refuses something: "Example Corp's policy does not allow webhook tasks." */

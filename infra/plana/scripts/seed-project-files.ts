@@ -5,6 +5,8 @@
 //     --org <orgId> [--project case-1] "Genova - Piloter" a.pdf
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
+import * as r2 from "@distilled.cloud/cloudflare/r2";
 import { ProjectSlug } from "@t3tools/contracts/sandbox";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -17,34 +19,17 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import {
   companyFileId,
+  companyFileSecretName,
   orgPrefix,
   projectFileKey,
   projectFilesPrefix,
 } from "../src/projectFiles.ts";
 
-export class SeedUploadError extends Schema.TaggedError<SeedUploadError>()("SeedUploadError", {
-  key: Schema.String,
-  status: Schema.Number,
-  body: Schema.String,
-}) {
-  override get message(): string {
-    return `PUT ${this.key}: HTTP ${this.status} ${this.body}`;
-  }
-}
-
-export interface SeedFile {
-  readonly path: string;
-  /** `/`-separated and NFC, so a macOS (NFD) `å` lands on the same key as everywhere else. */
-  readonly relativePath: string;
-}
-
 /** A file keeps its name; a folder keeps its own name and every path below it, minus dotfiles. */
-export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function* (input: string) {
+const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function* (input: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = path.resolve(input);
@@ -52,12 +37,13 @@ export const collectFiles = Effect.fn("SeedProjectFiles.collectFiles")(function*
   if ((yield* fs.stat(root)).type !== "Directory") {
     return [{ path: root, relativePath: name.normalize("NFC") }];
   }
-  const files: Array<SeedFile> = [];
+  const files: Array<{ readonly path: string; readonly relativePath: string }> = [];
   for (const entry of yield* fs.readDirectory(root, { recursive: true })) {
     const segments = entry.split(path.sep);
     if (segments.some((segment) => segment.startsWith("."))) continue;
     const file = path.join(root, entry);
     if ((yield* fs.stat(file)).type !== "File") continue;
+    // NFC so a macOS (NFD) `å` lands on the same key as everywhere else.
     files.push({ path: file, relativePath: [name, ...segments].join("/").normalize("NFC") });
   }
   return files.toSorted((a, b) => a.relativePath.localeCompare(b.relativePath));
@@ -82,52 +68,6 @@ const contentTypeFor = (relativePath: string): string => {
   const extension = dot === -1 ? "" : relativePath.slice(dot).toLowerCase();
   return contentTypes[extension] ?? "application/octet-stream";
 };
-
-export interface SeedTarget {
-  readonly orgId: string;
-  readonly slug?: ProjectSlug | undefined;
-  readonly bucket: string;
-  readonly accountId: string;
-  readonly apiToken: Redacted.Redacted<string>;
-}
-
-export const seedProjectFiles = Effect.fn("SeedProjectFiles.seed")(function* (
-  target: SeedTarget,
-  inputs: ReadonlyArray<string>,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const client = yield* HttpClient.HttpClient;
-  let count = 0;
-  for (const input of inputs) {
-    for (const file of yield* collectFiles(input)) {
-      const key = projectFileKey(target.orgId, target.slug, file.relativePath);
-      const response = yield* HttpClientRequest.put(
-        `https://api.cloudflare.com/client/v4/accounts/${target.accountId}/r2/buckets/${target.bucket}/objects/${encodeURIComponent(key)}`,
-      ).pipe(
-        HttpClientRequest.bearerToken(Redacted.value(target.apiToken)),
-        HttpClientRequest.setHeader("cf-r2-jurisdiction", "eu"),
-        HttpClientRequest.bodyUint8Array(
-          yield* fs.readFile(file.path),
-          contentTypeFor(file.relativePath),
-        ),
-        client.execute,
-      );
-      if (response.status < 200 || response.status >= 300) {
-        return yield* new SeedUploadError({
-          key,
-          status: response.status,
-          body: yield* response.text,
-        });
-      }
-      count += 1;
-      yield* Console.log(`uploaded ${file.path} -> ${key}`);
-    }
-  }
-  yield* Console.log(
-    `${count} file(s) in ${target.bucket}/${projectFilesPrefix(target.orgId, target.slug)}`,
-  );
-  return count;
-});
 
 const decodeFileTarget = Schema.decodeOption(
   Schema.fromJsonString(
@@ -155,21 +95,35 @@ const command = Command.make(
   ({ org, project, inputs }) =>
     Effect.gen(function* () {
       const id = yield* companyFileId(org);
-      const settings = yield* Config.Redacted(`R2_${id.toUpperCase()}`);
+      const settings = yield* Config.Redacted(companyFileSecretName(id));
       const target = decodeFileTarget(Redacted.value(settings));
       if (Option.isNone(target) || target.value.R2_ORG_PREFIX !== orgPrefix(org)) {
         return yield* Effect.die("Invalid company file settings");
       }
-      yield* seedProjectFiles(
-        {
-          orgId: org,
-          slug: Option.getOrUndefined(project),
-          bucket: target.value.R2_BUCKET,
-          accountId: yield* Config.NonEmptyString("CLOUDFLARE_ACCOUNT_ID"),
-          apiToken: yield* Config.Redacted("CLOUDFLARE_API_TOKEN"),
-        },
-        inputs,
-      );
+      const fs = yield* FileSystem.FileSystem;
+      const slug = Option.getOrUndefined(project);
+      const bucket = target.value.R2_BUCKET;
+      const accountId = yield* Config.NonEmptyString("CLOUDFLARE_ACCOUNT_ID");
+      const apiToken = yield* Config.Redacted("CLOUDFLARE_API_TOKEN");
+      yield* Effect.gen(function* () {
+        let count = 0;
+        for (const input of inputs) {
+          for (const file of yield* collectFiles(input)) {
+            const key = projectFileKey(org, slug, file.relativePath);
+            yield* r2.putObject({
+              accountId,
+              bucketName: bucket,
+              jurisdiction: "eu",
+              objectName: key,
+              body: yield* fs.readFile(file.path),
+              contentType: contentTypeFor(file.relativePath),
+            });
+            count += 1;
+            yield* Console.log(`uploaded ${file.path} -> ${key}`);
+          }
+        }
+        yield* Console.log(`${count} file(s) in ${bucket}/${projectFilesPrefix(org, slug)}`);
+      }).pipe(Effect.provide(Credentials.fromApiToken({ apiToken })));
     }),
 );
 

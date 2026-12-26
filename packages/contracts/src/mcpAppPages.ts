@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { McpServerName } from "./agentTools.ts";
 import { AssetCreateUrlResult } from "./assets.ts";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IssueTrackerKind } from "./issue.ts";
 import { McpAppCallToolResult } from "./mcpApps.ts";
 
 const ToolArguments = Schema.Record(Schema.String, Schema.Unknown);
@@ -78,16 +79,56 @@ export const McpAppOpenPageInput = Schema.Struct({
 });
 export type McpAppOpenPageInput = typeof McpAppOpenPageInput.Type;
 
-export const McpAppPageVisit = Schema.Union([
-  Schema.TaggedStruct("case", {
-    app: Schema.NonEmptyString,
-    desk: Schema.NonEmptyString,
-    key: Schema.NonEmptyString,
-  }),
-  Schema.TaggedStruct("files", {}),
-  Schema.TaggedStruct("app", {}),
-]);
-export type McpAppPageVisit = typeof McpAppPageVisit.Type;
+/**
+ * Executor app records Plana reads, per docs/operations/07_plana-mcp-apps.md. Readers extend these
+ * with the fields they need; optional text may be omitted or `null`.
+ */
+const OptionalText = Schema.optional(Schema.NullOr(Schema.String));
+
+export const ExecutorCaseState = Schema.Struct({
+  name: Schema.String,
+  displayName: OptionalText,
+  category: Schema.String,
+  closeReason: OptionalText,
+});
+export type ExecutorCaseState = typeof ExecutorCaseState.Type;
+
+export const ExecutorCase = Schema.Struct({
+  key: Schema.String,
+  displayKey: OptionalText,
+  title: Schema.String,
+  url: OptionalText,
+  desk: Schema.String,
+  state: ExecutorCaseState,
+});
+export type ExecutorCase = typeof ExecutorCase.Type;
+
+export const EXECUTOR_TRACKER = IssueTrackerKind.make("executor");
+export const EXECUTOR_HOST = "executor";
+export const executorDeskScope = (app: string, desk: string) => `${app}/${desk}`;
+
+export function parseExecutorDeskScope(scope: string) {
+  const slash = scope.indexOf("/");
+  if (slash < 1 || slash === scope.length - 1) return null;
+  return { app: scope.slice(0, slash), desk: scope.slice(slash + 1) };
+}
+
+/** One page of an Executor list tool; items are decoded one by one so a bad row drops alone. */
+export const ExecutorItemsPage = Schema.Struct({ items: Schema.Array(Schema.Unknown) });
+
+/** Arguments of a `show_case` page for one case. */
+export const ExecutorCaseArguments = Schema.Struct({
+  desk: Schema.NonEmptyString,
+  key: Schema.NonEmptyString,
+});
+export type ExecutorCaseArguments = typeof ExecutorCaseArguments.Type;
+
+/** A Plana project: one case of one app. Project pages take it as `arguments.project`. */
+export const McpAppProjectRef = Schema.Struct({
+  app: Schema.NonEmptyString,
+  ...ExecutorCaseArguments.fields,
+});
+export type McpAppProjectRef = typeof McpAppProjectRef.Type;
 
 export const McpAppPageOpened = Schema.Struct({
   /** A `McpAppReference`, read with `readMcpAppReference` as thread items are. */
@@ -109,9 +150,6 @@ export const McpAppPageOpened = Schema.Struct({
   }),
 });
 export type McpAppPageOpened = typeof McpAppPageOpened.Type;
-
-export const McpAppSubscribePagesChangedInput = Schema.Struct({});
-export type McpAppSubscribePagesChangedInput = typeof McpAppSubscribePagesChangedInput.Type;
 
 export const McpAppPagesChangedEvent = Schema.Struct({
   /** When set, only this app's pages/rows need refreshing; omitted means all apps. */

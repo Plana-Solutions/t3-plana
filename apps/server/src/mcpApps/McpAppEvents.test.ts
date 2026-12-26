@@ -1,29 +1,24 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type McpAppPagesChangedEvent,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { McpAppPagesChangedEvent, OrchestrationV2StoredEvent } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as PubSub from "effect/PubSub";
+import * as Deferred from "effect/Deferred";
+import * as Queue from "effect/Queue";
+import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import { signStandardWebhook } from "@t3tools/shared/planaWebhook";
+
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import {
-  makeMcpAppEvents,
-  matchMcpAppPageToolCall,
-  signStandardWebhook,
-  type McpAppEvents,
-} from "./McpAppEvents.ts";
+import { makeMcpAppEvents, matchMcpAppPageToolCall } from "./McpAppEvents.ts";
 import { McpAppPages, type McpAppPagesResolvedServer } from "./McpAppPages.ts";
 
 const TEST_SERVER: McpAppPagesResolvedServer = {
@@ -33,120 +28,102 @@ const TEST_SERVER: McpAppPagesResolvedServer = {
   headers: { authorization: "Bearer test-token" },
 };
 
-const TEST_SETTINGS: ServerSettings = {
-  ...DEFAULT_SERVER_SETTINGS,
-  mcpAppPages: { server: "executor", hidden: [] },
-};
-
-function makeFakeMcpAppPages(server: McpAppPagesResolvedServer | undefined = TEST_SERVER) {
-  return Effect.gen(function* () {
-    const pubsub = yield* PubSub.unbounded<McpAppPagesChangedEvent>();
-    const activeSubscribers = yield* SubscriptionRef.make(0);
-    const notified: Array<McpAppPagesChangedEvent> = [];
-
-    const service: McpAppPages["Service"] = {
-      list: () => Effect.succeed({ _tag: "off" }),
-      open: () => Effect.die("unused"),
-      source: () => Effect.die("unused"),
-      documentAllowed: () => Effect.succeed(false),
-      watchCatalog: () => Effect.succeed(Effect.never),
-      invalidateCatalog: Effect.void,
-      knownReads: () => Effect.succeed(new Set<string>()),
-      notifyCatalogChanged: Effect.sync(() => {
-        notified.push({ catalog: true });
-      }).pipe(Effect.andThen(PubSub.publish(pubsub, { catalog: true })), Effect.asVoid),
-      notifyChanged: (app) => {
-        const trimmed = app?.trim();
-        const event: McpAppPagesChangedEvent =
-          trimmed !== undefined && trimmed.length > 0 ? { app: trimmed } : {};
-        notified.push(event);
-        return PubSub.publish(pubsub, event).pipe(Effect.asVoid);
-      },
-      subscribeChanges: Stream.unwrap(
-        Effect.acquireRelease(
-          SubscriptionRef.update(activeSubscribers, (n) => n + 1),
-          () => SubscriptionRef.update(activeSubscribers, (n) => Math.max(0, n - 1)),
-        ).pipe(Effect.as(Stream.fromPubSub(pubsub))),
-      ),
-      activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
-      activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),
-      resolveActiveServer: Effect.succeed(server),
-      activeServer: Effect.die("unused"),
-      callServerTool: () => Effect.die("unused"),
+interface Rpc {
+  headers: Readonly<Record<string, string>>;
+  body: {
+    id: number;
+    method: string;
+    params: {
+      name?: string;
+      arguments?: unknown;
+      delivery?: { mode: string; secret?: string; url: string };
+      notifications?: unknown;
+      _meta: Record<string, unknown>;
     };
-
-    return { service, notified, activeSubscribers, pubsub };
-  });
+  };
 }
 
-function makeFakeServerSettings(initial: ServerSettings = TEST_SETTINGS) {
-  return Effect.gen(function* () {
-    const changes = yield* PubSub.unbounded<ServerSettings>();
-    const service = {
-      getSettings: Effect.succeed(initial),
-      subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
-    } as unknown as ServerSettingsService["Service"];
-    return { service, changes };
-  });
-}
-
-function makeFakeEventSink() {
-  return Effect.gen(function* () {
-    const pubsub = yield* PubSub.unbounded<any>();
-    const service = {
-      latestSequence: () => Effect.succeed(0),
-      stream: () => Stream.fromPubSub(pubsub),
-    } as unknown as EventSink.EventSinkV2["Service"];
-    return {
-      service,
-      publish: (event: unknown) => PubSub.publish(pubsub, event).pipe(Effect.asVoid),
-    };
-  });
-}
-
-function makeFakeHttpClient(
-  handler: (input: {
-    readonly url: string;
-    readonly method: string;
-    readonly headers: Record<string, string>;
-    readonly body: any;
-  }) =>
-    | { readonly status: number; readonly body: unknown }
-    | Promise<{ readonly status: number; readonly body: unknown }>,
-  /** Answers `subscriptions/listen`, which a server without push refuses. */
-  listen: (request: {
-    readonly headers: Record<string, string>;
-    readonly body: any;
-  }) => Response = () =>
-    new Response("{}", { status: 404, headers: { "content-type": "application/json" } }),
-) {
-  return HttpClient.make((request) =>
-    Effect.promise(async () => {
-      const rawBody =
-        request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
-      const parsedBody = rawBody.length > 0 ? JSON.parse(rawBody) : undefined;
-      if (parsedBody?.method === "subscriptions/listen") {
-        return HttpClientResponse.fromWeb(
-          request,
-          listen({ headers: request.headers as Record<string, string>, body: parsedBody }),
-        );
-      }
-      const result = await handler({
-        url: request.url,
-        method: request.method,
-        headers: request.headers as Record<string, string>,
-        body: parsedBody,
-      });
-      return HttpClientResponse.fromWeb(
-        request,
-        new Response(JSON.stringify(result.body), {
-          status: result.status,
-          headers: { "content-type": "application/json" },
-        }),
-      );
+const unsupported = () => Response.json({}, { status: 404 });
+const makeFakeHttpClient = (
+  handle: (rpc: Rpc) => Response = unsupported,
+  listen: (rpc: Rpc) => Response = unsupported,
+) =>
+  HttpClient.make((request) =>
+    Effect.sync(() => {
+      if (request.body._tag !== "Uint8Array") throw new Error("Expected a JSON body");
+      const body: Rpc["body"] = JSON.parse(new TextDecoder().decode(request.body.body));
+      const reply = body.method === "subscriptions/listen" ? listen : handle;
+      return HttpClientResponse.fromWeb(request, reply({ headers: request.headers, body }));
     }),
   );
-}
+
+const sse = (messages: ReadonlyArray<unknown>, close = true, indent = 0) => {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const message of messages) {
+        const data = JSON.stringify(message, null, indent).replaceAll("\n", "\ndata: ");
+        controller.enqueue(new TextEncoder().encode(`event: message\ndata: ${data}\n\n`));
+      }
+      if (close) controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+};
+
+const makeEvents = (
+  http: HttpClient.HttpClient,
+  publicBaseUrl: string | null = null,
+  stream: Stream.Stream<OrchestrationV2StoredEvent> = Stream.empty,
+) =>
+  Effect.gen(function* () {
+    const activeSubscribers = yield* SubscriptionRef.make(0);
+    const changes = yield* Queue.unbounded<McpAppPagesChangedEvent>();
+    const notify = (event: McpAppPagesChangedEvent) =>
+      Queue.offer(changes, event).pipe(Effect.asVoid);
+    const events = yield* makeMcpAppEvents({
+      resolvePublicBaseUrl: Effect.succeed(publicBaseUrl),
+    }).pipe(
+      Effect.provide([
+        Layer.mock(McpAppPages, {
+          watchCatalog: () => Effect.succeed(Effect.never),
+          invalidateCatalog: Effect.void,
+          knownReads: () => Effect.succeed(new Set<string>()),
+          notifyCatalogChanged: notify({ catalog: true }),
+          notifyChanged: (app) => notify(app ? { app } : {}),
+          activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
+          activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),
+          resolveActiveServer: Effect.succeed(TEST_SERVER),
+        }),
+        ServerSettingsService.layerTest({ mcpAppPages: { server: "executor", hidden: [] } }),
+        Layer.mock(EventSink.EventSinkV2, {
+          latestSequence: () => Effect.succeed(0),
+          stream: () => stream,
+        }),
+        Layer.succeed(HttpClient.HttpClient, http),
+      ]),
+    );
+    return { events, changes, activeSubscribers };
+  });
+
+const deliver = Effect.fn(function* (
+  events: Effect.Success<ReturnType<typeof makeMcpAppEvents>>,
+  secret: string,
+  message: object,
+  ageSeconds = 0,
+) {
+  const input = {
+    rawBody: JSON.stringify(message),
+    webhookId: "msg_1",
+    webhookTimestamp: String(Math.floor((yield* Clock.currentTimeMillis) / 1000) - ageSeconds),
+  };
+  return yield* events.handleWebhook({
+    ...input,
+    webhookSignature: yield* signStandardWebhook({ ...input, secret }),
+  });
+});
 
 describe("matchMcpAppPageToolCall", () => {
   it("skips only Executor discovery and scopes known gateway batches", () => {
@@ -222,73 +199,33 @@ describe("McpAppEvents", () => {
     "Layer 1 emits pagesChanged when an agent completes a configured MCP server tool call",
     () =>
       Effect.gen(function* () {
-        const fakePages = yield* makeFakeMcpAppPages();
-        const fakeSettings = yield* makeFakeServerSettings();
-        const fakeSink = yield* makeFakeEventSink();
-        const http = makeFakeHttpClient(() => ({ status: 404, body: {} }));
-
-        yield* makeMcpAppEvents({ resolvePublicBaseUrl: Effect.succeed(null) }).pipe(
-          Effect.provideService(McpAppPages, fakePages.service),
-          Effect.provideService(ServerSettingsService, fakeSettings.service),
-          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-          Effect.provideService(HttpClient.HttpClient, http),
-        );
-        yield* Effect.yieldNow;
-
-        // Incomplete tool call should not notify.
-        yield* fakeSink.publish({
-          sequence: 1,
-          commandId: null,
-          event: {
-            type: "turn-item.updated",
-            payload: {
-              id: "tool-1",
-              type: "dynamic_tool",
-              toolName: "mcp__executor__linear.create_issue",
-              completedAt: null,
-            },
-          },
-        });
-        yield* Effect.yieldNow;
-        assert.deepEqual(fakePages.notified, []);
-
-        // Completed tool call notifies with app slug, and duplicate updates for same id are deduped.
-        const completedEvent = {
-          sequence: 2,
-          commandId: null,
-          event: {
-            type: "turn-item.updated",
-            payload: {
-              id: "tool-1",
-              type: "dynamic_tool",
-              toolName: "mcp__executor__call",
-              input: { calls: { path: "tools.linear.create_issue", input: {} } },
-              completedAt: "2026-12-09T12:00:00Z",
-            },
-          },
+        const completed = {
+          id: "tool-1",
+          type: "dynamic_tool",
+          toolName: "mcp__executor__call",
+          input: { calls: { path: "tools.linear.create_issue", input: {} } },
+          completedAt: "2026-12-09T12:00:00Z",
         };
-        yield* fakeSink.publish(completedEvent);
-        yield* fakeSink.publish(completedEvent);
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        assert.deepEqual(fakePages.notified, [{ app: "linear" }]);
-
-        // Tool call on another server is ignored.
-        yield* fakeSink.publish({
-          sequence: 3,
-          commandId: null,
-          event: {
-            type: "turn-item.updated",
-            payload: {
-              id: "tool-2",
-              type: "dynamic_tool",
-              toolName: "mcp__other__linear.create_issue",
-              completedAt: "2026-12-09T12:00:01Z",
-            },
-          },
-        });
-        yield* Effect.yieldNow;
-        assert.deepEqual(fakePages.notified, [{ app: "linear" }]);
+        const drained = yield* Deferred.make<void>();
+        const stream = Stream.fromIterable(
+          [
+            { ...completed, id: "incomplete", completedAt: null },
+            completed,
+            completed,
+            { ...completed, id: "other", toolName: "mcp__other__linear.create_issue" },
+          ].map(
+            (payload, index) =>
+              ({
+                sequence: index + 1,
+                commandId: null,
+                event: { type: "turn-item.updated", payload },
+              }) as OrchestrationV2StoredEvent,
+          ),
+        ).pipe(Stream.ensuring(Deferred.succeed(drained, undefined)));
+        const { changes } = yield* makeEvents(makeFakeHttpClient(), null, stream);
+        yield* Deferred.await(drained);
+        assert.equal(yield* Queue.size(changes), 1);
+        assert.deepEqual(yield* Queue.takeAll(changes), [{ app: "linear" }]);
       }),
   );
 
@@ -296,133 +233,64 @@ describe("McpAppEvents", () => {
     "Layer 2 verifies Standard Webhooks challenge, rejects invalid HMAC, delivers executor.app_event, renews, and unsubscribes on scope close",
     () =>
       Effect.gen(function* () {
-        const fakePages = yield* makeFakeMcpAppPages();
-        const fakeSettings = yield* makeFakeServerSettings();
-        const rpcCalls: Array<{
-          readonly method: string;
-          readonly params: any;
-          readonly protocol: string | undefined;
-        }> = [];
+        const rpcCalls: Rpc["body"][] = [];
         let capturedSecret = "";
 
         const nowMs = yield* Clock.currentTimeMillis;
         const http = makeFakeHttpClient(({ headers, body }) => {
-          rpcCalls.push({
-            method: body.method,
-            params: body.params,
-            protocol: headers["mcp-protocol-version"],
+          rpcCalls.push(body);
+          assert.equal(headers["mcp-protocol-version"], "2026-07-28");
+          if (body.method === "events/subscribe")
+            capturedSecret = body.params.delivery?.secret ?? "";
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id,
+            result:
+              body.method === "events/subscribe"
+                ? {
+                    id: "sub_123",
+                    ...(rpcCalls.length === 1 ? { refreshBefore: nowMs + 3_600_000 } : {}),
+                  }
+                : {},
           });
-          if (body.method === "events/subscribe") {
-            capturedSecret = body.params.delivery.secret;
-            return {
-              status: 200,
-              body: {
-                jsonrpc: "2.0",
-                id: body.id,
-                result: {
-                  id: "sub_123",
-                  ...(rpcCalls.length === 1 ? { refreshBefore: nowMs + 3_600_000 } : {}),
-                },
-              },
-            };
-          }
-          if (body.method === "events/unsubscribe") {
-            return { status: 200, body: { jsonrpc: "2.0", id: body.id, result: {} } };
-          }
-          return { status: 404, body: {} };
         });
 
         const serviceScope = yield* Scope.make();
-        const fakeSink = yield* makeFakeEventSink();
-        const events: McpAppEvents["Service"] = yield* makeMcpAppEvents({
-          resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
-        }).pipe(
-          Effect.provideService(McpAppPages, fakePages.service),
-          Effect.provideService(ServerSettingsService, fakeSettings.service),
-          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-          Effect.provideService(HttpClient.HttpClient, http),
-          Scope.provide(serviceScope),
-        );
+        const { activeSubscribers, changes, events } = yield* makeEvents(
+          http,
+          "https://env.example.test",
+        ).pipe(Scope.provide(serviceScope));
 
         // No connected clients yet -> no subscribe call.
         yield* events.syncSubscription;
         assert.equal(rpcCalls.length, 0);
 
         // Connect a client -> triggers events/subscribe.
-        yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+        yield* SubscriptionRef.set(activeSubscribers, 1);
         yield* events.syncSubscription;
         assert.equal(rpcCalls.length, 1);
         assert.equal(rpcCalls[0]?.method, "events/subscribe");
-        assert.equal(rpcCalls[0]?.protocol, "2026-07-28");
         assert.equal(rpcCalls[0]?.params.name, "executor.app_event");
         assert.equal(
-          rpcCalls[0]?.params.delivery.url,
+          rpcCalls[0]?.params.delivery?.url,
           "https://env.example.test/api/mcp-apps/events",
         );
         assert.isTrue(capturedSecret.startsWith("whsec_"));
 
-        const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-        const ts = String(nowSeconds);
-
-        // Challenge verification with valid HMAC returns 200 + challenge.
-        const challengeBody = JSON.stringify({ type: "verification", challenge: "chal-xyz" });
-        const challengeResult = yield* events.handleWebhook({
-          rawBody: challengeBody,
-          webhookId: "msg_1",
-          webhookTimestamp: ts,
-          webhookSignature: signStandardWebhook({
-            secret: capturedSecret,
-            webhookId: "msg_1",
-            webhookTimestamp: ts,
-            rawBody: challengeBody,
-          }),
+        const challenge = { type: "verification", challenge: "chal-xyz" };
+        assert.deepEqual(yield* deliver(events, capturedSecret, challenge), {
+          status: 200,
+          body: { challenge: "chal-xyz" },
         });
-        assert.deepEqual(challengeResult, { status: 200, body: { challenge: "chal-xyz" } });
-        assert.deepEqual(fakePages.notified, []);
-
-        // Invalid signature returns 401.
-        const badSigResult = yield* events.handleWebhook({
-          rawBody: challengeBody,
-          webhookId: "msg_2",
-          webhookTimestamp: ts,
-          webhookSignature: "v1,invalid",
+        assert.equal((yield* deliver(events, "whsec_d3Jvbmc=", challenge)).status, 401);
+        assert.equal((yield* deliver(events, capturedSecret, challenge, 600)).status, 401);
+        assert.equal(yield* Queue.size(changes), 0);
+        const event = { type: "event", name: "executor.app_event", data: { app: "linear" } };
+        assert.deepEqual(yield* deliver(events, capturedSecret, event), {
+          status: 200,
+          body: { ok: true },
         });
-        assert.equal(badSigResult.status, 401);
-
-        // Stale timestamp (>5m) returns 401.
-        const staleTs = String(nowSeconds - 600);
-        const staleResult = yield* events.handleWebhook({
-          rawBody: challengeBody,
-          webhookId: "msg_3",
-          webhookTimestamp: staleTs,
-          webhookSignature: signStandardWebhook({
-            secret: capturedSecret,
-            webhookId: "msg_3",
-            webhookTimestamp: staleTs,
-            rawBody: challengeBody,
-          }),
-        });
-        assert.equal(staleResult.status, 401);
-
-        // Verified executor.app_event emits pagesChanged({ app }).
-        const eventBody = JSON.stringify({
-          type: "event",
-          name: "executor.app_event",
-          data: { app: "linear" },
-        });
-        const eventResult = yield* events.handleWebhook({
-          rawBody: eventBody,
-          webhookId: "msg_4",
-          webhookTimestamp: ts,
-          webhookSignature: signStandardWebhook({
-            secret: capturedSecret,
-            webhookId: "msg_4",
-            webhookTimestamp: ts,
-            rawBody: eventBody,
-          }),
-        });
-        assert.deepEqual(eventResult, { status: 200, body: { ok: true } });
-        assert.deepEqual(fakePages.notified, [{ app: "linear" }]);
+        assert.deepEqual(yield* Queue.takeAll(changes), [{ app: "linear" }]);
 
         const firstSecret = capturedSecret;
         yield* TestClock.adjust(Duration.minutes(59));
@@ -436,9 +304,9 @@ describe("McpAppEvents", () => {
           assert.equal(rpcCalls[index]?.method, "events/subscribe");
           assert.equal(rpcCalls[index + 1]?.method, "events/unsubscribe");
           const params = rpcCalls[index + 1]?.params;
-          assert.equal(params.name, "executor.app_event");
-          assert.deepEqual(params.arguments, {});
-          assert.deepEqual(params.delivery, {
+          assert.equal(params?.name, "executor.app_event");
+          assert.deepEqual(params?.arguments, {});
+          assert.deepEqual(params?.delivery, {
             mode: "webhook",
             url: "https://env.example.test/api/mcp-apps/events",
           });
@@ -447,75 +315,32 @@ describe("McpAppEvents", () => {
   );
 
   describe("Layer 3: subscriptions/listen", () => {
-    const sse = (messages: ReadonlyArray<unknown>, close = true, indent = 0) => {
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          for (const message of messages) {
-            const data = JSON.stringify(message, null, indent).replaceAll("\n", "\ndata: ");
-            controller.enqueue(new TextEncoder().encode(`event: message\ndata: ${data}\n\n`));
-          }
-          if (close) controller.close();
-        },
-      });
-      return new Response(stream, {
-        status: 200,
-        headers: { "content-type": "text/event-stream" },
-      });
-    };
     const ack = { jsonrpc: "2.0", method: "notifications/subscriptions/acknowledged", params: {} };
     const toolsChanged = { jsonrpc: "2.0", method: "notifications/tools/list_changed", params: {} };
 
     const setup = (listen: (listenCall: number) => Response) =>
       Effect.gen(function* () {
-        const fakePages = yield* makeFakeMcpAppPages();
-        const fakeSettings = yield* makeFakeServerSettings();
-        const listens: Array<{ headers: Record<string, string>; body: any }> = [];
-        const http = makeFakeHttpClient(
-          () => ({ status: 404, body: {} }),
-          (request) => {
-            listens.push(request);
-            return listen(listens.length);
-          },
-        );
-        const fakeSink = yield* makeFakeEventSink();
-        const serviceScope = yield* Scope.make();
-        const events = yield* makeMcpAppEvents({ resolvePublicBaseUrl: Effect.succeed(null) }).pipe(
-          Effect.provideService(McpAppPages, fakePages.service),
-          Effect.provideService(ServerSettingsService, fakeSettings.service),
-          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-          Effect.provideService(HttpClient.HttpClient, http),
-          Scope.provide(serviceScope),
-        );
-        /** The next `count` changes clients are told about. */
-        const nextChanges = (count: number) =>
-          PubSub.subscribe(fakePages.pubsub).pipe(
-            Scope.provide(serviceScope),
-            Effect.flatMap((subscription) =>
-              Stream.fromSubscription(subscription).pipe(
-                Stream.take(count),
-                Stream.runCollect,
-                Effect.forkChild,
-              ),
-            ),
-          );
-        return { fakePages, events, listens, serviceScope, nextChanges };
+        const listens: Rpc[] = [];
+        const http = makeFakeHttpClient(unsupported, (request) => {
+          listens.push(request);
+          return listen(listens.length);
+        });
+        return { ...(yield* makeEvents(http)), listens };
       });
 
     it.effect("turns the server's tools/list_changed into one catalog change per burst", () =>
       Effect.gen(function* () {
-        const { fakePages, events, listens, serviceScope, nextChanges } = yield* setup(() =>
+        const { activeSubscribers, changes, events, listens } = yield* setup(() =>
           sse([ack, toolsChanged, toolsChanged, toolsChanged], true, 2),
         );
         // Nobody is connected, so nothing listens.
         yield* events.syncSubscription;
         assert.equal(listens.length, 0);
 
-        const changes = yield* nextChanges(1);
-        yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+        yield* SubscriptionRef.set(activeSubscribers, 1);
         yield* events.syncSubscription;
         yield* events.syncSubscription;
-        assert.deepEqual(yield* Fiber.join(changes), [{ catalog: true }]);
-        assert.deepEqual(fakePages.notified, [{ catalog: true }]);
+        assert.deepEqual(yield* Queue.takeAll(changes), [{ catalog: true }]);
 
         // One stream, however often sync runs.
         assert.equal(listens.length, 1);
@@ -529,40 +354,35 @@ describe("McpAppEvents", () => {
           "2026-07-28",
         );
         assert.deepEqual(call.body.params._meta["io.modelcontextprotocol/clientCapabilities"], {});
-
-        yield* Scope.close(serviceScope, Exit.void);
       }),
     );
 
     it.effect("reconnects a closed stream, then re-lists for what the gap missed", () =>
       Effect.gen(function* () {
-        const { fakePages, events, listens, serviceScope, nextChanges } = yield* setup((call) =>
+        const { activeSubscribers, changes, events, listens } = yield* setup((call) =>
           call === 1 ? sse([ack, toolsChanged]) : sse([ack], false),
         );
-        const first = yield* nextChanges(1);
-        yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+        yield* SubscriptionRef.set(activeSubscribers, 1);
         yield* events.syncSubscription;
-        yield* Fiber.join(first);
+        assert.deepEqual(yield* Queue.take(changes), { catalog: true });
         assert.equal(listens.length, 1);
 
-        const reconnected = yield* nextChanges(1);
         yield* TestClock.adjust(Duration.seconds(15));
-        assert.deepEqual(yield* Fiber.join(reconnected), [{ catalog: true }]);
+        assert.deepEqual(yield* Queue.takeAll(changes), [{ catalog: true }]);
         assert.equal(listens.length, 2);
 
         // The last client leaving ends the stream for good.
-        yield* SubscriptionRef.set(fakePages.activeSubscribers, 0);
+        yield* SubscriptionRef.set(activeSubscribers, 0);
         yield* events.syncSubscription;
         yield* TestClock.adjust(Duration.seconds(60));
         assert.equal(listens.length, 2);
-        yield* Scope.close(serviceScope, Exit.void);
       }),
     );
 
     it.effect("asks a server that cannot push once, and not again", () =>
       Effect.gen(function* () {
         const requested = Promise.withResolvers<void>();
-        const { fakePages, events, listens, serviceScope } = yield* setup(() => {
+        const { activeSubscribers, changes, events, listens } = yield* setup(() => {
           requested.resolve();
           return new Response(
             JSON.stringify({
@@ -572,47 +392,32 @@ describe("McpAppEvents", () => {
             { status: 200, headers: { "content-type": "application/json" } },
           );
         });
-        yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+        yield* SubscriptionRef.set(activeSubscribers, 1);
         yield* events.syncSubscription;
         yield* Effect.promise(() => requested.promise);
         yield* events.syncSubscription;
         yield* TestClock.adjust(Duration.minutes(5));
         assert.equal(listens.length, 1);
-        assert.deepEqual(fakePages.notified, []);
-        yield* Scope.close(serviceScope, Exit.void);
+        assert.equal(yield* Queue.size(changes), 0);
       }),
     );
   });
 
   it.effect("Layer 2 degrades silently when MCP server does not support events/subscribe", () =>
     Effect.gen(function* () {
-      const fakePages = yield* makeFakeMcpAppPages();
-      const fakeSettings = yield* makeFakeServerSettings();
       let calls = 0;
 
       const http = makeFakeHttpClient(({ body }) => {
         calls += 1;
-        return {
-          status: 200,
-          body: {
-            jsonrpc: "2.0",
-            id: body.id,
-            error: { code: -32601, message: "Method not found" },
-          },
-        };
+        return Response.json({
+          jsonrpc: "2.0",
+          id: body.id,
+          error: { code: -32601, message: "Method not found" },
+        });
       });
+      const { activeSubscribers, events } = yield* makeEvents(http, "https://env.example.test");
 
-      const fakeSink = yield* makeFakeEventSink();
-      const events = yield* makeMcpAppEvents({
-        resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
-      }).pipe(
-        Effect.provideService(McpAppPages, fakePages.service),
-        Effect.provideService(ServerSettingsService, fakeSettings.service),
-        Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-        Effect.provideService(HttpClient.HttpClient, http),
-      );
-
-      yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+      yield* SubscriptionRef.set(activeSubscribers, 1);
       yield* events.syncSubscription;
       yield* events.syncSubscription;
       // Only attempted once; marked unsupported for this server fingerprint.
@@ -624,70 +429,28 @@ describe("McpAppEvents", () => {
     "Layer 2 consumes an open SSE subscribe reply without waiting for EOF and times out stalled bodies",
     () =>
       Effect.gen(function* () {
-        const fakePages = yield* makeFakeMcpAppPages();
-        const fakeSettings = yield* makeFakeServerSettings();
         let attempt = 0;
         let capturedSecret = "";
 
-        const http = HttpClient.make((request) =>
-          Effect.sync(() => {
-            attempt += 1;
-            const rawBody =
-              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
-            const parsedBody = rawBody.length > 0 ? JSON.parse(rawBody) : {};
-            if (parsedBody.method === "subscriptions/listen") {
-              attempt -= 1;
-              return HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 }));
-            }
-
-            if (attempt === 1) {
-              // Stalled body after headers: never emits data or closes.
-              const stalledStream = new ReadableStream<Uint8Array>({
-                start() {},
-              });
-              return HttpClientResponse.fromWeb(
-                request,
-                new Response(stalledStream, {
-                  status: 200,
-                  headers: { "content-type": "application/json" },
-                }),
-              );
-            }
-
-            capturedSecret = parsedBody.params?.delivery?.secret ?? "";
-            // Open SSE stream: emits JSON-RPC reply then stays open indefinitely.
-            const sseStream = new ReadableStream<Uint8Array>({
-              start(controller) {
-                const payload = JSON.stringify({
-                  jsonrpc: "2.0",
-                  id: parsedBody.id,
-                  result: { subscriptionId: "sub_sse" },
-                });
-                controller.enqueue(new TextEncoder().encode(`data: ${payload}\n\n`));
-              },
+        const http = makeFakeHttpClient(({ body }) => {
+          if (++attempt === 1)
+            return new Response(new ReadableStream(), {
+              headers: { "content-type": "application/json" },
             });
-            return HttpClientResponse.fromWeb(
-              request,
-              new Response(sseStream, {
-                status: 200,
-                headers: { "content-type": "text/event-stream" },
-              }),
-            );
-          }),
-        );
+          capturedSecret = body.params.delivery?.secret ?? "";
+          return sse(
+            [{ jsonrpc: "2.0", id: body.id, result: { subscriptionId: "sub_sse" } }],
+            false,
+          );
+        });
 
-        const fakeSink = yield* makeFakeEventSink();
-        const events = yield* makeMcpAppEvents({
-          resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
-        }).pipe(
-          Effect.provideService(McpAppPages, fakePages.service),
-          Effect.provideService(ServerSettingsService, fakeSettings.service),
-          Effect.provideService(EventSink.EventSinkV2, fakeSink.service),
-          Effect.provideService(HttpClient.HttpClient, http),
+        const { activeSubscribers, changes, events } = yield* makeEvents(
+          http,
+          "https://env.example.test",
         );
 
         // First sync hits stalled body -> times out after 15s and releases syncLock cleanly.
-        yield* SubscriptionRef.set(fakePages.activeSubscribers, 1);
+        yield* SubscriptionRef.set(activeSubscribers, 1);
         const stalledFiber = yield* Effect.forkChild(events.syncSubscription);
         yield* TestClock.adjust(Duration.seconds(15));
         yield* Fiber.join(stalledFiber);
@@ -701,25 +464,13 @@ describe("McpAppEvents", () => {
         }
         assert.isTrue(capturedSecret.startsWith("whsec_"));
 
-        const ts = String(Math.floor((yield* Clock.currentTimeMillis) / 1000));
-        const eventBody = JSON.stringify({
+        const result = yield* deliver(events, capturedSecret, {
           type: "event",
           name: "executor.app_event",
           data: { app: "crm" },
         });
-        const result = yield* events.handleWebhook({
-          rawBody: eventBody,
-          webhookId: "msg_sse_1",
-          webhookTimestamp: ts,
-          webhookSignature: signStandardWebhook({
-            secret: capturedSecret,
-            webhookId: "msg_sse_1",
-            webhookTimestamp: ts,
-            rawBody: eventBody,
-          }),
-        });
         assert.deepEqual(result, { status: 200, body: { ok: true } });
-        assert.deepEqual(fakePages.notified, [{ app: "crm" }]);
+        assert.deepEqual(yield* Queue.takeAll(changes), [{ app: "crm" }]);
       }),
   );
 });

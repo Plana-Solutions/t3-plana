@@ -217,6 +217,8 @@ const SERVER_PROBE_INTERVAL = Duration.millis(250);
 const SERVER_PROBE_TIMEOUT = Duration.seconds(5);
 const READY_KEPT = Duration.seconds(10);
 
+type Slot<A> = { current: Deferred.Deferred<A> | undefined };
+
 const STARTING: SandboxReadiness = { status: "starting" };
 const READY: SandboxReadiness = { status: "ready" };
 const failed = (
@@ -231,8 +233,8 @@ const isFreshRestore = (boot: SandboxBootPhase | null | undefined, nowMs: number
   boot?.phase === "restoring" && nowMs - boot.updatedAtMs < RESTORE_HEARTBEAT_FRESHNESS_MS;
 
 export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
-  let inflight: Deferred.Deferred<SandboxReadiness> | undefined;
-  let inflightUnlinked: Deferred.Deferred<SandboxUnlinkedEnsureResult> | undefined;
+  const inflight: Slot<SandboxReadiness> = { current: undefined };
+  const inflightUnlinked: Slot<SandboxUnlinkedEnsureResult> = { current: undefined };
   let readyCache: { readonly httpBaseUrl: string; readonly untilMillis: number } | undefined;
 
   const probeServer = Effect.fnUntraced(function* (
@@ -310,10 +312,7 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
   });
 
   const launchSingleFlight = <A>(
-    slot: {
-      get: () => Deferred.Deferred<A> | undefined;
-      set: (d: Deferred.Deferred<A> | undefined) => void;
-    },
+    slot: Slot<A>,
     fallback: A,
     crashMessage: string,
     run: Effect.Effect<A, never, R>,
@@ -321,9 +320,9 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     Effect.uninterruptible(
       Effect.gen(function* () {
         const started = Deferred.makeUnsafe<A>();
-        slot.set(started);
+        slot.current = started;
         const release = Effect.sync(() => {
-          if (slot.get() === started) slot.set(undefined);
+          if (slot.current === started) slot.current = undefined;
         });
         yield* Effect.suspend(() =>
           operations.background(
@@ -348,22 +347,9 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
       }),
     );
 
-  const wakeSlot = {
-    get: () => inflight,
-    set: (d: Deferred.Deferred<SandboxReadiness> | undefined) => {
-      inflight = d;
-    },
-  };
-  const unlinkedSlot = {
-    get: () => inflightUnlinked,
-    set: (d: Deferred.Deferred<SandboxUnlinkedEnsureResult> | undefined) => {
-      inflightUnlinked = d;
-    },
-  };
-
   const waitForServer = Effect.fnUntraced(function* (target: SandboxWakeTarget) {
-    if (inflightUnlinked) {
-      const result = yield* Deferred.await(inflightUnlinked);
+    if (inflightUnlinked.current) {
+      const result = yield* Deferred.await(inflightUnlinked.current);
       if (result.status === "failed" || result.status === "unavailable")
         return failed("wake_failed");
     }
@@ -375,9 +361,9 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
       return READY;
     }
     const wakeResult =
-      inflight ??
+      inflight.current ??
       (yield* launchSingleFlight(
-        wakeSlot,
+        inflight,
         failed("wake_failed"),
         "Sandbox wake crashed",
         wake(target).pipe(
@@ -406,13 +392,13 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
       ),
     ensureUnlinked: Effect.fnUntraced(function* (userId: string, orgId: string, linkGrant: string) {
       const ensureResult =
-        inflightUnlinked ??
+        inflightUnlinked.current ??
         (yield* Effect.sync(() => {
           readyCache = undefined;
         }).pipe(
           Effect.andThen(
             launchSingleFlight<SandboxUnlinkedEnsureResult>(
-              unlinkedSlot,
+              inflightUnlinked,
               { status: "failed", reason: "ensure_failed" },
               "Unlinked sandbox ensure crashed",
               operations.ensureUnlinked(userId, orgId, linkGrant).pipe(

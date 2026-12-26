@@ -16,7 +16,6 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { MCP_APP_OUTPUT_KEY } from "./mcpApp.ts";
@@ -525,37 +524,15 @@ function makeCustomerProjection(answerable: boolean) {
     ...(page.messages === undefined ? {} : { messages: page.messages.map(message) }),
   });
 
-  const projectStreamItem = memoize(
-    (
-      value: Exclude<OrchestrationV2ThreadStreamItem, { readonly kind: "text-delta" }>,
-    ): Exclude<OrchestrationV2ThreadStreamItem, { readonly kind: "text-delta" }> => {
-      switch (value.kind) {
-        case "event":
-          return { ...value, event: event(value.event) };
-        case "snapshot":
-          return { ...value, projection: thread(value.projection) };
-        case "synchronized":
-        case "unknown-event":
-          return value;
-      }
-    },
-  );
-  const streamItem = <
-    T extends Exclude<OrchestrationV2ThreadStreamItem, { readonly kind: "text-delta" }>,
-  >(
-    value: T,
-  ) => projectStreamItem(value) as T;
-
-  return { item, event, appThread, thread, history, streamItem } as const;
+  return { item, event, appThread, thread, history } as const;
 }
 
+export const customerOwner = makeCustomerProjection(true);
 export const {
   item: customerItem,
   event: customerEvent,
   appThread: customerAppThread,
   thread: customerThread,
   history: customerHistory,
-  streamItem: customerStreamItem,
-} = makeCustomerProjection(true);
-
+} = customerOwner;
 export const customerReadOnly = makeCustomerProjection(false);

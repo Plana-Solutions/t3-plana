@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { eq } from "drizzle-orm";
 
 import * as RelayTokens from "../auth/RelayTokens.ts";
@@ -30,13 +29,6 @@ export const SandboxEnsureJob = Schema.Struct({
 });
 export type SandboxEnsureJob = typeof SandboxEnsureJob.Type;
 const decodeJob = Schema.decodeUnknownEffect(SandboxEnsureJob);
-export const decodeCreatedUser = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    id: TrimmedNonEmptyString,
-    orgId: TrimmedNonEmptyString,
-    memberId: Schema.optionalKey(TrimmedNonEmptyString),
-  }),
-);
 
 export class SandboxEnsureQueue extends Context.Service<
   SandboxEnsureQueue,
@@ -45,20 +37,6 @@ export class SandboxEnsureQueue extends Context.Service<
 
 export const layerNoop = Layer.succeed(SandboxEnsureQueue, {
   send: Effect.fn("SandboxEnsureQueue.send")(() => Effect.void),
-});
-
-export const handleUserCreated = Effect.fn("relay.sandbox_ensure.user_created")(function* (
-  job: SandboxEnsureJob,
-) {
-  const ensures = yield* SandboxEnsureQueue;
-  return yield* ensures.send(job).pipe(
-    Effect.as(HttpServerResponse.empty({ status: 200 })),
-    Effect.catch((cause) =>
-      Effect.logError("Could not queue a new account's sandbox", { cause }).pipe(
-        Effect.as(HttpServerResponse.empty({ status: 500 })),
-      ),
-    ),
-  );
 });
 
 const hasPendingDeletion = Effect.fn("relay.sandbox_ensure.has_pending_deletion")(function* (

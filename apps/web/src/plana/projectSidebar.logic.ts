@@ -2,6 +2,9 @@ import {
   isListedThreadLineage,
   EXECUTOR_TRACKER,
   EXECUTOR_HOST,
+  ExecutorCase,
+  ExecutorCaseState,
+  ExecutorItemsPage,
   executorDeskScope,
   McpAppContextObject,
   threadIssueKeysEqual,
@@ -50,20 +53,9 @@ const PropertyRef = Schema.Struct({
 });
 export type PropertySelection = typeof PropertyRef.Type;
 
-const ProjectState = Schema.Struct({
-  name: Schema.String,
-  displayName: Text,
-  category: Schema.String,
-  closeReason: Text,
-});
 const ProjectCase = Schema.Struct({
-  key: Schema.String,
-  displayKey: Text,
-  title: Schema.String,
-  url: Text,
-  desk: Schema.String,
-  state: ProjectState,
-  states: Schema.optional(Schema.Array(ProjectState)),
+  ...ExecutorCase.fields,
+  states: Schema.optional(Schema.Array(ExecutorCaseState)),
   properties: Schema.optional(Schema.Array(PropertyRef)),
   sidebarSections: Schema.optional(
     Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
@@ -80,9 +72,17 @@ const Property = Schema.Struct({
   subtitle: Text,
   archived: Schema.optional(Schema.Boolean),
 });
-const decodeItemsPage = Schema.decodeUnknownOption(
-  Schema.Struct({ items: Schema.Array(Schema.Unknown) }),
-);
+const decodeItemsPage = Schema.decodeUnknownOption(ExecutorItemsPage);
+
+// Flags of a different type are read as absent or false rather than dropping the page.
+const ListPage = Schema.Struct({
+  ...ExecutorItemsPage.fields,
+  nextCursor: Schema.optional(Schema.Unknown),
+  supportsPropertyUpdates: Schema.optionalKey(Schema.Unknown),
+  supportsProjectDeletion: Schema.optionalKey(Schema.Unknown),
+});
+const decodeListPageOption = Schema.decodeUnknownOption(ListPage);
+export const decodeListPage = (raw: unknown) => Option.getOrUndefined(decodeListPageOption(raw));
 const decodeItems = <A>(item: Schema.Codec<A, unknown>) => {
   const decodeItem = Schema.decodeUnknownOption(item);
   return (structured: unknown): ReadonlyArray<A> =>
@@ -96,42 +96,15 @@ export const decodeProjectCases = decodeItems(ProjectCase);
 const decodeOneCase = Schema.decodeUnknownOption(ProjectCase);
 export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCase> =>
   Option.toArray(decodeOneCase(structured));
-const isCasePage = Schema.is(
-  Schema.Struct({
-    view: Schema.Literal("case"),
-    case: ProjectCase,
-    section: Text,
-  }),
-);
-
-// Earlier Executor replies carry the resolved project but no pageLink.
-export function legacyProjectLink(tool: string, data: unknown) {
-  if (!tool.endsWith(".show_case") || !isCasePage(data)) return undefined;
-  const { desk, key, title, deletedAt } = data.case;
-  if (deletedAt || !desk || !key || !title) return undefined;
-  return { title, arguments: { desk, key, ...(data.section ? { section: data.section } : {}) } };
-}
-
 export const decodeProperties = decodeItems(Property);
 
-function safeHttpsUrl(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  try {
-    return new URL(raw).protocol === "https:" ? raw : undefined;
-  } catch {
-    return undefined;
-  }
+export interface ProjectFileTarget {
+  readonly appId: string;
+  readonly desk: string;
+  readonly caseKey: string;
+  readonly key: string;
+  readonly name: string;
 }
-
-export const ProjectFileTarget = Schema.Struct({
-  appId: Schema.NonEmptyString,
-  desk: Schema.NonEmptyString,
-  caseKey: Schema.NonEmptyString,
-  key: Schema.NonEmptyString,
-  name: Schema.NonEmptyString,
-});
-export type ProjectFileTarget = typeof ProjectFileTarget.Type;
-export const isProjectFileTarget = Schema.is(ProjectFileTarget);
 
 const decodePresignResult = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -153,8 +126,8 @@ export function decodeProjectFileAccess(
   file: Pick<ProjectFileTarget, "desk" | "caseKey" | "key">,
 ) {
   const grant = Option.getOrNull(decodePresignResult(structured));
-  const url = safeHttpsUrl(grant?.presignedUrl ?? grant?.url);
-  if (!grant || !url) return null;
+  const url = grant?.presignedUrl ?? grant?.url;
+  if (!grant || !url || URL.parse(url)?.protocol !== "https:") return null;
   const path = grant.sandboxPath;
   const context = grant.modelContext;
   return {

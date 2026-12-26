@@ -241,7 +241,7 @@ export function DocumentSidebar({
   ) : null;
 }
 
-export function DocumentLibraryButton(
+function DocumentLibraryButton(
   props: Pick<ComponentProps<typeof SidebarMenuButton>, "isActive" | "onClick" | "render">,
 ) {
   const gt = useGT();

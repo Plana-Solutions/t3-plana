@@ -1,12 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { AppWindowIcon, Building2Icon, FilesIcon, LayoutDashboardIcon } from "lucide-react";
+import { Building2Icon, FilesIcon, LayoutDashboardIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
 import { planaCatalogFor } from "./projectSidebarState";
 import { appPageLinkProps } from "../mcpAppPages/McpAppPagesSidebarGroup";
-import { useDocumentTarget, localDocumentsEnabled } from "./localDocuments/LocalDocumentsButton";
 import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
 import { useRightPanelStore } from "../rightPanelStore";
 import { isReadOnlyPageTool, type ProjectCase, type PropertyApp } from "./projectSidebar.logic";
@@ -25,9 +24,6 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const { desk, key, title, state, properties, sidebarSections } = project;
   const files = sidebarSections?.find((section) => section.id === "files");
   const shown = useAtomValue(planaCatalogFor(environmentId))?.shown ?? [];
-  const documents = useDocumentTarget(environmentId);
-  const library = documents?.projectTool;
-  const browserLibrary = localDocumentsEnabled && documents !== null && !documents.app;
   const pageLink = (pageTool: string, args: Record<string, unknown>) =>
     appPageLinkProps(environmentId, pageTool, { args }, isReadOnlyPageTool(shown, pageTool));
   const closePopover = () =>
@@ -35,15 +31,7 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   return (
     <ThreadDetailsCard
       {...card}
-      contentKey={JSON.stringify([
-        desk,
-        key,
-        title,
-        state.name,
-        properties?.length,
-        files?.id,
-        Boolean(library || browserLibrary),
-      ])}
+      contentKey={JSON.stringify([desk, key, title, state.name, properties?.length, files?.id])}
     >
       {() => (
         <div className="p-2 text-sm">
@@ -73,28 +61,6 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
               >
                 <FilesIcon />
                 <span className="truncate">{files.label}</span>
-              </Link>
-            )}
-            {library && (
-              <Link
-                className={row}
-                onClick={closePopover}
-                {...pageLink(library, { project: { app: app.id, desk, key } })}
-              >
-                <AppWindowIcon />
-                <span className="truncate">{gt`Working documents`}</span>
-              </Link>
-            )}
-            {browserLibrary && (
-              <Link
-                className={row}
-                to="/$environmentId/pages/local/documents"
-                onClick={closePopover}
-                params={{ environmentId }}
-                search={{ project: { app: app.id, desk, key, title } }}
-              >
-                <AppWindowIcon />
-                <span className="truncate">{gt`Working documents`}</span>
               </Link>
             )}
             <Link

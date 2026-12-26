@@ -707,7 +707,6 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "html-render";
-      sourceThreadId: ThreadId;
       id: string;
       createdAt: string;
       htmlRender: HtmlRenderReference;
@@ -2410,7 +2409,6 @@ export function deriveMessagesTimelineRows(
     if (timelineEntry.kind === "html-render") {
       nextRows.push({
         kind: "html-render",
-        sourceThreadId: timelineEntry.sourceThreadId,
         id: timelineEntry.id,
         historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
@@ -3086,11 +3084,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "html-render": {
       // Tool updates rebuild entries; preserve frames for unchanged pages.
       const bh = b as typeof a;
-      return (
-        a.sourceThreadId === bh.sourceThreadId &&
-        a.createdAt === bh.createdAt &&
-        htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender)
-      );
+      return a.createdAt === bh.createdAt && htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender);
     }
 
     case "sent-message": {

@@ -67,7 +67,7 @@ interface Progress {
   readonly skipped: number;
 }
 
-export async function uploadFolder(
+async function uploadFolder(
   { apiUrl, orgId, getBearerToken }: ControlPlaneConnection,
   files: ReturnType<typeof prepareFolder>["files"],
   { added, skipped }: Progress,

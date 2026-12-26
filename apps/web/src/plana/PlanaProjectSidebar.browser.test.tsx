@@ -33,8 +33,9 @@ vi.mock("../state/entities", { spy: true });
 vi.mock("../state/query", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
+const openScratchProject = vi.hoisted(() => vi.fn<() => Promise<{ id: string } | null>>());
 vi.mock("../hooks/useScratchProject", () => ({
-  useScratchProject: () => ({ openScratchProject: async () => null }),
+  useScratchProject: () => ({ openScratchProject }),
 }));
 vi.mock(import("../mcpAppPages/state"), async (original) => {
   const actual = await original();
@@ -239,7 +240,6 @@ const target = {
   apps,
   hidden: [],
   server: "executor",
-  deskProjects: new Map([[`${APP_ID}/general`, scopeProjectRef(environmentId, hiddenProjectId)]]),
 };
 
 describe("PlanaProjectSidebar in Chromium", () => {
@@ -405,6 +405,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     });
     await expect.element(looseChat).toHaveAttribute("data-active", "false");
 
+    openScratchProject.mockResolvedValue({ id: hiddenProjectId });
     await userEvent.click(screen.getByText(cases[0]!.title));
 
     const linkedDraft = {
@@ -484,6 +485,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByText("Filer").elements()).toHaveLength(0);
 
     expect(screen.getByText(closedCase.title).elements()).toHaveLength(0);
+    openScratchProject.mockResolvedValue(null);
     await userEvent.click(screen.getByRole("button", { name: "Avslutade" }));
     await userEvent.click(screen.getByText(closedCase.title));
     await vi.waitFor(() => {

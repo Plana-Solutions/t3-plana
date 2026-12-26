@@ -1653,11 +1653,9 @@ const IssueTrackerRpcError = Schema.Union([
   EnvironmentAuthorizationError,
 ]);
 
-/** Every standalone tracker this server ships, each with its connection probed afresh unless `bindingsOnly` is set. */
+/** Every standalone tracker this server ships, each with its connection probed afresh. */
 const WsIssueTrackersListRpc = Rpc.make(WS_METHODS.issueTrackersList, {
-  payload: Schema.Struct({
-    bindingsOnly: Schema.optionalKey(Schema.Boolean),
-  }),
+  payload: Schema.Struct({}),
   success: IssueTrackerConnectionList,
   error: IssueTrackerRpcError,
 });

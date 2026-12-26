@@ -59,7 +59,6 @@ import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
 import { ProjectPropertyAction } from "../plana/ProjectPropertyAction";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
-  deskProjectsFor,
   projectChatTarget,
   resolveProjectChatLink,
   beginProjectNavigation,
@@ -416,8 +415,7 @@ function ProjectChatAction({
   app: PropertyApp;
   project: ProjectCase;
 }) {
-  const desks = useAtomValue(deskProjectsFor(environmentId));
-  const chat = projectChatTarget(environmentId, app, project, desks);
+  const chat = projectChatTarget(environmentId, app, project);
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject } = useScratchProject();

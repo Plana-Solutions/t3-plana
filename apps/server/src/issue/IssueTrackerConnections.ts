@@ -42,8 +42,6 @@ export class IssueTrackerConnections extends Context.Service<
   {
     /** Every standalone tracker account, each probed against its stored credential, and the bindings. */
     readonly list: Effect.Effect<IssueTrackerConnectionList, IssueTrackerConnectionError>;
-    /** Only local project bindings from SQLite, without probing any remote issue tracker. */
-    readonly listBindings: Effect.Effect<IssueTrackerConnectionList, IssueTrackerConnectionError>;
     /**
      * Vets the credential with the tracker and stores it only when the tracker accepts it. A null
      * token removes the stored one and unbinds every project that pointed at the account.
@@ -159,21 +157,6 @@ const make = Effect.gen(function* () {
           : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
       ),
     );
-
-  const listBindings: IssueTrackerConnections["Service"]["listBindings"] = bindings.list().pipe(
-    Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
-    Effect.map((bound) => {
-      const all = [...bound];
-      return {
-        trackers: [],
-        accounts: [],
-        bindings: Object.fromEntries(all.filter(([, binding]) => binding.accountId === undefined)),
-        accountBindings: Object.fromEntries(
-          all.filter(([, binding]) => binding.accountId !== undefined),
-        ),
-      };
-    }),
-  );
 
   const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
     trackers: Effect.forEach(registry.standalone, (api) => current(api, null), { concurrency: 4 }),
@@ -366,7 +349,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
   }, accountLock.withPermits(1));
 
-  return IssueTrackerConnections.of({ list, listBindings, connect, bindProject });
+  return IssueTrackerConnections.of({ list, connect, bindProject });
 });
 
 export const layer = Layer.effect(IssueTrackerConnections, make);

@@ -19,7 +19,6 @@ import {
   type EnvironmentId,
   type InitialThreadIssue,
   type McpAppPagesApp,
-  type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { Link, useRouter } from "@tanstack/react-router";
@@ -95,7 +94,6 @@ import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
 import { FolderImport } from "./FolderImport";
 import {
   OPEN_PROJECTS,
-  planaDeskProjects,
   planaNewChat,
   projectChatTarget,
   selectedProject,
@@ -153,7 +151,6 @@ interface PlanaSidebarTarget {
   readonly apps: ReadonlyArray<McpAppPagesApp>;
   readonly hidden: ReadonlyArray<string>;
   readonly server: string;
-  readonly deskProjects: ReadonlyMap<string, ScopedProjectRef | null> | null;
 }
 
 interface PendingCatalog {
@@ -166,7 +163,6 @@ interface PendingCatalog {
 export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   const catalog = useAtomValue(planaCatalog);
   useCacheSidebarCatalog(catalog?.environmentId, catalog?.livePages, catalog?.hidden);
-  const deskProjects = useAtomValue(planaDeskProjects);
   if (!catalog?.app) return catalog;
   const { environmentId, pages, hidden, shown, app } = catalog;
   return {
@@ -188,7 +184,6 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
     apps: pages.apps,
     hidden,
     server: pages.server,
-    deskProjects,
   };
 }
 
@@ -709,7 +704,7 @@ function ClosedProjects(props: {
 }
 
 function useOpenProject(
-  { environmentId, app, deskProjects }: PlanaSidebarTarget,
+  { environmentId, app }: PlanaSidebarTarget,
   canOperate: boolean,
   onNavigate?: () => void,
 ) {
@@ -721,7 +716,7 @@ function useOpenProject(
     if (!canOperate) return;
     const isCurrent = beginProjectNavigation(router, environmentId, app.id);
     onNavigate?.();
-    const chat = projectChatTarget(environmentId, app, project, deskProjects);
+    const chat = projectChatTarget(environmentId, app, project);
     if (chat) {
       const started = await startProjectChat(chat, {
         router,
@@ -1530,7 +1525,7 @@ function ProjectView(props: {
   const listsLinkedThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
   const key = project === undefined ? null : caseIssueKey(app.id, project);
-  const chat = projectChatTarget(environmentId, app, project, target.deskProjects);
+  const chat = projectChatTarget(environmentId, app, project);
   const linked = useEnvironmentQuery(
     key !== null && listsLinkedThreads
       ? issueEnvironment.linkedThreads({ environmentId, input: key })

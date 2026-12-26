@@ -42,11 +42,11 @@ interface InviteInput {
 }
 
 export class InviteError extends Schema.TaggedError<InviteError>()("InviteError", {
-  reason: Schema.Union([
-    Schema.Literal("organization_not_found"),
-    Schema.Literal("already_member"),
-    Schema.Literal("in_other_organization"),
-    Schema.Literal("email_failed"),
+  reason: Schema.Literals([
+    "organization_not_found",
+    "already_member",
+    "in_other_organization",
+    "email_failed",
   ]),
   cause: Schema.optional(Schema.Defect()),
 }) {
@@ -59,6 +59,17 @@ export const isInviteError = Schema.is(InviteError);
 
 const newToken = (): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+
+export const findOwner = async (context: InviteContext, organizationId: string) => {
+  const members = await context.adapter.findMany<{ userId: string; role: string }>({
+    model: "member",
+    where: [
+      { field: "organizationId", value: organizationId },
+      { field: "role", value: "owner", operator: "contains" },
+    ],
+  });
+  return members.find((row) => primaryRole(row.role) === "owner");
+};
 
 export const isActivated = (found: {
   readonly user: { readonly emailVerified: boolean };
@@ -165,16 +176,7 @@ export const inviteMember = async (
       // A concurrent invite can win the unique userId insert. Apply the same rules to its row.
       member = await pendingMembership();
       if (!member) {
-        if (
-          initialOwner &&
-          (await context.adapter.findOne({
-            model: "member",
-            where: [
-              { field: "organizationId", value: organization.id },
-              { field: "role", value: "owner", operator: "contains" },
-            ],
-          }))
-        )
+        if (initialOwner && (await findOwner(context, organization.id)))
           throw new InviteError({ reason: "already_member" });
         throw error;
       }
@@ -225,7 +227,7 @@ export const Email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\
 const InviteBody = Schema.toStandardSchemaV1(
   Schema.Struct({
     email: Email,
-    role: Schema.Union([Schema.Literal("admin"), Schema.Literal("member")]),
+    role: Schema.Literals(["admin", "member"]),
   }),
 );
 

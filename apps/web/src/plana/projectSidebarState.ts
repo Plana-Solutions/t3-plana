@@ -190,21 +190,7 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
     return hosted
       ? { environmentId, app: null, loading: false, catalogOnly: false, livePages, hidden }
       : null;
-  const rowApps = pages.rowApps?.filter((id) => !hidden.includes(id));
-  if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app, livePages };
-  const detail = AsyncResult.getOrElse(
-    get(mcpAppPages.pages({ environmentId, input: { rowApps } })),
-    () => null,
-  );
-  const shown =
-    detail?._tag === "ready" && detail.server === pages.server
-      ? visible.map((entry) =>
-          rowApps.includes(entry.id)
-            ? { ...entry, rows: detail.apps.find((other) => other.id === entry.id)?.rows ?? [] }
-            : entry,
-        )
-      : visible;
-  return { environmentId, pages, hidden, shown, app, livePages };
+  return { environmentId, pages, hidden, shown: visible, app, livePages };
 }
 
 export const planaChatEnvironment = Atom.map(
@@ -266,38 +252,6 @@ export function projectCaseRead(
   });
 }
 
-export function projectFilesRead(
-  environmentId: EnvironmentId,
-  pageTool: string,
-  name: string,
-  args: Record<string, unknown>,
-) {
-  const app = pageAppId(pageTool);
-  if (
-    pageTool !== `${app}.show_case` ||
-    name !== `${app}.show_files` ||
-    typeof args.desk !== "string" ||
-    typeof args.caseKey !== "string" ||
-    (args.cursor !== undefined && typeof args.cursor !== "string") ||
-    Object.keys(args).some(
-      (key) => args[key] !== undefined && key !== "desk" && key !== "caseKey" && key !== "cursor",
-    )
-  )
-    return undefined;
-  return appToolResult({
-    environmentId,
-    input: {
-      pageTool,
-      readOnlyName: name,
-      arguments: {
-        desk: args.desk,
-        caseKey: args.caseKey,
-        ...(args.cursor === undefined ? {} : { cursor: args.cursor }),
-      },
-    },
-  });
-}
-
 const pageLimits = Atom.family((key: PageRequest) =>
   Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.readOnlyName}`)),
 );
@@ -308,7 +262,7 @@ const pageChain = Atom.family((key: PageRequest) =>
     let request = appToolResult(key);
     const seen = new Set<string>();
     const items: unknown[] = [];
-    let lastPage: Record<string, unknown> | undefined;
+    let lastPage: { hasClosed: boolean; nextCursor: string } | undefined;
     for (;;) {
       const result = AsyncResult.map(
         get(request),
@@ -325,17 +279,18 @@ const pageChain = Atom.family((key: PageRequest) =>
           : { result };
       }
       items.push(...page.items);
+      const hasClosed = lastPage?.hasClosed ?? page.hasClosed === true;
       const cursor = page.nextCursor;
       const more = typeof cursor === "string" && cursor.length > 0 && !seen.has(cursor);
       if (!more || seen.size + 1 >= limit) {
         return {
           result: AsyncResult.success(
-            { ...page, items, nextCursor: more ? cursor : null },
+            { items, hasClosed, nextCursor: more ? cursor : null },
             { waiting: result.waiting },
           ),
         };
       }
-      lastPage = { ...page, nextCursor: cursor };
+      lastPage = { hasClosed, nextCursor: cursor };
       seen.add(cursor);
       request = appToolResult({
         ...key,

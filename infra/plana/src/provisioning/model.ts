@@ -3,10 +3,6 @@ import { executorOrigin } from "../../../executor/src/origin.ts";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-export const decodeExecutorConnections = Schema.decodeUnknownExit(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.NonEmptyString)),
-);
-
 export const executorNextOrigin = executorOrigin("prod");
 
 /** The connection-scoped MCP URL; workspace grants are bound to this exact string. */

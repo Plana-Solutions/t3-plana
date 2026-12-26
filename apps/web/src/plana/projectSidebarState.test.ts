@@ -1,7 +1,7 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { AtomRegistry } from "effect/reactivity";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   caseDisplayKey,
@@ -18,7 +18,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { createMemoryStorage } from "../lib/storage";
-import { appTool, projectFilesRead, planaSidebarView, enterPlanaPage } from "./projectSidebarState";
+import { planaSidebarView, enterPlanaPage } from "./projectSidebarState";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread-1"));
@@ -58,31 +58,6 @@ describe("Plana project sidebar", () => {
     expect(
       decodeProjectFileAccess({ ...grant, sandboxPath: "outputs/Förslag 2.md" }, file)?.sandboxPath,
     ).toBeNull();
-  });
-
-  it("shares the frame's first file page with the sidebar and keeps later pages separate", () => {
-    const page = "property-base.show_case";
-    const tool = "property-base.show_files";
-    const args = { desk: project.desk, caseKey: project.key };
-    const first = projectFilesRead(environmentId, page, tool, { ...args, cursor: undefined });
-    assert.isDefined(first);
-    const later = projectFilesRead(environmentId, page, tool, { ...args, cursor: "next" });
-    assert.isDefined(later);
-    expect(later).not.toBe(first);
-    const listing = { items: [{ name: "plan.pdf" }], nextCursor: "next" };
-    const registry = AtomRegistry.make({
-      initialValues: [
-        [first, AsyncResult.success({ structuredContent: listing }), { skipInitialRun: true }],
-      ],
-    });
-    try {
-      expect(registry.get(appTool(environmentId, page, tool, args))).toMatchObject({
-        _tag: "Success",
-        value: listing,
-      });
-    } finally {
-      registry.dispose();
-    }
   });
 
   it("drills into a project and back, without carrying the case to another environment or app", () => {

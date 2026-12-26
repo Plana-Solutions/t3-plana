@@ -33,7 +33,6 @@ import {
   Storage,
   StorageBlock,
   consentRedirect,
-  decodeExecutorConnections,
   executorNextOrigin,
   type Block,
   type ProvisioningConfig,
@@ -89,23 +88,21 @@ export const loadProvisioningConfig = Effect.gen(function* () {
   );
 });
 
-/** Org ID to legacy Executor connection ID; dies on a malformed or ambiguous map. */
+const legacyConnections = Config.schema(
+  Schema.fromJsonString(
+    Schema.Record(Schema.String, Schema.NonEmptyString.check(Schema.isTrimmed())),
+  ),
+  "PLANA_EXECUTOR_CONNECTIONS",
+).pipe(Config.withDefault({}));
+
 export const loadExecutorConnections = Effect.gen(function* () {
-  const raw = yield* Config.option(Config.String("PLANA_EXECUTOR_CONNECTIONS"));
-  if (Option.isNone(raw)) return undefined;
-  const decoded = decodeExecutorConnections(raw.value);
-  if (Exit.isFailure(decoded)) {
-    return yield* Effect.die(
-      "PLANA_EXECUTOR_CONNECTIONS must map organization IDs to scoped connection IDs",
-    );
-  }
-  const ids = Object.values(decoded.value);
-  if (ids.some((id) => id.trim() !== id) || new Set(ids).size !== ids.length) {
-    return yield* Effect.die(
-      "Each organization needs a distinct Executor connection ID without surrounding whitespace",
-    );
-  }
-  return decoded.value;
+  const connections = yield* legacyConnections.pipe(
+    Effect.catch(() => Effect.die("Invalid PLANA_EXECUTOR_CONNECTIONS")),
+  );
+  const byOrg = new Map(Object.entries(connections));
+  const ids = new Set(byOrg.values());
+  if (ids.size !== byOrg.size) return yield* Effect.die("Duplicate Executor connection");
+  return { byOrg, ids };
 });
 
 export const loadParentReader = optionalNonEmptyRedacted("PLANA_PARENT_READER");
@@ -134,7 +131,7 @@ const implementation = Workflows.layer(
     const objects = OrgPolicyObject.euOrgObjects(yield* OrgPolicyObject.OrgPolicyObject);
     const config = yield* loadProvisioningConfig;
     const parentToken = Option.getOrUndefined(yield* loadParentReader);
-    const legacyIds = new Set(Object.values((yield* loadExecutorConnections) ?? {}));
+    const { ids: legacyIds } = yield* loadExecutorConnections;
 
     return Effect.fn("Provisioning.onboard")(function* ({ orgId, stage, generation }) {
       const readCurrent = read(db, orgId).pipe(
@@ -396,14 +393,13 @@ const isValidConsentCallback = (raw: string) => {
 export const make = Effect.fn("Provisioning.make")(function* (
   stage: string,
   enabled: boolean,
-  legacy: Readonly<Record<string, string>> | undefined,
+  legacy: Effect.Success<typeof loadExecutorConnections>,
   parentToken: Redacted.Redacted<string> | undefined,
   legacyBuckets: ReadonlySet<string>,
 ) {
   const db = yield* Cloudflare.D1.QueryDatabase(yield* PlanaAuthDb);
   const client = yield* Workflows.RunWorkflow(Onboard);
   const context: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
-  const legacyIds = new Set(Object.values(legacy ?? {}));
 
   const command = Effect.fn("Provisioning.command")(
     function* (
@@ -415,12 +411,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
       const current = yield* read(db, orgId);
       if (action !== "status") {
         const environment = yield* decodeStage(stage).pipe(Effect.orDie);
-        if (
-          !enabled ||
-          !parentToken ||
-          legacyBuckets.has(orgId) ||
-          (legacy && Object.hasOwn(legacy, orgId))
-        )
+        if (!enabled || !parentToken || legacyBuckets.has(orgId) || legacy.byOrg.has(orgId))
           return null;
 
         // A pending run may have been started by an older workflow version.
@@ -499,7 +490,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
       const { storage, executor } = progress;
       if (
         row.step === "ready" &&
-        (!parentToken || !storage || !executor || legacyIds.has(executor.connection))
+        (!parentToken || !storage || !executor || legacy.ids.has(executor.connection))
       ) {
         return {
           ...progress,

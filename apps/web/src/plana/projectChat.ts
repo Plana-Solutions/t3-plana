@@ -14,18 +14,15 @@ import {
   caseIssueKey,
   ROOT_VIEW,
   decodeProjectCase,
-  decodeProjectCases,
   type ProjectCase,
   type PropertyApp,
 } from "./projectSidebar.logic";
 import {
   activeCaseResult,
-  appTool,
   planaCatalog,
   planaSidebarView,
   projectCaseRead,
 } from "./projectSidebarState";
-import { readCachedSidebarTool, sidebarCacheKey } from "./sidebarCache";
 
 interface ProjectChat {
   readonly environmentId: EnvironmentId;
@@ -46,27 +43,10 @@ export const selectedProject = Atom.family(
       const current = get(activeCaseResult(environmentId, app.id, desk, key));
       const matches = (item: ProjectCase) => item.desk === desk && item.key === key;
       const displayed = decodeProjectCase(current?.case).find(matches);
-      // Key per project so switching between recent projects keeps warm SWR data.
-      const name = `${app.id}.page.cases.get`;
-      const cacheKey = sidebarCacheKey(environmentId, name, { desk, key });
-      if (displayed) return { ...view, project: displayed, cacheKey, liveCase: current?.case };
-      const result = get(appTool(environmentId, app.showCaseTool, name, { desk, key }));
-      const liveCase = AsyncResult.getOrElse(result, () => null);
-      const fetched = decodeProjectCase(liveCase).find(matches);
-      const loading = AsyncResult.isInitial(result) || result.waiting;
-      let project = fetched;
-      if (!project && loading) {
-        const listKey = sidebarCacheKey(environmentId, `${app.id}.page.cases.list`, OPEN_PROJECTS);
-        project =
-          decodeProjectCase(readCachedSidebarTool(cacheKey)).find(matches) ??
-          decodeProjectCases(readCachedSidebarTool(listKey)).find(matches);
-      }
-      return {
-        ...view,
-        project,
-        cacheKey,
-        liveCase: fetched ? liveCase : undefined,
-      };
+      if (displayed) return { ...view, project: displayed };
+      const result = get(projectCaseRead(environmentId, app, desk, key));
+      const data = AsyncResult.getOrElse(result, () => null);
+      return { ...view, project: decodeProjectCase(data?.structuredContent).find(matches) };
     }),
 );
 

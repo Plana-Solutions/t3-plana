@@ -264,6 +264,44 @@ describe("McpAppPages", () => {
     }),
   );
 
+  it.effect("resolves saved rows by ID without listing them on the sidebar", () => {
+    const app = projectOnly();
+    const fake = makeFakeExecutor({
+      apps: [
+        {
+          ...app,
+          tools: [
+            ...app.tools,
+            {
+              name: "list_items",
+              uri: CASES_URI,
+              visibility: ["app"],
+              readOnly: true,
+              required: ["rowId"],
+              properties: { rowId: stringField },
+              value: ({ rowId }) => ({
+                items: [{ id: rowId, title: "Saved", tool: "show_case", arguments: { key: "1" } }],
+              }),
+            },
+          ],
+        },
+      ],
+    });
+    return Effect.gen(function* () {
+      const pages = yield* McpAppPages.McpAppPages;
+      const catalog = yield* pages.list({ rowApps: [] });
+      assert.deepStrictEqual(catalog._tag === "ready" && catalog.rowApps, []);
+      yield* pages.list();
+      yield* pages.list({ rowId: "unscoped" });
+      const resolved = yield* pages.list({ rowApps: ["cases"], rowId: "saved" });
+      assert.strictEqual(resolved._tag === "ready" && resolved.apps[0]?.rows[0]?.id, "saved");
+      assert.deepStrictEqual(
+        fake.requests.filter((r) => r.method === "tools/call").map((r) => r.params),
+        [{ name: "cases.list_items", arguments: { rowId: "saved" } }],
+      );
+    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
+  });
+
   it.effect("lists pages, sidebar pages and list_items rows from every tools/list page", () => {
     const fake = makeFakeExecutor({ apps: [inbox, items], pageSize: 2 });
     const inboxUri = pageUri("mcp-apps-inbox", "ui://mcp-apps-inbox/inbox.html");
@@ -347,16 +385,10 @@ describe("McpAppPages", () => {
 
       // McpClient keeps app-only tools, so an app can call its own operations.
       const source = yield* pages.source("mcp-apps-inbox.list_inbox");
-      const tools = yield* source.listTools;
-      assert.deepStrictEqual(
-        tools.map((tool) => [tool.name, tool._meta]),
-        [
-          ["mcp-apps-inbox.list_inbox", { ui: { resourceUri: inboxUri } }],
-          ["mcp-apps-inbox.read_message", { ui: { resourceUri: inboxUri } }],
-          ["mcp-apps-inbox.list_items", { ui: { resourceUri: inboxUri, visibility: ["app"] } }],
-          ["mcp-apps-inbox.mark_read", { ui: { resourceUri: inboxUri, visibility: ["app"] } }],
-        ],
-      );
+      assert.deepStrictEqual((yield* source.findTool("mcp-apps-inbox.mark_read"))?._meta, {
+        ui: { resourceUri: inboxUri, visibility: ["app"] },
+      });
+      assert.isUndefined(yield* source.findTool("items.show_item"));
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 
@@ -556,6 +588,20 @@ describe("McpAppPages", () => {
       );
       assert.deepEqual(warm.toolCall.result.structuredContent, {
         items: [{ id: "2", text: "milk" }],
+      });
+      const beforeSibling = fake.requests.length;
+      const sibling = yield* pages.open({
+        pageTool: "items.show_items",
+        arguments: {},
+        reuseCatalog: true,
+      });
+      assert.deepEqual(
+        fake.requests.slice(beforeSibling).map((r) => r.method),
+        ["tools/call"],
+      );
+      assert.deepEqual(readMcpAppReference(sibling.document), {
+        ...first.document,
+        tool: "items.show_items",
       });
       yield* TestClock.adjust("61 seconds");
       assert.isTrue((yield* pages.knownReads("executor")).has("items.show_item"));
@@ -821,11 +867,8 @@ describe("McpAppPages", () => {
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const source = yield* pages.source("show_dashboard");
-      const tools = yield* source.listTools;
-      assert.deepStrictEqual(
-        tools.map((tool) => tool.name),
-        ["show_dashboard", "save_item"],
-      );
+      assert.isDefined(yield* source.findTool("show_dashboard"));
+      assert.isDefined(yield* source.findTool("save_item"));
       const called = yield* source.callTool("save_item", { id: "42" });
       assert.deepStrictEqual(plain(called.structuredContent), { saved: "42" });
       const resource = yield* source.readResource("ui://dashboard/index.html");

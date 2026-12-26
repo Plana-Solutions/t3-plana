@@ -312,12 +312,13 @@ it.effect("refuses to create a duplicate token when Cloudflare and Infisical dis
       secrets: new Map<string, string>(),
       writes: [] as string[],
     };
-    const error = yield* Effect.flip(
-      provisionStorage(storageConfig, { orgId: "org_split", stage: "dev" }).pipe(
-        Effect.provide(makeFakeStorageClient(state)),
-      ),
+    const provision = provisionStorage(storageConfig, { orgId: "org_split", stage: "dev" }).pipe(
+      Effect.provide(makeFakeStorageClient(state)),
+      Effect.flip,
     );
-    assert.equal(error, "Ambiguous one-time token");
+    assert.equal(yield* provision, "Ambiguous one-time token");
+    state.tokens[0]!.name = "";
+    assert.equal(yield* provision, "Incomplete token inventory");
     assert.deepEqual(state.writes, []);
   }),
 );

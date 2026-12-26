@@ -61,10 +61,9 @@ import { snapshotMcpApp } from "./McpAppSnapshot.ts";
  * its provider session; a page's from `McpAppPages`, which refuses hidden apps and other apps' tools.
  */
 export interface McpAppSource {
-  readonly listTools: Effect.Effect<
-    ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpTool>,
-    McpAppRequestError
-  >;
+  readonly findTool: (
+    name: string,
+  ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2McpTool | undefined, McpAppRequestError>;
   readonly callTool: (
     name: string,
     args: Record<string, unknown>,
@@ -232,11 +231,14 @@ function pageCatalog(tools: ReadonlyArray<McpSchema.Tool>, hidden: ReadonlySet<s
             .map(({ page }) => page.pageTool)
             .sort()[0]
         : undefined;
+      const candidate = visible ? byName.get(`${id}.list_items`) : undefined;
+      const rowTool = candidate && isAppRead(candidate) ? candidate : undefined;
       return {
         id,
         pages: entries.map(({ page }) => page),
         ...(projectTool === undefined ? {} : { projectTool }),
-        rowTool: visible ? byName.get(`${id}.list_items`) : undefined,
+        rowTool,
+        ...(rowTool?.inputSchema.required?.includes("rowId") ? { lookupOnly: true as const } : {}),
       };
     },
   );
@@ -650,8 +652,14 @@ const make = Effect.gen(function* () {
     const apps = yield* Effect.forEach(
       catalog,
       Effect.fnUntraced(function* ({ rowTool, ...app }) {
-        if (!rowTool || (requested && !requested.has(app.id))) return { ...app, rows: [] };
-        const result = yield* callTool(server, rowTool, {}).pipe(Effect.result);
+        if (
+          !rowTool ||
+          (requested && !requested.has(app.id)) ||
+          (app.lookupOnly && (!requested || !input.rowId))
+        )
+          return { ...app, rows: [] };
+        const args = app.lookupOnly ? { rowId: input.rowId } : {};
+        const result = yield* callTool(server, rowTool, args).pipe(Effect.result);
         if (Result.isFailure(result)) {
           yield* Effect.logWarning("An app's rows could not be listed.", {
             appId: app.id,
@@ -675,7 +683,7 @@ const make = Effect.gen(function* () {
       ...(requested
         ? {
             rowApps: catalog
-              .filter(({ id, rowTool }) => rowTool && !requested.has(id))
+              .filter(({ id, rowTool, lookupOnly }) => rowTool && !lookupOnly && !requested.has(id))
               .map(({ id }) => id),
           }
         : {}),
@@ -724,7 +732,12 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => fail("request-failed", cause)),
     );
     if (document === undefined) return yield* fail("unsupported-content");
-    page.discovery.documents.set(page.tool, document);
+    // A single app resource can render several page tools. Keep their calls and permissions separate.
+    for (const tool of page.tools) {
+      if (pageAppId(tool.name) === page.appId && pageUriOf(tool) === page.resourceUri) {
+        page.discovery.documents.set(tool, { ...document, tool: tool.name });
+      }
+    }
     return { document, result };
   });
 
@@ -749,20 +762,22 @@ const make = Effect.gen(function* () {
     function* (pageTool) {
       const { server, appId, tools } = yield* resolvePage(pageTool);
       const namespaced = pageTool.indexOf(".") > 0;
-      const appTools = namespaced
-        ? tools.filter((tool) => tool.name.startsWith(`${appId}.`))
-        : tools;
+      const inApp = (name: string) => !namespaced || name.startsWith(`${appId}.`);
+      const lookup = (name: string) =>
+        inApp(name) ? tools.find((tool) => tool.name === name) : undefined;
       return {
-        // RPCs carry the tool as JSON, and McpClient's tools are class instances.
-        listTools: Effect.succeed(appTools.map((tool) => encodeTool(tool))),
+        findTool: (name) => {
+          const tool = lookup(name);
+          return Effect.succeed(tool && encodeTool(tool));
+        },
         callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
-          const tool = appTools.find((candidate) => candidate.name === name);
+          const tool = lookup(name);
           if (!tool || !mcpAppToolCallableByApp(tool._meta))
             return yield* fail("tool-not-callable");
           return toCallResult(yield* callTool(server, tool, args));
         }),
         readResource: (uri) =>
-          appTools.some((tool) => mcpAppToolResourceUri(tool._meta) === uri) ||
+          tools.some((tool) => inApp(tool.name) && mcpAppToolResourceUri(tool._meta) === uri) ||
           (namespaced ? uri.startsWith(`ui://${appId}/`) : uri.startsWith("ui://"))
             ? withConnection(server, (connection) =>
                 connection.client.readResource({ uri }, { timeout: REQUEST_TIMEOUT }),

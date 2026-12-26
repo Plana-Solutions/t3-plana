@@ -15,13 +15,13 @@ import {
 } from "../provisioning/model.ts";
 import {
   Email,
+  findOwner,
   inviteMember,
   isActivated,
   isInviteError,
   type InviteContext,
   type InviteDeps,
 } from "./invite.ts";
-import { primaryRole } from "@t3tools/shared/planaRoles";
 
 const CustomerRequest = Schema.Struct({
   stage: Stage,
@@ -110,32 +110,24 @@ const provisionCustomer = async (
     });
   }
   const organizationId = org?.id ?? null;
-  const member = organizationId
-    ? (
-        await context.adapter.findMany<{ userId: string; role: string }>({
-          model: "member",
-          where: [
-            { field: "organizationId", value: organizationId },
-            { field: "role", value: "owner", operator: "contains" },
-          ],
-        })
-      ).find((row) => primaryRole(row.role) === "owner")
-    : undefined;
-  const user =
-    member &&
-    (await context.adapter.findOne<{ email: string }>({
-      model: "user",
-      where: [{ field: "id", value: member.userId }],
-    }));
-  if (member && !user) throw new APIError("CONFLICT", { message: "Owner missing user" });
+  const member = organizationId ? await findOwner(context, organizationId) : undefined;
   const address = invite?.adminEmail.toLowerCase();
-  if (address && user && user.email.toLowerCase() !== address) {
+  const owner = member
+    ? await context.adapter.findOne<{
+        email: string;
+        emailVerified: boolean;
+        account?: unknown[];
+      }>({
+        model: "user",
+        where: [{ field: "id", value: member.userId }],
+        join: { account: { limit: 1 } },
+      })
+    : null;
+  if (member && !owner) throw new APIError("CONFLICT", { message: "Owner missing user" });
+  if (address && owner && owner.email.toLowerCase() !== address) {
     throw new APIError("CONFLICT", { message: "Another owner already exists" });
   }
-  const target = user ? user.email : address;
-  const account =
-    target && (await context.internalAdapter.findUserByEmail(target, { includeAccounts: true }));
-  const active = !!account && isActivated(account);
+  const active = !!owner && isActivated({ user: owner, accounts: owner.account ?? [] });
   const action = input.apply && input.action ? input.action : "status";
   if (
     action === "start" &&
@@ -187,12 +179,15 @@ const provisionCustomer = async (
       where: [{ field: "organizationId", value: organizationId }],
     });
     // User creation can succeed before the first membership insert fails.
+    const candidate = await context.internalAdapter.findUserByEmail(address, {
+      includeAccounts: true,
+    });
     const unavailable =
-      account &&
-      (active ||
+      candidate &&
+      (isActivated(candidate) ||
         (await context.adapter.findOne({
           model: "member",
-          where: [{ field: "userId", value: account.user.id }],
+          where: [{ field: "userId", value: candidate.user.id }],
         })));
     if (existingMember || unavailable) {
       throw new APIError("CONFLICT", {

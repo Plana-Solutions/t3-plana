@@ -92,10 +92,9 @@ function executorEndpoint(value: string) {
 export function executorOverlayForOrg(input: {
   readonly orgId: string;
   readonly url: string;
-  readonly connections: Readonly<Record<string, string>> | undefined;
+  readonly connections: ReadonlyMap<string, string>;
 }) {
-  if (!input.connections || !Object.hasOwn(input.connections, input.orgId)) return undefined;
-  const connection = input.connections[input.orgId];
+  const connection = input.connections.get(input.orgId);
   if (!connection) return undefined;
   const url = new URL(input.url);
   url.searchParams.set("connection", connection);
@@ -356,7 +355,7 @@ export const layer = PolicyApi.make(
         email: deliveryEnabled,
         provisioning: (...args) => runSetup(provisioning.command(...args)),
         files: (orgId) => buckets.has(orgId),
-        executor: (orgId) => !!executorConnections && Object.hasOwn(executorConnections, orgId),
+        executor: (orgId) => executorConnections.byOrg.has(orgId),
       },
       audience: authAudience,
       sendEmail,
@@ -392,7 +391,7 @@ export const layer = PolicyApi.make(
       const legacy = executorOverlayForOrg({
         orgId: input.orgId,
         url: executorMcpUrl,
-        connections: executorConnections,
+        connections: executorConnections.byOrg,
       });
       if (legacy && !(yield* provisioning.legacyAvailable(legacy.connection)))
         return yield* Effect.die("Duplicate Executor connection");

@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -510,32 +511,27 @@ const defaultPolicySourceLayer = Layer.effect(
         reason: "remote policy URL must use https://",
       });
     }
-    const token = Option.getOrUndefined(
-      yield* Config.option(Config.String("T3CODE_POLICY_TOKEN")).pipe(
-        Effect.orElseSucceed(() => Option.none<string>()),
-      ),
-    );
     const pathService = yield* Path.Path;
     const configured = yield* Effect.serviceOption(ServerConfig);
     const { secretsDir } = Option.isSome(configured)
       ? configured.value
       : yield* deriveServerPaths(yield* resolveBaseDir(yield* envString("T3CODE_HOME")), undefined);
-    const secrets = yield* makeReader(secretsDir);
+    const bearerToken = useRelayPolicy
+      ? (yield* makeReader(secretsDir)).get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET).pipe(
+          Effect.map((bytes) => {
+            const token = Option.isSome(bytes) ? new TextDecoder().decode(bytes.value).trim() : "";
+            return token ? Redacted.make(token) : null;
+          }),
+          Effect.orElseSucceed(() => null),
+        )
+      : Effect.succeed(
+          yield* envString("T3CODE_POLICY_TOKEN").pipe(
+            Effect.map((token) => (token ? Redacted.make(token) : undefined)),
+          ),
+        );
     return yield* makeRemotePolicySource({
       url,
-      bearerToken: useRelayPolicy ? undefined : token,
-      resolveHeaders: useRelayPolicy
-        ? () =>
-            secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET).pipe(
-              Effect.map((bytes) => {
-                const token = Option.isSome(bytes)
-                  ? new TextDecoder().decode(bytes.value).trim()
-                  : "";
-                return token ? { authorization: `Bearer ${token}` } : null;
-              }),
-              Effect.orElseSucceed(() => null),
-            )
-        : undefined,
+      bearerToken,
       cachePath: pathService.join(secretsDir, "managed-policy-cache.json"),
     });
   }),

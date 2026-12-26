@@ -126,7 +126,11 @@ const make = Effect.gen(function* () {
     const server = app.server;
     const failed = adapterFailure(input.threadId);
     return {
-      listTools: mcpApps.listTools({ providerThread, server }).pipe(Effect.mapError(failed)),
+      findTool: (name) =>
+        mcpApps.listTools({ providerThread, server }).pipe(
+          Effect.map((tools) => tools.find((tool) => tool.name === name)),
+          Effect.mapError(failed),
+        ),
       callTool: (tool, args) =>
         mcpApps
           .callTool({ providerThread, server, tool, arguments: args })
@@ -146,7 +150,7 @@ const make = Effect.gen(function* () {
     source: McpAppPages.McpAppSource,
     name: string,
   ) {
-    const tool = (yield* source.listTools).find((candidate) => candidate.name === name);
+    const tool = yield* source.findTool(name);
     if (!tool) return { callable: false, readOnly: false };
     const title = toolTitle(tool);
     return {

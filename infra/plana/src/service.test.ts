@@ -4,8 +4,10 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -16,6 +18,7 @@ import { PlanaTokenRejected } from "./auth/planaToken.ts";
 import type { OrgRole } from "@t3tools/shared/planaRoles";
 import * as PolicyHttp from "./http.ts";
 import { signProjectFilesToken } from "./projectFiles.ts";
+import { loadExecutorConnections } from "./provisioning/workflow.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
 import { PolicyControlPlane, PolicyStorage, computePolicyEtag } from "./service.ts";
 import { applyPlanaReadOverlay, executorOverlayForOrg } from "./worker.ts";
@@ -663,10 +666,10 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
   Effect.gen(function* () {
     const policySigningKey = Redacted.make("policy-hmac-signing-key");
     const members = new Set(["user_acme", "user_beta", "user_gamma"]);
-    const connections = {
-      acme: "acme-id",
-      beta: "beta-id",
-    };
+    const connections = new Map([
+      ["acme", "acme-id"],
+      ["beta", "beta-id"],
+    ]);
     const auth: Partial<PolicyHttp.PolicyHttpAuthConfig> = {
       policySigningKey,
       readToken: Redacted.make("read-secret"),
@@ -723,17 +726,30 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
   }),
 );
 
-it("executorOverlayForOrg never answers from another key or without a bot", () => {
-  const connections = { acme: "acme-id" };
-  const base = { url: "https://executor.example/mcp", connections } as const;
-  assert.deepEqual(executorOverlayForOrg({ ...base, orgId: "acme" }), {
-    url: "https://executor.example/mcp?connection=acme-id",
-    connection: "acme-id",
-  });
-  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "beta" }));
-  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "constructor" }));
-  assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "acme", connections: undefined }));
-});
+it.effect("legacy Executor connections must belong to exactly one organization", () =>
+  Effect.gen(function* () {
+    const load = (raw?: string) =>
+      loadExecutorConnections.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown(raw === undefined ? {} : { PLANA_EXECUTOR_CONNECTIONS: raw }),
+        ),
+      );
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(load('{"acme":"acme-id","beta":"acme-id"}'))));
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(load('{"acme":" acme-id"}'))));
+    const { byOrg: connections } = yield* load('{"acme":"acme-id"}');
+    const base = { url: "https://executor.example/mcp", connections };
+    assert.deepEqual(executorOverlayForOrg({ ...base, orgId: "acme" }), {
+      url: "https://executor.example/mcp?connection=acme-id",
+      connection: "acme-id",
+    });
+    assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "beta" }));
+    assert.isUndefined(executorOverlayForOrg({ ...base, orgId: "constructor" }));
+    assert.isUndefined(
+      executorOverlayForOrg({ ...base, orgId: "acme", connections: (yield* load()).byOrg }),
+    );
+  }),
+);
 
 it.effect("static read token reads any org; org tokens are scoped to their org", () =>
   Effect.gen(function* () {

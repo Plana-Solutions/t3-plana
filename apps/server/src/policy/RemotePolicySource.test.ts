@@ -65,6 +65,24 @@ it.layer(NodeServices.layer)("ManagedPolicy live source", (it) => {
       yield* rotate("second");
       yield* policy.reload;
       assert.deepEqual(headers, ["Bearer first", "Bearer second"]);
+
+      const explicit = yield* ManagedPolicy.ManagedPolicy.pipe(
+        Effect.provide(ManagedPolicy.layer),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: {
+                ...env,
+                T3CODE_POLICY_URL: "https://policy.example",
+                T3CODE_POLICY_TOKEN: "static",
+              },
+            }),
+          ),
+        ),
+      );
+      yield* explicit.reload;
+      assert.deepEqual(headers.slice(2), ["Bearer static", "Bearer static"]);
     }).pipe(
       Effect.scoped,
       Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "relay-policy-" })),
@@ -287,7 +305,7 @@ it.layer(NodeServices.layer)("ManagedPolicy live source", (it) => {
         const missing = async () => new Response(null, { status: 404 });
         const deferred = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
           Effect.provide(
-            remotePolicyLayer(missing, { cachePath, resolveHeaders: () => Effect.succeed(null) }),
+            remotePolicyLayer(missing, { cachePath, bearerToken: Effect.succeed(null) }),
           ),
         );
         assert.strictEqual(deferred.summary?.limits?.maxRuntimeMode, "auto-accept-edits");
@@ -333,7 +351,7 @@ it.layer(NodeServices.layer)("ManagedPolicy live source", (it) => {
         return Response.json(reply, { headers: { etag: '"v1"' } });
       };
       const remoteLayer = remotePolicyLayer(fetchStub, {
-        resolveHeaders: () => Effect.succeed(linked ? {} : null),
+        bearerToken: Effect.sync(() => (linked ? undefined : null)),
       }).pipe(
         Layer.provide(Layer.succeed(HostProcess.Environment, { T3CODE_SANDBOX_UPDATES: "1" })),
       );

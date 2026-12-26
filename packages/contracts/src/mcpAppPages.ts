@@ -42,6 +42,8 @@ export const McpAppPagesApp = Schema.Struct({
    * Open it with `arguments: { project }`. Absent when the app has none or is hidden.
    */
   projectTool: Schema.optionalKey(TrimmedNonEmptyString),
+  /** The app resolves saved links by ID without listing rows for the sidebar. */
+  lookupOnly: Schema.optionalKey(Schema.Literal(true)),
   /** Empty for hidden apps. */
   rows: Schema.Array(McpAppPageRow),
 });
@@ -62,6 +64,7 @@ export const McpAppPagesState = Schema.Union([
 export type McpAppPagesState = typeof McpAppPagesState.Type;
 
 export const McpAppListPagesInput = Schema.Struct({
+  rowId: Schema.optionalKey(TrimmedNonEmptyString),
   /** Omit to load all visible apps' rows. An empty list requests only the catalog. */
   rowApps: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });

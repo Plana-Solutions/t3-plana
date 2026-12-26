@@ -18,7 +18,10 @@ export function resolveMcpAppPageLink(
   link: string,
   currentPageTool: string,
   hidden: ReadonlyArray<string>,
-): McpAppPageLink | { readonly rowApps: ReadonlyArray<string> } | undefined {
+):
+  | McpAppPageLink
+  | { readonly rowApps: ReadonlyArray<string>; readonly rowId: string }
+  | undefined {
   if (state?._tag !== "ready") return undefined;
   const fragment = link.indexOf("#");
   const url = fragment === -1 ? link : link.slice(0, fragment);
@@ -50,15 +53,13 @@ export function resolveMcpAppPageLink(
       return { pageTool, rowId: null, args: Object.fromEntries(pageParams) };
     }
     if (rowId !== null) {
-      if (matches.length && state.rowApps?.includes(app.id)) {
-        deferred.push(app.id);
-        continue;
-      }
       const row = app.rows.find(
         (candidate) =>
           candidate.id === rowId && matches.some((page) => page.pageTool === candidate.pageTool),
       );
       if (row !== undefined) return { pageTool: row.pageTool, rowId };
+      if (matches.length && (app.lookupOnly || state.rowApps?.includes(app.id)))
+        deferred.push(app.id);
       continue;
     }
     const chosen =
@@ -67,5 +68,5 @@ export function resolveMcpAppPageLink(
       matches[0];
     if (chosen !== undefined) return { pageTool: chosen.pageTool, rowId: null };
   }
-  return deferred.length ? { rowApps: deferred } : undefined;
+  return deferred.length && rowId ? { rowApps: deferred, rowId } : undefined;
 }

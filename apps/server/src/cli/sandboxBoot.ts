@@ -18,7 +18,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Layer from "effect/Layer";
+import type * as Digest from "effect/crypto/Digest";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -77,11 +77,6 @@ type CommandSpec = {
     readonly setDatabaseReplication: (enabled: boolean) => Promise<void>;
   };
 };
-type LongLivedHandle = {
-  readonly stop: Effect.Effect<void>;
-  readonly exited: Effect.Effect<number>;
-};
-
 export interface SandboxBootDeps {
   readonly dbExists: (dbPath: string) => Effect.Effect<boolean>;
   readonly writeStatus: (statusPath: string, phase: SandboxBootPhase) => Effect.Effect<void>;
@@ -101,7 +96,7 @@ export interface SandboxBootDeps {
   readonly probeServerReady: (port: number) => Effect.Effect<boolean>;
   readonly startLongLived: (
     input: CommandSpec,
-  ) => Effect.Effect<LongLivedHandle, SandboxBootStepError>;
+  ) => Effect.Effect<{ readonly exited: Effect.Effect<number> }, SandboxBootStepError, Scope.Scope>;
   readonly awaitShutdownSignal: Effect.Effect<void>;
 }
 
@@ -220,14 +215,11 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
 
   yield* reportPhase({ phase: "starting" });
 
-  const start = (spec: CommandSpec) =>
-    Effect.acquireRelease(deps.startLongLived(spec), (handle) => handle.stop);
-
   const supervise = Effect.fn("SandboxBoot.supervise")(function* (
     spec: CommandSpec,
     delay: Duration.Input,
   ) {
-    const launch = start(spec);
+    const launch = deps.startLongLived(spec);
     const process = yield* ScopedRef.fromAcquire(launch);
     yield* Effect.gen(function* () {
       const exitCode = yield* (yield* ScopedRef.get(process)).exited;
@@ -286,7 +278,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
         await runPromise(ScopedRef.set(replica, enabled ? enable : Effect.succeed(false)));
       };
       const home = NodePath.dirname(config.stateDir);
-      const server = yield* start({
+      const server = yield* deps.startLongLived({
         command: "t3",
         args: config.serverArgs,
         ...(managed ? { launcher: { home, setDatabaseReplication } } : {}),
@@ -351,30 +343,24 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
 
 const decodeBackupTarget = HttpClientResponse.schemaBodyJson(SandboxBackupCredentials);
 
-const backupSyncServices = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
-
-function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
+const makeLiveDeps = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const httpClient = yield* HttpClient.HttpClient;
+  const backupSyncServices = yield* Effect.context<
+    FileSystem.FileSystem | Path.Path | Digest.Digest
+  >();
   const syncState = createSandboxBackupSyncState();
   const mapSyncError = (e: { readonly detail: string }) =>
     new SandboxBootStepError({ reason: "backup_restore_failed", detail: e.detail });
 
   return {
-    dbExists: (dbPath) =>
-      FileSystem.FileSystem.pipe(
-        Effect.flatMap((fs) => fs.exists(dbPath)),
-        Effect.orElseSucceed(() => false),
-        Effect.provide(NodeServices.layer),
-      ),
-    writeStatus: Effect.fn("SandboxBoot.writeStatus")(
-      function* (statusPath, phase) {
-        const fs = yield* FileSystem.FileSystem;
-        const tmpPath = `${statusPath}.tmp.${process.pid}`;
-        yield* fs.writeFileString(tmpPath, `${encodeBootPhase(phase)}\n`, { mode: 0o644 });
-        yield* fs.rename(tmpPath, statusPath);
-      },
-      Effect.orDie,
-      Effect.provide(NodeServices.layer),
-    ),
+    dbExists: (dbPath) => fs.exists(dbPath).pipe(Effect.orElseSucceed(() => false)),
+    writeStatus: Effect.fn("SandboxBoot.writeStatus")(function* (statusPath, phase) {
+      const tmpPath = `${statusPath}.tmp.${process.pid}`;
+      yield* fs.writeFileString(tmpPath, `${encodeBootPhase(phase)}\n`, { mode: 0o644 });
+      yield* fs.rename(tmpPath, statusPath);
+    }, Effect.orDie),
     fetchBackupTarget: Effect.fn("SandboxBoot.fetchBackupTarget")(function* (url, token) {
       const request = HttpClientRequest.get(url).pipe(
         HttpClientRequest.setHeader("authorization", token),
@@ -407,7 +393,6 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
         Effect.provide(backupSyncServices),
       ),
     runCommand: Effect.fn("SandboxBoot.restore")(function* ({ command, args, env }) {
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fail = (detail: string) =>
         new SandboxBootStepError({ reason: "backup_restore_failed", detail });
       const code = yield* spawner
@@ -432,7 +417,7 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
           ),
         );
       if (Number(code) !== 0) return yield* fail(command + " exited with code " + code);
-    }, Effect.provide(NodeServices.layer)),
+    }),
     probeServerReady: (port) =>
       httpClient
         .execute(HttpClientRequest.get(`http://127.0.0.1:${port}/.well-known/t3/environment`))
@@ -444,38 +429,42 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
     startLongLived: (spec) => {
       if (spec.launcher) {
         const { home, setDatabaseReplication } = spec.launcher;
-        return Effect.tryPromise({
-          try: async () => {
-            const state = await readServiceState(
-              NodePath.join(home, "runtime", SERVICE_STATE_FILE),
-            );
-            const environment = await readServiceEnvironment(home, { ...process.env, ...spec.env });
-            const launcher = new Launcher(home, state, { environment, setDatabaseReplication });
-            const result = launcher.run().then(
-              () => 0,
-              () => {
-                process.stderr.write("t3 sandbox-boot: service launcher failed.\n");
-                return 1;
-              },
-            );
-            return {
-              exited: Effect.promise(() => result),
-              stop: Effect.promise(() => launcher.stop("SIGTERM")),
-            };
-          },
-          catch: () =>
-            new SandboxBootStepError({
-              reason: "server_crashed",
-              detail: "Cannot start service launcher",
-            }),
-        });
+        return Effect.acquireRelease(
+          Effect.tryPromise({
+            try: async () => {
+              const state = await readServiceState(
+                NodePath.join(home, "runtime", SERVICE_STATE_FILE),
+              );
+              const environment = await readServiceEnvironment(home, {
+                ...process.env,
+                ...spec.env,
+              });
+              const launcher = new Launcher(home, state, { environment, setDatabaseReplication });
+              const result = launcher.run().then(
+                () => 0,
+                () => {
+                  process.stderr.write("t3 sandbox-boot: service launcher failed.\n");
+                  return 1;
+                },
+              );
+              return {
+                exited: Effect.promise(() => result),
+                stop: Effect.promise(() => launcher.stop("SIGTERM")),
+              };
+            },
+            catch: () =>
+              new SandboxBootStepError({
+                reason: "server_crashed",
+                detail: "Cannot start service launcher",
+              }),
+          }),
+          (handle) => handle.stop,
+        );
       }
       // Alchemy serializes three uninterruptible mount acquisitions (30s readiness each)
       // and their unmount retries. During renewal both output writers also need to drain.
       const stopTimeout = spec.command === "plana-sandbox-files" ? "5 minutes" : "10 seconds";
       return Effect.gen(function* () {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const scope = yield* Scope.make();
         const handle = yield* spawner
           .spawn(
             ChildProcess.make(spec.command, spec.args, {
@@ -490,20 +479,18 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
               forceKillAfter: stopTimeout,
             }),
           )
-          .pipe(Scope.provide(scope), Effect.option);
+          .pipe(Effect.option);
         if (Option.isNone(handle)) {
           // A failed spawn counts as a crash so the supervisor restarts it.
-          yield* Scope.close(scope, Exit.void);
-          return { exited: Effect.succeed(1), stop: Effect.void };
+          return { exited: Effect.succeed(1) };
         }
         return {
           exited: handle.value.exitStatus.pipe(
             Effect.map((status) => (status._tag === "Exited" ? Number(status.code) : 0)),
             Effect.orElseSucceed(() => 1),
           ),
-          stop: Scope.close(scope, Exit.void),
         };
-      }).pipe(Effect.provide(NodeServices.layer));
+      });
     },
     awaitShutdownSignal: Effect.callback<void>((resume) => {
       const onSignal = () => resume(Effect.void);
@@ -514,8 +501,8 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
         process.off("SIGINT", onSignal);
       });
     }),
-  };
-}
+  } satisfies SandboxBootDeps;
+});
 
 // Seed only a new home. After that the launcher owns selection, including pending trials.
 const seedSandboxRuntime = Effect.fn("SandboxBoot.seedRuntime")(function* (
@@ -542,12 +529,6 @@ const seedSandboxRuntime = Effect.fn("SandboxBoot.seedRuntime")(function* (
 export async function runSandboxBootCli(args: ReadonlyArray<string>): Promise<void> {
   const home = process.env.T3CODE_HOME?.trim() || NodePath.join(NodeOS.homedir(), ".t3");
   const port = Number(process.env.T3CODE_PORT ?? 3773);
-  // Explicit CLI flags belong to foreground invocations. Daytona configures the service via env.
-  if (args.length === 0) {
-    await Effect.runPromise(
-      seedSandboxRuntime(home, process.argv[1]!).pipe(Effect.provide(NodeServices.layer)),
-    );
-  }
   const config: SandboxBootConfig = {
     stateDir: NodePath.join(home, "userdata"),
     statusPath: SANDBOX_BOOT_STATUS_PATH,
@@ -560,21 +541,21 @@ export async function runSandboxBootCli(args: ReadonlyArray<string>): Promise<vo
         ? "plana-sandbox-files"
         : undefined,
   };
-  if (config.filesCommand) {
-    await Effect.runPromise(
-      reserveOutputs(SANDBOX_OUTPUTS_PATH).pipe(Effect.provide(NodeServices.layer)),
-    );
-  }
   await Effect.runPromise(
-    HttpClient.HttpClient.pipe(
-      Effect.flatMap((httpClient) => runSandboxBoot(config, makeLiveDeps(httpClient))),
-      Effect.provide(FetchHttpClient.layer),
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          process.stderr.write(`t3 sandbox-boot failed (${error.reason}): ${error.detail}\n`);
-          process.exitCode = 1;
-        }),
-      ),
+    Effect.gen(function* () {
+      // Explicit CLI flags belong to foreground invocations. Daytona configures the service via env.
+      if (args.length === 0) yield* seedSandboxRuntime(home, process.argv[1]!);
+      if (config.filesCommand) yield* reserveOutputs(SANDBOX_OUTPUTS_PATH);
+      yield* runSandboxBoot(config, yield* makeLiveDeps);
+    }).pipe(
+      Effect.provide([NodeServices.layer, NodeCrypto.layerDigest, FetchHttpClient.layer]),
+      Effect.catchTags({
+        SandboxBootStepError: (error) =>
+          Effect.sync(() => {
+            process.stderr.write(`t3 sandbox-boot failed (${error.reason}): ${error.detail}\n`);
+            process.exitCode = 1;
+          }),
+      }),
     ),
   );
 }

@@ -1,4 +1,5 @@
 import {
+  GUEST_SHARE_PARAM,
   GuestShareCreateError,
   GuestShareId,
   isOrganizationShare,
@@ -47,7 +48,9 @@ export const remove = Effect.fn("PlanaShare.remove")(function* (id: GuestShareId
   const config = yield* configuration;
   if (!config) return yield* membershipError;
   yield* request(
-    HttpClientRequest.delete(config.endpoint).pipe(HttpClientRequest.setUrlParam("share", id)),
+    HttpClientRequest.delete(config.endpoint).pipe(
+      HttpClientRequest.setUrlParam(GUEST_SHARE_PARAM, id),
+    ),
     config.token,
   );
 });

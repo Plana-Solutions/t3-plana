@@ -116,10 +116,6 @@ export interface McpAppFrameHandlers {
   readonly openAppLink?: (url: string) => Promise<void>;
   /** Runs after a tool that is not read-only succeeds. */
   readonly afterChange?: () => void;
-  readonly sharedRead?: (
-    name: string,
-    args: Record<string, unknown>,
-  ) => Promise<McpAppCallToolResult | null> | undefined;
 }
 
 /** Upstream's thread frame: the app item's tool call and the thread's model context. */
@@ -469,23 +465,14 @@ export function McpAppFrameView(props: {
         const { environmentId, input } = scope();
         const current = readLive().props;
         if (isMcpAppPageTarget(input) && current.toolCall?.readOnlyTools?.includes(name)) {
-          const checkRead = () => {
-            requireCurrentDocument();
-            if (readLive().props.toolCall !== current.toolCall) {
-              throw new McpAppHostRefusal({ message: "The app page changed." });
-            }
-          };
-          const shared = current.handlers.sharedRead?.(name, args);
-          if (shared) {
-            const result = await shared;
-            checkRead();
-            if (result !== null) return result;
-          }
           const result = await readLive().callTool({
             environmentId,
             input: { ...input, readOnlyName: name, arguments: args },
           });
-          checkRead();
+          requireCurrentDocument();
+          if (readLive().props.toolCall !== current.toolCall) {
+            throw new McpAppHostRefusal({ message: "The app page changed." });
+          }
           if (result._tag !== "Success") throw commandFailure(result);
           return result.value;
         }

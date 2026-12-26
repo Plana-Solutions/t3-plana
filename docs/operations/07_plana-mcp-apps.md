@@ -61,6 +61,8 @@ Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/
 
 A hosted catalog can supply apps and chats without a property provider. Plana still recognizes the original project and property pages for project-specific chat navigation. On that provider, ordinary `show_case` and `show_property` rows already appear in Projects and Properties. Other rows and create actions use the same Apps menu as every other provider.
 
+Mark `list_items` with `readOnlyHint: true` and allow app calls. An app that only resolves saved links can require a string `rowId`. T3 calls it only when opening a saved row and passes that ID. Apps that also supply sidebar actions should keep the no-argument form.
+
 To list dynamic records in Plana's sidebar (for example, individual _fastigheter_), expose a `list_items` tool on the app returning:
 
 ```json
@@ -109,7 +111,7 @@ A `create` row opens a form. Its target must be a model-visible, app-callable pa
 
 ### Project and property lifecycle
 
-The property provider opens `overview` with an optional `action` of `newProject`, `newProperty` or `trash`. Opening a form is read-only. The app owns the forms, project links, state transitions and recovery. Keep existing IDs and links when restoring records. A deleted project must return `deletedAt` so T3 can prevent new project chats.
+The property provider opens `overview` with an optional `action` of `newProject`, `newProperty` or `trash`. Opening a form is read-only. The app owns the forms, project links, state transitions and recovery. Keep existing IDs and links when restoring records. On the first open-project page, return `hasClosed` so T3 can show the Closed section without fetching its rows until expansion. A deleted project must return `deletedAt` so T3 can prevent new project chats.
 
 Expose `page.cases.list`, `page.cases.get`, `page.properties.list` and `page.files.presign` with `readOnlyHint: true`, the page resource URI and app-only visibility. Sidebar reads use the installed slug as a prefix. Bind page helpers and agent operations to the same handlers. Declare mutations separately from reads so the host can request confirmation. Release the app and host together.
 

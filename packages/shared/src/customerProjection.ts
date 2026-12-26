@@ -27,6 +27,7 @@ import {
   sentMessageFromToolItem,
   toolOutputImages,
 } from "./toolOutput.ts";
+import { memoize } from "effect/Function";
 import * as Predicate from "effect/Predicate";
 
 const AUTOMATED_MESSAGE = "Automated update";
@@ -35,18 +36,6 @@ const BACKGROUND_WORK = "Background work";
 
 type TurnItem = OrchestrationV2TurnItem;
 type ItemOf<Type extends TurnItem["type"]> = Extract<TurnItem, { readonly type: Type }>;
-
-function memoize<In extends object, Out>(project: (value: In) => Out): (value: In) => Out {
-  const cache = new WeakMap<In, Out>();
-  return (value) => {
-    let result = cache.get(value);
-    if (result === undefined) {
-      result = project(value);
-      cache.set(value, result);
-    }
-    return result;
-  };
-}
 
 const isSettled = (status: TurnItem["status"]) =>
   status === "completed" ||

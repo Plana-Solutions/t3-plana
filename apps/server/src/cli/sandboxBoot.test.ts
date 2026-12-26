@@ -52,10 +52,9 @@ const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
       Ref.update(commands, (list) => [...list, `${command} ${args.join(" ")}`]),
     probeServerReady: () => Effect.succeed(true),
     startLongLived: ({ command }) =>
-      Effect.succeed({
-        exited: Effect.never,
-        stop: Ref.update(stopped, (list) => [...list, command]),
-      }),
+      Effect.addFinalizer(() => Ref.update(stopped, (list) => [...list, command])).pipe(
+        Effect.as({ exited: Effect.never }),
+      ),
     awaitShutdownSignal: Deferred.await(shutdown),
     ...overrides,
   };
@@ -106,12 +105,11 @@ describe("runSandboxBoot", () => {
               : harness.deps.fetchBackupTarget(url, token),
           ),
         startLongLived: ({ command }) =>
-          Effect.succeed({
-            exited: Effect.never,
-            stop: Effect.sync(() => {
+          Effect.addFinalizer(() =>
+            Effect.sync(() => {
               order.push(command);
             }),
-          }),
+          ).pipe(Effect.as({ exited: Effect.never })),
         syncFiles: () =>
           Effect.sync(() => {
             order.push("flush");

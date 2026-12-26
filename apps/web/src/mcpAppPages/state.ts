@@ -17,6 +17,7 @@ import {
 import { pageAppId, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -86,12 +87,16 @@ export function createMcpAppPagesAtoms<R, E>(
               get(changesFor(environmentId)),
               ...rowApps.map((app) => get(changesFor(environmentId, app))),
             ];
-      const settingsKey = settings && [
-        mcpAppPagesConnectionKey(settings),
-        settings.mcpAppPages.hidden,
+      return [
+        settings?.mcpAppPages,
+        settings?.mcpServers[settings.mcpAppPages.server],
+        catalogChange,
+        changes,
       ];
-      return JSON.stringify([settingsKey, catalogChange, changes]);
-    }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`));
+    }).pipe(
+      Atom.withEquality(Equal.equals),
+      Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`),
+    );
   const openPage = createEnvironmentRpcCommand(runtime, {
     label: "environment-command:mcp-apps:open-page",
     tag: WS_METHODS.mcpAppsOpenPage,
@@ -101,16 +106,18 @@ export function createMcpAppPagesAtoms<R, E>(
     Atom.withLabel("mcp-app-pages:frame-pool"),
   );
   const invoke = executeOpenPage ?? openPage.run;
-  const isPooled = (registry: AtomRegistry.AtomRegistry, key: string) =>
-    registry.get(framePool).some((entry) => poolKey(entry) === key);
+  const reloads = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
   // A new frame asks for its signed document URL in the same request. A pooled one already has it.
-  const openFrame = (
+  const openFrame = Effect.fn("McpAppPages.openFrame")((
     registry: AtomRegistry.AtomRegistry,
-    { environmentId, connection, pageTool, arguments: args }: McpAppPageOpenDescriptor,
-    reuseCatalog?: McpAppOpenPageInput["reuseCatalog"],
+    descriptor: McpAppPageOpenDescriptor,
+    speculative?: "fresh-read-only",
   ) => {
-    const pooled = isPooled(registry, poolKey({ environmentId, connection, pageTool }));
+    const { environmentId, pageTool, arguments: args } = descriptor;
+    const key = poolKey(descriptor);
+    const pooled = registry.get(framePool).some((entry) => poolKey(entry) === key);
     const documentId = pooled ? undefined : randomUUID();
+    const reuseCatalog = speculative ?? (pooled || registry.get(reloads(key)) === 0);
     return invoke(registry, {
       environmentId,
       input: {
@@ -120,7 +127,7 @@ export function createMcpAppPagesAtoms<R, E>(
         ...(documentId && { documentId }),
       },
     }).pipe(Effect.map((opened) => ({ ...opened, documentId })));
-  };
+  });
   // Speculative reads must never replace a visible frame or claim ownership of an open.
   const previews = Effect.runSync(
     Cache.make({
@@ -162,7 +169,6 @@ export function createMcpAppPagesAtoms<R, E>(
   const pageChanges = Atom.family((_scope: readonly [EnvironmentId, string | undefined]) =>
     Atom.make(0).pipe(Atom.keepAlive),
   );
-  const reloads = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
   const refreshGeneration = ({ environmentId, connection, pageTool }: PageFrameKey) =>
     generationFor({ environmentId, connection, pageTool });
   const generationFor = Atom.family((page: PageFrameKey) =>
@@ -230,11 +236,7 @@ export function createMcpAppPagesAtoms<R, E>(
         const opened =
           cached && !cached.toolCall.result.isError
             ? cached
-            : yield* openFrame(
-                get.registry,
-                descriptor,
-                isPooled(get.registry, key) || get.registry.get(reloads(key)) === 0,
-              );
+            : yield* openFrame(get.registry, descriptor);
         const document = readMcpAppReference(opened.document);
         if (!document) {
           return yield* new McpAppHostRefusal({

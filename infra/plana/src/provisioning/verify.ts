@@ -21,6 +21,7 @@ import {
 } from "./model.ts";
 import { reconcileExecutor } from "./executor.ts";
 import { verifyAccess } from "./storage.ts";
+import { renewGrant } from "./workspace.ts";
 
 const response = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -253,30 +254,20 @@ export const completeVerification = Effect.fn("Provisioning.completeVerification
     yield* revoke(grant.access_token).pipe(Effect.ignore);
     return yield* Effect.fail("consent" as const);
   }
-  const fresh = yield* oauthRequest(async () =>
-    OAuth.processRefreshTokenResponse(
-      server,
-      client,
-      await OAuth.refreshTokenGrantRequest(server, client, auth, refresh, params),
-    ),
+  const fresh = yield* renewGrant(
+    { ...challenge, refresh },
+    yield* Clock.currentTimeMillis,
+    challenge.origin,
   ).pipe(
-    Effect.onExit((exit) =>
-      exit._tag === "Failure" ? revoke(refresh).pipe(Effect.ignore) : Effect.void,
-    ),
+    Effect.mapError(() => "consent" as const),
+    Effect.onError(() => revoke(refresh).pipe(Effect.ignore)),
   );
-  const checked = yield* probe(challenge.resource, fresh.access_token, challenge.slug, input).pipe(
+  const checked = yield* probe(challenge.resource, fresh.access, challenge.slug, input).pipe(
     Effect.exit,
   );
-  if (checked._tag === "Failure" || fresh.access_token === grant.access_token) {
-    yield* revoke(fresh.refresh_token ?? refresh).pipe(Effect.ignore);
+  if (checked._tag === "Failure" || fresh.access === grant.access_token) {
+    yield* revoke(fresh.refresh).pipe(Effect.ignore);
     return yield* Effect.fail("verification" as const);
   }
-  return {
-    resource: challenge.resource,
-    clientId: challenge.clientId,
-    clientSecret: challenge.clientSecret,
-    access: fresh.access_token,
-    refresh: fresh.refresh_token ?? refresh,
-    expiresAt: (yield* Clock.currentTimeMillis) + (fresh.expires_in ?? 60) * 1000,
-  };
+  return fresh;
 });

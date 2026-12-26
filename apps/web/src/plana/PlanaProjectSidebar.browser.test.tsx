@@ -49,6 +49,13 @@ vi.mock(import("./projectSidebarState"), async (original) => {
   return {
     ...actual,
     appTool: vi.fn(),
+    projectCaseRead: (_environmentId, app, desk, key) =>
+      Atom.make(
+        AsyncResult.success({
+          content: [],
+          structuredContent: toolData(`${app.id}.page.cases.get`, { desk, key }),
+        }),
+      ),
   };
 });
 
@@ -163,7 +170,9 @@ const properties = [
 const toolData = (name: string, args: Record<string, unknown>): unknown => {
   switch (name) {
     case `${APP_ID}.page.cases.list`:
-      return { items: args["state"] === "closed" ? [closedCase] : cases };
+      return args["state"] === "closed"
+        ? { items: [closedCase] }
+        : { items: cases, hasClosed: true };
     case `${APP_ID}.page.cases.get`:
       return args["key"] === closedCase.key
         ? closedCase
@@ -230,7 +239,7 @@ const app = findPropertyApp(apps)!;
 const target = {
   environmentId,
   app,
-  sidebarApps: apps.filter((other) => other.id !== app.id),
+  shown: apps,
   apps,
   hidden: [],
   server: "executor",
@@ -449,6 +458,12 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByText("Filer").elements()).toHaveLength(0);
 
     expect(screen.getByText(closedCase.title).elements()).toHaveLength(0);
+    expect(appTool).not.toHaveBeenCalledWith(
+      environmentId,
+      app.showCaseTool,
+      `${APP_ID}.page.cases.list`,
+      expect.objectContaining({ state: "closed" }),
+    );
     openScratchProject.mockResolvedValue(null);
     await userEvent.click(screen.getByRole("button", { name: "Avslutade" }));
     await userEvent.click(screen.getByText(closedCase.title));

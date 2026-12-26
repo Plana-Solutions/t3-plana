@@ -2,9 +2,12 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   GUEST_ACCESS_MESSAGES,
   GUEST_BAD_REQUEST,
+  GUEST_ROUTE_PREFIX,
+  GUEST_SHARE_PARAM,
   guestAccessStatus,
   GuestAccessReason,
   isOrganizationShare,
+  isProviderSendTurnSupportedImageMimeType,
   OrganizationShareId,
   PLANA_SHARED_CHATS,
   PlanaChatRecipients,
@@ -19,6 +22,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
@@ -109,7 +113,7 @@ export const sharedChats = (config: {
     const owner = yield* verifyProjectFilesToken(key, token);
     if (!owner) return denied;
     if (request.method === "DELETE") {
-      const id = new URL(request.url, origin).searchParams.get("share");
+      const id = new URL(request.url, origin).searchParams.get(GUEST_SHARE_PARAM);
       if (!id || !isOrganizationShare(id)) return denied;
       yield* db
         .prepare(
@@ -156,7 +160,7 @@ export const sharedChats = (config: {
     );
     const viewer = (yield* current)?.id;
     if (!viewer) return denied;
-    const id = url.searchParams.get("share");
+    const id = url.searchParams.get(GUEST_SHARE_PARAM);
     if (route === undefined) {
       if (request.method !== "GET") return denied;
       const rows = yield* db
@@ -186,15 +190,13 @@ export const sharedChats = (config: {
       .pipe(Effect.result);
     if (wake._tag === "Failure") return HttpServerResponse.empty({ status: 503, headers: noStore });
     // The owner can revoke access while the relay waits. Mint a fresh proof only after readiness.
-    const active = yield* current;
-    const confirmed = yield* lookup;
-    if (
-      active?.id !== viewer ||
-      confirmed?.userId !== owner.userId ||
-      confirmed.orgId !== owner.orgId ||
-      confirmed.environmentId !== owner.environmentId
-    )
-      return denied;
+    const recheck = Effect.gen(function* () {
+      const active = yield* current;
+      if (active?.id !== viewer || !Equal.equals(yield* lookup, owner)) return null;
+      return active;
+    });
+    const active = yield* recheck;
+    if (!active) return denied;
     const host = yield* endpoint(owner);
     const token = yield* signProjectFilesToken(key, owner);
     const now = yield* Clock.currentTimeMillis;
@@ -203,7 +205,7 @@ export const sharedChats = (config: {
     const headers = new Headers({ "x-plana-guest": claims + ":" + proof });
     if (request.method === "POST")
       headers.set("content-type", request.headers["content-type"] ?? "");
-    const target = `https://${host}/api/guest/${route}${url.search}`;
+    const target = `https://${host}${GUEST_ROUTE_PREFIX}/${route}${url.search}`;
     const upstream = yield* (
       request.method === "POST"
         ? HttpClientRequest.post(target, { body: HttpBody.raw(source.body) })
@@ -263,7 +265,7 @@ export const sharedChats = (config: {
       : route === "render"
         ? "text/html"
         : route === "media" || route === "attachment"
-          ? /^image\/(png|jpeg|gif|webp)$/.test(type)
+          ? isProviderSendTurnSupportedImageMimeType(type)
             ? type
             : "application/octet-stream"
           : "application/json";
@@ -278,8 +280,7 @@ export const sharedChats = (config: {
             const time = yield* Clock.currentTimeMillis;
             if (time - checked < 30000) return true;
             checked = time;
-            const active = yield* current;
-            return active?.id === viewer && !!(yield* lookup);
+            return (yield* recheck) !== null;
           }).pipe(Effect.provideContext(ctx)),
         ),
       );

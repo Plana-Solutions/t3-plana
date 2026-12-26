@@ -7,9 +7,8 @@ import type * as Cookies from "effect/http/Cookies";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { createSecret, readSecret } from "../infisical.ts";
 import { companyExecutorKey, companyFileId } from "../projectFiles.ts";
-import { readFileCredential } from "./storage.ts";
+import { infisicalSecret, readFileCredential } from "./storage.ts";
 import { ensureCopy } from "./copy.ts";
 import {
   Executor,
@@ -101,20 +100,6 @@ export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function*
   }
   return origin;
 });
-
-const vault = (token: Redacted.Redacted<string>, stage: Stage) =>
-  Effect.fn("Provisioning.secret")(function* (path: string, name: string, create?: string) {
-    const ref = { environment: stage, path, name };
-    if (create !== undefined) {
-      if (!(yield* createSecret(token, ref, create)))
-        return yield* Effect.fail("Secret unavailable");
-      return create;
-    }
-    const value = yield* readSecret(token, ref);
-    if (value === null) return null;
-    if (!value) return yield* Effect.fail("Secret unavailable");
-    return value;
-  });
 
 const session = Effect.fn("Provisioning.session")(function* (origin: string, org: string) {
   const cookies = yield* Ref.make<ReadonlyArray<Cookies.Cookie>>([]);
@@ -215,7 +200,8 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const key = companyExecutorKey(stage, id);
   const email = key + "@bots.plana.invalid";
   const api = "/api/organizations/" + encodeURIComponent(org);
-  const secret = vault(config.infisicalToken, stage);
+  const secret = (name: string, create?: string) =>
+    infisicalSecret(config.infisicalToken, stage, "/executor-bots", name, create);
   const admin = yield* session(origin, org);
   const owner = yield* login(admin, config.nextMaintainer, Redacted.value(config.nextPassword));
   const bot = yield* session(origin, org);
@@ -230,13 +216,9 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   setStep("bot");
   let member = view.members.find((m) => m.email === email);
   const botKey = "BOT_" + id.toUpperCase();
-  let password = yield* secret("/executor-bots", botKey);
+  let password = yield* secret(botKey);
   if (!member && !expected) {
-    password ||= yield* secret(
-      "/executor-bots",
-      botKey,
-      Hex.encode(crypto.getRandomValues(new Uint8Array(32))),
-    );
+    password ||= yield* secret(botKey, Hex.encode(crypto.getRandomValues(new Uint8Array(32))));
     const pending = (yield* invitations(
       yield* admin("/api/auth/organization/list-invitations?organizationId=" + org),
     )).filter((i) => i.email === email && i.status === "pending");
@@ -298,7 +280,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
 
   setStep("copy");
   const copyKey = "COPY_" + id.toUpperCase();
-  const intent = yield* secret("/executor-bots", copyKey);
+  const intent = yield* secret(copyKey);
   const profile = input.outcomeProfile;
   if (profile && !expected && !intent) {
     // Check compatibility before recording a copy intent that cannot be replayed.
@@ -311,7 +293,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
       return yield* Effect.fail("Incompatible property template");
   }
   setStep("copy");
-  const copy = yield* ensureCopy(admin, (value) => secret("/executor-bots", copyKey, value), {
+  const copy = yield* ensureCopy(admin, (value) => secret(copyKey, value), {
     api,
     key,
     source,

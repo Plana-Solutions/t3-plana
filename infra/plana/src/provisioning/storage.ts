@@ -33,8 +33,6 @@ const rolePermissions = (role: "reader" | "parent"): ReadonlyArray<PermissionGro
     ? ["Workers R2 Storage Bucket Item Read"]
     : ["Workers R2 Storage Bucket Item Read", "Workers R2 Storage Bucket Item Write"];
 
-const tokenName = (stage: Stage, id: string, role: "reader" | "parent") =>
-  `${companyExecutorKey(stage, id)}-${role}`;
 const bucketResource = (account: string, bucket: string) =>
   `com.cloudflare.edge.r2.bucket.${account}_eu_${bucket}`;
 
@@ -70,10 +68,10 @@ const storageFailure = (operation: typeof StorageBlock.Type) =>
 const cloudflare = (config: Pick<StorageConfig, "cloudflareToken">) =>
   Credentials.fromApiToken({ apiToken: config.cloudflareToken });
 
-const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
+export const infisicalSecret = Effect.fn("Provisioning.infisicalSecret")(function* (
   token: Redacted.Redacted<string>,
   stage: Stage,
-  path: "/executor-files" | "/plana-parents",
+  path: "/executor-files" | "/plana-parents" | "/executor-bots",
   name: string,
   create?: string,
 ) {
@@ -86,7 +84,7 @@ const infisicalSecret = Effect.fn("Storage.infisicalSecret")(function* (
     return create;
   }
   const value = yield* readSecret(token, ref).pipe(storageFailure("Infisical secret lookup"));
-  if (value === undefined) return yield* Effect.fail("Secret unavailable");
+  if (value === undefined || value === "") return yield* Effect.fail("Secret unavailable");
   return value;
 });
 
@@ -116,25 +114,6 @@ const ensureEuBucket = Effect.fn("Storage.ensureEuBucket")(function* (
   if (bucket.name !== bucketName || bucket.jurisdiction !== "eu") {
     return yield* Effect.fail("Bucket jurisdiction mismatch");
   }
-});
-
-const inventory = Effect.fn("Storage.inventory")(function* (
-  config: Pick<StorageConfig, "accountId" | "cloudflareToken">,
-) {
-  const tokens = new Map<string, accounts.TokensListResultItem>();
-  const items = yield* accounts.listTokens
-    .items({ accountId: config.accountId, perPage: 1000 })
-    .pipe(
-      Stream.runCollect,
-      Retry.none,
-      Effect.provide(cloudflare(config)),
-      storageFailure("Cloudflare token listing"),
-    );
-  for (const token of items) {
-    if (!token.id || !token.name) return yield* Effect.fail("Incomplete token inventory");
-    tokens.set(token.id, token);
-  }
-  return tokens;
 });
 
 export const verifyAccess = Effect.fn("Storage.verifyAccess")(function* (
@@ -191,18 +170,33 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
   const id = yield* companyFileId(input.orgId);
   const bucket = companyFileBucketName(input.stage, id);
   const secret = companyFileSecretName(id);
-  const tokens = [...(yield* inventory(config)).values()];
+  const key = companyExecutorKey(input.stage, id);
+  const names = { reader: key + "-reader", parent: key + "-parent" };
+  // Cloudflare lists the entire account. Keep both matching roles and any incomplete records.
+  const tokens = yield* accounts.listTokens
+    .items({ accountId: config.accountId, perPage: 1000 })
+    .pipe(
+      Stream.filter(
+        ({ name, id }) => !id || !name || name === names.reader || name === names.parent,
+      ),
+      Stream.runCollect,
+      Retry.none,
+      Effect.provide(cloudflare(config)),
+      storageFailure("Cloudflare token listing"),
+    );
+  if (tokens.some((token) => !token.id || !token.name))
+    return yield* Effect.fail("Incomplete token inventory");
 
   const planRole = Effect.fn("Storage.planRole")(function* (role: "reader" | "parent") {
-    const name = tokenName(input.stage, id, role);
+    const name = names[role];
     const path = role === "reader" ? "/executor-files" : "/plana-parents";
-    const matches = tokens.filter((token) => token.name === name);
+    const matches = new Set(tokens.filter((token) => token.name === name).map((token) => token.id));
     const saved = yield* infisicalSecret(config.infisicalToken, input.stage, path, secret);
     // Cloudflare returns the token value only once. Reuse only when Cloudflare
     // and Infisical agree on the exact token; stop on any partial/duplicate state.
-    if (matches.length === 0 && saved === null) return createRole(role, name, path);
-    const tokenId = matches[0]?.id;
-    if (matches.length !== 1 || !tokenId || saved === null)
+    if (matches.size === 0 && saved === null) return createRole(role, name, path);
+    const [tokenId] = matches;
+    if (matches.size !== 1 || !tokenId || saved === null)
       return yield* Effect.fail("Ambiguous one-time token");
     const target = { account: config.accountId, bucket };
     const matchesSecret =

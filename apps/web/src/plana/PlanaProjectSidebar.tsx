@@ -83,7 +83,8 @@ import {
 } from "../state/entities";
 import { issueEnvironment } from "../state/issues";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
-import { useEnvironmentQuery } from "../state/query";
+import { useEnvironmentQuery, useEnvironmentQueryData } from "../state/query";
+import { mcpAppPages } from "../mcpAppPages/state";
 import { useEnvironmentScope } from "../state/session";
 import { FolderImport } from "./FolderImport";
 import {
@@ -134,7 +135,8 @@ const LOOSE_CHAT_LIMIT = 20;
 interface PlanaSidebarTarget {
   readonly environmentId: EnvironmentId;
   readonly app: PropertyApp;
-  readonly sidebarApps: ReadonlyArray<McpAppPagesApp>;
+  readonly shown: ReadonlyArray<McpAppPagesApp>;
+  readonly rowApps?: ReadonlyArray<string> | undefined;
   readonly apps: ReadonlyArray<McpAppPagesApp>;
   readonly hidden: ReadonlyArray<string>;
   readonly server: string;
@@ -155,19 +157,8 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   return {
     environmentId,
     app,
-    sidebarApps: shown.map((other) =>
-      other.id === app.id
-        ? {
-            ...other,
-            rows: other.rows.filter(
-              (row) =>
-                row.action === "create" ||
-                (row.pageTool !== app.showCaseTool && row.pageTool !== app.showPropertyTool),
-            ),
-            pages: other.pages.filter((page) => page.pageTool !== app.overviewTool),
-          }
-        : other,
-    ),
+    shown,
+    rowApps: catalog.livePages?.rowApps?.filter((id) => shown.some((app) => app.id === id)),
     apps: pages.apps,
     hidden,
     server: pages.server,
@@ -481,7 +472,7 @@ function ProjectApps(props: {
   readonly onNavigate: () => void;
 }) {
   const { target } = props;
-  const pages = target.sidebarApps.flatMap((app) =>
+  const pages = target.shown.flatMap((app) =>
     app.pages.filter((page) => page.pageTool === app.projectTool),
   );
   if (pages.length === 0) return null;
@@ -511,7 +502,6 @@ function AppsSection(props: {
   readonly onNavigate: () => void;
 }) {
   const { environmentId } = props.target;
-  const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   return (
     <SidebarSection
       section="apps"
@@ -525,15 +515,37 @@ function AppsSection(props: {
         />
       }
     >
-      <AppPagesMenu
-        environmentId={environmentId}
-        apps={props.target.sidebarApps}
-        onNavigate={props.onNavigate}
-        layout="flat"
-      >
-        {canOpenPages && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
-      </AppPagesMenu>
+      <AppRows {...props} />
     </SidebarSection>
+  );
+}
+
+function AppRows({ target, onNavigate }: Pick<ProjectSidebarProps, "target" | "onNavigate">) {
+  const { environmentId, rowApps, app } = target;
+  const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const detail = useEnvironmentQueryData(
+    rowApps?.length ? mcpAppPages.pages({ environmentId, input: { rowApps } }) : null,
+  );
+  const apps = target.shown.map((entry) => {
+    const rows =
+      rowApps?.includes(entry.id) && detail?._tag === "ready" && detail.server === target.server
+        ? (detail.apps.find((other) => other.id === entry.id)?.rows ?? [])
+        : entry.rows;
+    if (entry.id !== app.id) return { ...entry, rows };
+    return {
+      ...entry,
+      rows: rows.filter(
+        (row) =>
+          row.action === "create" ||
+          (row.pageTool !== app.showCaseTool && row.pageTool !== app.showPropertyTool),
+      ),
+      pages: entry.pages.filter((page) => page.pageTool !== app.overviewTool),
+    };
+  });
+  return (
+    <AppPagesMenu environmentId={environmentId} apps={apps} onNavigate={onNavigate} layout="flat">
+      {canOpenPages && <FolderImport environmentId={environmentId} app={app.id} />}
+    </AppPagesMenu>
   );
 }
 
@@ -547,13 +559,15 @@ function useAppItems<A>(
   const result = useAtomValue(appTool(target.environmentId, target.app.showCaseTool, name, args));
   const livePage = AsyncResult.getOrElse(result, () => null);
   const loading = AsyncResult.isInitial(result) || result.waiting;
-  const cacheKey = sidebarCacheKey(target.environmentId, name, args);
+  const cacheKey =
+    args.state === "closed" ? undefined : sidebarCacheKey(target.environmentId, name, args);
   useCacheSidebarValue(cacheKey, livePage);
-  const page = livePage ?? (loading ? readCachedSidebarTool(cacheKey) : null);
+  const page = livePage ?? (loading && cacheKey ? readCachedSidebarTool(cacheKey) : null);
   const listPage = decodeListPage(page);
   const more = !!listPage?.nextCursor;
   return {
     items: decode(page),
+    hasClosed: listPage?.hasClosed === true,
     loading: loading && page === null,
     more: more
       ? {
@@ -602,42 +616,56 @@ function ProjectRow(props: {
   );
 }
 
-function ClosedProjects(props: {
+function ProjectRows({
+  target,
+  onOpen,
+  closed = false,
+}: {
   readonly target: PlanaSidebarTarget;
   readonly onOpen: (project: ProjectCase) => void;
+  readonly closed?: boolean;
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const projects = useAppItems(
-    props.target,
-    `${props.target.app.id}.page.cases.list`,
-    { state: "closed", limit: OPEN_PROJECTS.limit },
+    target,
+    `${target.app.id}.page.cases.list`,
+    closed ? { ...OPEN_PROJECTS, state: "closed" } : OPEN_PROJECTS,
     decodeProjectCases,
   );
-  if (!projects.items.length) return null;
+  if (projects.loading) return <LoadingRows />;
   return (
     <>
-      <ActionRow
-        icon={
-          expanded ? (
-            <ChevronDownIcon className="size-4" />
-          ) : (
-            <ChevronRightIcon className="size-4" />
-          )
-        }
-        label={gt({ context: "projects that are closed" })`Closed`}
-        expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      />
-      {expanded &&
-        projects.items.map((project) => (
-          <ProjectRow
-            key={JSON.stringify([project.desk, project.key])}
-            project={project}
-            onOpen={props.onOpen}
+      {projects.items.map((project) => (
+        <ProjectRow
+          key={JSON.stringify([project.desk, project.key])}
+          project={project}
+          onOpen={onOpen}
+        />
+      ))}
+      {projects.more && <ActionRow {...projects.more} />}
+      {!closed && !projects.items.length && (
+        <EmptyRow>
+          <T>No open projects.</T>
+        </EmptyRow>
+      )}
+      {!closed && projects.hasClosed && (
+        <>
+          <ActionRow
+            icon={
+              expanded ? (
+                <ChevronDownIcon className="size-4" />
+              ) : (
+                <ChevronRightIcon className="size-4" />
+              )
+            }
+            label={gt({ context: "projects that are closed" })`Closed`}
+            expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
           />
-        ))}
-      {expanded && projects.more && <ActionRow {...projects.more} />}
+          {expanded && <ProjectRows target={target} onOpen={onOpen} closed />}
+        </>
+      )}
     </>
   );
 }
@@ -858,13 +886,41 @@ function LoadingRows() {
   );
 }
 
+function PropertyRows({ target, onNavigate }: Pick<ProjectSidebarProps, "target" | "onNavigate">) {
+  const properties = useAppItems(
+    target,
+    `${target.app.id}.page.properties.list`,
+    {},
+    decodeProperties,
+  );
+  return (
+    <>
+      {properties.loading && properties.items.length === 0 ? <LoadingRows /> : null}
+      <SidebarMenu>
+        {properties.items.map((property) => (
+          <PropertyRow
+            key={property.id}
+            target={target}
+            property={property}
+            onNavigate={onNavigate}
+          />
+        ))}
+        {properties.more && <ActionRow {...properties.more} />}
+        {properties.items.length === 0 && !properties.loading ? (
+          <EmptyRow>
+            <T>No properties yet.</T>
+          </EmptyRow>
+        ) : null}
+      </SidebarMenu>
+    </>
+  );
+}
+
 function RootView(props: ProjectSidebarProps) {
   const { target } = props;
   const { environmentId, app } = target;
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const cases = useAppItems(target, `${app.id}.page.cases.list`, OPEN_PROJECTS, decodeProjectCases);
-  const properties = useAppItems(target, `${app.id}.page.properties.list`, {}, decodeProperties);
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
   const createAction = (action: "newProject" | "newProperty", label: string) =>
     canOperate && app.overviewTool ? (
@@ -895,7 +951,6 @@ function RootView(props: ProjectSidebarProps) {
         title={<T>Projects</T>}
         action={createAction("newProject", gt`New project`)}
       >
-        {cases.loading && cases.items.length === 0 ? <LoadingRows /> : null}
         <SidebarMenu>
           {app.overviewTool ? (
             <PageRow
@@ -907,20 +962,7 @@ function RootView(props: ProjectSidebarProps) {
               onClick={props.onNavigate}
             />
           ) : null}
-          {cases.items.map((project) => (
-            <ProjectRow
-              key={JSON.stringify([project.desk, project.key])}
-              project={project}
-              onOpen={openProject}
-            />
-          ))}
-          {cases.more && <ActionRow {...cases.more} />}
-          {cases.items.length === 0 && !cases.loading ? (
-            <EmptyRow>
-              <T>No open projects.</T>
-            </EmptyRow>
-          ) : null}
-          <ClosedProjects target={target} onOpen={openProject} />
+          <ProjectRows target={target} onOpen={openProject} />
         </SidebarMenu>
       </SidebarSection>
       <SidebarSection
@@ -928,23 +970,7 @@ function RootView(props: ProjectSidebarProps) {
         title={<T>Properties</T>}
         action={createAction("newProperty", gt`New property`)}
       >
-        {properties.loading && properties.items.length === 0 ? <LoadingRows /> : null}
-        <SidebarMenu>
-          {properties.items.map((property) => (
-            <PropertyRow
-              key={property.id}
-              target={target}
-              property={property}
-              onNavigate={props.onNavigate}
-            />
-          ))}
-          {properties.more && <ActionRow {...properties.more} />}
-          {properties.items.length === 0 && !properties.loading ? (
-            <EmptyRow>
-              <T>No properties yet.</T>
-            </EmptyRow>
-          ) : null}
-        </SidebarMenu>
+        <PropertyRows target={target} onNavigate={props.onNavigate} />
       </SidebarSection>
       <AppsSection target={target} onNavigate={props.onNavigate} />
       <PlanaSharedChats />
@@ -1196,9 +1222,8 @@ function ProjectSidebar(props: ProjectSidebarProps): ReactNode {
   const selected = useAtomValue(
     selectedProject({ environmentId: target.environmentId, app: target.app }),
   );
-  useCacheSidebarValue(selected?.cacheKey, selected?.liveCase);
   const { environmentId, app } = target;
-  const live = selected?.liveCase ? selected.project : undefined;
+  const live = selected?.project;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep persisted composer draft labels in sync with Executor renames.
   useEffect(() => {
     if (!live) return;

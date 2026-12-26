@@ -48,7 +48,6 @@ import {
   isCasePage,
   pageProject,
   visibleCaseCall,
-  projectFilesRead,
   projectPageFile,
 } from "../plana/projectSidebarState";
 import { isHostedExecutorPages } from "../plana/startingLook";
@@ -236,13 +235,6 @@ function PooledPage({
             )
           : null;
       setSelection({ toolCall, record, text: parsed.text });
-    },
-    sharedRead: (name, args) => {
-      if (!project || project.desk !== args.desk || project.key !== args.caseKey) return undefined;
-      const read = projectFilesRead(environmentId, pageTool, name, args);
-      if (!read) return undefined;
-      // Daytona writes directly to R2 without an app event. Only join an in-flight listing.
-      return Effect.runPromise(awaitAtomResult(appAtomRegistry, read, { refresh: true }));
     },
     afterChange: () => {
       // The project header shares its data with the case frame, even without a webhook.
@@ -444,7 +436,7 @@ export function McpAppPageView({
   const pagesQuery = useEnvironmentQuery(
     mcpAppPages.pages({
       environmentId,
-      input: hosted ? { rowApps: rowId === null ? [] : [pageAppId(pageTool)] } : {},
+      input: rowId ? { rowApps: [pageAppId(pageTool)], rowId } : hosted ? { rowApps: [] } : {},
     }),
   );
   const state = pagesQuery.data;

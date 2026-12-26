@@ -21,25 +21,21 @@ import * as Schema from "effect/Schema";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId, createDeterministicAttachmentId } from "../attachmentStore.ts";
 
-const encoder = new TextEncoder();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const SNAPSHOT_HTML_CACHE_MAX = 32;
 const SNAPSHOT_HTML_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const SNAPSHOT_MTIME_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
-const snapshotHtmlCache = new Map<
-  string,
-  { readonly html: string; readonly byteLength: number; lastTouchedMs: number }
->();
+const snapshotHtmlCache = new Map<string, { readonly html: string; readonly byteLength: number }>();
 let snapshotHtmlCacheBytes = 0;
-function rememberSnapshotHtml(filePath: string, html: string, byteLength: number, nowMs: number) {
+function rememberSnapshotHtml(filePath: string, html: string, byteLength: number) {
   const existing = snapshotHtmlCache.get(filePath);
   if (existing !== undefined) {
     snapshotHtmlCacheBytes -= existing.byteLength;
     snapshotHtmlCache.delete(filePath);
   }
   if (byteLength > SNAPSHOT_HTML_CACHE_MAX_BYTES) return;
-  snapshotHtmlCache.set(filePath, { html, byteLength, lastTouchedMs: nowMs });
+  snapshotHtmlCache.set(filePath, { html, byteLength });
   snapshotHtmlCacheBytes += byteLength;
   while (
     snapshotHtmlCache.size > SNAPSHOT_HTML_CACHE_MAX ||
@@ -109,7 +105,7 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
   if (!input.resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME)) return undefined;
   const document = readMcpAppDocument(input.contents, input.resourceUri);
   if (document === undefined) return undefined;
-  if (document.html === null || encoder.encode(document.html).byteLength > MCP_APP_MAX_HTML_BYTES) {
+  if (document.html === null || Buffer.byteLength(document.html) > MCP_APP_MAX_HTML_BYTES) {
     yield* Effect.logWarning("MCP app document exceeds the size limit.", {
       server: input.server,
       resourceUri: input.resourceUri,
@@ -137,29 +133,19 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
         });
   if (attachmentId === null || filePath === null) return undefined;
   const fileSystem = yield* FileSystem.FileSystem;
-  const expectedByteLength = encoder.encode(stored).byteLength;
-  const nowDate = yield* DateTime.now;
-  const nowMs = DateTime.toEpochMillis(nowDate);
+  const expectedByteLength = Buffer.byteLength(stored);
   const write = Effect.gen(function* () {
     // A file cut short by a crash has the right name but not the right size.
-    const reuse =
-      !("threadId" in input) &&
-      (yield* fileSystem.stat(filePath).pipe(
-        Effect.map((info) => Number(info.size) === expectedByteLength),
-        Effect.orElseSucceed(() => false),
-      ));
-    if (reuse) {
-      const cachedEntry = snapshotHtmlCache.get(filePath);
-      if (
-        cachedEntry === undefined ||
-        nowMs - cachedEntry.lastTouchedMs >= SNAPSHOT_MTIME_REFRESH_INTERVAL_MS
-      ) {
-        // Refresh mtime so actively reopened page snapshots are not swept while in use.
-        const now = DateTime.toDateUtc(nowDate);
+    const existing =
+      "pageSegment" in input
+        ? yield* fileSystem.stat(filePath).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    if (existing && Number(existing.size) === expectedByteLength) {
+      const now = DateTime.toDateUtc(yield* DateTime.now);
+      const modified = existing.mtime.valueOrUndefined;
+      // Keep reopened snapshots out of the stale-file sweep without touching disk on every hit.
+      if (!modified || now.getTime() - modified.getTime() >= SNAPSHOT_MTIME_REFRESH_INTERVAL_MS) {
         yield* fileSystem.utimes(filePath, now, now).pipe(Effect.ignore);
-        rememberSnapshotHtml(filePath, stored, expectedByteLength, nowMs);
-      } else {
-        rememberSnapshotHtml(filePath, stored, expectedByteLength, cachedEntry.lastTouchedMs);
       }
     } else {
       // Write to a unique `.part` temp file in attachmentsDir and atomically rename into place
@@ -169,8 +155,8 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
         Effect.andThen(fileSystem.rename(tempPath, filePath)),
         Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
       );
-      rememberSnapshotHtml(filePath, stored, expectedByteLength, nowMs);
     }
+    rememberSnapshotHtml(filePath, stored, expectedByteLength);
   });
   yield* "pageSegment" in input ? input.locks.withLock(filePath, write) : write;
   const permissions = readMcpAppPermissions(ui.permissions);

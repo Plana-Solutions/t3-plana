@@ -7,7 +7,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { McpAppPagesSettings, McpServers } from "@t3tools/contracts";
 import { readMcpServerSnippets } from "@t3tools/shared/agentTools";
 import * as Net from "@t3tools/shared/Net";
-import { LOCAL_EXECUTOR_SERVICE_ENV, localExecutorServiceEnv } from "@t3tools/shared/planaExecutor";
+import {
+  EXECUTOR_MCP_SERVER,
+  LOCAL_EXECUTOR_SERVICE_ENV,
+  localExecutorServiceEnv,
+} from "@t3tools/shared/planaExecutor";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -38,7 +42,7 @@ const Deployed = Schema.Struct({
 const CliFailure = Schema.Struct({ error: Schema.Struct({ code: Schema.String }) });
 const SeedState = Schema.Record(
   Schema.String,
-  Schema.Struct({ local: Schema.String, commit: Schema.String, slug: Schema.String }),
+  Schema.Struct({ local: Schema.String, commit: Schema.String }),
 );
 type SeedState = typeof SeedState.Type;
 const ServiceSettings = Schema.Struct({
@@ -130,11 +134,11 @@ const executor = Effect.fn("executor-seed.executor")(function* (
     { concurrency: "unbounded" },
   );
   if (exitCode !== 0) {
-    const failure = decodeCliFailure(stdout);
+    const failure = Option.getOrUndefined(decodeCliFailure(stdout));
     return yield* new ExecutorCommandError({
       command,
       exitCode,
-      code: Option.getOrUndefined(Option.map(failure, ({ error }) => error.code)),
+      code: failure?.error.code,
       stderr,
     });
   }
@@ -171,9 +175,7 @@ const signIn = Effect.fn("executor-seed.signIn")(function* (options: SeedOptions
     stdout: "ignore",
     stderr: "inherit",
   });
-  const exitCode = yield* spawner.spawn(login).pipe(
-    Effect.flatMap((child) => child.exitCode),
-    Effect.scoped,
+  const exitCode = yield* spawner.exitCode(login).pipe(
     Effect.ensuring(
       Option.match(previous, {
         onNone: () => fs.remove(options.rememberedHostFile, { force: true }),
@@ -252,13 +254,13 @@ const writeWorktreeDevSettings = Effect.fn("executor-seed.writeWorktreeDevSettin
         ),
       )
     : {};
-  const existing = settings.mcpServers?.executor;
+  const existing = settings.mcpServers?.[EXECUTOR_MCP_SERVER];
   const transport = existing?.transport.type === "http" ? existing.transport : undefined;
   const next = {
     ...settings,
     mcpServers: {
       ...settings.mcpServers,
-      executor: {
+      [EXECUTOR_MCP_SERVER]: {
         ...existing,
         enabled: existing?.enabled ?? true,
         transport: {
@@ -274,7 +276,7 @@ const writeWorktreeDevSettings = Effect.fn("executor-seed.writeWorktreeDevSettin
         },
       },
     },
-    mcpAppPages: { server: "executor", hidden: [], ...settings.mcpAppPages },
+    mcpAppPages: { server: EXECUTOR_MCP_SERVER, hidden: [], ...settings.mcpAppPages },
   };
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* writePrivateFile(file, yield* encodeDevSettings(next));
@@ -308,13 +310,14 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
       EXECUTOR_ACCESS_TOKEN: undefined,
     });
 
-  const apps = yield* executorJson(Apps, source(["list"])).pipe(
+  const listSource = executorJson(Apps, source(["list"]));
+  const apps = yield* listSource.pipe(
     Effect.catchIf(
       (error) =>
         Option.isNone(accessToken) &&
         error._tag === "ExecutorCommandError" &&
         error.code === "NotSignedIn",
-      () => signIn(options).pipe(Effect.andThen(executorJson(Apps, source(["list"])))),
+      () => signIn(options).pipe(Effect.andThen(listSource)),
     ),
   );
   const missing = options.slugs.filter((slug) => !apps.some((app) => app.slug === slug));
@@ -367,7 +370,7 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
     const retained = Object.fromEntries(
       Object.entries(state).filter(([, entry]) => entry.local !== localId),
     );
-    const next = { ...retained, [app.id]: { local: localId, commit, slug: app.slug } };
+    const next = { ...retained, [app.id]: { local: localId, commit } };
     yield* writePrivateFile(stateFile, yield* encodeSeedState(next));
     yield* Console.error(`${app.slug}: deployed ${commit} as ${localId}`);
     return next;

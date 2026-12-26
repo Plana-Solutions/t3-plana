@@ -71,6 +71,7 @@ const decodeItemsPage = Schema.decodeUnknownOption(ExecutorItemsPage);
 const ListPage = Schema.Struct({
   ...ExecutorItemsPage.fields,
   nextCursor: Schema.optional(Schema.Unknown),
+  hasClosed: Schema.optional(Schema.Unknown),
 });
 const decodeListPageOption = Schema.decodeUnknownOption(ListPage);
 export const decodeListPage = (raw: unknown) => Option.getOrUndefined(decodeListPageOption(raw));

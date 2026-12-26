@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -15,10 +16,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 export interface RemotePolicySourceOptions {
   readonly url: string;
-  readonly bearerToken?: string | undefined;
-  readonly resolveHeaders?:
-    | (() => Effect.Effect<Readonly<Record<string, string>> | null>)
-    | undefined;
+  /** Null defers the request until the relay is linked. Undefined permits an anonymous request. */
+  readonly bearerToken?: Effect.Effect<Redacted.Redacted<string> | null | undefined>;
   readonly cachePath?: string | undefined;
   readonly bootRetries?: number | undefined;
   readonly bootRetryDelay?: Duration.Input | undefined;
@@ -52,13 +51,8 @@ const decodePersistedCache = Schema.decodeEffect(PersistedPolicyCacheSchema);
 const encodePersistedCache = Schema.encodeEffect(PersistedPolicyCacheSchema);
 
 // Unconditional HTTPS so fork builds stamped with telemetryChannel="dev" never allow cleartext policy.
-export const isAllowedRemotePolicyUrl = (rawUrl: string): boolean => {
-  try {
-    return new URL(rawUrl).protocol === "https:";
-  } catch {
-    return false;
-  }
-};
+export const isAllowedRemotePolicyUrl = (rawUrl: string): boolean =>
+  URL.parse(rawUrl)?.protocol === "https:";
 
 const timed = <A, E>(effect: Effect.Effect<A, E>, failReason: string, timeoutReason: string) =>
   effect.pipe(
@@ -81,17 +75,17 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
   const bootRetries = options.bootRetries ?? 3;
   const bootRetryDelay = Duration.fromInputUnsafe(options.bootRetryDelay ?? Duration.seconds(1));
 
-  const readPersistedCache = (cachePath: string | undefined, expectedUrl: string) =>
-    cachePath
-      ? fs.readFileString(cachePath).pipe(
-          Effect.flatMap(decodePersistedCache),
-          Effect.map((entry) => (entry.url === expectedUrl ? entry : undefined)),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : Effect.undefined;
+  const { cachePath } = options;
+  const readPersistedCache = cachePath
+    ? fs.readFileString(cachePath).pipe(
+        Effect.flatMap(decodePersistedCache),
+        Effect.map((entry) => (entry.url === options.url ? entry : undefined)),
+        Effect.orElseSucceed(() => undefined),
+      )
+    : Effect.undefined;
 
   // Best-effort atomic write; never fail a live policy load because of disk IO.
-  const writePersistedCache = (cachePath: string | undefined, entry: CacheEntry) =>
+  const writePersistedCache = (entry: CacheEntry) =>
     cachePath
       ? Effect.gen(function* () {
           yield* fs.makeDirectory(pathService.dirname(cachePath), { recursive: true, mode: 0o700 });
@@ -115,14 +109,9 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
       // Older hosts reject unknown managed policy fields.
       HttpClientRequest.setHeader(HOST_POLICY_CAPABILITY_HEADERS.lockedModel, "1"),
     );
-    if (options.bearerToken) req = HttpClientRequest.bearerToken(req, options.bearerToken);
-    if (options.resolveHeaders) {
-      const extraHeaders = yield* options.resolveHeaders();
-      if (extraHeaders === null) return { _tag: "Deferred" };
-      for (const [name, value] of Object.entries(extraHeaders)) {
-        req = HttpClientRequest.setHeader(req, name, value);
-      }
-    }
+    const token = options.bearerToken && (yield* options.bearerToken);
+    if (token === null) return { _tag: "Deferred" };
+    if (token) req = HttpClientRequest.bearerToken(req, token);
     if (cache?.etag) req = HttpClientRequest.setHeader(req, "if-none-match", cache.etag);
 
     const response = yield* timed(
@@ -167,7 +156,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
     accept: Effect.suspend(() => {
       cache = entry;
       hasCompletedInitialRead = true;
-      return origin === "network" ? writePersistedCache(options.cachePath, entry) : Effect.void;
+      return origin === "network" ? writePersistedCache(entry) : Effect.void;
     }),
   });
 
@@ -202,9 +191,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         const deferred = outcome._tag === "Deferred";
         if (cache && deferred && !sandboxUpdates) return { path, document: cache.document };
         const persisted =
-          !cache && !hasCompletedInitialRead
-            ? yield* readPersistedCache(options.cachePath, path)
-            : undefined;
+          !cache && !hasCompletedInitialRead ? yield* readPersistedCache : undefined;
         if (deferred && persisted) return candidate(persisted, "disk");
         // A 404 can mean access was revoked. Never restore credentials or drop locks in that case.
         if (cache || persisted) {
@@ -220,7 +207,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
         const persisted =
           cache || (sandboxUpdates && hasCompletedInitialRead)
             ? undefined
-            : yield* readPersistedCache(options.cachePath, path);
+            : yield* readPersistedCache;
         if (!persisted) {
           return yield* new ManagedPolicyFileError({
             path,

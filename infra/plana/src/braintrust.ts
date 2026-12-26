@@ -155,7 +155,7 @@ export const resolvePins = Effect.fn("Braintrust.resolvePins")(function* (
   project: string,
   pins: typeof PromptPins.Type = [],
 ) {
-  const read = yield* PromptApi.getPromptByPromptId;
+  const read = yield* PromptApi.getPrompt;
   return yield* Effect.forEach(pins, (pin) =>
     Effect.gen(function* () {
       const { id, latest, ...selector } = pin;
@@ -226,7 +226,7 @@ const organizationInstructions = Effect.fn("Braintrust.organizationInstructions"
   cached.readers++;
   const sequence = ++refreshSequence;
   const load = Effect.gen(function* () {
-    const read = yield* Functions.getFunction;
+    const read = yield* Functions.listFunctions;
     const { objects } = yield* read({ project_id: projectId, slug });
     if (!objects.length) return undefined;
     const row = objects[0];

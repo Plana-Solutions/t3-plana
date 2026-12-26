@@ -229,6 +229,8 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        env:
+          PNPM_CONFIG__AUTH: '{"https://packages.depot.dev/4z8l73c27s/npm/previews/":{"@plana-previews":{"authToken":"${DEPOT_TOKEN}"}}}'
         with:
           node-version-file: package.json
           cache: true
@@ -338,6 +340,8 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        env:
+          PNPM_CONFIG__AUTH: '{"https://packages.depot.dev/4z8l73c27s/npm/previews/":{"@plana-previews":{"authToken":"${DEPOT_TOKEN}"}}}'
         with:
           node-version-file: package.json
           cache: true

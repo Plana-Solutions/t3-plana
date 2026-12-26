@@ -138,6 +138,7 @@ runs:
       shell: bash
       env:
         INSTALL_ARGS: ${{ inputs.install-args }}
+        PNPM_CONFIG__AUTH: '{"https://packages.depot.dev/4z8l73c27s/npm/previews/":{"@plana-previews":{"authToken":"${DEPOT_TOKEN}"}}}'
       # Unquoted so each filter is its own argument.
       run: vp install $INSTALL_ARGS
 

@@ -468,6 +468,7 @@
       "types": "./src/planaStartingPolicy.ts",
       "import": "./src/planaStartingPolicy.ts"
     },
+    "./settingsSecrets": "./src/settingsSecrets.ts",
     "./managedPolicySettings": {
       "types": "./src/managedPolicySettings.ts",
       "import": "./src/managedPolicySettings.ts"

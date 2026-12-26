@@ -4,6 +4,7 @@ import {
   type MessageId,
   type NodeId,
   type OrchestrationV2Checkpoint,
+  type OrchestrationV2ContextHandoff,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -259,4 +260,24 @@ export function restoreHistoryPageBodies<
   }
   const source = historyPageBodySource(page);
   return mapHistoryPageItems(page, (item) => restoreTurnItemBodies(item, source));
+}
+
+export function projectContextHandoffForWire(
+  handoff: OrchestrationV2ContextHandoff,
+): OrchestrationV2ContextHandoff {
+  const { history: _history, delivery, ...projected } = handoff;
+  // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
+  return {
+    ...projected,
+    summaryText: "",
+    ...(delivery === undefined
+      ? {}
+      : {
+          delivery: {
+            nativeThreadId: delivery.nativeThreadId,
+            status: delivery.status,
+            itemIds: [],
+          },
+        }),
+  };
 }

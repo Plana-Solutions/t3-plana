@@ -3,7 +3,6 @@
  * Startup is fail-closed; live reloads keep the last valid policy on transient/validation errors.
  */
 import * as NodeModule from "node:module";
-import * as NodeOS from "node:os";
 
 import {
   ManagedPolicyDocument,
@@ -42,7 +41,9 @@ import {
 
 import { RELAY_ENVIRONMENT_CREDENTIAL_SECRET } from "../cloud/config.ts";
 import { relayUrlConfig } from "../cloud/publicConfig.ts";
-import { telemetryChannel } from "../config.ts";
+import { makeReader } from "../auth/ServerSecretStore.ts";
+import { deriveServerPaths, ServerConfig, telemetryChannel } from "../config.ts";
+import { resolveBaseDir } from "../os-jank.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
@@ -514,25 +515,24 @@ const defaultPolicySourceLayer = Layer.effect(
         Effect.orElseSucceed(() => Option.none<string>()),
       ),
     );
-    const fs = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
-    const homeDir = yield* envString("T3CODE_HOME");
-    const secretsDir = pathService.join(
-      homeDir || pathService.join(NodeOS.homedir(), ".t3"),
-      "userdata",
-      "secrets",
-    );
-    const credentialPath = pathService.join(
-      secretsDir,
-      `${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
-    );
+    const configured = yield* Effect.serviceOption(ServerConfig);
+    const { secretsDir } = Option.isSome(configured)
+      ? configured.value
+      : yield* deriveServerPaths(yield* resolveBaseDir(yield* envString("T3CODE_HOME")), undefined);
+    const secrets = yield* makeReader(secretsDir);
     return yield* makeRemotePolicySource({
       url,
       bearerToken: useRelayPolicy ? undefined : token,
       resolveHeaders: useRelayPolicy
         ? () =>
-            fs.readFileString(credentialPath).pipe(
-              Effect.map((raw) => (raw.trim() ? { authorization: `Bearer ${raw.trim()}` } : null)),
+            secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET).pipe(
+              Effect.map((bytes) => {
+                const token = Option.isSome(bytes)
+                  ? new TextDecoder().decode(bytes.value).trim()
+                  : "";
+                return token ? { authorization: `Bearer ${token}` } : null;
+              }),
               Effect.orElseSucceed(() => null),
             )
         : undefined,

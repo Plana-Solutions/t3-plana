@@ -1,8 +1,8 @@
+import { projectContextHandoffForWire } from "./orchestrationV2DedupedBodies.ts";
 import { customerMetadata } from "./customerShell.ts";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Checkpoint,
-  OrchestrationV2ContextHandoff,
   OrchestrationV2ContextTransfer,
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
@@ -378,25 +378,6 @@ function customerCheckpoint(checkpoint: OrchestrationV2Checkpoint): Orchestratio
   return { ...shown, files: [] };
 }
 
-function customerContextHandoff(
-  handoff: OrchestrationV2ContextHandoff,
-): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery, ...shown } = handoff;
-  return {
-    ...shown,
-    summaryText: "",
-    ...(delivery === undefined
-      ? {}
-      : {
-          delivery: {
-            nativeThreadId: delivery.nativeThreadId,
-            status: delivery.status,
-            itemIds: [],
-          },
-        }),
-  };
-}
-
 function customerContextTransfer(
   transfer: OrchestrationV2ContextTransfer,
 ): OrchestrationV2ContextTransfer {
@@ -482,7 +463,7 @@ function makeCustomerProjection(answerable: boolean) {
       case "checkpoint.captured":
         return { ...value, payload: customerCheckpoint(value.payload) };
       case "context-handoff.updated":
-        return { ...value, payload: customerContextHandoff(value.payload) };
+        return { ...value, payload: projectContextHandoffForWire(value.payload) };
       case "context-transfer.created":
       case "context-transfer.updated":
         return { ...value, payload: customerContextTransfer(value.payload) };
@@ -511,7 +492,7 @@ function makeCustomerProjection(answerable: boolean) {
       plans: value.plans.map(customerPlan),
       turnItems: value.turnItems.map(item),
       checkpoints: value.checkpoints.map(customerCheckpoint),
-      contextHandoffs: value.contextHandoffs.map(customerContextHandoff),
+      contextHandoffs: value.contextHandoffs.map(projectContextHandoffForWire),
       contextTransfers: value.contextTransfers.map(customerContextTransfer),
       visibleTurnItems: value.visibleTurnItems.map(row),
     }),

@@ -1,5 +1,7 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -14,6 +16,9 @@ import { type ManagedPolicyDocument, ProviderDriverKind } from "@t3tools/contrac
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import { RELAY_ENVIRONMENT_CREDENTIAL_SECRET } from "../cloud/config.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
 import { makeRemotePolicySource, type RemotePolicySourceOptions } from "./RemotePolicySource.ts";
 
@@ -33,6 +38,39 @@ const remotePolicyLayer = (
   );
 
 it.layer(NodeServices.layer)("ManagedPolicy live source", (it) => {
+  it.effect("uses the running environment's relay credential and follows rotation", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const secrets = yield* ServerSecretStore.make.pipe(Effect.provide(NodeCrypto.layer));
+      const home = yield* fs.makeTempDirectoryScoped();
+      const env = {
+        T3CODE_HOME: home,
+        T3CODE_DEV_MANAGED_POLICY_PATH: `${home}/absent.json`,
+        T3CODE_ENVIRONMENT_ID: "sandbox",
+        T3CODE_RELAY_URL: "https://relay.example",
+      };
+      const headers: Array<string | null> = [];
+      const fetch: typeof globalThis.fetch = async (input, init) => {
+        headers.push(new Request(input, init).headers.get("authorization"));
+        return Response.json({ schemaVersion: 1, organization: "Acme" });
+      };
+      const rotate = (token: string) =>
+        secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode(token));
+      yield* rotate("first");
+      const policy = yield* ManagedPolicy.ManagedPolicy.pipe(
+        Effect.provide(ManagedPolicy.layer),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+      );
+      yield* rotate("second");
+      yield* policy.reload;
+      assert.deepEqual(headers, ["Bearer first", "Bearer second"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "relay-policy-" })),
+    ),
+  );
+
   it.effect("reloads live from a PolicySource and keeps last valid policy on error", () =>
     Effect.gen(function* () {
       const stateRef = yield* Ref.make<{

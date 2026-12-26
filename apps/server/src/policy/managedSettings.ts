@@ -21,7 +21,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
-import { mapSettingsSecrets } from "../settingsSecrets.ts";
+import { settingsHoldCredential } from "../settingsSecrets.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -218,15 +218,7 @@ export function makeManagedSettings(
   | { readonly _tag: "Valid"; readonly settings: ManagedSettings }
   | { readonly _tag: "Invalid"; readonly reason: string } {
   const validated = validateManagedServerSettings(settings, maxRuntimeMode, {
-    hasCredential: (decoded) => {
-      if (options?.allowOverlayCredentials === true) return false;
-      let holdsCredential = false;
-      mapSettingsSecrets(decoded, (secret) => {
-        if (secret.sensitive && !secret.redacted && secret.value.length > 0) holdsCredential = true;
-        return secret;
-      });
-      return holdsCredential;
-    },
+    hasCredential: options?.allowOverlayCredentials === true ? () => false : settingsHoldCredential,
   });
   if (validated._tag === "Invalid") return validated;
   const { defaults, locks, decoded, builtIn } = validated;

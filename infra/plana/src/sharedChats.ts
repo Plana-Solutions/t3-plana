@@ -58,7 +58,6 @@ const allowed = new Set([
   "stream",
   "item",
   "history",
-  "command-output",
   "attachment",
   "media",
   "render",
@@ -257,7 +256,7 @@ export const sharedChats = (config: {
     if (upstream.status !== 200)
       return HttpServerResponse.empty({ status: upstream.status, headers: noStore });
     // A sandbox cannot set dashboard cookies, redirect a user, or run scripts on the dashboard origin.
-    const stream = route === "stream" || route === "command-output";
+    const stream = route === "stream";
     const type = upstream.headers["content-type"]?.split(";")[0] ?? "";
     const contentType = stream
       ? "text/event-stream"

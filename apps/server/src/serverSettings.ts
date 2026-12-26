@@ -68,7 +68,7 @@ import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
   sourceControlHostSecretName,
-} from "./sourceControl/sourceControlHostSecrets.ts";
+} from "@t3tools/shared/settingsSecrets";
 import {
   forgetMissingMcpServerSecrets,
   materializeMcpServerSecrets,

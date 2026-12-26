@@ -1,20 +1,17 @@
+import { fromApiKey } from "@distilled.cloud/braintrust/Credentials";
+import * as Logs from "@distilled.cloud/braintrust/logs";
 import { agentTraceRevisionFor, allowsTraceRevision } from "@t3tools/contracts";
 import { agentTraceId, hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Schema from "effect/Schema";
 import { TraceFeedback, TraceBatch, type TraceSpan } from "@t3tools/contracts/sandbox";
 import * as ByteSize from "effect/ByteSize";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as Request from "effect/http/HttpClientRequest";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
-import * as OtlpResource from "effect/observability/OtlpResource";
-import * as OtlpSerialization from "effect/observability/OtlpSerialization";
-import type { TraceData } from "effect/observability/OtlpTracer";
 
 import {
   apiBaseUrl,
@@ -26,153 +23,110 @@ import {
 import { verifyProjectFilesToken } from "./projectFiles.ts";
 import * as PolicyControlPlane from "./service.ts";
 
-function traceData(
+// A sandbox supplies span IDs. Scope the writable row key to the organization's
+// trace while keeping W3C IDs intact for Executor spans joined via traceparent.
+const rowId = (traceId: string, spanId: string) => traceId + ":" + spanId;
+
+function logEvent(
   project: Project,
   organizationId: string,
   prompts: ReadonlyMap<string, PromptVersions>,
-  batch: readonly TraceSpan[],
-  version: string | undefined,
-): TraceData {
+  span: TraceSpan,
+  serverVersion: string | undefined,
+): Logs.InsertProjectLogsEvent {
+  const traceId = agentTraceId(span.revision, span.runHash);
+  const versions =
+    span.driver === "claudeAgent" || span.driver === "codex"
+      ? prompts.get(span.revision)?.[span.driver]
+      : undefined;
+  const chat = span.name === "chat" || span.name === "agent.turn";
+  const llm =
+    chat &&
+    (span.name === "chat" || span.inputTokens !== undefined || span.outputTokens !== undefined);
+  const tool = span.name.startsWith("tool.");
+  const cost = llm && span.usageStatus === "complete" ? span.cost : undefined;
+  const origin =
+    (chat || span.name === "t3.run") && versions && !versions.includes(",")
+      ? versions.split(/[+@]/)
+      : undefined;
+  const failure =
+    span.failure ??
+    (span.exitCode !== undefined
+      ? "exit " + span.exitCode
+      : span.httpStatus !== undefined
+        ? "HTTP " + span.httpStatus
+        : (span.tool ?? span.name) + " failed");
   return {
-    resourceSpans: [
-      {
-        resource: OtlpResource.make({
-          serviceName: "plana-t3",
-          attributes: { "deployment.environment.name": project.stage },
-        }),
-        scopeSpans: [
-          {
-            scope: { name: "plana.agent" },
-            spans: batch.map((span) => {
-              const versions =
-                span.driver === "claudeAgent" || span.driver === "codex"
-                  ? prompts.get(span.revision)?.[span.driver]
-                  : undefined;
-              const hasUsage =
-                (span.name === "agent.turn" || span.name === "chat") &&
-                (span.inputTokens !== undefined || span.outputTokens !== undefined);
-              const attributes: Record<string, string | boolean | number> = {
-                "braintrust.span_attributes.type": hasUsage
-                  ? "llm"
-                  : span.name.startsWith("tool.")
-                    ? "tool"
-                    : "task",
-                "braintrust.metadata.organization_id": organizationId,
-                "braintrust.metadata.conversation_id": hashTelemetryId(
-                  organizationId + ":" + span.conversationId,
-                ),
-                "plana.driver": span.driver,
-                ...(version && {
-                  "braintrust.metadata.server_version": version,
-                  "service.version": version,
-                }),
-                "plana.status": span.status,
-              };
-              if (versions) attributes["plana.prompt_versions"] = versions;
-              if (span.name.startsWith("tool.")) {
-                attributes["gen_ai.operation.name"] = "execute_tool";
-                attributes["gen_ai.tool.name"] = span.tool ?? span.name;
-              }
-              if (span.tool) attributes["plana.tool"] = span.tool;
-              if (span.exitCode !== undefined) attributes["process.exit.code"] = span.exitCode;
-              if (span.httpStatus !== undefined)
-                attributes["http.response.status_code"] = span.httpStatus;
-              const failure =
-                span.status === "failed"
-                  ? (span.failure ??
-                    (span.exitCode !== undefined
-                      ? "exit " + span.exitCode
-                      : span.httpStatus !== undefined
-                        ? "HTTP " + span.httpStatus
-                        : (span.tool ?? span.name) + " failed"))
-                  : undefined;
-              if (failure) attributes["error.type"] = failure;
-              if (span.name === "agent.turn" || span.name === "chat") {
-                if (span.userText)
-                  attributes["braintrust.input_json"] = JSON.stringify([
-                    { role: "user", content: span.userText },
-                  ]);
-                if (span.assistantText)
-                  attributes["braintrust.output_json"] = JSON.stringify([
-                    { role: "assistant", content: span.assistantText },
-                  ]);
-                if (hasUsage) {
-                  attributes["gen_ai.operation.name"] = "chat";
-                  if (span.cost && span.usageStatus === "complete") {
-                    attributes["braintrust.metrics.estimated_cost"] = span.cost.usd;
-                    attributes["plana.cost_source"] = span.cost.source;
-                  }
-                  attributes["plana.usage_scope"] = span.name === "chat" ? "response" : "turn";
-                }
-                if (span.timing) attributes["plana.timing"] = span.timing;
-                if (span.responseCount !== undefined)
-                  attributes["plana.response_count"] = span.responseCount;
-                attributes["plana.usage_status"] = span.usageStatus ?? "unavailable";
-                if (span.mixedModels) attributes["plana.mixed_models"] = true;
-                else if (span.model && span.usageStatus === "complete")
-                  attributes["gen_ai.request.model"] = span.model;
-                if (span.inputTokens !== undefined)
-                  attributes["gen_ai.usage.input_tokens"] = span.inputTokens;
-                if (span.outputTokens !== undefined)
-                  attributes["gen_ai.usage.output_tokens"] = span.outputTokens;
-                if (span.cachedTokens !== undefined)
-                  attributes["gen_ai.usage.cache_read.input_tokens"] = span.cachedTokens;
-                if (span.cacheCreationTokens !== undefined)
-                  attributes["gen_ai.usage.cache_write.input_tokens"] = span.cacheCreationTokens;
-                // Reasoning is included in output. The provider ledger can also include separately traced children.
-                if (span.reasoningTokens !== undefined)
-                  attributes["plana.reasoning_tokens"] = span.reasoningTokens;
-                if (span.otherInputTokens !== undefined)
-                  attributes["plana.other_input_tokens"] = span.otherInputTokens;
-                if (span.otherOutputTokens !== undefined)
-                  attributes["plana.other_output_tokens"] = span.otherOutputTokens;
-              }
-              return {
-                name:
-                  span.name === "chat" && span.model
-                    ? "chat " + span.model
-                    : span.name.startsWith("tool.") && span.tool
-                      ? span.tool
-                      : span.name,
-                traceId: agentTraceId(span.revision, span.runHash),
-                spanId: span.spanId,
-                parentSpanId: span.parentSpanId,
-                startTimeUnixNano: span.start + "000000",
-                endTimeUnixNano: span.end + "000000",
-                attributes: OtlpResource.entriesToAttributes(Object.entries(attributes)),
-                kind: span.name === "t3.run" ? 2 : 3,
-                status: {
-                  ...(failure && { message: failure }),
-                  code: span.status === "failed" ? 2 : span.status === "completed" ? 1 : 0,
-                },
-                events: [],
-                links: [],
-                droppedAttributesCount: 0,
-                droppedEventsCount: 0,
-                droppedLinksCount: 0,
-              };
-            }),
-          },
-        ],
-      },
-    ],
+    id: rowId(traceId, span.spanId),
+    root_span_id: traceId,
+    span_id: span.spanId,
+    span_parents: span.parentSpanId ? [span.parentSpanId] : [],
+    created: DateTime.formatIso(DateTime.makeUnsafe(span.start)),
+    span_attributes: {
+      type: llm ? "llm" : tool ? "tool" : "task",
+      name:
+        span.name === "chat" && span.model
+          ? "chat " + span.model
+          : tool && span.tool
+            ? span.tool
+            : span.name,
+    },
+    ...(origin?.[0] &&
+      origin[1] && {
+        origin: {
+          object_type: "prompt",
+          object_id: project.projectId,
+          id: origin[0],
+          _xact_id: origin[1],
+        },
+      }),
+    ...(span.status === "failed" && { error: failure }),
+    ...(chat && span.userText && { input: [{ role: "user", content: span.userText }] }),
+    ...(chat &&
+      span.assistantText && { output: [{ role: "assistant", content: span.assistantText }] }),
+    metadata: {
+      organization_id: organizationId,
+      conversation_id: hashTelemetryId(organizationId + ":" + span.conversationId),
+      service: "plana-t3",
+      environment: project.stage,
+      server_version: serverVersion,
+      driver: span.driver,
+      status: span.status,
+      prompt_versions: versions,
+      tool: span.tool,
+      exit_code: span.exitCode,
+      http_status: span.httpStatus,
+      ...(chat && {
+        model: !span.mixedModels && span.usageStatus === "complete" ? span.model : undefined,
+        mixed_models: span.mixedModels,
+        timing: span.timing,
+        response_count: span.responseCount,
+        usage_status: span.usageStatus ?? "unavailable",
+        usage_scope: llm ? (span.name === "chat" ? "response" : "turn") : undefined,
+        cost_source: cost?.source,
+        other_input_tokens: span.otherInputTokens,
+        other_output_tokens: span.otherOutputTokens,
+      }),
+    },
+    metrics: {
+      start: span.start / 1000,
+      end: span.end / 1000,
+      ...(llm && {
+        prompt_tokens: span.inputTokens,
+        completion_tokens: span.outputTokens,
+        tokens:
+          span.inputTokens !== undefined && span.outputTokens !== undefined
+            ? span.inputTokens + span.outputTokens
+            : undefined,
+        prompt_cached_tokens: span.cachedTokens,
+        prompt_cache_creation_tokens: span.cacheCreationTokens,
+        completion_reasoning_tokens: span.reasoningTokens,
+        estimated_cost: cost?.usd,
+      }),
+    },
   };
 }
 
-const writeNative = Effect.fn("AgentTraces.writeNative")(function* (
-  project: Project,
-  operation: "feedback" | "insert",
-  body: object,
-) {
-  yield* Request.post(apiBaseUrl + "/v1/project_logs/" + project.projectId + "/" + operation).pipe(
-    Request.bearerToken(Redacted.value(project.token)),
-    Request.bodyJson(body),
-    Effect.flatMap(HttpClient.execute),
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-    Effect.timeout("2 seconds"),
-  );
-});
 const denied = Response.empty({ status: 403 });
 export const ingest = Effect.fn("AgentTraces.ingest")(
   function* (
@@ -230,62 +184,33 @@ export const ingest = Effect.fn("AgentTraces.ingest")(
       for (const row of yield* history(owner.orgId, [...missing])) versions.set(row.revision, row);
       for (const revision of missing) if (!versions.has(revision)) return denied;
     }
+    const credentials = fromApiKey({ apiKey: project.token, apiBaseUrl });
     if ("comment" in batch) {
       const traceId = agentTraceId(batch.revision, hashTelemetryId(batch.runId));
-      const id = hashTelemetryId(traceId + ":t3.run:" + batch.runId).slice(0, 16);
-      yield* writeNative(project, "feedback", {
-        feedback: [{ id, comment: batch.comment, source: "external" }],
-      });
+      const spanId = hashTelemetryId(traceId + ":t3.run:" + batch.runId).slice(0, 16);
+      yield* Logs.createProjectLogFeedback({
+        project_id: project.projectId,
+        feedback: [{ id: rowId(traceId, spanId), comment: batch.comment, source: "external" }],
+      }).pipe(Effect.provide(credentials), Effect.timeout("2 seconds"));
       return Response.empty({ status: 204 });
     }
     const version = request.headers["x-t3-server-version"]?.match(
       /^\d+\.\d+\.\d+-plana(?:\.\d{1,16})?$/,
     )?.[0];
-    const encoder = yield* OtlpSerialization.OtlpSerialization;
-    const result = yield* Request.post(apiBaseUrl + "/otel/v1/traces").pipe(
-      Request.bearerToken(Redacted.value(project.token)),
-      Request.setHeader("x-bt-parent", "project_id:" + project.projectId),
-      Request.setBody(
-        encoder.traces(traceData(project, policyView.organizationId, versions, batch, version)),
-      ),
-      HttpClient.execute,
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.timeout("4 seconds"),
+    const events = batch.map((span) =>
+      logEvent(project, policyView.organizationId, versions, span, version),
     );
-    if (result.status < 200 || result.status >= 300) return Response.empty({ status: 502 });
-    // A full OTLP protobuf acknowledgement is empty. A partial response cannot tell
-    // us which root spans were rejected, so do not mark the batch as linkable.
-    if (result.status !== 204) {
-      const body = yield* result.arrayBuffer.pipe(
-        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.kilobytes(16)),
-        Effect.timeout("2 seconds"),
-      );
-      if (body.byteLength && new TextDecoder().decode(body).trim() !== "{}")
-        return Response.empty({ status: 202 });
-    }
-    const events = batch.flatMap((span) => {
-      if (
-        !["chat", "agent.turn", "t3.run"].includes(span.name) ||
-        (span.driver !== "codex" && span.driver !== "claudeAgent")
-      )
-        return [];
-      const label = versions.get(span.revision)?.[span.driver];
-      if (!label || label.includes(",")) return [];
-      const [id, version] = label.split(/[+@]/);
-      return [
-        {
-          id: span.spanId,
-          _is_merge: true,
-          origin: { object_type: "prompt", object_id: project.projectId, id, _xact_id: version },
-        },
-      ];
+    const { row_ids } = yield* Logs.insertProjectLogEvents({
+      project_id: project.projectId,
+      events,
+    }).pipe(Effect.provide(credentials), Effect.timeout("4 seconds"));
+    // Only link a run once Braintrust has acknowledged every submitted row.
+    const accepted = new Set(row_ids);
+    return Response.empty({
+      status: events.every((event) => event.id && accepted.has(event.id)) ? 204 : 202,
     });
-    if (events.length)
-      yield* writeNative(project, "insert", { events }).pipe(
-        Effect.catch(() => Effect.logWarning("Braintrust prompt origin unavailable")),
-      );
-    return Response.empty({ status: 204 });
   },
-  Effect.provide([FetchHttpClient.layer, OtlpSerialization.layerProtobuf]),
+  Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+  Effect.provide(FetchHttpClient.layer),
   Effect.catchCause(() => Effect.succeed(Response.empty({ status: 503 }))),
 );

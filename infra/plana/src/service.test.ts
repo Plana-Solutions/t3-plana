@@ -1,3 +1,4 @@
+import type { InsertProjectLogsEvent } from "@distilled.cloud/braintrust/logs";
 import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import { assert, it } from "@effect/vitest";
 import {
@@ -1216,7 +1217,8 @@ it.effect(
       };
       const { layer } = makeTestLayer();
       let partial = false;
-      const native: Request[] = [];
+      const feedbackRequests: Request[] = [];
+      const batches: InsertProjectLogsEvent[][] = [];
       const sent: Request[] = [];
       const live = { ...project, reader: Redacted.make("reader") };
       const legacy = applyBraintrustPolicy(STARTING_ORG_POLICY, live, "first-private-org", false);
@@ -1262,9 +1264,14 @@ it.effect(
           Effect.provide(layer),
           Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
             const outbound = new Request(input, init);
-            (outbound.url.includes("/project_logs/") ? native : sent).push(outbound);
-            if (partial) return new Response(new Uint8Array([10, 2, 8, 1]));
-            return new Response(null, { status: 204 });
+            if (outbound.url.endsWith("/feedback")) {
+              feedbackRequests.push(outbound);
+              return Response.json({ status: "success" });
+            }
+            sent.push(outbound);
+            const { events } = (await outbound.json()) as { events: InsertProjectLogsEvent[] };
+            batches.push(events);
+            return Response.json({ row_ids: partial ? [] : events.map((event) => event.id) });
           }),
           Effect.map((response) => response.status),
         );
@@ -1284,16 +1291,28 @@ it.effect(
       assert.lengthOf(sent, 2);
       for (const [index, view] of [first, second].entries()) {
         const request = sent[index]!;
-        assert.equal(request.url, "https://api-eu.braintrust.dev/otel/v1/traces");
-        assert.equal(request.headers.get("x-bt-parent"), "project_id:" + project.projectId);
+        assert.equal(
+          request.url,
+          "https://api-eu.braintrust.dev/v1/project_logs/" + project.projectId + "/insert",
+        );
         assert.equal(request.headers.get("authorization"), "Bearer test-writer");
-        assert.equal(request.headers.get("content-type"), "application/x-protobuf");
-        const body = yield* Effect.promise(() => request.text());
-        assert.include(body, "braintrust.metadata.organization_id");
-        assert.include(body, view.organizationId);
-        assert.include(body, hashTelemetryId(view.organizationId + ":" + span.conversationId));
-        assert.notInclude(body, "private-org");
+        assert.include(request.headers.get("content-type") ?? "", "application/json");
+        const row = batches[index]![0]!;
+        assert.equal(row.metadata?.organization_id, view.organizationId);
+        assert.equal(
+          row.metadata?.conversation_id,
+          hashTelemetryId(view.organizationId + ":" + span.conversationId),
+        );
+        assert.equal(
+          row.root_span_id,
+          agentTraceId(view.document.agentTraceRevision!, span.runHash),
+        );
+        assert.equal(row.span_id, span.spanId);
+        assert.deepEqual(row.span_parents, []);
+        assert.deepEqual(row.metrics, { start: 0.1, end: 0.2 });
+        assert.notInclude(JSON.stringify(row), "private-org");
       }
+      assert.notEqual(batches[0]![0]!.id, batches[1]![0]!.id);
       const previous = { ...span, revision };
       assert.equal(yield* send(other, previous), 403);
       assert.equal(yield* send(token, previous, false), 403);
@@ -1303,23 +1322,16 @@ it.effect(
         403,
       );
       assert.equal(yield* send(token, [previous, { ...span, revision: current }]), 204);
-      const encoded = yield* Effect.promise(() => sent[2]!.text());
-      assert.include(encoded, project.projectId + "@42");
-      assert.deepEqual(yield* Effect.promise(() => native[0]!.json()), {
-        events: [
-          {
-            id: span.spanId,
-            _is_merge: true,
-            origin: {
-              object_type: "prompt",
-              object_id: project.projectId,
-              id: project.projectId,
-              _xact_id: "42",
-            },
-          },
-        ],
+      const historical = batches[2]![0]!;
+      assert.equal(historical.metadata?.prompt_versions, project.projectId + "@42");
+      assert.deepEqual(historical.origin, {
+        object_type: "prompt",
+        object_id: project.projectId,
+        id: project.projectId,
+        _xact_id: "42",
       });
-      assert.notInclude(encoded, "private instructions");
+      assert.isUndefined(batches[2]![1]!.origin);
+      assert.notInclude(JSON.stringify(batches[2]), "private instructions");
       const feedback = {
         revision,
         driver: span.driver,
@@ -1329,12 +1341,12 @@ it.effect(
       assert.equal(yield* send(other, feedback), 403);
       assert.equal(yield* send(token, feedback, false), 403);
       assert.equal(yield* send(token, feedback), 204);
-      assert.isTrue(native[1]!.url.endsWith("/feedback"));
+      assert.isTrue(feedbackRequests[0]!.url.endsWith("/feedback"));
       const traceId = agentTraceId(revision, hashTelemetryId(feedback.runId));
-      assert.deepEqual(yield* Effect.promise(() => native[1]!.json()), {
+      assert.deepEqual(yield* Effect.promise(() => feedbackRequests[0]!.json()), {
         feedback: [
           {
-            id: hashTelemetryId(traceId + ":t3.run:local-run").slice(0, 16),
+            id: traceId + ":" + hashTelemetryId(traceId + ":t3.run:local-run").slice(0, 16),
             comment: feedback.comment,
             source: "external",
           },
@@ -1353,20 +1365,36 @@ it.effect(
             cost: { source: "provider", usd: 0.01433416 },
           },
           { ...span, spanId: "b".repeat(16), name: "workspace.prepare" },
-          { ...span, spanId: "d".repeat(16), name: "tool.executor", tool: "executor.search" },
+          {
+            ...span,
+            spanId: "d".repeat(16),
+            name: "tool.executor",
+            parentSpanId: span.spanId,
+            tool: "executor.search",
+          },
           { ...span, spanId: "e".repeat(16), name: "tool.command", status: "failed", exitCode: 1 },
         ]),
         204,
       );
-      const detail = yield* Effect.promise(() => sent[3]!.text());
-      assert.include(detail, "chat claude-opus-5-5");
-      assert.include(detail, "workspace.prepare");
-      assert.include(detail, "braintrust.metrics.estimated_cost");
-      assert.include(detail, "plana.cost_source");
-      assert.include(detail, "gen_ai.usage.cache_read.input_tokens");
-      assert.include(detail, "executor.search");
-      assert.include(detail, "exit 1");
-      assert.notInclude(detail, "braintrust.input_json");
+      const [chat, workspace, tool, failed] = batches[3]!;
+      assert.deepEqual(chat!.span_attributes, { type: "llm", name: "chat claude-opus-5-5" });
+      assert.deepEqual(chat!.metrics, {
+        start: 0.1,
+        end: 0.2,
+        prompt_tokens: 10,
+        completion_tokens: 4,
+        tokens: 14,
+        estimated_cost: 0.01433416,
+        prompt_cached_tokens: 3,
+      });
+      assert.equal(chat!.metadata?.cost_source, "provider");
+      assert.equal(workspace!.span_attributes?.name, "workspace.prepare");
+      assert.deepEqual(tool!.span_attributes, { type: "tool", name: "executor.search" });
+      assert.deepEqual(tool!.span_parents, [chat!.span_id]);
+      assert.equal(tool!.root_span_id, chat!.root_span_id);
+      assert.equal(failed!.error, "exit 1");
+      assert.isUndefined(chat!.input);
+      assert.isUndefined(chat!.output);
       yield* Effect.gen(function* () {
         const plane = yield* PolicyControlPlane;
         yield* plane.putOrgPolicy({
@@ -1384,9 +1412,9 @@ it.effect(
         }),
         204,
       );
-      const messages = yield* Effect.promise(() => sent[4]!.text());
-      assert.include(messages, "braintrust.input_json");
-      assert.include(messages, "braintrust.output_json");
+      const messages = batches[4]![0]!;
+      assert.deepEqual(messages.input, [{ role: "user", content: "[redacted]" }]);
+      assert.deepEqual(messages.output, [{ role: "assistant", content: "[redacted]" }]);
       assert.equal(
         yield* send(other, {
           ...span,

@@ -44,7 +44,7 @@ import {
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
-  EXECUTOR_TRACKER,
+  hasIssueDetail,
   type EnvironmentId,
   type EnvironmentMachineKind,
 } from "@t3tools/contracts";
@@ -1293,7 +1293,7 @@ function ThreadListRowView(props: ThreadRowData) {
     firstIssue === undefined
       ? undefined
       : () => {
-          if (thread.issues?.length !== 1 || firstIssue.tracker === EXECUTOR_TRACKER)
+          if (thread.issues?.length !== 1 || !hasIssueDetail(firstIssue.tracker))
             return openThread();
           navigation.push("Issue", {
             environmentId: thread.environmentId,

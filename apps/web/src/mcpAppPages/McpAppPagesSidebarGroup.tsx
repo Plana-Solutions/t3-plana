@@ -221,6 +221,32 @@ export function McpAppPagesSidebarGroup(props: {
   return environmentId === null ? null : <AppPagesGroup environmentId={environmentId} {...props} />;
 }
 
+type PageSearch = { row?: string; args?: Readonly<Record<string, unknown>> };
+
+export function appPageLinkProps(
+  environmentId: EnvironmentId,
+  pageTool: string,
+  search: PageSearch | undefined,
+  readOnly: boolean | undefined,
+  pageArgs?: Readonly<Record<string, unknown>>,
+) {
+  const prefetch = () =>
+    prefetchAppPage(readOnly, {
+      environmentId,
+      pageTool,
+      rowId: search?.row ?? null,
+      arguments: pageArgs ?? search?.args ?? {},
+    });
+  return {
+    to: "/$environmentId/pages/$pageTool" as const,
+    params: { environmentId, pageTool },
+    preload: "intent" as const,
+    ...(search && { search }),
+    onFocus: prefetch,
+    onPointerEnter: prefetch,
+  };
+}
+
 export function useAppPageLink(environmentId: EnvironmentId) {
   const matchRoute = useMatchRoute();
   const { row, args } = useSearch({ strict: false });
@@ -228,37 +254,27 @@ export function useAppPageLink(environmentId: EnvironmentId) {
   return (
     pageTool: string,
     onClick: (() => void) | undefined,
-    search: { row?: string; args?: Readonly<Record<string, unknown>> } | undefined,
+    search: PageSearch | undefined,
     readOnly: boolean | undefined,
     pageArgs?: Readonly<Record<string, unknown>>,
   ) => {
-    const params = { environmentId, pageTool };
-    const to = "/$environmentId/pages/$pageTool";
+    const { onFocus, onPointerEnter, ...link } = appPageLinkProps(
+      environmentId,
+      pageTool,
+      search,
+      readOnly,
+      pageArgs,
+    );
     const isActive =
       (row ?? null) === (search?.row ?? null) &&
-      matchRoute({ to, params }) !== false &&
+      matchRoute({ to: link.to, params: link.params }) !== false &&
       (!search || search.row !== undefined || deepEqual(args ?? {}, search.args ?? {}));
     if (!canOpen) return { isActive, disabled: true };
-    const prefetch = () =>
-      prefetchAppPage(readOnly, {
-        environmentId,
-        pageTool,
-        rowId: search?.row ?? null,
-        arguments: pageArgs ?? search?.args ?? {},
-      });
     return {
       isActive,
       disabled: false,
-      ...(!isActive && { onFocus: prefetch, onPointerEnter: prefetch }),
-      render: (
-        <Link
-          to={to}
-          params={params}
-          preload="intent"
-          {...(search && { search })}
-          onClick={onClick}
-        />
-      ),
+      ...(!isActive && { onFocus, onPointerEnter }),
+      render: <Link {...link} onClick={onClick} />,
     };
   };
 }

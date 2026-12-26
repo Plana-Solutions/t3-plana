@@ -109,6 +109,14 @@ In the generic Apps menu, add `collection` to group rows under an app-supplied h
 
 A `create` row opens a form. Its target must be a model-visible, app-callable page of the same app with `readOnlyHint: true`. Opening or refreshing the page must never create a record. On submission, call the same app operation that agents use. Keep validation and duplicate handling there. Return updated rows on the next `list_items` call. Existing clients display the action as an ordinary page link.
 
+### Project lifecycle
+
+Return `nextState` on a case to choose the target for Close or Reopen. Use a state object
+accepted by `cases.setState` by name, or `null` to offer neither action. Older copies that
+omit it use the first completed or open state. Include `supportsPropertyUpdates` on the case
+to avoid fetching the property list for linked property menus. The app must still validate
+every change. A deleted-project listing must identify deleted records with `deletedAt`.
+
 ### Property lifecycle
 
 Property apps can advertise `supportsPropertyUpdates` on `properties.list`. An explicit

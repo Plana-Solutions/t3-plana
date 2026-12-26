@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
 
+import type * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type { ThreadId } from "@t3tools/contracts";
 import {
   injectMcpAppCsp,
@@ -31,31 +32,6 @@ const snapshotHtmlCache = new Map<
   { readonly html: string; readonly byteLength: number; lastTouchedMs: number }
 >();
 let snapshotHtmlCacheBytes = 0;
-const snapshotWriteQueues = new Map<string, Promise<void>>();
-
-const withSnapshotPathLock = <A, E, R>(
-  filePath: string,
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.acquireUseRelease(
-    Effect.promise(async () => {
-      const previous = snapshotWriteQueues.get(filePath) ?? Promise.resolve();
-      const gate = Promise.withResolvers<void>();
-      const next = previous.then(() => gate.promise);
-      snapshotWriteQueues.set(filePath, next);
-      await previous;
-      return { gate, next };
-    }),
-    () => effect,
-    ({ gate, next }) =>
-      Effect.sync(() => {
-        gate.resolve();
-        if (snapshotWriteQueues.get(filePath) === next) {
-          snapshotWriteQueues.delete(filePath);
-        }
-      }),
-  );
-
 function rememberSnapshotHtml(filePath: string, html: string, byteLength: number, nowMs: number) {
   const existing = snapshotHtmlCache.get(filePath);
   if (existing !== undefined) {
@@ -119,7 +95,7 @@ function readMcpAppDocument(
  */
 export type McpAppSnapshotOwner =
   | { readonly threadId: ThreadId }
-  | { readonly pageSegment: string };
+  | { readonly pageSegment: string; readonly locks: KeyedLock.KeyedLock<string> };
 
 export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
   input: McpAppSnapshotOwner & {
@@ -164,41 +140,39 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
   const expectedByteLength = encoder.encode(stored).byteLength;
   const nowDate = yield* DateTime.now;
   const nowMs = DateTime.toEpochMillis(nowDate);
-  yield* withSnapshotPathLock(
-    filePath,
-    Effect.gen(function* () {
-      // A file cut short by a crash has the right name but not the right size.
-      const reuse =
-        !("threadId" in input) &&
-        (yield* fileSystem.stat(filePath).pipe(
-          Effect.map((info) => Number(info.size) === expectedByteLength),
-          Effect.orElseSucceed(() => false),
-        ));
-      if (reuse) {
-        const cachedEntry = snapshotHtmlCache.get(filePath);
-        if (
-          cachedEntry === undefined ||
-          nowMs - cachedEntry.lastTouchedMs >= SNAPSHOT_MTIME_REFRESH_INTERVAL_MS
-        ) {
-          // Refresh mtime so actively reopened page snapshots are not swept while in use.
-          const now = DateTime.toDateUtc(nowDate);
-          yield* fileSystem.utimes(filePath, now, now).pipe(Effect.ignore);
-          rememberSnapshotHtml(filePath, stored, expectedByteLength, nowMs);
-        } else {
-          rememberSnapshotHtml(filePath, stored, expectedByteLength, cachedEntry.lastTouchedMs);
-        }
-      } else {
-        // Write to a unique `.part` temp file in attachmentsDir and atomically rename into place
-        // so concurrent opens cannot clobber each other and errors never delete a live target.
-        const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
-        yield* fileSystem.writeFileString(tempPath, stored).pipe(
-          Effect.andThen(fileSystem.rename(tempPath, filePath)),
-          Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
-        );
+  const write = Effect.gen(function* () {
+    // A file cut short by a crash has the right name but not the right size.
+    const reuse =
+      !("threadId" in input) &&
+      (yield* fileSystem.stat(filePath).pipe(
+        Effect.map((info) => Number(info.size) === expectedByteLength),
+        Effect.orElseSucceed(() => false),
+      ));
+    if (reuse) {
+      const cachedEntry = snapshotHtmlCache.get(filePath);
+      if (
+        cachedEntry === undefined ||
+        nowMs - cachedEntry.lastTouchedMs >= SNAPSHOT_MTIME_REFRESH_INTERVAL_MS
+      ) {
+        // Refresh mtime so actively reopened page snapshots are not swept while in use.
+        const now = DateTime.toDateUtc(nowDate);
+        yield* fileSystem.utimes(filePath, now, now).pipe(Effect.ignore);
         rememberSnapshotHtml(filePath, stored, expectedByteLength, nowMs);
+      } else {
+        rememberSnapshotHtml(filePath, stored, expectedByteLength, cachedEntry.lastTouchedMs);
       }
-    }),
-  );
+    } else {
+      // Write to a unique `.part` temp file in attachmentsDir and atomically rename into place
+      // so concurrent opens cannot clobber each other and errors never delete a live target.
+      const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
+      yield* fileSystem.writeFileString(tempPath, stored).pipe(
+        Effect.andThen(fileSystem.rename(tempPath, filePath)),
+        Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+      );
+      rememberSnapshotHtml(filePath, stored, expectedByteLength, nowMs);
+    }
+  });
+  yield* "pageSegment" in input ? input.locks.withLock(filePath, write) : write;
   const permissions = readMcpAppPermissions(ui.permissions);
   return {
     attachmentId,

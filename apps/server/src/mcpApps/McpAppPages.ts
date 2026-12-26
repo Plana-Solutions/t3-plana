@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import * as NodeCrypto from "node:crypto";
 
@@ -407,6 +408,7 @@ const make = Effect.gen(function* () {
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   const connecting = yield* Semaphore.make(1);
+  const snapshotLocks = yield* KeyedLock.make<string>();
   const changesPubSub = yield* PubSub.sliding<McpAppPagesChangedEvent>({ capacity: 64 });
   const activeSubscribers = yield* SubscriptionRef.make(0);
   let live: LiveConnection | undefined;
@@ -793,6 +795,7 @@ const make = Effect.gen(function* () {
     );
     const document = yield* snapshotMcpApp({
       attachmentsDir: config.attachmentsDir,
+      locks: snapshotLocks,
       pageSegment: pageSegment(page.server, page.appId),
       server: page.server.name,
       tool: page.tool.name,

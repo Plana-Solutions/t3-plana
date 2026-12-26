@@ -1,5 +1,5 @@
 import {
-  isListedThreadLineage,
+  type ScopedThreadRef,
   EXECUTOR_TRACKER,
   EXECUTOR_HOST,
   ExecutorCase,
@@ -56,6 +56,8 @@ export type PropertySelection = typeof PropertyRef.Type;
 const ProjectCase = Schema.Struct({
   ...ExecutorCase.fields,
   states: Schema.optional(Schema.Array(ExecutorCaseState)),
+  nextState: Schema.optional(Schema.NullOr(ExecutorCaseState)),
+  supportsPropertyUpdates: Schema.optional(Schema.Boolean),
   properties: Schema.optional(Schema.Array(PropertyRef)),
   sidebarSections: Schema.optional(
     Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
@@ -121,6 +123,20 @@ const decodePresignResult = Schema.decodeUnknownOption(
     ),
   }),
 );
+export function candidateSandboxPath(key: string): string | null {
+  if (!/^orgs\/[^/]+\//.test(key)) return null;
+  const path = key.split("/").slice(2).join("/");
+  if (
+    !/^(files|outputs|projects)\//.test(path) ||
+    path.includes("\\") ||
+    path.includes("\0") ||
+    path.split("/").some((part) => part === "" || part === "." || part === "..")
+  ) {
+    return null;
+  }
+  return path;
+}
+
 export function decodeProjectFileAccess(
   structured: unknown,
   file: Pick<ProjectFileTarget, "desk" | "caseKey" | "key">,
@@ -132,16 +148,7 @@ export function decodeProjectFileAccess(
   const context = grant.modelContext;
   return {
     url,
-    sandboxPath:
-      path &&
-      /^(files|outputs|projects)\//.test(path) &&
-      !path.includes("\\") &&
-      !path.includes("\0") &&
-      !path.split("/").some((part) => part === "" || part === "." || part === "..") &&
-      /^orgs\/[^/]+\//.test(file.key) &&
-      file.key.split("/").slice(2).join("/") === path
-        ? path
-        : null,
+    sandboxPath: path && path === candidateSandboxPath(file.key) ? path : null,
     modelContext:
       context &&
       context.key === file.key &&
@@ -176,32 +183,25 @@ export function linkedCase(links: EnvironmentThreadShell["issues"], appId: strin
   return preferred.length === 1 ? preferred[0] : undefined;
 }
 
-const isListedChat = (shell: EnvironmentThreadShell) =>
-  shell.archivedAt === null && isListedThreadLineage(shell.lineage);
-
 const newestFirst = (left: EnvironmentThreadShell, right: EnvironmentThreadShell) =>
   right.updatedAt.localeCompare(left.updatedAt);
 
 /** While loading, null defers linked chats. Without a project provider, show every chat. */
 export const looseChats = (
   shells: ReadonlyArray<EnvironmentThreadShell>,
-  environmentId: EnvironmentThreadShell["environmentId"],
   appId: string | null | undefined,
 ): ReadonlyArray<EnvironmentThreadShell> =>
   shells
     .filter(
       (shell) =>
-        shell.environmentId === environmentId &&
-        isListedChat(shell) &&
-        (appId === undefined ||
-          !(shell.issues ?? []).some((link) => isExecutorAppLink(link, appId))),
+        appId === undefined || !(shell.issues ?? []).some((link) => isExecutorAppLink(link, appId)),
     )
     .toSorted(newestFirst);
 
 /** A project's chats: loaded shells carrying its link plus remote linked threads. */
 export function projectChats(input: {
   readonly shells: ReadonlyArray<EnvironmentThreadShell>;
-  readonly environmentId: EnvironmentThreadShell["environmentId"];
+  readonly loadedThreadRefs: ReadonlyArray<ScopedThreadRef>;
   readonly key: ThreadIssueKey;
   readonly linked: ReadonlyArray<{
     readonly id: EnvironmentThreadShell["id"];
@@ -210,20 +210,13 @@ export function projectChats(input: {
   }>;
 }): ReadonlyArray<{ readonly id: EnvironmentThreadShell["id"]; readonly title: string }> {
   const local = input.shells
-    .filter(
-      (shell) =>
-        shell.environmentId === input.environmentId &&
-        isListedChat(shell) &&
-        (shell.issues ?? []).some((link) => threadIssueKeysEqual(link, input.key)),
-    )
+    .filter((shell) => (shell.issues ?? []).some((link) => threadIssueKeysEqual(link, input.key)))
     .toSorted(newestFirst);
-  const known = new Set(
-    input.shells.filter((s) => s.environmentId === input.environmentId).map((s) => s.id),
-  );
+  const known = new Set(input.loadedThreadRefs.map((ref) => ref.threadId));
   const remote = input.linked.filter(
     (thread) => thread.archivedAt === null && !known.has(thread.id),
   );
-  return [...local, ...remote].map(({ id, title }) => ({ id, title }));
+  return [...local, ...remote];
 }
 
 export type PlanaSidebarView =

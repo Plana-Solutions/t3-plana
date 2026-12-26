@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -16,13 +17,16 @@ import {
 } from "../attachmentStore.ts";
 import { snapshotMcpApp } from "./McpAppSnapshot.ts";
 
-const pageInput = (attachmentsDir: string, html: string) => ({
-  pageSegment: `${MCP_APP_PAGE_ATTACHMENT_PREFIX}abc123-def456`,
-  attachmentsDir,
-  server: "executor",
-  tool: "items.show_items",
-  resourceUri: "ui://items/list.html",
-  contents: [{ uri: "ui://items/list.html", mimeType: MCP_APP_MIME_TYPE, text: html }],
+const pageInput = Effect.fnUntraced(function* (attachmentsDir: string, html: string) {
+  return {
+    locks: yield* KeyedLock.make<string>(),
+    pageSegment: `${MCP_APP_PAGE_ATTACHMENT_PREFIX}abc123-def456`,
+    attachmentsDir,
+    server: "executor",
+    tool: "items.show_items",
+    resourceUri: "ui://items/list.html",
+    contents: [{ uri: "ui://items/list.html", mimeType: MCP_APP_MIME_TYPE, text: html }],
+  };
 });
 
 describe("McpAppSnapshot", () => {
@@ -34,7 +38,7 @@ describe("McpAppSnapshot", () => {
         const attachmentsDir = yield* fs.makeTempDirectoryScoped({
           prefix: "t3code-mcp-snapshot-",
         });
-        const input = pageInput(
+        const input = yield* pageInput(
           attachmentsDir,
           "<!doctype html><html><body><p>Concurrent page</p></body></html>",
         );
@@ -63,7 +67,7 @@ describe("McpAppSnapshot", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-mcp-snapshot-" });
-      const input = pageInput(
+      const input = yield* pageInput(
         attachmentsDir,
         "<!doctype html><html><body><p>Existing live page</p></body></html>",
       );

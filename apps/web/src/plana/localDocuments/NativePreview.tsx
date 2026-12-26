@@ -5,7 +5,7 @@ import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsi
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HtmlRenderDocument } from "~/components/files/BrowserDocumentFrame";
 import ChatMarkdown from "~/components/ChatMarkdown";
-import { partKey, type Part } from "./files";
+import type { Part } from "./files";
 
 // An opaque frame cannot expose its DOM. Only persist ordinary form controls, never credentials.
 const bridge = `<script>
@@ -30,33 +30,23 @@ const isControlsMessage = Schema.is(
     ).check(Schema.isMaxLength(500)),
   }),
 );
+const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">`;
+const prefix = "<!doctype html>" + policy;
+const stateTag = '<script type="application/json" id="plana-state">';
+const withoutDoctype = (html: string) => html.replace(/^\s*<!doctype[^>]*>/i, "");
+
 export function htmlSource(body: string, state: string) {
-  const html = body.includes('id="t3-theme"') ? body : injectHtmlRenderBootstrap(body);
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">`;
-  const prefix = "<!doctype html>" + policy;
+  const snapshot = stateTag + state.replaceAll("<", "\\u003c") + "</script>" + bridge;
   if ((body.startsWith(policy) || body.startsWith(prefix)) && body.endsWith(bridge)) {
     const normalized = body.startsWith(policy)
-      ? prefix + body.slice(policy.length).replace(/^\s*<!doctype[^>]*>/i, "")
+      ? prefix + withoutDoctype(body.slice(policy.length))
       : body;
     if (state === "[]") return normalized;
-    const marker = normalized.lastIndexOf('<script type="application/json" id="plana-state">');
-    if (marker >= 0)
-      return (
-        normalized.slice(0, marker) +
-        '<script type="application/json" id="plana-state">' +
-        state.replaceAll("<", "\\u003c") +
-        "</script>" +
-        bridge
-      );
+    const marker = normalized.lastIndexOf(stateTag);
+    if (marker >= 0) return normalized.slice(0, marker) + snapshot;
   }
-  return (
-    prefix +
-    html.replace(/^\s*<!doctype[^>]*>/i, "") +
-    '<script type="application/json" id="plana-state">' +
-    state.replaceAll("<", "\\u003c") +
-    "</script>" +
-    bridge
-  );
+  const html = body.includes('id="t3-theme"') ? body : injectHtmlRenderBootstrap(body);
+  return prefix + withoutDoctype(html) + snapshot;
 }
 
 export function exportBody(part: Part) {
@@ -96,46 +86,20 @@ function Visual({ part, change }: { part: Part; change: (state: string) => void 
   );
 }
 
-export function NativePreview({
-  parts,
-  update,
-}: {
-  parts: Part[];
-  update: (parts: Part[]) => void;
-}) {
+export function NativePreview({ part, update }: { part: Part; update: (part: Part) => void }) {
+  if (part.type === "html") {
+    return <Visual part={part} change={(controls) => update({ ...part, controls })} />;
+  }
   return (
-    <div className="space-y-5">
-      {parts.map((p, index) => {
-        if (p.type === "md")
-          return (
-            <ChatMarkdown
-              key={partKey(parts, p)}
-              text={p.body}
-              cwd={undefined}
-              renderInsights
-              previewMarkdownFences
-              lineBreaks={shouldPreserveAssistantLineBreaks(p.body)}
-              onTaskListChange={({ markerOffset, checked }) =>
-                update(
-                  parts.map((part, i) =>
-                    i === index
-                      ? { ...part, body: setMarkdownTaskChecked(p.body, markerOffset, checked) }
-                      : part,
-                  ),
-                )
-              }
-            />
-          );
-        return (
-          <Visual
-            key={partKey(parts, p)}
-            part={p}
-            change={(controls) =>
-              update(parts.map((part, i) => (i === index ? { ...part, controls } : part)))
-            }
-          />
-        );
-      })}
-    </div>
+    <ChatMarkdown
+      text={part.body}
+      cwd={undefined}
+      renderInsights
+      previewMarkdownFences
+      lineBreaks={shouldPreserveAssistantLineBreaks(part.body)}
+      onTaskListChange={({ markerOffset, checked }) =>
+        update({ ...part, body: setMarkdownTaskChecked(part.body, markerOffset, checked) })
+      }
+    />
   );
 }

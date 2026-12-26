@@ -21,7 +21,7 @@ import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
-import { useQuietThreadShells, useServerConfigs } from "../state/entities";
+import { useEnvironmentThreadRefs, useServerConfigs } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
@@ -253,7 +253,9 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await page.viewport(320, 900);
 
     vi.mocked(appTool).mockImplementation(fakeAppTool);
-    vi.mocked(useQuietThreadShells).mockReturnValue(shells);
+    vi.mocked(useEnvironmentThreadRefs).mockReturnValue(
+      shells.map((t) => scopeThreadRef(environmentId, t.id)),
+    );
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     vi.mocked(readEnvironmentScope).mockReturnValue(true);
     vi.mocked(useServerConfigs).mockReturnValue(
@@ -310,7 +312,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
         <SidebarProvider>
           <ConfirmDialogHost />
           <div className="w-72 bg-sidebar text-sidebar-foreground">
-            <PlanaProjectSidebar target={target} onNavigate={onNavigate} />
+            <PlanaProjectSidebar threads={shells} target={target} onNavigate={onNavigate} />
           </div>
         </SidebarProvider>
       </AppAtomRegistryProvider>,
@@ -525,6 +527,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
       cases[0]!.state,
       { name: "Avbruten", category: "closed", closeReason: "canceled" },
       { ...closedCase.state, closeReason: "completed" },
+      { name: "Återöppnad", category: "open" },
     ];
     const project = Atom.make<ProjectCase>({
       ...cases[0]!,
@@ -562,7 +565,9 @@ describe("PlanaProjectSidebar in Chromium", () => {
         if (name === `${APP_ID}.cases.get`) return detail;
         return fakeAppTool(env, tool, name, args);
       });
-    vi.mocked(useQuietThreadShells).mockReturnValue(shells);
+    vi.mocked(useEnvironmentThreadRefs).mockReturnValue(
+      shells.map((t) => scopeThreadRef(environmentId, t.id)),
+    );
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     vi.mocked(useServerConfigs).mockReturnValue(new Map());
     vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
@@ -575,6 +580,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
             return {
               ...item,
               state: states.find((state) => state.name === mutation.state)!,
+              nextState: mutation.state === "Avslutad" ? states[3]! : null,
             };
           }
           if (mutation.action === "update") return { ...item, title: mutation.title };
@@ -588,7 +594,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
         <ProjectTrash target={target} />
         <SidebarProvider>
           <div className="w-72 bg-sidebar text-sidebar-foreground">
-            <PlanaProjectSidebar target={target} onNavigate={vi.fn()} />
+            <PlanaProjectSidebar threads={shells} target={target} onNavigate={vi.fn()} />
           </div>
         </SidebarProvider>
       </AppAtomRegistryProvider>,
@@ -634,7 +640,11 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(screen.getByText("Avslutad", { exact: true })).toBeVisible();
     await expect.element(button("New chat")).toBeEnabled();
     await choose("Reopen project");
-    await expect.element(screen.getByText("Öppen", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Återöppnad", { exact: true })).toBeVisible();
+    await userEvent.click(button("Project actions"));
+    await expect.element(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "Close project" }).elements()).toHaveLength(0);
+    await userEvent.keyboard("{Escape}");
     await choose("Delete project");
     const dialog = page.getByRole("alertdialog");
     await expect.element(dialog).toBeVisible();
@@ -677,7 +687,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(button("New chat")).toBeEnabled();
     expect(change.mock.calls.map((call) => call[4])).toEqual([
       { action: "setState", state: "Avslutad" },
-      { action: "setState", state: "Öppen" },
+      { action: "setState", state: "Återöppnad" },
       { action: "update", title: "New project name" },
       { action: "update", title: "New project name" },
       { action: "delete" },
@@ -687,7 +697,9 @@ describe("PlanaProjectSidebar in Chromium", () => {
 
   it("keeps pages shut without permission to operate", async () => {
     vi.mocked(appTool).mockImplementation(fakeAppTool);
-    vi.mocked(useQuietThreadShells).mockReturnValue(shells);
+    vi.mocked(useEnvironmentThreadRefs).mockReturnValue(
+      shells.map((t) => scopeThreadRef(environmentId, t.id)),
+    );
     vi.mocked(useEnvironmentScope).mockReturnValue(false);
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map() as unknown as ReturnType<typeof useServerConfigs>,
@@ -697,7 +709,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await using screen = await render(
       <AppAtomRegistryProvider>
         <SidebarProvider>
-          <PlanaProjectSidebar target={target} onNavigate={vi.fn()} />
+          <PlanaProjectSidebar threads={shells} target={target} onNavigate={vi.fn()} />
         </SidebarProvider>
       </AppAtomRegistryProvider>,
       { locale: "sv" },

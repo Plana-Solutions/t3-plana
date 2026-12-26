@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
-  EXECUTOR_TRACKER,
+  hasIssueDetail,
   RunId,
   ThreadId,
   type ScopedThreadRef,
@@ -774,7 +774,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       if (
                         typeof surface.projectId !== "string" ||
                         typeof surface.tracker !== "string" ||
-                        surface.tracker === EXECUTOR_TRACKER ||
+                        !hasIssueDetail(surface.tracker) ||
                         typeof surface.scope !== "string" ||
                         typeof surface.key !== "string"
                       ) {

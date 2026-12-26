@@ -142,34 +142,31 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<McpAppPages.McpAppSource, McpAppRequestError> =>
     isMcpAppPageTarget(target) ? pages.source(target.pageTool) : resolveThread(target);
 
-  const findTool = (source: McpAppPages.McpAppSource, name: string) =>
-    source.listTools.pipe(Effect.map((tools) => tools.find((tool) => tool.name === name)));
+  const describeTool = Effect.fnUntraced(function* (
+    source: McpAppPages.McpAppSource,
+    name: string,
+  ) {
+    const tool = (yield* source.listTools).find((candidate) => candidate.name === name);
+    if (!tool) return { callable: source.gatewayCallable?.(name) === true, readOnly: false };
+    const title = toolTitle(tool);
+    return {
+      callable: mcpAppToolCallableByApp(tool._meta),
+      readOnly: readOnlyHint(tool),
+      ...(title === undefined ? {} : { title }),
+      tool,
+    } satisfies McpAppToolInfo;
+  });
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
-    const source = yield* resolve(input);
-    const tool = yield* findTool(source, input.name);
-    if (tool === undefined && source.gatewayCallable?.(input.name) === true) {
-      return { callable: true, readOnly: false } satisfies McpAppToolInfo;
-    }
-    const title = tool === undefined ? undefined : toolTitle(tool);
-    return {
-      callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
-      readOnly: tool !== undefined && readOnlyHint(tool),
-      ...(title === undefined ? {} : { title }),
-      ...(tool === undefined ? {} : { tool }),
-    } satisfies McpAppToolInfo;
+    return yield* describeTool(yield* resolve(input), input.name);
   });
 
   const callTool = Effect.fn("McpAppRequests.callTool")(function* (input: McpAppCallToolInput) {
     const source = yield* resolve(input);
     const guarded = "readOnlyName" in input;
     const name = guarded ? input.readOnlyName : input.name;
-    const tool = yield* findTool(source, name);
-    const allowed =
-      tool !== undefined
-        ? mcpAppToolCallableByApp(tool._meta) && (!guarded || readOnlyHint(tool))
-        : !guarded && source.gatewayCallable?.(name) === true;
-    if (!allowed) {
+    const info = yield* describeTool(source, name);
+    if (!info.callable || (guarded && !info.readOnly)) {
       return yield* fail(
         isMcpAppPageTarget(input) ? undefined : input.threadId,
         "tool-not-callable",

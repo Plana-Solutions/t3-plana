@@ -10,6 +10,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { randomUUID } from "~/lib/utils";
 import { DocumentSidebar, LocalDocumentsButton } from "./LocalDocumentsButton";
 import { documents, type DocumentProject } from "./files";
+import { exportBody, htmlSource } from "./NativePreview";
 import { DocumentsPage } from "./Workspace";
 import { useLocation } from "@tanstack/react-router";
 import "~/index.css";
@@ -149,7 +150,14 @@ it.each([false, true])(
     expect(mocks.saveAnswer).not.toHaveBeenCalled();
     expect(screen.getByText("Entréstudie").query()).toBeNull();
     const [item] = await documents(scope).library();
-    expect((await documents(scope).getDocument(item!.id, 1)).parts[0]?.body).toBe(source.text);
+    const first = await documents(scope).getDocument(item!.id, 1);
+    expect(first.parts[0]?.body).toBe(source.text);
+    const chart = { type: "html" as const, title: "Chart", body: '<input type="number">' };
+    const exported = exportBody({ ...chart, controls: '["1"]' });
+    await documents(scope).saveDocument({
+      ...first,
+      parts: [...first.parts, { ...chart, body: exported, controls: '["42"]' }],
+    });
     expect(item!.links).toEqual(["c:general:7"]);
     await documents(scope).saveDocument({
       name: "Other desk",
@@ -169,6 +177,14 @@ it.each([false, true])(
     await page.getByRole("textbox").fill("");
     await page.getByRole("button", { name: /Entréstudie/ }).click();
     await expect.element(page.getByRole("heading", { name: "Entréstudie" }).first()).toBeVisible();
+    await page.getByRole("checkbox").click();
+    await button("Spara ändringar").click();
+    await expect.element(button("v3")).toBeVisible();
+    const saved = await documents(scope).getDocument(item!.id, 3);
+    expect(saved.parts[0]?.body).toBe(source.text.replace("[ ]", "[x]"));
+    expect(htmlSource(exportBody(saved.parts[1]!), "[]")).toBe(
+      exportBody({ ...chart, controls: '["42"]' }),
+    );
     await page.getByRole("button", { name: "Redigera" }).click();
     await page.getByLabelText("Namn").fill("Osparat namn");
     mocks.offline = true;

@@ -29,7 +29,7 @@ import {
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import {
-  EXECUTOR_TRACKER,
+  hasIssueDetail,
   type EnvironmentId,
   type EnvironmentMachineKind,
 } from "@t3tools/contracts";
@@ -1300,7 +1300,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     thread.archivedAt === null;
   const navigation = useNavigation();
   const handleOpenIssues = useCallback(() => {
-    if (issueCount === 1 && firstIssue && firstIssue.tracker !== EXECUTOR_TRACKER) {
+    if (issueCount === 1 && firstIssue && hasIssueDetail(firstIssue.tracker)) {
       navigation.dispatch(
         StackActions.push("Issue", {
           environmentId: String(thread.environmentId),

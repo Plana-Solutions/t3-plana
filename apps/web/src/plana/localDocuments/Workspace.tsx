@@ -32,7 +32,7 @@ import {
 } from "../projectSidebar.logic";
 import { useDocumentTarget } from "./LocalDocumentsButton";
 import { ShareRevision } from "./ShareRevision";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState, type SetStateAction } from "react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -54,8 +54,6 @@ import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
-import { cn } from "~/lib/utils";
-import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { NativePreview, exportBody } from "./NativePreview";
 import { downloadPlanAsTextFile } from "~/proposedPlan";
 import {
@@ -213,12 +211,21 @@ function LocalLibrary({
   const open = async (id: string, v: number, top?: number) => {
     if (await leave()) void perform(async () => show(await getDocument(id, v), top));
   };
-  const change = (v: Draft) => {
+  const change = (v: SetStateAction<Draft | null>) => {
     if (busy) return;
     setDraft(v);
     setDirty(true);
     onDirty?.(true);
   };
+  function changePart(index: number, part: Part) {
+    change(
+      (current) =>
+        current && {
+          ...current,
+          parts: current.parts.map((value, i) => (i === index ? part : value)),
+        },
+    );
+  }
   const save = (value: Draft) =>
     perform(async () => {
       const record = await saveDocument({ ...value, version: latest });
@@ -276,12 +283,7 @@ function LocalLibrary({
   return (
     <div inert={busy} aria-busy={busy} className="flex h-full min-h-0">
       <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
-        <header
-          className={cn(
-            "flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-4",
-            !isElectron && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-          )}
-        >
+        <WorkspacePageHeader electron={isElectron} className="justify-between border-b">
           {draft ? (
             <Button
               className="min-w-0 shrink"
@@ -309,7 +311,7 @@ function LocalLibrary({
               </Button>
             )}
           </div>
-        </header>
+        </WorkspacePageHeader>
         <div
           data-plana-page=""
           className="flex-1 overflow-y-auto scrollbar-gutter-both text-(length:--ui-size)"
@@ -447,15 +449,13 @@ function LocalLibrary({
                           aria-label={p.title}
                           rows={p.type === "md" ? 8 : 4}
                           value={p.body}
-                          onChange={(e) => {
-                            const body = e.currentTarget.value;
-                            change({
-                              ...draft,
-                              parts: draft.parts.map((x, j) =>
-                                i === j ? { type: x.type, title: x.title, body } : x,
-                              ),
-                            });
-                          }}
+                          onChange={(e) =>
+                            changePart(i, {
+                              type: p.type,
+                              title: p.title,
+                              body: e.currentTarget.value,
+                            })
+                          }
                         />
                       </details>
                     ))}
@@ -497,11 +497,14 @@ function LocalLibrary({
                         </p>
                       </div>
                     )}
-                    <div data-content="">
-                      <NativePreview
-                        parts={draft.parts}
-                        update={(parts) => change({ ...draft, parts })}
-                      />
+                    <div data-content="" className="space-y-5">
+                      {draft.parts.map((part, index) => (
+                        <NativePreview
+                          key={partKey(draft.parts, part)}
+                          part={part}
+                          update={(value) => changePart(index, value)}
+                        />
+                      ))}
                     </div>
                   </>
                 )}
@@ -659,7 +662,7 @@ export function DocumentsPage({
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      {isElectron ? <WorkspacePageHeader electron /> : null}
+      {!target && isElectron ? <WorkspacePageHeader electron /> : null}
       <div className="min-h-0 flex-1 bg-background">
         {target ? (
           <LocalLibrary

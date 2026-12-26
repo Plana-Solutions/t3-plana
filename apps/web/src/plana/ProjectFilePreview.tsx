@@ -24,27 +24,13 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import type { ProjectFileTarget } from "./projectSidebar.logic";
+import { candidateSandboxPath, type ProjectFileTarget } from "./projectSidebar.logic";
 import { presignProjectFile } from "./projectSidebarState";
 
 const createUrlOptions = {
   refresh: true,
   reportFailure: false,
 } as const;
-
-function candidateSandboxPath(key: string): string | null {
-  if (!/^orgs\/[^/]+\//.test(key)) return null;
-  const path = key.split("/").slice(2).join("/");
-  if (
-    !/^(files|outputs|projects)\//.test(path) ||
-    path.includes("\\") ||
-    path.includes("\0") ||
-    path.split("/").some((part) => part === "" || part === "." || part === "..")
-  ) {
-    return null;
-  }
-  return path;
-}
 
 export default function ProjectFilePreview(props: {
   readonly environmentId: EnvironmentId;

@@ -16,6 +16,7 @@ import {
   PlanaSharedChat,
   executorDeskScope,
   parseExecutorDeskScope,
+  threadIssueKeysEqual,
   type EnvironmentId,
   type InitialThreadIssue,
   type McpAppPagesApp,
@@ -72,6 +73,7 @@ import { type NewThreadHandler, useNewThreadHandler } from "../hooks/useHandleNe
 import { Skeleton } from "../components/ui/skeleton";
 import {
   AppPagesMenu,
+  appPageLinkProps,
   prefetchAppPage,
   useAppPageLink,
   ManageAppsButton,
@@ -83,7 +85,6 @@ import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
   useHiddenThreadKeys,
-  useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
 import { issueEnvironment } from "../state/issues";
@@ -596,14 +597,19 @@ function AppsSection(props: {
   );
 }
 
+const noItems = Atom.make(AsyncResult.success<unknown>(null));
+
 function useAppItems<A>(
   target: PlanaSidebarTarget,
   name: string,
   args: Readonly<Record<string, unknown>>,
   decode: (structured: unknown) => ReadonlyArray<A>,
+  enabled = true,
 ) {
   const gt = useGT();
-  const result = useAtomValue(appTool(target.environmentId, target.app.showCaseTool, name, args));
+  const result = useAtomValue(
+    enabled ? appTool(target.environmentId, target.app.showCaseTool, name, args) : noItems,
+  );
   const livePage = AsyncResult.getOrElse(result, () => null);
   const loading = AsyncResult.isInitial(result) || result.waiting;
   const cacheKey = sidebarCacheKey(target.environmentId, name, args);
@@ -739,12 +745,13 @@ function useCanRestore() {
   return isPlanaAuthConfigured() && ui.settingsSectionVisible("/settings/organization");
 }
 
-function usePropertyList(target: PlanaSidebarTarget, includeArchived = false) {
+function usePropertyList(target: PlanaSidebarTarget, includeArchived = false, enabled = true) {
   const list = useAppItems(
     target,
     `${target.app.id}.properties.list`,
     includeArchived ? { includeArchived: true } : {},
     decodeProperties,
+    enabled,
   );
   // Older property apps expose the archive state on records instead of a list flag.
   const supportsUpdates =
@@ -755,18 +762,7 @@ function usePropertyList(target: PlanaSidebarTarget, includeArchived = false) {
 }
 
 export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }) {
-  const { app } = target;
-  const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const [expanded, setExpanded] = useState(false);
-  const properties = usePropertyList(target, true);
-  const supportsProjects = cases.page?.supportsProjectDeletion === true;
-  if (
-    !cases.unavailable &&
-    !supportsProjects &&
-    !properties.supportsUpdates &&
-    !properties.unavailable
-  )
-    return null;
   return (
     <section className="rounded-lg border border-border bg-card p-4">
       <h2>
@@ -780,33 +776,28 @@ export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }
           <T>Trash</T>
         </Button>
       </h2>
-      {expanded && (
+      {expanded && <TrashContents target={target} />}
+    </section>
+  );
+}
+
+function TrashContents({ target }: { readonly target: PlanaSidebarTarget }) {
+  const properties = usePropertyList(target, true);
+  return (
+    <>
+      <h3 className="mt-3 text-sm font-medium">
+        <T>Projects</T>
+      </h3>
+      <DeletedProjects target={target} />
+      {(properties.supportsUpdates || properties.unavailable) && (
         <>
-          {supportsProjects || cases.unavailable ? (
-            <>
-              <h3 className="mt-3 text-sm font-medium">
-                <T>Projects</T>
-              </h3>
-              {cases.unavailable ? (
-                <EmptyRow>
-                  <T>Could not load projects.</T>
-                </EmptyRow>
-              ) : (
-                <DeletedProjects target={target} />
-              )}
-            </>
-          ) : null}
-          {(properties.supportsUpdates || properties.unavailable) && (
-            <>
-              <h3 className="mt-3 text-sm font-medium">
-                <T>Properties</T>
-              </h3>
-              <DeletedProperties target={target} properties={properties} />
-            </>
-          )}
+          <h3 className="mt-3 text-sm font-medium">
+            <T>Properties</T>
+          </h3>
+          <DeletedProperties target={target} properties={properties} />
         </>
       )}
-    </section>
+    </>
   );
 }
 
@@ -827,7 +818,8 @@ function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
         <T>Could not load projects.</T>
       </EmptyRow>
     );
-  if (!projects.items.length)
+  const deleted = projects.items.filter((project) => project.deletedAt);
+  if (projects.page?.supportsProjectDeletion === false || !deleted.length)
     return (
       <EmptyRow>
         <T>No deleted projects.</T>
@@ -835,7 +827,7 @@ function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
     );
   return (
     <ul className="mt-2 divide-y divide-border">
-      {projects.items.map((project) => (
+      {deleted.map((project) => (
         <li key={JSON.stringify([project.desk, project.key])}>
           <Button variant="ghost" disabled={!canOperate} onClick={() => openProject(project)}>
             <FolderIcon />
@@ -1122,8 +1114,24 @@ function ItemDialog(
       setError(existing ? gt`Could not update property.` : gt`Could not create property.`);
     } else if (props.project) {
       const change = { action: "update", title: name.trim() } as const;
-      if (await changeProject(appAtomRegistry, environmentId, app.id, props.project, change))
+      if (await changeProject(appAtomRegistry, environmentId, app.id, props.project, change)) {
+        const key = caseIssueKey(app.id, props.project);
+        useComposerDraftStore.setState((state) => {
+          const drafts = { ...state.draftThreadsByThreadKey };
+          for (const [id, draft] of Object.entries(drafts)) {
+            const issue = draft.initialIssue;
+            if (
+              draft.environmentId === environmentId &&
+              issue &&
+              threadIssueKeysEqual(issue, key)
+            ) {
+              drafts[id] = { ...draft, initialIssue: { ...issue, title: change.title } };
+            }
+          }
+          return { draftThreadsByThreadKey: drafts };
+        });
         return props.onClose();
+      }
       setError(gt`Could not update project.`);
     } else {
       const project = await createBlankProject(appAtomRegistry, environmentId, app, name.trim());
@@ -1235,6 +1243,7 @@ function SharedChatRows({ userId }: { readonly userId: string }) {
 }
 
 function LooseChats(props: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly environmentId: EnvironmentId;
   readonly appId: string | null | undefined;
   readonly onNavigate: () => void;
@@ -1243,8 +1252,7 @@ function LooseChats(props: {
   const gt = useGT();
   const [requested, setRequested] = useState<number | null>(null);
   const chatLimit = requested ?? LOOSE_CHAT_LIMIT;
-  const shells = useQuietThreadShells();
-  const chats = looseChats(shells, environmentId, appId);
+  const chats = looseChats(props.threads, appId);
   const shelf = useOlderSettledShelf({
     scopes: [{ environmentId, projectIds: null }],
     expanded: requested !== null,
@@ -1254,7 +1262,7 @@ function LooseChats(props: {
   const hasMore =
     chats.length > chatLimit ||
     (shelf.environments.get(environmentId)?.pages.frontier != null &&
-      shelf.unloadedCount(shells) > 0);
+      shelf.unloadedCount(props.threads) > 0);
   return (
     <SidebarSection section="chats" title={<T>Chats</T>}>
       <SidebarMenu>
@@ -1302,7 +1310,7 @@ function LoadingRows() {
   );
 }
 
-function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavigate: () => void }) {
+function RootView(props: ProjectSidebarProps) {
   const { target } = props;
   const { environmentId, app } = target;
   const gt = useGT();
@@ -1402,6 +1410,7 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
       <AppsSection target={target} onNavigate={props.onNavigate} />
       <PlanaSharedChats />
       <LooseChats
+        threads={props.threads}
         key={environmentId}
         environmentId={environmentId}
         appId={app.id}
@@ -1412,6 +1421,8 @@ function RootView(props: { readonly target: PlanaSidebarTarget; readonly onNavig
 }
 
 function nextProjectState(project: ProjectCase) {
+  if (project.nextState !== undefined) return project.nextState;
+  // Older Executor copies only publish their full state list.
   return project.state.category === "open"
     ? (project.states?.find(
         (state) => state.category === "closed" && state.closeReason === "completed",
@@ -1506,14 +1517,14 @@ function ProjectActions({
   );
 }
 
-function ProjectView(props: {
-  readonly desk: string;
-  readonly target: PlanaSidebarTarget;
-  readonly caseKey: string;
-  readonly title: string;
-  readonly project: ProjectCase | undefined;
-  readonly onNavigate: () => void;
-}) {
+function ProjectView(
+  props: ProjectSidebarProps & {
+    readonly desk: string;
+    readonly caseKey: string;
+    readonly title: string;
+    readonly project: ProjectCase | undefined;
+  },
+) {
   const { target, project } = props;
   const row = useRowMenu();
   const { openScratchProject } = useScratchProject();
@@ -1531,7 +1542,6 @@ function ProjectView(props: {
       ? issueEnvironment.linkedThreads({ environmentId, input: key })
       : null,
   ).data;
-  const shells = useQuietThreadShells();
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
@@ -1539,8 +1549,8 @@ function ProjectView(props: {
     key === null
       ? []
       : projectChats({
-          shells,
-          environmentId,
+          shells: props.threads,
+          loadedThreadRefs,
           key,
           linked: visibleLinkedThreads(
             linked?.threads ?? NO_LINKED_THREADS,
@@ -1550,8 +1560,16 @@ function ProjectView(props: {
             hidingAnywhere,
           ),
         });
-  const { supportsUpdates } = usePropertyList(target);
   const properties = project?.properties ?? [];
+  const legacyProperties = usePropertyList(
+    target,
+    false,
+    canOperate &&
+      !project?.deletedAt &&
+      properties.length > 0 &&
+      project?.supportsPropertyUpdates === undefined,
+  );
+  const supportsUpdates = project?.supportsPropertyUpdates ?? legacyProperties.supportsUpdates;
   const linkProperty =
     project?.supportsPropertyLinks && !project.deletedAt && canOperate ? (
       <ProjectPropertyAction
@@ -1584,13 +1602,6 @@ function ProjectView(props: {
     }
   };
 
-  const caseArgs = { desk: props.desk, key: props.caseKey };
-  const prefetchCase = () =>
-    prefetchAppPage(isReadOnlyPageTool(target.apps, app.showCaseTool), {
-      environmentId,
-      pageTool: app.showCaseTool,
-      arguments: caseArgs,
-    });
   const overviewReadOnly =
     app.overviewTool !== null && isReadOnlyPageTool(target.apps, app.overviewTool);
   const prefetchOverview = () => {
@@ -1616,14 +1627,14 @@ function ProjectView(props: {
           >
             {canOperate ? (
               <Link
-                to="/$environmentId/pages/$pageTool"
-                params={{ environmentId, pageTool: app.showCaseTool }}
-                search={{ args: caseArgs }}
-                preload="intent"
+                {...appPageLinkProps(
+                  environmentId,
+                  app.showCaseTool,
+                  { args: { desk: props.desk, key: props.caseKey } },
+                  isReadOnlyPageTool(target.apps, app.showCaseTool),
+                )}
                 className="wrap-anywhere min-w-0 pointer-coarse:py-2 rounded-sm font-semibold text-sm leading-tight outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
                 onClick={props.onNavigate}
-                onFocus={prefetchCase}
-                onPointerEnter={prefetchCase}
               >
                 {project?.title ?? props.title}
               </Link>
@@ -1748,10 +1759,11 @@ export function PlanaDrafts(props: ComponentProps<typeof SidebarDraftBlock>) {
 
 export function PlanaProjectSidebar(props: {
   readonly target: PlanaSidebarTarget | PendingCatalog;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly onNavigate: () => void;
 }): ReactNode {
   const { target, onNavigate } = props;
-  if (target.app !== null) return <ProjectSidebar target={target} onNavigate={onNavigate} />;
+  if (target.app !== null) return <ProjectSidebar {...props} target={target} />;
   return (
     <>
       {target.loading ? (
@@ -1774,6 +1786,7 @@ export function PlanaProjectSidebar(props: {
       )}
       <PlanaSharedChats />
       <LooseChats
+        threads={props.threads}
         key={target.environmentId}
         environmentId={target.environmentId}
         appId={target.catalogOnly === false && !target.loading ? undefined : null}
@@ -1783,10 +1796,13 @@ export function PlanaProjectSidebar(props: {
   );
 }
 
-function ProjectSidebar(props: {
+type ProjectSidebarProps = {
   readonly target: PlanaSidebarTarget;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly onNavigate: () => void;
-}): ReactNode {
+};
+
+function ProjectSidebar(props: ProjectSidebarProps): ReactNode {
   const { target } = props;
   const selected = useAtomValue(
     selectedProject({ environmentId: target.environmentId, app: target.app }),
@@ -1795,14 +1811,13 @@ function ProjectSidebar(props: {
   return selected ? (
     <ProjectView
       key={JSON.stringify([target.environmentId, target.app.id, selected.desk, selected.caseKey])}
+      {...props}
       desk={selected.desk}
-      target={target}
       caseKey={selected.caseKey}
       title={selected.title}
       project={selected.project}
-      onNavigate={props.onNavigate}
     />
   ) : (
-    <RootView target={target} onNavigate={props.onNavigate} />
+    <RootView {...props} />
   );
 }

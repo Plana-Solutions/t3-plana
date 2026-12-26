@@ -1402,6 +1402,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreads,
     snoozeNow,
     searchableThreads,
+    visibleThreads,
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -1430,11 +1431,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeysById,
   } = useSidebarThreads({
     projectScopeKey,
-    scopedProjectKeys,
+    scopedProjectKeys: plana && !isSearchingThreads ? null : scopedProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads:
+      plana && !isSearchingThreads
+        ? listedThreads.filter((thread) => thread.environmentId === plana.environmentId)
+        : listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -3562,7 +3566,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         {plana === null ? (
           <McpAppPagesSidebarGroup onNavigate={closeMobile} />
         ) : isSearchingThreads ? null : (
-          <PlanaProjectSidebar target={plana} onNavigate={closeMobile} />
+          <PlanaProjectSidebar target={plana} threads={visibleThreads} onNavigate={closeMobile} />
         )}
         <SidebarGroup
           className={plana !== null && !isSearchingThreads ? "hidden" : "flex-1"}

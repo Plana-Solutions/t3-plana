@@ -104,6 +104,8 @@ export const ExecutorCase = Schema.Struct({
 export type ExecutorCase = typeof ExecutorCase.Type;
 
 export const EXECUTOR_TRACKER = IssueTrackerKind.make("executor");
+/** Project links open their app or chat. Only issue trackers have an issue detail screen. */
+export const hasIssueDetail = (tracker: string) => tracker !== EXECUTOR_TRACKER;
 export const EXECUTOR_HOST = "executor";
 export const executorDeskScope = (app: string, desk: string) => `${app}/${desk}`;
 

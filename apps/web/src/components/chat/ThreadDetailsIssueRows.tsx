@@ -1,4 +1,4 @@
-import { EXECUTOR_TRACKER } from "@t3tools/contracts";
+import { hasIssueDetail } from "@t3tools/contracts";
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
 import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
@@ -55,7 +55,7 @@ function LinkedIssueRow({
     "aria-label": gt`Issue ${{ key: link.displayKey }}: ${{ title }}`,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
-      if (link.tracker === EXECUTOR_TRACKER) return;
+      if (!hasIssueDetail(link.tracker)) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       if (configs.get(threadRef.environmentId)?.environment.capabilities.issues !== true) return;
       event.preventDefault();

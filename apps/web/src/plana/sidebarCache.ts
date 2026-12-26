@@ -25,17 +25,8 @@ function pruneSidebarStorage(store: Storage, now: number) {
   for (let i = store.length - 1; i >= 0; i--) {
     const key = store.key(i);
     if (!key?.startsWith(CACHE_PREFIX)) continue;
-    try {
-      const raw = store.getItem(key);
-      const parsed = raw ? (JSON.parse(raw) as { savedAt?: unknown } | null) : null;
-      if (typeof parsed?.savedAt !== "number" || now - parsed.savedAt >= CACHE_TTL_MS) {
-        store.removeItem(key);
-      } else {
-        entries.push({ key, savedAt: parsed.savedAt });
-      }
-    } catch {
-      store.removeItem(key);
-    }
+    const entry = readEntry(store, key, now);
+    if (entry) entries.push({ key, savedAt: entry.savedAt });
   }
   if (entries.length <= CACHE_MAX_ENTRIES) return;
   const priority = (key: string) => (key.includes('.cases.get"') ? 0 : 1);
@@ -63,18 +54,20 @@ const CacheEntry = Schema.fromJsonString(
 const decodeEntry = Schema.decodeUnknownOption(CacheEntry);
 const encodeEntry = Schema.encodeSync(CacheEntry);
 
+function readEntry(store: Storage, key: string, now: number) {
+  const raw = store.getItem(key);
+  if (raw === null) return null;
+  const entry = decodeEntry(raw);
+  if (Option.isSome(entry) && now - entry.value.savedAt < CACHE_TTL_MS) return entry.value;
+  store.removeItem(key);
+  return null;
+}
+
 export function readCachedSidebarTool(key: string): unknown {
   const store = storage();
   if (!store) return null;
   try {
-    const raw = store.getItem(key);
-    if (!raw) return null;
-    const entry = decodeEntry(raw);
-    if (Option.isNone(entry) || Date.now() - entry.value.savedAt >= CACHE_TTL_MS) {
-      store.removeItem(key);
-      return null;
-    }
-    return entry.value.value;
+    return readEntry(store, key, Date.now())?.value ?? null;
   } catch {
     return null;
   }

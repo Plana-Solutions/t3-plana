@@ -1,4 +1,4 @@
-import { EXECUTOR_TRACKER } from "@t3tools/contracts";
+import { hasIssueDetail } from "@t3tools/contracts";
 import {
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
@@ -40,7 +40,7 @@ export function useLinkedIssueDetail(
       link !== undefined && configs.get(environmentId)?.environment.capabilities.issues === true,
   );
   return useEnvironmentQuery(
-    link && link.tracker !== EXECUTOR_TRACKER && issuesSupported
+    link && hasIssueDetail(link.tracker) && issuesSupported
       ? issueEnvironment.detail({ environmentId, input: linkedIssueRef(link) }, mountScope)
       : null,
   ).data;
@@ -52,7 +52,7 @@ export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   allLinks: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const links = allLinks?.filter((link) => link.tracker !== EXECUTOR_TRACKER);
+  const links = allLinks?.filter((link) => hasIssueDetail(link.tracker));
   const issuesSupported = useAtomValue(
     environmentPresentations.serverConfigsAtom,
     (configs) =>
